@@ -45,7 +45,7 @@ class CalibrationSetKfurlTest {
             barometricPressure = 1000.0, wgdc = 50.0, throttleAngle = 90.0
         )
         val simulated = Me7Simulator.simulateEntry(entry, Me7Simulator.CalibrationSet(kfurlMap = map))
-        // rl = (pvdks * 1.016 * 1.016 - pirg) * kfurl * ftbr, with kfurl = 0.070 at 2000 rpm: about 130 %
+        // rl = (pvdks * 1.016 - pirg) * kfurl * ftbr, with kfurl = 0.070 at 2000 rpm: about 115 %
         assertTrue(simulated.simulatedRlFromPressure in 100.0..200.0, "simulated rl ${simulated.simulatedRlFromPressure}")
     }
 }

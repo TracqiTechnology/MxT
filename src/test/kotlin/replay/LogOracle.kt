@@ -168,7 +168,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     }
 
     /**
-     * KFPBRK corrects the filling model: rl = (1.016 * KFPBRK * pvdks - 70 * pu / 1013) * KFURL * ftbr, with
+     * KFPBRK corrects the filling model: rl = (KFPBRK * pvdks - 70 * pu / 1013) * KFURL * ftbr, with
      * ftbr = 273 / (273 + T) * (tans + 673.425) / 731.334 and T = tans + 0.02 * (96 - tans) (BGSRM; see [OptimizerChain]).
      * A speed's row moves by the logged load over the model's, averaged over the rows within 200 rpm whose pressure is
      * within 30 hPa of the requested one. A [halved] BIN's KFURL is per half hPa in the ECU's own scale, 0.3 / 65536 a
@@ -183,7 +183,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         fun model(row: Row): Double {
             val tans = row.intake ?: 20.0
             val warm = 273 / (273 + tans + 0.02 * (96 - tans)) * (tans + 673.425) / 731.334
-            fun load(brake: Double) = (1.016 * brake * row.pressure - 70 * row.ambient / 1013) * unit * at(slope.rpm, slope.z.map { it[0] }, row.rpm) * warm
+            fun load(brake: Double) = (brake * row.pressure - 70 * row.ambient / 1013) * unit * at(slope.rpm, slope.z.map { it[0] }, row.rpm) * warm
             return load(brakeAt(row.rpm, load(1.016)))
         }
         var checked = 0

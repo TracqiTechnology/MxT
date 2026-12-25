@@ -112,15 +112,16 @@ class PlsolTest {
     //
     //     plsol = (rlsol / fupsrl + pirg) / fpbrkds / vpsspls
     //
-    // with pirg = KFPRG * pu / 1013 = 70 * pu / 1013, fpbrkds = vpsspls = 1.016, fupsrl = kfurl * ftbr,
+    // with pirg = KFPRG * pu / 1013 = 70 * pu / 1013, fpbrkds = 1.016, vpsspls = 1 (KFVPDKSD/E's ratio across the
+    // throttle, with the throttle open: #299), fupsrl = kfurl * ftbr,
     // ftbr = 273 / (evtmod + 273) * (tans + 673.425) / 731.334, evtmod = tans + (tmot - tans) * 0.02.
     // Hand arithmetic at pu 1013, tans 20, tmot 96, kfurl 0.1037: evtmod 21.52; ftbr = 0.926993 * 0.948150 = 0.878884;
-    // fupsrl = 0.091140; 1.016 * 1.016 = 1.032256.
+    // fupsrl = 0.091140.
 
     @Test
     fun `plsol follows the Funktionsrahmen at loads 50, 100 and 150`() {
-        // (50 / 0.091140 + 70) / 1.032256 = (548.606 + 70) / 1.032256 = 599.275, and likewise 1130.737 and 1662.199
-        val expected = mapOf(50.0 to 599.275, 100.0 to 1130.737, 150.0 to 1662.199)
+        // (50 / 0.091140 + 70) / 1.016 = (548.605 + 70) / 1.016 = 608.863, and likewise 1148.828 and 1688.794
+        val expected = mapOf(50.0 to 608.863, 100.0 to 1148.828, 150.0 to 1688.794)
         for ((load, hpa) in expected) {
             assertEquals(hpa, Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, load), 0.001, "plsol at load $load")
         }
@@ -136,23 +137,29 @@ class PlsolTest {
     }
 
     @Test
-    fun `plsol at zero load is the internal residual gas pressure divided by fpbrkds and vpsspls`() {
-        // 70 / 1.032256 = 67.813 at sea level; pirg scales with pu / 1013: 70 * 900 / 1013 = 62.192, / 1.032256 = 60.248
-        assertEquals(67.813, Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, 0.0), 0.001)
-        assertEquals(60.248, Plsol.plsol(900.0, 900.0, 20.0, 96.0, 0.1037, 0.0), 0.001)
+    fun `plsol at zero load is the internal residual gas pressure divided by fpbrkds`() {
+        // 70 / 1.016 = 68.898 at sea level; pirg scales with pu / 1013: 70 * 900 / 1013 = 62.192, / 1.016 = 61.212
+        assertEquals(68.898, Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, 0.0), 0.001)
+        assertEquals(61.212, Plsol.plsol(900.0, 900.0, 20.0, 96.0, 0.1037, 0.0), 0.001)
     }
 
     @Test
     fun `plsol takes the residual gas pressure and fpbrkds from the caller`() {
-        // kfprg 100, fpbrkds 1.05 at load 100: (100 / 0.091140 + 100) / 1.05 / 1.016 = 1197.213 / 1.0668 = 1122.24
-        assertEquals(1122.24, Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, 100.0, kfprg = 100.0, fpbrkds = 1.05), 0.01)
+        // kfprg 100, fpbrkds 1.05 at load 100: (100 / 0.091140 + 100) / 1.05 = 1197.210 / 1.05 = 1140.20
+        assertEquals(1140.20, Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, 100.0, kfprg = 100.0, fpbrkds = 1.05), 0.01)
     }
 
     @Test
-    fun `plsol constructor points are the Funktionsrahmen values at their loads`() {
-        val plsol = Plsol(pu = 1013.0, tans = 20.0, kfurl = 0.1037)
-        assertEquals(599.275, plsol.points[50].y, 0.001)
-        assertEquals(1130.737, plsol.points[100].y, 0.001)
-        assertEquals(1662.199, plsol.points[150].y, 0.001)
+    fun `the ME7 curve is the requested manifold pressure, without a fixed vpsspls (#299)`() {
+        // vpsspls_w is KFVPDKSD/E's, and 1 with the throttle open under boost: pssol_w / plsol_w has a median of 1.0002 to
+        // 1.0027 in the four public ME7 logs that have both. So the curve is pssol = (rlsol / fupsrl + pirg) / fpbrkds:
+        // (548.606 + 70) / 1.016 = 608.864, (1097.213 + 70) / 1.016 = 1148.83, (1645.819 + 70) / 1.016 = 1688.80.
+        val expected = mapOf(50.0 to 608.863, 100.0 to 1148.828, 150.0 to 1688.794)
+        val curve = Plsol(pu = 1013.0, tans = 20.0, kfurl = 0.1037)
+        val chosenLoads = Plsol(pu = 1013.0, tans = 20.0, kfurl = 0.1037, load = expected.keys.toList())
+        for ((i, point) in expected.entries.withIndex()) {
+            assertEquals(point.value, curve.points[point.key.toInt()].y, 0.002, "load ${point.key}")
+            assertEquals(point.value, chosenLoads.points[i].y, 0.002, "chosen load ${point.key}")
+        }
     }
 }

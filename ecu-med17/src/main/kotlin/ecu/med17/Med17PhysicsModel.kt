@@ -3,7 +3,6 @@ package ecu.med17
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
 import domain.model.plsol.Plsol
-import domain.model.rlsol.Rlsol
 import domain.model.simulator.PidSimulator
 import ecu.api.EcuPhysicsModel
 import ecu.shared.BoschPidLaws
@@ -70,14 +69,7 @@ object Med17PhysicsModel : EcuPhysicsModel {
     ): Double = if (params.useNativeMed17Model) {
         (pressureMbar - params.pbrintsMbar) * params.fupsrls
     } else {
-        Rlsol.rlsol(
-            pu = params.baroMbar,
-            ps = pressureMbar,
-            tans = params.intakeTempC,
-            tmot = params.coolantTempC,
-            kfurl = params.kfurl,
-            plsol = pressureMbar
-        )
+        BoschPidLaws.staticVePressureToLoad(pressureMbar, params)
     }
 
     override fun loadToPressure(
@@ -86,6 +78,6 @@ object Med17PhysicsModel : EcuPhysicsModel {
     ): Double = if (params.useNativeMed17Model) {
         Plsol.psrs(loadPercent, params.fupsrls, params.pbrintsMbar)
     } else {
-        Kfmiop.loadToPressure(loadPercent)
+        BoschPidLaws.staticVeLoadToPressure(loadPercent, params)
     }
 }

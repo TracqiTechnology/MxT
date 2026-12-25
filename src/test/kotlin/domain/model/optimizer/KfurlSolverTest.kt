@@ -17,15 +17,16 @@ class KfurlSolverTest {
 
         // Generate synthetic WOT data from the Funktionsrahmen by hand (re-derived for the PLSOL FR fix, not via
         // Plsol): plsol = (rlsol / fupsrl + pirg) / fpbrkds / vpsspls, me7-raw.txt l.130334-130343, no external EGR.
-        // pirg = 70 (pu 1013), fpbrkds = vpsspls = 1.016, ftbr(tans 20, tmot 96) = 0.878884, fupsrl = kfurl * ftbr.
+        // pirg = 70 (pu 1013), fpbrkds = 1.016, ftbr(tans 20, tmot 96) = 0.878884, fupsrl = kfurl * ftbr.
+        // vpsspls is 1 with the throttle open under boost (#299); a fixed 1.016 would solve 0.118.
         val loads = (100..250 step 10).map { it.toDouble() }
         val ftbr = 0.878884
-        val pressures = loads.map { load -> (load / (knownKfurl * ftbr) + 70.0) / (1.016 * 1.016) }
+        val pressures = loads.map { load -> (load / (knownKfurl * ftbr) + 70.0) / 1.016 }
         val baros = List(loads.size) { baro }
 
         val solved = KfurlSolver.solveFromActuals(loads, pressures, baros)
 
-        assertEquals(knownKfurl, solved, 0.002, "Solved KFURL should be within 0.002 of known value")
+        assertEquals(knownKfurl, solved, 0.0005, "0.120 is on the solver's 0.001 grid")
     }
 
     @Test

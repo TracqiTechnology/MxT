@@ -110,12 +110,12 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         val OL_SPOTS = mapOf(100 to 358, 250 to 2009, 300 to 3147, 350 to 4604, 400 to 6485, 450 to 8793)
 
         // Step 4: PLSOL FR curve
-        // (a) auto-filled from R0's me7logger.csv (172 WOT rows: mean pus_w=839.9 hPa, solved kfurl=0.1000, tans=20.0):
-        //     load 50/100/150 -> 607.351 / 1158.477 / 1709.603 hPa
+        // (a) auto-filled from R0's me7logger.csv (172 WOT rows: mean pus_w=839.9 hPa, solved kfurl=0.1010, tans=20.0):
+        //     load 50/100/150 -> 611.525 / 1165.925 / 1720.325 hPa
         // (b) sea-level MBox defaults (1013 / 20 / 0.1037):
-        //     load 50/100/150 -> 599.275 / 1130.737 / 1662.199 hPa
-        val PLSOL_LOGGED_HPA = listOf(607.351, 1158.477, 1709.603)
-        val PLSOL_EXPECTED_HPA = listOf(599.275, 1130.737, 1662.199)
+        //     load 50/100/150 -> 608.863 / 1148.828 / 1688.794 hPa
+        val PLSOL_LOGGED_HPA = listOf(611.525, 1165.925, 1720.325)
+        val PLSOL_EXPECTED_HPA = listOf(608.863, 1148.828, 1688.794)
 
         // Step 11: LDRPID addresses on 551M
         const val KFLDRL_Z = 0x1D7AE
@@ -341,10 +341,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
                 // ── STEP 4: PLSOL (ME7 Funktionsrahmen curve + me7logger.csv, read-only) ──
                 openTab("PLSOL")
-                // me7logger.csv is already in R0 from Step 2: PLSOL loads its 172 WOT rows, fills pu=839.9 & kfurl=0.1000.
+                // me7logger.csv is already in R0 from Step 2: PLSOL loads its 172 WOT rows, fills pu=839.9 & kfurl=0.1010.
                 keepOnly(clLog.name)
                 waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size == 3 }
-                for (autoVal in listOf("839.9", "0.1000")) {
+                for (autoVal in listOf("839.9", "0.1010")) {
                     waitUntil(timeoutMillis = 15_000L) {
                         runCatching { InjectionW7.run { fieldHolding(autoVal) }.assertExists() }.isSuccess
                     }
@@ -363,7 +363,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 }
                 // Override back to MBox sea-level profile inputs (1013 / 20 / 0.1037) and verify exact FR curve.
                 InjectionW7.run { fieldHolding("839.9") }.performTextReplacement("1013.0")
-                InjectionW7.run { fieldHolding("0.1000") }.performTextReplacement("0.1037")
+                InjectionW7.run { fieldHolding("0.1010") }.performTextReplacement("0.1037")
                 waitForIdle()
                 for (psi in listOf(true, false)) {
                     val unit = if (psi) 0.0145038 else 1.0
@@ -394,7 +394,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assertImage("Step 5 KFMIOP, KFMIRL and resampled siblings", Me7SessionW5.torqueWritten("Step 5", beforeIop, afterIop, damosOnlyMaps = true), afterIop)
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
-                    iop != null && abs(iop.yAxis[15] - 7000.0) < 0.5 && abs(iop.xAxis[10] - 243.216) < 0.1
+                    iop != null && abs(iop.yAxis[15] - 7000.0) < 0.5 && abs(iop.xAxis[10] - 239.279) < 0.1
                 }
                 assertEquals(listOf("3000", "2500"), analyzedPressures(), "Step 5 analyzed pressures after write")
 
@@ -611,7 +611,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         assertEquals(KRKTE_550_RAW, u16(r1, KRKTE_ADDR), "Global check: Step 1 KRKTE intact")
         assertEquals(OL_MLHFM_SHA256, sha256(r1.copyOfRange(MLHFM_ADDR, MLHFM_ADDR + MLHFM_BYTES)), "Global check: Step 2+3 MLHFM intact")
         assertEquals(28000, u16(r1, Me7SessionW5.IOP.y.at + 30), "Global check: Step 5 KFMIOP rpm[15]=7000 intact")
-        assertEquals(10377, u16(r1, Me7SessionW5.IOP.x.at + 20), "Global check: Step 5 KFMIOP load[10]=243.2% intact")
+        assertEquals(10209, u16(r1, Me7SessionW5.IOP.x.at + 20), "Global check: Step 5 KFMIOP load[10]=239.3% intact")
         assertContentEquals(expectedKfmirlZ, r1.copyOfRange(Me7SessionW5.IRL.z.at, Me7SessionW5.IRL.z.bytes.last + 1), "Global check: Step 6 KFMIRL intact")
         Me7SessionW5.inverseViolation(r1)?.let { fail("Global check: KFMIOP/KFMIRL inverse broken: $it") }
         assertEquals(0xAF, r1[Me7SessionW5.ZW_Y_LAST].toInt() and 0xff, "Global check: Step 8 KFZW rpm[15]=7000 intact")
@@ -683,7 +683,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             assertKfmirlFollows()
             val afterIrl = afterIop
 
-            // 3. 16-bit KFZW: BOTH load (243.23%) AND RPM (7000) stretch succeed and write cleanly!
+            // 3. 16-bit KFZW: BOTH load (239.29%) AND RPM (7000) stretch succeed and write cleanly!
             openTab("KFZW")
             assertEquals("KFZW (16-bit load)", projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.first?.tableName)
             onNodeWithTag("kfzw-sync-x-apply").performClick()
@@ -698,7 +698,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             assertImage("16-bit KFZW full load+RPM write", Me7SessionW5.kfzw16Written(afterIrl), afterZw)
             awaitMapParsed {
                 val zw = projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.second
-                zw != null && abs(zw.xAxis[11] - 243.216) < 0.1 && abs(zw.yAxis[15] - 7000.0) < 0.5
+                zw != null && abs(zw.xAxis[11] - 239.279) < 0.1 && abs(zw.yAxis[15] - 7000.0) < 0.5
             }
 
             // 4. KFVPDKSD/E reading PSPVDKUG directly from BIN (31130 -> throttled fill = 31129, NO missing-PSPVDKUG note)
@@ -738,7 +738,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             awaitMapParsed { list -> list.any { it.first.tableName == "KFZW (16-bit load)" } }
             openSection("Calibration")
             openTab("KFZW")
-            assertEquals("243.22", axisTexts("kfzw-input-x", 12)[11], "16-bit KFZW top load survives restart")
+            assertEquals("239.28", axisTexts("kfzw-input-x", 12)[11], "16-bit KFZW top load survives restart")
             assertEquals("7000.00", axisTexts("kfzw-output-y", 16)[15], "16-bit KFZW top RPM survives restart")
         }
     }

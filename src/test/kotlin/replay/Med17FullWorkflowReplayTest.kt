@@ -486,7 +486,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 assertImage("Step 5 KFLMIOP and KFLMIRL write", withRegions(wantIop, afterIop, variant.irl.y, variant.irl.z), afterIop)
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
-                    iop != null && abs(iop.yAxis[15] - 9000.0) < 0.5 && abs(iop.xAxis[13] - 513.35) < 0.1
+                    iop != null && abs(iop.yAxis[15] - 9000.0) < 0.5 && abs(iop.xAxis[13] - 505.17) < 0.1
                 }
                 assertEquals(listOf("5200", "5200"), analyzedPressures(), "Step 5 analyzed pressures")
 

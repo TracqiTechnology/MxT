@@ -12,7 +12,7 @@ import kotlin.test.*
  *     psrs_w = rlsol_w / fupsrls_w + pbrints_w            (pbrints_w: BGLWM l.48352)
  *
  * fupsrls_w is the logged value itself (BGLWM l.48508-48510: only the fresh-gas temperature acts on it). There is no
- * fpbrkds, KFPRG, fho or vpsspls term (#220: the curve had applied ME7's pirg = 70 * fho, / 1.016, / 1.016).
+ * fpbrkds, KFPRG, fho or vpsspls term (#220: the curve had applied ME7's pirg = 70 * fho and fpbrkds).
  *
  * Hand arithmetic, fupsrls 0.1037, pbrints 40: load 50 -> 482.160 + 40 = 522.160; load 100 -> 964.320 + 40 = 1004.320;
  * load 150 -> 1446.480 + 40 = 1486.480. fupsrls 0.091, pbrints 0: load 20 -> 219.780; load 60 -> 659.341;
@@ -33,8 +33,8 @@ class PlsolMed17Test {
         assertEquals(522.160, psrs(0.1037, 50.0, 40.0), 0.001)
         assertEquals(1004.320, psrs(0.1037, 100.0, 40.0), 0.001)
         assertEquals(1486.480, psrs(0.1037, 150.0, 40.0), 0.001)
-        // The ME7 path is unchanged: 100 / (0.1037 * ftbr(20 degC, 96 degC) = 0.878884) -> 1130.737 hPa.
-        assertEquals(1130.737, Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, 100.0), 0.001)
+        // The ME7 path: (100 / (0.1037 * ftbr(20 degC, 96 degC) = 0.878884) + 70) / 1.016 = 1148.828 hPa.
+        assertEquals(1148.828, Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, 100.0), 0.001)
     }
 
     @Test
