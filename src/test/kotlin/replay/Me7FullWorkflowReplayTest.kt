@@ -393,7 +393,14 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 confirm("Write anyway")
                 assertEquals("Written successfully", pageStatus(), "Step 5 KFMIOP status")
                 val afterIop = r1.readBytes()
-                assertImage("Step 5 KFMIOP, KFMIRL and resampled siblings", Me7SessionW5.torqueWritten("Step 5", beforeIop, afterIop, damosOnlyMaps = true), afterIop)
+                assertImage(
+                    "Step 5 KFMIOP, KFMIRL, resampled siblings and monitor maps",
+                    Me7SessionW5.withMonitors(
+                        Me7SessionW5.torqueWritten("Step 5", beforeIop, afterIop, damosOnlyMaps = true),
+                        File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf"), beforeIop, afterIop
+                    ),
+                    afterIop
+                )
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
                     iop != null && abs(iop.yAxis[15] - 7000.0) < 0.5 && abs(iop.xAxis[10] - 239.279) < 0.1
@@ -666,7 +673,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile
             }
 
-            // 1. KFMIOP 3000/2500 + RPM 7000
+            // 1. KFMIOP 3000/2500 + RPM 7000, and the 16-bit KFZW with it: its load axis follows the target, and KFMIOP's
+            // rpm axis is applied to its own.
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-output-y_cell_0_15")
             val beforeIop = r1.readBytes()
@@ -674,29 +682,28 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
             editCell("kfmiop-output-y_cell_0_15", "7000")
-            clickPageWrite()
-            confirm("Write anyway")
-            assertEquals("Written successfully", pageStatus())
-            val afterIop = r1.readBytes()
-            assertImage("16-bit KFMIOP and KFMIRL write", Me7SessionW5.torqueWritten("16-bit", beforeIop, afterIop, damosOnlyMaps = true), afterIop)
-
-            // 2. KFMIRL went with it
-            assertKfmirlFollows()
-            val afterIrl = afterIop
-
-            // 3. 16-bit KFZW: BOTH load (239.29%) AND RPM (7000) stretch succeed and write cleanly!
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             assertEquals("KFZW (16-bit load)", projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.first?.tableName)
-            onNodeWithTag("kfzw-sync-x-apply").performClick()
-            waitForIdle()
             onNodeWithTag("kfzw-sync-y-apply").performClick()
             waitForIdle()
             clickPageWrite()
-            assertEquals(listOf("KFDZK", "KFSWKFZK", "KFZW2 (16-bit load)", "KFZWMS"), listedSharers().sorted())
+            assertEquals(listOf("KFDZK", "KFMDS", "KFSWKFZK", "KFZW2 (16-bit load)", "KFZWMS", "KFZWOP", "KFZWOP2"), listedSharers().sorted())
             confirm("Write anyway")
             assertEquals("Written successfully", pageStatus())
-            val afterZw = r1.readBytes()
-            assertImage("16-bit KFZW full load+RPM write", Me7SessionW5.kfzw16Written(afterIrl), afterZw)
+            val afterIop = r1.readBytes()
+            assertImage(
+                "16-bit KFMIOP, KFMIRL and KFZW in one write",
+                Me7SessionW5.withMonitors(
+                    Me7SessionW5.kfzw16Written(Me7SessionW5.torqueWritten("16-bit", beforeIop, afterIop, damosOnlyMaps = true)),
+                    File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"), beforeIop, afterIop
+                ),
+                afterIop
+            )
+
+            // 2. KFMIRL went with it
+            assertKfmirlFollows()
+
+            // 3. 16-bit KFZW: BOTH load (239.29%) AND RPM (7000) stretch are in the file
             awaitMapParsed {
                 val zw = projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.second
                 zw != null && abs(zw.xAxis[11] - 239.279) < 0.1 && abs(zw.yAxis[15] - 7000.0) < 0.5

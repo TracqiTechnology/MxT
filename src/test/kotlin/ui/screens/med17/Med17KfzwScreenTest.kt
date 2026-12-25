@@ -83,6 +83,12 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
+    fun kfzwScreenShowsDs1Banner() = runComposeUiTest {
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
+        onNodeWithText("DS1 reads its switch maps, not native KFZW.").assertExists()
+    }
+
+    @Test
     fun nativeAxesAndIdentityRescaleRenderExactInputAndOutputValues() = runComposeUiTest {
         val input = selectedMap(CalibrationMapSlot.KFZW)!!.second
         val expectedCell = DecimalFormat("#.##", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(input.zAxis[0][0])

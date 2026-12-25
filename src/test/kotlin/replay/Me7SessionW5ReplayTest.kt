@@ -1,5 +1,7 @@
 package replay
 
+import androidx.compose.ui.test.assertIsNotEnabled
+import java.io.File
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -212,7 +214,7 @@ class Me7SessionW5ReplayTest {
             Me7SessionW5.assertStockBytes("$pair", stock, sixteenBit)
             app {
                 openStep(CalibrationStepId.INJECTORS)
-                val afterIop = kfmiopStep(pair, s)
+                val afterIop = kfmiopStep(pair, s, sixteenBit)
                 kfzwopStep(pair, afterIop)
                 kfmirlStep(pair, afterIop)
                 if (sixteenBit) kfzw16Step(pair, s, afterIop) else kfzw8Step(pair, s, afterIop)
@@ -260,6 +262,8 @@ class Me7SessionW5ReplayTest {
         waitForIdle()
         assertTrue(allTexts().any { it == label }, "'$label' table is not shown")
         val peak = grid(prefix, 16, 11).flatten().maxOf { it.toDouble() }
+        onNodeWithTag("torque-timing-mode-tables").performClick()
+        waitForIdle()
         openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         return peak
     }
@@ -271,7 +275,7 @@ class Me7SessionW5ReplayTest {
         assertTrue(abs(peak - 2500) <= 1, "$what: Boost (Current) peaks at $peak mbar")
     }
 
-    private fun ComposeUiTest.kfmiopStep(pair: BinPair, s: ReplaySession): ByteArray {
+    private fun ComposeUiTest.kfmiopStep(pair: BinPair, s: ReplaySession, sixteenBit: Boolean): ByteArray {
         val iop = Me7SessionW5.IOP
         val pre = s.bytes()
         openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
@@ -289,22 +293,38 @@ class Me7SessionW5ReplayTest {
         val shownZ = grid("kfmiop-output", 16, 11)
         val shownX = axisTexts("kfmiop-shared-x", 11)
 
+        // A 16-bit KFZW goes into the same write: its load axis has followed the target, and KFMIOP's rpm axis is applied
+        // to its own. An 8-bit one ends below the target and is left as it is.
+        if (sixteenBit) {
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
+            assertKfzwNotice(KFZW_PAST_LOAD)
+            applyKfzwLoadBanner(pair, Me7SessionW5.ZW_X16_STRETCHED)
+            applyKfzwRpmBanner(pair)
+            assertKfzwNotice(KFZW_PAST_BOTH)
+            assertCalculatedKfzw(pair, true, Me7SessionW5.kfzw16Written(pre))
+        }
+
         clickPageWrite()
         // 100 % torque at 212.97 % load before and 288.53 % (rl of 3000 mbar) after: x 0.738, and 600 Nm / 0.738 = 813.
         val reference = if (Me7SessionW5.titlesOf(pair).damosOnlyMaps) "Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.738, MDNORM 600 → 810 Nm."
             else "Written with it: KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.738, MDNORM 600 → 810 Nm. Not in this definition: KFMDS × 0.738."
         assertTrue(
-            allTexts().any { it == "Are you sure you want to write KFMIOP and KFMIRL to the binary? $reference" },
-            "$pair: KFMIOP confirmation text: ${allTexts().filter { "KFMIOP to" in it }}"
+            allTexts().any { it.startsWith("Are you sure you want to write KFMIOP, KFMIRL, ") && "to the binary? $reference" in it },
+            "$pair: confirmation text: ${allTexts().filter { "to the binary" in it }}"
         )
-        assertEquals(Me7SessionW5.titlesOf(pair).kfmiopSharers, listedSharers().sorted(), "$pair: maps that share KFMIOP's axes")
+        // A 16-bit KFZW adds the maps that share its axes.
+        val sharers = Me7SessionW5.titlesOf(pair).kfmiopSharers +
+            if (sixteenBit) Me7SessionW5.titlesOf(pair).kfzwSharers else emptyList()
+        assertEquals(sharers.distinct().sorted(), listedSharers().sorted(), "$pair: maps that share the moved axes")
         val warning = textUnder("shared-axis-warning")
         assertTrue("resampled onto the new breakpoints" in warning, "$pair: the dialog says what it does: $warning")
         confirm("Write anyway")
         assertWritten(pair)
 
         val after = s.bytes()
-        assertImage("$pair after the write", Me7SessionW5.torqueWritten("$pair", pre, after, Me7SessionW5.titlesOf(pair).damosOnlyMaps), after)
+        val torque = Me7SessionW5.torqueWritten("$pair", pre, after, Me7SessionW5.titlesOf(pair).damosOnlyMaps)
+        val want = if (sixteenBit) Me7SessionW5.kfzw16Written(torque) else torque
+        assertImage("$pair after the write", Me7SessionW5.withMonitors(want, File(pair.xdfPath), pre, after), after)
         // What was shown before Write is what the BIN now holds, to one torque / load count and 2 decimals.
         val disk = iop.rows(after)
         for (r in 0 until 16) assertClose("$pair: KFMIOP (Rescaled) row $r", disk[r], shownZ[r], 0.001526 + 0.005)
@@ -413,21 +433,13 @@ class Me7SessionW5ReplayTest {
         for (r in 0 until 16) assertClose("$pair: calculated KFZW row $r", disk[r], calculated[r], 0.755)
     }
 
-    private fun ComposeUiTest.kfzw16Step(pair: BinPair, s: ReplaySession, pre: ByteArray) {
-        openKfzw(pair, true, pre, "$pair before the KFZW rescale")
-        assertKfzwNotice(null)
-        applyKfzwLoadBanner(pair, Me7SessionW5.ZW_X16_STRETCHED)
-        assertKfzwNotice(KFZW_PAST_LOAD)
-        applyKfzwRpmBanner(pair)
-        assertKfzwNotice(KFZW_PAST_BOTH)
-        val want = Me7SessionW5.kfzw16Written(pre)
-        assertCalculatedKfzw(pair, true, want)
-
-        writeKfzw(pair)
-        assertKfzwWritten(pair, true, s, want)
+    /** The 16-bit KFZW went into the file with KFMIOP: the page shows it, and nothing is left to do. */
+    private fun ComposeUiTest.kfzw16Step(pair: BinPair, s: ReplaySession, written: ByteArray) {
+        openKfzw(pair, true, written, "$pair after the write")
+        pageWriteButton().assertIsNotEnabled()
         if (Me7SessionW5.hasHexView(pair)) {
             s.awaitShownMatchesDisk(listOf(s.shown(Me7SessionW5.HEX_VIEW).first))
-            assertHexView("$pair after the KFZW write", s)
+            assertHexView("$pair after the write", s)
         }
     }
 

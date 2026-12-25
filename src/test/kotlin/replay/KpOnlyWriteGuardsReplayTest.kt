@@ -354,10 +354,13 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_15", "7000")
+                val recalculated = (0 until 11).map { tagText("kfmiop-shared-x_cell_0_$it") }
+                val rpms = (0 until 16).map { tagText("kfmiop-output-y_cell_0_$it") }
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 waitForIdle()
-                assertTrue(exists("kfzwop-sync-x-apply"), "counted KFMIOP offers load-axis Apply on KFZWOP")
-                assertTrue(exists("kfzwop-sync-y-apply"), "counted KFMIOP offers rpm-axis Apply on KFZWOP")
+                // KFZWOP reads KFMIOP's axis storage: it is on the recalculated axes at once, with nothing to apply.
+                assertEquals(recalculated, (0 until 11).map { tagText("kfzwop-output-x_cell_0_$it") }, "KFZWOP follows KFMIOP's load axis")
+                assertEquals(rpms, (0 until 16).map { tagText("kfzwop-output-y_cell_0_$it") }, "KFZWOP follows KFMIOP's rpm axis")
                 assertTrue(!exists("kfzwop-sync-x-kp-refused") && !exists("kfzwop-sync-y-kp-refused"), "no KP refusal shown")
             }
             assertImage(stock, s.bytes())

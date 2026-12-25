@@ -1,11 +1,11 @@
 package ui.screens.torquetiming
 
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarContext
 import data.project.draft.Draft
@@ -97,14 +97,16 @@ class TorqueTimingKnockAndUiTest {
     @Test
     fun `missing map empty state and narrow 1100 viewport dark and light render cleanly`(@TempDir tmp: File) {
         val bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(64)) }
-        val cal = FakeCalibrationRepository(CalibrationState(tables = emptyList(), tableDefinitions = emptyList(), binFile = bin, mapSource = bin))
+        // A definition that was read and names neither map.
+        val other = fakeTableDef("KFURL", rows = 1, cols = 1, zAddress = 0x10) to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(0.1)))
+        val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(other), tableDefinitions = listOf(other.first), binFile = bin, mapSource = bin))
         val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("c", 1, 0, bin, Instant.EPOCH)))
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(TestDispatcherProvider(kotlinx.coroutines.Dispatchers.Unconfined), cal, writer, sharedAxes = FakeSharedAxisWorkspace()))
         )
         try {
             for (dark in listOf(true, false)) {
-                runComposeUiTest {
+                runDesktopComposeUiTest(width = 1100, height = 800) {
                     setContent {
                         MxTTheme(darkTheme = dark) {
                             androidx.compose.runtime.CompositionLocalProvider(

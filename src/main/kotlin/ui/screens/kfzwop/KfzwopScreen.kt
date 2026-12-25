@@ -14,7 +14,10 @@ internal fun KfzwopNotices(
     onApplyYAxis: (Array<Double>) -> Unit,
 ) {
     state.loadAxisNote?.let { PageNotice(it, "kfzwop-load-axis-left") }
-    if (state.extrapolatedCount > 0) {
+    val extrapolated = state.loadExtrapolationNotice
+    if (extrapolated != null) {
+        PageNotice(extrapolated, "kfzwop-extrapolated")
+    } else if (state.extrapolatedCount > 0) {
         PageNotice(extrapolationText(state.extrapolatedCount, state.totalCells), "kfzwop-extrapolated")
     }
     AxisSyncBanner(

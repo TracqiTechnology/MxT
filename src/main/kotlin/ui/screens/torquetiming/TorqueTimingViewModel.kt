@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 import ui.screens.kfmiop.KfmiopAxisConvention
+import ui.screens.kfmiop.KfmiopUiMapper
 import ui.screens.kfmiop.KfmiopUiState
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfzw.KfzwUiState
@@ -217,7 +218,6 @@ class TorqueTimingViewModel(
     private var lastAssembled: AssembledBatch? = null
     private var lastPending: TorqueTimingPendingWrite? = null
     private var lastPropagatedTargetLoad: Double? = null
-    private var lastPropagatedSharedXAxis: Array<Double>? = null
     private var writeOutcome: BinWriteOutcome? = null
     private var monitorOutcomes: Map<MonitorMap, BinWriteOutcome> = emptyMap()
 
@@ -238,17 +238,26 @@ class TorqueTimingViewModel(
         rebuild()
         kfmiop?.let { vm ->
             viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-                vm.uiState.collect { rebuild() }
+                vm.uiState.collect {
+                    propagateTargetLoadFromKfmiop()
+                    rebuild()
+                }
             }
         }
         kfzwop?.let { vm ->
             viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-                vm.uiState.collect { rebuild() }
+                vm.uiState.collect {
+                    propagateTargetLoadFromKfmiop()
+                    rebuild()
+                }
             }
         }
         kfzw?.let { vm ->
             viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-                vm.uiState.collect { rebuild() }
+                vm.uiState.collect {
+                    propagateTargetLoadFromKfmiop()
+                    rebuild()
+                }
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -425,49 +434,51 @@ class TorqueTimingViewModel(
 
     private fun revertPropagatedTargetLoad() {
         lastPropagatedTargetLoad = null
-        lastPropagatedSharedXAxis = null
         kfzwop?.applyTargetLoad(null)
         kfzw?.applyTargetLoad(null)
     }
 
     private fun propagateTargetLoadFromKfmiop() {
         val st = kfmiop?.uiState?.value ?: return
-        if (st.keepKfmiop || !st.userActedOnKfmiop || st.kfmiopPair?.first?.kpAddressNote == true || st.platformWriteBlockedReason != null) {
+        val passes = !st.keepKfmiop && st.userActedOnKfmiop && st.kfmiopPair?.first?.kpAddressNote != true && st.platformWriteBlockedReason == null
+        // The timing maps follow the breakpoints as the file will hold them, so that one write leaves what writing
+        // KFMIOP first and then taking its axes would.
+        val calculated = if (passes && !st.isScalar) st.writableKfmiop ?: st.kfmiopResult?.outputKfmiop else null
+        val out = calculated?.let { map -> st.kfmiopPair?.first?.let { kfmiop.asStored(map, it, st.storedRpmOnX) } ?: map }
+        passKfmiopAxes(st, out)
+        if (!passes) {
             if (lastPropagatedTargetLoad != null) revertPropagatedTargetLoad()
             return
         }
-        val sharedLoadAxis = if (!st.isScalar) st.writableKfmiop?.xAxis ?: st.kfmiopResult?.outputKfmiop?.xAxis else null
         val targetMaxLoad = if (st.isScalar) {
-            val v = st.editedScalarValue.parseDecimalOrNull() ?: run {
-                if (lastPropagatedTargetLoad != null) revertPropagatedTargetLoad()
-                return
-            }
-            if (abs(v - st.currentScalarValue) <= 1e-6) {
-                if (lastPropagatedTargetLoad != null) revertPropagatedTargetLoad()
-                return
-            }
-            v
+            st.editedScalarValue.parseDecimalOrNull()?.takeIf { abs(it - st.currentScalarValue) > 1e-6 }
         } else {
-            val out = st.writableKfmiop ?: st.kfmiopResult?.outputKfmiop ?: run {
-                if (lastPropagatedTargetLoad != null) revertPropagatedTargetLoad()
-                return
-            }
             val fileMax = st.normalizedKfmiop?.xAxis?.lastOrNull()
-            val outMax = out.xAxis.lastOrNull() ?: return
-            if (fileMax != null && abs(outMax - fileMax) <= 1e-6) {
-                if (lastPropagatedTargetLoad != null) revertPropagatedTargetLoad()
-                return
-            }
-            outMax
+            out?.xAxis?.lastOrNull()?.takeIf { fileMax == null || abs(it - fileMax) > 1e-6 }
         }
-        if (lastPropagatedTargetLoad != null &&
-            abs(targetMaxLoad - lastPropagatedTargetLoad!!) <= 1e-6 &&
-            (sharedLoadAxis == null || sharedLoadAxis.contentEquals(lastPropagatedSharedXAxis))
-        ) return
+        if (targetMaxLoad == null) {
+            if (lastPropagatedTargetLoad != null) revertPropagatedTargetLoad()
+            return
+        }
+        if (lastPropagatedTargetLoad != null && abs(targetMaxLoad - lastPropagatedTargetLoad!!) <= 1e-6) return
         lastPropagatedTargetLoad = targetMaxLoad
-        lastPropagatedSharedXAxis = sharedLoadAxis?.copyOf()
-        kfzwop?.applyTargetLoad(targetMaxLoad, sharedLoadAxis)
+        kfzwop?.applyTargetLoad(targetMaxLoad)
         kfzw?.applyTargetLoad(targetMaxLoad)
+    }
+
+    /** Hands the breakpoints KFMIOP moves to the timing maps that read the same storage; none where it moves none. */
+    private fun passKfmiopAxes(st: KfmiopUiState, out: Map3d?) {
+        val definition = st.kfmiopPair?.first
+        val file = st.normalizedKfmiop
+        fun moved(axis: AxisDefinition?, new: Array<Double>?, old: Array<Double>?): Pair<Int, Array<Double>>? {
+            if (axis == null || new == null || old == null) return null
+            val same = new.size == old.size && new.indices.all { abs(new[it] - old[it]) <= 1e-9 }
+            return if (same) null else axis.address to new
+        }
+        val load = moved(definition?.let { if (st.storedRpmOnX) it.yAxis else it.xAxis }, out?.xAxis, file?.xAxis)
+        val rpm = moved(definition?.let { if (st.storedRpmOnX) it.xAxis else it.yAxis }, out?.yAxis, file?.yAxis)
+        kfzwop?.followKfmiopAxes(load, rpm)
+        kfzw?.followKfmiopAxes(load, rpm)
     }
 
     /** Edits the active map's load axis (and mirrors directly to sibling maps sharing the exact address). */
@@ -481,7 +492,7 @@ class TorqueTimingViewModel(
                 val opXAddr = kfzwop?.uiState?.value?.kfzwopPair?.first?.xAxis?.address
                 val zwXDef = kfzw?.uiState?.value?.kfzwPair?.first?.xAxis
                 if (opXAddr != null && opXAddr != 0 && zwXDef?.address == opXAddr && kfzw?.uiState?.value?.originalKfzw?.xAxis?.size == row.size) {
-                    kfzw?.updateSingleXAxis(axis)
+                    kfzw?.updateSingleXAxis(axis, sharedOnly = true)
                 }
             }
             TorqueTimingPill.KFZW, TorqueTimingPill.KFZW2 -> {
@@ -494,7 +505,7 @@ class TorqueTimingViewModel(
                 val zwXAddr = zwSt.kfzwPair?.first?.xAxis?.address
                 val opXDef = kfzwop?.uiState?.value?.kfzwopPair?.first?.xAxis
                 if (zwXAddr != null && zwXAddr != 0 && opXDef?.address == zwXAddr && kfzwop?.uiState?.value?.originalKfzwop?.xAxis?.size == row.size) {
-                    kfzwop?.updateXAxis(axis)
+                    kfzwop?.updateXAxis(axis, sharedOnly = true)
                 }
             }
             else -> Unit
@@ -803,8 +814,11 @@ class TorqueTimingViewModel(
             }
 
             if (iopChanged && iopCandidate != null) {
-                kfmiopWrite = iopCandidate
-                addExplicit(iopCandidate)
+                // With the breakpoints the file will hold, which the other maps on that storage are filled at.
+                val stored = runCatching { KfmiopUiMapper.asStored(iopCandidate.second, iopCandidate.first, session.binWriter::storedValue) }.getOrNull()
+                val written = if (stored == null) iopCandidate else iopCandidate.first to Map3d(stored.xAxis, stored.yAxis, iopCandidate.second.zAxis)
+                kfmiopWrite = written
+                addExplicit(written)
                 atMaximumNotice = iopState.atMaximumNotice
 
                 // MED17 synchronized MDNORM scalars (1 logical map, all synchronized addresses written).
@@ -886,9 +900,13 @@ class TorqueTimingViewModel(
                 val primaryOut = opState.outputKfzwop
                 val primaryChanged = differsFromBin(primaryDef, primaryOut, primaryCur)
                 if (primaryChanged) {
-                    addExplicit(primaryDef to primaryOut)
+                    val written = primaryDef to primaryOut
+                    // One that only took KFMIOP's load axis is resampled with KFMIOP's other sharers and listed with
+                    // them; the shared-axis plan writes it. Typed cells or axes make it a map written by name.
+                    val onlyFollows = kfmiopWrite != null && opState.followsKfmiopAxis && opState.edits == null
+                    if (!onlyFollows) addExplicit(written)
                     kfzwopChangedLabels += workflow.nomenclature.kfzwopLabel
-                    postWriteOptimalMaps += primaryOut
+                    postWriteOptimalMaps += written.second
                 } else {
                     postWriteOptimalMaps += primaryCur
                 }
@@ -900,7 +918,7 @@ class TorqueTimingViewModel(
                     if (switchedKfzwopChanged) {
                         if (switched.changed || !movesWith(switched.definition, primaryDef)) addExplicit(switchedKfzwopWrite)
                         kfzwopChangedLabels += "KFZWOP2"
-                        postWriteOptimalMaps += switched.output!!
+                        postWriteOptimalMaps += switchedKfzwopWrite.second
                     } else {
                         postWriteOptimalMaps += switched.original
                     }

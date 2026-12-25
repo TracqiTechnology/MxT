@@ -272,7 +272,8 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             waitForIdle()
             onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals("25.5")
             onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("24.05")
-            onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("20.15")
+            // Past the old last breakpoint (191.25 %) the row holds its last value, stock row 15 column 10: 23.25 (#136).
+            onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("23.25")
 
             onNodeWithText("Write", substring = true).performClick()
             waitForIdle()

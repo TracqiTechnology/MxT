@@ -795,7 +795,10 @@ class KfmiopViewModel(
             // KFZW and KFZWOP are offered KFMIOP's axis only while KFMIOP is acted on and not kept.
             canPublishWorkspace = state.userActedOnKfmiop && !keep && kfmiopRefusal == null && !isScalar
             publishedForWorkspace = storedKfmiop ?: publishedKfmiop
-            editedYForWorkspace = if (!isScalar && editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()) editedYAxis[0] else null
+            // Offered as the file will hold it, so that the write which puts it in the file does not look like a take-back.
+            editedYForWorkspace = if (!isScalar && editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty())
+                publishedForWorkspace?.yAxis?.takeIf { canPublishWorkspace && it.size == editedYAxis[0].size } ?: editedYAxis[0]
+            else null
 
             state.copy(
                 platformWriteBlockedReason = platformWriteBlockedReason,
@@ -847,7 +850,8 @@ class KfmiopViewModel(
 
         // Prepare cross-screen shared workspace updates (emitted outside stateLock).
         // The load axis on offer to the timing pills is the file's, until KFMIOP with a changed axis is part of the
-        // write: a changed axis the write will not hold is never offered. The rpm axis is offered only once changed.
+        // write: a changed axis the write will not hold is never offered. The rpm axis is offered only once changed, and
+        // stays on offer once a write has put it in the file.
         var xAxisToPublish: Array<Double>? = null
         var yAxisToPublish: Array<Double>? = null
         var clearYAxis = false
@@ -864,7 +868,7 @@ class KfmiopViewModel(
                 yAxisToPublish = editedYForWorkspace.copyOf()
             }
             didPublishYAxis = true
-        } else if (didPublishYAxis) {
+        } else if (didPublishYAxis && lastPublishedYAxis?.contentEquals(normalizedKfmiop?.yAxis) != true) {
             lastPublishedYAxis = null
             didPublishYAxis = false
             clearYAxis = true

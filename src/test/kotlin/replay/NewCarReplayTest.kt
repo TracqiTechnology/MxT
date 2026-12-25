@@ -4,6 +4,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -128,10 +129,12 @@ class NewCarReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             assertEquals(draftBin.absolutePath, projectFixture!!.openCar!!.workingBin, "the draft is the car's working BIN")
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
+            // The profile's targets, entered: a stored target alone does not put KFMIOP in the write.
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("1900")
             editCell(cell, "5200")
             onNodeWithTag(cell).assertTextEquals("5200.00")
-            onNodeWithText("Write KFMIOP + KFMIRL to Rev. 1").performClick()
-            waitForIdle()
+            clickPageWrite()
             // 100 % torque stood for 212.93 % load and now for 244.21 %, rl of 2550 mbar: x 0.872, and 600 Nm / 0.872 = 688.
             onNodeWithText("Are you sure you want to write KFMIOP and KFMIRL to the binary? Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.872, MDNORM 600 → 690 Nm.").assertExists()
             mainClock.autoAdvance = false   // keep "Written successfully" on screen long enough to read

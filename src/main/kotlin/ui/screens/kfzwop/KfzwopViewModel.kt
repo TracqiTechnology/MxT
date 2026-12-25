@@ -1,5 +1,6 @@
 package ui.screens.kfzwop
 
+import data.writer.SharedAxisBatch
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.screens.kfmiop.KfmiopAxisConvention
+import ui.screens.kfzw.KfzwUiMapper
 import ui.screens.kfzw.loadAxisLeftOut
 import ui.screens.kfzw.SwitchedTiming
 import ui.screens.kfzw.timingMapsWritten
@@ -61,6 +63,10 @@ data class KfzwopUiState(
     val activeMed17Mode: String = "Native",
     /** Optional target max load pushed by the unified Torque & Timing coordinator (used to rescale all 4 MED17 modes). */
     val coordinatorTargetMaxLoad: Double? = null,
+    /** An axis here is KFMIOP's recalculated one, in storage both read. */
+    val followsKfmiopAxis: Boolean = false,
+    /** What to say where this map is extrapolated past the file's load axis; a map that holds its edge counts instead. */
+    val loadExtrapolationNotice: String? = null,
     val editedXAxis: Array<Array<Double>> = arrayOf(emptyArray()),
     val editedYAxis: Array<Array<Double>> = arrayOf(emptyArray()),
     /** The map that is put on the axes above: the file's, or one that was pasted. */
@@ -116,6 +122,15 @@ object KfzwopUiMapper {
         fun rises(axis: Array<Double>) =
             axis.all { it.isFinite() } && (1 until axis.size).all { axis[it] > axis[it - 1] }
         return map.yAxis.isEmpty() || (rises(map.xAxis) && rises(map.yAxis))
+    }
+
+    /** [source] on new breakpoints as a sharer of that axis storage is written ([SharedAxisBatch.fill]). */
+    fun filled(source: Map3d, x: Array<Double>, y: Array<Double>?): AxisRescaler.RescaleResult {
+        val map = SharedAxisBatch.fill(source, x, y?.takeIf { source.yAxis.isNotEmpty() })
+        fun past(value: Double, axis: Array<Double>) = axis.isNotEmpty() && (value < axis.first() - 1e-9 || value > axis.last() + 1e-9)
+        val cells = Array(map.yAxis.size) { r -> BooleanArray(map.xAxis.size) { c -> past(map.xAxis[c], source.xAxis) || past(map.yAxis[r], source.yAxis) } }
+        val count = cells.sumOf { row -> row.count { it } }
+        return AxisRescaler.RescaleResult(map, cells, count, map.xAxis.size * map.yAxis.size - count, map.xAxis.size * map.yAxis.size)
     }
 
     /** Resolve MED17's 4 mode-specific optimal ignition variants (Native, GDI, PFI, GDI+PFI). */
@@ -193,6 +208,13 @@ class KfzwopViewModel(
     private var kfmiopSyncXAxis: Array<Double>? = null
     private var coordinatorTargetMaxLoad: Double? = null
     private var propagatedFromKfmiopX: Boolean = false
+    private var followsLoad = false
+    private var followsRpm = false
+    /** What KFMIOP last passed: the same again leaves an axis typed here since as it is. */
+    private var passedLoad: Array<Double>? = null
+    private var passedRpm: Array<Double>? = null
+    /** The load axis here is one the map only shares: it is filled as the write fills a sharer, not extrapolated. */
+    private var loadHeld = false
     private var rpmAxisFromKfmiop: Boolean = false
     private var activeMed17Mode: String = "Native"
     private var med17ModeEdits: Map<String, CellEdits> = emptyMap()
@@ -230,9 +252,9 @@ class KfzwopViewModel(
     }
 
     /** Propagates a unified Target load ceiling from [TorqueTimingViewModel] onto KFZWOP (+ KFZWOP2 / MED17 4 modes). */
-    internal fun applyTargetLoad(targetMaxLoad: Double?, sharedLoadAxis: Array<Double>? = null) {
+    internal fun applyTargetLoad(targetMaxLoad: Double?) {
         val asked = targetMaxLoad?.takeIf { it.isFinite() && it > 0.0 }
-        val leftOut = asked?.let { session.binWriter.loadAxisLeftOut(_uiState.value.kfzwopPair?.first, it) }
+        val leftOut = asked?.takeIf { !followsLoad }?.let { session.binWriter.loadAxisLeftOut(_uiState.value.kfzwopPair?.first, it) }
         _uiState.update { it.copy(loadAxisNote = leftOut) }
         val nextTarget = asked.takeIf { leftOut == null }
         val native = _uiState.value.originalKfzwop?.xAxis
@@ -245,7 +267,7 @@ class KfzwopViewModel(
             if (!propagatedFromKfmiopX && coordinatorTargetMaxLoad == null) return
             coordinatorTargetMaxLoad = null
             propagatedFromKfmiopX = false
-            if (native != null) {
+            if (native != null && !followsLoad) {
                 rebuildState { it.copy(editedXAxis = arrayOf(native.copyOf())) }
             } else {
                 rebuildState()
@@ -254,31 +276,57 @@ class KfzwopViewModel(
         }
         coordinatorTargetMaxLoad = nextTarget
         propagatedFromKfmiopX = true
-        val exactShared = sharedLoadAxis?.takeIf {
-            native != null && it.size == native.size &&
-                _uiState.value.kfzwopPair?.first?.xAxis?.address != null &&
-                _uiState.value.kfzwopPair?.first?.xAxis?.address != 0 &&
-                _uiState.value.kfzwopPair?.first?.xAxis?.address ==
-                (_uiState.value.kfmiopPair?.first?.let { d ->
-                    if (KfmiopAxisConvention.storedRpmOnX(d, platform)) d.yAxis?.address else d.xAxis?.address
-                })
-        }
-        if (exactShared != null) {
-            rebuildState { it.copy(editedXAxis = arrayOf(exactShared.copyOf())) }
-        } else if (native != null && native.size >= 2 && native.last() > native.first() && nextTarget > native.first()) {
+        if (!followsLoad && native != null && native.size >= 2 && native.last() > native.first() && nextTarget > native.first()) {
             val next = RescaleAxis.rescaleAxis(native, nextTarget)
+            loadHeld = false
             rebuildState { it.copy(editedXAxis = arrayOf(next)) }
         } else {
             rebuildState()
         }
     }
 
-    fun updateXAxis(newData: Array<Array<Double>>) {
+    /**
+     * Takes KFMIOP's recalculated breakpoints where this map reads the same axis storage, and gives them up where [load] or
+     * [rpm] (storage address to breakpoints) no longer names it. Called before [applyTargetLoad], which moves only an
+     * axis of the map's own.
+     */
+    internal fun followKfmiopAxes(load: Pair<Int, Array<Double>>?, rpm: Pair<Int, Array<Double>>?) {
+        val state = _uiState.value
+        val definition = state.kfzwopPair?.first
+        val native = state.originalKfzwop ?: return
+        val newLoad = load?.takeIf { it.first != 0 && definition?.xAxis?.address == it.first && native.xAxis.size == it.second.size }?.second
+        val newRpm = rpm?.takeIf { it.first != 0 && definition?.yAxis?.address == it.first && native.yAxis.size == it.second.size }?.second
+        val loadMoved = !newLoad.contentEquals(passedLoad)
+        val rpmMoved = !newRpm.contentEquals(passedRpm)
+        if (!loadMoved && !rpmMoved) return
+        passedLoad = newLoad
+        passedRpm = newRpm
+        val x = if (loadMoved) newLoad ?: native.xAxis.takeIf { followsLoad } else null
+        val y = if (rpmMoved) newRpm ?: native.yAxis.takeIf { followsRpm } else null
+        if (loadMoved) {
+            followsLoad = newLoad != null
+            loadHeld = followsLoad
+        }
+        if (rpmMoved) followsRpm = newRpm != null
+        rebuildState {
+            it.copy(
+                editedXAxis = x?.let { axis -> arrayOf(axis.copyOf()) } ?: it.editedXAxis,
+                editedYAxis = y?.let { axis -> arrayOf(axis.copyOf()) } ?: it.editedYAxis,
+                writeOutcome = null,
+            )
+        }
+    }
+
+    /** [sharedOnly]: the breakpoints were typed on another map of the same storage. */
+    fun updateXAxis(newData: Array<Array<Double>>, sharedOnly: Boolean = false) {
         propagatedFromKfmiopX = false
+        followsLoad = false
+        loadHeld = sharedOnly
         rebuildState { it.copy(editedXAxis = newData, writeOutcome = null) }
     }
 
     fun updateYAxis(newData: Array<Array<Double>>) {
+        followsRpm = false
         rebuildState { it.copy(editedYAxis = newData, writeOutcome = null) }
     }
 
@@ -394,6 +442,14 @@ class KfzwopViewModel(
             med17ModeEdits = emptyMap()
         }
         lastKfzwopPair = kfzwopPair
+        // A map read anew is on its own axes until KFMIOP's are passed to it again.
+        if (inputChanged) {
+            followsLoad = false
+            followsRpm = false
+            loadHeld = false
+            passedLoad = null
+            passedRpm = null
+        }
         val resolvedModeLabel = if (hasDualInjectionVariants && kfzwopPair != null) {
             med17Variants.firstOrNull { (_, d) ->
                 d != null && d.zAxis.address == kfzwopPair.first.zAxis.address
@@ -433,17 +489,30 @@ class KfzwopViewModel(
             val source = if (inputChanged) inputKfzwop?.let { Map3d(it) } else state.source
             val edits = if (inputChanged) (if (hasDualInjectionVariants) med17ModeEdits[resolvedModeLabel] else null) else state.edits
 
+            // A map on axis storage it shares is filled as the write fills every sharer (#136): linear inside the old
+            // range, the edge held past it. That is one that took KFMIOP's breakpoints, or one that only shares the axis
+            // whose breakpoints were typed here. The map whose own axis was typed or follows the target is calculated.
+            val loadStorage = kfzwopPair?.first?.xAxis?.address?.takeIf { it != 0 }
+            fun resample(input: Map3d, x: Array<Double>, y: Array<Double>?, held: Boolean): AxisRescaler.RescaleResult =
+                if (held) KfzwopUiMapper.filled(input, x, y) else SharedAxisResample.resample(input, x, y)
+            fun holds(definition: TableDefinition?) = loadHeld && loadStorage != null && definition?.xAxis?.address == loadStorage
+
             val rescaleResult = if (
                 source != null && !sourceAxesUnusable &&
                 editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty()
             ) {
                 val newXAxis = editedXAxis[0]
                 val newYAxis = if (editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()) editedYAxis[0] else null
-                runCatching { SharedAxisResample.resample(source, newXAxis, newYAxis) }.getOrNull()
+                runCatching { resample(source, newXAxis, newYAxis, loadHeld) }.getOrNull()
             } else null
 
             val calculated = rescaleResult?.rescaledMap
             val outputKfzwop = calculated?.with(edits)
+            // Past the old load axis a calculated map is extrapolated and a sharer holds its edge: each says which.
+            val loadExtrapolation = if (loadHeld || source == null || outputKfzwop == null) null else {
+                val past = outputKfzwop.xAxis.any { it > (source.xAxis.lastOrNull() ?: it) + 1e-9 || it < (source.xAxis.firstOrNull() ?: it) - 1e-9 }
+                if (past) KfzwUiMapper.pastAxisNotice(source, outputKfzwop) else null
+            }
             val med17ModeOutputs = if (hasDualInjectionVariants) {
                 val activeX = editedXAxis.firstOrNull()?.takeIf { it.isNotEmpty() }
                 val activeY = editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() }
@@ -472,7 +541,8 @@ class KfzwopViewModel(
                         val base = if (sameX && sameY) {
                             modeOrig
                         } else {
-                            runCatching { SharedAxisResample.resample(modeOrig, targetX, targetY).rescaledMap }.getOrDefault(modeOrig)
+                            val held = loadStorage != null && modeDef.xAxis?.address == loadStorage
+                            runCatching { resample(modeOrig, targetX, targetY, held).rescaledMap }.getOrDefault(modeOrig)
                         }
                         base.with(med17ModeEdits[modeLabel])
                     }
@@ -482,7 +552,7 @@ class KfzwopViewModel(
             val switched = switchedPair?.let { (definition, original) ->
                 val kept = state.switched?.takeIf { it.definition == definition && it.original == original } ?: SwitchedTiming(definition, original, Map3d(original))
                 kept.copy(calculated = if (rescaleResult == null) null else runCatching {
-                    SharedAxisResample.resample(kept.source, editedXAxis[0], editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() }).rescaledMap
+                    resample(kept.source, editedXAxis[0], editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() }, holds(definition)).rescaledMap
                 }.getOrNull())
             }
             val canWrite = cal.binLoaded && kfzwopPair != null && outputKfzwop != null && (switched == null || switched.output != null)
@@ -498,6 +568,8 @@ class KfzwopViewModel(
                 med17ModeOutputs = med17ModeOutputs,
                 activeMed17Mode = resolvedModeLabel,
                 coordinatorTargetMaxLoad = coordinatorTargetMaxLoad,
+                followsKfmiopAxis = followsLoad || followsRpm,
+                loadExtrapolationNotice = loadExtrapolation,
                 editedXAxis = editedXAxis,
                 editedYAxis = editedYAxis,
                 source = source,

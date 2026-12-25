@@ -280,6 +280,14 @@ fun TorqueTimingScreen(
                 modifier = Modifier.fillMaxWidth().testTag("torque-timing-pills"),
             )
 
+            val monitorOff = state.monitorTables.filter { it.changedCells > 0 }
+            if (state.activePill == TorqueTimingPill.KFMIOP && monitorOff.isNotEmpty()) {
+                MonitorMismatchNotice(monitorOff, onShow = {
+                    vm.selectMonitorMap(monitorOff.first().map)
+                    selectPill(TorqueTimingPill.TORQUE_MONITOR)
+                })
+            }
+
             // Active Pill Content
             when (state.activePill) {
                 TorqueTimingPill.KNOCK -> TorqueTimingKnockView(
@@ -309,6 +317,25 @@ private fun pillFromViewLabel(view: String?, state: TorqueTimingUiState): Torque
     val all = if (state.showTorqueMonitorPill) state.visibleLeadingPills + TorqueTimingPill.TORQUE_MONITOR
     else state.visibleLeadingPills
     return all.firstOrNull { state.pillLabel(it).equals(trimmed, ignoreCase = true) }
+}
+
+/** Names the monitoring maps that do not fit the file: KFMI_UM left behind cuts fuel at part throttle. */
+@Composable
+private fun MonitorMismatchNotice(off: List<MonitorTable>, onShow: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("kfmiop-monitor-warning"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StatusDot(StatusKind.Bad, size = 8.dp)
+        Text(
+            text = "The torque monitor doesn't match this file: ${off.joinToString { it.map.name }}.",
+            style = TqTheme.typography.bodySmall,
+            color = TqTheme.colors.bad,
+            modifier = Modifier.weight(1f).testTag("kfmiop-monitor-warning-text"),
+        )
+        TqOutlineButton(text = "Show", onClick = onShow, modifier = Modifier.testTag("kfmiop-monitor-show"))
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

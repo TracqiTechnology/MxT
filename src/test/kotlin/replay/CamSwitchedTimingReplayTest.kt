@@ -173,7 +173,8 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             assertEquals(z[7][2], text("$page-original-cell-7-2").toDouble(), 0.006, "$map: the file's own cell")
 
             type(page, 9, 2, z[9][2] - 4.5)
-            writePage("Write $map to Rev. 1")
+            println("DBG $map " + pageBandText())
+            writePage()
             val after = draft.readBytes()
             val written = table(map).z.values(after)
             assertEquals(listOf(z[5][8] - 3.0, z[9][2] - 4.5), listOf(written[5][8], written[9][2]), "$map: as typed")

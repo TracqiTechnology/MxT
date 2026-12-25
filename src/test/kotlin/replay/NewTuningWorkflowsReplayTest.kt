@@ -264,7 +264,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
                 CalibrationMapSlot.KFZW.storageKey,
                 parseFromDisk(r1, defs),
             )!!.second
-            safeClick("kfzw-tab-knock-overlay")
+            safeClick("torque-timing-pill-knock")
             waitUntil(timeoutMillis = WAIT_MS) {
                 onAllNodesWithTag("kfzw-knock-summary", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }

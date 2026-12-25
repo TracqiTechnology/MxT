@@ -12,6 +12,10 @@ internal fun KfzwNotices(
     onApplyYAxis: (Array<Double>) -> Unit,
 ) {
     val multi = !switched && state.useMultiSwitchMode
+    // With the switch maps in use, or in the file, a change to the native KFZW does nothing.
+    if (!switched && (multi || (state.isDs1MapSwitch && !state.kfmiopIsScalar))) {
+        PageNotice("DS1 reads its switch maps, not native KFZW.", "kfzw-ds1-notice")
+    }
     state.loadAxisNote?.let { PageNotice(it, "kfzw-load-axis-left") }
     if (!multi) state.pastAxisNotice?.let { PageNotice(it, "kfzw-past-axis-notice") }
     val warning = if (multi) state.switchUpwardExtrapolationWarning else state.singleUpwardExtrapolationWarning

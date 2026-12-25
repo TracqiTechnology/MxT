@@ -129,7 +129,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             waitUntil(timeoutMillis = 30_000) {
                 onAllNodesWithTag("step-TORQUE_TIMING").fetchSemanticsNodes().any {
                     it.config.getOrNull(SemanticsProperties.Selected) == true
-                } && tagExists("kfzw-tab-knock-overlay")
+                } && tagExists("torque-timing-pill-knock")
             }
             assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
         }

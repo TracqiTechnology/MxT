@@ -119,6 +119,9 @@ class TorqueTimingCoordinatorTest {
             Draft(carId = "s4", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH)
         )
         val writer = FakeBinWriteGateway(target)
+        // The load axes are 16-bit, as on KFMIOP: the fake's default range for "%" is the torque maximum.
+        val torqueRange = writer.encodableRangeResolver
+        writer.encodableRangeResolver = { axis -> if (axis.id == "x" && axis.unit == "%") 0.0..1535.9765625 else torqueRange(axis) }
         val workspace = FakeSharedAxisWorkspace()
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, writer, settings, workspace))

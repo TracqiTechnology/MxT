@@ -1,5 +1,7 @@
 package ui.screens.replay
 
+import replay.clickPageWrite
+import replay.pageWriteLabel
 import replay.pageWriteButton
 import replay.pageWriteMatcher
 import replay.pageStatus
@@ -30,6 +32,7 @@ import ui.navigation.NavigationState
 import ui.screens.torquetiming.TorqueTimingScreen
 import ui.theme.MxTTheme
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -97,9 +100,9 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
             waitForIdle()
             mainClock.advanceTimeBy(300)
             waitForIdle()
-            onNode(hasText("Write KFZW to Rev. 1") and hasClickAction()).performClick()
-            waitForIdle()
-            onNode(hasText("Yes") and hasClickAction()).performClick()
+            assertEquals("Write KFZW to Rev. 1", pageWriteLabel())
+            clickPageWrite()
+            onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
             assertTrue(pageStatus().contains("outside 8-bit signed range"), "the refused write's reason is showing")
             val rowBefore = writeRowHeight()

@@ -61,7 +61,6 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         val xdf: () -> File,
         val profileOption: Int?,
         val tab: String,
-        val writeLabel: String,
         val offset: Long,
         val stockBytes: ByteArray,
         val firstBytes: ByteArray,
@@ -88,7 +87,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         label = label,
         bin = { File(PROJECT_ROOT, "example/me7/bin/$binName") },
         xdf = { File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf") },
-        profileOption = null, tab = "KFMIOP", writeLabel = "KFMIOP + KFMIRL", offset = 0x12B1C,
+        profileOption = null, tab = "KFMIOP", offset = 0x12B1C,
         stockBytes = byteArrayOf(0x20, 0x4E), firstBytes = byteArrayOf(0x40, 0x51), firstText = "5200", firstRpm = 5200.0,
         stockText = "5000.00", secondBytes = byteArrayOf(0xD0.toByte(), 0x52), secondText = "5300",
         sharedAxis = true, mapTitle = "KFMIOP",
@@ -99,7 +98,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         label = label,
         bin = { PrivateTestData.file(binRel) },
         xdf = { PrivateTestData.file("example/med17/404E/404E_normal.xdf") },
-        profileOption = 0, tab = "KFLMIOP", writeLabel = "KFLMIOP + KFLMIRL", offset = 0x4FCD6,
+        profileOption = 0, tab = "KFLMIOP", offset = 0x4FCD6,
         stockBytes = byteArrayOf(0xF0.toByte(), 0x55), firstBytes = byteArrayOf(0x20, 0x4E), firstText = "5000", firstRpm = 5000.0,
         stockText = "5500.00", secondBytes = byteArrayOf(0xB0.toByte(), 0x4F), secondText = "5100",
         sharedAxis = false, mapTitle = "Opt eng tq",
@@ -117,7 +116,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         label = "MED9 stock",
         bin = { File(PROJECT_ROOT, "example/med9/MED9_STOCK.bin") },
         xdf = { File(PROJECT_ROOT, "example/med9/1K090711S.xdf") },
-        profileOption = null, tab = "KFMIOP", writeLabel = "KFMIOP + KFMIRL", offset = 0x1CD68A,
+        profileOption = null, tab = "KFMIOP", offset = 0x1CD68A,
         stockBytes = byteArrayOf(0x4E, 0x20), firstBytes = byteArrayOf(0x51, 0x40), firstText = "5200", firstRpm = 5200.0,
         stockText = "5000.00", secondBytes = byteArrayOf(0x52, 0xD0.toByte()), secondText = "5300",
         sharedAxis = false, mapTitle = "Optimal Engine Torque (KFMIOP)",
@@ -178,8 +177,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
     }
 
     private fun SkikoComposeUiTest.clickWrite(case: Case) {
-        onNode(hasText("Write ${case.writeLabel} to Rev. 1") and hasClickAction()).performClick()
-        waitForIdle()
+        clickPageWrite()
     }
 
     private fun flow(case: Case) {
@@ -201,7 +199,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             // No draft yet: Calibration shows the target-less button and the reason
             openWriteTab(case)
             waitForCell(case.stockText)
-            onNode(hasText("Write ${case.writeLabel}") and hasClickAction()).assertIsNotEnabled()
+            pageWriteButton().assertIsNotEnabled()
             assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
 
             // Create draft from R0 (the bar offers it on Calibration)
@@ -247,7 +245,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             showWritten = { openWriteTab(case); waitForCell("%.2f".format(java.util.Locale.ROOT, case.firstRpm)) },
             assertViewOnly = {
                 waitUntil(timeoutMillis = WAIT_MS) { runCatching { text("write-target-reason") }.getOrNull() == "Create a draft from Rev. 1 to write" }
-                onNode(hasText("Write ${case.writeLabel}") and hasClickAction()).assertIsNotEnabled()
+                pageWriteButton().assertIsNotEnabled()
             },
         )
     }
@@ -318,7 +316,8 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         val request = "kfmirl-calculated-cell-3-${irl.cols - 1}"
         val typed = "%.2f".format(java.util.Locale.ROOT, text(request).toDouble() + 5)
         editCell(request, typed)
-        onNode(hasText("Write ${irl.label} to Rev. 1") and hasClickAction()).assertIsEnabled()
+        assertEquals("Write ${irl.label} to Rev. 1", pageWriteLabel(), "(b) only ${irl.label} differs from the draft")
+        pageWriteButton().assertIsEnabled()
         pressPageWrite()
         mainClock.autoAdvance = false
         confirmWrite()

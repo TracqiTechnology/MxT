@@ -123,20 +123,8 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             val diskKrkte = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KRKTE, "KRKTE").zAxis[0][0]
             assertEquals(expectedKrkte, diskKrkte, 0.0002, "Comma-decimal KRKTE persisted on disk")
 
-            // 2. KFMIOP typed with comma decimals ("4500,5", "4200,5") + comma RPM axis edit ("7600,0")
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4500,5")
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("4200,5")
-            waitForIdle()
-            editCell("kfmiop-output-y_cell_0_15", "7600,0")
-            clickPageWrite()
-            confirm("Write anyway")
-            assertEquals("Written successfully", pageStatus())
-            val diskIop = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KFMIOP, "KFMIOP")
-            assertEquals(7600.0, diskIop.yAxis[15], 1.0, "Comma-decimal KFMIOP RPM[15] persisted on disk")
-            assertTrue(diskIop.xAxis[10] > 370.0, "Comma-decimal KFMIOP 4500,5/4200,5 mbar rescaled load > 370%")
-
-            // 3. KFZW upward-extrapolation safety warning: positive slope triggers BOTH card + dialog warning
+            // 3. (before 2: the KFMIOP write takes KFZW to the new loads, and the warning is measured against the file)
+            // KFZW upward-extrapolation safety warning: positive slope triggers BOTH card + dialog warning
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             assertFalse(exists("kfzw-upward-extrap-warning"), "Stock KFZW has no upward-extrapolation warning")
             editCell("kfzw-input-x_cell_0_11", "390,0")
@@ -166,6 +154,19 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             val diskZw = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KFZW, "KFZW")
             assertEquals(390.0, diskZw.xAxis[11], 0.5, "Comma-decimal KFZW load[11]=390% on disk")
             assertEquals(listOf(9.0, -2.25), diskZw.zAxis[15].takeLast(2), "KFZW on disk is what was typed")
+
+            // 2. KFMIOP typed with comma decimals ("4500,5", "4200,5") + comma RPM axis edit ("7600,0")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4500,5")
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("4200,5")
+            waitForIdle()
+            editCell("kfmiop-output-y_cell_0_15", "7600,0")
+            clickPageWrite()
+            confirm("Write anyway")
+            assertEquals("Written successfully", pageStatus())
+            val diskIop = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KFMIOP, "KFMIOP")
+            assertEquals(7600.0, diskIop.yAxis[15], 1.0, "Comma-decimal KFMIOP RPM[15] persisted on disk")
+            assertTrue(diskIop.xAxis[10] > 370.0, "Comma-decimal KFMIOP 4500,5/4200,5 mbar rescaled load > 370%")
 
             // 4. Tools -> Axis Rescaler with comma-decimal axis & map entries
             openSection("Tools")
