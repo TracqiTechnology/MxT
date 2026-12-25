@@ -115,6 +115,12 @@ internal fun A2lToEcuPage(desk: LoggerDesk, car: Car?, current: EcuFile?, onBack
             state.error?.let {
                 Text(it, style = type.bodyMedium, color = colors.coral, modifier = Modifier.padding(vertical = 8.dp).testTag("a2l-ecu-error"))
             }
+            if (state.entries.isEmpty() && !state.parsing && state.error == null) {
+                Text(
+                    "Choose an A2L to list its variables.",
+                    style = type.bodyMedium, color = colors.text3, modifier = Modifier.padding(top = 16.dp).testTag("a2l-ecu-empty"),
+                )
+            }
             if (state.entries.isNotEmpty()) {
                 SignalTable(state.entries, state.filter, Modifier.weight(1f))
             }

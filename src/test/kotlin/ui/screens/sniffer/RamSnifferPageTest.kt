@@ -1,5 +1,6 @@
 package ui.screens.sniffer
 
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -196,6 +197,24 @@ class RamSnifferPageTest : ReplayTestBase() {
             waitUntil(timeoutMillis = 30_000) { sniffer.scans == 2 }
             waitForIdle()
             assertEquals("Rev. 1 · 8D0907551M-0002", textsUnderTag("sniffer-target").first())
+        }
+    }
+
+    @Test
+    fun `a revision saved from a draft is named by its own name, and the page says the tool is ALPHA`() {
+        run(FakeSniffer()) {
+            assertTrue(onAllNodesWithText("ALPHA").fetchSemanticsNodes().isNotEmpty(), "the ALPHA badge")
+
+            // A finished draft's BIN is named after its own number.
+            val draftBin = File(temp, "R1.bin")
+            File("example/me7/bin/8D0907551M-0002.bin").copyTo(draftBin)
+            val fixture = ReplayHarness.currentFixture()
+            fixture.store.importRevision(
+                fixture.openCar!!.id, draftBin, "Boost up", LocalDate.of(2026, 1, 2), onTheCar = true,
+            )
+            waitUntil(timeoutMillis = 30_000) { textsUnderTag("sniffer-target").first() != "Rev. 0 · 8D0907551M-0002" }
+            waitForIdle()
+            assertEquals("Rev. 1 · Boost up", textsUnderTag("sniffer-target").first())
         }
     }
 }

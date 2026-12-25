@@ -299,6 +299,14 @@ class LoggerDeskTest {
             assertEquals(File(dir, "second.ecu").absolutePath, after.uiState.value.ecuFile)
             assertEquals("", after.uiState.value.cfgFile, "a selection the user made is not replaced")
             assertEquals(setOf("rl_w"), after.uiState.value.selectedVariableNames)
+
+            after.setSelectedVariableNames(emptySet())
+            after.setCfgFile(File(dir, "mine.cfg").absolutePath)
+            advanceUntilIdle()
+            after.setSelectedVariableNames(emptySet())
+            after.adoptEcu(File(dir, "third.ecu"), File(dir, "made_basic.cfg"))
+            advanceUntilIdle()
+            assertEquals(File(dir, "mine.cfg").absolutePath, after.uiState.value.cfgFile, "a .cfg the user chose stays")
             after.close()
             scope.close()
         } finally {
@@ -396,6 +404,60 @@ class LoggerDeskTest {
             advanceUntilIdle()
             assertEquals(connects, logger.connectConfigs.size)
             assertEquals(2, logger.startCount)
+            scope.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
+
+    @Test
+    fun `a changed pick is connected again before recording, and nothing records when that fails`() = runTest {
+        val rig = rig()
+        try {
+            val scope = rig.openCar()
+            val vm = rig.vm(scope)
+            val logger = FakeLoggerManager()
+            vm.bindContext(EcuPlatform.ME7, logger)
+            vm.setSelectedVariableNames(setOf("nmot"))
+            vm.connect()
+            advanceUntilIdle()
+
+            vm.setSelectedVariableNames(setOf("rl_w"))
+            var connectsWhenReady = 0
+            vm.startLogging { connectsWhenReady = logger.connectConfigs.size }
+            advanceUntilIdle()
+            assertEquals(1, logger.disconnectCount)
+            assertEquals(2, connectsWhenReady, "the recording is prepared once the new pick is connected")
+
+            vm.stopLogging()
+            vm.setSelectedVariableNames(setOf("wped_w"))
+            logger.refuseConnect = true
+            var prepared = false
+            vm.startLogging { prepared = true }
+            advanceUntilIdle()
+            assertEquals(3, logger.connectConfigs.size)
+            assertTrue(!prepared)
+            assertEquals(1, logger.startCount)
+            scope.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
+
+    @Test
+    fun `Standard UDS connects with the chosen standard channels`() = runTest {
+        val rig = rig()
+        try {
+            val scope = rig.openCar()
+            val vm = rig.vm(scope)
+            val logger = FakeLoggerManager()
+            vm.bindContext(EcuPlatform.MED17, logger)
+            vm.selectLoggerMode(LoggerMode.NATIVE_UDS)
+            vm.setSelectedVariableNames(setOf("from_an_ecu"))
+            vm.setSelectedStandardDidNames(setOf("Engine speed"))
+            vm.connect()
+            advanceUntilIdle()
+            assertEquals(listOf("Engine speed"), logger.connectConfigs.single().selectedVariableNames)
             scope.close()
         } finally {
             rig.koin.close()

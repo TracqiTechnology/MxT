@@ -963,8 +963,15 @@ class FakeLoggerManager : LoggerManager {
     var stopCount = 0
     var disconnectCount = 0
 
+    /** Makes the next Connect fail, as an ECU that does not answer does. */
+    var refuseConnect = false
+
     override suspend fun connect(config: LoggerConfig) {
         connectConfigs += config
+        if (refuseConnect) {
+            _status.value = LoggerStatus.ERROR
+            return
+        }
         _status.value = LoggerStatus.CONNECTED
         _statusMessage.value = "Connected (${config.loggerMode.name})"
     }

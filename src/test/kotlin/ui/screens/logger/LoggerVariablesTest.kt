@@ -116,6 +116,11 @@ class LoggerVariablesTest : ReplayTestBase() {
             val afterBasic = textUnderTag("logger-variables-count")!!
             press("logger-preset-ldrpid")
             onNodeWithTag("logger-variable-rl_w").assertIsOn()
+            press("logger-clear-all")
+            press("logger-preset-ldrpid")
+            assertTrue(!textUnderTag("logger-variables-count")!!.endsWith(" 0 logged"), "LDRPID ticks channels of its own")
+            press("logger-clear-all")
+            press("logger-preset-basic")
             val logged = { text: String -> text.substringAfter("· ").substringBefore(" ").toInt() }
             assertTrue(logged(afterBasic) > 1, afterBasic)
             assertTrue(logged(textUnderTag("logger-variables-count")!!) >= logged(afterBasic), "presets never untick")
@@ -169,5 +174,14 @@ class LoggerVariablesTest : ReplayTestBase() {
     private companion object {
         const val STANDARD_CHANNELS = 26
         const val STANDARD_DEFAULTS = 20
+    }
+
+    @Test
+    fun `MED17 offers Make from an A2L once it reads RAM addresses`() = variables(EcuPlatform.MED17) {
+        press("logger-tab-connection")
+        press("logger-uds-method-RAM_ADDRESS_2C")
+        press("logger-tab-variables")
+        assertTrue(tagExists("logger-ecu-choose") && tagExists("logger-ecu-from-a2l"))
+        assertTrue(!tagExists("logger-ecu-from-bin"), "MED17 has no sniffer")
     }
 }

@@ -1,5 +1,6 @@
 package ui.screens.logger
 
+import data.profile.ConfigurationProfile
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -238,6 +239,58 @@ class LoggerPageTest : ReplayTestBase() {
                 assertTrue(!tagExists("logger-state"), "the Logger is left")
                 val screen = nav.screen
                 assertTrue((screen as? AppScreen.Car)?.section is CarSection.Calibration, "into Calibration: $screen")
+            }
+        }
+    }
+
+    private fun SkikoComposeUiTest.recordTo(rows: String, replayed: File) {
+        openLoggerConnection()
+        typeInto("ME7Logger.exe", "C:\\ME7Logger\\ME7Logger.exe")
+        typeInto(".ecu File", ecu.absolutePath)
+        typeInto(".cfg File", replayed.absolutePath)
+        click("Connect")
+        awaitText("logger-state", "Connected")
+        click("Start logging")
+        backToLoggerPage()
+        awaitText("logger-rows", rows)
+    }
+
+    @Test
+    fun `a running pull long enough to count still has one row, and Stop ends the recording`() {
+        LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
+            // Held 15 rows into the second pull.
+            val mock = MockLoggerProcess(replayDelayMs = 3, holdAfterSamples = 40)
+            val replayed = twoPulls()
+            run(car, mock) {
+                recordTo("40 rows", replayed)
+                assertEquals(listOf("2", "3rd gear", "2,500 rpm → now", "Recording"), textsUnderTag("logger-pull-recording"))
+                assertTrue(!tagExists("logger-pull-2"), "the pull being driven is not listed a second time")
+
+                press("logger-stop")
+                awaitText("logger-state", "Saved to Rev. 0")
+                assertEquals(LoggerStatus.CONNECTED, mock.status.value)
+            }
+        }
+    }
+
+    @Test
+    fun `the saved recording counts its pulls by the car's log headers, as the list under it does`() {
+        LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
+            // A throttle header naming a channel that never reaches the WOT angle: no sample is part of a pull.
+            car.fixture.store.updateCar(car.id) {
+                val settings = it.setup.settings ?: ConfigurationProfile()
+                it.copy(
+                    setup = it.setup.copy(
+                        settings = settings.copy(logHeaders = settings.logHeaders + ("THROTTLE_PLATE_ANGLE_HEADER" to "zwout")),
+                    ),
+                )
+            }
+            val mock = MockLoggerProcess(replayDelayMs = 3)
+            val replayed = twoPulls()
+            run(car, mock) {
+                recordTo("45 rows", replayed)
+                awaitText("logger-state", "Saved to Rev. 0")
+                assertEquals(textUnderTag("logger-pulls-count"), textUnderTag("logger-saved-pulls"))
             }
         }
     }

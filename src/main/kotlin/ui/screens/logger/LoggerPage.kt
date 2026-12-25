@@ -1,5 +1,11 @@
 package ui.screens.logger
 
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.border
+import androidx.compose.foundation.LocalIndication
+import data.contract.Me7LogFileContract.Header
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -115,7 +121,7 @@ internal fun LoggerPage(
     ) {
         LoggerHeader(state, vm)
         state.openCar?.let { LogsGoToPlate(it, state, recording) }
-        RecordingPlate(state, vm, watch, recording, onOpenPlotter, gearHeaders(logHeaders))
+        RecordingPlate(state, vm, watch, recording, onOpenPlotter, logHeaders)
         if (state.variables.isNotEmpty()) {
             PullsPlate(
                 state.variables, state.pullSamples, state.minThrottleAngle, logHeaders,
@@ -301,14 +307,27 @@ private fun Revision.menuState(): String {
     }
 }
 
+private const val DISABLED_ALPHA = 0.45f
+
 @Composable
 private fun RevisionRow(number: Int, name: String, state: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val colors = TqTheme.colors
     val type = TqTheme.typography
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
     Row(
         Modifier.fillMaxWidth()
             .background(if (selected) colors.violetFill else Color.Transparent)
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .then(if (focused) Modifier.border(2.dp, colors.text) else Modifier)
+            .alpha(if (enabled) 1f else DISABLED_ALPHA)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
             .testTag("logger-revision-row-$number")
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -329,7 +348,7 @@ private fun RecordingPlate(
     watch: RecordingCoordinator.Watch?,
     recording: LoggerRecording,
     onOpenPlotter: ((String) -> Unit)?,
-    gearHeaders: List<String>,
+    logHeaders: Map<Header, String>,
 ) {
     val colors = TqTheme.colors
     val type = TqTheme.typography
@@ -382,14 +401,14 @@ private fun RecordingPlate(
             if (saved != null && state.openedLogVariables == null && state.pullSamples.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     RecordingCounts(state)
-                    val found = remember(state.variables, state.pullSamples.size, state.minThrottleAngle) {
-                        LogPulls.of(state.variables, state.pullSamples, state.minThrottleAngle) as? LogPulls.Result.Found
+                    val found = remember(state.variables, state.pullSamples.size, state.minThrottleAngle, logHeaders) {
+                        LogPulls.of(state.variables, state.pullSamples, state.minThrottleAngle, logHeaders) as? LogPulls.Result.Found
                     }
-                    found?.let { Text(goodPulls(it.good), style = type.bodyMedium, color = colors.text2) }
+                    found?.let { Text(goodPulls(it.good), Modifier.testTag("logger-saved-pulls"), style = type.bodyMedium, color = colors.text2) }
                 }
             }
             if (state.variables.isNotEmpty()) {
-                LoggerTiles(state.variables, state.latestSample, gearHeaders)
+                LoggerTiles(state.variables, state.latestSample, gearHeaders(logHeaders))
                 BoostChart(state.variables, state.pullSamples.ifEmpty { state.recentSamples })
             }
         }

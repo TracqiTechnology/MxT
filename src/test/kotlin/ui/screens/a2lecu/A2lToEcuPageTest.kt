@@ -1,5 +1,6 @@
 package ui.screens.a2lecu
 
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.onNodeWithTag
@@ -129,6 +130,15 @@ class A2lToEcuPageTest : ReplayTestBase() {
             waitUntil(timeoutMillis = 30_000) { textsUnderTag("a2l-ecu-source").firstOrNull() == "other.a2l" }
             waitForIdle()
             assertEquals(2, tools.parses)
+        }
+    }
+
+    @Test
+    fun `the page says the maker is ALPHA`() {
+        run(FakeA2lTools(), FakeFileChooser()) {
+            press("logger-edit-signals")
+            press("logger-ecu-from-a2l")
+            assertTrue(onAllNodesWithText("ALPHA").fetchSemanticsNodes().isNotEmpty(), "the ALPHA badge")
         }
     }
 }

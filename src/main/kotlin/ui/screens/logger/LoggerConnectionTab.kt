@@ -171,7 +171,10 @@ internal fun ConnectionTab(
                         val ftdiOptions = listOf("serial" to "Serial Number", "description" to "Description", "location" to "USB Location")
                         for ((key, label) in ftdiOptions) {
                             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                RadioButton(selected = ftdiMode == key, onClick = { onFtdiModeChange(key) })
+                                RadioButton(
+                                    selected = ftdiMode == key, onClick = { onFtdiModeChange(key) },
+                                    modifier = Modifier.semantics { contentDescription = "Use $label" },
+                                )
                                 LogField(
                                     label, if (ftdiMode == key) ftdiValue else "",
                                     { if (ftdiMode == key) onFtdiValueChange(it) }, 300.dp, enabled = ftdiMode == key,
@@ -202,46 +205,27 @@ internal fun ConnectionTab(
                         val env = pcanStatus
                         val (pcanHint, pcanColor) = when {
                             env == null -> "Checking PEAK PCAN driver..." to colors.text2
-                            env.driverLoaded && env.connectedChannels.any { it.isConnectable } -> env.hintMessage to colors.lime
-                            env.driverLoaded -> env.hintMessage to colors.amber
+                            env.driverLoaded && env.connectedChannels.any { it.isConnectable } -> env.hintMessage to colors.ok
+                            env.driverLoaded -> env.hintMessage to colors.warn
                             else -> env.hintMessage to colors.text2
                         }
                         Text(pcanHint, style = type.bodySmall, color = pcanColor, modifier = Modifier.testTag("logger-pcan-status"))
 
                         // PCAN USB Channel selector (PCAN-USB 1..8) + Refresh
-                        var pcanMenuOpen by remember { mutableStateOf(false) }
-                        val selectedInfo = env?.channels?.firstOrNull { it.channel.id == pcanChannel }
-                        val selectedChannel = PcanChannel.fromId(pcanChannel)
-                        val channelLabel = buildString {
-                            append(selectedChannel.displayName)
-                            if (selectedInfo != null) append(" (${selectedInfo.state.label})")
-                        }
+                        val channels = env?.channels?.takeIf { it.isNotEmpty() }
+                            ?: PcanChannel.entries.map { PcanChannelInfo(it, PcanChannelState.UNAVAILABLE) }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Labelled("PCAN Channel") {
                                 TqPicker(
-                                    value = channelLabel,
-                                    expanded = pcanMenuOpen,
-                                    onExpandedChange = { pcanMenuOpen = it },
+                                    options = channels.map { it.channel.id },
+                                    selected = pcanChannel,
+                                    onSelect = onPcanChannelChange,
                                     modifier = Modifier.testTag("logger-pcan-channel"),
-                                ) {
-                                    val options = env?.channels?.takeIf { it.isNotEmpty() }
-                                        ?: PcanChannel.entries.map { PcanChannelInfo(it, PcanChannelState.UNAVAILABLE) }
-                                    options.forEach { info ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    "${info.channel.displayName} — ${info.state.label}",
-                                                    style = type.bodySmall,
-                                                    color = if (info.isConnectable) colors.lime else colors.text,
-                                                )
-                                            },
-                                            onClick = {
-                                                onPcanChannelChange(info.channel.id)
-                                                pcanMenuOpen = false
-                                            },
-                                        )
-                                    }
-                                }
+                                    label = { id ->
+                                        val state = env?.channels?.firstOrNull { it.channel.id == id }?.state
+                                        PcanChannel.fromId(id).displayName + (state?.let { " (${it.label})" } ?: "")
+                                    },
+                                )
                             }
                             TqQuietLink("Refresh PCAN adapters", onRefreshPcan)
                         }
@@ -321,7 +305,7 @@ internal fun ConnectionTab(
                     )
                     TqOutlineButton("Disconnect", onDisconnect, size = TqButtonSize.MEDIUM)
                 }
-                LoggerStatus.LOGGING -> TqPrimaryButton("Stop", onStopLogging, size = TqButtonSize.MEDIUM)
+                LoggerStatus.LOGGING -> TqOutlineButton("Stop", onStopLogging, size = TqButtonSize.MEDIUM)
                 LoggerStatus.CONNECTING -> {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                     Text("Connecting...", style = type.bodyMedium, color = colors.text)
@@ -371,7 +355,7 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 @Composable
 private fun LogField(label: String, value: String, onChange: (String) -> Unit, width: Dp, enabled: Boolean = true) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = TqTheme.typography.labelSmall, color = TqTheme.colors.text3)
+        Kicker(label)
         TqPillField(value, onChange, Modifier.width(width).semantics { contentDescription = label }, enabled = enabled)
     }
 }

@@ -41,6 +41,7 @@ import ui.components.LocalFileChooser
 import ui.components.tq.Plate
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPrimaryButton
 import ui.components.tq.TqPicker
 import ui.components.tq.TqSearchField
 import ui.components.tq.TqTableCell
@@ -145,8 +146,11 @@ internal fun VariablesTab(
                         style = type.titleMedium, color = colors.text, modifier = Modifier.testTag("logger-variables-empty"),
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        entries.forEach { entry ->
-                            TqOutlineButton(entry.label, entry.run, Modifier.testTag(entry.tag), size = TqButtonSize.MEDIUM)
+                        entries.forEachIndexed { i, entry ->
+                            val tag = Modifier.testTag(entry.tag)
+                            // Choosing a file is the step most cars take; the two makers are the way out without one.
+                            if (i == 0) TqPrimaryButton(entry.label, entry.run, tag, size = TqButtonSize.MEDIUM)
+                            else TqOutlineButton(entry.label, entry.run, tag, size = TqButtonSize.MEDIUM)
                         }
                     }
                 }

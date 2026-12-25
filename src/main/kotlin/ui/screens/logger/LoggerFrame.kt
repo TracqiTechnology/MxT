@@ -117,9 +117,9 @@ private fun StripDestination(car: Car, recordingTarget: Int?) {
         Kicker("Logs go to")
         when {
             destination.unassigned -> Text("${car.name} (no BIN yet)", style = type.bodyMedium, color = colors.text)
-            revision == null -> Text("No revision on the car", style = type.bodyMedium, color = colors.amber)
+            revision == null -> Text("No revision on the car", style = type.bodyMedium, color = colors.warn)
             else -> {
-                Text(revLabel(revision.number), style = type.titleMedium, color = colors.lime)
+                Text(revLabel(revision.number), style = type.titleMedium, color = colors.ok)
                 Text(
                     revision.name + if (revision.onTheCar) " · On the car" else "",
                     style = type.bodyMedium, color = colors.text2,
@@ -132,5 +132,5 @@ private fun StripDestination(car: Car, recordingTarget: Int?) {
 /** Shown while Ctrl+Shift+D replays the example logs. */
 @Composable
 internal fun DevModeNote() {
-    Text("DEV MODE — Ctrl+Shift+D to stop", style = TqTheme.typography.labelSmall, color = TqTheme.colors.amber)
+    Text("DEV MODE — Ctrl+Shift+D to stop", style = TqTheme.typography.labelSmall, color = TqTheme.colors.warn)
 }

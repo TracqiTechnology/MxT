@@ -17,16 +17,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -118,6 +115,12 @@ internal fun RamSnifferPage(desk: LoggerDesk, car: Car?, current: EcuFile?, onBa
             state.error?.let {
                 Text(it, style = type.bodyMedium, color = colors.coral, modifier = Modifier.padding(top = 8.dp).testTag("sniffer-error"))
             }
+            if (results == null && !state.building && !state.scanning && state.error == null) {
+                Text(
+                    "Choose a reference and its BIN to find its variables in the target BIN.",
+                    style = type.bodyMedium, color = colors.text3, modifier = Modifier.padding(top = 16.dp).testTag("sniffer-empty"),
+                )
+            }
             if (results != null) {
                 FlowRow(
                     Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -179,31 +182,28 @@ private fun FilePill(file: File?, tag: String, onChoose: () -> Unit) {
 @Composable
 private fun TargetPicker(car: Car?, target: Int?, onChoose: (Int) -> Unit) {
     val revisions = car?.revisions.orEmpty().sortedByDescending { it.number }
-    var menu by remember { mutableStateOf(false) }
     fun name(number: Int): String {
         val revision = revisions.firstOrNull { it.number == number } ?: return revLabel(number)
-        return "${revLabel(number)} · ${File(revision.sourceFileName).nameWithoutExtension}"
+        val file = File(revision.sourceFileName).nameWithoutExtension
+        // A finished draft's BIN is named after its own number, which the label already says.
+        return "${revLabel(number)} · ${if (file == "R$number") revision.name else file}"
     }
     val chosen = target ?: revisions.firstOrNull { it.onTheCar }?.number
-    TqPicker(
-        value = when {
-            revisions.isEmpty() -> "No BIN in this car"
-            chosen == null -> "Choose a revision"
-            else -> name(chosen)
-        },
-        expanded = menu,
-        onExpandedChange = { menu = it },
+    TqPicker<Int?>(
+        options = revisions.map { it.number },
+        selected = chosen,
+        onSelect = { number -> number?.let(onChoose) },
         modifier = Modifier.testTag("sniffer-target"),
+        label = { number ->
+            when {
+                revisions.isEmpty() -> "No BIN in this car"
+                number == null -> "Choose a revision"
+                else -> name(number)
+            }
+        },
         enabled = revisions.isNotEmpty(),
-    ) {
-        revisions.forEach { revision ->
-            DropdownMenuItem(
-                text = { Text(name(revision.number), style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text) },
-                onClick = { menu = false; onChoose(revision.number) },
-                modifier = Modifier.testTag("sniffer-target-${revision.number}"),
-            )
-        }
-    }
+        optionTag = { "sniffer-target-$it" },
+    )
 }
 
 @Composable

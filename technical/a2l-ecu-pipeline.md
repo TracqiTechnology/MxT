@@ -1,7 +1,7 @@
 # A2L → ECU Generator Pipeline
 
 > **Purpose:** Convert a DAMOS A2L (ASAP2) file into an ME7Logger-compatible `.ecu` characteristics file and two `.cfg` log configurations.
-> **Platforms:** the tool is offered for ME7, MED9 and MED17 cars (`ToolsTab.A2L_GENERATOR`). It is hidden on Motronic. It carries the ALPHA badge.
+> **Platforms:** the maker is offered for ME7, MED9 and MED17 cars (`EcuFileSource.A2L`), under Logger › Variables › Make from an A2L. It is hidden on Motronic.
 > **Source:** `A2lParser`, `A2lModel.kt` (`A2lCompuMethod`, `A2lMeasurement`, `EcuEntry`, `EcuConversion`), `EcuWriter` and `A2lToEcuPage`.
 > **Related:** [README](../README.md#a2l--ecu-generator) for the user-level walkthrough; [MED9 Tuning Workflow](med9/med9-tuning-workflow.md) for where the files are used.
 
