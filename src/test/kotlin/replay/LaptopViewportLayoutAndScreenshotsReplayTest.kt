@@ -13,6 +13,7 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -283,7 +284,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             val titles = listOf("Logged load (%)", "Load to ask for (%, editable)").map { onNode(hasText(it)).fetchSemanticsNode().boundsInRoot }
             assertEquals(titles[0].top, titles[1].top)
             assertTrue(titles[0].right <= titles[1].left, "the titles $titles overlap")
-            val name = onNode(hasText("R1.bin")).fetchSemanticsNode().boundsInRoot
+            val name = onNode(hasText("R1.bin") and !hasTestTag("draft-context-bin")).fetchSemanticsNode().boundsInRoot
             assertTrue(name.width > name.height, "the file's name in the write section is squeezed to $name")
             captureAndAudit("me7_23_intake_temp")
 
