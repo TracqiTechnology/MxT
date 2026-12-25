@@ -21,6 +21,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +79,8 @@ internal fun RamSnifferPage(desk: LoggerDesk, car: Car?, current: EcuFile?, onBa
     val swNumber = state.swNumber ?: current?.swNumber.orEmpty()
     val engineId = state.engineId ?: current?.engineId.orEmpty()
     val results = state.results
+    val onTheCar = car?.revisions?.firstOrNull { it.onTheCar }?.number
+    LaunchedEffect(onTheCar) { desk.followCar() }
 
     Column(Modifier.fillMaxSize().padding(16.dp).testTag("sniffer-page"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         VariablesSubPageHeader("Find addresses in a BIN", onBack)

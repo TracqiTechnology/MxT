@@ -61,7 +61,7 @@ internal fun A2lToEcuPage(desk: LoggerDesk, car: Car?, current: EcuFile?, onBack
     val colors = TqTheme.colors
     val type = TqTheme.typography
     val carA2l = remember(car?.definitions?.a2l) { car?.definitions?.a2l?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile } }
-    LaunchedEffect(carA2l) { if (carA2l != null && desk.a2l.value.source == null) desk.chooseA2l(carA2l) }
+    LaunchedEffect(carA2l) { carA2l?.let(desk::followCarA2l) }
 
     val partNumber = state.partNumber ?: car?.partNumber.orEmpty()
     val swNumber = state.swNumber ?: current?.swNumber.orEmpty()

@@ -10,6 +10,7 @@ import domain.port.A2lToolsGateway
 import org.koin.dsl.module
 import replay.FakeFileChooser
 import replay.LoggerInteractions.textsUnderTag
+import replay.ReplayHarness
 import replay.ReplayTestBase
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.textUnderTag
@@ -111,6 +112,23 @@ class A2lToEcuPageTest : ReplayTestBase() {
             press("logger-ecu-from-a2l")
             assertEquals("2 variables", textUnderTag("a2l-ecu-count"))
             assertEquals(1, tools.parses, "the car's A2L is read once")
+        }
+    }
+
+    @Test
+    fun `a car given another A2L has that one read`() {
+        val tools = FakeA2lTools()
+        val other = File(temp, "other.a2l").apply { writeText("a2l") }
+        run(tools, FakeFileChooser()) {
+            press("logger-edit-signals")
+            press("logger-ecu-from-a2l")
+            awaitTag("a2l-ecu-parsed", "1,200 COMPU_METHODs · 3 MEASUREMENTs")
+
+            val fixture = ReplayHarness.currentFixture()
+            fixture.store.updateCar(fixture.openCar!!.id) { it.copy(definitions = it.definitions.copy(a2l = other.absolutePath)) }
+            waitUntil(timeoutMillis = 30_000) { textsUnderTag("a2l-ecu-source").firstOrNull() == "other.a2l" }
+            waitForIdle()
+            assertEquals(2, tools.parses)
         }
     }
 }

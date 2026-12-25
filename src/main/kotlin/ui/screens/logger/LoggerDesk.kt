@@ -1,6 +1,7 @@
 package ui.screens.logger
 
 import data.logger.ConnectionType
+import data.logger.LoggerManager
 import data.logger.LoggerMode
 import data.logger.UdsLoggingMethod
 import data.logger.uds.CanAdapterType
@@ -73,6 +74,8 @@ data class EcuHandoff(val ecu: File, val basicCfg: File?)
 /** "Make from an A2L". A null header field has not been typed, so the page shows its default. */
 data class A2lMakerState(
     val source: File? = null,
+    /** The car's A2L as last read here, so that a car given another one has that one read. */
+    val carSource: File? = null,
     val parsing: Boolean = false,
     val entries: List<EcuEntry> = emptyList(),
     val compuMethodCount: Int = 0,
@@ -96,8 +99,10 @@ enum class SnifferConfidence(val threshold: Double, val label: String, val tag: 
 data class SnifferWorkState(
     val reference: File? = null,
     val referenceBin: File? = null,
-    /** The revision whose BIN is scanned; null until one is chosen or the one on the car is scanned. */
+    /** The revision chosen to be scanned; null follows the one on the car. */
     val target: Int? = null,
+    /** The revision whose BIN the last scan was of. */
+    val scanned: Int? = null,
     val database: SignatureDatabase? = null,
     val building: Boolean = false,
     val scanning: Boolean = false,
@@ -134,6 +139,10 @@ class LoggerDesk(
     @Volatile
     var form: LoggerForm? = null
 
+    /** The logger last connected and the names it was connected with: it records those until connected again. */
+    @Volatile
+    var connected: Pair<LoggerManager, Set<String>>? = null
+
     private val _handoff = MutableStateFlow<EcuHandoff?>(null)
     val handoff: StateFlow<EcuHandoff?> = _handoff.asStateFlow()
 
@@ -148,6 +157,13 @@ class LoggerDesk(
     private var a2lGeneration = 0
 
     fun editA2l(change: (A2lMakerState) -> A2lMakerState) = _a2l.update(change)
+
+    /** Reads the car's A2L when it is new to this page. A file the user chose stays until the car's changes. */
+    fun followCarA2l(file: File) {
+        if (file == _a2l.value.carSource) return
+        _a2l.update { it.copy(carSource = file) }
+        chooseA2l(file)
+    }
 
     fun chooseA2l(file: File) {
         val generation = ++a2lGeneration
@@ -221,6 +237,16 @@ class LoggerDesk(
         scan()
     }
 
+    /** Scans again when another revision has become the target since the last scan. */
+    fun followCar() {
+        val current = _sniffer.value
+        if (current.database == null) return
+        val number = current.target ?: car()?.onTheCarNumber() ?: return
+        if (number != current.scanned) scan()
+    }
+
+    private fun Car.onTheCarNumber(): Int? = revisions.firstOrNull { it.onTheCar }?.number
+
     /** The open car as it is now, or as it was when this scope opened. */
     private fun car(): Car? {
         val opened = session.context.car ?: return null
@@ -231,7 +257,7 @@ class LoggerDesk(
     private fun build() {
         val generation = ++buildGeneration
         scanGeneration++
-        _sniffer.update { it.copy(database = null, results = null, building = false, scanning = false, error = null) }
+        _sniffer.update { it.copy(database = null, results = null, scanned = null, building = false, scanning = false, error = null) }
         val reference = _sniffer.value.reference ?: return
         val bin = _sniffer.value.referenceBin ?: return
         val extension = reference.extension.lowercase(Locale.ROOT)
@@ -265,13 +291,13 @@ class LoggerDesk(
         _sniffer.update { it.copy(results = null, scanning = false, error = if (it.database == null) it.error else null) }
         val database = _sniffer.value.database ?: return
         val car = car() ?: return
-        val number = _sniffer.value.target ?: car.revisions.firstOrNull { it.onTheCar }?.number ?: return
+        val number = _sniffer.value.target ?: car.onTheCarNumber() ?: return
         val bin = runCatching { projects.revisionBin(car.id, number) }.getOrNull()
         if (bin == null || !bin.isFile) {
-            _sniffer.update { it.copy(target = number, error = "The BIN of ${revLabel(number)} is missing") }
+            _sniffer.update { it.copy(scanned = number, error = "The BIN of ${revLabel(number)} is missing") }
             return
         }
-        _sniffer.update { it.copy(target = number, scanning = true) }
+        _sniffer.update { it.copy(scanned = number, scanning = true) }
         scope.launch {
             try {
                 val results = sniffer.sniff(bin, database)

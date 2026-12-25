@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.dsl.module
 import replay.FakeFileChooser
 import replay.LoggerInteractions.textsUnderTag
+import replay.ReplayHarness
 import replay.ReplayTestBase
 import replay.RevisionLogsInteractions.markUnderTag
 import replay.RevisionLogsInteractions.tagExists
@@ -27,6 +28,7 @@ import ui.screens.logger.SubPageCar.press
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.time.LocalDate
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -175,6 +177,25 @@ class RamSnifferPageTest : ReplayTestBase() {
             assertEquals(0, sniffer.scans)
             assertTrue(!tagExists("sniffer-found"))
             onNodeWithTag("sniffer-save").assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun `flashing another revision moves the target to its BIN and scans it`() {
+        val sniffer = FakeSniffer()
+        run(sniffer) {
+            chooseReference()
+            awaitTag("sniffer-found", "5 of 7 found")
+            assertEquals(1, sniffer.scans)
+
+            val fixture = ReplayHarness.currentFixture()
+            fixture.store.importRevision(
+                fixture.openCar!!.id, File("example/me7/bin/8D0907551M-0002.bin").absoluteFile,
+                "Second tune", LocalDate.of(2026, 1, 2), onTheCar = true,
+            )
+            waitUntil(timeoutMillis = 30_000) { sniffer.scans == 2 }
+            waitForIdle()
+            assertEquals("Rev. 1 · 8D0907551M-0002", textsUnderTag("sniffer-target").first())
         }
     }
 }

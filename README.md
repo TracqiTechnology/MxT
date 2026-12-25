@@ -898,7 +898,7 @@ The generator handles two conversion types from A2L rational function coefficien
 
 For technical details on the A2L parsing pipeline and conversion formulas, see [A2L → ECU Pipeline](technical/a2l-ecu-pipeline.md).
 
-It is offered on ME7, MED17 and MED9 cars.
+It is offered on ME7, MED17 and MED9 cars. On a MED17 car, first choose **.ecu RAM (0x2C)** under **Connection**: Standard UDS reads no `.ecu`.
 
 </details>
 

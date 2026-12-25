@@ -12,6 +12,7 @@ import data.sniffer.SniffResult
 import data.sniffer.SnifferState
 import di.FakeAppProjectRepository
 import di.FakeLoggerGateway
+import di.FakeLoggerManager
 import di.MxTKoin
 import di.TestDispatcherProvider
 import di.fakeMxTModule
@@ -182,7 +183,7 @@ class LoggerDeskTest {
             assertTrue(!state.building)
             // The scan ran once, on the BIN of the revision on the car.
             assertEquals(listOf("R1.bin"), rig.sniffer.scanned.map { it.name })
-            assertEquals(1, state.target)
+            assertEquals(1, state.scanned)
             scope.close()
         } finally {
             rig.koin.close()
@@ -299,6 +300,102 @@ class LoggerDeskTest {
             assertEquals("", after.uiState.value.cfgFile, "a selection the user made is not replaced")
             assertEquals(setOf("rl_w"), after.uiState.value.selectedVariableNames)
             after.close()
+            scope.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
+
+    @Test
+    fun `signals picked after Connect are the ones recorded, and an unchanged pick does not reconnect`() = runTest {
+        val ecu = File(dir, "551M.ecu").apply { writeText("") }
+        val parsed = EcuFile("1.0", "SLOW-0x01", "HM0", 56000, "", "0002", "8D0907551M", "", "2.7T", emptyMap())
+        val rig = rig(FakeLoggerGateway(initialCar = car).apply { ecuFiles[ecu.name] = parsed })
+        try {
+            val scope = rig.openCar()
+            val vm = rig.vm(scope)
+            val logger = FakeLoggerManager()
+            vm.bindContext(EcuPlatform.ME7, logger)
+            vm.selectLoggerMode(LoggerMode.NATIVE_KWP2000)
+            vm.setComPort("/dev/cu.kline")
+            vm.setEcuFile(ecu.absolutePath)
+            advanceUntilIdle()
+            vm.connect()
+            advanceUntilIdle()
+            vm.setSelectedVariableNames(setOf("nmot", "rl_w"))
+            vm.startLogging()
+            advanceUntilIdle()
+
+            assertEquals(setOf("nmot", "rl_w"), logger.connectConfigs.last().selectedVariableNames.toSet())
+            assertEquals(1, logger.startCount)
+
+            vm.stopLogging()
+            advanceUntilIdle()
+            val connects = logger.connectConfigs.size
+            vm.startLogging()
+            advanceUntilIdle()
+            assertEquals(connects, logger.connectConfigs.size)
+            assertEquals(2, logger.startCount)
+            scope.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
+
+    @Test
+    fun `an ecu still being read when the page was left is read again, not shown as the one before it`() = runTest {
+        val first = File(dir, "a.ecu").apply { writeText("") }
+        val second = File(dir, "b.ecu").apply { writeText("") }
+        fun ecu(sw: String) = EcuFile("1.0", "SLOW-0x01", "HM0", 56000, "", sw, "8D0907551M", "", "2.7T", emptyMap())
+        val rig = rig(FakeLoggerGateway(initialCar = car).apply {
+            ecuFiles[first.name] = ecu("0001")
+            ecuFiles[second.name] = ecu("0002")
+        })
+        try {
+            val scope = rig.openCar()
+            val vm = rig.vm(scope)
+            vm.setEcuFile(first.absolutePath)
+            advanceUntilIdle()
+            vm.setEcuFile(second.absolutePath)
+            vm.close()
+
+            val next = rig.vm(scope)
+            advanceUntilIdle()
+            assertEquals("0002", next.uiState.value.parsedEcuFile?.swNumber)
+            next.close()
+            scope.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
+
+    @Test
+    fun `ME7Logger with no cfg is connected again for a changed pick, and left alone when a cfg names the signals`() = runTest {
+        val rig = rig()
+        try {
+            val scope = rig.openCar()
+            val vm = rig.vm(scope)
+            val logger = FakeLoggerManager()
+            vm.bindContext(EcuPlatform.ME7, logger)
+            vm.setSelectedVariableNames(setOf("nmot"))
+            vm.connect()
+            advanceUntilIdle()
+            vm.setSelectedVariableNames(setOf("nmot", "wped_w"))
+            vm.startLogging()
+            advanceUntilIdle()
+            assertEquals(2, logger.connectConfigs.size)
+            assertEquals(setOf("nmot", "wped_w"), logger.connectConfigs.last().selectedVariableNames.toSet())
+
+            vm.stopLogging()
+            vm.setCfgFile(File(dir, "pull.cfg").absolutePath)
+            vm.connect()
+            advanceUntilIdle()
+            val connects = logger.connectConfigs.size
+            vm.setSelectedVariableNames(setOf("rl_w"))
+            vm.startLogging()
+            advanceUntilIdle()
+            assertEquals(connects, logger.connectConfigs.size)
+            assertEquals(2, logger.startCount)
             scope.close()
         } finally {
             rig.koin.close()

@@ -365,8 +365,7 @@ private fun RecordingPlate(
                                     vm.openFrame(VARIABLES_TAB)
                                 }
                                 else -> {
-                                    state.openCar?.let { watch?.begin(it) }
-                                    vm.startLogging()
+                                    vm.startLogging { state.openCar?.let { watch?.begin(it) } }
                                 }
                             }
                         },

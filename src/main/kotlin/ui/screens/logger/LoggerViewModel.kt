@@ -837,22 +837,26 @@ class LoggerViewModel(
             snapshot = _uiState.value
             active = activeLoggerRef ?: return
         }
+        vmScope.launch { connect(active, snapshot) }
+    }
 
+    private suspend fun connect(active: LoggerManager, snapshot: LoggerUiState) {
+        desk.connected = active to snapshot.loggedSelection()
+        active.connect(configFor(snapshot))
+    }
+
+    /** The names chosen for recording, of whichever list the mode records from. */
+    private fun LoggerUiState.loggedSelection(): Set<String> =
+        if (usesStandardDids()) selectedStandardDidNames else selectedVariableNames
+
+    private fun configFor(snapshot: LoggerUiState): LoggerConfig {
         val ftdiIdentifier = when (snapshot.ftdiMode) {
             "serial" -> if (snapshot.ftdiValue.isNotEmpty()) FtdiIdentifier.Serial(snapshot.ftdiValue) else FtdiIdentifier.None
             "description" -> if (snapshot.ftdiValue.isNotEmpty()) FtdiIdentifier.Description(snapshot.ftdiValue) else FtdiIdentifier.None
             "location" -> if (snapshot.ftdiValue.isNotEmpty()) FtdiIdentifier.Location(snapshot.ftdiValue) else FtdiIdentifier.None
             else -> FtdiIdentifier.None
         }
-        val activeVars = if (
-            snapshot.loggerMode == LoggerMode.NATIVE_UDS &&
-            snapshot.udsLoggingMethod == UdsLoggingMethod.STANDARD_DID
-        ) {
-            snapshot.selectedStandardDidNames.toList()
-        } else {
-            snapshot.selectedVariableNames.toList()
-        }
-        val config = LoggerConfig(
+        return LoggerConfig(
             loggerMode = snapshot.loggerMode,
             me7loggerPath = snapshot.me7loggerPath,
             comPort = snapshot.comPort,
@@ -875,17 +879,43 @@ class LoggerViewModel(
             canTxId = snapshot.canTxId.toIntOrNull(16) ?: 0x7E0,
             canRxId = snapshot.canRxId.toIntOrNull(16) ?: 0x7E8,
             udsLoggingMethod = snapshot.udsLoggingMethod,
-            selectedVariableNames = activeVars
+            selectedVariableNames = snapshot.loggedSelection().toList()
         )
-
-        vmScope.launch {
-            active.connect(config)
-        }
     }
 
-    fun startLogging() {
-        val active = synchronized(stateLock) { activeLoggerRef } ?: return
-        vmScope.launch { active.startLogging() }
+    private var reconnecting = false
+
+    /**
+     * Starts recording. Every logger fixes its channels at Connect, so a selection changed since then is
+     * connected again first. [beforeStart] runs once the logger is ready, right before recording.
+     */
+    fun startLogging(beforeStart: () -> Unit = {}) {
+        val snapshot: LoggerUiState
+        val active: LoggerManager
+        synchronized(stateLock) {
+            snapshot = _uiState.value
+            active = activeLoggerRef ?: return
+        }
+        if (reconnecting) return
+        val connected = desk.connected
+        // With a .cfg, ME7Logger.exe reads the names from it and not from the selection.
+        val selectionIsRead = snapshot.loggerMode != LoggerMode.ME7LOGGER_EXE || snapshot.cfgFile.isEmpty()
+        val stale = selectionIsRead &&
+            connected != null && connected.first === active && connected.second != snapshot.loggedSelection()
+        reconnecting = stale
+        vmScope.launch {
+            if (stale) {
+                try {
+                    active.disconnect()
+                    connect(active, snapshot)
+                } finally {
+                    reconnecting = false
+                }
+                if (active.status.value != LoggerStatus.CONNECTED) return@launch
+            }
+            beforeStart()
+            active.startLogging()
+        }
     }
 
     fun stopLogging() {
@@ -1074,7 +1104,8 @@ private fun LoggerUiState.form() = LoggerForm(
     ecuFile = ecuFile,
     cfgFile = cfgFile,
     cfgLoading = cfgLoading,
-    parsedEcuFile = parsedEcuFile,
+    // While another file is being read the parsed one is still the file before it.
+    parsedEcuFile = parsedEcuFile.takeUnless { ecuLoading },
     connectionType = connectionType,
     ftdiMode = ftdiMode,
     ftdiValue = ftdiValue,

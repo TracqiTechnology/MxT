@@ -143,8 +143,7 @@ fun LoggerScreen(
                     onConnect = vm::connect,
                     canStartLogging = state.canStartLogging,
                     onStartLogging = {
-                        if (car != null) watch?.begin(car)
-                        vm.startLogging()
+                        vm.startLogging { if (car != null) watch?.begin(car) }
                     },
                     onStopLogging = vm::stopLogging,
                     onDisconnect = vm::disconnect,
