@@ -193,6 +193,7 @@ class KfzwopViewModel(
     private var kfmiopSyncXAxis: Array<Double>? = null
     private var coordinatorTargetMaxLoad: Double? = null
     private var propagatedFromKfmiopX: Boolean = false
+    private var rpmAxisFromKfmiop: Boolean = false
     private var activeMed17Mode: String = "Native"
     private var med17ModeEdits: Map<String, CellEdits> = emptyMap()
 
@@ -236,6 +237,11 @@ class KfzwopViewModel(
         val nextTarget = asked.takeIf { leftOut == null }
         val native = _uiState.value.originalKfzwop?.xAxis
         if (nextTarget == null) {
+            val nativeRpm = _uiState.value.originalKfzwop?.yAxis
+            if (rpmAxisFromKfmiop && nativeRpm != null) {
+                rpmAxisFromKfmiop = false
+                rebuildState { it.copy(editedYAxis = arrayOf(nativeRpm.copyOf())) }
+            }
             if (!propagatedFromKfmiopX && coordinatorTargetMaxLoad == null) return
             coordinatorTargetMaxLoad = null
             propagatedFromKfmiopX = false
@@ -310,6 +316,7 @@ class KfzwopViewModel(
         if (showSwitched && switched != null) copy(switched = switched.copy(source = map, edits = null)) else copy(source = map, edits = null)
 
     fun applySyncYAxis(syncAxis: Array<Double>) {
+        rpmAxisFromKfmiop = true
         rebuildState { it.copy(editedYAxis = arrayOf(syncAxis.copyOf())) }
     }
 
@@ -323,6 +330,8 @@ class KfzwopViewModel(
             else -> null
         }
         if (nextAxis != null) {
+            // Ticking Keep or resetting the target takes it back, as it does an axis that followed by itself.
+            propagatedFromKfmiopX = true
             rebuildState { it.copy(editedXAxis = arrayOf(nextAxis)) }
         }
     }

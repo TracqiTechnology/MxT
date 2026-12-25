@@ -319,6 +319,7 @@ class KfzwViewModel(
     private var knockIsRead = false
     private var knockAppliedNote: String? = null
     private var propagatedFromKfmiop = false
+    private var rpmAxisFromKfmiop = false
 
     private val _uiState = MutableStateFlow(KfzwUiState(isDs1MapSwitch = isDs1MapSwitch))
     val uiState: StateFlow<KfzwUiState> = _uiState.asStateFlow()
@@ -428,6 +429,7 @@ class KfzwViewModel(
     fun applySyncYAxisToSingle(syncAxis: Array<Double>) {
         val native = _uiState.value.originalKfzw?.yAxis
         rescaleOrCopySyncAxis(native, syncAxis)?.let {
+            rpmAxisFromKfmiop = true
             editedYAxis = arrayOf(it)
             rebuildState()
         }
@@ -436,6 +438,8 @@ class KfzwViewModel(
     fun applySyncXAxisToSingle(syncAxis: Array<Double>) {
         val native = _uiState.value.originalKfzw?.xAxis
         rescaleOrCopySyncAxis(native, syncAxis, allowLengthRescale = !isDs1MapSwitch)?.let {
+            // Ticking Keep or resetting the target takes it back, as it does an axis that followed by itself.
+            propagatedFromKfmiop = true
             editedXAxis = arrayOf(it)
             rebuildState()
         }
@@ -507,6 +511,7 @@ class KfzwViewModel(
     fun applySyncXAxisToSwitch(syncAxis: Array<Double>) {
         val native = lastFirstSwitchMap?.xAxis
         rescaleOrCopySyncAxis(native, syncAxis)?.let {
+            propagatedFromKfmiop = true
             editedSwitchXAxis = arrayOf(it)
             useCustomSwitchAxes = true
             switchTargetMaxLoad = it.last().toString()
@@ -517,6 +522,7 @@ class KfzwViewModel(
     fun applySyncYAxisToSwitch(syncAxis: Array<Double>) {
         val native = lastFirstSwitchMap?.yAxis
         rescaleOrCopySyncAxis(native, syncAxis)?.let {
+            rpmAxisFromKfmiop = true
             editedSwitchYAxis = arrayOf(it)
             rebuildState()
         }
@@ -581,6 +587,12 @@ class KfzwViewModel(
         val native = _uiState.value.originalKfzw?.xAxis
         val firstSwitch = lastFirstSwitchMap
         if (targetMaxLoad == null || !targetMaxLoad.isFinite() || targetMaxLoad <= 0.0 || leftOut != null) {
+            if (rpmAxisFromKfmiop) {
+                rpmAxisFromKfmiop = false
+                _uiState.value.originalKfzw?.yAxis?.let { editedYAxis = arrayOf(it.copyOf()) }
+                firstSwitch?.let { editedSwitchYAxis = arrayOf(it.yAxis.copyOf()) }
+                if (cal.binLoaded) rebuildState()
+            }
             if (!propagatedFromKfmiop) return
             propagatedFromKfmiop = false
             if (isScalar) {

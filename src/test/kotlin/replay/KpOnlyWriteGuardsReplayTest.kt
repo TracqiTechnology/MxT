@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
@@ -67,6 +68,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         const val BIN = "example/me7/bin/8D0907551M-0002.bin"
         const val XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
         const val NOTHING_SELECTED = "No Definition Selected"
+        val TORQUE_PILLS = listOf("KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2", "KFZW", "KFZW2")
 
         /** CSV rows "KFZW": z 0x11c72, x 0x100ff, y 0x100c2. "KFZW 16" has the same z and load axis 0x10032. */
         const val KFZW_Z = 0x11C72
@@ -407,7 +409,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             }
             app {
                 openSwitchMapsAndAddKfzwPair()
-                onNode(hasSetTextAction() and hasText("%")).performTextReplacement("100.5")
+                onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement("100.5")
                 waitForIdle()
                 pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
@@ -444,7 +446,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             val stock = s.bytes()
             app {
                 openSwitchMapsAndAddKfzwPair()
-                onNode(hasSetTextAction() and hasText("%")).performTextReplacement("100.5")
+                onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement("100.5")
                 waitForIdle()
                 pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
@@ -472,7 +474,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         kpOnly { s ->
             val stock = s.bytes()
             Me7SessionW5.assertStockBytes("2019 KP + 0002", stock, sixteenBit = false)
-            val want = Me7SessionW5.kfmiopWritten(stock, damosOnlyMaps = false)
+            lateinit var written: ByteArray
             app {
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 pick(0, "Select KFMIOP Map", "KFMIOP")
@@ -491,7 +493,16 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 waitForIdle()
 
                 assertEquals("Written successfully", pageStatus(), "write status")
-                assertImage(want, s.bytes())
+                // KFMI_UM goes with KFMIOP in the page's one write. Its bytes are taken from the file only after they are
+                // checked against the written KFMIOP by the test's own reader of the XDF. No KFMIRL is selected here.
+                val after = s.bytes()
+                val xdf = RawXdf(publicFixture("example/me7/xdf/8D0907551M-20190711.xdf"))
+                val um = xdf.tables.first { it.name == "KFMI_UM" }
+                um.assertFollows(xdf.tables.first { it.name == "KFMIOP" }, stock, after, "KP only")
+                val want = Me7SessionW5.kfmiopWritten(stock, damosOnlyMaps = false)
+                um.z.bytes!!.let { after.copyInto(want, it.first, it.first, it.last + 1) }
+                assertImage(want, after)
+                written = after
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFMIOP)))
                 waitForIdle()
                 assertEquals("7000", tagText("kfmiop-input-y-15"), "re-read KFMIOP rpm[15]")
@@ -503,7 +514,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                     assertEquals("7000", tagText("kfmiop-input-y-15"), "KFMIOP rpm[15] after reopening")
                     assertEquals("239.28", tagText("kfmiop-input-x-10"), "KFMIOP load[10] after reopening")
                 }
-                assertImage(want, fresh.bytes())
+                assertContentEquals(written, fresh.bytes(), "reopening writes nothing")
             }
         }
 
@@ -781,14 +792,16 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
     private fun ComposeUiTest.openSwitchMapsAndAddKfzwPair() {
         openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         // Select scalar 1x1 KVB for KFMIOP on MED17 to enter multi-switch-map mode through real UI.
-        onAllNodes(hasText("Select Map") and hasClickAction())[1].performClick()
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
+        onNodeWithTag("torque-timing-select-map").performClick()
         waitForIdle()
-        onNodeWithText("Select KFMIOP Map").assertExists()
+        onNodeWithText("Select KFLMIOP Map").assertExists()
         onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement("KVB")
         waitForIdle()
         onNodeWithTag("map-picker-item-KVB").performClick()
         onNodeWithTag("map-picker-set").performClick()
         waitForIdle()
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         addSwitchMap("KFZW")
         addSwitchMap("KFZW2")
     }
@@ -806,6 +819,10 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         onNodeWithTag("map-picker-set").performClick()
         waitForIdle()
     }
+
+    private fun ComposeUiTest.selectedPill(name: String): Boolean =
+        onAllNodesWithTag("torque-timing-pill-${name.lowercase()}").fetchSemanticsNodes()
+            .any { it.config.getOrNull(SemanticsProperties.Selected) == true }
 
     /** Picks the 8-bit "KFZW: Ignition angle map" in the KFZW picker, not the 16-bit variants listed beside it. */
     private fun ComposeUiTest.pickKfzw8Bit() {
@@ -925,7 +942,10 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
 
     private fun ComposeUiTest.openKfzwAndSelect() {
         openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
-        assertEquals(2, count(NOTHING_SELECTED), "nothing is selected yet")
+        assertEquals(1, count(NOTHING_SELECTED), "no KFZW is selected yet")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+        assertEquals(1, count(NOTHING_SELECTED), "no KFMIOP is selected yet")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         pick(0, "Select KFZW Map", "KFZW")
         pick(1, "Select KFMIOP Map", "KFMIOP")
         val kfzw = selected(CalibrationMapSlot.KFZW)
@@ -942,9 +962,19 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         assertEquals(cell, tagText("kfzw-calculated-cell-0-8"), "KFZW z[0][8]")
     }
 
-    /** Opens the screen's [button]th "Select Map" picker, clicks the row [table] and sets it. */
+    /**
+     * Picks [table] in the picker titled [title]. A Torque & Timing map is picked on its own pill, after which the
+     * pill that was open is opened again; any other page has its pickers in order, and [button] is which one.
+     */
     private fun ComposeUiTest.pick(button: Int, title: String, table: String) {
-        onAllNodes(hasText("Select Map") and hasClickAction())[button].performClick()
+        val pill = title.removePrefix("Select ").removeSuffix(" Map")
+        val back = TORQUE_PILLS.firstOrNull { selectedPill(it) }
+        if (back != null && pill in TORQUE_PILLS) {
+            if (pill != back) openStep(CalibrationStepId.TORQUE_TIMING, pill)
+            onNodeWithTag("torque-timing-select-map").performClick()
+        } else {
+            onAllNodes(hasText("Select Map") and hasClickAction())[button].performClick()
+        }
         waitForIdle()
         onNodeWithText(title).assertExists()
         val row = hasTestTag("map-picker-item-$table")
@@ -959,6 +989,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         onNode(row).performClick()
         onNodeWithTag("map-picker-set").performClick()
         waitForIdle()
+        if (back != null && pill in TORQUE_PILLS && pill != back) openStep(CalibrationStepId.TORQUE_TIMING, back)
     }
 
     private fun selected(slot: CalibrationMapSlot) =

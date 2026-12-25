@@ -90,7 +90,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
             }
             openStep(step, "KFZW")
             waitUntil("$family KFZW view", timeoutMillis = 30_000) {
-                inStepContent(hasTestTag("torque-timing-pill-knock"))
+                inStepContent(hasTestTag("torque-timing-map-plate"))
             }
             openStep(step, workflow.nomenclature.kfzwopLabel)
             waitUntil("$family KFZWOP view", timeoutMillis = 30_000) {

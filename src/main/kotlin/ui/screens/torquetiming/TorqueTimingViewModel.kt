@@ -128,6 +128,8 @@ data class TorqueTimingUiState(
     val showKfmiopFirstRefusal: Boolean = false,
     val writeOutcome: BinWriteOutcome? = null,
     val monitorOutcomes: Map<MonitorMap, BinWriteOutcome> = emptyMap(),
+    /** False until a BIN's maps have been read with the definition. */
+    val mapsRead: Boolean = false,
 ) {
     fun pillLabel(pill: TorqueTimingPill): String = when (pill) {
         TorqueTimingPill.KFMIOP -> kfmiopLabel
@@ -577,6 +579,13 @@ class TorqueTimingViewModel(
         }
     }
 
+    /**
+     * True when both of [switched]'s axes are [primary]'s bytes: a moved axis then brings it into the write as a map that
+     * shares the axis, listed as one in the confirmation, and its calculated cells take the resampled copy's place.
+     */
+    private fun movesWith(switched: TableDefinition, primary: TableDefinition): Boolean =
+        switched.xAxis?.address == primary.xAxis?.address && switched.yAxis?.address == primary.yAxis?.address
+
     // ── Unified write confirmation & single atomic batch commit ───────────
 
     fun requestWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
@@ -889,7 +898,7 @@ class TorqueTimingViewModel(
                     switchedKfzwopWrite = switched.definition to switched.output!!
                     switchedKfzwopChanged = switched.changed || differsFromBin(switched.definition, switched.output!!, switched.original)
                     if (switchedKfzwopChanged) {
-                        addExplicit(switchedKfzwopWrite)
+                        if (switched.changed || !movesWith(switched.definition, primaryDef)) addExplicit(switchedKfzwopWrite)
                         kfzwopChangedLabels += "KFZWOP2"
                         postWriteOptimalMaps += switched.output!!
                     } else {
@@ -949,7 +958,7 @@ class TorqueTimingViewModel(
                     switchedKfzwWrite = switched.definition to switched.output!!
                     switchedKfzwChanged = switched.changed || differsFromBin(switched.definition, switched.output!!, switched.original)
                     if (switchedKfzwChanged) {
-                        addExplicit(switchedKfzwWrite)
+                        if (switched.changed || !movesWith(switched.definition, primaryDef)) addExplicit(switchedKfzwWrite)
                         kfzwChangedLabels += "KFZW2"
                         if (upwardExtrapolationWarning == null) {
                             upwardExtrapolationWarning = kfzwUpwardExtrapolationWarning(switched.source, switched.output!!, "KFZW2")
@@ -957,6 +966,11 @@ class TorqueTimingViewModel(
                     }
                 }
             }
+        }
+
+        // Likewise a KFZWOP whose axes cannot be read, when nothing else is waiting to be written.
+        if (refusal == null && includeKfzwop && opState.sourceAxesUnusable && explicitWrites.isEmpty()) {
+            refusal = opState.writeOffReason
         }
 
         // A KFZW that cannot be worked out, or has no KFMIOP to take its load from, is not written and the band says why.
@@ -994,12 +1008,9 @@ class TorqueTimingViewModel(
                 val withSwitchedOp = switchedKfzwopWrite?.let { basePlan.with(it, edited = switchedKfzwopChanged) } ?: basePlan
                 val withSwitchedZw = switchedKfzwWrite?.let { withSwitchedOp.with(it, edited = switchedKfzwChanged) } ?: withSwitchedOp
                 previewPlan = withSwitchedZw
-                val plannedBatch = try {
-                    withSwitchedZw.buildBatch()
-                } catch (e: Exception) {
-                    refusal = e.message ?: e.javaClass.simpleName
-                    emptyList()
-                }
+                // A batch that cannot be built is still asked about: the confirmation lists the maps it would touch and
+                // claims no resampling, and confirming it reports the refusal and writes nothing.
+                val plannedBatch = runCatching { withSwitchedZw.buildBatch() }.getOrDefault(emptyList())
 
                 // Point 1e: if KFMIOP was resampled as a shared-axis sibling, KFMI_UM follows post-write KFMIOP!
                 if (caps.hasTorqueMonitor && !iopState.isScalar && kfmiUmTable == null && kfmiopWrite == null && iopState.kfmiopPair != null) {
@@ -1309,6 +1320,7 @@ class TorqueTimingViewModel(
                 showTorqueMonitorPill = showMonitor,
                 monitorTables = monitorTables,
                 monitorHasMismatch = monitorHasMismatch,
+                mapsRead = cal.tables.isNotEmpty(),
                 activeMonitorMap = activeMonitorMap,
                 kfmiopState = iopSt,
                 kfzwopState = opSt,

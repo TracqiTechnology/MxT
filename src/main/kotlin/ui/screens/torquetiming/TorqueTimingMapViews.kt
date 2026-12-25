@@ -150,19 +150,33 @@ internal fun TorqueTimingMapContent(
                         )
                     }
                 }
-                TqOutlineButton(
-                    text = "Select Map",
-                    onClick = onSelectMap,
-                    size = TqButtonSize.MEDIUM,
-                    modifier = Modifier.testTag("torque-timing-select-map"),
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = state.activeDefinitionName() ?: "No Definition Selected",
+                        style = TqTheme.typography.bodySmall,
+                        color = TqTheme.colors.text2,
+                        modifier = Modifier.testTag("torque-timing-map-name"),
+                    )
+                    TqOutlineButton(
+                        text = "Select Map",
+                        onClick = onSelectMap,
+                        size = TqButtonSize.MEDIUM,
+                        modifier = Modifier.testTag("torque-timing-select-map"),
+                    )
+                }
             }
 
             if (state.activePill == TorqueTimingPill.KFZW) {
                 KfzwModeRow(state, vm)
             }
 
-            if (isMissing) {
+            if (isMissing && !state.mapsRead) {
+                // A BIN still being read, or unreadable, says nothing about what the definition holds.
+                Text("No map loaded", style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text2)
+            } else if (isMissing) {
                 MissingMapEmptyState(mapLabel = activeLabel, onOpenSetup = onOpenSetup)
             } else {
                 when (state.activePill) {
@@ -477,6 +491,19 @@ private fun cellChangedPredicate(original: Map3d?, calculated: Map3d?): ((Int, I
         val calc = calculated.zAxis.getOrNull(r)?.getOrNull(c)
         orig != null && calc != null && abs(calc - orig) > 1e-4
     }
+}
+
+/** The definition behind the map on screen, or null when none is picked. */
+private fun TorqueTimingUiState.activeDefinitionName(): String? = when (activePill) {
+    TorqueTimingPill.KFMIOP -> kfmiopState.kfmiopPair?.first?.tableName
+    TorqueTimingPill.KFMIRL -> kfmiopState.kfmirl.pair?.first?.tableName
+    TorqueTimingPill.KFZWOP -> kfzwopState.kfzwopPair?.first?.tableName
+    TorqueTimingPill.KFZWOP2 -> kfzwopState.switched?.definition?.tableName
+    TorqueTimingPill.KFZW ->
+        if (kfzwState.useMultiSwitchMode) kfzwState.switchMaps.getOrNull(kfzwState.activeSwitchIndex)?.second?.first?.tableName
+        else kfzwState.kfzwPair?.first?.tableName
+    TorqueTimingPill.KFZW2 -> kfzwState.switched?.definition?.tableName
+    TorqueTimingPill.KNOCK, TorqueTimingPill.TORQUE_MONITOR -> null
 }
 
 @Composable

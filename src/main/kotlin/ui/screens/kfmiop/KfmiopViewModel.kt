@@ -247,7 +247,6 @@ class KfmiopViewModel(
 
     private var lastPublishedXAxis: Array<Double>? = null
     private var lastPublishedYAxis: Array<Double>? = null
-    private var didPublishXAxis: Boolean = false
     private var didPublishYAxis: Boolean = false
     private var yAxisUserEdited: Boolean = false
 
@@ -523,11 +522,7 @@ class KfmiopViewModel(
         val pending = synchronized(stateLock) { rebuildStateLocked(mutate) }
 
         // Emit cross-screen shared workspace updates OUTSIDE stateLock so ViewModels cannot deadlock.
-        if (pending.clearXAxis) {
-            session.sharedAxes.setKfmiopEditedXAxis(null)
-        } else {
-            pending.xAxisToPublish?.let { session.sharedAxes.setKfmiopEditedXAxis(it) }
-        }
+        pending.xAxisToPublish?.let { session.sharedAxes.setKfmiopEditedXAxis(it) }
         if (pending.clearYAxis) {
             session.sharedAxes.setKfmiopEditedYAxis(null)
         } else {
@@ -540,7 +535,6 @@ class KfmiopViewModel(
     private class PendingWorkspaceEmit(
         val xAxisToPublish: Array<Double>?,
         val yAxisToPublish: Array<Double>?,
-        val clearXAxis: Boolean,
         val clearYAxis: Boolean,
     )
 
@@ -852,23 +846,15 @@ class KfmiopViewModel(
         }
 
         // Prepare cross-screen shared workspace updates (emitted outside stateLock).
-        // Point 1a-1c: never publish on open, when Keep is ticked, or when the axis matches the file.
+        // The load axis on offer to the timing pills is the file's, until KFMIOP with a changed axis is part of the
+        // write: a changed axis the write will not hold is never offered. The rpm axis is offered only once changed.
         var xAxisToPublish: Array<Double>? = null
         var yAxisToPublish: Array<Double>? = null
-        var clearXAxis = false
         var clearYAxis = false
-        val xAxis = if (canPublishWorkspace && !isScalar) publishedForWorkspace?.xAxis else null
-        val xDiffersFromFile = xAxis != null && normalizedKfmiop != null && !xAxis.contentEquals(normalizedKfmiop.xAxis)
-        if (xAxis != null && xAxis.isNotEmpty() && xDiffersFromFile) {
-            if (!xAxis.contentEquals(lastPublishedXAxis)) {
-                lastPublishedXAxis = xAxis.copyOf()
-                xAxisToPublish = xAxis.copyOf()
-            }
-            didPublishXAxis = true
-        } else if (didPublishXAxis) {
-            lastPublishedXAxis = null
-            didPublishXAxis = false
-            clearXAxis = true
+        val xAxis = if (isScalar) null else if (canPublishWorkspace) publishedForWorkspace?.xAxis else normalizedKfmiop?.xAxis
+        if (xAxis != null && xAxis.isNotEmpty() && !xAxis.contentEquals(lastPublishedXAxis)) {
+            lastPublishedXAxis = xAxis.copyOf()
+            xAxisToPublish = xAxis.copyOf()
         }
         val yDiffersFromFile = editedYForWorkspace != null && normalizedKfmiop != null &&
             !editedYForWorkspace.contentEquals(normalizedKfmiop.yAxis)
@@ -884,7 +870,7 @@ class KfmiopViewModel(
             clearYAxis = true
         }
 
-        return PendingWorkspaceEmit(xAxisToPublish, yAxisToPublish, clearXAxis, clearYAxis)
+        return PendingWorkspaceEmit(xAxisToPublish, yAxisToPublish, clearYAxis)
     }
 
     override fun close() {
