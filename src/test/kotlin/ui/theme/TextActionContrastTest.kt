@@ -10,6 +10,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ui.components.tq.Frame
+import ui.components.tq.TqLink
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqQuietLink
 import ui.components.tq.renderFrame
 import kotlin.math.pow
 import kotlin.test.Test
@@ -47,12 +50,20 @@ class TextActionContrastTest {
         return best to bg
     }
 
-    private fun assertReadable(darkTheme: Boolean, action: String, content: @androidx.compose.runtime.Composable () -> Unit) {
-        val frame = renderFrame(240, 70, darkTheme = darkTheme) {
+    private fun assertReadable(
+        darkTheme: Boolean,
+        action: String,
+        x0: Int = 12,
+        y0: Int = 12,
+        x1: Int = 200,
+        y1: Int = 58,
+        content: @androidx.compose.runtime.Composable () -> Unit,
+    ) {
+        val frame = renderFrame(260, 70, darkTheme = darkTheme) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(8.dp)) { content() }
         }
-        // Inside the 8 dp padding.
-        val (text, bg) = strongest(frame, 12, 12, 200, 58)
+        // Inside the requested glyph region.
+        val (text, bg) = strongest(frame, x0, y0, x1, y1)
         val ratio = contrast(text, bg)
         assertTrue(
             ratio >= 4.5,
@@ -68,4 +79,23 @@ class TextActionContrastTest {
 
     @Test
     fun `a text button is readable on the light surface`() = textButton(darkTheme = false)
+
+    @Test
+    fun `outlined primary button label is readable on dark and light surfaces`() {
+        // Scan strictly inside the pill interior (past the 8 dp container padding and 1 dp pill border)
+        // so the contrast check measures the label glyphs, not the 1 dp outline.
+        for (dark in listOf(true, false)) {
+            assertReadable(dark, "TqPrimaryButton(dark=$dark)", x0 = 30, y0 = 18, x1 = 220, y1 = 46) {
+                TqPrimaryButton("Write KRKTE", onClick = {})
+            }
+        }
+    }
+
+    @Test
+    fun `links and quiet links are readable on dark and light surfaces`() {
+        for (dark in listOf(true, false)) {
+            assertReadable(dark, "TqLink(dark=$dark)") { TqLink("Change logs", onClick = {}) }
+            assertReadable(dark, "TqQuietLink(dark=$dark)") { TqQuietLink("Rev. 323", onClick = {}, underline = true) }
+        }
+    }
 }

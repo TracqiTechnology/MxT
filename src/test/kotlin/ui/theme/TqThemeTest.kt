@@ -50,6 +50,22 @@ class TqThemeTest {
             listOf(0xF9B925L, 0xB8F516L, 0x52A8FFL, 0x4FF0C1L, 0xEF6157L, 0xC46BFFL, 0xFF7AB6L, 0x22D3EEL, 0xFFE14DL, 0x6C8CFFL),
             s.tq.chart.map(::hex),
         )
+        assertEquals(0xF9B925L, hex(s.tq.primaryText))
+        assertEquals(0xFFE08AL, hex(s.tq.primaryTextHover))
+        assertEquals(0xF9B925L, hex(s.tq.primaryEdge))
+        assertEquals(0.72f, s.tq.primaryEdge.alpha, 0.005f)
+        assertEquals(0.10f, s.tq.primaryHover.alpha, 0.005f)
+        assertEquals(0.18f, s.tq.primaryPressed.alpha, 0.005f)
+        assertEquals(0.28f, s.tq.controlEdgeHover.alpha, 0.005f)
+        assertEquals(0.05f, s.tq.controlHover.alpha, 0.005f)
+        assertEquals(0.09f, s.tq.controlPressed.alpha, 0.005f)
+        assertEquals(0.025f, s.tq.quietFill.alpha, 0.005f)
+        assertEquals(0x110E1CL, hex(s.tq.band1))
+        assertEquals(0x0A0811L, hex(s.tq.band2))
+        assertEquals(0.13f, s.tq.bandEdge.alpha, 0.005f)
+        assertEquals(0x09090BL, hex(s.tq.bandShadow))
+        assertEquals(0.78f, s.tq.bandShadow.alpha, 0.005f)
+        assertEquals(0xF9B925L, hex(s.tq.cellChanged))
     }
 
     @Test
@@ -71,6 +87,22 @@ class TqThemeTest {
             listOf(0xC98A00L, 0x3DAA00L, 0x1565C8L, 0x0E8C6BL, 0xC9372CL, 0x8A3FD1L, 0xC2306FL, 0x0E8FA8L, 0xA07800L, 0x3F5FD6L),
             s.tq.chart.map(::hex),
         )
+        assertEquals(0x7A5000L, hex(s.tq.primaryText))
+        assertEquals(0x5C3C00L, hex(s.tq.primaryTextHover))
+        assertEquals(0x9E6800L, hex(s.tq.primaryEdge))
+        assertEquals(0.75f, s.tq.primaryEdge.alpha, 0.005f)
+        assertEquals(0.12f, s.tq.primaryHover.alpha, 0.005f)
+        assertEquals(0.20f, s.tq.primaryPressed.alpha, 0.005f)
+        assertEquals(0.36f, s.tq.controlEdgeHover.alpha, 0.005f)
+        assertEquals(0.05f, s.tq.controlHover.alpha, 0.005f)
+        assertEquals(0.09f, s.tq.controlPressed.alpha, 0.005f)
+        assertEquals(0.03f, s.tq.quietFill.alpha, 0.005f)
+        assertEquals(0xFFFFFFL, hex(s.tq.band1))
+        assertEquals(0xF7F5FBL, hex(s.tq.band2))
+        assertEquals(0.16f, s.tq.bandEdge.alpha, 0.005f)
+        assertEquals(0x15121DL, hex(s.tq.bandShadow))
+        assertEquals(0.12f, s.tq.bandShadow.alpha, 0.005f)
+        assertEquals(0xC98A00L, hex(s.tq.cellChanged))
     }
 
     @Test

@@ -1,0 +1,332 @@
+package ui.components
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
+import data.project.draft.Draft
+import data.project.draft.WriteTarget
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPicker
+import ui.theme.MxTTheme
+import java.io.File
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+class WriteBandTest {
+
+    private fun draftTarget(number: Int = 327): WriteTarget.ToDraft = WriteTarget.ToDraft(
+        Draft(
+            carId = "car-1",
+            number = number,
+            parent = (number - 1).coerceAtLeast(1),
+            binFile = File("R$number.bin"),
+            createdAt = Instant.EPOCH,
+        ),
+    )
+
+    @Test
+    fun `writable band formats Rev label displays before after values and invokes onWrite`() = runDesktopComposeUiTest(
+        width = 1100,
+        height = 200,
+    ) {
+        var writes = 0
+        setContent {
+            MxTTheme {
+                WriteBand(
+                    title = "KRKTE",
+                    what = "KRKTE",
+                    target = draftTarget(327),
+                    onWrite = { writes++ },
+                    values = listOf(
+                        WriteBandValue(
+                            label = "In Rev. 327",
+                            before = "0.0258",
+                            after = "0.0972",
+                            unit = "ms/%",
+                            change = "+277 %",
+                        ),
+                    ),
+                )
+            }
+        }
+        onNodeWithText("KRKTE").assertExists()
+        onNodeWithText("In Rev. 327").assertExists()
+        onNodeWithText("0.0258").assertExists()
+        onNodeWithText("0.0972").assertExists()
+        onNodeWithText("ms/%").assertExists()
+        onNodeWithText("+277 %").assertExists()
+        // Revision label must read "Rev. 327", never "R327".
+        onNodeWithText("Write KRKTE to R327").assertDoesNotExist()
+        onNode(hasText("Write KRKTE to Rev. 327") and hasClickAction()).assertIsEnabled().performClick()
+        assertEquals(1, writes)
+    }
+
+    @Test
+    fun `refused target replaces options with reason disables button even when enabled is true`() = runDesktopComposeUiTest(
+        width = 1100,
+        height = 200,
+    ) {
+        var writes = 0
+        setContent {
+            MxTTheme {
+                WriteBand(
+                    title = "KRKTE",
+                    what = "KRKTE",
+                    target = WriteTarget.Refused("Create a draft from Rev. 1 to write"),
+                    onWrite = { writes++ },
+                    enabled = true,
+                    options = {
+                        TqOutlineButton("Select map", onClick = {}, size = TqButtonSize.MEDIUM, modifier = Modifier.testTag("band-opt"))
+                    },
+                )
+            }
+        }
+        onNodeWithTag("band-opt").assertDoesNotExist()
+        onNodeWithTag("write-target-reason").assertExists()
+        onNodeWithText("Create a draft from Rev. 1 to write").assertExists()
+        onNode(hasText("Write KRKTE") and hasClickAction()).assertIsNotEnabled().performClick()
+        assertEquals(0, writes)
+    }
+
+    @Test
+    fun `explicit reason replaces options and disables button even with a writable draft target`() = runDesktopComposeUiTest(
+        width = 1100,
+        height = 200,
+    ) {
+        var writes = 0
+        setContent {
+            MxTTheme {
+                WriteBand(
+                    title = "KRKTE",
+                    what = "KRKTE",
+                    target = draftTarget(3),
+                    onWrite = { writes++ },
+                    enabled = true,
+                    reason = "Configure the KRKTE map definition in Setup.",
+                    options = {
+                        TqOutlineButton("Option", onClick = {}, size = TqButtonSize.MEDIUM, modifier = Modifier.testTag("band-opt"))
+                    },
+                )
+            }
+        }
+        onNodeWithTag("band-opt").assertDoesNotExist()
+        onNodeWithTag("write-target-reason").assertExists()
+        onNodeWithText("Configure the KRKTE map definition in Setup.").assertExists()
+        onNode(hasText("Write KRKTE to Rev. 3") and hasClickAction()).assertIsNotEnabled().performClick()
+        assertEquals(0, writes)
+    }
+
+    @Test
+    fun `status shows Written successfully on Success and refusal text on Blocked or Error`() = runDesktopComposeUiTest(
+        width = 1100,
+        height = 240,
+    ) {
+        var status by mutableStateOf<BinWriteStatus>(BinWriteStatus.Success)
+        setContent {
+            MxTTheme {
+                WriteBand(
+                    title = "KRKTE",
+                    what = "KRKTE",
+                    target = draftTarget(8),
+                    onWrite = {},
+                    status = status,
+                )
+            }
+        }
+        onNodeWithText("Written successfully").assertExists()
+
+        status = BinWriteStatus.Blocked("Shared axis overlaps KFMIRL")
+        waitForIdle()
+        onNodeWithText("Shared axis overlaps KFMIRL").assertExists()
+        onNodeWithText("Written successfully").assertDoesNotExist()
+
+        status = BinWriteStatus.Error("Value 12.5 cannot be encoded")
+        waitForIdle()
+        onNodeWithText("Write failed: Value 12.5 cannot be encoded").assertExists()
+    }
+
+    @Test
+    fun `at 1100 px with rail options wrap before primary write button is cut or crushed`() {
+        // Measure the primary button's unconstrained natural width first.
+        var naturalButtonWidth = 0f
+        runDesktopComposeUiTest(width = 1100, height = 120) {
+            setContent {
+                MxTTheme {
+                    WriteBand(
+                        title = "KFTARX",
+                        what = "KFTARX",
+                        target = draftTarget(327),
+                        onWrite = {},
+                    )
+                }
+            }
+            val b = onNode(hasText("Write KFTARX to Rev. 327") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+            naturalButtonWidth = b.right - b.left
+        }
+
+        // Now render inside an 1100 x 800 window with a 248 dp rail and wide multi-map title + options.
+        runDesktopComposeUiTest(width = 1100, height = 800) {
+            setContent {
+                MxTTheme {
+                    Row(Modifier.fillMaxSize()) {
+                        Box(Modifier.width(248.dp).fillMaxHeight())
+                        Box(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 16.dp)) {
+                            WriteBand(
+                                title = "KFMIOP · KFMIRL · KFZWOP · KFZWOP2 · KFZW · KFZW2",
+                                what = "KFTARX",
+                                target = draftTarget(327),
+                                onWrite = {},
+                                modifier = Modifier.testTag("wide-band"),
+                                values = listOf(
+                                    WriteBandValue("E0 in Rev. 327", "0.2400", "0.0630", "ms/%"),
+                                    WriteBandValue("E100 in Rev. 327", "0.3750", "0.0985", "ms/%"),
+                                ),
+                                options = {
+                                    TqPicker(
+                                        options = listOf("Map switch 1", "Map switch 2"),
+                                        selected = "Map switch 2",
+                                        onSelect = {},
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = false, onCheckedChange = {})
+                                        Text("All 10 map switches")
+                                    }
+                                    TqOutlineButton("Write FWFTBRTA to Rev. 327", onClick = {}, size = TqButtonSize.MEDIUM)
+                                    TqOutlineButton("Write KFLDRL to Rev. 327", onClick = {}, size = TqButtonSize.MEDIUM)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            val bandBounds = onNodeWithTag("wide-band").fetchSemanticsNode().boundsInRoot
+            val btnBounds = onNode(hasText("Write KFTARX to Rev. 327") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+            val actualButtonWidth = btnBounds.right - btnBounds.left
+
+            assertTrue(
+                btnBounds.right <= bandBounds.right,
+                "write button must stay inside band right edge (${btnBounds.right} <= ${bandBounds.right})",
+            )
+            assertTrue(
+                btnBounds.left >= bandBounds.left,
+                "write button must stay inside band left edge (${btnBounds.left} >= ${bandBounds.left})",
+            )
+            assertTrue(
+                actualButtonWidth >= naturalButtonWidth - 1f,
+                "write button must not be crushed or ellipsized (actual=$actualButtonWidth, natural=$naturalButtonWidth)",
+            )
+        }
+    }
+
+    @Test
+    fun `pinned write band stays fixed while scrolling and last row clears the upward shadow`() = runDesktopComposeUiTest(
+        width = 1100,
+        height = 800,
+    ) {
+        var lastRowClicks = 0
+        val scrollStateHolder = arrayOfNulls<androidx.compose.foundation.ScrollState>(1)
+        setContent {
+            MxTTheme {
+                val scrollState = rememberScrollState()
+                scrollStateHolder[0] = scrollState
+                PageWithWriteBand(
+                    scrollState = scrollState,
+                    band = {
+                        WriteBand(
+                            title = "KFMIOP · KFMIRL · KFZWOP · KFZWOP2 · KFZW · KFZW2",
+                            what = "6 maps",
+                            target = draftTarget(327),
+                            onWrite = {},
+                            modifier = Modifier.testTag("pinned-band"),
+                            options = {
+                                TqPicker(
+                                    options = listOf("Map switch 1", "Map switch 2"),
+                                    selected = "Map switch 2",
+                                    onSelect = {},
+                                )
+                                TqOutlineButton("Write FWFTBRTA to Rev. 327", onClick = {}, size = TqButtonSize.MEDIUM)
+                                TqOutlineButton("Write KFLDRL to Rev. 327", onClick = {}, size = TqButtonSize.MEDIUM)
+                            },
+                        )
+                    },
+                ) {
+                    repeat(30) { index ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .padding(horizontal = 16.dp)
+                                .testTag("row-$index"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (index == 29) {
+                                TqOutlineButton(
+                                    text = "Row 29 action",
+                                    onClick = { lastRowClicks++ },
+                                    size = TqButtonSize.SMALL,
+                                    modifier = Modifier.testTag("row-29-btn"),
+                                )
+                            } else {
+                                Text("Calculator row $index")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val bandBefore = onNodeWithTag("pinned-band").fetchSemanticsNode().boundsInRoot
+        val scrollState = scrollStateHolder[0]!!
+        assertTrue(scrollState.maxValue > 0, "30 rows at 1100 x 800 must require scrolling")
+
+        runOnUiThread {
+            scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        }
+        waitForIdle()
+
+        val bandAfter = onNodeWithTag("pinned-band").fetchSemanticsNode().boundsInRoot
+        assertEquals(bandBefore.top, bandAfter.top, "pinned band must stay at the same Y position after scrolling")
+        assertEquals(bandBefore.bottom, bandAfter.bottom, "pinned band bottom must stay fixed")
+
+        val row0 = onNodeWithTag("row-0").fetchSemanticsNode().boundsInRoot
+        assertTrue(row0.bottom <= 0f, "row-0 should have scrolled off-screen (bottom=${row0.bottom})")
+
+        val row29 = onNodeWithTag("row-29").fetchSemanticsNode().boundsInRoot
+        val shadowTop = bandAfter.top - WriteBandShadowHeight.value
+        assertTrue(
+            row29.bottom <= shadowTop + 0.5f,
+            "last row bottom (${row29.bottom}) must end at or above the top of the ${WriteBandShadowHeight.value} dp shadow ($shadowTop; band top=${bandAfter.top})",
+        )
+
+        onNodeWithTag("row-29-btn").performClick()
+        assertEquals(1, lastRowClicks)
+    }
+}

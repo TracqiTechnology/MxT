@@ -84,6 +84,34 @@ class TqColors(
     val fieldBorder: Color,
     /** Table row hairline: rgba(255,255,255,.07) in dark. */
     val rowLine: Color,
+    /** Primary button label/icon and [ui.components.tq.TqLink] default text (readable >= 4.5:1 in both themes). */
+    val primaryText: Color,
+    /** Primary button and [ui.components.tq.TqLink] hover text. */
+    val primaryTextHover: Color,
+    /** mxt-primary-edge: primary button default 1 dp outline. */
+    val primaryEdge: Color,
+    /** mxt-primary-hover: primary button hover interior fill. */
+    val primaryHover: Color,
+    /** Primary button pressed interior fill. */
+    val primaryPressed: Color,
+    /** mxt-control-edge-hover: outline button and picker hover/open border. */
+    val controlEdgeHover: Color,
+    /** mxt-control-hover: outline button and picker hover interior fill. */
+    val controlHover: Color,
+    /** Outline button and picker pressed interior fill. */
+    val controlPressed: Color,
+    /** mxt-quiet-fill: picker default interior fill. */
+    val quietFill: Color,
+    /** mxt-band-1: WriteBand vertical gradient top stop. */
+    val band1: Color,
+    /** mxt-band-2: WriteBand vertical gradient bottom stop. */
+    val band2: Color,
+    /** mxt-band-edge: WriteBand 1 dp border and dropdown menu border. */
+    val bandEdge: Color,
+    /** shadow-band: upward fade above a pinned PageWithWriteBand. */
+    val bandShadow: Color,
+    /** mxt-cell-changed: MapTable inset ring on cells a write would change. */
+    val cellChanged: Color,
 )
 
 private fun argb(hex: Long) = Color(hex)
@@ -129,6 +157,20 @@ val TqDarkColors = TqColors(
     outlineBorder = rgba(0xFFFFFFFF, 0.16f),
     fieldBorder = rgba(0xFFFFFFFF, 0.14f),
     rowLine = rgba(0xFFFFFFFF, 0.07f),
+    primaryText = argb(0xFFF9B925),
+    primaryTextHover = argb(0xFFFFE08A),
+    primaryEdge = rgba(0xFFF9B925, 0.72f),
+    primaryHover = rgba(0xFFF9B925, 0.10f),
+    primaryPressed = rgba(0xFFF9B925, 0.18f),
+    controlEdgeHover = rgba(0xFFFFFFFF, 0.28f),
+    controlHover = rgba(0xFFFFFFFF, 0.05f),
+    controlPressed = rgba(0xFFFFFFFF, 0.09f),
+    quietFill = rgba(0xFFFFFFFF, 0.025f),
+    band1 = argb(0xFF110E1C),
+    band2 = argb(0xFF0A0811),
+    bandEdge = rgba(0xFFFFFFFF, 0.13f),
+    bandShadow = rgba(0xFF09090B, 0.78f),
+    cellChanged = argb(0xFFF9B925),
 )
 
 val TqLightColors = TqColors(
@@ -171,6 +213,20 @@ val TqLightColors = TqColors(
     outlineBorder = rgba(0xFF15121D, 0.22f),
     fieldBorder = rgba(0xFF15121D, 0.20f),
     rowLine = rgba(0xFF15121D, 0.08f),
+    primaryText = argb(0xFF7A5000),
+    primaryTextHover = argb(0xFF5C3C00),
+    primaryEdge = rgba(0xFF9E6800, 0.75f),
+    primaryHover = rgba(0xFFE8A80E, 0.12f),
+    primaryPressed = rgba(0xFFE8A80E, 0.20f),
+    controlEdgeHover = rgba(0xFF15121D, 0.36f),
+    controlHover = rgba(0xFF15121D, 0.05f),
+    controlPressed = rgba(0xFF15121D, 0.09f),
+    quietFill = rgba(0xFF15121D, 0.03f),
+    band1 = argb(0xFFFFFFFF),
+    band2 = argb(0xFFF7F5FB),
+    bandEdge = rgba(0xFF15121D, 0.16f),
+    bandShadow = rgba(0xFF15121D, 0.12f),
+    cellChanged = argb(0xFFC98A00),
 )
 
 /**

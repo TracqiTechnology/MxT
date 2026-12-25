@@ -15,19 +15,32 @@
   active location.
 - Touch targets are 44 dp minimum (`MxTTheme` sets `LocalMinimumInteractiveComponentSize`). The segmented
   pill is 36 dp inside a 44 dp row for that reason.
-- The draft bar sits above every calibration and optimizer screen, so its actions are 28 dp and the bar
-  32 dp; form buttons there pushed the KFZW table's first row out of view at 1100 x 800
-  (`DraftBannerStyle.kt`). Reset in the title row of a calculated table is 28 dp for the same reason
-  (`OriginalAndCalculated.kt`).
-- Text actions (Material `TextButton`) draw in `primary`. In the light theme `primary` is the readable
-  `warn` colour rather than amber; `TextActionContrastTest` requires 4.5:1 on the dialog surface in both
-  themes.
+- The draft bar sits above every section of an open car (drawn once in `CarSectionContent.WithDraftBanner`),
+  so its actions are 28 dp and the bar 32 dp; form buttons there pushed the KFZW table's first row out of
+  view at 1100 x 800 (`DraftBannerStyle.kt`). Reset in the title row of a calculated table is 28 dp for the
+  same reason (`OriginalAndCalculated.kt`).
+- Text actions (Material `TextButton`, `TqPrimaryButton`, `TqLink`, `TqQuietLink`) must meet 4.5:1
+  contrast on both dark and light surfaces; `TqColors.primaryText` resolves to amber (`#F9B925`) in dark
+  and readable warm amber (`#7A5000`) in light, enforced by `TextActionContrastTest`.
+- Button sizes (`TqButtonSize`): `LARGE` (48 dp) on full pages and dialogs, `MEDIUM` (38 dp) inside
+  plates, rows and `WriteBand`, `SMALL` (28 dp) in the draft bar and compact toolbars. Use one outlined
+  `TqPrimaryButton` per screen, `TqOutlineButton` for secondary actions, `TqLink`/`TqQuietLink` for
+  inline text actions, `TqPicker` for dropdown choices, and `TqViewPills` for sub-views (with
+  `dividerBefore` to separate view groups).
+- Calculator screens with a single write target pin a `WriteBand` under scrollable content with
+  `PageWithWriteBand`: pass `WriteTarget` so the button text comes from `target.writeLabel(what)`
+  (`"Rev. <n>"`), pass any missing-map or validation refusal in `reason` (which replaces `options` and
+  disables the button), and rely on `PageWithWriteBand`'s shared `WriteBandShadowHeight` (18 dp) bottom
+  padding so the last scrolled row always rests above the upward fade.
+- Mark cells that a write would change via `MapTable(..., ringed = ...)` (forwarded by
+  `OriginalAndCalculated`) so the `1.5.dp` `cellChanged` ring renders without altering cell tags or
+  selection borders.
 
 ## Words on a screen
 
 - A screen does not explain itself: no intro line under a title, no formulas, how-to steps, chart guides or general
   advice. That belongs in the guides, and `HowToUseLink` (`ui.components`) opens the right section on GitHub.
-  Calibration tabs name theirs in `EcuWorkflowDescriptor.calibrationGuide`; `HowToUseTest` checks that it is there.
+  Calibration steps name theirs in `EcuWorkflowDescriptor.stepGuide`; `HowToUseTest` checks that it is there.
 - What stays: labels, values, what is missing and where to set it, why a write is off, and a warning that comes from
   this car's own data ("DS1 reads its switch maps, not native KFZW."). One short sentence.
 - A field that needs a definition has a tooltip (`ParameterField`, `InfoTooltip`).
