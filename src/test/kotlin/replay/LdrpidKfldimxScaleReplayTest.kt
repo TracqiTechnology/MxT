@@ -89,8 +89,7 @@ class LdrpidKfldimxScaleReplayTest {
         val pair = LdrpidW4.me7Pair("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", "551M stock MAP 5120")
         withSession(pair) {
             openView("KFLDIMX")
-            onNodeWithTag("ldrpid-write-kfldimx").assertIsEnabled().performClick()
-            waitForIdle()
+            with(LdrpidW4Interactions) { pressWrite("KFLDIMX") }
             val warning = textUnder("ldrpid-kfldimx-write-axis-warning")
             assertTrue(warning != null, "the confirmation must name the other definition of the load axis")
             for (part in listOf("'SPL08LDUW'", "0x12B26", "250\u20131000 hPa", "125\u2013500 hPa")) {
@@ -153,7 +152,7 @@ class LdrpidKfldimxScaleReplayTest {
                 waitForIdle()
                 // The choice itself re-derives the tables from the logs as loaded (the edit does not move the axis).
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis right after the choice")
-                openView("Boost tables")
+                openView("Measured")
                 for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
                 openView("KFLDIMX")
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis shown at SPL08LDUW's scale")
@@ -195,7 +194,7 @@ class LdrpidKfldimxScaleReplayTest {
                 openView("KFLDIMX")
                 onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
                 waitForIdle()
-                openView("Boost tables")
+                openView("Measured")
                 for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
                 openView("KFLDIMX")
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis reopened")

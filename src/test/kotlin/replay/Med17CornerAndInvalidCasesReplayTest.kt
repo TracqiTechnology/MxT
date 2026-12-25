@@ -536,9 +536,8 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
 
                 // On LDRPID: cold/zero-WOT log has no WOT rows -> Write buttons stay disabled
                 openStep(CalibrationStepId.BOOST_CONTROL)
-                waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-write-kfldrl") }
-                onNodeWithTag("ldrpid-write-kfldrl").assertIsNotEnabled()
-                onNodeWithTag("ldrpid-write-kfldimx").assertIsNotEnabled()
+                waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-write-band") }
+                assertTrue(!with(LdrpidW4Interactions) { ldrpidWriteOffered() }, "no full-throttle row, so nothing to write")
 
                 // On Optimizer: cold/zero-WOT log has 0 WOT rows and offers no maps
                 openStep(CalibrationStepId.SIGNAL_CHAIN)

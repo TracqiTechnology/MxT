@@ -179,9 +179,8 @@ The **Alpha-N Diagnostic** sub-tab does not need them. It compares `mshfm_w` wit
 LDRPID turns WOT logs into a linearized wastegate duty map. In the example XDF the maps are *Boost Linearization (KFLDRL)* (x engine speed, y duty cycle from controller; 16 by 10) and *Boost I-Regulator Limit (KFLDIMX)* (x engine speed, y relative pressure; 16 by 8).
 
 1. Import WOT logs into the revision (see [Logs](#logs) for the columns).
-2. Views: **Boost tables** (the non-linear and linear maps), **KFLDRL**, **KFLDIMX** and **PID analysis** (per-cell sample counts and per-RPM diagnostics).
-3. *Export to Optimizer* hands the KFLDRL to the Optimizer.
-4. *Write KFLDRL to R<n>* and *Write KFLDIMX to R<n>*.
+2. Views: **Measured** (WOT rows by duty and rpm, boost over duty, the non-linear and linear maps), **KFLDRL**, **KFLDIMX**, **Tracking** (requested and logged boost by rpm) and **PID gains**.
+3. *Write 2 maps to Rev. <n>* writes KFLDRL and KFLDIMX together. Untick a map to leave it.
 
 After a turbo or wastegate change the stock KFLDRL no longer matches the hardware. Repeat the log, write and re-log cycle: each pass gives the next one cleaner data.
 

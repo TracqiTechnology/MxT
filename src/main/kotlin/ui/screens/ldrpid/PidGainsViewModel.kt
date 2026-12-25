@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
@@ -78,7 +79,7 @@ data class PidGainsUiState(
 }
 
 /** The PID gains view of Boost Control: [PidGainOptimizer] over the page's logs, written in one batch. */
-class PidGainsViewModel(private val session: CarSession) : AutoCloseable {
+class PidGainsViewModel(private val session: CarSession) : Closeable {
 
     private val viewModelScope = CoroutineScope(SupervisorJob() + session.dispatchers.main)
     private val stateLock = Any()

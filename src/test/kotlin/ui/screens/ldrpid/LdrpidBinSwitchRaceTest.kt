@@ -3,6 +3,9 @@ package ui.screens.ldrpid
 import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
 import data.project.CarContext
+import data.project.draft.Draft
+import data.project.draft.WriteTarget
+import di.FakeBinWriteGateway
 import di.FakeCalibrationRepository
 import di.FakeLogSessionRepository
 import di.MxTKoin
@@ -23,6 +26,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import di.TestDispatcherProvider
 import java.io.File
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -51,7 +55,49 @@ class LdrpidBinSwitchRaceTest {
         }
     }
 
-    private fun TestScope.race(tmp: File, switch: (FakeCalibrationRepository, File) -> Unit) {
+    @Test
+    fun `a write confirmation left open over one BIN is gone on the next one`(@TempDir tmp: File) = runTest {
+        page(tmp) { vm, cal, _ ->
+            vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log from Rev. 0", hasLogs = true)
+            advanceUntilIdle()
+            vm.requestWrite()
+            assertNotNull(vm.uiState.value.pendingWrite, "the confirmation must be open: ${vm.uiState.value.writeOutcome}")
+
+            val other = File(tmp, "4Z7907551R.bin").apply { writeBytes(ByteArray(64)) }
+            cal.updateState { it.copy(binFile = other, mapSource = other) }
+            runCurrent()
+
+            assertNull(vm.uiState.value.pendingWrite, "Yes would write the other BIN's tables into this one")
+        }
+    }
+
+    private fun TestScope.race(tmp: File, switch: (FakeCalibrationRepository, File) -> Unit) = page(tmp) { vm, cal, logs ->
+        val first = CompletableDeferred<Unit>()
+        logs.suspendGate = first
+        vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log from Rev. 0", hasLogs = true)
+        runCurrent()
+        assertEquals(1, logs.ldrpidParseCalls, "the first load must be in flight")
+
+        val second = CompletableDeferred<Unit>()
+        logs.suspendGate = second
+        switch(cal, tmp)
+        runCurrent()
+        first.complete(Unit)
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.nonLinearMap, "the load of the BIN that is gone put its tables on the page")
+        assertEquals(2, logs.ldrpidParseCalls, "the logs must be read again for what is open now")
+        assertTrue(vm.uiState.value.showProgress, "the second load is still running")
+
+        second.complete(Unit)
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.nonLinearMap, "the second load must land")
+    }
+
+    private fun TestScope.page(
+        tmp: File,
+        test: TestScope.(LdrpidViewModel, FakeCalibrationRepository, FakeLogSessionRepository) -> Unit
+    ) {
         val bin = File(tmp, "8D0907551M.bin").apply { writeBytes(ByteArray(64)) }
         val drlDef = fakeTableDef("KFLDRL", "KFLDRL", "%", rows = 1, cols = 3, xUnit = "%", yUnit = "1/min")
         val drl = Map3d(arrayOf(20.0, 50.0, 80.0), arrayOf(4000.0), arrayOf(arrayOf(20.0, 50.0, 80.0)))
@@ -82,35 +128,18 @@ class LdrpidBinSwitchRaceTest {
                 )
             )
         }
+        val writer = FakeBinWriteGateway(
+            WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
+        )
+        val dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler))
         val koin = MxTKoin.createApplication(
-            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, logsFactory = { logs }))
+            listOf(fakeMxTModule(dispatchers, cal, binWriter = writer, logsFactory = { logs }))
         )
         try {
             val context = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "ldrpid-316")
             val vm = scope.get<LdrpidViewModel> { parametersOf(context) }
-
-            val first = CompletableDeferred<Unit>()
-            logs.suspendGate = first
-            vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log from Rev. 0", hasLogs = true)
-            runCurrent()
-            assertEquals(1, logs.ldrpidParseCalls, "the first load must be in flight")
-
-            val second = CompletableDeferred<Unit>()
-            logs.suspendGate = second
-            switch(cal, tmp)
-            runCurrent()
-            first.complete(Unit)
-            advanceUntilIdle()
-
-            assertNull(vm.uiState.value.nonLinearMap, "the load of the BIN that is gone put its tables on the page")
-            assertEquals(2, logs.ldrpidParseCalls, "the logs must be read again for what is open now")
-            assertTrue(vm.uiState.value.showProgress, "the second load is still running")
-
-            second.complete(Unit)
-            advanceUntilIdle()
-            assertNotNull(vm.uiState.value.nonLinearMap, "the second load must land")
-
+            test(vm, cal, logs)
             vm.close()
             scope.close()
         } finally {

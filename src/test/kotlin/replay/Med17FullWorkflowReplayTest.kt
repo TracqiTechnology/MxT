@@ -558,10 +558,10 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                         waitUntil(timeoutMillis = WAIT_MS) {
                             exists("ldrpid-nonlinear-cell-11-9") && cells("ldrpid-nonlinear", 16, 10)[11][9] == boost
                         }
-                        openView("PID analysis")
+                        openView("Tracking")
                         val columns = listOf("samples", "duty-cells", "avg-error", "within-tolerance")
                         assertEquals(diagnostic, columns.map { textUnder("ldrpid-diagnostic-5000-$it") }, file.name)
-                        openView("Boost tables")
+                        openView("Measured")
                     }
                 }
                 keepOnly(wotLog1.name, wotLog2.name)
@@ -583,7 +583,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 // Re-parse after KFLDRL write clears the calculated tables: reload and re-apply the boost edits before KFLDIMX.
                 awaitCleared()
                 reloadTool()
-                openView("Boost tables")
+                openView("Measured")
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-nonlinear-cell-10-4") && cells("ldrpid-nonlinear", 16, 10)[10][4] == "23.81" }
                 editCell("ldrpid-nonlinear-cell-10-4", "7.25")
                 editCell("ldrpid-nonlinear-cell-10-5", "8.7")

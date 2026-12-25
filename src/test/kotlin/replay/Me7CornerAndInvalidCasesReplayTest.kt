@@ -354,9 +354,8 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
 
                 // On LDRPID: zero-WOT log has no WOT rows -> Write buttons stay disabled, zero bytes changed
                 openStep(CalibrationStepId.BOOST_CONTROL)
-                waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-write-kfldrl") }
-                onNodeWithTag("ldrpid-write-kfldrl").assertIsNotEnabled()
-                onNodeWithTag("ldrpid-write-kfldimx").assertIsNotEnabled()
+                waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-write-band") }
+                assertTrue(!with(LdrpidW4Interactions) { ldrpidWriteOffered() }, "no full-throttle row, so nothing to write")
 
                 // On Optimizer: zero-WOT log produces 0 WOT rows, offers NO maps and NO write button
                 openStep(CalibrationStepId.SIGNAL_CHAIN)

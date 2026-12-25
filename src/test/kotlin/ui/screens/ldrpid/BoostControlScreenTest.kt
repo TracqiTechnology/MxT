@@ -1,0 +1,162 @@
+package ui.screens.ldrpid
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.*
+import data.logs.ImportResult
+import domain.port.CalibrationMapSlot
+import support.RequiresPrivateTestData
+import ui.screens.med17.Med17ScreenTestBase
+import ui.theme.MxTTheme
+import java.io.File
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+/**
+ * The Boost Control page over the app's real wiring on a MED17 car: a pull whose boost rises with duty at one rpm,
+ * logged 100 mbar over a request of 1900 mbar.
+ */
+@OptIn(ExperimentalTestApi::class)
+@RequiresPrivateTestData
+class BoostControlScreenTest : Med17ScreenTestBase() {
+
+    private var row = 0
+    private var rpm = 0
+
+    @BeforeTest
+    fun importPull() {
+        val kfldrl = selectedMap(CalibrationMapSlot.KFLDRL)!!.second
+        row = kfldrl.yAxis.indices.first { kfldrl.yAxis[it] >= 3000.0 }
+        rpm = kfldrl.yAxis[row].toInt()
+        val duties = kfldrl.xAxis.filter { it > 0.0 && it <= 95.0 }
+        val directory = File.createTempFile("mxt-boost-", "").apply { delete(); mkdirs(); deleteOnExit() }
+        val log = File(directory, "pull.csv")
+        log.writeText(
+            buildString {
+                appendLine("DS1 firmware:test,MED17")
+                appendLine(
+                    "Time(s),Engine speed(nmot_w) (1/min),Throttle(wdkba) (%),Baro(pu_w) (hPa),WGDC(tvldste_w) (%)," +
+                        "Manifold abs press(psrg_w) (hPa),Requested pressure(pvds_w) (hPa)"
+                )
+                var time = 0
+                duties.forEach { duty ->
+                    repeat(6) { appendLine("${time++ / 10.0},$rpm,95,1000,$duty,${(1300 + duty * 10).toInt()},1900") }
+                }
+            }
+        )
+        log.deleteOnExit()
+        val car = fixture.openCar!!
+        val revision = fixture.logLibrary.defaultRevision(car)!!.number
+        val imported = fixture.logLibrary.import(car, revision, listOf(log))
+        assertTrue(imported.all { it is ImportResult.Imported }, "$imported")
+    }
+
+    private fun ComposeUiTest.open(darkTheme: Boolean = true) {
+        setFixtureContent { MxTTheme(darkTheme) { LdrpidScreen() } }
+        waitUntil(timeoutMillis = 30_000) { onAllNodesWithTag("ldrpid-chart").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun ComposeUiTest.pick(tag: String) {
+        onNodeWithTag(tag).performScrollTo().performClick()
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.count(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().size
+
+    private fun ComposeUiTest.pressEnterOn(tag: String) {
+        onNodeWithTag(tag).performScrollTo().requestFocus().assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+    }
+
+    @Test
+    fun `views and rpm rows are picked with the keyboard, and boost reads in mbar absolute`() = runComposeUiTest {
+        open()
+        // The row with the pull is the one drawn without picking anything.
+        onNodeWithTag("ldrpid-picked-rpm").assertTextEquals("$rpm rpm")
+        onNode(hasText("mbar absolute") and hasAnyAncestor(hasTestTag("ldrpid-chart-unit")), useUnmergedTree = true)
+            .assertExists()
+
+        pressEnterOn("ldrpid-heatmap-row-0")
+        onNodeWithTag("ldrpid-heatmap-row-0").assertIsSelected()
+        onNodeWithTag("ldrpid-heatmap-row-$row").assertIsNotSelected()
+
+        pressEnterOn("ldrpid-view-1")
+        onNodeWithTag("ldrpid-view-1").assertIsSelected()
+        onNodeWithTag("ldrpid-kfldrl-original-cell-0-0").assertExists()
+        onNodeWithTag("ldrpid-kfldrl-calculated-cell-0-0").assertExists()
+    }
+
+    @Test
+    fun `tracking signs the error and writes nothing`() = runComposeUiTest {
+        open()
+
+        pick("ldrpid-view-3")
+
+        // Logged boost is 1300 plus ten times the duty, over a request of 1900: its mean against 900 over ambient.
+        val duties = selectedMap(CalibrationMapSlot.KFLDRL)!!.second.xAxis.filter { it > 0.0 && it <= 95.0 }
+        val error = duties.map { (1300 + it * 10).toInt() - 1900 }.average()
+        val shown = "%.0f".format(java.util.Locale.ROOT, error).let { if (error > 0) "+$it" else it }
+        onNodeWithTag("ldrpid-tracking-error-$rpm").assertTextEquals(shown)
+        onNodeWithTag("ldrpid-diagnostic-$rpm-samples").assertTextEquals("${duties.size * 6}")
+        onNodeWithTag("ldrpid-write-band").assertDoesNotExist()
+    }
+
+    @Test
+    fun `both maps are written in one batch, and an unticked map is left alone`() {
+        val before = tempBinFile.readBytes()
+        runComposeUiTest {
+            open()
+            onNodeWithText("KFLDRL · KFLDIMX").assertExists()
+
+            onNodeWithTag("ldrpid-write-kfldimx-tick").performClick()
+            waitForIdle()
+            assertTrue(count("Write KFLDRL to Rev. 1") == 1, "unticked, the button names the one map left")
+            onNodeWithTag("ldrpid-write-kfldimx-tick").performClick()
+            waitForIdle()
+            onNodeWithText("Write 2 maps to Rev. 1").performClick()
+            waitForIdle()
+            onNodeWithText("Are you sure you want to write KFLDRL and KFLDIMX to the binary?").assertExists()
+            mainClock.autoAdvance = false
+            onNode(hasText("Yes") or hasText("Write anyway")).performClick()
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("Written successfully").assertExists()
+            mainClock.autoAdvance = true
+        }
+        val after = tempBinFile.readBytes()
+        for (slot in listOf(CalibrationMapSlot.KFLDRL, CalibrationMapSlot.KFLDIMX)) {
+            val z = selectedMap(slot)!!.first.zAxis
+            val bytes = z.address until z.address + z.rowCount * z.columnCount * (z.sizeBits / 8)
+            assertTrue(bytes.any { before[it] != after[it] }, "$slot was not written")
+        }
+    }
+
+    @Test
+    fun `PID gains shows the gain the file has, or says which map it is missing`() = runComposeUiTest {
+        open()
+
+        pick("ldrpid-view-4")
+
+        onNodeWithTag("ldrpid-pid-gain-picker").assertExists()
+        val gain = listOf(CalibrationMapSlot.KFLDRQ0, CalibrationMapSlot.KFLDRQ1, CalibrationMapSlot.KFLDRQ2)
+            .firstOrNull { selectedMap(it) != null }
+        if (gain == null) {
+            onNodeWithText("KFLDRQ2 is not in this definition").assertExists()
+        } else {
+            waitUntil(timeoutMillis = 30_000) { onAllNodesWithTag("ldrpid-pid-chart").fetchSemanticsNodes().isNotEmpty() }
+        }
+        onNodeWithTag("ldrpid-pid-write-band").assertExists()
+    }
+
+    @Test
+    fun `at 1100 by 800 in the light theme the write button stays on the page in every writing view`() =
+        runDesktopComposeUiTest(width = 1100, height = 800) {
+            open(darkTheme = false)
+            for (view in 0..2) {
+                pick("ldrpid-view-$view")
+                val button = onNodeWithText("Write 2 maps to Rev. 1")
+                button.assertIsDisplayed()
+                val bounds = button.fetchSemanticsNode().boundsInRoot
+                assertTrue(bounds.right <= 1100f && bounds.bottom <= 800f, "view $view: the button is drawn at $bounds")
+            }
+        }
+}

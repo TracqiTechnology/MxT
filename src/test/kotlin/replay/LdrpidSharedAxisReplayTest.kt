@@ -93,14 +93,13 @@ class LdrpidSharedAxisReplayTest {
 
     /** Presses "Write KFLDIMX", confirms, and gives the maps the dialog listed and the status line after it. */
     private fun ComposeUiTest.write(): Pair<String?, String?> {
-        onNodeWithTag("ldrpid-write-kfldimx").assertIsEnabled().performClick()
-        waitForIdle()
+        with(LdrpidW4Interactions) { pressWrite("KFLDIMX") }
         val listed = textUnder("shared-axis-affected-list")
         mainClock.autoAdvance = false // the success line goes after 3 s
         try {
             onNode(hasText("Yes") or hasText("Write anyway")).performClick()
             mainClock.advanceTimeBy(500)
-            return listed to textUnder("ldrpid-kfldimx-write-status")
+            return listed to with(LdrpidW4Interactions) { writeStatus() }
         } finally {
             mainClock.autoAdvance = true
             waitForIdle()

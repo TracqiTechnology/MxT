@@ -601,7 +601,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 awaitCleared()
                 reloadTool()
-                openView("Boost tables")
+                openView("Measured")
                 waitUntil(timeoutMillis = 60_000L) { exists("ldrpid-nonlinear-cell-12-8") && cells("ldrpid-nonlinear", 16, 10)[12][8] != "0" }
                 editCell("ldrpid-nonlinear-cell-12-8", "31.62")
 

@@ -661,7 +661,8 @@ class LdrpidViewModel(
             writeBlockReason = snap.writeBlockReason
         )
         if (snap.pairsChanged || snap.sourcesChanged) {
-            next = clearDerivedState(next).copy(kfldimxAxisChoice = 0)
+            // A confirmation still open was built from the maps that are gone.
+            next = clearDerivedState(next).copy(kfldimxAxisChoice = 0, pendingWrite = null)
         }
         // "Written" stays after the tables of the old maps are gone; it says nothing about another BIN.
         if (snap.sourcesChanged) next = next.copy(writeOutcome = null)

@@ -25,7 +25,7 @@ import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
 
 /**
- * The LDRPID "PID analysis" table (screens.md section 5) on the real 551M (ME7) and 404E (MED17) logs, read through
+ * The LDRPID Tracking table (screens.md section 5) on the real 551M (ME7) and 404E (MED17) logs, read through
  * the real screen. Every expected row is in [LdrpidPidLiterals], printed by
  * `src/test/resources/ldrpid/derive_ldrpid_pid.py` from the raw CSV rows and the KFLDRL rpm axis of the BIN.
  *
@@ -196,19 +196,13 @@ class LdrpidPidAnalysisReplayTest {
                     assertEquals(listOf("good", "mixed", "poor"), listOf(6000, 4300, 3800).map { tones.getValue(it) })
                 }
 
-                // The four result views are pills with the design's labels, and the one showing is PID analysis
+                // The views are pills with the design's labels, and the one showing is Tracking, which writes nothing
                 assertEquals(
-                    listOf("Boost tables", "KFLDRL", "KFLDIMX", "PID analysis"),
-                    (0..3).map { textUnder("ldrpid-view-$it") }
+                    listOf("Measured", "KFLDRL", "KFLDIMX", "Tracking", "PID gains"),
+                    (0..4).map { textUnder("ldrpid-view-$it") }
                 )
                 onNodeWithTag("ldrpid-view-3").assertIsSelected()
-                assertEquals("LDRPID", textUnder("ldrpid-title"))
-                // "Write KFLDIMX to Rn" (outline) then "Write KFLDRL to Rn" (primary): one row, right-aligned
-                val imx = boundsOf("ldrpid-write-kfldimx")
-                val drl = boundsOf("ldrpid-write-kfldrl")
-                assertTrue(imx.right <= drl.left && kotlin.math.abs(imx.top - drl.top) < 2f, "side by side: $imx, $drl")
-                val card = boundsOf("ldrpid-diagnostic-${rows.first().rpm.toInt()}")
-                assertTrue(drl.right >= card.right - 24f, "right-aligned with the card: button $drl, row of the card $card")
+                assertTrue(!exists("ldrpid-write-band"), "Tracking has nothing to write")
 
                 // The header counts the logs and the WOT rows of the table
                 val wot = rows.sumOf { it.samples }
@@ -236,8 +230,6 @@ class LdrpidPidAnalysisReplayTest {
     /** What an error column of [row] shows without a setpoint: "Not logged" for a row with WOT rows, a dash for one with none. */
     private fun none(row: LdrpidPidLiterals.Row) = if (row.samples == 0) "\u2014" else "Not logged"
 
-    private fun ComposeUiTest.boundsOf(tag: String) = onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
-
     /** The row state the screen puts on a node ("good", "mixed", "poor"), or null when it has none. */
     private fun ComposeUiTest.stateOf(tag: String): String? =
         onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()
@@ -246,7 +238,7 @@ class LdrpidPidAnalysisReplayTest {
     private fun ComposeUiTest.openPid() {
         waitUntil(timeoutMillis = 180_000) { exists("ldrpid-linear-cell-0-0") || textUnder("ldrpid-log-status")?.startsWith("Error") == true }
         assertEquals(null, textUnder("ldrpid-log-status"), "the logs must load")
-        onNodeWithText("PID analysis").performClick()
+        onNodeWithText("Tracking").performClick()
         waitForIdle()
     }
 }
