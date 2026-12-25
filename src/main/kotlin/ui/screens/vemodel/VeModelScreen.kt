@@ -254,6 +254,9 @@ fun VeModelScreen(viewModel: VeModelViewModel? = null) {
     }
 }
 
+/** Wide enough for a row's sample count on one line, five digits included. */
+private val COUNT_COLUMN = 56.dp
+
 @Composable
 private fun VeMeasuredView(
     state: VeModelUiState,
@@ -330,18 +333,18 @@ private fun VeHeatmapPanel(
         ) {
             Spacer(Modifier.width(44.dp))
             Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                pressureBins.forEach { p ->
+                // Every other column is named, over two columns' width: all of them do not fit a 1100 px window.
+                pressureBins.chunked(2).forEach { pair ->
                     Text(
-                        text = p.toString(),
+                        text = pair.first().toString(),
                         style = TqTheme.typography.labelSmall,
                         color = colors.text3,
-                        textAlign = TextAlign.Center,
                         maxLines = 1,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(pair.size.toFloat()),
                     )
                 }
             }
-            Spacer(Modifier.width(40.dp))
+            Spacer(Modifier.width(COUNT_COLUMN))
         }
 
         Column(
@@ -407,7 +410,8 @@ private fun VeHeatmapPanel(
                         style = TqTheme.typography.monoNumbers,
                         color = if (row.totalSamples > 0) colors.text2 else colors.text3,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.width(40.dp).padding(start = 6.dp),
+                        maxLines = 1,
+                        modifier = Modifier.width(COUNT_COLUMN).padding(start = 6.dp),
                     )
                 }
             }
