@@ -9,9 +9,9 @@ import data.parser.me7log.Me7LogParser
 import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator
 import org.junit.jupiter.api.Tag
+import replay.OptimizerW9Interactions.openView
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.awaitAnalysis
-import replay.OptimizerW9Interactions.openTab
 import ui.screens.optimizer.OptimizerScreen
 import java.io.File
 import kotlin.math.roundToInt
@@ -131,7 +131,7 @@ class KfprgOptimizerReplayTest {
                     setContent { activeSession.fixture.ProvideKoin { OptimizerScreen() } }
                     waitForIdle()
                     awaitAnalysis(pair.wotRows)
-                    openTab("Details")
+                    openView("Details")
 
                     val kfurlText = textContaining("Optimal KFURL (scalar):")
                     assertNotNull(kfurlText, "the KFURL Solver card is not shown (error reduction not above 5 %)")

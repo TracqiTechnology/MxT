@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -18,7 +20,6 @@ import replay.AxisRescalerKfzwSession.confirmWrite
 import replay.AxisRescalerKfzwSession.grid
 import replay.AxisRescalerKfzwSession.kfzwDefinition
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.openWriteDialog
 import replay.AxisRescalerKfzwSession.pasteIntoKfzwInput
 import replay.AxisRescalerKfzwSession.rescaleAndCopy
@@ -328,20 +329,18 @@ class AxisRescalerIntoKfzwSessionTest {
 
             appUnder(navState, clipboard) {
                 // 0. The KFZW screen shows the stock map as the XDF and the bytes say it is (a wrong derivation fails here).
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertScreenShows("${sc.title} stock", layout, pre)
 
                 // 1. Axis Rescaler: stock KFZW in, rescaled map out.
                 openRail("Tools")
-                openTab("Axis Rescaler")
+                openView("Axis Rescaler")
                 val copied = rescaleAndCopy(
                     clipboard, stockTsv, layout.rows, layout.cols, sc.targetX, sc.targetY, sc.extrapolate, sc.rescaleStatus
                 )
 
                 // 2. KFZW screen: paste the copied map into the input table.
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 pasteIntoKfzwInput(clipboard, copied)
                 // Values first, then the axes, then the table that is written.
                 assertGrid("${sc.title} input after paste", sc.shownZ, grid("kfzw-calculated", layout.rows, layout.cols))
@@ -383,8 +382,7 @@ class AxisRescalerIntoKfzwSessionTest {
                 assertContentEquals(written, fresh.bytes(), "$pair: the reopened BIN is the written one")
                 val freshNav = NavigationState()
                 appUnder(freshNav, InMemoryClipboard()) {
-                    openRail("Calibration")
-                    openTab("KFZW")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     assertScreenShows("${sc.title} after reopening", layout, written)
                 }
             }
@@ -414,11 +412,10 @@ class AxisRescalerIntoKfzwSessionTest {
             val navState = NavigationState()
             appUnder(navState, clipboard) {
                 openRail("Tools")
-                openTab("Axis Rescaler")
+                openView("Axis Rescaler")
                 // One more load breakpoint beyond the stock edge; the old edge stays (clamp, no dropped edge).
                 val copied = rescaleAndCopy(clipboard, tsv(x, y, z), layout.rows, layout.cols, x + 300.0, y, extrapolate = false)
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 pasteIntoKfzwInput(clipboard, copied)
 
                 // The BIN's values are still what the screen shows (a paste that went in would move them) ...
@@ -456,14 +453,12 @@ class AxisRescalerIntoKfzwSessionTest {
             val targetX = x.copyOf().also { it[11] = 300.0 }
             val clipboard = InMemoryClipboard()
             appUnder(NavigationState(), clipboard) {
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertScreenShows("$pair stock", layout, pre)
                 openRail("Tools")
-                openTab("Axis Rescaler")
+                openView("Axis Rescaler")
                 val copied = rescaleAndCopy(clipboard, tsv(x, y, z), layout.rows, layout.cols, targetX, y, extrapolate = false)
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 pasteIntoKfzwInput(clipboard, copied)
                 // Clamped: the 300 % column holds the stock edge column's values; the other columns keep theirs.
                 val expectedZ = z.map { row -> row.map(::table) }

@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
@@ -163,8 +165,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         // Setup applies the car's profile: the maps are assigned before Calibration shows them
         openSection("Setup")
         waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
-        openSection("Calibration")
-        openTab(case.tab)
+        openStep(CalibrationStepId.TORQUE_TIMING, case.tab)
         waitUntil(timeoutMillis = WAIT_MS) { exists(cell) }
     }
 
@@ -260,7 +261,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
      */
     private fun SkikoComposeUiTest.writeKrkate(draft: File) {
         val before = draft.readBytes()
-        openTab("Fueling")   // MED9 has no sub-tab: the screen is KRKATE's
+        openStep(CalibrationStepId.INJECTORS)   // MED9 has no sub-tab: the screen is KRKATE's
         waitUntil(timeoutMillis = WAIT_MS) { runCatching { text("krkte-bin-value") }.getOrNull() == "In BIN: 0.034719 ms/%" }
         val shownText = text("krkte-result")
         val shown = shownText.toDouble()
@@ -312,7 +313,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
      */
     private fun SkikoComposeUiTest.writeLoadRequest(case: Case, irl: Irl, draft: File) {
         val before = draft.readBytes()
-        openTab(irl.tab)
+        openStep(CalibrationStepId.TORQUE_TIMING, irl.tab)
         click("kfmiop-keep")
         val request = "kfmirl-calculated-cell-3-${irl.cols - 1}"
         val typed = "%.2f".format(java.util.Locale.ROOT, text(request).toDouble() + 5)
@@ -432,8 +433,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             active.applyBundledProfile(ClosedOpenLoopW8.MOTRONIC_PROFILE)
             openSection("Setup")
             waitUntil(timeoutMillis = WAIT_MS) { active.findMap(CalibrationMapSlot.MLHFM) != null }
-            openSection("Calibration")
-            openTab("Closed Loop")
+            openStep(CalibrationStepId.CLOSED_LOOP)
         }
 
         app(chooser) {
@@ -497,8 +497,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             waitForIdle()
             onNode(hasSetTextAction() and hasText("ti_w")).performScrollTo().performTextReplacement("ti_b1")
             waitForIdle()
-            openSection("Calibration")
-            openTab("Open Loop")
+            openStep(CalibrationStepId.OPEN_LOOP)
             // Open Loop reads R0's ME7 log that Closed Loop imported; the AFR log and the ME7 log of its drive are imported on its own bar
             with(RevisionLogsInteractions) {
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from Rev. 0" }

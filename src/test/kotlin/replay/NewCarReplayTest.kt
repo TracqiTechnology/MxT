@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assert
@@ -120,8 +122,7 @@ class NewCarReplayTest : ProjectReplayTest() {
             assertTrue(projectFixture!!.openCar!!.setup.maps.values.any { it.title == "KFMIOP" }, "the car records the KFMIOP assignment")
 
             // Calibration > KFMIOP: the write goes to the draft's BIN (the working BIN once the draft is created)
-            openSection("Calibration")
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag(cell)
             click("draft-create")
             waitForTag("draft-banner")
@@ -166,8 +167,7 @@ class NewCarReplayTest : ProjectReplayTest() {
             assertText("revisions-title", "Test car 551M")
             assertText("rail-car-$carId", "Test car 551M")
             waitForMap("KFMIOP") { _, m -> m.yAxis.getOrNull(12) == 5200.0 }   // the draft's BIN as written
-            openSection("Calibration")
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5200.00" }.getOrDefault(false) }
             assertContentEquals(sourceBytes, restarted.revisionBin(carId, 0).readBytes(), "R0 after the restart")
         }

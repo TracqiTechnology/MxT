@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -24,7 +26,6 @@ import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
 import support.PrivateTestData
@@ -205,8 +206,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             reopened(s) { fresh ->
                 assertEquals("KFZW", selected(CalibrationMapSlot.KFZW).tableName, "the selection after reopening")
                 app {
-                    openRail("Calibration")
-                    openTab("KFZW")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     assertKfzwShown("-9.75")
                 }
                 assertImage(want, fresh.bytes())
@@ -273,8 +273,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             }
             reopened(s) { fresh ->
                 app {
-                    openRail("Calibration")
-                    openTab("KFZW")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     assertEquals("33", tagText("kfzw-calculated-x-2"), "the third load breakpoint after reopening")
                 }
                 assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "KFZW 16's third load breakpoint after reopening")
@@ -303,8 +302,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 }
             }
             app {
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertKfzwShown("-10.5")
                 writeNewLoadBreakpoint(RESAMPLES_LISTED, KFZW_LOAD_SHARERS_WITH_XDF_AND_KP)
 
@@ -318,8 +316,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             }
             reopenedWithTheXdf(s, xdf, withKp = true) { fresh ->
                 app {
-                    openRail("Calibration")
-                    openTab("KFZW")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     assertEquals("33", tagText("kfzw-calculated-x-2"), "the third load breakpoint after reopening")
                 }
                 assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "KFZW 16's third load breakpoint after reopening")
@@ -360,8 +357,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 }
             }
             app {
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertKfzwShown("-10.5", lastLoad = "191.23") // 1fdf = 8159 x 0.023438
                 writeNewRpmBreakpoint(RESAMPLES_LISTED, KFZW_RPM_SHARERS_WITH_XDF)
 
@@ -374,8 +370,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             }
             reopenedWithTheXdf(s, xdf, withKp = true) { fresh ->
                 app {
-                    openRail("Calibration")
-                    openTab("KFZW")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     assertEquals("4760", tagText("kfzw-calculated-y-12"), "rpm breakpoint 12 after reopening")
                 }
                 assertRow12Written16Bit()
@@ -442,8 +437,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             }
             reopened(s) { fresh ->
                 app {
-                    openRail("Calibration")
-                    openTab("KFZW")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     assertEquals("4760", tagText("kfzw-calculated-y-12"), "rpm breakpoint 12 after reopening")
                 }
                 assertRow12()
@@ -462,8 +456,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         }
         assertEquals(0xFF to 0x04, stock.u8(KFZWMS_ROW_12_CELL - 12) to stock.u8(KFZWMS_ROW_12_CELL), "KFZWMS z[11][3], z[12][3]")
         app {
-            openRail("Calibration")
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             assertKfzwShown("-10.5")
             writeNewRpmBreakpoint(RESAMPLES_LISTED, KFZW_RPM_SHARERS_WITH_XDF)
 
@@ -477,8 +470,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         }
         reopenedWithTheXdf(s, xdf, withKp = true) { fresh ->
             app {
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertEquals("4760", tagText("kfzw-calculated-y-12"), "rpm breakpoint 12 after reopening")
             }
             assertRow12()
@@ -537,8 +529,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 }
             }
             app {
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertKfzwShown("-10.5")
                 writeNewLoadBreakpoint(sharers = KFZW_LOAD_SHARERS_WITH_XDF)
 
@@ -551,8 +542,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             }
             reopenedWithTheXdf(s, xdf, withKp = false) { fresh ->
                 app {
-                    openRail("Calibration")
-                    openTab("KFZW")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     assertEquals("33", tagText("kfzw-calculated-x-2"), "the third load breakpoint after reopening")
                 }
                 assertImage(want, fresh.bytes())
@@ -652,8 +642,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     @Test
     fun `KP only - KFMIOP is selected on its own screen`() = kpOnly {
         app {
-            openRail("Calibration")
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             assertEquals(1, count(NOTHING_SELECTED), "nothing is selected yet")
             pick(0, "Select KFMIOP Map", "KFMIOP")
             // CSV row "KFMIOP (AR 167FE)": z 0x16186.
@@ -665,8 +654,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     @Test
     fun `KP only - KFMIOP and KFMIRL are selected on the KFMIRL screen`() = kpOnly {
         app {
-            openRail("Calibration")
-            openTab("KFMIRL")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
             assertEquals(2, count(NOTHING_SELECTED), "nothing is selected yet")
             pick(0, "Select KFMIOP Map", "KFMIOP")
             assertSelected(CalibrationMapSlot.KFMIOP, "KFMIOP", 0x16186)
@@ -681,9 +669,8 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     @Test
     fun `KP only - KFVPDKSD is selected on its own screen`() = kpOnly {
         app {
-            openRail("Calibration")
-            openTab("KFVPDKSD/E")
-            openTab("KFVPDKSD Table")
+            openStep(CalibrationStepId.THROTTLE_HANDOFF)
+            openView("KFVPDKSD Table")
             assertTrue(count("Not configured") > 0, "nothing is selected yet")
             pick(0, "Select KFVPDKSD Map", "KFVPDKSD")
             // CSV row "KFVPDKSD (AR 1565C, RS4 15704)": z 0x1546a.
@@ -697,8 +684,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     @Test
     fun `KP only - KFZWOP is selected on its own screen`() = kpOnly {
         app {
-            openRail("Calibration")
-            openTab("KFZWOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             assertEquals(1, count(NOTHING_SELECTED), "nothing is selected yet")
             pick(0, "Select KFZWOP Map", "KFZWOP")
             // CSV row "KFZWOP (AR 116AE)": z 0x1140e.
@@ -730,8 +716,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             }
             app(onConfiguration = true) {
                 awaitProfileSelection(CalibrationMapSlot.KFZWOP, "KFZWOP")
-                openRail("Calibration")
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 assertEquals("9.75", tagText("kfzwop-calculated-x-0"), "KFZWOP first load breakpoint")
                 assertEquals("440", tagText("kfzwop-calculated-y-0"), "KFZWOP first rpm breakpoint")
                 assertEquals("25.5", tagText("kfzwop-calculated-cell-0-0"), "KFZWOP z[0][0] = 34 x 0.75")
@@ -758,8 +743,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             }
             reopened(s) { fresh ->
                 app {
-                    openRail("Calibration")
-                    openTab("KFZWOP")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                     assertEquals("4760", tagText("kfzwop-calculated-y-12"), "KFZWOP rpm[12] after reopening")
                     assertEquals("45", tagText("kfzwop-calculated-cell-12-0"), "KFZWOP z[12][0] after reopening")
                 }
@@ -793,8 +777,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             val chooser = FakeFileChooser()
             app(onConfiguration = true, chooser = chooser) {
                 awaitProfileSelection(CalibrationMapSlot.KFVPDKSD, "KFVPDKSD")
-                openRail("Calibration")
-                openTab("KFVPDKSD/E")
+                openStep(CalibrationStepId.THROTTLE_HANDOFF)
                 importOnTool(chooser, logs.listFiles()!!.toList())
                 awaitLogsLoaded()
                 assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
@@ -812,15 +795,14 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFVPDKSD)))
                 waitForIdle()
-                openTab("KFVPDKSD Table")
+                openView("KFVPDKSD Table")
                 assertEquals("1.05", tagText("kfvpdksd-current-x-0"), "re-read first ratio breakpoint")
                 assertEquals("3.92", tagText("kfvpdksd-current-x-11"), "re-read top ratio breakpoint")
             }
             reopened(s) { fresh ->
                 app {
-                    openRail("Calibration")
-                    openTab("KFVPDKSD/E")
-                    openTab("KFVPDKSD Table")
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    openView("KFVPDKSD Table")
                     assertEquals("1.05", tagText("kfvpdksd-current-x-0"), "first ratio breakpoint after reopening")
                     assertEquals("3.92", tagText("kfvpdksd-current-x-11"), "top ratio breakpoint after reopening")
                     assertEquals(
@@ -848,8 +830,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             val chooser = FakeFileChooser()
             app(onConfiguration = true, chooser = chooser) {
                 awaitProfileSelection(CalibrationMapSlot.KFVPDKSD, "KFVPDKSD")
-                openRail("Calibration")
-                openTab("KFVPDKSD/E")
+                openStep(CalibrationStepId.THROTTLE_HANDOFF)
                 importOnTool(chooser, logs.listFiles()!!.toList())
                 awaitLogsLoaded()
                 assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
@@ -944,7 +925,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         val navState = NavigationState()
         // The default profile selects every map by itself on Setup, which the user now opens from the car (the app
         // opens on its Revisions). The sessions about picking on the calibration screens come up on Calibration.
-        if (!onConfiguration) navState.navigateToCalibration()
+        if (!onConfiguration) navState.openStep(CalibrationStepId.INJECTORS)
         runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
@@ -968,8 +949,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.openKfzwAndSelect() {
-        openRail("Calibration")
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         assertEquals(2, count(NOTHING_SELECTED), "nothing is selected yet")
         pick(0, "Select KFZW Map", "KFZW")
         // KFMIOP only has to be configured for Write to be enabled; its values are not read here.

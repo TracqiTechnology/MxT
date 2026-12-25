@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.cells
 import replay.LdrpidW4Interactions.loadLogs
 import replay.LdrpidW4Interactions.openLdrpid
-import replay.LdrpidW4Interactions.openTab
 import replay.LdrpidW4Interactions.showApp
 import replay.LdrpidW4Interactions.textUnder
 import support.PrivateTestData
@@ -61,7 +60,7 @@ class LdrpidSharedAxisReplayTest {
                 showApp(chooser, mutableStateOf(0))
                 openLdrpid()
                 loadLogs(chooser, logs, "Load DS1 Logs")
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 val shown = cells("ldrpid-kfldimx", ROWS, COLS)
                 val (listed, status) = write()
                 assertEquals("Written", status, "${ecu.name}: KFLDIMX write status")

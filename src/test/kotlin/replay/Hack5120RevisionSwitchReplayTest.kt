@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.test.ExperimentalTestApi
 import java.io.File
 import kotlin.test.Test
@@ -35,8 +37,7 @@ class Hack5120RevisionSwitchReplayTest : ProjectReplayTest() {
             fun assertShown(setting: String, badge: Boolean) {
                 openSection("Setup")
                 waitUntil(timeoutMillis = WAIT_MS) { exists("setup-5120-bin") && setting in text("setup-5120-bin") }
-                openSection("Calibration")
-                openTab("PLSOL")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("plsol-5120-badge") == badge }
             }
 

@@ -3,6 +3,7 @@ package replay
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import org.junit.jupiter.api.Tag
+import replay.OptimizerW9Interactions.openView
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertCalibrationWithoutKfldrl
 import replay.OptimizerW9Interactions.assertExportWithoutKfldrl
@@ -13,7 +14,6 @@ import replay.OptimizerW9Interactions.calibrationValues
 import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.openSettings
-import replay.OptimizerW9Interactions.openTab
 import replay.OptimizerW9Interactions.suggestedDuty
 import replay.OptimizerW9Interactions.uncheckExport
 import java.io.File
@@ -94,14 +94,14 @@ class OptimizerUnitStringAndInverseReplayTest {
     @Test
     fun `KFLDRL is refused when its x axis carries no unit`() {
         session(withAxisUnit("KFLDRL", "x", "")) { open ->
-            openTab("Boost Control")
+            openView("Boost Control")
             assertNoKfldrlSuggestion()
             assertCalibrationWithoutKfldrl()
             assertExportWithoutKfldrl()
 
             // Only KFLDIMX is written: the chain offers KFMIOP/KFMIRL/KFPBRK too, which this test leaves out.
             val before = open.bytes()
-            openTab("Signal chain")
+            openView("Signal chain")
             val offered = offeredExports()
             assertTrue("kfldrl" !in offered, "maps Export offers: $offered")
             for (map in offered - "kfldimx") uncheckExport(map)
@@ -116,7 +116,7 @@ class OptimizerUnitStringAndInverseReplayTest {
     @Test
     fun `KFLDIMX is binned by hPa when its x axis unit reads kPa`() {
         session(withAxisUnit("KFLDIMX", "x", "kPa")) {
-            openTab("Boost Control")
+            openView("Boost Control")
             assertKfldimxCells("suggested at 0 % overhead, x axis labelled kPa", "opt-kfldimx-suggested", pair) {
                 suggestedDuty(it, 0.0)
             }
@@ -128,7 +128,7 @@ class OptimizerUnitStringAndInverseReplayTest {
     @Test
     fun `KFLDIMX is binned by hPa when its x axis has no unit`() {
         session(withAxisUnit("KFLDIMX", "x", "")) {
-            openTab("Boost Control")
+            openView("Boost Control")
             assertKfldimxCells("suggested at 0 % overhead, x axis without unit", "opt-kfldimx-suggested", pair) {
                 suggestedDuty(it, 0.0)
             }
@@ -144,7 +144,7 @@ class OptimizerUnitStringAndInverseReplayTest {
     @Test
     fun `KFMIRL suggestion is the BIN's where KFMIOP is not scaled and above its last rpm`() {
         session(null) {
-            openTab("Calibration")
+            openView("Calibration")
             val kfmirl = OptimizerW9.Table("kfmirl", 0x14BEE, 16, 12, 0.023438)
             val shown = calibrationValues(kfmirl, "suggested")
             val unscaled = OptimizerKfmiopLiterals.kfmirl.withIndex().filter { !it.value.bracketScaled }

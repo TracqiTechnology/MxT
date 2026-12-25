@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -10,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithText
 import data.model.EcuPlatform
 import domain.port.CalibrationMapSlot
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import ui.components.LocalFileChooser
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
@@ -79,7 +80,7 @@ class KfzwopUnusableAxisReplayTest : ReplayTestBase() {
             DraftSessions.open(xdf, bin, family = EcuPlatform.ME7).use { s ->
                 assertTrue(s.xdfLoaded, "the app never loaded the hand-written XDF")
                 s.fixture.selectMap(CalibrationMapSlot.KFZWOP, s.shown("KFZWOP").first)
-                val navState = NavigationState().also { it.navigateToCalibration() }
+                val navState = NavigationState().also { it.openStep(CalibrationStepId.INJECTORS) }
                 runReplayUiTest(size = Size(1800f, 2000f), testTimeout = 10.minutes) {
                     setContent {
                         CompositionLocalProvider(
@@ -88,8 +89,7 @@ class KfzwopUnusableAxisReplayTest : ReplayTestBase() {
                         ) { MxTAppWithCar(navState) }
                     }
                     waitForIdle()
-                    openRail("Calibration")
-                    openTab("KFZWOP")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                     onNodeWithText("axes are not strictly increasing", substring = true).assertExists()
                     onNodeWithTag("kfzwop-write-button").assertIsNotEnabled()
                 }

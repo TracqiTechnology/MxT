@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -230,16 +232,16 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     openSection("Setup")
                     waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null && projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) != null }
                     waitForIdle()
-                    openSection("Calibration")
+                    openStep(CalibrationStepId.INJECTORS)
                     waitForTag("draft-bar")
-                    openTab("LDRPID")
+                    openStep(CalibrationStepId.BOOST_CONTROL)
                     importOnTool(chooser, all6Logs)
                     waitUntil(timeoutMillis = 120_000L) {
                         toolLogsLabel()?.startsWith("6 logs from Rev. 0 · ") == true &&
                             onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
                     }
                     gate.hold()
-                    openSection("Optimizer")
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
                     waitForTag("tool-logs-change")
                     onNodeWithTag("tool-logs-change").performClick()
                     waitForIdle()
@@ -286,9 +288,9 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     }
                     waitForIdle()
                     // LDRPID reads the car's logs first, as in the long test.
-                    openSection("Calibration")
+                    openStep(CalibrationStepId.INJECTORS)
                     waitForTag("draft-bar")
-                    openTab("LDRPID")
+                    openStep(CalibrationStepId.BOOST_CONTROL)
                     importOnTool(chooser, all6Logs)
                     waitUntil(timeoutMillis = 120_000L) {
                         toolLogsLabel()?.startsWith("6 logs from Rev. 0 · ") == true && // LDRPID's analysis has put its facts on the bar
@@ -298,7 +300,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     // From here the Optimizer's own analysis is held until the click lands on its link.
                     gate.hold()
                     gate.releaseAfter(15_000) // only so that a waiter that needs the result can finish: never what the red run relies on
-                    openSection("Optimizer")
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
                     probe.note("before the click")
                     probe.arm()
                     if (workFinishesBeforeTheClick) {
@@ -393,9 +395,9 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 // PHASE 1: R0 Stock -> Draft R1 (Stage 2 980cc E85, 6-log Fuel Trim
                 //          Pass 1 across all 63 rk_w tables, 4000/3500 mbar KFLMIOP/KFLMIRL)
                 // =================================================================
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                openTab("Fueling")
+                openStep(CalibrationStepId.INJECTORS, "Fueling")
                 onNode(hasText("Write KRKATE") and hasClickAction()).assertIsNotEnabled()
                 assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
 
@@ -438,7 +440,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(fr980E85, diskPfiR1, 0.0002, "R1 980cc E85 KRKTE_PFI round-trip on disk")
 
                 // ── R1 Step 1b: Fueling -> Injector Scaling (TVUB + 4.0 bar) ─────
-                openTab("Injector Scaling")
+                openView("Injector Scaling")
                 InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("220")
                 InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("980")
                 InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.performScrollTo().performTextReplacement("4.0")
@@ -449,10 +451,10 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) {
                     runCatching { onNodeWithText("KRKATE Scaling Result").assertExists() }.isSuccess
                 }
-                openTab("KRKATE")
+                openView("KRKATE")
 
                 // ── R1 Step 2: Fuel Trim Pass 1 across ALL 6 real DS1 logs (Balazs 5% vs 25% StdDev + 63/63 apply) ─
-                openTab("Fuel Trim")
+                openStep(CalibrationStepId.FUEL_TRIM)
                 importOnTool(chooser, all6Logs)
                 waitUntil(timeoutMillis = 120_000L) {
                     exists("fuel-trim-status") && tagText("fuel-trim-status").startsWith("✓ Loaded 6 file(s)")
@@ -494,7 +496,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(FuelTrimW3.BULK_DONE, tagText("fuel-trim-bulk-status"), "R1 Fuel Trim must succeed 63/63 with ZERO failures")
 
                 // ── R1 Step 3: KFLMIOP Stage 2 asymmetric (4000 MAP / 3500 Boost + 7800 RPM) ─
-                openTab("KFLMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4000")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3500")
                 waitForIdle()
@@ -544,7 +546,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 }
 
                 // ── R2 Step 5: Fueling KRKATE -> 1700 cc/min E85 ─────────────────
-                openTab("Fueling")
+                openStep(CalibrationStepId.INJECTORS, "Fueling")
                 InjectionW7.run { fieldHolding("980.0") }.performScrollTo().performTextReplacement("1700")
                 waitForIdle()
                 val fr1700E85 = frKrkate(injCc = 1700.0, afr = 9.8, fuelDensity = 0.785)
@@ -556,7 +558,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(fr1700E85, pfiAfterStep5, 0.0002, "R2 1700cc E85 KRKTE_PFI on disk")
 
                 // ── R2 Step 6a: Dual Injection -> Port Bernoulli (1700cc@4bar -> 2000cc@5bar) ─
-                openTab("Dual Injection")
+                openStep(CalibrationStepId.INJECTORS, "Dual Injection")
                 waitUntil(timeoutMillis = WAIT_MS) { exists("dual-injection-pfi-current") }
                 InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("1700")
                 InjectionW7.run { field("Fuel Pressure (bar, gauge)", 0) }.performScrollTo().performTextReplacement("4.0")
@@ -571,7 +573,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(expectedPfi900Hp, diskPfi900, 0.00015, "R2 Bernoulli 2000cc@5bar KRKTE_PFI on disk")
 
                 // ── R2 Step 6b: Dual Injection -> Direct Bernoulli (380cc@200bar -> 650cc@250bar) ─
-                openTab("Direct Injector")
+                openView("Direct Injector")
                 waitUntil(timeoutMillis = WAIT_MS) { exists("dual-injection-gdi-current") }
                 val gdiBeforeStep6b = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE_GDI, "KRKTE_GDI stock").zAxis[0][0]
                 InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("380")
@@ -587,7 +589,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(expectedGdi900Hp, diskGdi900, 0.00015, "R2 Bernoulli 650cc@250bar KRKTE_GDI on disk")
 
                 // ── R2 Step 6c: Dual Injection -> Split Calculator on 4200 mbar aggressive log ─
-                openTab("Split Calculator")
+                openView("Split Calculator")
                 keepOnly(logAgg2.name)
                 waitUntil(timeoutMillis = 60_000L) {
                     exists("pfi-log-status") && tagText("pfi-log-status").startsWith("✓ Loaded")
@@ -613,7 +615,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertTrue(splitComp != splitUncomp, "Pressure-compensated toggle must change 3.2-bar effective KRKATE")
 
                 // ── R2 Step 7: Fuel Trim Pass 2 on R1 (4200 mbar aggressive log) + 63/63 apply + Keep cell (5,5) ─
-                openTab("Fuel Trim")
+                openStep(CalibrationStepId.FUEL_TRIM)
                 val pass2AggLog = File(logsDir, "pass2_aggressive_4200mbar.csv").apply {
                     writeBytes(logAgg2.readBytes() + "\n".toByteArray())
                 }
@@ -677,7 +679,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 r2RkwSnapshots = rkwAfterStep7.associate { it.tableDefinition.tableName to it.map }
 
                 // ── R2 Step 8: PLSOL multi-log MED17 BGRLSOL on 4200 mbar aggressive log ─
-                openTab("PLSOL")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 keepOnly(logWot1.name, logAgg2.name)
                 waitUntil(timeoutMillis = 60_000L) { InjectionW7.run { chartSeries() }.size == 3 }
                 val plsolMbar = InjectionW7.run { chartSeries() }
@@ -687,7 +689,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(3, InjectionW7.run { chartSeries() }.size, "PLSOL keeps all 3 series after PSI toggle")
 
                 // ── R2 Step 9: KFLMIOP Balazs's EXACT 5200/5200 mbar + 8200/8800 RPM axis edits ─
-                openTab("KFLMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
                 waitForIdle()
@@ -735,7 +737,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 }
 
                 // ── R2 Step 11: KFZWOP SRLOPUW stretch + MBT timing cell edit + shared-axis batch ─
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 val zwopShape = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZWOP)?.second)
                 val zwopLastRow = zwopShape.yAxis.size - 1
                 val zwopLastCol = zwopShape.xAxis.size - 1
@@ -752,7 +754,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(340.0, r2KfzwopWritten.xAxis[zwopLastCol], 0.5, "R2 KFZWOP SRLOPUW[$zwopLastCol]=340% on disk")
 
                 // ── R2 Step 12: KFZW 490% Load + 8800 RPM + Safe E85 High-Load Slope + 6 Shared Siblings ─
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 val zwOrig = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.second)
                 val zwRows = zwOrig.yAxis.size
                 val zwCols = zwOrig.xAxis.size
@@ -782,7 +784,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(floor(drawnOut / 0.75 + 1e-9) * 0.75, r2KfzwWritten.zAxis[18][15], "R2 KFZW row 18 on disk")
 
                 // ── R2 Step 13: LDRPID Multi-Log DS1 (incl. 4200 mbar aggressive log!) + Cell Edits + KFLDRL & KFLDIMX ─
-                openTab("LDRPID")
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 keepOnly(logWot1.name, logWot2.name, logAgg2.name)
                 waitUntil(timeoutMillis = 60_000L) {
                     exists("ldrpid-nonlinear-cell-10-4") && cells("ldrpid-nonlinear", 16, 10)[10][4] != "0"
@@ -790,30 +792,30 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 // Make row 10 strictly rising so KFLDRL & KFLDIMX derive & write cleanly with 4200 mbar aggressive data!
                 makeLdrpidRowRising(10)
 
-                openTab("KFLDRL")
+                openView("KFLDRL")
                 assertEquals("Written", writeLdrpidMap("KFLDRL"), "R2 LDRPID KFLDRL write status")
                 r2KfldrlWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFLDRL, "KFLDRL R2")
 
                 awaitCleared()
                 reloadTool()
-                openTab("Boost tables")
+                openView("Boost tables")
                 waitUntil(timeoutMillis = 60_000L) {
                     exists("ldrpid-nonlinear-cell-10-4") && cells("ldrpid-nonlinear", 16, 10)[10][4] != "0"
                 }
                 makeLdrpidRowRising(10)
 
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 assertEquals("Written", writeLdrpidMap("KFLDIMX"), "R2 LDRPID KFLDIMX write status")
                 val imxAfterLdrpid = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFLDIMX, "KFLDIMX after LDRPID")
                 assertTrue(imxAfterLdrpid.xAxis.all { it.isFinite() } && imxAfterLdrpid.xAxis.last() <= 2560.0, "KFLDIMX x-axis within 404E encodable limit")
 
                 // ── R2 Step 14: Optimizer Multi-Log DS1 + KFLDIMX Overhead Sweep + R2 Export ─
-                openSection("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 keepOnly(logWot1.name, logWot2.name, logAgg1.name, logAgg2.name)
                 waitUntil(timeoutMillis = 60_000L) {
                     exists("opt-analysis-summary") && "WOT" in tagText("opt-analysis-summary")
                 }
-                openTab("Signal chain")
+                openView("Signal chain")
                 assertTrue(exists("opt-chain-adapted-1") && exists("opt-chain-adapted-3"), "MED17 adapted chain steps")
                 selectLink("TORQUE")
                 selectLink("BOOST")
@@ -834,7 +836,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // ── R2 Step 15: Tools -> Axis Rescaler 404E 260%->480% Load & 7000->8800 RPM Extrapolation ─
                 openSection("Tools")
-                openTab("Axis Rescaler")
+                openView("Axis Rescaler")
                 typeInto("axis-input-rows", "4")
                 typeInto("axis-input-cols", "4")
                 typeInto("axis-output-rows", "4")
@@ -940,10 +942,9 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
         // Restart UI and confirm R2 reloads read-only with 5200/5200 mbar KFLMIOP & 2000cc PFI / 650cc GDI!
         app(FakeFileChooser(), window = WINDOW) {
             awaitMapParsed { it.any { (d, _) -> d.tableName == "KFLMIOP" || d.tableName.contains("Opt eng tq") } }
-            openSection("Calibration")
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS, "Fueling")
             onNode(hasText("Write KRKATE") and hasClickAction()).assertIsNotEnabled()
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             assertEquals(listOf("5200", "5200"), analyzedPressures(), "900 HP 5200/5200 mbar KFLMIOP survives restart")
         }
     }

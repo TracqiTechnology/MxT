@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
@@ -270,8 +272,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             addCustomer("R3Customer")
             createCar(chooser, bin, "Paste Guard S4")
             createDraftAndWait()
-            openSection("Calibration")
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null }
 
             // 1A. Open inline editor on kfzw-calculated-cell-0-0 (originally 25.5), then paste 2x2 TSV while editor is open,
@@ -337,7 +338,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             val r1Bin = projectFixture!!.controller.openBinFlow.value
             assertTrue(r1Bin.isFile && r1Bin.canonicalFile != r0Bin.canonicalFile, "Draft BIN must be open and distinct from R0")
 
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null &&
@@ -348,7 +349,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             }
 
             // ── A. KFMIOP: edit target pressure + editable RPM axis -> displayed output == disk BIN ──
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-target-boost-pressure")
             typeInto("kfmiop-target-map-pressure", "2550")
             typeInto("kfmiop-target-boost-pressure", "2250")
@@ -371,7 +372,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             }
 
             // ── B. KFMIRL: TSV paste into the load requests -> displayed calculated == disk BIN ──
-            openTab("KFMIRL")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
             pasteTsvIntoCell(clipboard, "kfmirl-calculated", 0, 1, "14.5\t28.25\n15.0\t29.0")
             val kfmirlDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)).first
             val kfmirlShown = readDisplayedTable("kfmirl-calculated", kfmirlDef.zAxis.rowCount, kfmirlDef.zAxis.columnCount)
@@ -381,7 +382,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             assertTableMatchesDisplayed("ME7 KFMIRL z", kfmirlShown, kfmirlDisk, tolerance = 0.05)
 
             // ── C. KFZWOP: manual cell edit -> displayed calculated == disk BIN ──
-            openTab("KFZWOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             editCell("kfzwop-calculated", 0, 0, "24.0")
             val kfzwopDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZWOP)).first
             val kfzwopShown = readDisplayedTable("kfzwop-calculated", kfzwopDef.zAxis.rowCount, kfzwopDef.zAxis.columnCount)
@@ -391,7 +392,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             assertTableMatchesDisplayed("ME7 KFZWOP z", kfzwopShown, kfzwopDisk, tolerance = 0.76)
 
             // ── D. KFZW: TSV paste including negative signed ignition timing -> displayed calculated == disk BIN ──
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             pasteTsvIntoCell(clipboard, "kfzw-calculated", 0, 0, "-3.75\t-1.5\n0.75\t6.0")
             val kfzwDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)).first
             val kfzwShown = readDisplayedTable("kfzw-calculated", kfzwDef.zAxis.rowCount, kfzwDef.zAxis.columnCount)
@@ -402,13 +403,13 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             assertTrue(kfzwDisk.zAxis[0][0] < 0.0, "Negative signed KFZW timing must survive write to disk (got ${kfzwDisk.zAxis[0][0]})")
 
             // ── E. LDRPID: load ME7 log, manually edit outlier cell in Boost tables -> KFLDRL & KFLDIMX displayed == disk BIN ──
-            openTab("LDRPID")
+            openStep(CalibrationStepId.BOOST_CONTROL)
             importOnTool(chooser, listOf(ldrLog), revision = 0)
             waitForTag("ldrpid-nonlinear-root", timeoutMs = WAIT_MS)
             editCell("ldrpid-nonlinear", 4, 1, "6.5")
             editCell("ldrpid-nonlinear", 4, 2, "10.5")
 
-            openTab("KFLDRL")
+            openView("KFLDRL")
             val kfldrlDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFLDRL)).first
             val kfldrlShown = readDisplayedTable("ldrpid-kfldrl", kfldrlDef.zAxis.rowCount, kfldrlDef.zAxis.columnCount)
             writeAndWaitForCommit("Write KFLDRL")
@@ -418,7 +419,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             // After writing KFLDRL, re-read updates R1.bin and LDRPID drops tables until Reload
             onNodeWithTag("tool-logs-reload").performClick()
             waitForIdle()
-            openTab("KFLDIMX")
+            openView("KFLDIMX")
             waitForTag("ldrpid-kfldimx-root", timeoutMs = WAIT_MS)
             val kfldimxDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX)).first
             val kfldimxShown = readDisplayedTable("ldrpid-kfldimx", kfldimxDef.zAxis.rowCount, kfldimxDef.zAxis.columnCount)
@@ -457,7 +458,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             val r1Bin = projectFixture!!.controller.openBinFlow.value
             assertTrue(r1Bin.isFile && r1Bin.canonicalFile != r0Bin.canonicalFile, "Draft BIN must be open and distinct from R0")
 
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null &&
@@ -466,7 +467,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             }
 
             // ── A. MED17 KFLMIOP: edit target max boost + RPM axis -> displayed output == disk BIN ──
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             waitForTag("kfmiop-target-boost-pressure")
             typeInto("kfmiop-target-map-pressure", "3500")
             typeInto("kfmiop-target-boost-pressure", "3100")
@@ -487,7 +488,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             }
 
             // ── B. MED17 KFLMIRL: TSV paste into the load requests -> displayed calculated == disk BIN ──
-            openTab("KFLMIRL")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
             pasteTsvIntoCell(clipboard, "kfmirl-calculated", 0, 1, "16.0\t32.5\n17.5\t34.0")
             val kfmirlDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)).first
             val kfmirlShown = readDisplayedTable("kfmirl-calculated", kfmirlDef.zAxis.rowCount, kfmirlDef.zAxis.columnCount)
@@ -497,7 +498,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             assertTableMatchesDisplayed("MED17 KFLMIRL z", kfmirlShown, kfmirlDisk, tolerance = 0.06)
 
             // ── C. MED17 KFZW: TSV paste with negative timing -> displayed calculated == disk BIN ──
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             pasteTsvIntoCell(clipboard, "kfzw-calculated", 0, 0, "-4.5\t-2.25\n1.5\t5.25")
             val kfzwDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)).first
             val kfzwShown = readDisplayedTable("kfzw-calculated", kfzwDef.zAxis.rowCount, kfzwDef.zAxis.columnCount)
@@ -508,7 +509,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             assertTrue(kfzwDisk.zAxis[0][0] < 0.0, "Negative MED17 KFZW timing must survive write (got ${kfzwDisk.zAxis[0][0]})")
 
             // ── D. MED17 Fuel Trim: load DS1 log, write single rk_w, verify no NaN and exact round-trip ──
-            openTab("Fuel Trim")
+            openStep(CalibrationStepId.FUEL_TRIM)
             importOnTool(chooser, listOf(ftLog), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) {
                 exists("fuel-trim-status") && text("fuel-trim-status").contains("Loaded", ignoreCase = true)

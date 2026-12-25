@@ -54,9 +54,9 @@ Download the latest release [here](https://github.com/TracqiTechnology/MxT/relea
 You need the car's stock BIN. A definition file for it (XDF, WinOLS KP or A2L) is what lets MxT read and write maps; keep it in the same folder as the BIN and MxT finds it.
 
 1. Open MxT and choose **I Accept the Risk** on first launch.
-2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **Rev. 0**, starts draft Rev. 1 and opens **Calibration**. If it needs a definition, add one from **Revisions**. Your own file is never changed.
+2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **Rev. 0**, starts draft Rev. 1 and opens **Fueling**. If it needs a definition, add one from **Revisions**. Your own file is never changed.
 3. In a tool's logs bar choose **Import logs into Rev. 0…**. To record using **Logger**, mark Rev. 0 on the car first.
-4. Work through the tools in **Calibration**. Write buttons such as **Write KFMIOP + KFMIRL to Rev. 1** target the draft.
+4. Work through the groups in the rail (**Fueling**, **Air Model**, **Torque & Timing**, **Boost**). Write buttons such as **Write KFMIOP + KFMIRL to Rev. 1** target the draft.
 5. **Finish Rev. 1**, then **Export…** in its row on **Revisions** to get the BIN to flash. After flashing, choose **Mark Rev. 1 flashed** so that new recordings are filed on Rev. 1.
 
 <table>
@@ -122,9 +122,9 @@ On **Revisions**, click the log count in the Rev. 0 row, then **Import logs into
 
 ### 4. Calibrate into a draft
 
-Open **Calibration** and choose **Create draft from Rev. 0**. The bar across the top turns to **Rev. 1 DRAFT · From Rev. 0**: Rev. 1 is a copy of Rev. 0 that the tools write into. One draft is open at a time.
+Open a calibration group (**Fueling**, **Air Model**, **Torque & Timing** or **Boost**) and choose **Create draft from Rev. 0**. The bar across the top turns to **Rev. 1 DRAFT · From Rev. 0**: Rev. 1 is a copy of Rev. 0 that the tools write into. One draft is open at a time.
 
-**Calibration** holds the tools for this car's ECU, in the order to work through them. *Calibrate primary fueling first.* Everything downstream depends on it. Each tab is explained step by step in the guide for your ECU: [ME7](documentation/me7-calibration-guide.md), [MED17](documentation/med17-calibration-guide.md), [MED9](technical/med9/med9-tuning-workflow.md) or [Motronic](technical/motronic/motronic-tuning-workflow.md).
+Each group holds the steps for this car's ECU, in the order to work through them. *Calibrate primary fueling first.* Everything downstream depends on it. Each step is explained in the guide for your ECU: [ME7](documentation/me7-calibration-guide.md), [MED17](documentation/med17-calibration-guide.md), [MED9](technical/med9/med9-tuning-workflow.md) or [Motronic](technical/motronic/motronic-tuning-workflow.md).
 
 <img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP calculator on a draft, with the Write KFMIOP + KFMIRL to Rev. 1 button">
 
@@ -149,7 +149,7 @@ On ME7, the chip in the draft bar shows the BIN's checksums, for example **CS 68
 
 ### 5. Optimize from WOT logs
 
-**Optimizer** reads the revision's wide-open-throttle pulls and finds where the chain from torque request to boost breaks. **Signal chain** shows each link and marks the one to **Fix first**.
+**Boost → Signal Chain** (and **Air Model → VE Model** where the ECU has a mapped VE model) reads the revision's wide-open-throttle pulls and finds where the chain from torque request to boost breaks. **Signal chain** shows each link and marks the one to **Fix first**.
 
 <img src="/documentation/images/workflow/me7-optimizer.png" alt="Optimizer: the signal chain with PLSOL marked Fix first">
 
@@ -209,8 +209,10 @@ Each ECU family has its own Calibration and Tools tabs. The table lists supporte
 | | ME7 | MED17 | MED9 | Motronic 3.8x–5.9x |
 |---|---|---|---|---|
 | **Status** | Stable | Beta | Alpha | Alpha |
-| **Calibration** | Fueling · Closed Loop · Open Loop · PLSOL · KFMIOP / KFMIRL · KFZWOP / KFZW · KFVPDKSD/E · WDKUGDN · LDRPID · Intake Temp · Limits & MAP | Fueling · Dual Injection · Fuel Trim · PLSOL · KFLMIOP / KFLMIRL · KFZWOP / KFZW · LDRPID | Fueling · Closed Loop · Open Loop · PLSOL · KFMIOP / KFMIRL · KFZWOP / KFZW · KFVPDKLD · WDKUGDN · LDRPID | Fueling · Closed Loop · Open Loop · KFMDOPT · KFZWOPT / KFZW · KFTLWS · LDRPID |
-| **Optimizer** | Yes | Yes | Yes | Not yet |
+| **Fueling** | Injectors · Closed Loop · Open Loop | Injectors · PFI Share · Fuel Trim | Injectors · Closed Loop · Open Loop | Injectors · Closed Loop · Open Loop |
+| **Air Model** | MAP Sensor · VE Model · Alpha-N | — | VE Model · Alpha-N | Alpha-N |
+| **Torque & Timing** | Torque & Timing (`KFMIOP / KFMIRL`, `KFZWOP / KFZW`) | Torque & Timing (`KFLMIOP / KFLMIRL`, `KFZWOP / KFZW`) | Torque & Timing (`KFMIOP / KFMIRL`, `KFZWOP / KFZW`) | Torque & Timing (`KFMDOPT`, `KFZWOPT / KFZW`) |
+| **Boost** | Signal Chain · Boost Request · Throttle Handoff · Boost Control · Intake Temp | Signal Chain · Boost Request · Boost Control | Signal Chain · Boost Request · Throttle Handoff · Boost Control | Boost Control |
 | **Simulate** | Yes | Yes | Yes | Not yet |
 | **Tools** | Axis Rescaler · A2L → ECU Generator · RAM Sniffer | Axis Rescaler · A2L → ECU Generator | Axis Rescaler · A2L → ECU Generator · A2L → XDF Generator · RAM Sniffer | Axis Rescaler · RAM Sniffer |
 | **Logs** | ME7Logger · MxT Logger · Zeitronix | Dyno Spectrum (DS1) · MxT Logger | ME7Logger · MxT Logger · Zeitronix | ME7Logger · MxT Logger · Zeitronix |
@@ -225,7 +227,7 @@ On MED9, **Closed Loop** and **Open Loop** open but say that no correction can b
 
 ## So, Do I Actually Need This?
 
-MxT has two major workflows, **Calibration** and **Optimization**, and who needs each is different.
+MxT covers both **Hardware calibration** and **Log-driven optimization** across **Fueling**, **Air Model**, **Torque & Timing** and **Boost**, and who needs each is different.
 
 **Optimizer: yes, you probably need it.** The Optimizer analyzes WOT logs and corrects your boost control (KFLDRL/KFLDIMX) and volumetric efficiency model (KFPBRK) so that actual pressure tracks requested pressure and actual load tracks requested load. This is useful at **any power level**: even a completely stock K03 car benefits from having an accurate VE model and properly linearized wastegate duty cycle. If your car runs a supported Bosch ECU and you datalog, the Optimizer can improve your tune.
 
@@ -267,7 +269,7 @@ The **Tools** rail item contains **Axis Rescaler** (move a pasted map onto new a
 - **Map Definitions** lists each map a tool needs and the definition assigned to it. Many XDFs define the same map several times in different units. ***Pay attention to the units!*** Picking the wrong one is the most common setup mistake, and MxT cannot save you from it. [Unit assumptions](#unit-assumptions) lists what MxT expects.
 - **Log Headers** maps MxT's signals to the column names in your logs. Dyno Spectrum (DS1) logs are detected automatically and need no header setup.
 
-**Calibration**, **Optimizer** and **Simulate** require a BIN and a loaded definition. Assign any missing map in **Setup** before using the affected calculator.
+**Fueling**, **Air Model**, **Torque & Timing**, **Boost** and **Simulate** require a BIN and a loaded definition. Assign any missing map in **Setup** before using the affected calculator.
 
 ## Feature Maturity & Bug Reporting
 
@@ -285,7 +287,7 @@ MxT uses a three-tier stability system. The app displays badges on affected feat
 
 | You see | What to do |
 |---|---|
-| **Calibration**, **Optimizer** and **Simulate** are greyed out | Load the BIN and a definition in **Setup**, or add the definition from **Revisions**. |
+| **Fueling**, **Air Model**, **Torque & Timing**, **Boost** and **Simulate** are greyed out | Load the BIN and a definition in **Setup**, or add the definition from **Revisions**. |
 | *No logs in Rev. 0 yet* | Choose **Import logs into Rev. 0…** or **Open Logger** in the same bar. |
 | A tool says it reads none of the revision's logs | The logs are of a kind that tool does not read. The message names the kinds it does. |
 | *No revision is marked as on the car* in the Logger | Open **Revisions** and choose **Mark on the car** on the revision that is flashed. |

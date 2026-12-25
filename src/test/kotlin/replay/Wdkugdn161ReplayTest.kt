@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -19,7 +21,6 @@ import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.grid
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.clickWriteAndConfirm
 import ui.components.LocalFileChooser
@@ -323,8 +324,7 @@ class Wdkugdn161ReplayTest {
     }
 
     private fun ComposeUiTest.openWdkugdn() {
-        openRail("Calibration")
-        openTab("WDKUGDN")
+        openStep(CalibrationStepId.ALPHA_N)
         waitForIdle()
     }
 

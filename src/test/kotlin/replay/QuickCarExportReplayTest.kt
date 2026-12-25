@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
@@ -44,8 +46,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
             // one cell edited through the screen, written to the draft
             openSection("Setup")
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
-            openSection("Calibration")
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag(cell)
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             editCell(cell, "5200")
@@ -85,8 +86,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
             val car = carsOf(store).single()
             openSection("Setup")
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
-            openSection("Calibration")
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag(cell)
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             editCell(cell, "5200")

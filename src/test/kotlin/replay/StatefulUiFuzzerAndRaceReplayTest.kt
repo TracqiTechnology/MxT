@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
@@ -190,9 +192,18 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
         val clipboard = InMemoryClipboard()
         val rng = Random(0x5510_0001L)
 
-        val calTabs = listOf(
-            "Fueling", "Closed Loop", "Open Loop", "PLSOL",
-            "KFMIOP", "KFMIRL", "KFZWOP", "KFZW", "KFVPDKSD/E", "WDKUGDN", "LDRPID"
+        val calSteps: List<Pair<CalibrationStepId, String?>> = listOf(
+            CalibrationStepId.INJECTORS to null,
+            CalibrationStepId.CLOSED_LOOP to null,
+            CalibrationStepId.OPEN_LOOP to null,
+            CalibrationStepId.BOOST_REQUEST to null,
+            CalibrationStepId.TORQUE_TIMING to "KFMIOP",
+            CalibrationStepId.TORQUE_TIMING to "KFMIRL",
+            CalibrationStepId.TORQUE_TIMING to "KFZWOP",
+            CalibrationStepId.TORQUE_TIMING to "KFZW",
+            CalibrationStepId.THROTTLE_HANDOFF to null,
+            CalibrationStepId.ALPHA_N to null,
+            CalibrationStepId.BOOST_CONTROL to null,
         )
 
         appWithClipboard(chooser, clipboard) {
@@ -201,7 +212,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             val r0Bin = projectFixture!!.store.revisionBin(car.id, 0)
             val frozenHashes = linkedMapOf(r0Bin to sha256(r0Bin.readBytes()))
 
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.tables.isNotEmpty() && projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null
             }
@@ -214,17 +225,16 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                 val stepDesc: String
                 when (action) {
                     in 0..3 -> {
-                        // Random Calibration tab visit + occasional poke
-                        openSection("Calibration")
-                        val tab = calTabs[rng.nextInt(calTabs.size)]
-                        openTab(tab)
-                        stepDesc = "step=$step openTab($tab)"
-                        when (tab) {
-                            "KFMIOP" -> if (exists("kfmiop-target-boost-pressure")) {
+                        // Random Calibration step visit + occasional poke
+                        val (calStep, view) = calSteps[rng.nextInt(calSteps.size)]
+                        openStep(calStep, view)
+                        stepDesc = "step=$step openStep($calStep, $view)"
+                        when {
+                            view == "KFMIOP" -> if (exists("kfmiop-target-boost-pressure")) {
                                 val probe = listOf("2200", "NaN", "-50", "2550", "")[rng.nextInt(5)]
                                 typeInto("kfmiop-target-boost-pressure", probe)
                             }
-                            "KFZW" -> if (exists("kfzw-calculated-cell-0-0")) {
+                            view == "KFZW" -> if (exists("kfzw-calculated-cell-0-0")) {
                                 onNodeWithTag("kfzw-calculated-cell-0-0").performClick()
                                 waitForIdle()
                                 clipboard.setText(AnnotatedString(if (rng.nextBoolean()) "15.0\t16.5" else "NaN\tbad"))
@@ -234,15 +244,15 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                                 mainClock.advanceTimeBy(150)
                                 waitForIdle()
                             }
-                            "Closed Loop" -> if (!logsImportedOnR0 && exists("tool-logs-import") && openDraftOf(car.id) == null) {
+                            calStep == CalibrationStepId.CLOSED_LOOP -> if (!logsImportedOnR0 && exists("tool-logs-import") && openDraftOf(car.id) == null) {
                                 importOnTool(chooser, listOf(clLog, ldrLog), revision = 0)
                                 logsImportedOnR0 = true
                             }
                         }
                     }
                     4 -> {
-                        openSection("Optimizer")
-                        stepDesc = "step=$step openSection(Optimizer)"
+                        openStep(CalibrationStepId.SIGNAL_CHAIN)
+                        stepDesc = "step=$step openStep(SIGNAL_CHAIN)"
                     }
                     5 -> {
                         openSection("Setup")
@@ -282,8 +292,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                     }
                     else -> {
                         // Attempt write on KFMIOP when draft open with valid pressure, else verify read-only disabled
-                        openSection("Calibration")
-                        openTab("KFMIOP")
+                        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                         if (openDraftOf(car.id) != null && exists("kfmiop-target-boost-pressure")) {
                             typeInto("kfmiop-target-map-pressure", "2550")
                             typeInto("kfmiop-target-boost-pressure", "2200")
@@ -330,9 +339,16 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
         val clipboard = InMemoryClipboard()
         val rng = Random(0x404E_0002L)
 
-        val calTabs = listOf(
-            "Fueling", "Dual Injection", "Fuel Trim", "PLSOL",
-            "KFLMIOP", "KFLMIRL", "KFZWOP", "KFZW", "LDRPID"
+        val calSteps: List<Pair<CalibrationStepId, String?>> = listOf(
+            CalibrationStepId.INJECTORS to "Fueling",
+            CalibrationStepId.INJECTORS to "Dual Injection",
+            CalibrationStepId.FUEL_TRIM to null,
+            CalibrationStepId.BOOST_REQUEST to null,
+            CalibrationStepId.TORQUE_TIMING to "KFLMIOP",
+            CalibrationStepId.TORQUE_TIMING to "KFLMIRL",
+            CalibrationStepId.TORQUE_TIMING to "KFZWOP",
+            CalibrationStepId.TORQUE_TIMING to "KFZW",
+            CalibrationStepId.BOOST_CONTROL to null,
         )
 
         appWithClipboard(chooser, clipboard) {
@@ -341,7 +357,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             val r0Bin = projectFixture!!.store.revisionBin(car.id, 0)
             val frozenHashes = linkedMapOf(r0Bin to sha256(r0Bin.readBytes()))
 
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.tables.isNotEmpty() && projectFixture!!.findMap(CalibrationMapSlot.RKW) != null
             }
@@ -353,32 +369,31 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                 val stepDesc: String
                 when (action) {
                     in 0..3 -> {
-                        openSection("Calibration")
-                        val tab = calTabs[rng.nextInt(calTabs.size)]
-                        openTab(tab)
-                        stepDesc = "step=$step openTab($tab)"
-                        when (tab) {
-                            "Fuel Trim" -> if (!logsImportedOnR0 && exists("tool-logs-import") && openDraftOf(car.id) == null) {
+                        val (calStep, view) = calSteps[rng.nextInt(calSteps.size)]
+                        openStep(calStep, view)
+                        stepDesc = "step=$step openStep($calStep, $view)"
+                        when {
+                            calStep == CalibrationStepId.FUEL_TRIM -> if (!logsImportedOnR0 && exists("tool-logs-import") && openDraftOf(car.id) == null) {
                                 val currentCar = projectFixture!!.openCar!!
                                 val targetRev = currentCar.activeRevision ?: currentCar.latestRevision!!.number
                                 importOnTool(chooser, listOf(ds1Log), revision = targetRev)
                                 logsImportedOnR0 = true
                             }
-                            "KFLMIOP" -> if (exists("kfmiop-target-boost-pressure")) {
+                            view == "KFLMIOP" -> if (exists("kfmiop-target-boost-pressure")) {
                                 val probe = listOf("3100", "NaN", "-1", "3400", "Infinity")[rng.nextInt(5)]
                                 typeInto("kfmiop-target-boost-pressure", probe)
                             }
-                            "Dual Injection" -> {
+                            view == "Dual Injection" -> {
                                 if (onAllNodes(hasText("Split Calculator") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
-                                    openTab("Split Calculator")
+                                    openView("Split Calculator")
                                     if (exists("pfi-calculate")) click("pfi-calculate")
                                 }
                             }
                         }
                     }
                     4 -> {
-                        openSection("Optimizer")
-                        stepDesc = "step=$step openSection(Optimizer)"
+                        openStep(CalibrationStepId.SIGNAL_CHAIN)
+                        stepDesc = "step=$step openStep(SIGNAL_CHAIN)"
                     }
                     5 -> {
                         openSection("Revisions")
@@ -453,7 +468,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
 
             // Create draft R1 from R0, open Fuel Trim, import DS1 logs on R0
             createDraftAndWait()
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.tables.isNotEmpty() &&
                     projectFixture!!.findMap(CalibrationMapSlot.RKW) != null &&
@@ -462,7 +477,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             }
 
             // ── Race A: Fuel Trim — trigger Reload (starts background IO parse) and IMMEDIATELY Finish R1 ──
-            openTab("Fuel Trim")
+            openStep(CalibrationStepId.FUEL_TRIM)
             importOnTool(chooser, listOf(ds1Log1, ds1Log2, ds1Log3), revision = 0)
             // Wait for initial load so Reload link is present
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
@@ -479,7 +494,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
 
             // ── Race B: LDRPID — import DS1 logs on R1 while editing R2, fire Reload and IMMEDIATELY Finish R2 ──
             createDraftAndWait()
-            openTab("LDRPID")
+            openStep(CalibrationStepId.BOOST_CONTROL)
             importOnTool(chooser, listOf(ds1Log2Rev1, ds1Log3Rev1), revision = 1)
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
             reloadHeldUntil(gate) { finishDraftAndWait("R2 MidParse LDRPID") }
@@ -490,7 +505,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
 
             // ── Race C: Optimizer — rapid Reload + Finish R3 mid-analysis ──
             createDraftAndWait()
-            openSection("Optimizer")
+            openStep(CalibrationStepId.SIGNAL_CHAIN)
             importOnTool(chooser, listOf(ds1Log2Rev2, ds1Log3Rev2), revision = 2)
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") && exists("opt-analysis-summary") }
             reloadHeldUntil(gate) { finishDraftAndWait("R3 MidParse Opt") }
@@ -518,12 +533,12 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             addCustomer("RaceCustomer")
             createCar(chooser, bin, "Async Race ME7")
             createDraftAndWait()
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.tables.isNotEmpty() && projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null
             }
 
-            openTab("Closed Loop")
+            openStep(CalibrationStepId.CLOSED_LOOP)
             importOnTool(chooser, listOf(clLog), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
             // Finish R1 while the ClosedLoopLogParser.loadFiles that Reload started is unfinished!

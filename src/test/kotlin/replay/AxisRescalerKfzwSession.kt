@@ -133,8 +133,6 @@ object AxisRescalerKfzwSession {
         waitForIdle()
     }
 
-    fun ComposeUiTest.openTab(label: String) = openCalibrationTab(label)
-
     // ── reading what the screen shows ─────────────────────────────────────
 
     private fun SemanticsNode.text(): String =

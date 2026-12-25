@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
@@ -31,7 +33,6 @@ import replay.AxisRescalerKfzwSession.axis
 import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.grid
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.table
 import replay.ComposeInteractions.editCell
 import replay.TunerSession404e.Expected
@@ -150,7 +151,7 @@ class TunerSession404eTest {
             val stock = s.bytes()
             assertPremise(pair, variant, expected, stock)
             app { window ->
-                openRail("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 val afterIop = kflmiopStep(pair, variant, expected, window, s)
                 kflmirlStep(pair, variant, afterIop)
                 kfzwStep(pair, variant, expected, s, afterIop)
@@ -179,7 +180,7 @@ class TunerSession404eTest {
     // ── KFLMIOP ───────────────────────────────────────────────────────────
 
     private fun ComposeUiTest.openKflmiopWithTargets(variant: Variant, bin: ByteArray, boost: String = "5200") {
-        openTab("KFLMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
         assertEquals(variant.iop.z.bytes.first, ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFMIOP)?.first?.zAxis?.address, "KFLMIOP selected")
         assertGrid("KFLMIOP input", variant.iop.table(bin), grid("kfmiop-input", 16, 14))
         onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
@@ -197,13 +198,12 @@ class TunerSession404eTest {
 
     /** The peak of the Boost tab's [prefix] table, in mbar absolute; returns to the KFLMIOP view. */
     private fun ComposeUiTest.peakBoost(prefix: String, label: String): Double {
-        onNode(hasText("Boost") and hasClickAction()).performClick()
-        waitForIdle()
+        openView("Boost")
         onNode(hasText("mbar abs") and hasClickAction()).performClick()
         waitForIdle()
         assertTrue(allTexts().any { it == label }, "'$label' table is not shown")
         val peak = grid(prefix, 16, 14).flatten().maxOf { it.toDouble() }
-        openTab("KFLMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
         return peak
     }
 
@@ -284,7 +284,7 @@ class TunerSession404eTest {
         confirmKflmiopWrite(pair)
         window.large()
         waitForIdle()
-        openTab("KFLMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
         val after = s.bytes()
         assertImage("$pair after the write", expectedTorque(pair, variant, expected, pre, after), after)
 
@@ -318,7 +318,7 @@ class TunerSession404eTest {
     private fun ComposeUiTest.openSmallKflmirl(window: Window) {
         window.small()
         waitForIdle()
-        openTab("KFLMIRL")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
     }
 
     private fun ComposeUiTest.assertWriteButtonOnScreen() {
@@ -339,7 +339,7 @@ class TunerSession404eTest {
 
     /** KFLMIRL went into the file with KFLMIOP ([expectedTorque] checks its bytes): the page shows it, and nothing is left to do. */
     private fun ComposeUiTest.kflmirlStep(pair: BinPair, variant: Variant, image: ByteArray) {
-        openTab("KFLMIRL")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
         assertKflmirlOriginal("$pair after re-parse", variant, image)
         val calculated = grid("kfmirl-calculated", 16, 14)
         val onDisk = variant.irl.rows(image)
@@ -391,12 +391,12 @@ class TunerSession404eTest {
         onAllNodes(hasTestTag("map-picker-item-${variant.zwTitle}"))[0].performClick()
         onNodeWithTag("map-picker-set").performClick()
         waitForIdle()
-        openRail("Calibration")
+        openStep(CalibrationStepId.INJECTORS)
     }
 
     private fun ComposeUiTest.openKfzw(variant: Variant, image: ByteArray, what: String) {
         selectKfzwTheProfileLeaves(variant)
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         val selected = ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFZW)?.first ?: fail("$what: no KFZW selected")
         assertEquals(variant.zwTitle, selected.tableName, "$what: KFZW map")
         assertEquals(variant.zw.z.bytes.first, selected.zAxis.address, "$what: KFZW storage")
@@ -457,15 +457,14 @@ class TunerSession404eTest {
 
     private fun ComposeUiTest.reopenStep(pair: BinPair, variant: Variant, written: ByteArray) {
         val what = "$pair after reopening"
-        openRail("Calibration")
-        openTab("KFLMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
         assertKflmiopInput(what, variant, written)
         assertEquals("5200", fieldText("kfmiop-target-boost-pressure").removeSuffix(".0"), "$what: target boost")
         assertEquals(ANALYZED_AFTER_WRITE, analyzedPressures(), "$what: analyzed pressures")
         val peak = peakBoost("kfmiop-input", "Boost (Current) — mbar abs")
         assertTrue(abs(peak - 5200) <= 1, "$what: Boost (Current) peaks at $peak mbar")
 
-        openTab("KFLMIRL")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
         assertKflmirlOriginal(what, variant, written)
 
         openKfzw(variant, written, what)
@@ -482,7 +481,7 @@ class TunerSession404eTest {
             TunerSession404e.session(pair) { s ->
                 val pre = s.bytes()
                 app {
-                    openRail("Calibration")
+                    openStep(CalibrationStepId.INJECTORS)
                     openKflmiopWithTargets(variant, pre)
                     assertMaximumNotice(expected.oneOverRows.count())
                     confirmKflmiopWrite(pair)
@@ -516,8 +515,7 @@ class TunerSession404eTest {
                 val file = File(s.binFile.parentFile, "written-for-5200.bin").apply { writeBytes(written) }
                 TunerSession404e.reopened(pair, file) {
                     app {
-                        openRail("Calibration")
-                        openTab("KFLMIOP")
+                        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
                         assertKflmiopInput("$pair", variant, written)
                         assertEquals(ANALYZED_AFTER_WRITE, analyzedPressures(), "$pair: analyzed pressures")
                     }
@@ -541,8 +539,7 @@ class TunerSession404eTest {
                 val file = File(s.binFile.parentFile, "blank-kflmiop.bin").apply { writeBytes(blank) }
                 TunerSession404e.reopened(pair, file) {
                     app {
-                        openRail("Calibration")
-                        openTab("KFLMIOP")
+                        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
                         assertEquals(variant.iop.z.bytes.first, ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFMIOP)?.first?.zAxis?.address, "$pair: KFLMIOP selected")
                         assertKflmiopInput("$pair", variant, blank)
                         assertEquals(listOf("", ""), analyzedPressures(), "$pair: analyzed pressures of a blank map")
@@ -576,7 +573,7 @@ class TunerSession404eTest {
             TunerSession404e.session(pair) { s ->
                 val pre = s.bytes()
                 app {
-                    openRail("Calibration")
+                    openStep(CalibrationStepId.INJECTORS)
                     openKflmiopWithTargets(variant, pre, boost = "5201")
                     assertEquals(
                         emptyList(), allTexts().filter { it.contains("16-bit maximum") },
@@ -605,7 +602,7 @@ class TunerSession404eTest {
             TunerSession404e.session(pair) { s ->
                 val pre = s.bytes()
                 app {
-                    openRail("Calibration")
+                    openStep(CalibrationStepId.INJECTORS)
                     openKfzw(variant, pre, "$pair")
                     assertEquals(emptyList(), allTexts().filter { it.contains("of 320 cells") }, "$pair: stock axes")
                     editCell("kfzw-input-x_cell_0_15", "475")
@@ -627,7 +624,7 @@ class TunerSession404eTest {
         TunerSession404e.session(pair) { s ->
             val pre = s.bytes()
             app { window ->
-                openRail("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 openKflmiopWithTargets(variant, pre)
                 openSmallKflmirl(window)
                 assertWriteButtonOnScreen()
@@ -656,7 +653,7 @@ class TunerSession404eTest {
             TunerSession404e.session(pair) { s ->
                 val pre = s.bytes()
                 app {
-                    openRail("Calibration")
+                    openStep(CalibrationStepId.INJECTORS)
                     openKflmiopWithTargets(variant, pre, boost = "5300")
                     awaitTag("kfmiop-write-status")
                     val status = textUnder("kfmiop-write-status")
@@ -685,7 +682,7 @@ class TunerSession404eTest {
             TunerSession404e.session(pair) { s ->
                 val pre = s.bytes()
                 app {
-                    openRail("Calibration")
+                    openStep(CalibrationStepId.INJECTORS)
                     openKfzw(variant, pre, "$pair")
                     editCell("kfzw-input-x_cell_0_15", "475")
                     editCell("kfzw-input-x_cell_0_14", "474.99")
@@ -717,8 +714,7 @@ class TunerSession404eTest {
     }
 
     private fun ComposeUiTest.openSmallKflmirlRpmAxis(window: Window) {
-        openRail("Calibration")
-        openTab("KFLMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
         onNodeWithTag("kfmiop-keep").performClick()
         openSmallKflmirl(window)
         // The page scrolls vertically. The cell's nearest scrollable ancestor is the axis row itself, so

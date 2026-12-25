@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
@@ -127,7 +129,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             addCustomer("Adv2Customer")
             createCar(chooser, bin, "Axis & Scalar Break S4")
             createDraftAndWait()
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFZWOP) != null &&
@@ -136,17 +138,17 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             }
 
             // 1A. Editing an axis cell out of order in KFZWOP, KFZW, KFMIOP must show inline MapAxis error and NOT crash!
-            openTab("KFZWOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             waitForTag("kfzwop-output-y_cell_0_0")
             editCell("kfzwop-output-y_cell_0_0", "9999")
             assertTrue(exists("kfzwop-output-y_error"), "KFZWOP MapAxis must show inline monotonicity error")
 
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             waitForTag("kfzw-input-x_cell_0_0")
             editCell("kfzw-input-x_cell_0_0", "150")
             assertTrue(exists("kfzw-input-x_error"), "KFZW MapAxis must show inline monotonicity error")
 
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-output-y_cell_0_0")
             editCell("kfmiop-output-y_cell_0_0", "9999")
             assertTrue(exists("kfmiop-output-y_error"), "KFMIOP MapAxis must show inline monotonicity error")
@@ -164,12 +166,21 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             projectFixture!!.selectMap(CalibrationMapSlot.KFLDIMX, krkteDef)
             waitForIdle()
 
-            for (tab in listOf("Closed Loop", "Open Loop", "KFMIOP", "KFMIRL", "KFZWOP", "KFZW", "KFVPDKSD/E", "LDRPID")) {
-                openTab(tab)
+            for ((step, view) in listOf(
+                CalibrationStepId.CLOSED_LOOP to null,
+                CalibrationStepId.OPEN_LOOP to null,
+                CalibrationStepId.TORQUE_TIMING to "KFMIOP",
+                CalibrationStepId.TORQUE_TIMING to "KFMIRL",
+                CalibrationStepId.TORQUE_TIMING to "KFZWOP",
+                CalibrationStepId.TORQUE_TIMING to "KFZW",
+                CalibrationStepId.THROTTLE_HANDOFF to null,
+                CalibrationStepId.BOOST_CONTROL to null,
+            )) {
+                openStep(step, view)
                 waitForIdle()
             }
             // Write on KFZW with a 1x1 scalar assigned must be disabled (never write garbage)
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             waitForIdle()
             onAllNodes(hasTestTag("kfzw-write-button")).fetchSemanticsNodes().firstOrNull()?.let {
                 onNodeWithTag("kfzw-write-button").assertIsNotEnabled()
@@ -189,8 +200,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("Adv2Customer")
             createCar(chooser, bin, "KRKTE Expert S4")
-            openSection("Calibration")
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) {
                 onAllNodes(hasText("Apply Fuel Preset")).fetchSemanticsNodes().isNotEmpty()
             }
@@ -248,9 +258,9 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("Adv2Customer")
             createCar(chooser, bin, "Split Calc RS3", chooseProfileOption = 0)
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null }
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             waitUntil(timeoutMillis = WAIT_MS) {
                 onAllNodes(hasText("Split Calculator")).fetchSemanticsNodes().isNotEmpty()
             }
@@ -332,8 +342,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("Adv2Customer")
             createCar(chooser, bin, "Inj Scale S4")
-            openSection("Calibration")
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) {
                 onAllNodes(hasText("Injector Scaling")).fetchSemanticsNodes().isNotEmpty()
             }
@@ -407,8 +416,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             addCustomer("Adv2Customer")
             createCar(chooser, bin, "FuelTrim Break RS3", chooseProfileOption = 0)
             createDraftAndWait()
-            openSection("Calibration")
-            openTab("Fuel Trim")
+            openStep(CalibrationStepId.FUEL_TRIM)
 
             // Import 1 good DS1 fuel-trim log + 1 boost-only DS1 log lacking trim columns
             importOnTool(chooser, listOf(goodLog, incompleteLog))
@@ -469,11 +477,11 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             addCustomer("Adv2Customer")
             createCar(chooser, bin, "Stale Logs S4")
             createDraftAndWait()
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null }
 
             // 6A. Closed Loop: load log on R0 -> open Correction tab -> Finish R1 (0 logs) -> cl-tab-2 disabled!
-            openTab("Closed Loop")
+            openStep(CalibrationStepId.CLOSED_LOOP)
             importOnTool(chooser, listOf(clLog))
             waitUntil(timeoutMillis = WAIT_MS) {
                 exists("cl-tab-2") && runCatching {
@@ -493,7 +501,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             // 6B. Create draft R2 from 0-log R1, load Open Loop logs (1 ME7 + 1 AFR) onto R1,
             //     open Correction tab (tab 2) -> Finish R2 (0 logs) -> ol-tab-2 must disable!
             createDraftAndWait()
-            openTab("Open Loop")
+            openStep(CalibrationStepId.OPEN_LOOP)
             importOnTool(chooser, listOf(olMe7Log), revision = 1)
             importOnTool(chooser, listOf(olAfrLog), revision = 1, prefix = "tool-logs-afr")
             waitUntil(timeoutMillis = WAIT_MS) {
@@ -514,7 +522,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             // 6C. Create draft R3 from 0-log R2, load LDRPID log onto R2 -> ldrpid-nonlinear-root appears ->
             //     Finish R3 (0 logs) while staying on LDRPID -> ldrpid-nonlinear-root must disappear!
             createDraftAndWait()
-            openTab("LDRPID")
+            openStep(CalibrationStepId.BOOST_CONTROL)
             importOnTool(chooser, listOf(ldrLog), revision = 2)
             waitForTag("ldrpid-nonlinear-root", timeoutMs = WAIT_MS)
 
@@ -524,7 +532,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             // 6D. Create draft R4 from 0-log R3, load bad PLSOL log onto R3 -> plsol-log-problem appears ->
             //     Finish R4 (0 logs) while staying on PLSOL -> plsol-log-problem must disappear!
             createDraftAndWait()
-            openTab("PLSOL")
+            openStep(CalibrationStepId.BOOST_REQUEST)
             importOnTool(chooser, listOf(badPlsolLog), revision = 3)
             waitForTag("plsol-log-problem", timeoutMs = WAIT_MS)
 
@@ -547,11 +555,11 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("Adv2Customer")
             createCar(chooser, bin, "CL OL Filter S4")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null }
 
             // 7A. Closed Loop filter dialog refuses NaN / negative / zero
-            openTab("Closed Loop")
+            openStep(CalibrationStepId.CLOSED_LOOP)
             click("cl-configure-filter")
             waitForTag("cl-filter-tps")
             val origCl = projectFixture!!.settings.loadClosedLoopSettings()
@@ -568,7 +576,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             assertCarPersistsCleanly()
 
             // 7B. Open Loop filter dialog must be atomic: valid TPS + NaN maxAfr must NOT mutate TPS!
-            openTab("Open Loop")
+            openStep(CalibrationStepId.OPEN_LOOP)
             click("ol-configure-filter")
             waitForTag("ol-filter-tps")
             val origOl = projectFixture!!.settings.loadOpenLoopSettings()

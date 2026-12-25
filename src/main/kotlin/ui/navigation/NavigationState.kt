@@ -1,24 +1,35 @@
 package ui.navigation
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import data.model.EcuPlatform
 import data.model.StabilityLevel
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
+import ecu.api.EcuWorkflowDescriptor
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ecu.registry.EcuModules
 
 /**
  * The rail's items for an open car, in rail order. A [CarSection] says which one it highlights, so a
- * section that is not one of the six (a log's detail, say) still lights its parent.
+ * section that is not one of the top-level items (a log's detail, say) still lights its parent.
  */
 enum class CarRailItem(
     val label: String,
     val stability: StabilityLevel = StabilityLevel.STABLE,
+    val calibrationGroup: CalibrationGroupId? = null,
 ) {
     REVISIONS("Revisions"),
     LOGGER("Logger"),
     PLOTTER("Plotter"),
-    CALIBRATION("Calibration"),
-    OPTIMIZER("Optimizer"),
+    RANGE(CalibrationGroupId.RANGE.label, calibrationGroup = CalibrationGroupId.RANGE),
+    FUELING(CalibrationGroupId.FUELING.label, calibrationGroup = CalibrationGroupId.FUELING),
+    AIR_MODEL(CalibrationGroupId.AIR_MODEL.label, calibrationGroup = CalibrationGroupId.AIR_MODEL),
+    TORQUE_TIMING(CalibrationGroupId.TORQUE_TIMING.label, calibrationGroup = CalibrationGroupId.TORQUE_TIMING),
+    BOOST(CalibrationGroupId.BOOST.label, calibrationGroup = CalibrationGroupId.BOOST),
     SIMULATE("Simulate", StabilityLevel.BETA),
     TOOLS("Tools"),
     SETUP("Setup"),
@@ -40,8 +51,7 @@ sealed interface CarSection {
     data object Revisions : CarSection { override val railItem = CarRailItem.REVISIONS }
     data object Logger : CarSection { override val railItem = CarRailItem.LOGGER }
     data class Plotter(val initialLogId: String? = null) : CarSection { override val railItem = CarRailItem.PLOTTER }
-    data object Calibration : CarSection { override val railItem = CarRailItem.CALIBRATION }
-    data object Optimizer : CarSection { override val railItem = CarRailItem.OPTIMIZER }
+    data class Calibration(val group: CalibrationGroupId) : CarSection { override val railItem = group.railItem }
     data object Simulate : CarSection { override val railItem = CarRailItem.SIMULATE }
     data object Tools : CarSection { override val railItem = CarRailItem.TOOLS }
     data object Setup : CarSection { override val railItem = CarRailItem.SETUP }
@@ -82,12 +92,37 @@ class NavigationState(
 
     private var customerOpen by mutableStateOf(initialCustomerOpen)
     private var carOpen by mutableStateOf(initialCarOpen)
-    private var familySynced = initialEcuPlatform != null
+    private var openCarId by mutableStateOf<String?>(null)
+    private var carSynced = false
+
+    /** Last opened step per (car id, calibration group), held for the session. */
+    private val rememberedSteps = mutableStateMapOf<Pair<String?, CalibrationGroupId>, CalibrationStepId>()
+
+    /** Selected pill/view per (car id, step), held for the session. */
+    private val rememberedViews = mutableStateMapOf<Pair<String?, CalibrationStepId>, String>()
 
     /** Kept in step with what the app project repository has open by the app shell. */
     fun syncOpen(hasCustomer: Boolean, hasCar: Boolean) {
         customerOpen = hasCustomer
         carOpen = hasCar
+    }
+
+    /** Kept in step with the open car's id by the app shell so step memory is per car. */
+    fun syncCar(carId: String?) {
+        if (carId != null && !carSynced) {
+            carSynced = true
+            rememberedSteps.keys.filter { it.first == null }.toList().forEach { key ->
+                val value = rememberedSteps.remove(key) ?: return@forEach
+                rememberedSteps.putIfAbsent(carId to key.second, value)
+            }
+            rememberedViews.keys.filter { it.first == null }.toList().forEach { key ->
+                val value = rememberedViews.remove(key) ?: return@forEach
+                rememberedViews.putIfAbsent(carId to key.second, value)
+            }
+        } else if (carId != null) {
+            carSynced = true
+        }
+        openCarId = carId
     }
 
     /**
@@ -138,9 +173,6 @@ class NavigationState(
     var ecuPlatform by mutableStateOf(initialEcuPlatform ?: EcuPlatform.ME7)
         private set
 
-    var calibrationTab by mutableStateOf(CalibrationTab.FUELING)
-        private set
-
     var toolsTab by mutableStateOf(ToolsTab.AXIS_RESCALER)
         private set
 
@@ -161,6 +193,45 @@ class NavigationState(
 
     var axisRescalerPreloadMap: domain.math.map.Map3d? = null
 
+    private fun currentWorkflow(): EcuWorkflowDescriptor =
+        EcuModules.forPlatform(ecuPlatform).workflow
+
+    /** The active step for [group] on the open car, or the group's first step when none is remembered. */
+    fun stepOf(group: CalibrationGroupId): CalibrationStepId {
+        val steps = currentWorkflow().calibrationGroups.firstOrNull { it.id == group }?.steps.orEmpty()
+        val remembered = rememberedSteps[openCarId to group]
+        return if (remembered != null && remembered in steps) remembered
+        else steps.firstOrNull() ?: CalibrationStepId.INJECTORS
+    }
+
+    /**
+     * The active step for [group] filtered to what the open file offers; a remembered step no longer
+     * offered for this file (e.g., PFI Share without port injection) falls back to the first offered step.
+     */
+    fun stepOf(group: CalibrationGroupId, tables: List<Pair<TableDefinition, Map3d>>): CalibrationStepId {
+        val offered = currentWorkflow().offeredSteps(group, tables)
+        val remembered = rememberedSteps[openCarId to group]
+        return if (remembered != null && remembered in offered) remembered
+        else offered.firstOrNull() ?: stepOf(group)
+    }
+
+    /** The remembered view (pill) for [step] on the open car, or null when the default applies. */
+    fun viewOf(step: CalibrationStepId): String? = rememberedViews[openCarId to step]
+
+    /** Selects [step] within [group] for the open car. */
+    fun selectStep(group: CalibrationGroupId, step: CalibrationStepId) {
+        rememberedSteps[openCarId to group] = step
+    }
+
+    /** Selects [view] inside [step] for the open car. */
+    fun selectStepView(step: CalibrationStepId, view: String?) {
+        if (view == null) {
+            rememberedViews.remove(openCarId to step)
+        } else {
+            applyStepView(currentWorkflow(), step, view)
+        }
+    }
+
     fun navigateToChooseCustomer() = open(AppScreen.ChooseCustomer)
 
     fun navigateToCustomerHome() = open(AppScreen.CustomerHome)
@@ -169,20 +240,30 @@ class NavigationState(
 
     fun navigateToCar(section: CarSection = CarSection.Revisions) = openCarSection(section)
 
-    fun navigateToCalibration(tab: CalibrationTab = calibrationTab) {
-        calibrationTab = tab
-        openCarSection(CarSection.Calibration)
+    /**
+     * Opens [step]'s calibration group on [step], remembering it for the open car, and optionally
+     * selecting [view] inside the step. Returns false and changes nothing when the open family does
+     * not list [step].
+     */
+    fun openStep(step: CalibrationStepId, view: String? = null): Boolean {
+        val workflow = currentWorkflow()
+        val group = workflow.groupOf(step) ?: return false
+        rememberedSteps[openCarId to group] = step
+        if (view != null) {
+            applyStepView(workflow, step, view)
+        }
+        openCarSection(CarSection.Calibration(group))
+        return true
+    }
+
+    /** Opens [group] on its remembered step for the open car (or its first step when none). */
+    fun openGroup(group: CalibrationGroupId) {
+        openCarSection(CarSection.Calibration(group))
     }
 
     fun navigateToSimulate() = openCarSection(CarSection.Simulate)
 
     fun navigateToPlotter(initialLogId: String? = null) = openCarSection(CarSection.Plotter(initialLogId))
-
-    fun navigateToOptimizer() = openCarSection(CarSection.Optimizer)
-
-    fun selectCalibrationTab(tab: CalibrationTab) {
-        calibrationTab = tab
-    }
 
     fun navigateToTools(tab: ToolsTab = toolsTab) {
         toolsTab = tab
@@ -196,21 +277,44 @@ class NavigationState(
     /** Follows the open car's family; null (no car open) leaves the last value. */
     fun syncEcuFamily(family: EcuPlatform?) {
         if (family == null) return
-        val wasSynced = familySynced
-        familySynced = true
-        val capabilities = ecu.registry.EcuModules.forPlatform(family).workflow.capabilities
+        val workflow = EcuModules.forPlatform(family).workflow
         val currentSection = (requested as? AppScreen.Car)?.section
-        if (
-            (currentSection == CarSection.Optimizer && !capabilities.supportsOptimizer) ||
-            (currentSection == CarSection.Simulate && !capabilities.supportsSimulator)
-        ) {
+        val unsupportedGroup = currentSection is CarSection.Calibration &&
+            workflow.calibrationGroups.none { it.id == currentSection.group }
+        val unsupportedSimulate = currentSection == CarSection.Simulate &&
+            !workflow.capabilities.supportsSimulator
+        if (unsupportedGroup || unsupportedSimulate) {
             requested = AppScreen.Car(CarSection.Revisions)
         }
         if (family == ecuPlatform) return
         ecuPlatform = family
-        // A tab that exists on every platform (reset only when switching between cars of different families)
-        if (wasSynced) {
-            calibrationTab = CalibrationTab.FUELING
+    }
+
+    private fun applyStepView(workflow: EcuWorkflowDescriptor, step: CalibrationStepId, view: String) {
+        when (step) {
+            CalibrationStepId.INJECTORS -> if (workflow.capabilities.hasDualInjection) {
+                when {
+                    matchesPillLabel("Fueling", view) -> rememberedViews[openCarId to step] = "Fueling"
+                    matchesPillLabel("Dual Injection", view) -> rememberedViews[openCarId to step] = "Dual Injection"
+                }
+            }
+            CalibrationStepId.TORQUE_TIMING -> {
+                val torqueLabel = workflow.torquePillLabel()
+                val timingLabel = workflow.timingPillLabel()
+                when {
+                    matchesPillLabel(torqueLabel, view) -> rememberedViews[openCarId to step] = torqueLabel
+                    matchesPillLabel(timingLabel, view) -> {
+                        rememberedViews[openCarId to step] = timingLabel
+                        val trimmed = view.trim()
+                        if (trimmed.equals("KFZW", ignoreCase = true)) {
+                            optimalTimingShown = false
+                        } else if (trimmed.equals(workflow.nomenclature.kfzwopLabel, ignoreCase = true)) {
+                            optimalTimingShown = true
+                        }
+                    }
+                }
+            }
+            else -> Unit
         }
     }
 }

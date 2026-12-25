@@ -8,13 +8,13 @@ import androidx.compose.ui.test.performScrollTo
 import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.exists
 import replay.LdrpidW4Interactions.textUnder
+import replay.OptimizerW9Interactions.openView
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertKfldimxAxes
 import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.openSettings
-import replay.OptimizerW9Interactions.openTab
 import replay.OptimizerW9Interactions.suggestedDuty
 import replay.OptimizerW9Interactions.uncheckExport
 import replay.OptimizerW9Interactions.writeKfldimx
@@ -101,7 +101,7 @@ class OptimizerKfldimxAxisReplayTest {
     @Test
     fun `Boost Control on the 5120 BIN says SPL08LDUW reads the load axis twice as large and bins by KFLDIMX's own axis`() {
         session {
-            openTab("Boost Control")
+            openView("Boost Control")
             val notice = textUnder(NOTICE)
             assertTrue(notice != null, "Boost Control must say that SPL08LDUW reads the same words at another scale")
             for (part in listOf("0x12B26", "'SPL08LDUW'", "125–500 hPa", "250–1000 hPa")) {
@@ -117,7 +117,7 @@ class OptimizerKfldimxAxisReplayTest {
     @Test
     fun `choosing SPL08LDUW's scale bins the suggestion on 250 to 1000 hPa`() {
         session {
-            openTab("Boost Control")
+            openView("Boost Control")
             chooseSpl08lduw()
             assertKfldimxAxes("opt-kfldimx-suggested", spl08lduwScale)
             assertKfldimxCells("suggested at 0 % overhead, SPL08LDUW's scale", "opt-kfldimx-suggested", spl08lduwScale) {
@@ -129,11 +129,11 @@ class OptimizerKfldimxAxisReplayTest {
     @Test
     fun `Signal chain write on SPL08LDUW's scale names it and leaves the x axis words as they are`() {
         session { open ->
-            openTab("Boost Control")
+            openView("Boost Control")
             chooseSpl08lduw()
             val before = open.bytes()
             val pair = spl08lduwScale
-            openTab("Signal chain")
+            openView("Signal chain")
             val offered = offeredExports()
             assertTrue("kfldimx" in offered, "maps Export offers: $offered")
             for (map in offered - "kfldimx") uncheckExport(map)
@@ -155,7 +155,7 @@ class OptimizerKfldimxAxisReplayTest {
     @Test
     fun `Boost Control write on SPL08LDUW's scale writes the same bytes`() {
         session { open ->
-            openTab("Boost Control")
+            openView("Boost Control")
             chooseSpl08lduw()
             val before = open.bytes()
             assertTrue(exists("opt-kfldimx-axis-warning"), "Boost Control names the scale it writes")
@@ -170,7 +170,7 @@ class OptimizerKfldimxAxisReplayTest {
     fun `the default write names KFLDIMX's own axis scale and writes the cells of the 125 to 500 hPa columns`() {
         session { open ->
             val before = open.bytes()
-            openTab("Signal chain")
+            openView("Signal chain")
             val offered = offeredExports()
             for (map in offered - "kfldimx") uncheckExport(map)
             onNodeWithTag("opt-export-write").performScrollTo().performClick()

@@ -3,6 +3,7 @@ package ecu.api
 import data.model.EcuPlatform
 import data.model.StabilityLevel
 import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
 
 /**
  * UI-framework-agnostic description of an ECU family's calibration workflow, tools,
@@ -13,24 +14,40 @@ import data.parser.xdf.TableDefinition
  */
 interface EcuWorkflowDescriptor {
 
-    /** Platform-agnostic identifiers for Calibration workflow tabs. */
-    enum class CalibrationWorkflowId {
+    /** Platform-agnostic identifiers for Calibration groups in the rail. */
+    enum class CalibrationGroupId {
+        RANGE,
         FUELING,
+        AIR_MODEL,
+        TORQUE_TIMING,
+        BOOST
+    }
+
+    /** Platform-agnostic identifiers for Calibration steps inside a group. */
+    enum class CalibrationStepId {
+        RANGE,
+        INJECTORS,
+        PFI_SHARE,
+        FUEL_TRIM,
         CLOSED_LOOP,
         OPEN_LOOP,
-        DUAL_INJECTION,
-        FUEL_TRIM,
-        PLSOL,
-        /** KFMIOP and its inverse, KFMIRL. */
-        TORQUE,
-        /** KFZWOP, the timing the torque model takes as best, and KFZW, the timing the engine runs. */
-        TIMING,
-        KFVPDKSD,
-        WDKUGDN,
-        LDRPID,
-        INTAKE_TEMP,
-        ME7_MAPS
+        MAP_SENSOR,
+        PRESSURE_SENSORS,
+        VE_MODEL,
+        ALPHA_N,
+        TORQUE_TIMING,
+        SIGNAL_CHAIN,
+        BOOST_REQUEST,
+        THROTTLE_HANDOFF,
+        BOOST_CONTROL,
+        INTAKE_TEMP
     }
+
+    /** One calibration group in the rail and the ordered steps it shows. */
+    data class CalibrationGroup(
+        val id: CalibrationGroupId,
+        val steps: List<CalibrationStepId>
+    )
 
     /** Platform-agnostic identifiers for Tools tabs. */
     enum class ToolsWorkflowId {
@@ -104,35 +121,20 @@ interface EcuWorkflowDescriptor {
     val fuelingCopy: FuelingCopy
     val plsolCopy: PlsolCopy
 
-    /** Ordered list of Calibration workflows visible for this ECU family. */
-    val calibrationWorkflows: List<CalibrationWorkflowId>
+    /** Ordered list of Calibration groups visible in the rail for this ECU family. */
+    val calibrationGroups: List<CalibrationGroup>
 
     /** Ordered list of Tools workflows visible for this ECU family. */
     val toolsWorkflows: List<ToolsWorkflowId>
 
-    /** Label override for a calibration workflow, or null to use its default label. */
-    fun calibrationLabel(id: CalibrationWorkflowId): String? = when (id) {
-        CalibrationWorkflowId.TORQUE -> listOfNotNull(nomenclature.kfmiopLabel, nomenclature.kfmirlLabel.takeIf { capabilities.hasKfmirl }).joinToString(" / ")
-        CalibrationWorkflowId.TIMING -> "${nomenclature.kfzwopLabel} / KFZW"
-        CalibrationWorkflowId.KFVPDKSD -> nomenclature.kfvpdksdLabel
-        CalibrationWorkflowId.WDKUGDN -> nomenclature.wdkugdnLabel
-        else -> null
-    }
-
-    /** Tooltip override for a calibration workflow, or null to use its default tooltip. */
-    fun calibrationTooltip(id: CalibrationWorkflowId): String? = when (id) {
-        CalibrationWorkflowId.FUELING -> nomenclature.fuelingTooltip
-        else -> null
-    }
+    /** False hides a listed step for this file (e.g., PFI Share without port injection). Default true. */
+    fun offersStep(step: CalibrationStepId, tables: List<Pair<TableDefinition, Map3d>>): Boolean = true
 
     /**
-     * Where "How to use" leads for a calibration tab: this family's guide in the repository, at the tab's section.
-     * The screens carry no instructions of their own.
+     * Where "How to use" leads for a calibration step: this family's guide in the repository, at the step's section.
+     * [view] picks between today's two pages where a step still shows two behind pills.
      */
-    fun calibrationGuide(id: CalibrationWorkflowId): String
-
-    /** Where "How to use" leads for the Optimizer, or null when this family has none. */
-    val optimizerGuide: String?
+    fun stepGuide(step: CalibrationStepId, view: String? = null): String
 
     /**
      * Non-null refusal message when mbar pressure-to-load KFMIOP rescaling must not write to

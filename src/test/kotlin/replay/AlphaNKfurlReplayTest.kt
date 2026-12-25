@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasClickAction
@@ -58,7 +60,7 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
         app(chooser) {
             addCustomer("Alpha")
             val car = createCar(chooser, bin, "S4")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             click("draft-create")
             waitForTag("draft-banner")
             val draft = File(store.carDir(car.id), "draft/R1.bin")
@@ -67,7 +69,7 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
                 CalibrationMapSlot.KFURL,
                 projectFixture!!.tables.map { it.first }.single { it.tableName == "KFURL" && "2x value" !in it.tableDescription }
             )
-            openTab("WDKUGDN")
+            openStep(CalibrationStepId.ALPHA_N)
             waitUntil("the tab is open", timeoutMillis = WAIT_MS) { shows("Alpha-N Diagnostic") }
             onNode(hasText("Alpha-N Diagnostic") and hasClickAction()).performClick()
             waitForIdle()

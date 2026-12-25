@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -57,7 +59,6 @@ import data.parser.xdf.XdfParser
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.AxisRescalerKfzwSession.textsByTag
 import replay.ComposeInteractions.editCell
@@ -294,8 +295,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
                     assertTrue("KVNPZ" !in listed, "the closed XDF's tables are still offered")
                     assertKfzwRow("KFZW 16", "grad KW")
                     assertConfiguredCount()
-                    openRail("Calibration")
-                    openTab("KFZW")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     assertEquals("191.23", tagText("kfzw-calculated-x-11"), "KFZW 16's last load breakpoint")
                     assertEquals("-10.5", tagText("kfzw-calculated-cell-0-8"), "KFZW z[0][8]")
                 }
@@ -637,8 +637,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     // ── reading ───────────────────────────────────────────────────────────
 
     private fun ComposeUiTest.assertReadings(pair: BinPair, plan: ConfigurationW6.Plan, opened: Opened, kfzw: ConfigurationW6.Kfzw?) {
-        openRail("Calibration")
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         if (kfzw != null) {
             assertEquals(kfzw.x0, tagText("kfzw-calculated-x-0"), "KFZW first load breakpoint")
             kfzw.xLast?.let { assertEquals(it, tagText("kfzw-calculated-x-11"), "KFZW last load breakpoint") }
@@ -674,7 +673,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.assertNyetKfmirl(plan: ConfigurationW6.Plan) {
-        openTab("KFMIRL")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
         for ((r, c, shown) in ConfigurationW6.NYET_KFMIRL_CELLS) {
             assertEquals(shown, tagText("kfmirl-original-cell-$r-$c"), "KFMIRL z[$r][$c]")
         }

@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -87,7 +89,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("Invariant Dual")
             val car = createCar(chooser, stockBin, "RS3 Dual Inv", chooseProfileOption = 0)
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KRKTE_GDI) != null
@@ -98,7 +100,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             val r1 = draftBin(store, car.id, 1)
 
             // Port injector: calculate & write once -> Write button must immediately disable!
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("440")
             onNodeWithText("Calculate Port KRKATE Scale Factor").performScrollTo().performClick()
             waitForIdle()
@@ -114,7 +116,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             )
 
             // Direct injector: calculate & write once -> Write button must immediately disable!
-            openTab("Direct Injector")
+            openView("Direct Injector")
             InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("1615.5")
             onNodeWithText("Calculate DI KRKATE Scale Factor").performScrollTo().performClick()
             waitForIdle()
@@ -144,10 +146,10 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("Invariant Picker")
             createCar(chooser, stockBin, "S4 Picker")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
 
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             val beforeMapName = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)!!.first.tableName
             onNodeWithText("Select Map").performClick()
             waitForTag("map-picker-set")
@@ -199,9 +201,9 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             app(chooser, window = WINDOW) {
                 addCustomer("Two Car Shop")
                 val me7Car = createCar(chooser, me7Bin, "Shop S4 ME7")
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 awaitMapParsed { active.findMap(CalibrationMapSlot.KRKTE) != null }
-                openTab("Fueling")
+                openStep(CalibrationStepId.INJECTORS)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-cylinder-displacement") }
                 assertEquals("0.45", text("krkte-cylinder-displacement"), "ME7 2.7T per-cylinder displacement")
 
@@ -214,27 +216,27 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
                 click("rail-all-cars")
                 waitForTag("customer-home-new-car")
                 val med17Car = createCar(chooser, med17Bin, "Shop RS3 MED17", chooseProfileOption = 0)
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 awaitMapParsed { active.findMap(CalibrationMapSlot.KRKTE_PFI) != null }
                 // Switching cars opens a fresh CarScope workspace with no leaked KFLDRL export
                 val med17Workspace = createdWorkspaces.last { it.first == EcuPlatform.MED17 }.second
                 assertTrue(med17Workspace !== me7Workspace, "MED17 must have its own CarScope workspace")
                 assertTrue(med17Workspace.importLdrpidKfldrl() == null, "Bridge must clear on car switch")
 
-                openTab("Fueling")
+                openStep(CalibrationStepId.INJECTORS)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-cylinder-displacement") }
                 assertEquals("0.496", text("krkte-cylinder-displacement"), "MED17 2.5T per-cylinder displacement (no ME7 leak)")
 
                 // Switch directly back to the ME7 car from the rail and verify Fueling immediately reflects ME7 again
                 click("rail-car-${me7Car.id}")
                 waitForTag("revisions-title")
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 awaitMapParsed { active.findMap(CalibrationMapSlot.KRKTE) != null }
                 val returnedMe7Workspace = createdWorkspaces.last { it.first == EcuPlatform.ME7 }.second
                 assertTrue(returnedMe7Workspace !== me7Workspace, "Returning to ME7 must open a fresh CarScope")
                 assertTrue(returnedMe7Workspace.importLdrpidKfldrl() == null, "Previous ME7 bridge must not leak across car switch")
 
-                openTab("Fueling")
+                openStep(CalibrationStepId.INJECTORS)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-cylinder-displacement") }
                 assertEquals("0.45", text("krkte-cylinder-displacement"), "Returning to ME7 car restores ME7 displacement")
 
@@ -256,7 +258,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("Invariant Idempotency")
             val car = createCar(chooser, stockBin, "S4 Idempotent")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KRKTE) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
@@ -268,7 +270,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             val r1 = draftBin(store, car.id, 1)
 
             // KRKTE write twice -> identical bytes
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") }
             InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("550")
             waitForIdle()
@@ -284,7 +286,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             assertContentEquals(afterKrkte1, r1.readBytes(), "Second identical KRKTE write must produce identical BIN bytes")
 
             // KFMIOP + KFMIRL write -> wait for re-parse -> the same write again, and KFMIRL alone -> identical bytes
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
@@ -327,7 +329,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             app(chooser, window = WINDOW) {
                 addCustomer("Apollo Sweden")
                 val car = createCar(chooser, stockBin, "S4 Sweden")
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 awaitMapParsed {
                     projectFixture!!.findMap(CalibrationMapSlot.KRKTE) != null &&
                         projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null
@@ -337,14 +339,14 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
                 waitForTag("draft-banner")
                 val r1 = draftBin(store, car.id, 1)
 
-                openTab("Fueling")
+                openStep(CalibrationStepId.INJECTORS)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") }
                 val binText = text("krkte-bin-value")
                 assertTrue("." in binText && "," !in binText, "krkte-bin-value must use dot decimal in sv_SE: '$binText'")
                 val resultText = text("krkte-result")
                 assertTrue(resultText.toDoubleOrNull() != null && "," !in resultText, "krkte-result must parse as dot-decimal in sv_SE: '$resultText'")
 
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
                 waitForIdle()

@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -8,7 +10,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import data.model.EcuPlatform
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.ClosedOpenLoopW8.exists
 import replay.ClosedOpenLoopW8.waitFor
 import replay.InjectionW7.chartSeries
@@ -16,7 +17,6 @@ import replay.InjectionW7.field
 import replay.InjectionW7.fieldHolding
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.textUnderTag
-import ui.navigation.CalibrationTab
 import ui.navigation.NavigationState
 import java.io.File
 import java.nio.file.Files
@@ -77,7 +77,7 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
                 val nav = NavigationState()
                 runReplayUiTest(size = Size(1800f, 1400f), testTimeout = 5.minutes) {
                     showCarApp(chooser, nav, fixture = car.fixture)
-                    runOnUiThread { nav.navigateToCalibration(CalibrationTab.PLSOL) }
+                    runOnUiThread { nav.openStep(CalibrationStepId.BOOST_REQUEST) }
                     waitForIdle()
                     val results = importOnTool(chooser, listOf(logFile))
                     assertTrue(results.any { it.startsWith("Imported ") }, "the log is imported: $results")
@@ -124,9 +124,8 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
             val curves = requestedCurves()
 
             // Leaving the screen and coming back keeps the inputs and the curve.
-            openRail("Calibration")
-            openTab("KFZWOP")
-            openTab("PLSOL")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+            openStep(CalibrationStepId.BOOST_REQUEST)
             for (value in listOf("1005.0", "24.0", "0.1050", "40.0")) assertTrue(holds(value), "back from KFZWOP: $value")
             assertEquals(curves, requestedCurves(), "the curve after navigating away and back")
 
@@ -168,9 +167,8 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
             waitForIdle()
             assertEquals("pbrints_w entered by hand: using 340.0 hPa", textUnderTag("plsol-pbrints-chart-note"))
 
-            openRail("Calibration")
-            openTab("KFZWOP")
-            openTab("PLSOL")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+            openStep(CalibrationStepId.BOOST_REQUEST)
             assertTrue(waitFor(30_000) { chartSeries().size == 3 }, "the logged series never came back")
             waitForIdle()
             assertTrue(holds("340.0"), "the typed pbrints_w is kept")
@@ -190,15 +188,14 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
                 val nav = NavigationState()
                 runReplayUiTest(size = Size(1800f, 1400f), testTimeout = 5.minutes) {
                     showCarApp(chooser, nav, fixture = car.fixture)
-                    runOnUiThread { nav.navigateToCalibration(CalibrationTab.PLSOL) }
+                    runOnUiThread { nav.openStep(CalibrationStepId.BOOST_REQUEST) }
                     waitForIdle()
                     fieldHolding("0.0").performTextReplacement("340")
                     waitForIdle()
                     assertEquals("pbrints_w entered by hand: using 340.0 hPa", textUnderTag("plsol-pbrints-note"))
 
-                    openRail("Calibration")
-                    openTab("KFZWOP")
-                    openTab("PLSOL")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+                    openStep(CalibrationStepId.BOOST_REQUEST)
                     waitForIdle()
                     assertTrue(holds("340.0"), "the typed pbrints_w is kept")
                     assertEquals(

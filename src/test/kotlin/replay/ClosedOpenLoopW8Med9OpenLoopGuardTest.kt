@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -11,7 +13,6 @@ import data.model.EcuPlatform
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.toolLogsLabel
@@ -53,8 +54,7 @@ class ClosedOpenLoopW8Med9OpenLoopGuardTest {
                         ) { MxTAppWithCar(navState) }
                     }
                     waitForIdle()
-                    openRail("Calibration")
-                    openTab("Open Loop")
+                    openStep(CalibrationStepId.OPEN_LOOP)
                     assertEquals(ClosedOpenLoopW8.MED9_REASON, tagText("ol-platform-unavailable"))
                     importOnTool(chooser, listOf(log))
                     assertTrue(waitFor { toolLogsLabel() == "1 log from Rev. 0" }, "the car never took the log: ${toolLogsLabel()}")

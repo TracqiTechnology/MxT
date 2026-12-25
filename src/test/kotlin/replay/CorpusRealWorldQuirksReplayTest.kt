@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -24,7 +26,6 @@ import support.GatedDispatchers
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.WorkGate
-import ui.navigation.CalibrationTab
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
 import java.io.File
@@ -112,7 +113,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                     assertNotNull(stored.facts.startedAt, "Excel comma padding must not wipe startedAt")
                     assertFalse(LogVerdicts.otherEcu(car.car, stored.facts), "own Excel-saved log must never be flagged as another ECU")
 
-                    onUi { nav.navigateToCalibration(CalibrationTab.CLOSED_LOOP) }
+                    onUi { nav.openStep(CalibrationStepId.CLOSED_LOOP) }
                     waitUntil(timeoutMillis = 30_000) { car.fixture.findMap(CalibrationMapSlot.MLHFM) != null }
                     awaitTag("draft-create")
                     onNodeWithTag("draft-create").performClick()
@@ -202,7 +203,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                     assertEquals(LogKind.DS1_CSV, stored.facts.kind, "UTF-8 BOM DS1 log must be recognised as DS1_CSV")
                     assertTrue(stored.facts.rows > 100)
 
-                    onUi { nav.navigateToCalibration(CalibrationTab.FUEL_TRIM) }
+                    onUi { nav.openStep(CalibrationStepId.FUEL_TRIM) }
                     waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
                     waitUntil(timeoutMillis = 60_000) {
                         val t = screenText()
@@ -239,7 +240,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                 onNodeWithTag("revision-logs-import").performClick()
                 waitForIdle()
 
-                onUi { nav.navigateToCalibration(CalibrationTab.KFVPDKSD) }
+                onUi { nav.openStep(CalibrationStepId.THROTTLE_HANDOFF) }
                 awaitTag("draft-create")
                 onNodeWithTag("draft-create").performClick()
                 awaitTag("draft-banner")

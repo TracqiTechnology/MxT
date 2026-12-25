@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -54,14 +56,14 @@ class Med17OemInjectorReplayTest : ProjectReplayTest() {
             waitForMap("KRKATEPFI") { _, _ -> true }
             pick("KRKATE (Port)", "KRKATEPFI")
             pick("KRKATE (Direct)", "KRKATE")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             click("draft-create")
             waitForTag("draft-banner")
             val draft = File(store.carDir(car.id), "draft/R1.bin")
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
 
-            openTab("Fueling")
-            openTab("KRKATE")
+            openStep(CalibrationStepId.INJECTORS, "Fueling")
+            openView("KRKATE")
             waitUntil("the KRKATE tab reads the port injector's map", timeoutMillis = 5_000) { exists("krkte-bin-value") }
             assertEquals("In BIN: 0.238396 ms/%", text("krkte-bin-value"))
             assertFalse(exists("krkte-dual-fuel-toggle"), "E0 and E100 values belong to the DS1 map switch")

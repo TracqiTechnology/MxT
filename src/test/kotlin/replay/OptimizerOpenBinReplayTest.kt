@@ -7,10 +7,10 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
+import replay.OptimizerW9Interactions.openView
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.awaitAnalysis
-import replay.OptimizerW9Interactions.openTab
 import support.TestCarFixture
 import ui.screens.optimizer.OptimizerScreen
 import java.io.File
@@ -54,7 +54,7 @@ class OptimizerOpenBinReplayTest {
             }
             waitForIdle()
             awaitAnalysis(fiveK.wotRows)
-            openTab("Boost Control")
+            openView("Boost Control")
             assertKfldimxCells("Suggested KFLDIMX of the opened BIN", "opt-kfldimx-suggested", fiveK) { it.raw8 * OptimizerW9.Z_FACTOR }
         }
     }
@@ -79,7 +79,7 @@ class OptimizerOpenBinReplayTest {
                 held = false
             }
             awaitAnalysis(fiveK.wotRows)
-            openTab("Boost Control")
+            openView("Boost Control")
             assertKfldimxCells("Suggested KFLDIMX of the opened BIN", "opt-kfldimx-suggested", fiveK) { it.raw8 * OptimizerW9.Z_FACTOR }
         }
     }
@@ -91,7 +91,7 @@ class OptimizerOpenBinReplayTest {
         setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
         waitForIdle()
         awaitAnalysis(stock.wotRows)
-        openTab("Boost Control")
+        openView("Boost Control")
         assertKfldimxCells("Suggested KFLDIMX of the stock BIN", "opt-kfldimx-suggested", stock) { it.raw8 * OptimizerW9.Z_FACTOR }
     }
 

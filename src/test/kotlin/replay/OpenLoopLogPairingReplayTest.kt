@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -23,7 +25,6 @@ import replay.RevisionLogsInteractions.textUnderTag
 import replay.RevisionLogsInteractions.toolLogsLabel
 import support.OpenLoopPair
 import support.runReplayUiTest
-import ui.navigation.CalibrationTab
 import ui.navigation.NavigationState
 import ui.screens.logs.resolveToolLogs
 import ui.screens.logs.LogTool
@@ -66,7 +67,7 @@ class OpenLoopLogPairingReplayTest : ReplayTestBase() {
             val nav = NavigationState()
             runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                 showCarApp(FakeFileChooser(), nav, fixture = car.fixture)
-                runOnUiThread { nav.navigateToCalibration(CalibrationTab.OPEN_LOOP) }
+                runOnUiThread { nav.openStep(CalibrationStepId.OPEN_LOOP) }
                 waitUntil(timeoutMillis = 60_000) { car.fixture.findMap(CalibrationMapSlot.MLHFM) != null }
                 session()
             }

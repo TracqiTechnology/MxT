@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasTestTag
@@ -29,7 +31,7 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
     fun `a rescaled KFMIOP takes KFMI_UM along`() = onDraft({}) { draft ->
         val stock = draft.readBytes()
         assertTrue(!exists("kfmiop-monitor-warning"), "the stock file fits")
-        openTab("Torque Monitor")
+        openView("Torque Monitor")
         for (map in listOf("KFMI_UM", "KFMIZUFIL", "KFMIZUOF")) {
             click("kfmiop-monitor-$map")
             assertEquals("$map fits.", text("kfmiop-monitor-note"))
@@ -145,12 +147,12 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
             typeInto("new-car-name", "S4")
             click("new-car-create")
             waitForTag("revisions-title")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             click("draft-create")
             waitForTag("draft-banner")
             val draft = File(store.carDir(projectFixture!!.openCar!!.id), "draft/R1.bin")
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-target-map-pressure")
             test(draft)
         }

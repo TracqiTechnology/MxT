@@ -1,10 +1,15 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import data.model.EcuPlatform
@@ -101,9 +106,31 @@ class LogDetailReplayTest : ReplayTestBase() {
             assertTrue("Logfile created by ME7-Logger v1.20" in raw && "PartNumber  = 8D0907551M" in raw, raw.take(400))
             assertTrue("Signals (" in raw && "nmot" in raw, "the signal names are listed")
 
-            // A used-by link opens that tool on the same logs.
+            // Used-by links open the right calibration step (and view for KFZW).
             onNodeWithTag("log-used-by-optimizer").performClick()
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("3 logs from Rev. 0") == true }
+            waitUntil(timeoutMillis = 30_000) {
+                onAllNodesWithTag("step-SIGNAL_CHAIN").fetchSemanticsNodes().any {
+                    it.config.getOrNull(SemanticsProperties.Selected) == true
+                } && toolLogsLabel()?.startsWith("3 logs from Rev. 0") == true
+            }
+
+            onUi { nav.openCarSection(CarSection.LogDetail(id)) }
+            awaitTag("log-used-by-ldrpid")
+            onNodeWithTag("log-used-by-ldrpid").performClick()
+            waitUntil(timeoutMillis = 30_000) {
+                onAllNodesWithTag("step-BOOST_CONTROL").fetchSemanticsNodes().any {
+                    it.config.getOrNull(SemanticsProperties.Selected) == true
+                } && toolLogsLabel()?.startsWith("3 logs from Rev. 0") == true
+            }
+
+            onUi { nav.openCarSection(CarSection.LogDetail(id)) }
+            awaitTag("log-used-by-kfzw")
+            onNodeWithTag("log-used-by-kfzw").performClick()
+            waitUntil(timeoutMillis = 30_000) {
+                onAllNodesWithTag("step-TORQUE_TIMING").fetchSemanticsNodes().any {
+                    it.config.getOrNull(SemanticsProperties.Selected) == true
+                } && tagExists("kfzw-tab-knock-overlay")
+            }
             assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
         }
 
@@ -185,7 +212,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             assertEquals("LDRPID →", textUnderTag("log-used-by-ldrpid"))
 
             // The default "N logs from R0" leaves the MED9 log out; Change logs lists it, not ticked, with the reason.
-            onUi { nav.navigateToOptimizer() }
+            onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }
             waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from Rev. 0" }
             onNodeWithTag("tool-logs-change").performClick()
             awaitTag("change-logs-row-${med9.id}")
@@ -208,7 +235,7 @@ class LogDetailReplayTest : ReplayTestBase() {
         val nav = NavigationState()
         run(chooser, nav) {
             importIntoR0(chooser, nav, listOf(med9Log))
-            onUi { nav.navigateToOptimizer() }
+            onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }
             waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("No logs in Rev. 0 for this car's ECU") == true }
             assertEquals(
                 "No logs in Rev. 0 for this car's ECU. Not read: ${med9Log.name} (ECU in the log is not this car's)", toolLogsLabel(),
@@ -228,7 +255,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             awaitTag("log-detail-title")
             assertEquals("Not checked: this car has no part number on record", textUnderTag("log-linked-car-verdict"))
             assertEquals("amber", markUnderTag("log-linked-car-verdict"))
-            onUi { nav.navigateToOptimizer() }
+            onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }
             waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
         }
     }
@@ -243,7 +270,7 @@ class LogDetailReplayTest : ReplayTestBase() {
         val nav = NavigationState()
         run(chooser, nav) {
             importIntoR0(chooser, nav, listOf(logs[0], logs[1]))
-            onUi { nav.navigateToOptimizer() }
+            onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }
             waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
             keepOnly(logs[0].name)
             waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from Rev. 0" }

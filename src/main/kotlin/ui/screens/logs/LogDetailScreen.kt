@@ -244,14 +244,8 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
                             else -> " — with $others other logs"
                         } + " →"
                         LinkText(text, {
-                            when (val sec = tool.section()) {
-                                CarSection.Calibration -> tool.calibrationTab()?.let {
-                                    if (tool == LogTool.KFZW) nav.optimalTimingShown = false
-                                    nav.navigateToCalibration(it)
-                                }
-                                CarSection.Optimizer -> nav.navigateToOptimizer()
-                                else -> nav.openCarSection(sec)
-                            }
+                            tool.step()?.let { nav.openStep(it, tool.stepView()) }
+                                ?: nav.openCarSection(CarSection.Simulate)
                         }, Modifier.padding(vertical = 6.dp).testTag("log-used-by-${tool.key}"))
                     }
                 }

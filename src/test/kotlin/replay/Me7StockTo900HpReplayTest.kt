@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -182,8 +184,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     createCar(chooser, stockBin, "Race S4")
                     openSection("Setup")
                     awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null && projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null }
-                    openSection("Calibration")
-                    openTab("Closed Loop")
+                    openStep(CalibrationStepId.CLOSED_LOOP)
 
                     // The four logs are imported for real; the parse the import starts is held until the click.
                     gate.hold()
@@ -293,7 +294,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 // PHASE 1: R0 Stock -> Draft R1 (Stage 2 ~550 HP: 850cc, 3400 mbar,
                 //          multi-log Closed Loop + Open Loop Zeitronix MAF remap)
                 // =================================================================
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
                 click("draft-create")
                 waitForTag("draft-banner")
@@ -305,7 +306,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 }
 
                 // ── R1 Step 1a: Fueling KRKTE (Stock 349cc -> 850cc pump gas) ────
-                openTab("Fueling")
+                openStep(CalibrationStepId.INJECTORS)
                 InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("850")
                 waitForIdle()
                 val r1KrkteFr = frKrkte(injCc = 850.0, afr = 14.7, fuelDensity = 0.70)
@@ -317,7 +318,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(r1KrkteFr, diskKrkteR1, 0.0002, "R1 KRKTE round-trip on disk")
 
                 // ── R1 Step 1b: Fueling -> Injector Scaling sub-tab (TVUB + Pressure) ─
-                openTab("Injector Scaling")
+                openView("Injector Scaling")
                 InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("349")
                 InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("850")
                 InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.performScrollTo().performTextReplacement("4.0")
@@ -328,10 +329,10 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) {
                     runCatching { onNodeWithText("KRKTE Scaling Result").assertExists() }.isSuccess
                 }
-                openTab("KRKTE")
+                openView("KRKTE")
 
                 // ── R1 Step 2: Closed Loop MLHFM across 4 real ME7 logs + filter + poly fit ─
-                openTab("Closed Loop")
+                openStep(CalibrationStepId.CLOSED_LOOP)
                 importOnTool(chooser, listOf(logMe7, logWot1, logWot2, logWot3))
                 waitUntil(timeoutMillis = 60_000L) { toolLogsLabel() == "4 logs from Rev. 0" }
 
@@ -370,7 +371,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 )
 
                 // ── R1 Step 3: Open Loop MLHFM + Zeitronix wideband chained ON TOP of Closed Loop ─
-                openTab("Open Loop")
+                openStep(CalibrationStepId.OPEN_LOOP)
                 // The pair arrives next to the four Closed Loop logs, none of which was recorded with the Zeitronix export.
                 importOnTool(chooser, listOf(logOl, logAfr), prefix = "tool-logs-afr")
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "5 logs from Rev. 0" }
@@ -395,7 +396,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 r2MlhfmWritten = mlhfmAfterOl
 
                 // ── R1 Step 4: KFMIOP Stage 2 (3400/3000 mbar + RPM 7200) ────────
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3400")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3000")
                 waitForIdle()
@@ -443,7 +444,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 }
 
                 // ── R2 Step 6a: Fueling KRKTE -> 1700 cc/min E85 (AFR 9.8, 0.785 g/cc) ─
-                openTab("Fueling")
+                openStep(CalibrationStepId.INJECTORS)
                 InjectionW7.run { fieldHolding("14.7") }.performScrollTo().performTextReplacement("9.8")
                 InjectionW7.run { fieldHolding("0.7") }.performScrollTo().performTextReplacement("0.785")
                 InjectionW7.run { fieldHolding("850.0") }.performScrollTo().performTextReplacement("1700")
@@ -456,7 +457,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(expectedKrkte900Hp, diskKrkteR2, 0.0002, "R2 900HP E85 KRKTE round-trip on disk")
 
                 // ── R2 Step 6b: Injector Scaling 900 HP check (349 -> 1700cc @ 4.5 bar) ─
-                openTab("Injector Scaling")
+                openView("Injector Scaling")
                 InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("349")
                 InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("1700")
                 InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.performScrollTo().performTextReplacement("4.5")
@@ -465,16 +466,16 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) {
                     runCatching { onNodeWithText("KRKTE Scaling Result").assertExists() }.isSuccess
                 }
-                openTab("KRKTE")
+                openView("KRKTE")
 
                 // ── R2 Step 7: PLSOL multi-log auto-fill + extreme 900 HP sweep ──
-                openTab("PLSOL")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size >= 2 }
                 val plsolSeries = InjectionW7.run { chartSeries() }
                 assertTrue(plsolSeries.any { it.points.size >= 10 }, "PLSOL must plot full load-to-boost curve")
 
                 // ── R2 Step 8: KFMIOP 900 HP 4.5-bar MAP (4500/4200 mbar + 7000/7600 RPM) ─
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4500")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("4200")
                 waitForIdle()
@@ -514,7 +515,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 }
 
                 // ── R2 Step 10: KFZWOP 900 HP axis sync + high-load MBT cell edit + write ─
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 // Edit a top-load MBT timing cell and write KFZWOP cleanly!
                 val origZwopCell = grid("kfzwop-calculated", 16, 11)[15][10].toDouble()
                 val editedZwopVal = (origZwopCell - 3.0).coerceAtLeast(10.0)
@@ -529,7 +530,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(editedZwopVal, r2KfzwopWritten.zAxis[15][10], 0.8, "R2 KFZWOP edited timing cell[15][10] on disk")
 
                 // ── R2 Step 11: 16-bit KFZW 900 HP Load (390%) & RPM (7600) Stretch + Safe E85 High-Load Slope ─
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 click("kfzw-sync-x-apply")
                 click("kfzw-sync-y-apply")
                 // Stretch the top 16-bit load breakpoint to 390% and type the timing the top two breakpoints get there.
@@ -551,8 +552,8 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(listOf(9.0, 1.5), r2KfzwWritten.zAxis[15].takeLast(2), "R2 KFZW row 15 on disk is what was typed")
 
                 // ── R2 Step 12: KFVPDKSD/E multi-log + high-boost write (shared KFVPDKSE) ─
-                openTab("KFVPDKSD/E")
-                openTab("KFVPDKSD Table")
+                openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                openView("KFVPDKSD Table")
                 keepOnly(logMe7.name, logWot2.name, logWot3.name)
                 waitUntil(timeoutMillis = 60_000L) { exists("kfvpdksd-suggested-cell-11-11") }
                 safeClickText("Write KFVPDKSD to Rev. 2")
@@ -563,14 +564,14 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 assertTrue(r2KfvpdksdWritten.xAxis.last() > 2.5, "R2 KFVPDKSD pressure ratio axis scaled for 34+ PSI boost")
 
                 // ── R2 Step 13a: WDKUGDN multi-log write ─────────────────────────
-                openTab("WDKUGDN")
+                openStep(CalibrationStepId.ALPHA_N)
                 waitForTag("wdkugdn-output-cell-0-0")
                 clickWriteAndConfirm("Write WDKUGDN to Rev. 2", "Are you sure you want to write WDKUGDN to the binary?")
                 assertEquals("Written successfully", tagText("wdkugdn-write-status"), "R2 WDKUGDN status")
                 r2WdkugdnWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.WDKUGDN, "WDKUGDN R2")
 
                 // ── R2 Step 13b: WDKUGDN -> Alpha-N Diagnostic (KFURL & KFPBRK!) ─
-                openTab("Alpha-N Diagnostic")
+                openView("Alpha-N Diagnostic")
                 keepOnly(logMe7.name, logWot1.name)
                 waitUntil(timeoutMillis = 60_000L) {
                     runCatching { onNodeWithText("Alpha-N Readiness:", substring = true).assertExists() }.isSuccess
@@ -589,31 +590,31 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 }
 
                 // ── R2 Step 14: LDRPID multi-log (KFLDRL + KFLDIMX with rescaled x-axis + cell edit) ─
-                openTab("LDRPID")
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 keepOnly(logWot1.name, logWot3.name)
                 waitUntil(timeoutMillis = 60_000L) { exists("ldrpid-nonlinear-cell-12-8") && cells("ldrpid-nonlinear", 16, 10)[12][8] != "0" }
                 editCell("ldrpid-nonlinear-cell-12-8", "31.62")
 
-                openTab("KFLDRL")
+                openView("KFLDRL")
                 assertEquals("Written", writeLdrpidMap("KFLDRL"), "R2 LDRPID KFLDRL write status")
                 r2KfldrlWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFLDRL, "KFLDRL R2")
 
                 awaitCleared()
                 reloadTool()
-                openTab("Boost tables")
+                openView("Boost tables")
                 waitUntil(timeoutMillis = 60_000L) { exists("ldrpid-nonlinear-cell-12-8") && cells("ldrpid-nonlinear", 16, 10)[12][8] != "0" }
                 editCell("ldrpid-nonlinear-cell-12-8", "31.62")
 
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 assertEquals("Written", writeLdrpidMap("KFLDIMX"), "R2 LDRPID KFLDIMX write status")
                 val imxAfterLdrpid = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFLDIMX, "KFLDIMX after LDRPID")
                 assertTrue(imxAfterLdrpid.xAxis.last() > 900.0, "R2 KFLDIMX x-axis scaled for high boost")
 
                 // ── R2 Step 15: Optimizer multi-log ALL 4 Links + Export ALL VE/Boost Maps ─
-                openSection("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 keepOnly(logWot1.name, logWot3.name)
                 awaitAnalysis(1488)
-                openTab("Signal chain")
+                openView("Signal chain")
                 for (link in listOf("TORQUE", "PLSOL", "BOOST", "VE")) {
                     selectLink(link)
                 }
@@ -634,7 +635,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // ── R2 Step 16: Tools -> Axis Rescaler 900 HP Extrapolation Beyond Bounds ─
                 openSection("Tools")
-                openTab("Axis Rescaler")
+                openView("Axis Rescaler")
                 typeInto("axis-input-rows", "4")
                 typeInto("axis-input-cols", "4")
                 typeInto("axis-output-rows", "4")
@@ -738,10 +739,9 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
         // Restart UI and confirm R2 reloads read-only with 900 HP 4500/4200 mbar KFMIOP & E85 KRKTE!
         app(FakeFileChooser(), window = WINDOW) {
             awaitMapParsed { it.any { (d, _) -> d.tableName == "KRKTE" } }
-            openSection("Calibration")
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             onNode(hasText("Write KRKTE") and hasClickAction()).assertIsNotEnabled()
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             assertEquals(listOf("4500", "4200"), analyzedPressures(), "900 HP 4500/4200 mbar KFMIOP survives restart")
         }
     }

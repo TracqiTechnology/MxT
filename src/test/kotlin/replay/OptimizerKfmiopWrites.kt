@@ -2,7 +2,6 @@ package replay
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import replay.OptimizerW9Interactions.openTab
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -75,7 +74,7 @@ object OptimizerKfmiopWrites {
     /** The rpm of every KFMIOP row the Details tab says it left unchanged. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.rowsNamedUnchanged(): List<Pair<Double, String>> {
-        openTab("Details")
+        openView("Details")
         return Regex("KFMIOP row ([0-9.]+) rpm left unchanged[^\\n]*").findAll(screenText())
             .map { it.groupValues[1].toDouble() to it.value }.toList()
     }

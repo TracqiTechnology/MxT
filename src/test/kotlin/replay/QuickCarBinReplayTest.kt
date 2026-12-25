@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.test.ExperimentalTestApi
 import data.model.EcuPlatform
 import data.project.ProjectStore
@@ -83,7 +85,7 @@ class QuickCarBinReplayTest : QuickCarBase() {
             assertFalse(exists("copy-notice"))
             assertFalse(carsOf(store).single().copyNoticePending, "dismissal is recorded on the car")
             openSection("Revisions")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             assertFalse(exists("copy-notice"), "it does not come back after leaving Calibration")
         }
 
@@ -97,7 +99,7 @@ class QuickCarBinReplayTest : QuickCarBase() {
             val draftBin = File(reopened.carDir(carId), "draft/R1.bin")
             assertTrue(draftBin.isFile)
             assertEquals(draftBin.absolutePath, projectFixture!!.openCar!!.workingBin)
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             assertFalse(exists("copy-notice"))
             waitForTag("draft-banner")
         }

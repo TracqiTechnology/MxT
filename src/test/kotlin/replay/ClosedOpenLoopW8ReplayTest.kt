@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -20,7 +22,6 @@ import data.model.EcuPlatform
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
@@ -91,8 +92,7 @@ class ClosedOpenLoopW8ReplayTest {
 
                 app(chooser) {
                     // ── 1. Closed loop ──
-                    openRail("Calibration")
-                    openTab("Closed Loop")
+                    openStep(CalibrationStepId.CLOSED_LOOP)
                     assertTrue(!exists("cl-platform-unavailable"), "Motronic has an MLHFM: no platform refusal")
                     importOnTool(chooser, listOf(closedLog))
                     assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
@@ -124,8 +124,7 @@ class ClosedOpenLoopW8ReplayTest {
                     chooseLogInjectorHeader()
 
                     // ── 5. Open loop, on the curve closed loop just wrote ──
-                    openRail("Calibration")
-                    openTab("Open Loop")
+                    openStep(CalibrationStepId.OPEN_LOOP)
                     assertTrue(!exists("ol-platform-unavailable"), "Motronic has an MLHFM: no platform refusal")
                     // The ME7 log closed loop read is there without a dialog. The Zeitronix export goes with the other one.
                     awaitLabel("1 log from Rev. 0")
@@ -153,8 +152,7 @@ class ClosedOpenLoopW8ReplayTest {
                     assertCurve("after reopening", fresh, rows.map { it.openWord })
                     val again = FakeFileChooser()
                     app(again) {
-                        openRail("Calibration")
-                        openTab("Closed Loop")
+                        openStep(CalibrationStepId.CLOSED_LOOP)
                         onNodeWithText("MLHFM map:").assertExists()
                         assertTrue(!textExists("Not configured"), "the MLHFM prerequisite is met")
                         onNodeWithTag("tool-logs-import").assertIsEnabled()
@@ -180,8 +178,7 @@ class ClosedOpenLoopW8ReplayTest {
                 var afterClosedLoop = stock
                 val closedChooser = FakeFileChooser()
                 app(closedChooser) {
-                    openRail("Calibration")
-                    openTab("Closed Loop")
+                    openStep(CalibrationStepId.CLOSED_LOOP)
                     importOnTool(closedChooser, listOf(closedLog))
                     openMlhfmTab("cl-tab-1")
                     val mlhfm = s.fixture.findMap(CalibrationMapSlot.MLHFM)?.first ?: fail("the profile selected no MLHFM map")
@@ -209,8 +206,7 @@ class ClosedOpenLoopW8ReplayTest {
                     val openChooser = FakeFileChooser()
                     app(openChooser) {
                         chooseLogInjectorHeader()
-                        openRail("Calibration")
-                        openTab("Open Loop")
+                        openStep(CalibrationStepId.OPEN_LOOP)
                         importOnTool(openChooser, listOf(openLog))
                         importOnTool(openChooser, listOf(afrLog), prefix = AFR_BAR)
                         openMlhfmTab("ol-tab-1")
@@ -318,8 +314,7 @@ class ClosedOpenLoopW8ReplayTest {
                 val stock = s.bytes()
                 val chooser = FakeFileChooser()
                 app(chooser) {
-                    openRail("Calibration")
-                    openTab("Open Loop")
+                    openStep(CalibrationStepId.OPEN_LOOP)
                     importOnTool(chooser, listOf(me7Log))
                     importOnTool(chooser, listOf(afrLog), prefix = AFR_BAR)
                     assertLogRefused(
@@ -328,8 +323,7 @@ class ClosedOpenLoopW8ReplayTest {
                     )
 
                     chooseLogInjectorHeader()
-                    openRail("Calibration")
-                    openTab("Open Loop")
+                    openStep(CalibrationStepId.OPEN_LOOP)
                     reloadTool()
                     reloadTool(AFR_BAR)
                     openMlhfmTab("ol-tab-1")
@@ -374,8 +368,7 @@ class ClosedOpenLoopW8ReplayTest {
                 val stock = s.bytes()
                 val chooser = FakeFileChooser()
                 app(chooser) {
-                    openRail("Calibration")
-                    openTab("Open Loop")
+                    openStep(CalibrationStepId.OPEN_LOOP)
                     importOnTool(chooser, listOf(me7Log), prefix = AFR_BAR)
                     awaitLabel("No Zeitronix logs yet", AFR_BAR)
                     awaitLabel("1 log from Rev. 0") // the ME7 slot reads what the revision filed as an ME7Logger log
@@ -404,8 +397,7 @@ class ClosedOpenLoopW8ReplayTest {
                 val stock = s.bytes()
                 val chooser = FakeFileChooser()
                 app(chooser) {
-                    openRail("Calibration")
-                    openTab("Closed Loop")
+                    openStep(CalibrationStepId.CLOSED_LOOP)
                     // A Zeitronix export is a log of the car that Closed Loop does not read: nothing to read.
                     importOnTool(chooser, listOf(zeitronix))
                     awaitLabel(
@@ -457,14 +449,13 @@ class ClosedOpenLoopW8ReplayTest {
                 val stock = s.bytes()
                 val chooser = FakeFileChooser()
                 app(chooser) {
-                    openRail("Calibration")
-                    openTab("Closed Loop")
+                    openStep(CalibrationStepId.CLOSED_LOOP)
                     assertRefused("Closed Loop", "cl")
                     // A MED9 car has no MLHFM to correct: Closed Loop offers no logs, so it asks for nothing.
                     assertTrue(!exists("tool-logs-import") && !exists("cl-load-logs"), "Closed Loop on MED9 offers no log import")
                     assertEquals(emptyList(), chooser.openTitles, "no log dialog on a screen that reads no logs")
 
-                    openTab("Open Loop")
+                    openStep(CalibrationStepId.OPEN_LOOP)
                     assertRefused("Open Loop", "ol")
                     // A tuner can still point the screen at a MED9 log; it must not turn into a correction.
                     importOnTool(chooser, listOf(log))
@@ -478,8 +469,7 @@ class ClosedOpenLoopW8ReplayTest {
                 // A shared profile can still point the MLHFM slot at the MED9 curve; that must not open the correction.
                 s.fixture.selectMap(CalibrationMapSlot.MLHFM, s.shown(ClosedOpenLoopW8.MSHFMTPH).first)
                 app(FakeFileChooser()) {
-                    openRail("Calibration")
-                    openTab("Closed Loop")
+                    openStep(CalibrationStepId.CLOSED_LOOP)
                     assertRefused("Closed Loop with MSHFMTPH selected as MLHFM", "cl")
                     assertTrue(!exists("tool-logs-import") && !exists("cl-load-logs"), "Closed Loop on MED9 offers no log import")
                 }

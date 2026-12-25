@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -110,14 +112,14 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("ME7 Fuel Matrix")
             val car = createCar(chooser, stockBin, "S4 Fuel Matrix")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KRKTE) != null }
 
             click("draft-create")
             waitForTag("draft-banner")
             val r1 = draftBin(store, car.id, 1)
 
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") }
 
             // 1a. EV14 550 cc/min on 93 oct (density 0.7, stoich 14.7, 2.6976L 6-cyl)
@@ -183,7 +185,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("ME7 Boost Matrix")
             val car = createCar(chooser, stockBin, "S4 Boost Matrix")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null &&
@@ -196,7 +198,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
 
             // R1: Sweep 3000/2400 -> 4000/3200 asymmetric MAP/boost targets
             for ((mapStr, boostStr) in listOf("3000" to "2400", "4000" to "3200")) {
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(mapStr)
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(boostStr)
                 waitForIdle()
@@ -232,7 +234,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             val r2 = draftBin(store, car.id, 2)
 
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2200")
             waitForIdle()
@@ -265,7 +267,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("ME7 Poly Matrix")
             val car = createCar(chooser, stockBin, "S4 Poly Matrix")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null }
 
             click("draft-create")
@@ -273,7 +275,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             val r1 = draftBin(store, car.id, 1)
 
             // 3a. Closed Loop polynomial degree sweep: fit degrees 2, 4, 6, 8; write degree 2 vs degree 8!
-            openTab("Closed Loop")
+            openStep(CalibrationStepId.CLOSED_LOOP)
             importOnTool(chooser, listOf(ME7_CL_LOG))
             waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
             val clCorrTab = hasText("Correction") and hasClickAction()
@@ -322,7 +324,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             }
 
             // 3b. Open Loop filter threshold + polynomial degree sweep (degrees 3 & 6)
-            openTab("Open Loop")
+            openStep(CalibrationStepId.OPEN_LOOP)
             importOnTool(chooser, listOf(ME7_OL_LOG, ME7_ZEIT_LOG))
             waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" }
             keepOnly(ME7_OL_LOG.name)
@@ -360,7 +362,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { !r1.readBytes().contentEquals(beforeOlWrite) }
             // Verify live filter reactivity: raising maxAfr/minRpm filter recalculates Open Loop correction in place!
             val afterDefaultFilter = r1.readBytes()
-            openTab("ME7 Logs")
+            openView("ME7 Logs")
             onNodeWithTag("ol-configure-filter").performClick()
             waitForTag("ol-filter-apply")
             onNodeWithTag("ol-filter-rpm").performTextReplacement("4200")
@@ -393,7 +395,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             app(chooser, window = WINDOW) {
                 addCustomer("ME7 Opt Matrix")
                 val car = createCar(chooser, stockBin, "S4 Opt Matrix")
-                openSection("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) != null }
 
                 click("draft-create")

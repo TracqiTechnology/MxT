@@ -34,6 +34,7 @@ import domain.port.CalibrationRepository
 import domain.port.QuickStartRefused
 import domain.port.RecordingCoordinator
 import ecu.api.CalibrationStrategy
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -44,7 +45,6 @@ import ui.components.CalibrationStrategyPicker
 import ui.components.FileChooser
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPrimaryButton
-import ui.navigation.CalibrationTab
 import ui.navigation.NavigationState
 import ui.theme.TqTheme
 import java.awt.datatransfer.DataFlavor
@@ -272,6 +272,7 @@ class QuickStart(
                     // The car's family is followed here, not on the next composition: that would reset the
                     // landing tab when the family differs from the car left.
                     navState.syncEcuFamily(car.family)
+                    navState.syncCar(car.id)
                     destination(made)
                     busyWith = null
                 } catch (e: QuickStartRefused) {
@@ -284,11 +285,12 @@ class QuickStart(
     }
 
     private fun calibrationLanding(family: EcuPlatform, @Suppress("UNUSED_PARAMETER") car: Car) {
-        // Closed Loop is where the log bar and the first correction live; a family without it opens on its first tab.
-        val tab = CalibrationTab.CLOSED_LOOP.takeIf { family in it.platforms }
-            ?: CalibrationTab.entries.firstOrNull { family in it.platforms }
-            ?: navState.calibrationTab
-        navState.navigateToCalibration(tab)
+        // Closed Loop is where the log bar and the first correction live; a family without it opens on its first step.
+        if (!navState.openStep(CalibrationStepId.CLOSED_LOOP)) {
+            val first = EcuModules.forPlatform(family).workflow.calibrationGroups
+                .firstOrNull()?.steps?.firstOrNull()
+            if (first != null) navState.openStep(first)
+        }
     }
 
     companion object {

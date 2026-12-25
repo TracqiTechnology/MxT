@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -26,7 +28,6 @@ import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.grid
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.clickWriteAndConfirm
 import replay.ThrottleW10.Me7Pair
@@ -109,10 +110,10 @@ class ThrottleW10ReplayTest {
             app(chooser) {
                 // ── 1. WDKUGDN from the FR (#161), written, re-read, and written again ──
                 // Public data only: the pairs over a private definition file or a tuned BIN have no WDKUGDN step (#161).
-                openRail("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 val second = if (pair.wdkugdn) {
                     assignKfurlAndKfprg()
-                    openTab("WDKUGDN")
+                    openStep(CalibrationStepId.ALPHA_N)
                     val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_FR)
                     // ── 2. Nothing the tuner does in between changes the result: a second write changes no byte ──
                     mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
@@ -121,8 +122,8 @@ class ThrottleW10ReplayTest {
                 } else stock
 
                 // ── 3. KFVPDKSD from the WOT logs ──
-                openTab("KFVPDKSD/E")
-                openTab("KFVPDKSD Table")
+                openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                openView("KFVPDKSD Table")
                 assertRatioMap("stock KFVPDKSD", ThrottleW10.KFVPDK_X_STOCK, ThrottleW10.KFVPDKSD_STOCK, pair, "kfvpdksd-current")
                 importOnTool(chooser, logs.listFiles()!!.toList())
                 awaitScreen("a suggested KFVPDKSD after importing ${logs.name} into R0") { exists("kfvpdksd-suggested-cell-11-11") }
@@ -175,9 +176,8 @@ class ThrottleW10ReplayTest {
             openMe7(pair, xdf, s.binFile).use { fresh ->
                 assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
                 app(FakeFileChooser()) {
-                    openRail("Calibration")
-                    openTab("KFVPDKSD/E")
-                    openTab("KFVPDKSD Table")
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    openView("KFVPDKSD Table")
                     assertRatioMap("KFVPDKSD after reopening", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSD_NEW, pair, "kfvpdksd-current")
                     showKfvpdkse(fresh)
                     assertRatioMap("KFVPDKSE after reopening", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSE_NEW, pair, "kfvpdksd-current")
@@ -346,8 +346,7 @@ class ThrottleW10ReplayTest {
                     var written = stock
                     app(FakeFileChooser()) {
                         assignKfurlAndKfprg()
-                        openRail("Calibration")
-                        openTab("WDKUGDN")
+                        openStep(CalibrationStepId.ALPHA_N)
                         assertTrue(!exists("wdkugdn-refusal"), "WDKUGDN is refused although the KP offers KFURL and KFPRG")
                         val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_FR_KP, ThrottleW10.WDKUGDN_KP_SCALE)
                         // Nothing the tuner does in between changes the result: a second write changes no byte.
@@ -379,9 +378,8 @@ class ThrottleW10ReplayTest {
                 val stock = s.bytes()
                 val chooser = FakeFileChooser()
                 app(chooser) {
-                    openRail("Calibration")
-                    openTab("KFVPDKSD/E")
-                    openTab("KFVPDKSD Table")
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    openView("KFVPDKSD Table")
 
                     // Nothing imported: the revision has no log, the screen says so, offers nothing to write.
                     awaitScreen("the empty tool") { toolLogsLabel() == "No logs in Rev. 0 yet" }
@@ -442,9 +440,8 @@ class ThrottleW10ReplayTest {
                 val stock = s.bytes()
                 val chooser = FakeFileChooser()
                 app(chooser) {
-                    openRail("Calibration")
-                    openTab("KFVPDKSD/E")
-                    openTab("KFVPDKSD Table")
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    openView("KFVPDKSD Table")
                     importOnTool(chooser, good.listFiles()!!.toList())
                     awaitScreen("a suggestion from the good logs") { exists("kfvpdksd-suggested-cell-11-11") }
 
@@ -497,9 +494,8 @@ class ThrottleW10ReplayTest {
                 s.fixture.clearMap(CalibrationMapSlot.KFVPDKSD) // the screen opens with nothing selected
                 val chooser = FakeFileChooser()
                 app(chooser) {
-                    openRail("Calibration")
-                    openTab("KFVPDKSD/E")
-                    openTab("KFVPDKSD Table")
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    openView("KFVPDKSD Table")
                     assertTrue(textExists("Not configured"), "nothing is selected yet")
                     assertTrue(!exists("kfvpdksd-current-cell-1-1"), "no current table without a map")
 
@@ -507,7 +503,7 @@ class ThrottleW10ReplayTest {
                     pickOnScreen(definition(s, ThrottleW10.KFVPDKSE_Z), "KFVPDKSE")
                     assertTrue(!textExists("Not configured"), "the screen counts the picked map as configured")
                     assertTrue(textExists("KFVPDKSE"), "the prerequisite row names the picked map")
-                    openTab("KFVPDKSD Table") // disabled while no map is picked; the screen itself is not re-entered
+                    openView("KFVPDKSD Table") // disabled while no map is picked; the screen itself is not re-entered
                     assertEquals(shownText(31228 * pair.kfvpdkFactor), tagText("kfvpdksd-current-cell-1-1"), "KFVPDKSE's table")
 
                     // The logs imported after the pick are read for the picked map.
@@ -538,9 +534,8 @@ class ThrottleW10ReplayTest {
                 assertEquals("KFMIOP", kfmiop.tableName)
                 val chooser = FakeFileChooser()
                 app(chooser) {
-                    openRail("Calibration")
-                    openTab("KFVPDKSD/E")
-                    openTab("KFVPDKSD Table")
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    openView("KFVPDKSD Table")
                     pickOnScreen(kfmiop, "KFMIOP")
                     importOnTool(chooser, logs.listFiles()!!.toList())
                     awaitScreen("the end of the log load") { !textExists("Loading logs...") }
@@ -578,9 +573,8 @@ class ThrottleW10ReplayTest {
         openMe7(pair, PrivateTestData.file(pair.xdfPath), bin).use { s ->
             val chooser = FakeFileChooser()
             app(chooser) {
-                openRail("Calibration")
-                openTab("KFVPDKSD/E")
-                openTab("KFVPDKSD Table")
+                openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                openView("KFVPDKSD Table")
                 importOnTool(chooser, logs.listFiles()!!.toList())
                 awaitScreen("a suggestion") { exists("kfvpdksd-suggested-cell-11-11") }
                 assertEquals(emptyList(), textsContaining("PSPVDKUG is not in"), "this definition has PSPVDKUG")
@@ -607,8 +601,7 @@ class ThrottleW10ReplayTest {
     fun `MED9 WDKUGDN says KFWDKMSN is not configured and writes nothing`() = med9 { s ->
         val stock = s.bytes()
         app(FakeFileChooser()) {
-            openRail("Calibration")
-            openTab("WDKUGDN")
+            openStep(CalibrationStepId.ALPHA_N)
             onNodeWithText("KFWDKMSN map:").assertExists()
             onNodeWithText("Not configured").assertExists()
             onNodeWithText("No data available. Ensure WDKUGDN and KFWDKMSN map definitions are configured.").assertExists()
@@ -623,12 +616,11 @@ class ThrottleW10ReplayTest {
         val logs = logDirectory(listOf(File(ThrottleW10.MED9_LOG)))
         val chooser = FakeFileChooser()
         app(chooser) {
-            openRail("Calibration")
-            openTab("KFVPDKLD")
+            openStep(CalibrationStepId.THROTTLE_HANDOFF)
             importOnTool(chooser, logs.listFiles()!!.toList())
             awaitScreen("the end of the log load") { !textExists("Loading logs...") }
             Thread.sleep(2000) // time for a suggestion to appear, if the screen were still to make one
-            openTab("KFVPDKLD Table")
+            openView("KFVPDKLD Table")
             assertTrue(
                 textExists(ThrottleW10.MED9_REFUSAL),
                 "the screen must refuse KFVPDKLD: \"${ThrottleW10.MED9_REFUSAL}\". Instead a suggestion is shown=" +

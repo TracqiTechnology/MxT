@@ -11,10 +11,10 @@ import data.project.CarContext
 import data.repository.CarSharedAxisWorkspace
 import di.CarScopeOwner
 import domain.port.SharedAxisWorkspace
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import org.junit.jupiter.api.Tag
 import org.koin.dsl.module
 import support.TestCarFixture
-import ui.navigation.CalibrationTab
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.theme.MxTTheme
@@ -47,7 +47,7 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
                 testFixture.ProvideKoin {
                     MxTTheme(darkTheme = darkTheme) {
                         val navigation = androidx.compose.runtime.remember {
-                            NavigationState().also { it.navigateToCalibration(CalibrationTab.TIMING); it.optimalTimingShown = false }
+                            NavigationState().also { it.openStep(CalibrationStepId.TORQUE_TIMING, "KFZW") }
                         }
                         MxTApp(navigation)
                     }

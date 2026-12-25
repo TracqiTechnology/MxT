@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -97,7 +99,7 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             }?.first
             if (kfzw16 != null) projectFixture!!.selectMap(CalibrationMapSlot.KFZW, kfzw16)
 
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitForTag("draft-bar")
             click("draft-create")
             waitForTag("draft-banner")
@@ -108,7 +110,7 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             }
 
             // 1. Fueling KRKTE typed with Swedish comma decimals ("9,8", "0,785", "1700,5")
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             InjectionW7.run { fieldHolding("14.7") }.performScrollTo().performTextReplacement("9,8")
             InjectionW7.run { fieldHolding("0.7") }.performScrollTo().performTextReplacement("0,785")
             InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("1700,5")
@@ -122,7 +124,7 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             assertEquals(expectedKrkte, diskKrkte, 0.0002, "Comma-decimal KRKTE persisted on disk")
 
             // 2. KFMIOP typed with comma decimals ("4500,5", "4200,5") + comma RPM axis edit ("7600,0")
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4500,5")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("4200,5")
             waitForIdle()
@@ -135,7 +137,7 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             assertTrue(diskIop.xAxis[10] > 370.0, "Comma-decimal KFMIOP 4500,5/4200,5 mbar rescaled load > 370%")
 
             // 3. KFZW upward-extrapolation safety warning: positive slope triggers BOTH card + dialog warning
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             assertFalse(exists("kfzw-upward-extrap-warning"), "Stock KFZW has no upward-extrapolation warning")
             editCell("kfzw-input-x_cell_0_11", "390,0")
             editCell("kfzw-calculated-cell-15-11", "11,25")
@@ -167,7 +169,7 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
 
             // 4. Tools -> Axis Rescaler with comma-decimal axis & map entries
             openSection("Tools")
-            openTab("Axis Rescaler")
+            openView("Axis Rescaler")
             typeInto("axis-input-rows", "2")
             typeInto("axis-input-cols", "2")
             typeInto("axis-output-rows", "2")

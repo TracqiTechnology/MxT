@@ -257,7 +257,7 @@ object OptimizerW9Interactions {
     /** The Calibration tab compares KFLDIMX and has no KFLDRL card. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertCalibrationWithoutKfldrl() {
-        openTab("Calibration")
+        openView("Calibration")
         fun count(tag: String) = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
         assertTrue(count("opt-cal-kfldimx-suggested-cell-0-0") == 1, "Calibration must compare KFLDIMX")
         assertTrue(count("opt-cal-kfldrl-suggested-cell-0-0") == 0, "Calibration offers a KFLDRL correction")
@@ -269,7 +269,7 @@ object OptimizerW9Interactions {
      */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertBoostLinkWithoutKfldrlCorrection() {
-        openTab("Signal chain")
+        openView("Signal chain")
         selectLink("BOOST")
         onNodeWithText("Per-RPM Breakpoint Analysis").assertExists()
         assertTrue(
@@ -295,15 +295,16 @@ object OptimizerW9Interactions {
     /** The Signal chain tab's changes offer KFLDIMX and no KFLDRL row. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertExportWithoutKfldrl() {
-        openTab("Signal chain")
+        openView("Signal chain")
         fun count(tag: String) = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
         assertTrue(count("opt-export-kfldimx") == 1, "Changes for draft must offer KFLDIMX")
         assertTrue(count("opt-export-kfldrl") == 0, "Changes for draft offers a KFLDRL write")
     }
 
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.openTab(title: String) {
-        val tab = hasText(title) and hasClickAction()
+    fun ComposeUiTest.openView(title: String) {
+        val inStepContent = onAllNodes(hasTestTag("step-content")).fetchSemanticsNodes().isNotEmpty()
+        val tab = (if (inStepContent) hasAnyAncestor(hasTestTag("step-content")) and hasText(title) else hasText(title)) and hasClickAction()
         // Page scrolled past the tab row (the Signal chain tab is long): the user scrolls up.
         var swipes = 0
         while (onNode(tab).fetchSemanticsNode().boundsInRoot.height <= 0f && swipes++ < 20) {
@@ -320,7 +321,7 @@ object OptimizerW9Interactions {
         mode: OptimizerCalculator.BoostControlMode,
         expectedEffective: OptimizerCalculator.BoostControlMode = mode,
     ) {
-        openTab("Boost Control")
+        openView("Boost Control")
         val tag = "opt-boost-mode-${mode.name.lowercase(java.util.Locale.ROOT)}"
         onNodeWithTag(tag).performScrollTo().performClick()
         waitForIdle()
@@ -341,7 +342,7 @@ object OptimizerW9Interactions {
     /** Verifies Boost Control, Calibration, and Signal Chain all reflect Feed-Forward Pre-Control (KFLDRL) mode. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertFeedForwardBoostMode(expectAutoDetected: Boolean) {
-        openTab("Boost Control")
+        openView("Boost Control")
         if (!expectAutoDetected) onNodeWithTag("opt-boost-mode-feed_forward_precontrol").assertIsSelected() else {
             awaitTag("opt-boost-mode-auto", TIMEOUT_MS) { "Feed-Forward" in it }
             val autoLabel = textUnder("opt-boost-mode-auto")
@@ -361,15 +362,15 @@ object OptimizerW9Interactions {
             "Feed-Forward mode must explain why KFLDIMX is kept unchanged"
         )
 
-        openTab("Calibration")
+        openView("Calibration")
         fun count(tag: String) = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
         assertTrue(count("opt-cal-kfldrl-suggested-cell-0-0") == 1, "Calibration must compare KFLDRL in Feed-Forward mode")
         assertTrue(count("opt-cal-kfldimx-suggested-cell-0-0") == 0, "Calibration must not offer KFLDIMX in Feed-Forward mode")
 
-        openTab("Signal chain")
+        openView("Signal chain")
         assertTrue(count("opt-export-kfldrl") == 1, "Changes for draft must offer KFLDRL in Feed-Forward mode")
         assertTrue(count("opt-export-kfldimx") == 0, "Changes for draft must not offer KFLDIMX in Feed-Forward mode")
-        openTab("Boost Control")
+        openView("Boost Control")
     }
 
     /** Clicks "Write KFLDRL" and fails with the screen's own reason when the write is refused. */

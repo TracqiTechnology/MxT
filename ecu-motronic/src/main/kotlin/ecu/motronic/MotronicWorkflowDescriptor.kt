@@ -3,7 +3,9 @@ package ecu.motronic
 import data.model.EcuPlatform
 import data.model.StabilityLevel
 import ecu.api.EcuWorkflowDescriptor
-import ecu.api.EcuWorkflowDescriptor.CalibrationWorkflowId
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.api.EcuWorkflowDescriptor.ToolsWorkflowId
 import ecu.shared.StandardWorkflowCopy
 
@@ -55,14 +57,23 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
     override val fuelingCopy = StandardWorkflowCopy.ME7_STYLE_FUELING_COPY
     override val plsolCopy = StandardWorkflowCopy.STATIC_VE_PLSOL_COPY
 
-    override val calibrationWorkflows: List<CalibrationWorkflowId> = listOf(
-        CalibrationWorkflowId.FUELING,
-        CalibrationWorkflowId.CLOSED_LOOP,
-        CalibrationWorkflowId.OPEN_LOOP,
-        CalibrationWorkflowId.TORQUE,
-        CalibrationWorkflowId.TIMING,
-        CalibrationWorkflowId.WDKUGDN,
-        CalibrationWorkflowId.LDRPID
+    override val calibrationGroups: List<CalibrationGroup> = listOf(
+        CalibrationGroup(
+            CalibrationGroupId.FUELING,
+            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.AIR_MODEL,
+            listOf(CalibrationStepId.ALPHA_N)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.TORQUE_TIMING,
+            listOf(CalibrationStepId.TORQUE_TIMING)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.BOOST,
+            listOf(CalibrationStepId.BOOST_CONTROL)
+        )
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
@@ -70,16 +81,20 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         ToolsWorkflowId.RAM_SNIFFER
     )
 
-    override fun calibrationGuide(id: CalibrationWorkflowId): String = "technical/motronic/motronic-tuning-workflow.md" + when (id) {
-        CalibrationWorkflowId.FUELING -> "#fueling"
-        CalibrationWorkflowId.CLOSED_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
-        CalibrationWorkflowId.OPEN_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
-        CalibrationWorkflowId.TORQUE -> "#kfmdopt-kfmiop"
-        CalibrationWorkflowId.TIMING -> "#kfzwopt-and-kfzw-ignition"
-        CalibrationWorkflowId.WDKUGDN -> "#kftlws-wdkugdn"
-        CalibrationWorkflowId.LDRPID -> "#ldrpid"
+    override fun stepGuide(step: CalibrationStepId, view: String?): String = "technical/motronic/motronic-tuning-workflow.md" + when (step) {
+        CalibrationStepId.INJECTORS -> "#fueling"
+        CalibrationStepId.CLOSED_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
+        CalibrationStepId.OPEN_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
+        CalibrationStepId.ALPHA_N -> "#kftlws-wdkugdn"
+        CalibrationStepId.TORQUE_TIMING ->
+            if (isTimingView(view)) "#kfzwopt-and-kfzw-ignition" else "#kfmdopt-kfmiop"
+        CalibrationStepId.BOOST_CONTROL -> "#ldrpid"
         else -> ""
     }
 
-    override val optimizerGuide: String? = null
+    private fun isTimingView(view: String?): Boolean =
+        view != null && view.split(" / ").any {
+            val t = it.trim()
+            t.equals(nomenclature.kfzwopLabel, ignoreCase = true) || t.equals("KFZW", ignoreCase = true)
+        }
 }

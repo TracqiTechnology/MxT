@@ -1,66 +1,62 @@
 package ui.screens.med9
 
 import data.model.EcuPlatform
-import ui.navigation.CalibrationTab
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ecu.registry.EcuModules
+import ui.navigation.torquePillLabel
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Workflow-level tests for MED9 platform: tab visibility, label overrides,
+ * Workflow-level tests for MED9 platform: calibration groups and steps, label overrides,
  * and map dimension contracts.
  */
 class Med9WorkflowContractTest : Med9ScreenTestBase() {
 
-    // ── Tab visibility ──────────────────────────────────────────────────
+    // ── Group and step visibility ───────────────────────────────────────
 
     @Test
-    fun `MED9 platform shows expected calibration tabs`() {
-        val visibleTabs = CalibrationTab.entries.filter { EcuPlatform.MED9 in it.platforms }
-        val expectedNames = setOf(
-            "FUELING", "CLOSED_LOOP", "OPEN_LOOP", "PLSOL",
-            "TORQUE", "TIMING",
-            "KFVPDKSD", "WDKUGDN", "LDRPID"
+    fun `MED9 platform lists expected calibration groups and steps`() {
+        val groups = EcuModules.forPlatform(EcuPlatform.MED9).workflow.calibrationGroups
+        assertEquals(
+            listOf(
+                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)),
+                CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)),
+                CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL)),
+            ),
+            groups,
         )
-        for (name in expectedNames) {
-            assertTrue(
-                visibleTabs.any { it.name == name },
-                "Tab $name should be visible on MED9"
-            )
-        }
     }
 
     @Test
-    fun `MED9 platform hides MED17-only tabs`() {
-        val visibleTabs = CalibrationTab.entries.filter { EcuPlatform.MED9 in it.platforms }
-        assertFalse(
-            visibleTabs.any { it.name == "DUAL_INJECTION" },
-            "DUAL_INJECTION should not be visible on MED9"
-        )
-        assertFalse(
-            visibleTabs.any { it.name == "FUEL_TRIM" },
-            "FUEL_TRIM should not be visible on MED9"
-        )
+    fun `MED9 platform hides MED17-only steps`() {
+        val steps = EcuModules.forPlatform(EcuPlatform.MED9).workflow.calibrationGroups.flatMap { it.steps }
+        assertFalse(CalibrationStepId.PFI_SHARE in steps, "PFI_SHARE should not be listed on MED9")
+        assertFalse(CalibrationStepId.FUEL_TRIM in steps, "FUEL_TRIM should not be listed on MED9")
     }
 
     // ── Label overrides ─────────────────────────────────────────────────
 
     @Test
-    fun `KFVPDKSD tab shows KFVPDKLD label for MED9`() {
-        val label = CalibrationTab.KFVPDKSD.labelFor(EcuPlatform.MED9)
+    fun `KFVPDKSD nomenclature shows KFVPDKLD label for MED9`() {
+        val label = EcuModules.forPlatform(EcuPlatform.MED9).workflow.nomenclature.kfvpdksdLabel
         assertEquals("KFVPDKLD", label, "KFVPDKSD should display as KFVPDKLD on MED9")
     }
 
     @Test
-    fun `the torque tab shows KFMIOP and KFMIRL for MED9 (same as ME7)`() {
-        val label = CalibrationTab.TORQUE.labelFor(EcuPlatform.MED9)
+    fun `the torque pill shows KFMIOP and KFMIRL for MED9 (same as ME7)`() {
+        val label = EcuModules.forPlatform(EcuPlatform.MED9).workflow.torquePillLabel()
         assertEquals("KFMIOP / KFMIRL", label, "KFMIOP and KFMIRL should keep their names on MED9")
     }
 
     @Test
-    fun `the torque tab shows KFLMIOP and KFLMIRL for MED17`() {
-        val label = CalibrationTab.TORQUE.labelFor(EcuPlatform.MED17)
+    fun `the torque pill shows KFLMIOP and KFLMIRL for MED17`() {
+        val label = EcuModules.forPlatform(EcuPlatform.MED17).workflow.torquePillLabel()
         assertEquals("KFLMIOP / KFLMIRL", label, "KFMIOP and KFMIRL should display as KFLMIOP and KFLMIRL on MED17")
     }
 
