@@ -1,379 +1,274 @@
 package ui.screens.logger
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.VerticalScrollbar
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ShowChart
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.key.*
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import data.logger.ConnectionType
-import data.logger.LogSample
-import data.logger.LogVariable
-import data.logger.LoggerManager
-import data.logger.LoggerMode
-import data.logger.LoggerStatus
-import data.logger.UdsLoggingMethod
-import data.logger.uds.CanAdapterType
-import data.logger.uds.PcanChannel
-import data.logger.uds.PcanChannelInfo
-import data.logger.uds.PcanChannelState
-import data.logger.uds.PcanEnvironmentStatus
 import data.logger.uds.StandardUdsDids
-import data.logger.uds.UdsProbeResult
-import data.model.EcuPlatform
+import data.parser.a2l.EcuEntry
 import data.parser.ecu.EcuFile
-import di.rememberLoggerViewModel
-import di.rememberRecordingCoordinator
-import domain.port.RecordingCoordinator
-import domain.port.RecordingSaveStatus
-import ui.components.ChartSeries
-import ui.components.LineChart
+import ecu.api.EcuWorkflowDescriptor.EcuFileSource
 import ui.components.LocalFileChooser
-import ui.components.niceTickValues
+import ui.components.tq.Plate
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqPicker
+import ui.components.tq.TqSearchField
+import ui.components.tq.TqTableCell
+import ui.components.tq.TqTableHeaderCell
+import ui.components.tq.TqTableRowDivider
 import ui.theme.TqTheme
 import java.io.File
-import java.text.DecimalFormat
+import java.util.Locale
 
+/** MED17's zero-configuration channels, read by identifier: there is no file to choose. */
 @Composable
 internal fun StandardUdsVariablesTab(
     selectedNames: Set<String>,
     onSelectionChange: (Set<String>) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Standard UDS 0x22 Channels (${selectedNames.size} of ${StandardUdsDids.ALL.size})", style = MaterialTheme.typography.titleSmall)
-            }
-            OutlinedButton(onClick = { onSelectionChange(StandardUdsDids.DEFAULTS.map { it.name }.toSet()) }) {
-                Text("Defaults", style = MaterialTheme.typography.labelSmall)
-            }
-            OutlinedButton(onClick = { onSelectionChange(StandardUdsDids.ALL.map { it.name }.toSet()) }) {
-                Text("Select All", style = MaterialTheme.typography.labelSmall)
-            }
-            OutlinedButton(onClick = { onSelectionChange(emptySet()) }) {
-                Text("Clear", style = MaterialTheme.typography.labelSmall)
-            }
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Standard UDS 0x22", style = type.titleMedium, color = colors.text)
+            Text(
+                "${selectedNames.size} of ${StandardUdsDids.ALL.size} channels",
+                style = type.bodyMedium, color = colors.text2, modifier = Modifier.weight(1f).testTag("logger-uds-count"),
+            )
+            TqOutlineButton("Defaults", { onSelectionChange(StandardUdsDids.DEFAULTS.map { it.name }.toSet()) }, modifier = Modifier.testTag("logger-uds-defaults"), size = TqButtonSize.SMALL)
+            TqOutlineButton("Select all", { onSelectionChange(StandardUdsDids.ALL.map { it.name }.toSet()) }, modifier = Modifier.testTag("logger-uds-select-all"), size = TqButtonSize.SMALL)
+            TqOutlineButton("Clear", { onSelectionChange(emptySet()) }, modifier = Modifier.testTag("logger-uds-clear"), size = TqButtonSize.SMALL)
         }
-
-        HorizontalDivider()
-
-        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            items(StandardUdsDids.ALL, key = { it.did }) { spec ->
-                val checked = spec.name in selectedNames
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Plate(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(12.dp)) {
+            Row {
+                TqTableHeaderCell("", Modifier.width(CHECK_WIDTH))
+                TqTableHeaderCell("DID", Modifier.weight(1f))
+                TqTableHeaderCell("Name", Modifier.weight(1.5f))
+                TqTableHeaderCell("Alias", Modifier.weight(2.5f))
+                TqTableHeaderCell("Unit", Modifier.weight(1f))
+            }
+            TqTableRowDivider()
+            ScrollingRows(StandardUdsDids.ALL, key = { it.did }) { spec ->
+                VariableRow(
+                    name = spec.name,
+                    checked = spec.name in selectedNames,
+                    onChecked = { on -> onSelectionChange(if (on) selectedNames + spec.name else selectedNames - spec.name) },
                 ) {
-                    Checkbox(
-                        checked = checked,
-                        onCheckedChange = { on ->
-                            onSelectionChange(if (on) selectedNames + spec.name else selectedNames - spec.name)
-                        },
-                    )
-                    Text(
-                        text = "0x${spec.did.toString(16).uppercase(java.util.Locale.ROOT)}",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(64.dp),
-                    )
-                    Text(
-                        text = spec.name,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.width(130.dp),
-                    )
-                    Text(
-                        text = spec.alias,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = spec.unit,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    TqTableCell("0x${spec.did.toString(16).uppercase(Locale.ROOT)}", Modifier.weight(1f))
+                    TqTableCell(spec.name, Modifier.weight(1.5f))
+                    TqTableCell(spec.alias, Modifier.weight(2.5f))
+                    TqTableCell(spec.unit, Modifier.weight(1f))
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             }
         }
     }
 }
 
+/** The variables of the chosen `.ecu` file and which of them are logged; [sources] are the other ways to get one. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VariablesTab(
+    ecuFilePath: String,
     ecuFile: EcuFile?,
+    ecuLoading: Boolean,
+    sources: List<EcuFileSource>,
     selectedNames: Set<String>,
     onSelectionChange: (Set<String>) -> Unit,
     onApplyBasicPreset: () -> Unit,
     onApplyLdrpidPreset: () -> Unit,
-    ecuFilePath: String,
-    onSaveAsCfg: (File, List<String>) -> Unit
+    onSaveAsCfg: (File, List<String>) -> Unit,
+    onChooseEcu: (String) -> Unit,
+    onOpenPage: (VariablesPage) -> Unit,
 ) {
     val fileChooser = LocalFileChooser.current
-    if (ecuFile == null) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    Icons.Default.Checklist,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(48.dp)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    "No .ecu file loaded",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "Select an .ecu file in the Connection tab to browse variables.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        return
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+    val choose = {
+        fileChooser.open("Select ECU characteristics") { it.endsWith(".ecu", ignoreCase = true) }
+            ?.let { onChooseEcu(it.absolutePath) }
+        Unit
     }
-
-    val allEntries = remember(ecuFile) {
-        ecuFile.entries.values.sortedBy { it.name.lowercase() }
-    }
-    var searchQuery by remember { mutableStateOf("") }
-
-    val filteredEntries = remember(allEntries, searchQuery) {
-        if (searchQuery.isBlank()) allEntries
-        else {
-            val q = searchQuery.lowercase()
-            allEntries.filter {
-                it.name.lowercase().contains(q) ||
-                    it.alias.lowercase().contains(q) ||
-                    it.comment.lowercase().contains(q) ||
-                    it.unit.lowercase().contains(q)
-            }
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Toolbar: search + presets + count
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                // Search bar
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    label = { Text("Filter variables") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Clear")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Preset buttons row + count
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    FilterChip(
-                        selected = false,
-                        onClick = onApplyBasicPreset,
-                        label = { Text("+ Basic", style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    )
-
-                    FilterChip(
-                        selected = false,
-                        onClick = onApplyLdrpidPreset,
-                        label = { Text("+ LDRPID", style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    )
-
-                    FilterChip(
-                        selected = false,
-                        onClick = { onSelectionChange(emptySet()) },
-                        label = { Text("Clear All", style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = { Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    )
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    // Save as .cfg
-                    OutlinedButton(
-                        onClick = {
-                            val picked = fileChooser.save("Save .cfg File", File(ecuFilePath).nameWithoutExtension + "_custom.cfg")
-                            if (picked != null) {
-                                onSaveAsCfg(picked, selectedNames.toList())
-                            }
-                        },
-                        enabled = selectedNames.isNotEmpty()
-                    ) {
-                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Save .cfg", style = MaterialTheme.typography.labelSmall)
-                    }
-
-                    // Selected count badge
-                    Surface(
-                        color = if (selectedNames.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = MaterialTheme.shapes.small
-                    ) {
-                        Text(
-                            "${selectedNames.size} of ${allEntries.size} selected",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selectedNames.isNotEmpty()) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Table header
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(start = 48.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Name", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1.5f))
-                Text("Alias", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1.5f))
-                Text("Address", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(0.8f))
-                Text("Size", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(0.4f))
-                Text("Unit", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(0.6f))
-                Text("Description", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(2.5f))
-            }
-        }
-
-        // Variable list with checkboxes
-        Box(modifier = Modifier.weight(1f)) {
-            val listState = rememberLazyListState()
-
-            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                items(filteredEntries, key = { it.name }) { entry ->
-                    val isSelected = entry.name in selectedNames
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 4.dp, end = 16.dp, top = 0.dp, bottom = 0.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = isSelected,
-                            onCheckedChange = { checked ->
-                                onSelectionChange(
-                                    if (checked) selectedNames + entry.name
-                                    else selectedNames - entry.name
-                                )
-                            },
-                            modifier = Modifier.size(36.dp)
-                        )
-
-                        Text(
-                            entry.name,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.weight(1.5f),
-                            maxLines = 1
-                        )
-                        Text(
-                            entry.alias,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (entry.alias.isNotEmpty()) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                            modifier = Modifier.weight(1.5f),
-                            maxLines = 1
-                        )
-                        Text(
-                            "0x${String.format(java.util.Locale.ROOT, "%06X", entry.address)}",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(0.8f),
-                            maxLines = 1
-                        )
-                        Text(
-                            "${entry.size}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(0.4f),
-                            maxLines = 1
-                        )
-                        Text(
-                            entry.unit,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(0.6f),
-                            maxLines = 1
-                        )
-                        Text(
-                            entry.comment,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.weight(2.5f),
-                            maxLines = 1
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
-                }
-            }
-
-            VerticalScrollbar(
-                adapter = rememberScrollbarAdapter(listState),
-                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+    val entries = buildList {
+        add(EcuEntryAction("Choose .ecu file…", "logger-ecu-choose", choose))
+        sources.forEach { source ->
+            add(
+                when (source) {
+                    EcuFileSource.A2L -> EcuEntryAction("Make from an A2L…", "logger-ecu-from-a2l") { onOpenPage(VariablesPage.A2L) }
+                    EcuFileSource.BIN_SNIFFER -> EcuEntryAction("Find addresses in a BIN…", "logger-ecu-from-bin") { onOpenPage(VariablesPage.SNIFFER) }
+                },
             )
         }
+    }
+    val fileName = ecuFilePath.takeIf { it.isNotEmpty() }?.let { File(it).name }
+
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (ecuLoading) {
+            Text("Reading ${fileName.orEmpty()}…", style = type.bodySmall, color = colors.text2)
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        if (ecuFile == null) {
+            if (ecuLoading) return@Column
+            Plate(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        if (fileName == null) "No .ecu file chosen yet" else "$fileName could not be read",
+                        style = type.titleMedium, color = colors.text, modifier = Modifier.testTag("logger-variables-empty"),
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        entries.forEachIndexed { i, entry ->
+                            val tag = Modifier.testTag(entry.tag)
+                            // Choosing a file is the step most cars take; the two makers are the way out without one.
+                            if (i == 0) TqPrimaryButton(entry.label, entry.run, tag, size = TqButtonSize.MEDIUM)
+                            else TqOutlineButton(entry.label, entry.run, tag, size = TqButtonSize.MEDIUM)
+                        }
+                    }
+                }
+            }
+            return@Column
+        }
+
+        val all = remember(ecuFile) { ecuFile.entries.values.sortedBy { it.name.lowercase() } }
+        var query by remember { mutableStateOf("") }
+        val shown = remember(all, query) { all.matching(query) }
+        var menu by remember { mutableStateOf(false) }
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            TqPicker(
+                value = fileName ?: ".ecu file",
+                expanded = menu,
+                onExpandedChange = { menu = it },
+                modifier = Modifier.testTag("logger-ecu-picker"),
+            ) {
+                entries.forEach { entry ->
+                    DropdownMenuItem(
+                        text = { Text(entry.label, style = type.bodyMedium, color = colors.text) },
+                        onClick = { menu = false; entry.run() },
+                        modifier = Modifier.testTag(entry.tag),
+                    )
+                }
+            }
+            val total = "${LoggerChannels.grouped(all.size)} ${if (all.size == 1) "variable" else "variables"}"
+            Text(
+                "$total · ${LoggerChannels.grouped(selectedNames.size)} logged",
+                style = type.bodyMedium, color = colors.text2, modifier = Modifier.weight(1f).testTag("logger-variables-count"),
+            )
+            TqSearchField(query, { query = it }, Modifier.width(260.dp).testTag("logger-variables-filter"), placeholder = "Filter variables")
+        }
+
+        Plate(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TqOutlineButton("+ Basic", onApplyBasicPreset, Modifier.testTag("logger-preset-basic"), size = TqButtonSize.SMALL)
+                TqOutlineButton("+ LDRPID", onApplyLdrpidPreset, Modifier.testTag("logger-preset-ldrpid"), size = TqButtonSize.SMALL)
+                TqOutlineButton("Clear all", { onSelectionChange(emptySet()) }, Modifier.testTag("logger-clear-all"), size = TqButtonSize.SMALL)
+                TqOutlineButton(
+                    "Save .cfg",
+                    onClick = {
+                        fileChooser.save("Save .cfg File", File(ecuFilePath).nameWithoutExtension + "_custom.cfg")
+                            ?.let { onSaveAsCfg(it, selectedNames.toList()) }
+                    },
+                    modifier = Modifier.testTag("logger-save-cfg"),
+                    enabled = selectedNames.isNotEmpty(),
+                    size = TqButtonSize.SMALL,
+                )
+            }
+            Row {
+                TqTableHeaderCell("", Modifier.width(CHECK_WIDTH))
+                TqTableHeaderCell("Name", Modifier.weight(1.5f))
+                TqTableHeaderCell("Alias", Modifier.weight(2f))
+                TqTableHeaderCell("Address", Modifier.weight(1f))
+                TqTableHeaderCell("Size", Modifier.weight(0.6f))
+                TqTableHeaderCell("Unit", Modifier.weight(0.8f))
+                TqTableHeaderCell("Description", Modifier.weight(3f))
+            }
+            TqTableRowDivider()
+            ScrollingRows(shown, key = { it.name }) { entry ->
+                VariableRow(
+                    name = entry.name,
+                    checked = entry.name in selectedNames,
+                    onChecked = { on -> onSelectionChange(if (on) selectedNames + entry.name else selectedNames - entry.name) },
+                ) {
+                    TqTableCell(entry.name, Modifier.weight(1.5f))
+                    TqTableCell(entry.alias, Modifier.weight(2f))
+                    TqTableCell("0x${"%06X".format(Locale.ROOT, entry.address)}", Modifier.weight(1f))
+                    TqTableCell("${entry.size}", Modifier.weight(0.6f))
+                    TqTableCell(entry.unit, Modifier.weight(0.8f))
+                    TqTableCell(entry.comment, Modifier.weight(3f))
+                }
+            }
+        }
+    }
+}
+
+private class EcuEntryAction(val label: String, val tag: String, val run: () -> Unit)
+
+private fun List<EcuEntry>.matching(query: String): List<EcuEntry> {
+    if (query.isBlank()) return this
+    val q = query.lowercase()
+    return filter {
+        it.name.lowercase().contains(q) || it.alias.lowercase().contains(q) ||
+            it.comment.lowercase().contains(q) || it.unit.lowercase().contains(q)
+    }
+}
+
+private val CHECK_WIDTH = 48.dp
+
+@Composable
+private fun <T> androidx.compose.foundation.layout.ColumnScope.ScrollingRows(items: List<T>, key: (T) -> Any, row: @Composable (T) -> Unit) {
+    Box(Modifier.weight(1f)) {
+        val listState = rememberLazyListState()
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            items(items, key = key) { item ->
+                row(item)
+                TqTableRowDivider()
+            }
+        }
+        VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+    }
+}
+
+/** The whole row toggles the variable, so the keyboard reaches each one once. */
+@Composable
+private fun VariableRow(name: String, checked: Boolean, onChecked: (Boolean) -> Unit, cells: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChecked)
+            .testTag("logger-variable-$name"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(CHECK_WIDTH), contentAlignment = Alignment.Center) {
+            Checkbox(checked = checked, onCheckedChange = null)
+        }
+        cells()
     }
 }

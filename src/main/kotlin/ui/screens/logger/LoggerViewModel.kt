@@ -72,6 +72,11 @@ data class LoggerUiState(
     val activeLogger: LoggerManager? = null,
     val devMode: Boolean = false,
     val selectedTab: Int = 0,
+    /** True when the tabbed frame is showing, false on the Logger page. */
+    val showFrame: Boolean = false,
+    val variablesPage: VariablesPage = VariablesPage.TABLE,
+    val ecuLoading: Boolean = false,
+    val cfgLoading: Boolean = false,
     val loggerStatus: LoggerStatus = LoggerStatus.DISCONNECTED,
     val statusMessage: String = "",
     val loggerVariables: List<LogVariable> = emptyList(),
@@ -118,7 +123,9 @@ data class LoggerUiState(
  */
 class LoggerViewModel(
     private val session: CarSession,
-    private val recordingCoordinator: RecordingCoordinator? = null
+    private val recordingCoordinator: RecordingCoordinator?,
+    /** What outlives this view model while the car is open. */
+    val desk: LoggerDesk,
 ) : Closeable {
 
     private val vmScope = CoroutineScope(SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.main)
@@ -129,17 +136,18 @@ class LoggerViewModel(
     private val initialAdapter =
         if (session.loggerGateway.isPcanAvailable()) CanAdapterType.PCAN else CanAdapterType.SLCAN
     private val initialCar = session.loggerGateway.openCar.value
+    private val restored = desk.form
 
     private val _uiState = MutableStateFlow(
         LoggerUiState(
             ecuPlatform = initialPlatform,
             availableModes = initialModes,
-            loggerMode = initialModes.first(),
+            loggerMode = restored?.loggerMode?.takeIf { it in initialModes } ?: initialModes.first(),
             canAdapterType = initialAdapter,
             openCar = initialCar,
             canStartLogging = session.loggerGateway.canStartLogging(initialCar),
             minThrottleAngle = session.settings.optimizerSettings.value.minThrottleAngle
-        )
+        ).let { fresh -> restored?.let { fresh.restoring(it) } ?: fresh }
     )
     val uiState: StateFlow<LoggerUiState> = _uiState.asStateFlow()
 
@@ -176,6 +184,32 @@ class LoggerViewModel(
                 _uiState.update { it.copy(minThrottleAngle = settings.minThrottleAngle) }
             }
         }
+        // A parse that was still running when the last view model closed starts again.
+        restored?.let { form ->
+            if (form.ecuFile.isNotEmpty() && form.parsedEcuFile == null) setEcuFile(form.ecuFile)
+            if (form.cfgLoading) setCfgFile(form.cfgFile)
+        }
+        vmScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            desk.handoff.collect { handoff ->
+                if (handoff != null) {
+                    adoptEcu(handoff.ecu, handoff.basicCfg)
+                    desk.handoffTaken(handoff)
+                }
+            }
+        }
+        vmScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            _uiState.collect { desk.form = it.form() }
+        }
+    }
+
+    /** Takes an `.ecu` a sub-page saved, and its `_basic.cfg` when the Logger has neither a `.cfg` nor a selection. */
+    fun adoptEcu(ecu: File, basicCfg: File?) {
+        val before = _uiState.value
+        setEcuFile(ecu.absolutePath)
+        if (basicCfg != null && before.cfgFile.isEmpty() && before.selectedVariableNames.isEmpty()) {
+            setCfgFile(basicCfg.absolutePath)
+        }
+        showVariablesPage(VariablesPage.TABLE)
     }
 
     /**
@@ -199,7 +233,9 @@ class LoggerViewModel(
             } else {
                 _uiState.value.availableModes
             }
-            val nextMode = if (platformChanged) modes.first() else _uiState.value.loggerMode
+            // The first binding keeps the mode the user had chosen before the page was left.
+            val keptMode = _uiState.value.loggerMode.takeIf { !contextInitialized && restored != null && it in modes }
+            val nextMode = if (platformChanged) keptMode ?: modes.first() else _uiState.value.loggerMode
             val adapter = _uiState.value.canAdapterType
             val car = _uiState.value.openCar
 
@@ -519,6 +555,14 @@ class LoggerViewModel(
         }
     }
 
+    /** Opens the tabbed frame on tab [index]. */
+    fun openFrame(index: Int) = updateField { it.copy(showFrame = true, selectedTab = index) }
+
+    /** Back to the Logger page. */
+    fun closeFrame() = updateField { it.copy(showFrame = false) }
+
+    fun showVariablesPage(page: VariablesPage) = updateField { it.copy(variablesPage = page) }
+
     fun selectLoggerMode(mode: LoggerMode) {
         var staleStandalone: LoggerManager? = null
         var rebindActive: LoggerManager? = null
@@ -688,6 +732,7 @@ class LoggerViewModel(
             _uiState.update {
                 it.copy(
                     ecuFile = path,
+                    ecuLoading = path.isNotEmpty(),
                     parsedEcuFile = if (path.isEmpty()) null else it.parsedEcuFile
                 )
             }
@@ -707,7 +752,7 @@ class LoggerViewModel(
             }
             synchronized(stateLock) {
                 if (_uiState.value.ecuFile == path) {
-                    _uiState.update { it.copy(parsedEcuFile = parsed) }
+                    _uiState.update { it.copy(parsedEcuFile = parsed, ecuLoading = false) }
                 }
             }
         }
@@ -719,7 +764,7 @@ class LoggerViewModel(
         synchronized(stateLock) {
             oldJob = cfgParseJob
             cfgParseJob = null
-            _uiState.update { it.copy(cfgFile = path) }
+            _uiState.update { it.copy(cfgFile = path, cfgLoading = path.isNotEmpty()) }
         }
         oldJob?.cancel()
         if (path.isEmpty()) return
@@ -734,11 +779,9 @@ class LoggerViewModel(
             } catch (_: Exception) {
                 null
             }
-            if (loaded != null) {
-                synchronized(stateLock) {
-                    if (_uiState.value.cfgFile == path) {
-                        _uiState.update { it.copy(selectedVariableNames = loaded) }
-                    }
+            synchronized(stateLock) {
+                if (_uiState.value.cfgFile == path) {
+                    _uiState.update { it.copy(selectedVariableNames = loaded ?: it.selectedVariableNames, cfgLoading = false) }
                 }
             }
         }
@@ -794,22 +837,27 @@ class LoggerViewModel(
             snapshot = _uiState.value
             active = activeLoggerRef ?: return
         }
+        vmScope.launch { connect(active, snapshot) }
+    }
 
+    private suspend fun connect(active: LoggerManager, snapshot: LoggerUiState) {
+        val config = configFor(snapshot)
+        desk.connections.connected(active, config)
+        active.connect(config)
+    }
+
+    /** The names chosen for recording, of whichever list the mode records from. */
+    private fun LoggerUiState.loggedSelection(): Set<String> =
+        if (usesStandardDids()) selectedStandardDidNames else selectedVariableNames
+
+    private fun configFor(snapshot: LoggerUiState): LoggerConfig {
         val ftdiIdentifier = when (snapshot.ftdiMode) {
             "serial" -> if (snapshot.ftdiValue.isNotEmpty()) FtdiIdentifier.Serial(snapshot.ftdiValue) else FtdiIdentifier.None
             "description" -> if (snapshot.ftdiValue.isNotEmpty()) FtdiIdentifier.Description(snapshot.ftdiValue) else FtdiIdentifier.None
             "location" -> if (snapshot.ftdiValue.isNotEmpty()) FtdiIdentifier.Location(snapshot.ftdiValue) else FtdiIdentifier.None
             else -> FtdiIdentifier.None
         }
-        val activeVars = if (
-            snapshot.loggerMode == LoggerMode.NATIVE_UDS &&
-            snapshot.udsLoggingMethod == UdsLoggingMethod.STANDARD_DID
-        ) {
-            snapshot.selectedStandardDidNames.toList()
-        } else {
-            snapshot.selectedVariableNames.toList()
-        }
-        val config = LoggerConfig(
+        return LoggerConfig(
             loggerMode = snapshot.loggerMode,
             me7loggerPath = snapshot.me7loggerPath,
             comPort = snapshot.comPort,
@@ -832,17 +880,39 @@ class LoggerViewModel(
             canTxId = snapshot.canTxId.toIntOrNull(16) ?: 0x7E0,
             canRxId = snapshot.canRxId.toIntOrNull(16) ?: 0x7E8,
             udsLoggingMethod = snapshot.udsLoggingMethod,
-            selectedVariableNames = activeVars
+            selectedVariableNames = snapshot.loggedSelection().toList()
         )
-
-        vmScope.launch {
-            active.connect(config)
-        }
     }
 
-    fun startLogging() {
-        val active = synchronized(stateLock) { activeLoggerRef } ?: return
-        vmScope.launch { active.startLogging() }
+    private var reconnecting = false
+
+    /**
+     * Starts recording. Every logger fixes its setup at Connect, so one changed since then (signals, files, port) is
+     * connected again first. [beforeStart] runs once the logger is ready, right before recording.
+     */
+    fun startLogging(beforeStart: () -> Unit = {}) {
+        val snapshot: LoggerUiState
+        val active: LoggerManager
+        synchronized(stateLock) {
+            snapshot = _uiState.value
+            active = activeLoggerRef ?: return
+        }
+        if (reconnecting) return
+        val stale = desk.connections.isStale(active, configFor(snapshot))
+        reconnecting = stale
+        vmScope.launch {
+            if (stale) {
+                try {
+                    active.disconnect()
+                    connect(active, snapshot)
+                } finally {
+                    reconnecting = false
+                }
+                if (active.status.value != LoggerStatus.CONNECTED) return@launch
+            }
+            beforeStart()
+            active.startLogging()
+        }
     }
 
     fun stopLogging() {
@@ -875,6 +945,7 @@ class LoggerViewModel(
                         openedLogVariables = parsed.variables,
                         openedSamples = all,
                         pullSamples = all,
+                        showFrame = true,
                         selectedTab = 2
                     )
                 }
@@ -950,6 +1021,7 @@ class LoggerViewModel(
                             pullSamples = emptyList(),
                             openedLogVariables = null,
                             openedSamples = emptyList(),
+                            showFrame = true,
                             selectedTab = 3
                         )
                     }
@@ -1018,3 +1090,68 @@ class LoggerViewModel(
         devToStop?.let { stopDetached(it) }
     }
 }
+
+private fun LoggerUiState.form() = LoggerForm(
+    loggerMode = loggerMode,
+    canAdapterType = canAdapterType,
+    pcanChannel = pcanChannel,
+    udsLoggingMethod = udsLoggingMethod,
+    me7loggerPath = me7loggerPath,
+    comPort = comPort,
+    ecuFile = ecuFile,
+    cfgFile = cfgFile,
+    cfgLoading = cfgLoading,
+    // While another file is being read the parsed one is still the file before it.
+    parsedEcuFile = parsedEcuFile.takeUnless { ecuLoading },
+    connectionType = connectionType,
+    ftdiMode = ftdiMode,
+    ftdiValue = ftdiValue,
+    overrideSps = overrideSps,
+    samplesPerSecond = samplesPerSecond,
+    overrideBaud = overrideBaud,
+    baudRate = baudRate,
+    syncTimestamp = syncTimestamp,
+    absoluteTimestamps = absoluteTimestamps,
+    millisecondTimestamps = millisecondTimestamps,
+    outputLogFile = outputLogFile,
+    realTimeWrite = realTimeWrite,
+    canBitrate = canBitrate,
+    canTxId = canTxId,
+    canRxId = canRxId,
+    selectedVariableNames = selectedVariableNames,
+    selectedStandardDidNames = selectedStandardDidNames,
+    showFrame = showFrame,
+    selectedTab = selectedTab,
+    variablesPage = variablesPage,
+)
+
+private fun LoggerUiState.restoring(form: LoggerForm) = copy(
+    canAdapterType = form.canAdapterType,
+    pcanChannel = form.pcanChannel,
+    udsLoggingMethod = form.udsLoggingMethod,
+    me7loggerPath = form.me7loggerPath,
+    comPort = form.comPort,
+    ecuFile = form.ecuFile,
+    cfgFile = form.cfgFile,
+    parsedEcuFile = form.parsedEcuFile,
+    connectionType = form.connectionType,
+    ftdiMode = form.ftdiMode,
+    ftdiValue = form.ftdiValue,
+    overrideSps = form.overrideSps,
+    samplesPerSecond = form.samplesPerSecond,
+    overrideBaud = form.overrideBaud,
+    baudRate = form.baudRate,
+    syncTimestamp = form.syncTimestamp,
+    absoluteTimestamps = form.absoluteTimestamps,
+    millisecondTimestamps = form.millisecondTimestamps,
+    outputLogFile = form.outputLogFile,
+    realTimeWrite = form.realTimeWrite,
+    canBitrate = form.canBitrate,
+    canTxId = form.canTxId,
+    canRxId = form.canRxId,
+    selectedVariableNames = form.selectedVariableNames,
+    selectedStandardDidNames = form.selectedStandardDidNames,
+    showFrame = form.showFrame,
+    selectedTab = form.selectedTab,
+    variablesPage = form.variablesPage,
+)

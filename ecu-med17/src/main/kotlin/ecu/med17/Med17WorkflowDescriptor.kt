@@ -8,6 +8,7 @@ import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ecu.api.EcuWorkflowDescriptor.EcuFileSource
 import ecu.api.EcuWorkflowDescriptor.ToolsWorkflowId
 import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 
@@ -77,9 +78,10 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
-        ToolsWorkflowId.AXIS_RESCALER,
-        ToolsWorkflowId.A2L_GENERATOR
+        ToolsWorkflowId.AXIS_RESCALER
     )
+
+    override val ecuFileSources: List<EcuFileSource> = listOf(EcuFileSource.A2L)
 
     override fun offersStep(step: CalibrationStepId, tables: List<Pair<TableDefinition, Map3d>>): Boolean {
         if (step != CalibrationStepId.PFI_SHARE) return true

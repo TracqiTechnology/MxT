@@ -31,6 +31,8 @@ When the draft is ready, choose **Finish Rev. 1**, then **Export…** in its row
 * `8D0907551M-0002-5120-16bit-kfzw.ecu` defines the channels. Copy it into ME7Logger's `ecus` folder.
 * `8D0907551M-0002-5120-16bit-kfzw.cfg` picks the ones to log. It logs every column the tools in this guide read from this ECU, `wnwsrm_w` for WDKUGDN included. Copy it into ME7Logger's `config` folder. Remove the `;` in front of a channel to log it too.
 
+To record with them in MxT, open the car's **Logger**: choose the `.ecu` under **Edit signals** and the `.cfg` under **Connection**. **Edit signals** then shows which channels are logged.
+
 The `.ecu` doubles the pressure factors, because the 5120-hack stores half the pressure. The logs hold real pressures, and MxT leaves them as they are. Do not use it with a BIN without the hack.
 
 `dwkrz_0` to `dwkrz_5` are cylinders 1, 4, 3, 6, 2 and 5, the firing order. This ECU has no wideband signal, so tools that need a measured lambda, such as Open Loop MLHFM, still need a separate wideband log.

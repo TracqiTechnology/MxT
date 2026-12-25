@@ -11,6 +11,8 @@ import data.logger.MockLoggerProcess
 import data.logs.LogOrigin
 import data.model.EcuPlatform
 import domain.port.RecordingCoordinator
+import replay.LoggerInteractions.backToLoggerPage
+import replay.LoggerInteractions.openLoggerConnection
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.textUnderTag
 import ui.navigation.CarSection
@@ -41,13 +43,15 @@ class RecordingGuardReplayTest : ReplayTestBase() {
     }
 
     private fun SkikoComposeUiTest.startRecording() {
+        openLoggerConnection()
         typeInto("ME7Logger.exe", "C:\\ME7Logger\\ME7Logger.exe")
         typeInto(".ecu File", ecu.absolutePath)
         typeInto(".cfg File", log.absolutePath)
         click("Connect")
         awaitState("Connected")
-        click("Start Logging")
+        click("Start logging")
         awaitState("Recording")
+        backToLoggerPage()
     }
 
     @Test

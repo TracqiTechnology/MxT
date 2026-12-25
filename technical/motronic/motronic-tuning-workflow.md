@@ -136,10 +136,10 @@ Signal Chain (the Optimizer) is not offered on Motronic (no MAP sensor; load is 
 | Tool | Notes on Motronic |
 |---|---|
 | **Data Logger** | ME7Logger.exe wrapper (Windows; needs the program path, an `.ecu` and a `.cfg`) or **Native KWP** (K-line over a serial port; needs an `.ecu` and a COM port). Both need an ME7Logger-format `.ecu`; the repository has no Motronic `.ecu`. Native UDS over CAN is MED17-only. |
-| **RAM Sniffer** | Offered on Motronic (C166/C167, 2-byte addresses). Its own platform selector starts on ME7: switch it to M3/5. A DAMOS `.dam` plus HEX, or an `.ecu` plus BIN, is the reference; results export as `.ecu` and `.cfg`. |
+| **Find addresses in a BIN** | Under the Logger's **Variables** (Motronic: C166/C167, 2-byte addresses). A DAMOS `.dam` plus HEX, or an `.ecu` plus BIN, is the reference; the car's revision is the target, and the results are saved as `.ecu` and `.cfg`. |
 | **Axis Rescaler** | Stable and platform-independent. Paste a map, edit its axes, rescale (bilinear or monotone cubic) and copy the result. It does not write the BIN. |
 
-The A2L → ECU and A2L → XDF generators are not offered on Motronic.
+Making an `.ecu` from an A2L and the A2L → XDF Generator are not offered on Motronic.
 
 ## What the example files establish
 
