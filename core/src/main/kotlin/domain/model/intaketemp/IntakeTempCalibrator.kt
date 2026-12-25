@@ -368,7 +368,7 @@ object IntakeTempCalibrator {
     }
 
     /** How much more boost the same duty makes at [iatC] than at [referenceC]: as in TurboPlantModel. */
-    private fun turboResponse(iatC: Double, referenceC: Double): Double = sqrt((referenceC + 273.15) / (iatC + 273.15))
+    internal fun turboResponse(iatC: Double, referenceC: Double): Double = sqrt((referenceC + 273.15) / (iatC + 273.15))
 
     // ── The other tables ─────────────────────────────────────────────────
 

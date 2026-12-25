@@ -1,0 +1,181 @@
+package ui.screens.ldrpid
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import domain.math.map.Map3d
+import ui.components.ChartSeries
+import ui.components.LineChart
+import ui.components.MapTable
+import ui.components.sampleCountColorProvider
+import ui.components.tq.Kicker
+import ui.components.tq.Plate
+import ui.theme.TqTheme
+
+/** The measured boost: how many full-throttle rows there are by duty over rpm, and the picked rpm's curve. */
+@Composable
+internal fun MeasuredBoostView(
+    state: LdrpidUiState,
+    display: BoostDisplay,
+    onPickRpm: (Int) -> Unit,
+    onNonLinearChanged: (Map3d) -> Unit
+) {
+    val nonLinear = state.nonLinearMap ?: return
+    val counts = state.nonLinearSampleCounts ?: return
+    val row = state.rpmRow ?: return
+    Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+            DutyHeatmap(nonLinear, counts, row, onPickRpm)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${nonLinear.yAxis[row].toInt()} rpm",
+                    style = TqTheme.typography.titleMedium, color = TqTheme.colors.text,
+                    modifier = Modifier.testTag("ldrpid-picked-rpm")
+                )
+                BoostCurve(state, display, row, Modifier.fillMaxWidth().height(380.dp))
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Row(Modifier.fillMaxWidth().height(420.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        BoostTable("Non-Linear Boost (psi, editable)", Modifier.weight(1f)) {
+            MapTable(
+                map = nonLinear,
+                editable = true,
+                onMapChanged = onNonLinearChanged,
+                testTagPrefix = "ldrpid-nonlinear",
+                cellColorProvider = sampleCountColorProvider(counts, TqTheme.colors)
+            )
+        }
+        BoostTable("Linear Boost (psi)", Modifier.weight(1f)) {
+            state.linearMap?.let { MapTable(map = it, editable = false, testTagPrefix = "ldrpid-linear") }
+        }
+    }
+}
+
+@Composable
+private fun BoostTable(title: String, modifier: Modifier, table: @Composable () -> Unit) =
+    Column(modifier) {
+        Kicker(title, Modifier.padding(vertical = 6.dp))
+        table()
+    }
+
+private val HEAT_RPM_WIDTH = 48.dp
+private val HEAT_CELL = 20.dp
+private val HEAT_TOTAL_WIDTH = 56.dp
+
+/** One row per rpm, one cell per duty, shaded by how many rows of the logs fell into it. A row is picked like a radio. */
+@Composable
+private fun DutyHeatmap(map: Map3d, counts: Array<IntArray>, picked: Int, onPick: (Int) -> Unit) {
+    val colors = TqTheme.colors
+    val small = TqTheme.typography.monoNumbers
+    val most = counts.maxOf { row -> row.maxOrNull() ?: 0 }.coerceAtLeast(1)
+    Column(Modifier.testTag("ldrpid-heatmap")) {
+        Kicker("WOT rows by duty")
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Spacer(Modifier.width(HEAT_RPM_WIDTH))
+            for (duty in map.xAxis) {
+                Text(
+                    "${duty.toInt()}", style = small, color = colors.text3, textAlign = TextAlign.Center,
+                    modifier = Modifier.width(HEAT_CELL), maxLines = 1
+                )
+            }
+        }
+        Column(Modifier.selectableGroup()) {
+            for (row in counts.indices) {
+                val total = counts[row].sum()
+                val interaction = remember { MutableInteractionSource() }
+                val focused by interaction.collectIsFocusedAsState()
+                val selected = row == picked
+                val rpm = map.yAxis[row].toInt()
+                Row(
+                    modifier = Modifier
+                        .background(if (selected) colors.quietFill else colors.plate2.copy(alpha = 0f), RoundedCornerShape(8.dp))
+                        .border(1.dp, if (focused) colors.text else colors.text.copy(alpha = 0f), RoundedCornerShape(8.dp))
+                        .selectable(
+                            selected = selected, interactionSource = interaction, indication = null,
+                            role = Role.RadioButton, onClick = { onPick(row) }
+                        )
+                        .semantics(mergeDescendants = true) { contentDescription = "$rpm rpm, $total WOT rows" }
+                        .testTag("ldrpid-heatmap-row-$row")
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "$rpm", style = small, textAlign = TextAlign.End,
+                        color = if (total > 0) colors.text else colors.text3,
+                        modifier = Modifier.width(HEAT_RPM_WIDTH).padding(end = 6.dp)
+                    )
+                    for (count in counts[row]) {
+                        Box(
+                            Modifier.size(HEAT_CELL, 18.dp)
+                                .background(
+                                    if (count == 0) colors.plate2 else colors.violet.copy(alpha = 0.15f + 0.75f * count / most)
+                                )
+                                .border(1.dp, colors.line)
+                        )
+                    }
+                    Text(
+                        if (total > 0) "%,d".format(java.util.Locale.US, total) else "",
+                        style = small, color = colors.text2, textAlign = TextAlign.End,
+                        modifier = Modifier.width(HEAT_TOTAL_WIDTH).padding(end = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Boost over duty at one rpm: what was measured, what a linear wastegate would give, and what was requested. */
+@Composable
+private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, modifier: Modifier) {
+    val colors = TqTheme.colors
+    val nonLinear = state.nonLinearMap ?: return
+    val linear = state.linearMap ?: return
+    val counts = state.nonLinearSampleCounts ?: return
+    val tracked = state.tracking.firstOrNull { it.rpm == nonLinear.yAxis[row] }
+    val ambient = tracked?.ambient ?: state.tracking.mapNotNull { it.ambient }.average()
+        .takeIf { it.isFinite() } ?: 1013.0
+    fun curve(map: Map3d) = map.xAxis.indices.map { c -> map.xAxis[c] to display.fromRelativePsi(map.zAxis[row][c], ambient) }
+
+    val hasData = counts[row].any { it > 0 }
+    val series = buildList {
+        if (hasData) {
+            add(ChartSeries("Measured", curve(nonLinear), colors.violet, showPoints = true))
+            add(ChartSeries("Linear", curve(linear), colors.text2, dashed = true))
+        }
+        val requested = tracked?.requested
+        if (requested != null) {
+            val value = display.fromRelativeMbar(requested, ambient)
+            add(ChartSeries("Request", nonLinear.xAxis.map { it to value }, colors.amber))
+        }
+    }
+    val corrected = if (state.proposal?.correctedTo20C == true) ", at 20 °C" else ""
+    Column(modifier) {
+        Kicker(display.unit + corrected, Modifier.padding(top = 4.dp).testTag("ldrpid-chart-unit"))
+        LineChart(
+            series = series, xAxisLabel = "% duty", yAxisLabel = display.unit,
+            modifier = Modifier.fillMaxSize().testTag("ldrpid-chart")
+        )
+    }
+}
