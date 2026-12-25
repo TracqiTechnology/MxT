@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
+import data.preferences.PickerIds
 import data.profile.ConfigurationProfile
 import data.project.Car
 import data.project.Customer
@@ -38,6 +39,7 @@ import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import di.rememberConfigurationViewModel
 import di.rememberProjectWorkspace
+import di.rememberUiPreferences
 import ecu.api.CalibrationStrategy
 import ecu.registry.EcuModules
 import ui.components.CalibrationStrategyPicker
@@ -107,18 +109,32 @@ fun ConfigurationScreen(
     val state by vm.uiState.collectAsState()
     val scrollState = rememberScrollState()
     val fileChooser = LocalFileChooser.current
+    val uiPrefs = rememberUiPreferences()
 
     var importingBin by remember { mutableStateOf<File?>(null) }
     var addingCustomer by remember { mutableStateOf(false) }
     var setupError by remember { mutableStateOf<String?>(null) }
 
+    // The picked file becomes a definition of its own; only "Attach KP / A2L" merges it with the one in use.
     fun openDefinitionFile() {
+        val car = openCar ?: return
         val lastDir = vm.lastXdfDirectory().takeIf { it.isNotEmpty() }?.let(::File)
         val picked = fileChooser.open("Add definition file", ::isDefinitionFileName, lastDir) ?: return
-        when {
-            picked.name.endsWith(".kp", ignoreCase = true) -> vm.onKpSelected(picked)
-            picked.name.endsWith(".a2l", ignoreCase = true) -> vm.onA2lSelected(picked)
-            else -> vm.onXdfSelected(picked)
+        setupError = null
+        runCatching {
+            val entry = projects.addDefinition(car.id, definitionsFromFile(picked))
+            // A revision being viewed records it, so reopening that revision keeps it.
+            val viewed = car.workingBin?.takeIf { it.isNotEmpty() }?.let { bin ->
+                car.revisions.firstOrNull {
+                    projects.revisionBin(car.id, it.number).canonicalFile == File(bin).canonicalFile
+                }
+            }
+            if (viewed != null) projects.selectRevisionDefinition(viewed.number, entry.id)
+            else projects.selectActiveDefinition(entry.id)
+            val pickerId = if (picked.name.endsWith(".kp", ignoreCase = true)) PickerIds.KP else PickerIds.XDF
+            picked.parent?.let { uiPrefs.setLastDirectory(pickerId, it) }
+        }.onFailure {
+            setupError = "Could not add ${picked.name}: ${it.message}"
         }
     }
 
@@ -601,6 +617,18 @@ private fun DefinitionsPlate(
                             overflow = TextOverflow.Ellipsis,
                             modifier = if (isActive) Modifier.testTag("setup-active-definition-name") else Modifier,
                         )
+                        // Entries sharing a primary file differ only by what is attached to it.
+                        val attached = with(entry.definitions) { listOfNotNull(xdf, kp, a2l, winOlsCsv) }.drop(1)
+                        if (attached.isNotEmpty()) {
+                            Text(
+                                text = "+ " + attached.joinToString(", ") { File(it).name },
+                                style = type.bodySmall,
+                                color = colors.text3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
                         if (isActive && state.a2lLoaded && state.a2lCharCount > 0) {
                             Text(
                                 text = "${state.a2lCharCount} maps",

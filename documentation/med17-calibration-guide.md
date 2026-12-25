@@ -14,7 +14,7 @@ The calibration tools in this guide are tabs of **Calibration** on a MED17 car's
 
 The tools share the same car, draft and logs:
 
-* **Setup holds the car.** Its name, customer, BIN, calibration strategy and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise). A profile under **Profiles** applies its assignments. DS1 logs need no log header setup.
+* **Setup holds the car.** Its name, customer, BIN, calibration strategy and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise). A profile under **Profiles** applies its assignments. DS1 logs need no log header setup.
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. Choose **Create draft from Rev. 0**, and write buttons name the draft, for example **Write KFLMIOP to Rev. 1**. Without a draft the tool disables writes and tells you to create one. MxT does not update MED17 checksums: your flashing tool has to.
 * **Tools read the revision's logs.** Logs are filed on the revision that was on the car when they were recorded. A tool that uses logs shows a logs bar that names them, for example *3 logs from Rev. 0*. **Import logs into Rev. 0…** adds more, **Change logs** picks which ones are read, and **Open Logger** takes you to the Logger when no logs are selected.
 
