@@ -1,6 +1,7 @@
 package ui.screens.logger
 
 import data.logger.ConnectionType
+import data.logger.LoggerConfig
 import data.logger.LoggerManager
 import data.logger.LoggerMode
 import data.logger.UdsLoggingMethod
@@ -29,7 +30,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
+import java.util.Collections
 import java.util.Locale
+import java.util.WeakHashMap
 
 /** The pages the Variables tab shows: the table, or one of the two ways of making an `.ecu` file. */
 enum class VariablesPage { TABLE, A2L, SNIFFER }
@@ -121,6 +124,28 @@ data class SnifferWorkState(
 }
 
 /**
+ * What each logger was last connected with. A logger stays connected after its car's page is closed, or while
+ * another mode is chosen, and records that setup until it is connected again. So this lives as long as the loggers.
+ */
+class LoggerConnections {
+    private val setups = Collections.synchronizedMap(WeakHashMap<LoggerManager, LoggerConfig>())
+
+    fun connected(logger: LoggerManager, config: LoggerConfig) {
+        setups[logger] = config.asRead()
+    }
+
+    /** False for a logger that was not connected here, which has no setup to compare. */
+    fun isStale(logger: LoggerManager, config: LoggerConfig): Boolean =
+        setups[logger]?.let { it != config.asRead() } ?: false
+
+    /** The names in one order; with a `.cfg`, ME7Logger.exe reads them from it and not from the selection. */
+    private fun LoggerConfig.asRead(): LoggerConfig {
+        val namesAreRead = loggerMode != LoggerMode.ME7LOGGER_EXE || cfgFile.isEmpty()
+        return copy(selectedVariableNames = if (namesAreRead) selectedVariableNames.sorted() else emptyList())
+    }
+}
+
+/**
  * What outlives the Logger's page while its car is open: the form and the place the user left, and the work of the
  * two `.ecu` makers. One per car scope; closing the car cancels its jobs.
  *
@@ -131,6 +156,7 @@ class LoggerDesk(
     private val sniffer: RamSnifferGateway,
     private val a2lTools: A2lToolsGateway,
     private val projects: AppProjectRepository,
+    val connections: LoggerConnections,
 ) : Closeable {
 
     private val scope = CoroutineScope(SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.main)
@@ -138,10 +164,6 @@ class LoggerDesk(
     /** Written by the view model on every change and read by the next one. */
     @Volatile
     var form: LoggerForm? = null
-
-    /** The logger last connected and the names it was connected with: it records those until connected again. */
-    @Volatile
-    var connected: Pair<LoggerManager, Set<String>>? = null
 
     private val _handoff = MutableStateFlow<EcuHandoff?>(null)
     val handoff: StateFlow<EcuHandoff?> = _handoff.asStateFlow()

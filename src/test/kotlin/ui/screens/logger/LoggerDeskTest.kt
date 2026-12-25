@@ -463,4 +463,68 @@ class LoggerDeskTest {
             rig.koin.close()
         }
     }
+
+    @Test
+    fun `a logger left connected is connected again after the car was closed and reopened`() = runTest {
+        val rig = rig()
+        try {
+            val logger = FakeLoggerManager()
+            val first = rig.openCar()
+            val vm = rig.vm(first)
+            vm.bindContext(EcuPlatform.ME7, logger)
+            vm.setSelectedVariableNames(setOf("nmot"))
+            vm.connect()
+            advanceUntilIdle()
+            vm.close()
+            first.close()
+
+            val second = rig.openCar()
+            val next = rig.vm(second)
+            next.bindContext(EcuPlatform.ME7, logger)
+            next.setSelectedVariableNames(setOf("rl_w"))
+            next.startLogging()
+            advanceUntilIdle()
+
+            assertEquals(2, logger.connectConfigs.size)
+            assertEquals(listOf("rl_w"), logger.connectConfigs.last().selectedVariableNames)
+            next.close()
+            second.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
+
+    @Test
+    fun `another ecu or cfg chosen after Connect is connected again before recording`() = runTest {
+        val rig = rig()
+        try {
+            val scope = rig.openCar()
+            val vm = rig.vm(scope)
+            val logger = FakeLoggerManager()
+            vm.bindContext(EcuPlatform.ME7, logger)
+            vm.setEcuFile(File(dir, "R1.ecu").absolutePath)
+            vm.setCfgFile(File(dir, "a.cfg").absolutePath)
+            advanceUntilIdle()
+            vm.connect()
+            advanceUntilIdle()
+
+            vm.setEcuFile(File(dir, "R2.ecu").absolutePath)
+            advanceUntilIdle()
+            vm.startLogging()
+            advanceUntilIdle()
+            assertEquals(File(dir, "R2.ecu").absolutePath, logger.connectConfigs.last().ecuFile)
+
+            vm.stopLogging()
+            vm.setCfgFile(File(dir, "b.cfg").absolutePath)
+            advanceUntilIdle()
+            vm.startLogging()
+            advanceUntilIdle()
+            assertEquals(File(dir, "b.cfg").absolutePath, logger.connectConfigs.last().cfgFile)
+            assertEquals(3, logger.connectConfigs.size)
+            assertEquals(2, logger.startCount)
+            scope.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
 }

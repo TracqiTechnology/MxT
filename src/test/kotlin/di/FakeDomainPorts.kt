@@ -127,6 +127,7 @@ import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
 import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.logger.LoggerConnections
 import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
@@ -1263,6 +1264,7 @@ fun fakeMxTModule(
     single<SimulationGateway> { simulator }
     single<LogPlotterRepository> { plotter }
     single<LoggerGateway> { loggerGateway }
+    single { LoggerConnections() }
 
     scope<CarScopeOwner> {
         scoped<LogSessionRepository> { logsFactory() }
@@ -1350,7 +1352,10 @@ fun fakeMxTModule(
             )
         }
         scoped { (carContext: CarContext) ->
-            LoggerDesk(session = get { parametersOf(carContext) }, sniffer = get(), a2lTools = get(), projects = get())
+            LoggerDesk(
+                session = get { parametersOf(carContext) },
+                sniffer = get(), a2lTools = get(), projects = get(), connections = get(),
+            )
         } onClose { it?.close() }
     }
 }

@@ -841,8 +841,9 @@ class LoggerViewModel(
     }
 
     private suspend fun connect(active: LoggerManager, snapshot: LoggerUiState) {
-        desk.connected = active to snapshot.loggedSelection()
-        active.connect(configFor(snapshot))
+        val config = configFor(snapshot)
+        desk.connections.connected(active, config)
+        active.connect(config)
     }
 
     /** The names chosen for recording, of whichever list the mode records from. */
@@ -886,7 +887,7 @@ class LoggerViewModel(
     private var reconnecting = false
 
     /**
-     * Starts recording. Every logger fixes its channels at Connect, so a selection changed since then is
+     * Starts recording. Every logger fixes its setup at Connect, so one changed since then (signals, files, port) is
      * connected again first. [beforeStart] runs once the logger is ready, right before recording.
      */
     fun startLogging(beforeStart: () -> Unit = {}) {
@@ -897,11 +898,7 @@ class LoggerViewModel(
             active = activeLoggerRef ?: return
         }
         if (reconnecting) return
-        val connected = desk.connected
-        // With a .cfg, ME7Logger.exe reads the names from it and not from the selection.
-        val selectionIsRead = snapshot.loggerMode != LoggerMode.ME7LOGGER_EXE || snapshot.cfgFile.isEmpty()
-        val stale = selectionIsRead &&
-            connected != null && connected.first === active && connected.second != snapshot.loggedSelection()
+        val stale = desk.connections.isStale(active, configFor(snapshot))
         reconnecting = stale
         vmScope.launch {
             if (stale) {
