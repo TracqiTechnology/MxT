@@ -27,6 +27,7 @@ import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
 import ui.components.LabelledCheckbox
 import ui.components.PageWithWriteBand
+import ui.components.parseDecimalOrNull
 import ui.components.WriteBand
 import ui.components.WriteBandValue
 import ui.components.WriteStatusLine
@@ -360,10 +361,10 @@ private fun MapSensorChartColumn(
         MapSensorWizard.physicalCurveFromBin(state.dslgradPair, state.dslofsPair, state.hack5120)
     } else null
     val proposedLabel = state.selectedPill?.let { "${it.label} sensor" } ?: "Proposed sensor"
-    val v1 = state.v1Text.toDoubleOrNull()
-    val p1 = state.p1Text.toDoubleOrNull()
-    val v2 = state.v2Text.toDoubleOrNull()
-    val p2 = state.p2Text.toDoubleOrNull()
+    val v1 = state.v1Text.parseDecimalOrNull()
+    val p1 = state.p1Text.parseDecimalOrNull()
+    val v2 = state.v2Text.parseDecimalOrNull()
+    val p2 = state.p2Text.parseDecimalOrNull()
 
     Column(
         modifier = modifier,

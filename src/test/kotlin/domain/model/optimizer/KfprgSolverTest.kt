@@ -289,4 +289,32 @@ class KfprgSolverTest {
         val suggestion = KfprgSolver.buildSuggestedMap(camMap(200.0, 100.0), flatFit(50.0))
         assertEquals(KfprgSolver.Suggestion.BelowZero(rpm = 1000.0, hpa = -50.0), suggestion)
     }
+
+    /** [kfprgAt] in the bins that have rows: 12 rows from 2050 rpm and 12 from 5050, each in one 500 rpm bin. */
+    private fun twoBins(low: Double, high: Double): List<WotLogEntry> = (0 until 24).map { i ->
+        val rpm = if (i < 12) 2050.0 + 20.0 * i else 5050.0 + 20.0 * (i - 12)
+        val ps = 1000.0 + 100.0 * (i % 12)
+        entry(rpm, ps, 1013.0, frLoad(ps, 1013.0, if (i < 12) low else high, 0.105))
+    }
+
+    /** Pooled, the two errors meet inside the range: the bins are what show there is no fit. */
+    @Test
+    fun `rpm bins that end at opposite limits are refused, not fitted with one value`() {
+        for ((low, high, boundary) in listOf(Triple(-200.0, 600.0, 0.0), Triple(60.0, 600.0, 400.0))) {
+            val outcome = KfprgSolver.fit(twoBins(low, high), kfurl = 0.105)
+            assertEquals(KfprgSolver.FitOutcome.AtSearchLimit(boundary, 0.0..400.0), outcome, "bins at $low and $high hPa")
+        }
+    }
+
+    @Test
+    fun `a log of one rpm bin inside the range keeps its single value`() {
+        val oneBin = (0 until 24).map { i ->
+            val ps = 1000.0 + 50.0 * i
+            entry(3050.0 + 10.0 * i, ps, 1013.0, frLoad(ps, 1013.0, 60.0, 0.105))
+        }
+        val outcome = KfprgSolver.fit(oneBin, kfurl = 0.105)
+        assertTrue(outcome is KfprgSolver.FitOutcome.Fitted, "$outcome")
+        assertEquals(60.0, (outcome as KfprgSolver.FitOutcome.Fitted).result.optimalKfprg, 0.5)
+        assertNull(outcome.result.perRpmKfprg)
+    }
 }

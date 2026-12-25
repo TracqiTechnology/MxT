@@ -322,7 +322,9 @@ object KfurlSolver {
         val manifoldPressureHpa: Double,
         val baroHpa: Double,
         val throttleDeg: Double = 90.0,
-        val iatC: Double = 20.0
+        val iatC: Double = 20.0,
+        /** pssol_w, when the log has it: what tells whether boost tracked the setpoint in this row. */
+        val requestedPressureHpa: Double? = null
     )
 
     /**
@@ -399,39 +401,41 @@ object KfurlSolver {
             var rc = (minRpm / rpmBinWidth).toInt() * rpmBinWidth + rpmBinWidth / 2.0
             while (rc <= maxRpm + rpmBinWidth / 2.0) {
                 val binSamples = solveSamples.filter { abs(it.rpm - rc) < rpmBinWidth / 2.0 }
+                // A bin of one or two rows is no fit, and the pooled value in its place would drag the curve's
+                // end away from the engine: without it the map interpolates or holds the neighbouring bin.
                 if (binSamples.size < 3) {
-                    perRpmValues.add(rc to bestKfurl)
-                } else {
-                    var binBest = bestKfurl
-                    var binBestSq = Double.MAX_VALUE
-                    for (i in 0..steps) {
-                        val kfurl = searchRange.start + (searchRange.endInclusive - searchRange.start) * i / steps
-                        var sq = 0.0
-                        for (s in binSamples) {
-                            val fpbrkds = kfpbrkMap?.lookup(s.actualLoadPct, s.rpm) ?: 1.016
-                            val pred = KfprgSolver.rlFromManifoldPressure(
-                                pu = s.baroHpa,
-                                ps = s.manifoldPressureHpa,
-                                tans = s.iatC,
-                                tmot = 96.0,
-                                kfurl = kfurl,
-                                kfprg = kfprgHpa,
-                                fpbrkds = fpbrkds
-                            )
-                            val err = pred - s.actualLoadPct
-                            sq += err * err
-                        }
-                        if (sq < binBestSq) {
-                            binBestSq = sq
-                            binBest = kfurl
-                        }
-                    }
-                    perRpmValues.add(rc to binBest)
-                    totalPerRpmSq += binBestSq
-                    totalSamples += binSamples.size
-                    val scalarBinRmse = rmseAt(binSamples, bestKfurl)
-                    totalScalarSq += scalarBinRmse * scalarBinRmse * binSamples.size
+                    rc += rpmBinWidth
+                    continue
                 }
+                var binBest = bestKfurl
+                var binBestSq = Double.MAX_VALUE
+                for (i in 0..steps) {
+                    val kfurl = searchRange.start + (searchRange.endInclusive - searchRange.start) * i / steps
+                    var sq = 0.0
+                    for (s in binSamples) {
+                        val fpbrkds = kfpbrkMap?.lookup(s.actualLoadPct, s.rpm) ?: 1.016
+                        val pred = KfprgSolver.rlFromManifoldPressure(
+                            pu = s.baroHpa,
+                            ps = s.manifoldPressureHpa,
+                            tans = s.iatC,
+                            tmot = 96.0,
+                            kfurl = kfurl,
+                            kfprg = kfprgHpa,
+                            fpbrkds = fpbrkds
+                        )
+                        val err = pred - s.actualLoadPct
+                        sq += err * err
+                    }
+                    if (sq < binBestSq) {
+                        binBestSq = sq
+                        binBest = kfurl
+                    }
+                }
+                perRpmValues.add(rc to binBest)
+                totalPerRpmSq += binBestSq
+                totalSamples += binSamples.size
+                val scalarBinRmse = rmseAt(binSamples, bestKfurl)
+                totalScalarSq += scalarBinRmse * scalarBinRmse * binSamples.size
                 rc += rpmBinWidth
             }
 

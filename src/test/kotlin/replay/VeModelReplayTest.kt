@@ -7,6 +7,8 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performClick
+import data.parser.bin.BinParser
+import data.parser.xdf.XdfParser
 import domain.port.CalibrationMapSlot
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import org.junit.jupiter.api.Tag
@@ -77,6 +79,32 @@ class VeModelReplayTest : ProjectReplayTest() {
             assertEquals(70.0, hpa, 15.0, "KFPRG column $column: the engine has 70 hPa")
         }
     }
+
+    /**
+     * A log with pssol_w, rlsol_w and ldtvm, the usual WOT log: the ECU asked for the load a KFURL of 0.097 gives
+     * at the pressure it ran, and the engine, at 0.115, made 1.19 times that. What the write leaves in the draft
+     * reproduces the measured load, and KFPBRK, which has nothing left to correct, is as it was.
+     */
+    @Test
+    fun `with setpoints logged, the maps in the draft reproduce the measured load`() =
+        car(pull(kfurl = 0.115, requestedKfurl = 0.097)) { draft, before ->
+            write(draft, before, "Write 2 maps to Rev. 1")
+
+            val now = draft.readBytes()
+            assertTrue(SweepOracles.nonChecksumChangedOffsets(before, now).none { it in KFPBRK }, "KFPBRK was written")
+            val defs = File(xdf).inputStream().use { XdfParser.parseToList(it) }.second.filter {
+                it.tableName in setOf("KFURL", "KFPRG", "KFPBRK") &&
+                    "1/2 value" !in it.tableDescription && "2x value" !in it.tableDescription
+            }
+            val written = draft.inputStream().use { BinParser.parseToList(it, defs) }.associate { it.first.tableName to it.second }
+            for (row in rows(kfurl = 0.115)) {
+                val kfurl = written.getValue("KFURL").lookup(row.rpm, 0.0)
+                val kfprg = written.getValue("KFPRG").lookup(row.rpm, 0.0)
+                val kfpbrk = written.getValue("KFPBRK").lookup(row.load, row.rpm)
+                val load = (row.pressure * kfpbrk - kfprg) * kfurl * ftbr
+                assertEquals(row.load, load, 0.04 * row.load, "load at ${row.rpm.toInt()} rpm, ${row.pressure.toInt()} hPa")
+            }
+        }
 
     /** An engine whose slope is below what the search can reach drives the KFPRG fit to the end of its range. */
     @Test
@@ -155,16 +183,26 @@ class VeModelReplayTest : ProjectReplayTest() {
     private fun word(bin: ByteArray, map: Int, cell: Int): Int =
         (bin[map + 2 * cell].toInt() and 0xff) or ((bin[map + 2 * cell + 1].toInt() and 0xff) shl 8)
 
+    private class Row(val rpm: Double, val pressure: Double, val load: Double)
+
+    private val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
+
     /** 120 full-throttle rows from 1000 to 6000 rpm and 1000 to 2000 hPa at 20 °C, of an engine with [kfurl] and 70 hPa. */
-    private fun pull(kfurl: Double): String = buildString {
-        val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
-        appendLine("TIME,nmot,mshfm_w,msdk_w,wdkba,pvdks_w,pus_w,rl_w,tans")
-        for (i in 0 until 120) {
-            val rpm = 1000.0 + 5000 * i / 119
-            val pressure = 1000.0 + 1000.0 * (i * 7 % 120) / 119
-            val load = (pressure * 1.016 - 70.0) * kfurl * ftbr
+    private fun rows(kfurl: Double) = (0 until 120).map { i ->
+        val pressure = 1000.0 + 1000.0 * (i * 7 % 120) / 119
+        Row(1000.0 + 5000 * i / 119, pressure, (pressure * 1.016 - 70.0) * kfurl * ftbr)
+    }
+
+    /** [rows] as ME7Logger writes them; [requestedKfurl] adds the setpoints an ECU of that KFURL asks with. */
+    private fun pull(kfurl: Double, requestedKfurl: Double? = null): String = buildString {
+        append("TIME,nmot,mshfm_w,msdk_w,wdkba,pvdks_w,pus_w,rl_w,tans")
+        appendLine(if (requestedKfurl == null) "" else ",pssol_w,rlsol_w,ldtvm")
+        rows(kfurl).forEachIndexed { i, row ->
             val mass = 60.0 + 2.0 * i
-            appendLine(listOf(i * 0.05, rpm, mass, mass, 90.0, pressure, 1013.0, load, 20.0).joinToString(",") { String.format(Locale.ROOT, "%.3f", it) })
+            val values = listOf(i * 0.05, row.rpm, mass, mass, 90.0, row.pressure, 1013.0, row.load, 20.0) +
+                if (requestedKfurl == null) emptyList()
+                else listOf(row.pressure, (row.pressure * 1.016 - 70.0) * requestedKfurl * ftbr, 60.0)
+            appendLine(values.joinToString(",") { String.format(Locale.ROOT, "%.3f", it) })
         }
     }
 

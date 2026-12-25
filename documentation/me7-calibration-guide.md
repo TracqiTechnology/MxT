@@ -940,11 +940,11 @@ Log these channels simultaneously across various RPM and load conditions (idle, 
 - **Measured** counts the samples by RPM and manifold pressure. Pick an RPM to see its measured load against the line of the maps in the file and the fitted one
 - **KFURL**, **KFPRG** and **KFPBRK** show the file's map beside the calculated one, which can be edited or pasted over
 - One write, **KFURL · KFPRG · KFPBRK**, puts the maps that changed into the draft together
-- KFPRG is not offered when the fit ends at the 0–400 hPa limit of its search: that is no fit, usually a sign the logs do not cover enough of the pressure range or that KFURL is far from the engine
+- KFPRG is not offered when the fit ends at the 0–400 hPa limit of its search, over all rows or over some engine speeds with fewer than two others that fit: that is no fit, usually a sign the logs do not cover enough of the pressure range or that KFURL is far from the engine
 - KFPRG keeps the file's offsets between cam rows. Where that would put a cell below 0 hPa, KFPRG is not offered. Nothing is clamped: a cell the table cannot hold is refused at the write
 - KFURL is always the open file's. Without one there is no fit and no line on the chart
 - VE Model keeps its own choice of logs, apart from the Optimizer's
-- KFPRG and KFPBRK are fitted to what is left after KFURL's shape over engine speed, so one write does not correct the same error twice. Without `pssol_w` that usually leaves KFPBRK as the file has it
+- KFPRG is fitted to what is left after KFURL's shape over engine speed, and KFPBRK to what is left after the KFURL and KFPRG the write holds, so one write does not correct the same error twice. A KFPBRK row within 2% of the file stays as it is. With `pssol_w`, only rows where boost tracked it within 30 mbar correct KFPBRK; without any, or without the signal, every row is used
 - Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. A hand edit can still be written
 - A fit needs 20 usable samples
 - Logs from a 5120 hPa sensor put the page in 5120 mode, whatever the car's setting

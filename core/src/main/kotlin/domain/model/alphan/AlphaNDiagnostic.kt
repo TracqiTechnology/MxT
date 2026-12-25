@@ -476,7 +476,7 @@ object AlphaNDiagnostic {
                     KfprgSolver.FitOutcome.InsufficientData -> null
                 }
                 val bestKfprg = kfprgSuggestion?.optimalKfprg ?: currentKfprg
-                kfpbrkCorrections = solveKfpbrkFromMeasured(solverSamples, bestKfurl, bestKfprg, kfpbrkMap, safeBinWidth)
+                kfpbrkCorrections = solveKfpbrkFromMeasured(solverSamples, { bestKfurl }, { bestKfprg }, kfpbrkMap, safeBinWidth)
                 kfurlSuggestion = kfurlSuggestion?.dividedBy(kfurlScale)
             }
         }
@@ -530,12 +530,12 @@ object AlphaNDiagnostic {
      */
     fun suggestKfpbrkFromMeasuredPressure(
         samples: List<KfurlSolver.MeasuredPressureSample>,
-        kfurl: Double,
-        kfprg: Double,
+        kfurlAt: (rpm: Double) -> Double,
+        kfprgAt: (rpm: Double) -> Double,
         kfpbrkMap: Map3d?,
         rpmBinWidth: Double = 500.0
     ): Map3d? {
-        val corrections = solveKfpbrkFromMeasured(samples, kfurl, kfprg, kfpbrkMap, rpmBinWidth)
+        val corrections = solveKfpbrkFromMeasured(samples, kfurlAt, kfprgAt, kfpbrkMap, rpmBinWidth)
         return buildSuggestedKfpbrkMap(kfpbrkMap, corrections)
     }
 
@@ -546,8 +546,8 @@ object AlphaNDiagnostic {
      */
     private fun solveKfpbrkFromMeasured(
         samples: List<KfurlSolver.MeasuredPressureSample>,
-        kfurl: Double,
-        kfprg: Double,
+        kfurlAt: (rpm: Double) -> Double,
+        kfprgAt: (rpm: Double) -> Double,
         kfpbrkMap: Map3d?,
         rpmBinWidth: Double
     ): List<KfpbrkCorrection>? {
@@ -564,7 +564,7 @@ object AlphaNDiagnostic {
                 val ratios = binSamples.mapNotNull { s ->
                     val fpbrkds = kfpbrkMap?.lookup(s.actualLoadPct, s.rpm) ?: DEFAULT_KFPBRK
                     val predictedLoad = KfprgSolver.rlFromManifoldPressure(
-                        s.baroHpa, s.manifoldPressureHpa, s.iatC, 96.0, kfurl, kfprg, fpbrkds
+                        s.baroHpa, s.manifoldPressureHpa, s.iatC, 96.0, kfurlAt(s.rpm), kfprgAt(s.rpm), fpbrkds
                     )
                     if (predictedLoad > 1.0) s.actualLoadPct / predictedLoad else null
                 }

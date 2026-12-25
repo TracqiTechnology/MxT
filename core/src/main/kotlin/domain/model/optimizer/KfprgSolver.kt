@@ -161,8 +161,8 @@ object KfprgSolver {
 
     /**
      * Fit `KFPRG` over [searchRange], returning [FitOutcome.AtSearchLimit] when the scalar optimum lands at
-     * either end of the range (`0` or `400 hPa`, issues `#221`, `#300`, `#315`), or [FitOutcome.InsufficientData]
-     * when fewer than 20 rows are available.
+     * either end of the range (`0` or `400 hPa`, issues `#221`, `#300`, `#315`), or when an rpm bin's does and
+     * fewer than two bins remain inside it, or [FitOutcome.InsufficientData] when fewer than 20 rows are available.
      */
     fun fit(
         wotEntries: List<OptimizerCalculator.WotLogEntry>,
@@ -180,7 +180,13 @@ object KfprgSolver {
             return FitOutcome.AtSearchLimit(scalar.optimalKfprg, searchRange)
         }
 
-        val perRpmResult = solvePerRpm(wotEntries, kfurl, kfpbrkMap, searchRange, steps, rpmBinWidth)
+        val bins = solveBins(wotEntries, kfurl, kfpbrkMap, searchRange, steps, rpmBinWidth)
+        // Errors that oppose each other over rpm meet inside the range when pooled: without two bins that fit,
+        // there is no curve to write, and one value for all of them would be none of theirs.
+        if (bins.limitHpa != null && bins.fittedBins < 2) {
+            return FitOutcome.AtSearchLimit(bins.limitHpa, searchRange)
+        }
+        val perRpmResult = bins.perRpm
         return FitOutcome.Fitted(
             SolverResult(
                 optimalKfprg = scalar.optimalKfprg,
@@ -472,12 +478,27 @@ object KfprgSolver {
         searchRange: ClosedFloatingPointRange<Double> = DEFAULT_SEARCH_RANGE,
         steps: Int = DEFAULT_STEPS,
         rpmBinWidth: Double = 500.0
-    ): PerRpmKfprgResult? {
-        if (wotEntries.size < 20) return null
+    ): PerRpmKfprgResult? = solveBins(wotEntries, kfurl, kfpbrkMap, searchRange, steps, rpmBinWidth).perRpm
+
+    /**
+     * What the rpm bins came to: the curve, how many bins that hold rows have an optimum inside the range, and
+     * the end of the range the first of the others stopped at.
+     */
+    private class Bins(val perRpm: PerRpmKfprgResult?, val fittedBins: Int = 0, val limitHpa: Double? = null)
+
+    private fun solveBins(
+        wotEntries: List<OptimizerCalculator.WotLogEntry>,
+        kfurl: Double,
+        kfpbrkMap: Map3d?,
+        searchRange: ClosedFloatingPointRange<Double>,
+        steps: Int,
+        rpmBinWidth: Double
+    ): Bins {
+        if (wotEntries.size < 20) return Bins(null)
 
         val minRpm = wotEntries.minOf { it.rpm }
         val maxRpm = wotEntries.maxOf { it.rpm }
-        if (maxRpm - minRpm < rpmBinWidth) return null
+        if (maxRpm - minRpm < rpmBinWidth) return Bins(null)
 
         val rpmBreakpoints = mutableListOf<Double>()
         var r = (minRpm / rpmBinWidth).toInt() * rpmBinWidth + rpmBinWidth / 2
@@ -486,7 +507,7 @@ object KfprgSolver {
             r += rpmBinWidth
         }
 
-        if (rpmBreakpoints.size < 2) return null
+        if (rpmBreakpoints.size < 2) return Bins(null)
 
         // Solve scalar for comparison
         val scalarResult = solveScalar(wotEntries, kfurl, kfpbrkMap, searchRange, steps)
@@ -495,6 +516,8 @@ object KfprgSolver {
         var totalPerRpmSqError = 0.0
         var totalScalarSqError = 0.0
         var totalSamples = 0
+        var fittedBins = 0
+        var limitHpa: Double? = null
 
         for (rpmCenter in rpmBreakpoints) {
             val binEntries = wotEntries.filter {
@@ -524,8 +547,12 @@ object KfprgSolver {
             }
 
             // The optimum is the end of the search range: not a fit, so the bin has no value.
-            if (bestIndex == 0 || bestIndex == steps) continue
+            if (bestIndex == 0 || bestIndex == steps) {
+                if (limitHpa == null) limitHpa = bestKfprg
+                continue
+            }
 
+            fittedBins++
             perRpmValues.add(rpmCenter to bestKfprg)
             totalPerRpmSqError += bestSqError
             totalSamples += binEntries.size
@@ -537,8 +564,7 @@ object KfprgSolver {
             }
         }
 
-        if (perRpmValues.size < 2) return null
-        if (totalSamples == 0) return null
+        if (perRpmValues.size < 2 || totalSamples == 0) return Bins(null, fittedBins, limitHpa)
 
         val perRpmRmse = sqrt(totalPerRpmSqError / totalSamples)
         val scalarRmse = sqrt(totalScalarSqError / totalSamples)
@@ -546,11 +572,15 @@ object KfprgSolver {
             ((scalarRmse - perRpmRmse) / scalarRmse) * 100.0
         } else 0.0
 
-        return PerRpmKfprgResult(
-            rpmValues = perRpmValues,
-            perRpmRmse = perRpmRmse,
-            scalarRmse = scalarRmse,
-            improvementPercent = improvement
+        return Bins(
+            PerRpmKfprgResult(
+                rpmValues = perRpmValues,
+                perRpmRmse = perRpmRmse,
+                scalarRmse = scalarRmse,
+                improvementPercent = improvement
+            ),
+            fittedBins,
+            limitHpa
         )
     }
 

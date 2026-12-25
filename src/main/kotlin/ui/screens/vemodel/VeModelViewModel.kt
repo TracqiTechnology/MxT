@@ -11,6 +11,7 @@ import domain.model.optimizer.KfprgSolver
 import domain.model.optimizer.KfurlSelection
 import domain.model.optimizer.KfurlSolver
 import domain.model.optimizer.OptimizerCalculator
+import domain.model.simulator.Me7Simulator
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.session.CarSession
@@ -124,17 +125,17 @@ data class VeModelUiState(
     }
 }
 
-/** Which maps were written into which file from which logs, for as long as the car is open. */
+/** Which maps were written into which file from which logs, and as what, for as long as the car is open. */
 class VeModelWrites {
-    private val maps = mutableMapOf<Pair<String?, File?>, Set<String>>()
+    private val maps = mutableMapOf<Pair<String?, File?>, Map<String, Map3d>>()
 
     @Synchronized
-    fun add(logs: String?, bin: File?, names: List<String>) {
-        maps[logs to bin] = of(logs, bin) + names
+    fun add(logs: String?, bin: File?, written: Map<String, Map3d>) {
+        maps[logs to bin] = of(logs, bin) + written
     }
 
     @Synchronized
-    fun of(logs: String?, bin: File?): Set<String> = maps[logs to bin].orEmpty()
+    fun of(logs: String?, bin: File?): Map<String, Map3d> = maps[logs to bin].orEmpty()
 }
 
 /**
@@ -143,8 +144,9 @@ class VeModelWrites {
  * Unifies `KFURL` solving and map building with [AlphaNDiagnostic] via [KfurlSolver.solveFromMeasuredPressure]
  * and [KfurlSolver.buildSuggestedMap], builds `KFPRG` maps via [KfprgSolver.fitFromMeasuredPressure] and
  * [KfprgSolver.buildSuggestedMap] with `0–400 hPa` search-limit refusal (`#300`, `#315`, `#221`), suggests
- * `KFPBRK` via [OptimizerCalculator.suggestKfpbrkDelta] (with measured-pressure fallback when `pssol_w` is absent),
- * and writes only changed maps in one atomic `writeBatchToDraft` call.
+ * `KFPBRK` for what is left after the `KFURL` and `KFPRG` of the write, via
+ * [OptimizerCalculator.suggestKfpbrkDelta] on [Me7Simulator] results (from measured pressure alone when the logs
+ * lack `pssol_w`), and writes only changed maps in one atomic `writeBatchToDraft` call.
  */
 class VeModelViewModel(
     private val session: CarSession,
@@ -155,6 +157,8 @@ class VeModelViewModel(
         const val KFURL_TWICE_REASON = "KFURL is defined twice — select one in Setup"
         const val KFPRG_TWICE_REASON = "KFPRG is defined twice — select one in Setup"
         const val MIN_SAMPLES = 20
+        /** A KFPBRK row whose correction is within this share of the file's is the fits' noise, and stays. */
+        private const val KFPBRK_NOISE = 0.02
         const val WRITTEN_REASON = "Written from these logs. Log the car again for a further correction"
         const val KFPRG_LIMIT_REASON = "KFPRG fit ended at the 0–400 hPa search limit"
 
@@ -177,7 +181,6 @@ class VeModelViewModel(
     // Async parsed log snapshot
     private data class ParsedVeSamples(
         val allSamples: List<KfurlSolver.MeasuredPressureSample>,
-        val wotEntries: List<OptimizerCalculator.WotLogEntry>,
         val error: String?,
         /** The logs hold half the pressure (a 5120 sensor), whatever the car's setting says. */
         val from5120: Boolean = false
@@ -190,13 +193,14 @@ class VeModelViewModel(
         val kfpbrkRefusal: String?,
         val kfurlCalculated: Map3d?,
         val kfprgCalculated: Map3d?,
-        val kfpbrkCalculated: Map3d?,
         val kfurl: KfurlSolver.SolverResult?,
         val kfprg: KfprgSolver.SolverResult?
     )
 
     private var fitsKey: List<Any?>? = null
     private var fits: Fits? = null
+    private var kfpbrkKey: List<Any?>? = null
+    private var kfpbrkFit: Map3d? = null
 
     private var lastLoadedKey: String? = null
     private var parsedKey: String? = null
@@ -296,7 +300,10 @@ class VeModelViewModel(
         val outcome = session.binWriter.writeBatchToDraft(pending.batch)
         synchronized(stateLock) {
             if (outcome is BinWriteOutcome.Success) {
-                writes.add(parsedKey, session.calibration.state.value.binFile, pending.mapNames)
+                writes.add(
+                    parsedKey, session.calibration.state.value.binFile,
+                    pending.mapNames.zip(pending.batch.map { it.second }).toMap()
+                )
             }
             _uiState.update { projectStateLocked(it.copy(writeOutcome = outcome)) }
         }
@@ -394,7 +401,7 @@ class VeModelViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                ParsedVeSamples(emptyList(), emptyList(), e.message ?: e.javaClass.simpleName)
+                ParsedVeSamples(emptyList(), e.message ?: e.javaClass.simpleName)
             }
             ensureActive()
             synchronized(stateLock) {
@@ -427,8 +434,7 @@ class VeModelViewModel(
             unhalve5120 = false // Me7StyleLogAdapter already un-halved pressures
         )
         if (optSamples.isNotEmpty()) {
-            val wotEntries = OptimizerCalculator.filterWotEntries(optValues, 80.0)
-            return ParsedVeSamples(optSamples, wotEntries, error = null, from5120 = opt?.normalizedFrom5120 == true)
+            return ParsedVeSamples(optSamples, error = null, from5120 = opt?.normalizedFrom5120 == true)
         }
 
         // Fallback for Alpha-N / non-setpoint logs (e.g., pvdks_w + pus_w + rl_w without pssol_w/ldtvm)
@@ -446,12 +452,12 @@ class VeModelViewModel(
         )
         if (alphaSamples.isNotEmpty()) {
             val halved = supports5120 && is5120Baro(alphaData[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER].orEmpty())
-            return ParsedVeSamples(alphaSamples, emptyList(), error = null, from5120 = halved)
+            return ParsedVeSamples(alphaSamples, error = null, from5120 = halved)
         }
 
         val reason = opt?.fatalError
             ?: "Could not analyze $label: logs must include nmot, mshfm_w, msdk_w, pvdks_w, pus_w and rl_w."
-        return ParsedVeSamples(emptyList(), emptyList(), error = reason)
+        return ParsedVeSamples(emptyList(), error = reason)
     }
 
     /** A barometric pressure around half of sea level is a 5120 sensor's halved signal, not an altitude. */
@@ -477,6 +483,7 @@ class VeModelViewModel(
         if (!hasRl && !hasMshfm) return emptyList()
 
         val throttleValues = logData[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]
+        val setpoints = logData[Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER]?.takeIf { it.size == rpms.size }
         val tansValues = logData[Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER]
         val hasTans = tansValues != null && tansValues.size == rpms.size
 
@@ -520,7 +527,8 @@ class VeModelViewModel(
                 manifoldPressureHpa = pvdks,
                 baroHpa = pus,
                 throttleDeg = throttle,
-                iatC = iatC
+                iatC = iatC,
+                requestedPressureHpa = setpoints?.get(i)?.takeIf { it.isFinite() && it > 0.0 }?.times(baroScale)
             )
         }
         return out
@@ -547,7 +555,6 @@ class VeModelViewModel(
 
         val snap = if (logsLoading) null else parsedSamples
         val allSamples = snap?.allSamples.orEmpty()
-        val wotEntries = snap?.wotEntries.orEmpty()
         val logError = if (logsLoading) null else snap?.error
 
         val wotSamples = allSamples.filter { it.throttleDeg >= 80.0 }
@@ -591,7 +598,6 @@ class VeModelViewModel(
             var kfpbrkRefusal: String? = null
             var kfurlCalculated: Map3d? = null
             var kfprgCalculated: Map3d? = null
-            var kfpbrkCalculated: Map3d? = null
             var solvedKfurlResult: KfurlSolver.SolverResult? = null
             var solvedKfprgResult: KfprgSolver.SolverResult? = null
 
@@ -625,8 +631,8 @@ class VeModelViewModel(
                             kfurlZScale = kfurlZScale
                         )
                     }
-                    // What is left for KFPRG and KFPBRK after KFURL: the load with KFURL's shape over rpm taken
-                    // out. Fitted against one KFURL they would correct that shape a second time.
+                    // What is left for KFPRG after KFURL: the load with KFURL's shape over rpm taken out. Fitted
+                    // against one KFURL it would correct that shape a second time.
                     val perRpm = solvedKfurlResult?.takeIf { (kfurlPair?.second?.zAxis?.sumOf { it.size } ?: 0) > 1 }
                     val afterKfurl = if (perRpm == null) solverSamples else solverSamples.map {
                         it.copy(actualLoadPct = it.actualLoadPct / KfurlSolver.shapeAtRpm(perRpm, it.rpm))
@@ -663,26 +669,10 @@ class VeModelViewModel(
                             KfprgSolver.FitOutcome.InsufficientData -> Unit
                         }
                     }
-
-                    val bestKfprgPhysical = solvedKfprgResult?.optimalKfprg ?: currentKfprgPhysical
-                    if (kfpbrkPair != null) {
-                        val delta = if (wotEntries.isNotEmpty()) {
-                            OptimizerCalculator.suggestKfpbrkDelta(wotEntries, kfpbrkPair.second)
-                        } else null
-                        kfpbrkCalculated = delta?.suggested
-                            ?: AlphaNDiagnostic.suggestKfpbrkFromMeasuredPressure(
-                                samples = afterKfurl,
-                                kfurl = bestKfurlPhysical,
-                                kfprg = bestKfprgPhysical,
-                                kfpbrkMap = kfpbrkPair.second
-                            )
-                            // Nothing left to correct: the file's map is the calculated one, there to be edited.
-                            ?: kfpbrkPair.second
-                    }
                 }
             }
             Fits(
-                kfurlRefusal, kfprgRefusal, kfpbrkRefusal, kfurlCalculated, kfprgCalculated, kfpbrkCalculated,
+                kfurlRefusal, kfprgRefusal, kfpbrkRefusal, kfurlCalculated, kfprgCalculated,
                 solvedKfurlResult, solvedKfprgResult
             ).also { fitsKey = key; fits = it }
         }
@@ -691,12 +681,38 @@ class VeModelViewModel(
         var kfpbrkRefusal = solved.kfpbrkRefusal
         // A map written from these logs is corrected: what they would add to it now is the same error again. It
         // stands as the file has it, so a hand edit starts from what was written.
-        val done = writes.of(parsedKey, cal.binFile)
+        val written = writes.of(parsedKey, cal.binFile)
+        val done = written.keys
         val kfurlCalculated = if ("KFURL" in done) solved.kfurlCalculated?.let { kfurlPair?.second } else solved.kfurlCalculated
         val kfprgCalculated = if ("KFPRG" in done) solved.kfprgCalculated?.let { kfprgPair?.second } else solved.kfprgCalculated
-        val kfpbrkCalculated = if ("KFPBRK" in done) solved.kfpbrkCalculated?.let { kfpbrkPair?.second } else solved.kfpbrkCalculated
         val solvedKfurlResult = solved.kfurl
         val solvedKfprgResult = solved.kfprg
+
+        // KFPBRK is for what is left after the KFURL and KFPRG the file will hold after this write. A refused or
+        // missing map is the file's own.
+        fun afterWrite(name: String, file: Map3d?, refused: Boolean, edited: Map3d?, calculated: Map3d?): Map3d? =
+            if (refused) file else edited ?: written[name] ?: calculated ?: file
+        val kfurlAfterWrite =
+            afterWrite("KFURL", kfurlPair?.second, kfurlRefusal != null, working.kfurlEdited, kfurlCalculated)
+        val kfprgAfterWrite =
+            afterWrite("KFPRG", kfprgPair?.second, kfprgRefusal != null, working.kfprgEdited, kfprgCalculated)
+        val kfpbrkCalculated = when {
+            solvedKfurlResult == null || kfpbrkPair == null || currentKfurlPhysical == null -> null
+            "KFPBRK" in done -> kfpbrkPair.second
+            else -> {
+                val residualKey = listOf(key, kfurlAfterWrite, kfprgAfterWrite, kfpbrkPair.second)
+                if (kfpbrkKey != residualKey) {
+                    kfpbrkKey = residualKey
+                    kfpbrkFit = solveKfpbrk(
+                        samples = solverSamples,
+                        kfpbrk = kfpbrkPair.second,
+                        kfurlAt = { lookupRpmRow0(kfurlAfterWrite, it)?.times(kfurlZScale) ?: currentKfurlPhysical },
+                        kfprgAt = { lookupRpmRow0(kfprgAfterWrite, it)?.div(kfprgZScale) ?: currentKfprgPhysical }
+                    )
+                }
+                kfpbrkFit
+            }
+        }
 
         if (kfpbrkPair == null) kfpbrkRefusal = "KFPBRK is not in this definition"
 
@@ -800,6 +816,50 @@ class VeModelViewModel(
     }
 
     // ── Pure Calculation Helpers ──────────────────────────────────────────
+
+    /**
+     * KFPBRK corrected by what the model still gets wrong with [kfurlAt] and [kfprgAt] (physical units), or
+     * [kfpbrk] itself when nothing is left. Where the logs have `pssol_w`, the rows where boost tracked it are
+     * simulated by [Me7Simulator] and go to [OptimizerCalculator.suggestKfpbrkDelta]; otherwise every row is
+     * compared at its measured pressure.
+     */
+    private fun solveKfpbrk(
+        samples: List<KfurlSolver.MeasuredPressureSample>,
+        kfpbrk: Map3d,
+        kfurlAt: (Double) -> Double,
+        kfprgAt: (Double) -> Double
+    ): Map3d {
+        val rows = samples.mapNotNull { s ->
+            OptimizerCalculator.WotLogEntry(
+                rpm = s.rpm,
+                // Not the load the ECU asked for: suggestKfpbrkDelta's requested / actual ratio is measured
+                // before the new KFURL, and would take it back out.
+                requestedLoad = s.actualLoadPct,
+                actualLoad = s.actualLoadPct,
+                requestedMap = s.requestedPressureHpa ?: return@mapNotNull null,
+                actualMap = s.manifoldPressureHpa,
+                barometricPressure = s.baroHpa,
+                wgdc = 0.0,
+                throttleAngle = s.throttleDeg,
+                intakeAirTemp = s.iatC
+            )
+        }
+        val simulated = rows.map { row ->
+            Me7Simulator.simulateEntry(
+                row,
+                Me7Simulator.CalibrationSet(kfpbrk = kfpbrk, kfurl = kfurlAt(row.rpm), kfprg = kfprgAt(row.rpm))
+            )
+        }
+        val delta = OptimizerCalculator.suggestKfpbrkDelta(rows, kfpbrk, simulationResults = simulated)
+            ?: return AlphaNDiagnostic.suggestKfpbrkFromMeasuredPressure(samples, kfurlAt, kfprgAt, kfpbrk) ?: kfpbrk
+
+        val suggested = delta.suggested.zAxis
+        return Map3d(kfpbrk.xAxis, kfpbrk.yAxis, Array(kfpbrk.zAxis.size) { r ->
+            val file = kfpbrk.zAxis[r]
+            val noise = file.indices.all { abs(suggested[r][it] - file[it]) <= KFPBRK_NOISE * abs(file[it]) }
+            if (noise) file.copyOf() else suggested[r].copyOf()
+        })
+    }
 
     private fun buildPressureBins(samples: List<KfurlSolver.MeasuredPressureSample>): List<Int> {
         val maxP = samples.maxOfOrNull { it.manifoldPressureHpa } ?: 2400.0

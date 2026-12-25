@@ -4,6 +4,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -195,6 +198,63 @@ class MapSensorAndLimitMapsScreenTest {
             waitForIdle()
             onNode(write).assertIsNotEnabled()
         }
+
+    /** The V1/P1 and V2/P2 dots are read from the fields: a comma is the same number, so the same chart. */
+    @Test
+    fun `a decimal comma keeps the chart's end markers`(@TempDir tmp: File) = withSensorPage(tmp, transform = { it }) {
+        fun chartAfter(v1: String, v2: String): IntArray {
+            onNodeWithTag("map-wizard-v1").performTextReplacement(v1)
+            onNodeWithTag("map-wizard-v2").performTextReplacement(v2)
+            waitForIdle()
+            val image = onNodeWithTag("map-sensor-chart").captureToImage()
+            return IntArray(image.width * image.height).also { image.readPixels(it) }
+        }
+
+        val dotted = chartAfter("0.50", "4.50")
+        val commas = chartAfter("0,50", "4,50")
+
+        assertEquals(0, dotted.indices.count { dotted[it] != commas[it] }, "pixels that differ between 0.50 and 0,50")
+    }
+
+    @Test
+    fun `Limit Maps offers Write only while the table differs from the file's`(@TempDir tmp: File) {
+        val (cal, binCopy) = load551MStock(tmp)
+        val writer = FakeBinWriteGateway(
+            WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
+        )
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher()), cal, writer))
+        )
+        val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "limit-maps-unchanged")
+        val vm = scope.get<Me7ProtectionViewModel> { parametersOf(ctx) }
+        val write = hasText("Write", substring = true) and hasClickAction() and
+            hasAnyAncestor(hasTestTag("me7-prot-write-band"))
+
+        try {
+            runDesktopComposeUiTest(width = 1100, height = 760) {
+                setContent {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        MxTTheme(darkTheme = true) { LimitMapsScreen(viewModel = vm) }
+                    }
+                }
+                waitForIdle()
+                onNode(write).assertIsNotEnabled()
+
+                onNodeWithTag("me7-prot-scale-apply").performClick()
+                waitForIdle()
+                onNode(write).assertIsEnabled()
+
+                onNodeWithTag("me7-prot-reset").performClick()
+                waitForIdle()
+                onNode(write).assertIsNotEnabled()
+            }
+        } finally {
+            vm.close()
+            scope.close()
+            koinApp.close()
+        }
+    }
 
     @Test
     fun `Limit Maps exposes the 12 raw limit specs and excludes KFTARX, KFMIZUFIL, DSLGRAD, and DSLOFS`(

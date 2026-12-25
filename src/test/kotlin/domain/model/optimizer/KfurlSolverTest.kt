@@ -130,4 +130,30 @@ class KfurlSolverTest {
         assertEquals(0.196, scaled5120.zAxis[0][8], 0.002, "5120 5750 rpm doubled")
         assertEquals(0.0, scaled5120.zAxis[4][3], 0.0, "disabled cell stays 0.0 in 5120 mode")
     }
+
+    /**
+     * A pull that ends at 6040 rpm leaves one row in the 6000..6500 bin. That is no fit: the curve's top stays the
+     * engine's, and is not drawn down towards the value the whole rev range pools to.
+     */
+    @Test
+    fun `a bin of one row beyond the pull does not drag the top of the curve to the pooled value`() {
+        val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
+        fun kfurlAt(rpm: Double) = if (rpm < 3500.0) 0.095 else 0.115
+        val rpms = (0 until 100).map { 2000.0 + 40.0 * it } + 6040.0
+        val samples = rpms.mapIndexed { i, rpm ->
+            val ps = 1000.0 + 10.0 * (i * 7 % 101)
+            KfurlSolver.MeasuredPressureSample(
+                rpm = rpm, actualLoadPct = (ps * 1.016 - 70.0) * kfurlAt(rpm) * ftbr,
+                manifoldPressureHpa = ps, baroHpa = 1013.0
+            )
+        }
+        val result = KfurlSolver.solveFromMeasuredPressure(samples, kfprgHpa = 70.0)!!
+        val file = Map3d(arrayOf(2500.0, 5000.0, 6000.0), arrayOf(0.0), arrayOf(arrayOf(0.106, 0.106, 0.106)))
+
+        val built = KfurlSolver.buildSuggestedMap(file, result.optimalKfurl, result.perRpmKfurl?.rpmValues)
+
+        assertEquals(0.095, built.zAxis[0][0], 0.0011, "2500 rpm")
+        assertEquals(0.115, built.zAxis[0][1], 0.0011, "5000 rpm")
+        assertEquals(0.115, built.zAxis[0][2], 0.0011, "6000 rpm")
+    }
 }

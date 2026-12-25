@@ -18,6 +18,7 @@ import di.fakeMxTModule
 import domain.math.map.Map3d
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
+import ecu.api.EcuLogAdapter
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.jupiter.api.Test
@@ -202,6 +203,79 @@ class VeModelViewModelTest {
         assertTrue(again.uiState.value.writeBatch.isEmpty(), "offered again: ${again.uiState.value.writeBatch.map { it.first }}")
     }
 
+    /**
+     * A log with setpoints (pssol_w, rlsol_w, ldtvm). The file's maps are flat: KFURL 0.106, KFPRG 70, KFPBRK
+     * 1.016. The ECU asked for the load those predict at the pressure it ran, and the engine, with a KFURL of
+     * 0.122, made 0.122 / 0.106 = 1.151 times that. KFURL 0.122 explains all of it, so KFPBRK has nothing left.
+     */
+    @Test
+    fun `with setpoints logged, KFURL takes the whole correction and KFPBRK stays as the file has it`(
+        @TempDir tmp: File
+    ) = model(tmp, pull = setpointPull(engineKfurl = 0.122)) {
+        open(tables.flat(), File(tmp, "B.bin"))
+        val state = state()
+
+        assertEquals(listOf("KFURL"), state.writeBatch.map { it.first })
+        for (value in state.kfurlCalculated!!.zAxis[0].filter { it > 0.0 }) assertEquals(0.122, value, 0.0015)
+        for (row in state.kfpbrkCalculated!!.zAxis) for (value in row) assertEquals(1.016, value, 1e-9)
+    }
+
+    /**
+     * The same log shape, with the file's KFURL, and a chamber that fills 10 % better from 2800 to 3200 rpm.
+     * KFURL is fitted in bins 500 rpm wide, of which that range is 40 %, so it takes about 4 %. About
+     * 1.10 / 1.04 = 1.06 is left at 3000 rpm, and that is KFPBRK's: up, though the load asked for was below the
+     * load made.
+     */
+    @Test
+    fun `with setpoints logged, a KFPBRK error left at one rpm after KFURL raises that row`(@TempDir tmp: File) =
+        model(tmp, pull = setpointPull(engineFpbrk = { if (it in 2800.0..3200.0) 1.016 * 1.10 else 1.016 })) {
+            open(tables.flat(), File(tmp, "B.bin"))
+            val state = state()
+
+            val suggested = state.kfpbrkCalculated!!
+            fun row(rpm: Double) = suggested.zAxis[suggested.yAxis.indexOfFirst { it == rpm }]
+            for (value in row(3000.0)) assertEquals(1.016 * 1.06, value, 1.016 * 0.02, "KFPBRK at 3000 rpm")
+            for (rpm in listOf(1520.0, 5000.0, 6000.0)) {
+                for (value in row(rpm)) assertEquals(1.016, value, 1e-9, "KFPBRK at $rpm rpm has no error")
+            }
+            assertTrue("KFPBRK" in state.writeBatch.map { it.first })
+        }
+
+    /** A KFURL typed back to the file's is what the write holds, so the 15 % is KFPBRK's to correct. */
+    @Test
+    fun `KFPBRK corrects what is left after the KFURL the write holds, a typed one too`(@TempDir tmp: File) =
+        model(tmp, pull = setpointPull(engineKfurl = 0.122)) {
+            open(tables.flat(), File(tmp, "B.bin"))
+            vm.editKfurl(state().kfurlOriginal!!)
+            val state = state()
+
+            val suggested = state.kfpbrkCalculated!!
+            val at3000 = suggested.zAxis[suggested.yAxis.indexOfFirst { it == 3000.0 }]
+            for (value in at3000) assertEquals(1.016 * 0.122 / 0.106, value, 0.01, "KFPBRK at 3000 rpm")
+            assertEquals(listOf("KFPBRK"), state.writeBatch.map { it.first }.filter { it != "KFPRG" })
+        }
+
+    /**
+     * The engine is the file's, so KFPBRK has nothing to correct until a KFPRG of 200 hPa is typed. The write then
+     * holds 130 hPa more offset than the engine has, and KFPBRK makes it up: 1 + 130 / (ps * 1.016), about 1.09
+     * between 1000 and 2000 hPa.
+     */
+    @Test
+    fun `without setpoints, KFPBRK corrects what is left after the KFPRG the write holds`(@TempDir tmp: File) =
+        model(tmp, pull = pull(kfurlAt = { 0.106 })) {
+            open(tables.flat(), File(tmp, "B.bin"))
+            assertTrue("KFPBRK" !in state().writeBatch.map { it.first }, "premise: the engine is the file's")
+
+            val file = state().kfprgOriginal!!
+            vm.editKfprg(Map3d(file.xAxis, file.yAxis, Array(file.zAxis.size) { r ->
+                Array(file.zAxis[r].size) { if (file.zAxis[r][it] == 0.0) 0.0 else 200.0 }
+            }))
+            val suggested = state().kfpbrkCalculated!!
+
+            val at3000 = suggested.zAxis[suggested.yAxis.indexOfFirst { it == 3000.0 }]
+            for (value in at3000) assertEquals(1.016 * 1.09, value, 1.016 * 0.02, "KFPBRK at 3000 rpm")
+        }
+
     @Test
     fun `too few samples to fit say how many there are and are needed`(@TempDir tmp: File) =
         model(tmp, pull = pull().mapValues { it.value.take(12) }) {
@@ -237,11 +311,20 @@ class VeModelViewModelTest {
         )
     }
 
+    /** The maps of [setpointPull]'s file, each one value wherever the 551M's holds one. */
+    private fun List<Table>.flat(): List<Table> = map { (def, map) ->
+        val value = mapOf("KFURL" to 0.106, "KFPRG" to 70.0, "KFPBRK" to 1.016).getValue(def.tableName)
+        def to Map3d(
+            map.xAxis, map.yAxis,
+            Array(map.zAxis.size) { r -> Array(map.zAxis[r].size) { if (map.zAxis[r][it] == 0.0) 0.0 else value } }
+        )
+    }
+
     private fun model(
         tmp: File,
         engineKfprg: Double = 70.0,
         bothKfurl: Boolean = false,
-        pull: Map<Header, List<Double>> = pull(engineKfprg),
+        pull: Map<Header, List<Double>> = pull({ engineKfprg }),
         test: Model.() -> Unit
     ) {
         val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(tmp, "A.bin"))
@@ -257,7 +340,12 @@ class VeModelViewModelTest {
         )
         assignMaps(calibration, tables)
 
-        val logs = FakeLogSessionRepository().apply { nextAlphaNLogs = pull }
+        val logs = FakeLogSessionRepository().apply {
+            nextAlphaNLogs = pull
+            if (Header.REQUESTED_PRESSURE_HEADER in pull) {
+                nextOptimizerLogs = EcuLogAdapter.ParsedOptimizerLogs(me7FormatValues = pull)
+            }
+        }
         val dispatcher = StandardTestDispatcher()
         val koinApp = MxTKoin.createApplication(
             listOf(
@@ -284,15 +372,14 @@ class VeModelViewModelTest {
     }
 
     /**
-     * 120 full-throttle samples of an engine with [kfurlAt] each rpm and [kfprg], from 1000 to 6000 rpm and 1000 to
+     * 120 full-throttle samples of an engine with [kfurlAt] and [kfprgAt] each rpm, from 1000 to 6000 rpm and 1000 to
      * 2000 hPa, as a [sensor] that reads that part of the pressure logs them.
      */
     private fun pull(
-        kfprg: Double = 70.0,
+        kfprgAt: (Double) -> Double = { 70.0 },
         kfurlAt: (Double) -> Double = { 0.105 },
         sensor: Double = 1.0
     ): Map<Header, List<Double>> {
-        val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
         val rows = 0 until 120
         val pressures = rows.map { 1000.0 + 1000.0 * (it * 7 % 120) / 119 }
         val rpms = rows.map { 1000.0 + 5000.0 * it / 119 }
@@ -301,12 +388,33 @@ class VeModelViewModelTest {
             Header.THROTTLE_PLATE_ANGLE_HEADER to rows.map { 90.0 },
             Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to pressures.map { it * sensor },
             Header.BAROMETRIC_PRESSURE_HEADER to rows.map { 1013.0 * sensor },
-            Header.ENGINE_LOAD_HEADER to rows.map { (pressures[it] * 1.016 - kfprg) * kfurlAt(rpms[it]) * ftbr },
+            Header.ENGINE_LOAD_HEADER to rows.map { (pressures[it] * 1.016 - kfprgAt(rpms[it])) * kfurlAt(rpms[it]) * ftbr },
             Header.INTAKE_TEMPERATURE_HEADER to rows.map { 20.0 },
         )
     }
 
+    /** [pull] with the setpoints a WOT log holds: the load a file of 0.106 / 70 / 1.016 asks for at that pressure. */
+    private fun setpointPull(
+        engineKfurl: Double = 0.106,
+        engineFpbrk: (Double) -> Double = { 1.016 }
+    ): Map<Header, List<Double>> {
+        val base = pull()
+        val rpms = base.getValue(Header.RPM_COLUMN_HEADER)
+        val pressures = base.getValue(Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER)
+        return base + mapOf(
+            Header.ENGINE_LOAD_HEADER to pressures.indices.map {
+                (pressures[it] * engineFpbrk(rpms[it]) - 70.0) * engineKfurl * ftbr
+            },
+            Header.REQUESTED_PRESSURE_HEADER to pressures,
+            Header.REQUESTED_LOAD_HEADER to pressures.map { (it * 1.016 - 70.0) * 0.106 * ftbr },
+            Header.WASTEGATE_DUTY_CYCLE_HEADER to pressures.map { 60.0 },
+        )
+    }
+
     private companion object {
+        /** ftbr at the 20 °C these logs are at, with 96 °C coolant. */
+        val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
+
         fun assignMaps(calibration: FakeCalibrationRepository, tables: List<Pair<TableDefinition, Map3d>>) {
             for (slot in listOf(CalibrationMapSlot.KFURL, CalibrationMapSlot.KFPRG, CalibrationMapSlot.KFPBRK)) {
                 calibration.assignSlot(slot, tables.first { it.first.tableName == slot.name })

@@ -70,6 +70,15 @@ fun LimitMapsScreen(viewModel: Me7ProtectionViewModel? = null) {
         else -> null
     }
 
+    // Half a count: closer than that, the value encodes as the file already has it.
+    val cellTol = activePair?.first?.zAxis?.let { (Hack5120Mode.linearSlope(it) ?: 1e-6) * 0.5 } ?: 0.0
+    fun differs(r: Int, c: Int): Boolean {
+        val orig = activePair?.second?.zAxis?.getOrNull(r)?.getOrNull(c)
+        val cur = editedMap?.zAxis?.getOrNull(r)?.getOrNull(c)
+        return orig != null && cur != null && abs(cur - orig) > cellTol
+    }
+    val changed = editedMap?.zAxis.orEmpty().withIndex().any { (r, row) -> row.indices.any { c -> differs(r, c) } }
+
     PageWithWriteBand(
         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp).testTag("limit-maps-screen"),
         band = {
@@ -78,7 +87,7 @@ fun LimitMapsScreen(viewModel: Me7ProtectionViewModel? = null) {
                 what = activePair?.first?.tableName ?: group.selectedSpec.key,
                 target = writeTarget,
                 onWrite = { vm.requestTableWrite(isFuelingGroup, writeTarget) },
-                enabled = state.binLoaded && activePair != null && editedMap != null && group.validScalar,
+                enabled = state.binLoaded && changed && group.validScalar,
                 reason = refusalReason,
                 modifier = Modifier.testTag("$testTagPrefix-write-band"),
                 options = {
@@ -132,7 +141,6 @@ fun LimitMapsScreen(viewModel: Me7ProtectionViewModel? = null) {
                 val (def, origMap) = activePair
                 val zUnit = def.zAxis.unit.ifBlank { "raw" }
                 val encRange = group.encodableRange
-                val cellTol = (Hack5120Mode.linearSlope(def.zAxis) ?: 1e-6) * 0.5
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -232,11 +240,7 @@ fun LimitMapsScreen(viewModel: Me7ProtectionViewModel? = null) {
                         editable = true,
                         onMapChanged = { vm.updateEditedMap(isFuelingGroup, it) },
                         testTagPrefix = "$testTagPrefix-table",
-                        ringed = { r, c ->
-                            val orig = origMap.zAxis.getOrNull(r)?.getOrNull(c)
-                            val cur = editedMap.zAxis.getOrNull(r)?.getOrNull(c)
-                            orig != null && cur != null && abs(cur - orig) > cellTol
-                        },
+                        ringed = ::differs,
                     )
                 }
             }
