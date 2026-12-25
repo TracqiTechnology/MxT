@@ -347,9 +347,11 @@ private fun CarSetupPlate(
     val type = TqTheme.typography
 
     var nameDraft by remember(car?.id) { mutableStateOf(car?.name.orEmpty()) }
+    // Erasing the field saves every shorter name on the way; an empty one puts this back.
+    val nameBeforeEdit = remember(car?.id) { car?.name.orEmpty() }
     LaunchedEffect(car?.id, car?.name) {
         val current = car?.name.orEmpty()
-        if (current != nameDraft && current.isNotEmpty() && nameDraft.trim() != current) {
+        if (current != nameDraft && current.isNotEmpty() && nameDraft.isNotBlank() && nameDraft.trim() != current) {
             nameDraft = current
         }
     }
@@ -368,7 +370,7 @@ private fun CarSetupPlate(
                     value = nameDraft,
                     onValueChange = {
                         nameDraft = it
-                        onRenameCar(it)
+                        onRenameCar(it.ifBlank { nameBeforeEdit })
                     },
                     placeholder = "Car name",
                     modifier = Modifier.fillMaxWidth().testTag("setup-car-name"),
@@ -1287,7 +1289,7 @@ private fun Hack5120Plate(
                     Text("5120 MAP mode", style = type.titleMedium, color = colors.text)
                     if (binLabel != null) {
                         Text(
-                            text = "This setting is for $binLabel. Each revision has its own.",
+                            text = "This setting is for $binLabel.",
                             style = type.bodySmall,
                             color = colors.text2,
                             modifier = Modifier.testTag("setup-5120-bin"),

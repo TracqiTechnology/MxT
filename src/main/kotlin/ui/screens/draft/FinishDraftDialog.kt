@@ -85,11 +85,6 @@ fun FinishDraftDialog(
         title = { Text(title, style = TqTheme.typography.titleLarge, color = tq.text) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "Name this revision. It is frozen once it is finished; the next draft starts from it.",
-                    style = TqTheme.typography.bodySmall,
-                    color = tq.text2,
-                )
                 TqPillField(
                     value = name,
                     onValueChange = { name = it; error = null },

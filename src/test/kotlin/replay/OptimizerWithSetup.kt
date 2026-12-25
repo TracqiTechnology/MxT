@@ -43,6 +43,9 @@ class OptimizerWithSetup {
         waitForIdle()
         runOnUiThread { setupOpen = false }
         waitForIdle()
+        // Typing in one of the Optimizer's own fields left its page at the top, above its view tabs.
+        onNodeWithTag("opt-title").performScrollTo()
+        waitForIdle()
     }
 }
 

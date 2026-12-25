@@ -56,7 +56,7 @@ class SetupOptimizerParametersReplayTest {
                     awaitAnalysis(1334)
 
                     typeInto("LDRXN Target (%)", "200")
-                    typeInto("KFURL", "0.12")
+                    typeInto("KFURL (Auto)", "0.12")
                     openView("Boost Control")
                     onNodeWithTag("opt-invert-kfldrl", useUnmergedTree = true).performScrollTo().performClick()
                     waitForIdle()

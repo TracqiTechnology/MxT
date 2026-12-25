@@ -429,21 +429,15 @@ private fun OpenDraftBar(
                     TqLink(
                         text = "Fix",
                         enabled = !busy,
+                        // On the UI thread, unlike the copies: it rewrites the draft in place, and a
+                        // map written while it ran elsewhere would be lost.
                         onClick = {
-                            if (busy) return@TqLink
-                            busy = true
                             actionError = null
-                            scope.launch {
-                                try {
-                                    withContext(dispatchers.io + NonCancellable) {
-                                        draftRepo.fixMe7Checksum(draft.binFile)
-                                    }
-                                    checksumTick++
-                                } catch (e: Exception) {
-                                    actionError = e.message ?: "Failed to fix ME7 checksums"
-                                } finally {
-                                    busy = false
-                                }
+                            try {
+                                draftRepo.fixMe7Checksum(draft.binFile)
+                                checksumTick++
+                            } catch (e: Exception) {
+                                actionError = e.message ?: "Failed to fix ME7 checksums"
                             }
                         },
                         modifier = Modifier.testTag("draft-checksum-fix"),
@@ -565,7 +559,11 @@ private fun NoDraftBar(
         else -> null
     }
     // With no draft yet the reason only repeats the button beside it: "Create draft from Rev. <n>".
-    val hint = failure ?: reason?.takeUnless { state == DraftState.None && base != null }
+    // A car with no BIN has no revision to draft from, and its pages already say to import one.
+    val noBin = projectCar?.revisions?.isEmpty() == true
+    val hint = failure ?: reason?.takeUnless { state == DraftState.None && (base != null || noBin) }
+    // What is wrong with a draft that cannot be read is the bar's news: the definition gives it the room.
+    val unreadable = state is DraftState.Unreadable
 
     DraftTopBarSurface(modifier = modifier.testTag("draft-bar")) {
         Row(
@@ -592,7 +590,7 @@ private fun NoDraftBar(
                 )
             }
 
-            if (definitionLabel != null) {
+            if (definitionLabel != null && !unreadable) {
                 DraftHairlineDivider()
             }
 
@@ -603,7 +601,7 @@ private fun NoDraftBar(
             ) {
                 DraftDefinitionPicker(
                     projectCar = projectCar,
-                    definitionLabel = definitionLabel,
+                    definitionLabel = definitionLabel.takeUnless { unreadable },
                     isOpenDraft = false,
                     viewedRevNumber = viewedRevision?.number,
                     projectRepo = projectRepo,
@@ -623,7 +621,7 @@ private fun NoDraftBar(
                         color = if (failure != null || state is DraftState.Unreadable || state is DraftState.Lost) tq.bad else tq.text2,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 300.dp).testTag("draft-bar-reason"),
+                        modifier = Modifier.widthIn(max = if (unreadable) 420.dp else 300.dp).testTag("draft-bar-reason"),
                     )
                 }
             }

@@ -195,9 +195,9 @@ class DamosW2ReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.openCard(kind: String, file: File) {
-        onNodeWithTag("config-file-open-$kind").performScrollTo().performClick()
+        onNodeWithTag(setupOpenTag(kind)).performScrollTo().performClick()
         waitForIdle()
-        assertEquals(file.name, tagText("config-file-name-$kind"), "the $kind card after opening")
+        assertEquals(file.name, tagText(setupFileNameTag(kind)), "the $kind card after opening")
     }
 
     private fun await(what: String, condition: () -> Boolean) {

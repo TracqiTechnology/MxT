@@ -87,7 +87,7 @@ private fun isDefinitionFileName(name: String): Boolean =
 
 private val COL_NUMBER = 80.dp
 private val COL_DEFINITION = 152.dp
-private val COL_LOGS = 56.dp
+private val COL_LOGS = 64.dp
 private val COL_OPEN = 40.dp
 private val COL_EXPORT = 128.dp
 private val COL_CAR_ACTION = 176.dp

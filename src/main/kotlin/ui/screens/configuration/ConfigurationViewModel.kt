@@ -204,7 +204,7 @@ class ConfigurationViewModel(
         synchronized(stateLock) {
             mapToleranceDraft = text
             _uiState.update { it.copy(mapToleranceText = text) }
-            text.parseDecimalOrNull()?.takeIf { it.isFinite() && it in 0.0001..1000.0 }?.let { v ->
+            text.parseDecimalOrNull()?.takeIf { it.isFinite() && it > 0.0 }?.let { v ->
                 val updated = session.settings.loadOptimizerSettings().copy(mapToleranceMbar = v)
                 lastOptimizerSettings = updated
                 toSave = updated
@@ -218,7 +218,7 @@ class ConfigurationViewModel(
         synchronized(stateLock) {
             kfldimxOverheadDraft = text
             _uiState.update { it.copy(kfldimxOverheadText = text) }
-            text.parseDecimalOrNull()?.takeIf { it.isFinite() && it in 0.0..100.0 }?.let { v ->
+            text.parseDecimalOrNull()?.takeIf { it.isFinite() && it >= 0.0 }?.let { v ->
                 val updated = session.settings.loadOptimizerSettings().copy(kfldimxOverheadPercent = v)
                 lastOptimizerSettings = updated
                 toSave = updated

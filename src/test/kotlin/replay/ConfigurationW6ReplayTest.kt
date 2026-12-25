@@ -284,7 +284,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
                     ConfigurationW6.resetPreferences()
                     waitForIdle()
                     openFiles(EcuPlatform.ME7, second)
-                    assertEquals("Not loaded", tagText("config-file-name-xdf"), "no XDF is open")
+                    assertEquals(second.def.name, tagText(setupFileNameTag("kp")), "no XDF is open")
                     openPicker("KFZW")
                     val listed = pickerNames()
                     closePicker()
@@ -424,8 +424,8 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         forgetBin(s)
         app(chooser) {
             openRail("Setup")
-            assertEquals(opened.def.name, tagText("config-file-name-${opened.kind}"), "the ${opened.kind} card after reopening")
-            assertEquals("Not loaded", tagText("config-file-name-bin"), "the BIN card before the BIN is opened again")
+            assertEquals(opened.def.name, tagText(setupFileNameTag(opened.kind)), "the ${opened.kind} card after reopening")
+            assertEquals("Not loaded", tagText(setupFileNameTag("bin")), "the BIN card before the BIN is opened again")
             openCard("bin", opened.bin)
             s.awaitShownMatchesDisk()
             waitFor(10_000) { textsByTag(ROW_NAME) == configured }
@@ -490,9 +490,9 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.openCard(kind: String, file: File) {
-        onNodeWithTag("config-file-open-$kind").performScrollTo().performClick()
+        onNodeWithTag(setupOpenTag(kind)).performScrollTo().performClick()
         waitForIdle()
-        assertEquals(file.name, tagText("config-file-name-$kind"), "the $kind card after opening")
+        assertEquals(file.name, tagText(setupFileNameTag(kind)), "the $kind card after opening")
     }
 
     // ── the map definitions and the picker ────────────────────────────────

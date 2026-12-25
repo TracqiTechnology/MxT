@@ -438,6 +438,11 @@ class TqButtonsAndControlsTest {
         }
         val squeezedBounds = onNodeWithTag("picker-squeezed").fetchSemanticsNode().boundsInRoot
         assertTrue(squeezedBounds.width <= 120.5f, "squeezed picker must stay within 120 dp, got ${squeezedBounds.width}")
+        val labelRight = onNodeWithText(longLabel, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.right
+        assertTrue(
+            labelRight <= squeezedBounds.right - 12f - 14f + 0.5f,
+            "the label must leave the 14 dp chevron its room inside the 12 dp padding, ends at $labelRight of ${squeezedBounds.right}",
+        )
         // Chevron occupies the rightmost ~14 dp inside the 12 dp right padding; verify non-background pixels appear there.
         val pixels = onRoot().captureToImage().toPixelMap()
         val chevronLeft = (squeezedBounds.right - 26f).roundToInt()
