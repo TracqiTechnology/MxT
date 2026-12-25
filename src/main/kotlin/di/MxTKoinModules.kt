@@ -65,6 +65,7 @@ import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
+import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
 
 /** Marker type for Koin's per-open-car scope (`AppScope -> CarScope`). */
@@ -97,6 +98,16 @@ private fun ScopeDSL.registerCarViewModels() {
     }
     factory { (carContext: CarContext) ->
         KfzwViewModel(session = get { parametersOf(carContext) })
+    }
+    factory { (carContext: CarContext) ->
+        val session = get<CarSession> { parametersOf(carContext) }
+        TorqueTimingViewModel(
+            session = session,
+            kfmiop = KfmiopViewModel(session = session),
+            kfzwop = KfzwopViewModel(session = session),
+            kfzw = KfzwViewModel(session = session),
+            ownsChildren = true,
+        )
     }
     factory { (carContext: CarContext) ->
         KrkteViewModel(session = get { parametersOf(carContext) })

@@ -332,11 +332,13 @@ class TorqueTimingViewModel(
     fun setUseMed17PlsolModel(enabled: Boolean) {
         clearOutcomesOnEdit()
         kfmiop?.setUseMed17PlsolModel(enabled)
+        propagateTargetLoadFromKfmiop()
     }
 
     fun applyLogPlsolModel() {
         clearOutcomesOnEdit()
         kfmiop?.applyLogPlsolModel()
+        propagateTargetLoadFromKfmiop()
     }
 
     fun fitBoostFromLog() {

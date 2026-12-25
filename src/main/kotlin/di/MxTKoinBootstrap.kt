@@ -49,6 +49,7 @@ import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
+import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
@@ -196,6 +197,10 @@ fun rememberKfvpdksdViewModel(): KfvpdksdViewModel =
 @Composable
 fun rememberKfzwViewModel(): KfzwViewModel =
     rememberCarScopedViewModel("standalone-kfzw")
+
+@Composable
+fun rememberTorqueTimingViewModel(): TorqueTimingViewModel =
+    rememberCarScopedViewModel("standalone-torquetiming")
 
 @Composable
 fun rememberKrkteViewModel(): KrkteViewModel =
