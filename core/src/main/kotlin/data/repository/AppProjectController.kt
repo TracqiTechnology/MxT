@@ -449,8 +449,10 @@ class AppProjectController(
         clearKpFileForCar(openId)
     }
 
-    fun clearKpFileForCar(carId: String) = chooseDefinition(carId) { c ->
-        c.without(c.definitions.copy(kp = null).normalized())
+    fun clearKpFileForCar(carId: String) {
+        // With no file to clear there is no choice to record (the File menu offers this at any time).
+        if (store.cars.value.firstOrNull { it.id == carId }?.definitions?.kp == null) return
+        chooseDefinition(carId) { c -> c.without(c.definitions.copy(kp = null).normalized()) }
     }
 
     override fun clearWinOlsCsvFile() {
@@ -458,8 +460,9 @@ class AppProjectController(
         clearWinOlsCsvFileForCar(openId)
     }
 
-    fun clearWinOlsCsvFileForCar(carId: String) = chooseDefinition(carId) { c ->
-        c.without(c.definitions.copy(winOlsCsv = null).normalized())
+    fun clearWinOlsCsvFileForCar(carId: String) {
+        if (store.cars.value.firstOrNull { it.id == carId }?.definitions?.winOlsCsv == null) return
+        chooseDefinition(carId) { c -> c.without(c.definitions.copy(winOlsCsv = null).normalized()) }
     }
 
     /** [this] with [remaining] in use after a file was cleared: the library's entry for it, if it has one. */

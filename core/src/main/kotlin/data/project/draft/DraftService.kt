@@ -82,7 +82,7 @@ class StoreBackedDraftProjects(
         // were recorded included). Otherwise the one in use is the viewed revision's, and draft.json has the draft's.
         val draftIsOpen = car?.workingBin?.takeIf { it.isNotEmpty() }
             ?.let { runCatching { File(it).canonicalFile == bin.canonicalFile }.getOrDefault(false) } ?: false
-        val drafted = definitionId?.takeIf { id -> !draftIsOpen && car?.effectiveLibrary().orEmpty().any { it.id == id } }
+        val drafted = car?.effectiveLibrary().orEmpty().firstOrNull { it.id == definitionId }?.takeUnless { draftIsOpen }
         val activeNorm = car?.definitions?.normalized()
         val activeDefId = if (car != null && activeNorm != null && activeNorm.hasDefinitionSource) {
             car.definitionLibrary.firstOrNull { it.definitions.normalized() == activeNorm }?.id
@@ -97,8 +97,18 @@ class StoreBackedDraftProjects(
             flashedOn = null,
             onTheCar = false,
             parent = parent,
-            definitionId = drafted ?: activeDefId,
+            definitionId = drafted?.id ?: activeDefId,
         )
+        // The new revision is about to be the open BIN, so its definition is the one in use. Done on the store,
+        // because the headless agent has no screen to apply it through.
+        if (drafted != null) {
+            store.updateCar(carId) {
+                it.copy(
+                    definitions = drafted.definitions,
+                    setup = it.setup.copy(maps = drafted.maps, kfzwSwitchMaps = drafted.kfzwSwitchMaps),
+                )
+            }
+        }
         return revision(carId, added)
     }
 
@@ -421,8 +431,6 @@ class DraftService(
             is DraftState.Lost -> throw DraftRefused(s.reason)
             DraftState.None -> throw DraftRefused("This car has no draft to finish")
         }
-        // False when a revision is being viewed: the screen then shows that revision's definition, not the draft's.
-        val draftWasOpen = sameFile(openBinFlow.value, draft.binFile)
         val registered = projects.value.addRevision(car.id, name.trim(), draft.parent, draft.binFile, draft.definitionId)
         folderLock.withLock {
             runCatching { File(File(car.dir, DRAFT_DIR), FINISHED_MARKER).writeText(registered.number.toString()) }
@@ -433,9 +441,6 @@ class DraftService(
         projects.value.setWorkingBin(car.id, registered.binFile)
         projects.value.setActiveRevision(car.id, registered.number)
         pointOpenBinAt(car, registered.binFile)
-        if (!draftWasOpen) {
-            projects.value.applyDefinition(car.id, projects.value.definitionIdForRevision(car.id, registered.number))
-        }
         removeDraftDir(File(car.dir, DRAFT_DIR))
         projects.value.changed()
         refresh()

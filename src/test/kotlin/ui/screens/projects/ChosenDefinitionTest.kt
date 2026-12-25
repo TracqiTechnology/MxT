@@ -19,10 +19,13 @@ import data.project.CarSetup
 import data.project.MapAssignment
 import data.project.ProjectStore
 import data.project.draft.DraftCar
+import data.project.draft.DraftService
+import data.project.draft.StoreBackedDraftProjects
 import data.repository.AppProjectController
 import domain.port.AppProjectRepository
 import domain.port.DispatcherProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.core.module.Module
 import org.koin.dsl.module
 import replay.FakeFileChooser
@@ -340,6 +343,40 @@ class ChosenDefinitionTest {
             waitForIdle()
 
             assertEquals(entry(other).id, car().revisions.first { it.number == finished.number }.definitionId)
+            assertInUse(chosenOther, otherMaps)
+        }
+
+    @Test
+    fun `clearing a file that is not there changes no revision's definition`() =
+        runDesktopComposeUiTest(width = 1440, height = 4000) {
+            open(registerOther = true)
+            val second = File(fixture.root, "second.bin").apply { File("example/me7/bin/8D0907551M-0002.bin").copyTo(this) }
+            fixture.controller.importRevision(carId, second, "second", null, false, definitionId = entry(other).id)
+            fixture.controller.openRevision(1)
+            // As File > Open Bin leaves it: Rev. 0's BIN open, Rev. 1's definition still in use.
+            fixture.workspace.selectBinFile(fixture.controller.revisionBin(carId, 0))
+
+            fixture.workspace.clearCsvFile()
+            fixture.workspace.clearKpFile()
+
+            assertEquals(entry(xdf).id, car().revisions.first { it.number == 0 }.definitionId)
+        }
+
+    @Test
+    fun `a draft finished without the app, as the agent does it, leaves its own definition in use`() =
+        runDesktopComposeUiTest(width = 1440, height = 4000) {
+            open(registerOther = true)
+            createDraft()
+            pickInBar(other)
+            fixture.controller.openRevision(0)
+            waitForIdle()
+
+            val projects = StoreBackedDraftProjects(fixture.store, MutableStateFlow(carId))
+            DraftService(projects, dispatchers = Inline).use {
+                it.finish(DraftCar(carId, fixture.store.carDir(carId)), "finished by the agent")
+            }
+            waitForIdle()
+
             assertInUse(chosenOther, otherMaps)
         }
 
