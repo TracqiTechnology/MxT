@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 import java.io.Closeable
@@ -438,9 +439,8 @@ class FuelingViewModel(
                     trimThresholdPercent = threshold,
                     dampingFactor = damping
                 )
-                val skipped = FkkvsAnalyzer.findSkippedFileWarnings(files)
-                    .filter { it !in rawResult.warnings }
-                val result = if (skipped.isEmpty()) rawResult else rawResult.copy(warnings = rawResult.warnings + skipped)
+                val skipped = withContext(session.dispatchers.io) { FkkvsAnalyzer.findSkippedFileWarnings(files) }
+                val result = rawResult.copy(warnings = rawResult.warnings + skipped)
                 if (gen == fkkvsGeneration.get()) {
                     _uiState.update { it.copy(fkkvsAnalysis = result, editedFkkvs = null, isAnalyzingFkkvs = false) }
                 }

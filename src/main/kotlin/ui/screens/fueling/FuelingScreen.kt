@@ -716,20 +716,22 @@ private fun TqInjectorScalingView(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
+                    // The fields stay level when one label wraps.
+                    itemVerticalAlignment = Alignment.Bottom,
                 ) {
                     TqScalingField(
                         value = state.oldFlowRate,
                         onValueChange = { vm.updateOldFlowRate(it) },
                         label = "Flow Rate (cc/min)",
                         tooltip = "Static injector flow rate at the rated fuel pressure (cc/min). Used as the baseline for scaling to new injectors.",
-                        modifier = Modifier.widthIn(min = 180.dp),
+                        modifier = Modifier.weight(1f).widthIn(min = 180.dp),
                     )
                     TqScalingField(
                         value = state.oldPressure,
                         onValueChange = { vm.updateOldPressure(it) },
                         label = "Fuel Pressure (bar, gauge)",
                         tooltip = copy.ratedPressureTooltip,
-                        modifier = Modifier.widthIn(min = 180.dp),
+                        modifier = Modifier.weight(1f).widthIn(min = 180.dp),
                     )
                     TqScalingField(
                         value = state.oldOperatingPressure,
@@ -737,14 +739,14 @@ private fun TqInjectorScalingView(
                         label = "Operating Rail (bar, gauge)",
                         tooltip = "Actual operating fuel rail pressure (bar gauge) for the stock setup. Leave blank if running at the rated pressure (e.g. 4.0 bar FPR with 3.0 bar rated injectors).",
                         placeholder = state.oldPressure.ifBlank { "3.0" },
-                        modifier = Modifier.widthIn(min = 180.dp),
+                        modifier = Modifier.weight(1f).widthIn(min = 180.dp),
                     )
                     TqScalingField(
                         value = state.oldDeadTime,
                         onValueChange = { vm.updateOldDeadTime(it) },
                         label = "Dead Time @ 14V (ms)",
                         tooltip = copy.deadTimeTooltip,
-                        modifier = Modifier.widthIn(min = 180.dp),
+                        modifier = Modifier.weight(1f).widthIn(min = 180.dp),
                     )
                 }
             }
@@ -757,20 +759,22 @@ private fun TqInjectorScalingView(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
+                    // The fields stay level when one label wraps.
+                    itemVerticalAlignment = Alignment.Bottom,
                 ) {
                     TqScalingField(
                         value = state.newFlowRate,
                         onValueChange = { vm.updateNewFlowRate(it) },
                         label = "Flow Rate (cc/min)",
                         tooltip = "Static flow rate of the new/upgraded injectors at their rated pressure. Used to compute the $krkteLabel scaling ratio.",
-                        modifier = Modifier.widthIn(min = 180.dp),
+                        modifier = Modifier.weight(1f).widthIn(min = 180.dp),
                     )
                     TqScalingField(
                         value = state.newPressure,
                         onValueChange = { vm.updateNewPressure(it) },
                         label = "Fuel Pressure (bar, gauge)",
                         tooltip = "Datasheet test pressure at which the new injector flow rate was measured (typically 3.0 bar gauge).",
-                        modifier = Modifier.widthIn(min = 180.dp),
+                        modifier = Modifier.weight(1f).widthIn(min = 180.dp),
                     )
                     TqScalingField(
                         value = state.newOperatingPressure,
@@ -778,14 +782,14 @@ private fun TqInjectorScalingView(
                         label = "Operating Rail (bar, gauge)",
                         tooltip = "Actual operating fuel rail pressure (bar gauge) for the new setup (e.g. 4.0 bar FPR on ME7 2.7T). Leave blank if equal to rated pressure.",
                         placeholder = state.newPressure.ifBlank { "3.0" },
-                        modifier = Modifier.widthIn(min = 180.dp),
+                        modifier = Modifier.weight(1f).widthIn(min = 180.dp),
                     )
                     TqScalingField(
                         value = state.newDeadTime,
                         onValueChange = { vm.updateNewDeadTime(it) },
                         label = "Dead Time @ 14V (ms)",
                         tooltip = "Injector opening delay of the new injectors at 14V. Larger injectors often have longer dead times. Used to generate the TVUB compensation table.",
-                        modifier = Modifier.widthIn(min = 180.dp),
+                        modifier = Modifier.weight(1f).widthIn(min = 180.dp),
                     )
                 }
                 TqScalingField(
@@ -1004,7 +1008,8 @@ private fun TqScalingField(
     val tq = TqTheme.colors
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(label, style = TqTheme.typography.labelSmall, color = tq.text2)
+            // The label wraps before it squeezes the icon out.
+            Text(label, style = TqTheme.typography.labelSmall, color = tq.text2, modifier = Modifier.weight(1f, fill = false))
             InfoTooltip(title = label, text = tooltip, iconSize = 14.dp)
         }
         TqPillField(
@@ -1081,21 +1086,21 @@ private fun TqFkkvsView(
                             onValueChange = { vm.updateFkkvsMinSamples(it) },
                             label = "Min Samples/Cell",
                             tooltip = "Minimum closed-loop samples required in a cell before changing FKKVS.",
-                            modifier = Modifier.width(150.dp),
+                            modifier = Modifier.width(190.dp),
                         )
                         TqScalingField(
                             value = state.fkkvsThresholdText,
                             onValueChange = { vm.updateFkkvsThreshold(it) },
                             label = "Threshold (±%)",
                             tooltip = "Minimum median trim deviation (%) before modifying a cell.",
-                            modifier = Modifier.width(140.dp),
+                            modifier = Modifier.width(170.dp),
                         )
                         TqScalingField(
                             value = state.fkkvsDampingText,
                             onValueChange = { vm.updateFkkvsDamping(it) },
                             label = "Damping (0.1–1.0)",
                             tooltip = "Fraction of each cell's measured trim error applied in one iteration.",
-                            modifier = Modifier.width(150.dp),
+                            modifier = Modifier.width(190.dp),
                         )
                     }
                     // Fixed-height progress slot so loading never shifts controls.

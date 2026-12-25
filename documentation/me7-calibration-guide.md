@@ -282,6 +282,8 @@ On the **MLHFM** view, the chart plots `In Rev. <n>` against the corrected and f
 
 The **Correction** view holds the **AFR Correction %** and **dMAFv/dt** sub-views.
 
+**AFR Correction %** shows the raw point cloud of Correction Errors with the Mean, Mode, and Final AFR correction plotted on top. Individual Correction Errors are noisy, which is why you need so much data: the averaging does the work. **dMAFv/dt** shows the derivative of the filtered data used to calculate corrections. Smaller derivatives are better: the MAF was changing slowly, so the reading is more stable.
+
 <img src="/documentation/images/closed_loop_mlhfm_corrected_percentage.png" alt="Closed Loop, Correction: correction error per voltage with mean, mode and final correction" width="800">
 
 <img src="/documentation/images/closed_loop_mlhfm_derivative.png" alt="Closed Loop, Correction: the derivative of the filtered samples" width="800">
@@ -359,6 +361,8 @@ The stationary header holds both log bars (ME7 and Zeitronix) and **Configure Fi
 
 The **MLHFM** view shows the chart (`In Rev. <n>`, corrected, and fitted curves) above the original table beside the editable, paste-able calculated table. The pinned write band holds the polynomial degree stepper, **Monotone**, **Fit MLHFM**, and **Write MLHFM to Rev. 1**. Missing-column warnings appear above the view body immediately on the default view.
 
+Every ME7 log of the revision on the car is read, together with every Zeitronix log of the car. For each ME7 log, MxT shows how many open-loop pulls it holds and which Zeitronix log measured them, or why none did. The correction uses every measured pull. Import both kinds with **Import logs into Rev. 0…**; **Change logs** limits which logs are read.
+
 <img src="/documentation/images/open_loop_mlhfm_correction.png" alt="Open Loop, MLHFM: the current MLHFM and the corrected one" width="800">
 
 The **Correction** view shows the **AFR Correction %** scatter plot and Mean/Mode/Final correction lines.
@@ -370,6 +374,10 @@ The **Logs** view holds the **Fueling**, **Airflow**, and **Alignment** sub-view
 - **Fueling**: requested AFR from ME7 against actual AFR from Zeitronix.
 - **Airflow**: MAF-measured airflow against airflow estimated from AFR.
 - **Alignment**: engine speed of both logs on one time axis, with **ME7 log** / **Zeitronix log** pickers, **Shift Zeitronix by**, and **Automatic**.
+
+*If the requested AFR doesn't match the actual AFR, the MAF scaling is incorrect.* That is what this step fixes. Measured and estimated airflow should overlap; the gap between them is the error you're correcting.
+
+If MxT refused a pair that belongs together, or a pull looks shifted, move the Zeitronix log with **Shift Zeitronix by** until the two engine speed lines lie on top of each other. A shift of 0 is where the two clocks agree, or where both logs start if the clocks put them apart. **Automatic** goes back to the offset MxT found. A shift that doesn't make the engine speeds agree is refused as well. Shifts are kept until you close the car.
 
 <img src="/documentation/images/open_loop_mlhfm.png" alt="Open Loop, Logs: requested AFR from ME7 against actual AFR from the wideband" width="800">
 

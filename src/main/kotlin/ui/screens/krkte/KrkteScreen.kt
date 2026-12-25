@@ -105,15 +105,20 @@ private fun TqKrkteScreen(
     val tq = TqTheme.colors
 
     val bandValues = remember(state.usesFgat0, state.binValue, state.adjustedKrkte, state.activeRevisionLabel) {
-        if (state.usesFgat0 || !state.adjustedKrkte.isFinite() || state.adjustedKrkte <= 0.0) {
+        if (!state.adjustedKrkte.isFinite() || state.adjustedKrkte <= 0.0) {
             emptyList()
         } else {
-            val binVal = state.binValue
+            // Motronic's table holds FGAT0, not ms/%: the KRKTE result stands alone, under its own name.
+            val binVal = state.binValue.takeUnless { state.usesFgat0 }
             val beforeText = binVal?.takeIf { it.isFinite() }?.let { bandBeforeFormat.format(it) }
             val afterText = bandAfterFormat.format(state.adjustedKrkte)
             val changeText = if (beforeText != null && binVal > 0.0) {
                 val pct = ((state.adjustedKrkte - binVal) / binVal) * 100.0
-                if (abs(pct) < 0.05) "No change" else String.format(Locale.ROOT, "%+.0f %%", pct)
+                when {
+                    abs(pct) < 0.05 -> "No change"
+                    abs(pct) < 0.95 -> String.format(Locale.ROOT, "%+.1f %%", pct)
+                    else -> String.format(Locale.ROOT, "%+.0f %%", pct)
+                }
             } else null
             listOf(
                 WriteBandValue(
@@ -122,7 +127,7 @@ private fun TqKrkteScreen(
                     after = afterText,
                     unit = "ms/%",
                     change = changeText,
-                    afterLabel = "Calculated",
+                    afterLabel = if (state.usesFgat0) "Calculated ${state.label}" else "Calculated",
                 )
             )
         }
@@ -565,7 +570,8 @@ private fun TqParameterRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(text = label, style = TqTheme.typography.bodyMedium, color = tq.text)
+            // The label gives way to the icon when the row is narrow.
+            Text(text = label, style = TqTheme.typography.bodyMedium, color = tq.text, modifier = Modifier.weight(1f, fill = false))
             InfoTooltip(title = label, text = tooltip)
         }
         TqPillField(
