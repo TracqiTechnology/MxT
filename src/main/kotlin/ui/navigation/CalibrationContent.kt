@@ -55,13 +55,11 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
     val lineColor = TqTheme.colors.line
     val torqueLabel = workflow.torquePillLabel()
     val timingLabel = workflow.timingPillLabel()
-    val torqueTimingSelected = if (selectedStep == CalibrationStepId.TORQUE_TIMING) {
-        val pills = listOf(torqueLabel, timingLabel)
-        val saved = navState.viewOf(CalibrationStepId.TORQUE_TIMING)
-        if (saved != null) {
-            pills.firstOrNull { pill -> saved.split(" / ").any { part -> matchesPillLabel(pill, part) } } ?: torqueLabel
-        } else torqueLabel
-    } else torqueLabel
+    // Timing until the user picks torque: the torque page publishes its recalculated KFMIOP axis as soon
+    // as it opens, and KFZWOP then refuses shared-axis writes until KFMIOP is written.
+    val savedPill = navState.viewOf(CalibrationStepId.TORQUE_TIMING)
+    val torqueTimingSelected =
+        if (savedPill != null && matchesPillLabel(torqueLabel, savedPill)) torqueLabel else timingLabel
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(

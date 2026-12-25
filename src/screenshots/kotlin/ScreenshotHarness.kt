@@ -546,7 +546,7 @@ private fun captureMe7Documentation() {
     }
 
     // KFMIOP + Boost Comparison + Write Confirmation dialog for KFMIOP on draft R1
-    captureScreen("workflow/me7-calibration.png") { AppBehindDialog(CalibrationStepId.TORQUE_TIMING) }
+    captureScreen("workflow/me7-calibration.png") { AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP") }
     captureInteractive(
         filename = "kfmiop_boost.png",
         waitMs = 600,
@@ -555,7 +555,7 @@ private fun captureMe7Documentation() {
             renderFor(scene, 600) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING)
+        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
     }
     captureInteractive(
         filename = "dialogs/write_confirmation.png",
@@ -565,7 +565,7 @@ private fun captureMe7Documentation() {
             renderFor(scene, 500) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING)
+        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
     }
 
     // KFMIRL, KFZWOP, KFZW (original beside calculated) + Knock overlay
@@ -577,7 +577,7 @@ private fun captureMe7Documentation() {
             renderFor(scene, 500) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING)
+        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
     }
     captureInteractive(
         filename = "kfzwop.png",
@@ -732,7 +732,7 @@ private fun captureMe7Documentation() {
             renderFor(scene, 600) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING)
+        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
     }
     write(stock)
     write(edited)
@@ -743,7 +743,7 @@ private fun captureMe7Documentation() {
         MxTApp(NavigationState().also { it.navigateToSimulate() })
     }
     captureScreen("workflow/me7-finish.png") {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING)
+        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         FinishDraftDialog(draft, onFinished = {}, onDismiss = {})
     }
     val finished = harnessDrafts.finish(draft, "Example calibration")
@@ -948,7 +948,7 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
     check(harnessLogs.list(car.id, 0).isEmpty())
     openDraft()
 
-    captureScreen("workflow/med17-calibration.png") { AppBehindDialog(CalibrationStepId.TORQUE_TIMING) }
+    captureScreen("workflow/med17-calibration.png") { AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFLMIOP") }
     captureScreen("med17/fueling_med17.png") { AppBehindDialog(CalibrationStepId.INJECTORS) }
 
     // Dual Injection: Port Injector tab (scaled constant computed)
@@ -978,7 +978,7 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
             renderFor(scene, 500) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING)
+        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
     }
     captureInteractive(
         filename = "med17/kfzwop_med17.png",

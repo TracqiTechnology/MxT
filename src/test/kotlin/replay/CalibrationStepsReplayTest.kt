@@ -75,7 +75,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.MAP_SENSOR -> inStepContent(hasTestTag("map-wizard-v1"))
                 CalibrationStepId.VE_MODEL -> inStepContent(hasTestTag("opt-title"))
                 CalibrationStepId.ALPHA_N -> inStepContent(hasText("WDKUGDN (Output)"))
-                CalibrationStepId.TORQUE_TIMING -> inStepContent(hasTestTag("kfmiop-write-button") or hasTestTag("kfmiop-platform-unsupported"))
+                CalibrationStepId.TORQUE_TIMING -> inStepContent(hasTestTag("kfzwop-map-at-rest"))
                 CalibrationStepId.SIGNAL_CHAIN -> inStepContent(hasTestTag("opt-title"))
                 CalibrationStepId.BOOST_REQUEST -> inStepContent(hasText("PLSOL", substring = true) or hasText("Requested Boost", substring = true))
                 CalibrationStepId.THROTTLE_HANDOFF -> inStepContent(hasText("Boost Chart"))
