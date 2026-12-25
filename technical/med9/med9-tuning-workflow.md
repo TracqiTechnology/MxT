@@ -180,7 +180,7 @@ LDRPID turns WOT logs into a linearized wastegate duty map. In the example XDF t
 
 1. Import WOT logs into the revision (see [Logs](#logs) for the columns).
 2. Views: **Measured** (WOT rows by duty and rpm, boost over duty, the non-linear and linear maps), **KFLDRL**, **KFLDIMX**, **Tracking** (requested and logged boost by rpm) and **PID gains**.
-3. *Write 2 maps to Rev. <n>* writes KFLDRL and KFLDIMX together. Untick a map to leave it.
+3. *Write 2 maps to Rev. <n>* writes KFLDRL and KFLDIMX together. Untick a map to leave it. **KFLDIMX from steady duty** (off by default) takes KFLDIMX from the duty the logs held on their boost request and keeps KFLDRL; **Invert through KFLDRL** does the same through the file's KFLDRL.
 
 After a turbo or wastegate change the stock KFLDRL no longer matches the hardware. Repeat the log, write and re-log cycle: each pass gives the next one cleaner data.
 

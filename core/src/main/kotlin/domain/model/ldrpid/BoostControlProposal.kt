@@ -12,17 +12,24 @@ import domain.model.optimizer.OptimizerCalculator.BoostControlMode
  * All maps are RPM on the y axis (KFLDRL x: controller duty, KFLDIMX x: relative boost request); a caller whose file
  * stores them turned round transposes before and after.
  *
- * | Strategy | KFLDRL | KFLDIMX |
- * |---|---|---|
- * | feed-forward (KFLDIMX the same at every rpm) | duty of the pulls on target, stepped off target | the file's |
- * | Bosch PID | linearization of the measured boost over duty | the linear boost lines, on the logs' load axis |
- * | Bosch PID, inverted through KFLDRL | the file's | steady duty on target, taken back through the file's KFLDRL |
+ * | Strategy | Options | KFLDRL | KFLDIMX |
+ * |---|---|---|---|
+ * | feed-forward (KFLDIMX the same at every rpm) | read neither | duty of the pulls on target, stepped off target | the file's |
+ * | Bosch PID | neither | linearization of the measured boost over duty | the linear boost lines, on the logs' load axis |
+ * | Bosch PID | KFLDIMX from steady duty | the file's | steady duty on target |
+ * | Bosch PID | inverted through KFLDRL | the file's | steady duty on target, taken back through the file's KFLDRL |
+ *
+ * The linearization has nothing to write when no rpm row can be linearized; the two steady-duty proposals have nothing
+ * without duty, or without enough rows on their boost request.
  */
 object BoostControlProposal {
 
     data class Options(
         val mode: BoostControlMode = BoostControlMode.AUTO,
-        /** Take the file's KFLDRL as the linearization and solve only KFLDIMX upstream of it (Bosch PID only). */
+        /**
+         * Take the file's KFLDRL as the linearization and solve only KFLDIMX upstream of it (Bosch PID only). It
+         * already starts from the steady duty, so [kfldimxFromSteadyDuty] changes nothing beside it.
+         */
         val invertThroughKfldrl: Boolean = false,
         val correctTo20C: Boolean = true,
         val wastegateSpringPsi: Double? = null,
@@ -32,11 +39,8 @@ object BoostControlProposal {
         val toleranceMbar: Double = 30.0,
         val overheadPercent: Double = 8.0,
         val minThrottleAngle: Double = 80.0,
-        /**
-         * On Bosch PID, offer KFLDIMX as the steady duty on target when no rpm row can be linearized. Off for Boost
-         * Control, which then says there is nothing to write.
-         */
-        val steadyStateKfldimxWhenUnlinearizable: Boolean = false
+        /** Take KFLDIMX from the steady duty on target and leave KFLDRL as the file has it (Bosch PID only). */
+        val kfldimxFromSteadyDuty: Boolean = false
     )
 
     data class Proposal(
@@ -110,7 +114,9 @@ object BoostControlProposal {
             allowExpandPastNative = options.allowExpandPastNative,
             maxEncodableX = options.maxEncodableX
         ).copy(logDiagnostics = previous.measured.logDiagnostics)
-        if (previous.strategy == BoostControlMode.FEED_FORWARD_PRECONTROL || options.invertThroughKfldrl) {
+        if (previous.strategy == BoostControlMode.FEED_FORWARD_PRECONTROL ||
+            options.invertThroughKfldrl || options.kfldimxFromSteadyDuty
+        ) {
             return previous.copy(measured = measured)
         }
         return linearized(measured, previous.rowsWithoutTans, previous.correctedTo20C)
@@ -150,39 +156,29 @@ object BoostControlProposal {
                 correctedTo20C = correctedTo20C
             )
         }
-        if (options.invertThroughKfldrl) {
-            val entries = wotEntries(values, options.minThrottleAngle)
-            val zeroDuty = OptimizerCalculator.isZeroWgdcCondition(entries)
-            val delta = if (zeroDuty || entries.isEmpty()) null else OptimizerCalculator.suggestKfldimxDelta(
-                entries, null, kfldimx, options.overheadPercent,
-                currentKfldrl = kfldrl, invertThroughKfldrl = true
-            )
-            val supported = delta?.sampleCounts?.any { row -> row.any { it > 0 } } == true
-            return Proposal(
-                strategy, measured,
-                kfldrl = kfldrl,
-                kfldimx = if (supported) delta!!.suggested else kfldimx,
-                proposesKfldrl = false,
-                proposesKfldimx = supported,
-                kfldrlNote = OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL,
-                kfldimxNote = if (zeroDuty) OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE else null,
-                kfldrlSampleCounts = kept(kfldrl),
-                kfldimxSampleCounts = if (supported) delta!!.sampleCounts else kept(kfldimx),
-                rowsWithoutTans = rowsWithoutTans,
-                correctedTo20C = correctedTo20C
-            )
+        if (!options.invertThroughKfldrl && !options.kfldimxFromSteadyDuty) {
+            return linearized(measured, rowsWithoutTans, correctedTo20C)
         }
-        val linear = linearized(measured, rowsWithoutTans, correctedTo20C)
-        if (!linear.nothingToWrite || !options.steadyStateKfldimxWhenUnlinearizable) return linear
+        val inverted = options.invertThroughKfldrl
         val entries = wotEntries(values, options.minThrottleAngle)
-        if (entries.isEmpty() || OptimizerCalculator.isZeroWgdcCondition(entries)) return linear
-        val delta = OptimizerCalculator.suggestKfldimxDelta(entries, null, kfldimx, options.overheadPercent)
-        if (delta.sampleCounts.none { row -> row.any { it > 0 } }) return linear
-        return linear.copy(
+        val zeroDuty = OptimizerCalculator.isZeroWgdcCondition(entries)
+        val delta = if (zeroDuty || entries.isEmpty()) null else OptimizerCalculator.suggestKfldimxDelta(
+            entries, null, kfldimx, options.overheadPercent,
+            currentKfldrl = kfldrl.takeIf { inverted }, invertThroughKfldrl = inverted
+        )
+        val supported = delta?.sampleCounts?.any { row -> row.any { it > 0 } } == true
+        return Proposal(
+            strategy, measured,
             kfldrl = kfldrl,
-            kfldimx = delta.suggested,
-            proposesKfldimx = true,
-            kfldimxSampleCounts = delta.sampleCounts
+            kfldimx = if (supported) delta!!.suggested else kfldimx,
+            proposesKfldrl = false,
+            proposesKfldimx = supported,
+            kfldrlNote = OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL.takeIf { inverted },
+            kfldimxNote = OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE.takeIf { zeroDuty },
+            kfldrlSampleCounts = kept(kfldrl),
+            kfldimxSampleCounts = if (supported) delta!!.sampleCounts else kept(kfldimx),
+            rowsWithoutTans = rowsWithoutTans,
+            correctedTo20C = correctedTo20C
         )
     }
 

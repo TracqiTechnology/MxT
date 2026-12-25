@@ -30,8 +30,24 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
         row = kfldrl.yAxis.indices.first { kfldrl.yAxis[it] >= 3000.0 }
         rpm = kfldrl.yAxis[row].toInt()
         val duties = kfldrl.xAxis.filter { it > 0.0 && it <= 95.0 }
+        importLog(
+            "pull.csv",
+            buildList {
+                var time = 0
+                duties.forEach { duty ->
+                    repeat(6) { add("${time++ / 10.0},$rpm,95,1000,$duty,${(1300 + duty * 10).toInt()},1900") }
+                }
+                // The next rpm up holds one boost whatever the duty: there is nothing there to linearize.
+                duties.take(3).forEach { duty ->
+                    repeat(6) { add("${time++ / 10.0},${kfldrl.yAxis[row + 1].toInt()},95,1000,$duty,1500,1900") }
+                }
+            }
+        )
+    }
+
+    private fun importLog(name: String, rows: List<String>) {
         val directory = File.createTempFile("mxt-boost-", "").apply { delete(); mkdirs(); deleteOnExit() }
-        val log = File(directory, "pull.csv")
+        val log = File(directory, name)
         log.writeText(
             buildString {
                 appendLine("DS1 firmware:test,MED17")
@@ -39,14 +55,7 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
                     "Time(s),Engine speed(nmot_w) (1/min),Throttle(wdkba) (%),Baro(pu_w) (hPa),WGDC(tvldste_w) (%)," +
                         "Manifold abs press(psrg_w) (hPa),Requested pressure(pvds_w) (hPa)"
                 )
-                var time = 0
-                duties.forEach { duty ->
-                    repeat(6) { appendLine("${time++ / 10.0},$rpm,95,1000,$duty,${(1300 + duty * 10).toInt()},1900") }
-                }
-                // The next rpm up holds one boost whatever the duty: there is nothing there to linearize.
-                duties.take(3).forEach { duty ->
-                    repeat(6) { appendLine("${time++ / 10.0},${kfldrl.yAxis[row + 1].toInt()},95,1000,$duty,1500,1900") }
-                }
+                rows.forEach(::appendLine)
             }
         )
         log.deleteOnExit()
@@ -144,6 +153,44 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
             val bytes = z.address until z.address + z.rowCount * z.columnCount * (z.sizeBits / 8)
             assertTrue(bytes.any { before[it] != after[it] }, "$slot was not written")
         }
+    }
+
+    @Test
+    fun `KFLDIMX from steady duty is written alone, and the inversion disables the choice`() {
+        // Twelve rows that hold their request of 1900 mbar at 60 % duty.
+        importLog("held.csv", List(12) { "${it / 10.0},$rpm,95,1000,60,1900,1900" })
+        val before = tempBinFile.readBytes()
+        runComposeUiTest {
+            open()
+            onNodeWithTag("ldrpid-kfldimx-steady-duty").assertIsOff().assertIsEnabled()
+
+            onNodeWithTag("ldrpid-kfldimx-steady-duty").performClick()
+            waitUntil(timeoutMillis = 30_000) { count("Write KFLDIMX to Rev. 1") == 1 }
+            onNodeWithTag("ldrpid-kfldimx-steady-duty").assertIsOn()
+            onNodeWithTag("ldrpid-write-kfldrl-tick").assertDoesNotExist()
+
+            onNodeWithTag("ldrpid-invert-kfldrl").performClick()
+            waitForIdle()
+            onNodeWithTag("ldrpid-kfldimx-steady-duty").assertIsOn().assertIsNotEnabled()
+            onNodeWithTag("ldrpid-invert-kfldrl").performClick()
+            waitUntil(timeoutMillis = 30_000) { count("Write KFLDIMX to Rev. 1") == 1 }
+
+            onNodeWithText("Write KFLDIMX to Rev. 1").performClick()
+            waitForIdle()
+            mainClock.autoAdvance = false
+            onNode(hasText("Yes") or hasText("Write anyway")).performClick()
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("Written successfully").assertExists()
+            mainClock.autoAdvance = true
+        }
+        val after = tempBinFile.readBytes()
+        fun changed(slot: CalibrationMapSlot): Boolean {
+            val z = selectedMap(slot)!!.first.zAxis
+            return (z.address until z.address + z.rowCount * z.columnCount * (z.sizeBits / 8))
+                .any { before[it] != after[it] }
+        }
+        assertTrue(changed(CalibrationMapSlot.KFLDIMX), "KFLDIMX was not written")
+        assertTrue(!changed(CalibrationMapSlot.KFLDRL), "KFLDRL was written")
     }
 
     @Test

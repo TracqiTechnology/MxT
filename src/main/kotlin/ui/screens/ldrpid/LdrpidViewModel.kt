@@ -47,6 +47,9 @@ internal const val LDRPID_NOTHING_TO_WRITE =
 internal const val LDRPID_NOTHING_ON_REQUEST =
     "no full-throttle row of these logs has a boost request to tune against."
 
+internal const val LDRPID_NOTHING_STEADY =
+    "fewer than 10 full-throttle rows of these logs are on their boost request."
+
 /** The views of the Boost Control page, in the order of its pills. */
 enum class BoostControlView(val label: String) {
     MEASURED("Measured"),
@@ -118,6 +121,7 @@ data class LdrpidUiState(
     val filterSpoolTransients: Boolean = false,
     val wastegateSpringPsiText: String = "",
     val invertThroughKfldrl: Boolean = false,
+    val kfldimxFromSteadyDuty: Boolean = false,
     val correctAt20C: Boolean = true,
     // Derived calculation outputs
     val proposal: BoostControlProposal.Proposal? = null,
@@ -153,7 +157,11 @@ data class LdrpidUiState(
     val rowsWithoutTans: Int get() = proposal?.rowsWithoutTans ?: 0
     /** The maps are the linearization of the measured table, so what became of its rows is what the tuner sees. */
     val linearizes: Boolean
-        get() = proposal?.strategy == BoostControlMode.BOSCH_LINEARIZED_PID && !invertThroughKfldrl
+        get() = proposal?.strategy == BoostControlMode.BOSCH_LINEARIZED_PID &&
+            !invertThroughKfldrl && !kfldimxFromSteadyDuty
+    /** The inversion already starts from the steady duty, and a feed-forward tune keeps KFLDIMX. */
+    val steadyDutyApplies: Boolean
+        get() = !invertThroughKfldrl && proposal?.strategy != BoostControlMode.FEED_FORWARD_PRECONTROL
     /** There is something to write for [map]: the strategy proposes it or the tuner typed over it. */
     fun proposes(map: BoostMap): Boolean = proposal != null && when (map) {
         BoostMap.KFLDRL -> proposal.proposesKfldrl || editedKfldrl != null
@@ -200,7 +208,8 @@ data class LdrpidUiState(
         get() = when {
             linearizes -> LDRPID_NOTHING_TO_WRITE
             proposal?.kfldimxNote == OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE -> OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE
-            else -> LDRPID_NOTHING_ON_REQUEST
+            proposal?.strategy == BoostControlMode.FEED_FORWARD_PRECONTROL -> LDRPID_NOTHING_ON_REQUEST
+            else -> LDRPID_NOTHING_STEADY
         }
     val canWriteKfldrlBase: Boolean
         get() = writeBlockReason == null && binLoaded && kfldrlConfigured && hasMeasuredCoverage && kfldrlShapeMatches
@@ -315,6 +324,11 @@ class LdrpidViewModel(
 
     fun setInvertThroughKfldrl(enabled: Boolean) {
         _uiState.update { it.copy(invertThroughKfldrl = enabled, writeOutcome = null) }
+        maybeTriggerLogLoad()
+    }
+
+    fun setKfldimxFromSteadyDuty(enabled: Boolean) {
+        _uiState.update { it.copy(kfldimxFromSteadyDuty = enabled, writeOutcome = null) }
         maybeTriggerLogLoad()
     }
 
@@ -683,6 +697,7 @@ class LdrpidViewModel(
                 state.filterSpoolTransients.toString(),
                 state.parsedSpringPsi?.toString() ?: "auto",
                 state.invertThroughKfldrl.toString(),
+                state.kfldimxFromSteadyDuty.toString(),
                 state.correctAt20C.toString()
             ).joinToString("|")
 
@@ -752,6 +767,7 @@ class LdrpidViewModel(
                 filterSpoolTransients = state.filterSpoolTransients,
                 allowExpandKfldimxAxis = state.allowExpandKfldimxAxis,
                 invertThroughKfldrl = state.invertThroughKfldrl,
+                kfldimxFromSteadyDuty = state.kfldimxFromSteadyDuty,
                 correctAt20C = state.correctAt20C,
                 carIs5120 = session.settings.hack5120.value
             )
@@ -777,6 +793,7 @@ class LdrpidViewModel(
         val filterSpoolTransients: Boolean,
         val allowExpandKfldimxAxis: Boolean,
         val invertThroughKfldrl: Boolean,
+        val kfldimxFromSteadyDuty: Boolean,
         val correctAt20C: Boolean,
         val carIs5120: Boolean
     )
@@ -821,6 +838,7 @@ class LdrpidViewModel(
                         kfldimx = imxWorking,
                         options = BoostControlProposal.Options(
                             invertThroughKfldrl = req.invertThroughKfldrl,
+                            kfldimxFromSteadyDuty = req.kfldimxFromSteadyDuty,
                             correctTo20C = req.correctAt20C,
                             wastegateSpringPsi = req.parsedSpringPsi,
                             filterTransients = req.filterSpoolTransients,
@@ -908,6 +926,7 @@ class LdrpidViewModel(
             kfldimx = if (imxRpmOnX) Map3d.transpose(kfldimxDef.second) else kfldimxDef.second,
             options = BoostControlProposal.Options(
                 invertThroughKfldrl = state.invertThroughKfldrl,
+                kfldimxFromSteadyDuty = state.kfldimxFromSteadyDuty,
                 wastegateSpringPsi = state.parsedSpringPsi,
                 allowExpandPastNative = state.allowExpandKfldimxAxis,
                 maxEncodableX = imxPressureAxis?.let { session.binWriter.encodableRange(it)?.endInclusive }
@@ -942,7 +961,8 @@ class LdrpidViewModel(
     private fun clearStaleNothingToWriteRefusal(state: LdrpidUiState): LdrpidUiState {
         if (state.nothingToWrite) return state
         val refusals = listOf(
-            LDRPID_NOTHING_TO_WRITE, LDRPID_NOTHING_ON_REQUEST, OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE
+            LDRPID_NOTHING_TO_WRITE, LDRPID_NOTHING_ON_REQUEST, LDRPID_NOTHING_STEADY,
+            OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE
         ).map { BinWriteOutcome.Error(it) }
         return state.copy(
             writeKfldrlOutcome = if (state.writeKfldrlOutcome in refusals) null else state.writeKfldrlOutcome,

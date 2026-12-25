@@ -977,7 +977,9 @@ The linearized duty cycle is proposed in **KFLDRL**, beside the table in the fil
 
 <img src="/documentation/images/ldrpid_kfldrl.png" alt="Boost Control, KFLDRL: the table in the file beside the calculated one" width="800">
 
-For feed-forward pre-control, MxT also proposes a new **KFLDIMX** and x-axis based on estimations from the linearized boost table. This is a ballpark — a starting point for the feed-forward map, not a finished product. Expect to iterate. **Invert through KFLDRL** and, for a file that defines the axis twice, the axis choice are in the write band.
+For feed-forward pre-control, MxT also proposes a new **KFLDIMX** and x-axis based on estimations from the linearized boost table. This is a ballpark — a starting point for the feed-forward map, not a finished product. Expect to iterate. For a file that defines the axis twice, the axis choice is in the write band.
+
+**KFLDIMX from steady duty** (in the write band, off by default, for a car that runs the Bosch PID) takes KFLDIMX from the duty your logs held while they were on the boost request, with 8 % over it, and leaves KFLDRL as the file has it. It needs at least ten full-throttle rows within 50 mbar of the request. **Invert through KFLDRL** also starts from that duty, taken back through the file's KFLDRL, so the steady-duty choice is off while it is ticked.
 
 Both maps are written into the draft together from the band: **Write 2 maps to Rev. 1**. Untick a map to leave it as it is.
 

@@ -402,6 +402,8 @@ The algorithm fits a one-dimensional polynomial to the duty cycle vs. boost rela
 | `wdkba` | Throttle plate angle (%) |
 | `tvldste_w` (or `ldtvm_w`) | Final wastegate duty cycle (%) |
 | `gangi` | Selected gear |
+| `tans` | Intake air temperature (°C), optional, for **At 20 °C** |
+| `plsolr_w` | Relative boost request (mbar), optional |
 
 MxT's adapter layer handles the translation from DS1 signal names to the internal equivalents automatically. DS1 logs are detected by themselves and need no log header setup.
 
@@ -415,11 +417,15 @@ Then wait. Parsing thousands of WOT data points and fitting the polynomial takes
 
 **Measured** counts the full-throttle rows by duty and rpm. Pick an rpm to see its boost over duty against the request, in mbar absolute. Under the chart are the measured table (**Non-Linear Boost**, which you can edit) and the **Linear Boost** table derived from it, both in psi over ambient.
 
-MED17 logs are used as logged: intake air temperature is not read from them yet, so there is no 20 °C correction.
+**At 20 °C** (under **Options**, on by default) corrects each logged boost to a 20 °C intake with the logged `tans` before the rows are pooled. Only the boost over ambient is corrected. If no log has `tans`, the rows are used as logged. If only some have it, the rows without it are left out and counted.
 
 The linearized duty cycle is proposed in **KFLDRL**, beside the table in the file. It may not be perfect out of the box — boost control linearization is sensitive to exhaust housing characteristics, wastegate spring rates, and turbo-to-turbo variation. Some manual adjustment is usually needed to get the final result dialed in.
 
-For feed-forward pre-control, MxT also proposes a new **KFLDIMX** and x-axis based on estimations from the linearized boost table. This is a ballpark — a starting point for the feed-forward map, not a finished product. Expect to iterate. Both maps are written into the draft together from the band: **Write 2 maps to Rev. 1**. Untick a map to leave it as it is.
+For feed-forward pre-control, MxT also proposes a new **KFLDIMX** and x-axis based on estimations from the linearized boost table. This is a ballpark — a starting point for the feed-forward map, not a finished product. Expect to iterate.
+
+**KFLDIMX from steady duty** (in the write band, off by default, for a car that runs the Bosch PID) takes KFLDIMX from the duty your logs held while they were on the boost request, with 8 % over it, and leaves KFLDRL as the file has it. It needs at least ten full-throttle rows within 50 mbar of the request. **Invert through KFLDRL** also starts from that duty, taken back through the file's KFLDRL, so the steady-duty choice is off while it is ticked.
+
+Both maps are written into the draft together from the band: **Write 2 maps to Rev. 1**. Untick a map to leave it as it is.
 
 **Tracking** shows requested and logged boost by rpm with the signed error. **PID gains** suggests new KFLDRQ0, KFLDRQ1 and KFLDRQ2 values where the file has those maps.
 

@@ -110,24 +110,78 @@ class BoostControlProposalTest {
         assertEquals(OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE, proposal.kfldimxNote)
     }
 
+    private val fromSteadyDuty = BoostControlProposal.Options(kfldimxFromSteadyDuty = true)
+
     @Test
-    fun `rows that cannot be linearized give nothing, or the steady duty when asked for`() {
+    fun `from the steady duty KFLDIMX is the Optimizer's even where the rows could be linearized`() {
+        val proposal = BoostControlProposal.propose(log(rising), kfldrl, pidKfldimx, fromSteadyDuty)
+
+        val expected = OptimizerCalculator.suggestKfldimxDelta(entries(rising), null, pidKfldimx, 8.0)
+        assertSameMap(expected.suggested, proposal.kfldimx)
+        assertSameMap(kfldrl, proposal.kfldrl)
+        assertTrue(proposal.proposesKfldimx)
+        assertFalse(proposal.proposesKfldrl)
+        // 80 % held 1000 mbar, on its request: that duty and the 8 % over it.
+        assertEquals(86.4, proposal.kfldimx.zAxis[0][4], 1e-9)
+    }
+
+    @Test
+    fun `rows that cannot be linearized give nothing, and the steady duty when that is asked for`() {
         // One duty per rpm: no curve to linearize.
         val oneDuty = rpm.flatMap { at -> List(12) { Row(at, 60.0, 800.0, 800.0) } }
 
         val plain = BoostControlProposal.propose(log(oneDuty), kfldrl, pidKfldimx)
-        val steady = BoostControlProposal.propose(
-            log(oneDuty), kfldrl, pidKfldimx,
-            BoostControlProposal.Options(steadyStateKfldimxWhenUnlinearizable = true)
-        )
+        val steady = BoostControlProposal.propose(log(oneDuty), kfldrl, pidKfldimx, fromSteadyDuty)
 
         assertTrue(plain.nothingToWrite)
         assertTrue(steady.proposesKfldimx)
         assertFalse(steady.proposesKfldrl)
-        assertSameMap(
-            OptimizerCalculator.suggestKfldimxDelta(entries(oneDuty), null, pidKfldimx, 8.0).suggested,
-            steady.kfldimx
+        assertEquals(64.8, steady.kfldimx.zAxis[0][3], 1e-9)
+    }
+
+    @Test
+    fun `an edited measured table leaves the steady duty proposal as it was`() {
+        val proposal = BoostControlProposal.propose(log(rising), kfldrl, pidKfldimx, fromSteadyDuty)
+        val measured = proposal.measured.nonLinearOutput
+        val edited = Map3d(
+            measured.xAxis, measured.yAxis,
+            Array(measured.zAxis.size) { r -> Array(measured.zAxis[r].size) { c -> measured.zAxis[r][c] + c } }
         )
+
+        val again = BoostControlProposal.repropose(proposal, edited, kfldrl, pidKfldimx, fromSteadyDuty)
+
+        assertSameMap(proposal.kfldimx, again.kfldimx)
+        assertSameMap(kfldrl, again.kfldrl)
+        assertFalse(again.proposesKfldrl)
+    }
+
+    @Test
+    fun `from the steady duty with no duty at all there is nothing to write`() {
+        val flat = rising.map { it.copy(duty = 0.0) }
+
+        val proposal = BoostControlProposal.propose(log(flat), kfldrl, pidKfldimx, fromSteadyDuty)
+
+        assertTrue(proposal.nothingToWrite)
+        assertEquals(OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE, proposal.kfldimxNote)
+    }
+
+    @Test
+    fun `the steady duty option changes nothing beside the inversion or on a feed-forward tune`() {
+        val values = log(rising)
+        val inverted = BoostControlProposal.Options(invertThroughKfldrl = true)
+
+        val alone = BoostControlProposal.propose(values, kfldrl, pidKfldimx, inverted)
+        val both = BoostControlProposal.propose(
+            values, kfldrl, pidKfldimx, inverted.copy(kfldimxFromSteadyDuty = true)
+        )
+        val feedForward = BoostControlProposal.propose(values, kfldrl, feedForwardKfldimx)
+        val feedForwardAsked = BoostControlProposal.propose(values, kfldrl, feedForwardKfldimx, fromSteadyDuty)
+
+        assertSameMap(alone.kfldimx, both.kfldimx)
+        assertEquals(alone.kfldrlNote, both.kfldrlNote)
+        assertSameMap(feedForward.kfldrl, feedForwardAsked.kfldrl)
+        assertSameMap(feedForward.kfldimx, feedForwardAsked.kfldimx)
+        assertTrue(feedForwardAsked.proposesKfldrl)
     }
 
     @Test

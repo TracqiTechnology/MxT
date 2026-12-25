@@ -8,6 +8,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import data.project.draft.WriteTarget
 import di.rememberLdrpidViewModel
@@ -233,7 +239,30 @@ private fun MapChoices(state: LdrpidUiState, vm: LdrpidViewModel) {
         "Invert through KFLDRL", state.invertThroughKfldrl, vm::setInvertThroughKfldrl,
         Modifier.testTag("ldrpid-invert-kfldrl")
     )
+    SteadyDutyChoice(state, vm)
     KfldimxAxisChoice(state, vm::chooseKfldimxAxis)
+}
+
+/** KFLDIMX from the duty the pulls on target held, instead of the linearization. Off where it would change nothing. */
+@Composable
+private fun SteadyDutyChoice(state: LdrpidUiState, vm: LdrpidViewModel) {
+    val label = "KFLDIMX from steady duty"
+    val tag = Modifier.testTag("ldrpid-kfldimx-steady-duty")
+    if (state.steadyDutyApplies) {
+        LabelledCheckbox(label, state.kfldimxFromSteadyDuty, vm::setKfldimxFromSteadyDuty, tag)
+    } else {
+        Row(
+            tag.semantics(mergeDescendants = true) {
+                role = Role.Checkbox
+                toggleableState = ToggleableState(state.kfldimxFromSteadyDuty)
+                disabled()
+            }.heightIn(min = 44.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(state.kfldimxFromSteadyDuty, onCheckedChange = null, enabled = false)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = TqTheme.colors.text2)
+        }
+    }
 }
 
 @Composable
