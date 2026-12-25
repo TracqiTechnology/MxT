@@ -87,7 +87,8 @@ internal fun ComposeUiTest.openStep(step: CalibrationStepId, view: String? = nul
 
 /**
  * Clicks an inner view/tab [label] inside the open page. Scopes to `"step-content"` when present
- * so step-tab labels (e.g. "Boost Control", "VE Model", "Fueling") do not collide with inner tabs.
+ * so step-tab labels (e.g. "Boost Control", "VE Model", "Fueling") do not collide with inner tabs. The rail is
+ * never searched: its "How to use" footer carries the open page's name, and a click on it opens a browser.
  */
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeUiTest.openView(label: String) {
@@ -95,7 +96,7 @@ internal fun ComposeUiTest.openView(label: String) {
     val scope = if (inStepContent) {
         hasAnyAncestor(hasTestTag("step-content")) or hasAnyAncestor(hasTestTag("step-views"))
     } else {
-        SemanticsMatcher("any") { true }
+        !hasAnyAncestor(hasTestTag("project-rail"))
     }
     val named = scope and hasText(label) and hasClickAction()
     val page = scope and SemanticsMatcher("a page with $label on it") { node ->
