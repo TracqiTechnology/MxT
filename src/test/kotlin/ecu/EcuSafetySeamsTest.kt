@@ -237,8 +237,11 @@ class EcuSafetySeamsTest {
             waitForIdle()
 
             onNodeWithTag("ldrpid-platform-unsupported").assertExists()
-            onNodeWithText("Write KFLDRL to Rev. 1").assertIsNotEnabled()
-            onNodeWithText("Write KFLDIMX to Rev. 1").assertIsNotEnabled()
+            onNodeWithText("Write 2 maps to Rev. 1").assertIsNotEnabled()
+            onNodeWithText("Write KFLDRL to Rev. 1").assertDoesNotExist()
+            onNodeWithText("Write KFLDIMX to Rev. 1").assertDoesNotExist()
+            onNodeWithTag("ldrpid-write-kfldrl-tick").assertDoesNotExist()
+            onNodeWithTag("ldrpid-write-kfldimx-tick").assertDoesNotExist()
         }
     }
 
