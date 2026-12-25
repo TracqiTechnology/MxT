@@ -3,6 +3,7 @@ package ui.screens.torquetiming
 import data.adapter.FileBinWriteGateway
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
+import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.project.CarContext
 import data.project.draft.Draft
@@ -91,6 +92,35 @@ class TorqueTimingWriteProofTest {
         return koinApp to (ttVm to cal)
     }
 
+    /**
+     * The bytes of a write, checked by the test's own reader of the definition: nothing outside the cells and breakpoints
+     * of the written maps changes, and each of those reads back within one count of what was asked for.
+     * Returns the titles of the written maps.
+     */
+    private fun assertBytes(xdf: File, before: ByteArray, after: ByteArray, batch: List<Pair<TableDefinition, Map3d>>): List<String> {
+        val raw = RawXdf(xdf)
+        val allowed = HashSet<Int>()
+        val titles = batch.map { (definition, asked) ->
+            val table = raw.tables.first { it.title == definition.tableName && it.z.address == definition.zAxis.address }
+            listOfNotNull(table.z, table.x, table.y).forEach { axis -> axis.bytes?.forEach(allowed::add) }
+            val cells = table.z.values(after).flatten()
+            val wanted = asked.zAxis.flatMap { it.asList() }
+            assertEquals(wanted.size, cells.size, "${table.name}: cells")
+            val step = table.z.oneCount(after)
+            wanted.indices.forEach { assertTrue(kotlin.math.abs(wanted[it] - cells[it]) <= step, "${table.name} cell $it") }
+            for ((axis, breakpoints) in listOf(table.x to asked.xAxis, table.y to asked.yAxis)) {
+                if (axis?.address == null || breakpoints.isEmpty()) continue
+                val stored = axis.values(after).flatten()
+                val axisStep = axis.oneCount(after)
+                breakpoints.indices.forEach { assertTrue(kotlin.math.abs(breakpoints[it] - stored[it]) <= axisStep, "${table.name} breakpoint $it") }
+            }
+            table.name
+        }
+        val stray = SweepOracles.nonChecksumChangedOffsets(before, after).filter { it !in allowed }
+        assertEquals(emptyList(), stray, "no byte outside the written maps may change")
+        return titles
+    }
+
     @Test
     fun `me7 single-cell KFZW edit changes only that 1 byte plus checksums`(@TempDir tmp: File) = runTest {
         val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
@@ -173,9 +203,8 @@ class TorqueTimingWriteProofTest {
 
             assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             val after = draftBin.readBytes()
-            val allowedOffsets = batch.flatMap { (def, _) -> SweepOracles.ownedRanges(def) }.flatMap { it }.toSet()
-            val stray = SweepOracles.nonChecksumChangedOffsets(before, after).filter { it !in allowedOffsets }
-            assertEquals(emptyList(), stray, "Zero non-checksum stray bytes allowed outside batch ranges")
+            val titles = assertBytes(xdf, before, after, batch)
+            println("ME7 written: " + titles.sorted())
 
             // Verify KFMI_UM follows written KFMIOP via independent RawXdf
             val rawXdf = RawXdf(xdf)
@@ -249,9 +278,8 @@ class TorqueTimingWriteProofTest {
             assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
 
             val after = draftBin.readBytes()
-            val allowedOffsets = batch.flatMap { (def, _) -> SweepOracles.ownedRanges(def) }.flatMap { it }.toSet()
-            val stray = SweepOracles.nonChecksumChangedOffsets(before, after).filter { it !in allowedOffsets }
-            assertEquals(emptyList(), stray, "MED9 write must leave zero stray bytes")
+            val titles = assertBytes(xdf, before, after, batch)
+            println("MED9 written: " + titles.sorted())
 
             // Independent big-endian RawXdf readback check of KFMIRL peak load
             val rawXdf = RawXdf(xdf)
@@ -275,33 +303,34 @@ class TorqueTimingWriteProofTest {
         val (ttVm, cal) = pair
         try {
             val tables = cal.state.value.tables
-            cal.assignSlot(CalibrationMapSlot.KFMIOP, tables.first { it.first.tableDescription.contains("KFLMIOP", true) || it.first.tableName.contains("Opt eng tq", true) })
-            cal.assignSlot(CalibrationMapSlot.KFMIRL, tables.first { it.first.tableDescription.contains("KFLMIRL", true) || it.first.tableName.contains("Tgt filling", true) })
+            // By exact title: the definition also lists each map's two axis records under titles that start the same.
+            cal.assignSlot(CalibrationMapSlot.KFMIOP, tables.single { it.first.tableName == "Opt eng tq" })
+            cal.assignSlot(CalibrationMapSlot.KFMIRL, tables.single { it.first.tableName == "Tgt filling" })
             cal.assignSlot(CalibrationMapSlot.KFZWOP, tables.first { it.first.tableDescription.contains("TrqMod_agOpt_GM", true) })
-            val zwSlots = ttVm.kfzw!!.uiState.value.discoveredDs1Maps
-            if (zwSlots.isNotEmpty()) {
-                cal.replaceAllKfzwSwitchMaps(zwSlots)
-            }
+            advanceUntilIdle()
+            ttVm.discoverAllKfzwSwitchMaps()
+            advanceUntilIdle()
+            ttVm.setKfzwMultiSwitch(true)
             advanceUntilIdle()
 
             // Rescale target + MDNORM
-            val curMd = ttVm.kfmiop!!.uiState.value.currentMdnormNm ?: return@runTest
+            val curMd = assertNotNull(ttVm.kfmiop!!.uiState.value.currentMdnormNm)
             ttVm.updateDesiredMaxMapPressure("3500")
             ttVm.updateDesiredMaxBoostPressure("3000")
             ttVm.updateTargetMdnormText((curMd + 150.0).toInt().toString())
             ttVm.requestWrite()
             val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
             val batch = pending.plan.buildBatch()
-            batch.filter { (_, m) -> m.xAxis.any { !it.isFinite() } || m.yAxis.any { !it.isFinite() } }.forEach { (d, m) ->
-                println("DBG " + d.tableName + " x=" + d.xAxis + " y=" + d.yAxis + " | " + m.xAxis.toList().take(4) + " | " + m.yAxis.toList().take(4))
-            }
             assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
 
-            val after = draftBin.readBytes()
-            val allowedOffsets = batch.flatMap { (def, _) -> SweepOracles.ownedRanges(def) }.flatMap { it }.toSet()
-            val stray = SweepOracles.nonChecksumChangedOffsets(before, after).filter { it !in allowedOffsets }
-            assertEquals(emptyList(), stray, "MED17 write must leave zero stray bytes")
-            assertTrue(batch.size >= 27, "Expected >= 27 raw table entries written on MED17 DS1")
+            val titles = assertBytes(xdf, before, draftBin.readBytes(), batch)
+            // The page's own 27 maps (MDNORM is one map at several addresses); the rest of the batch shares their axes.
+            val main = "Ignition GDI ex cam control/std valve lift (MAIN)"
+            val expected = listOf("Opt eng tq", "Tgt filling", "Max indexed eng tq for tq normalization") +
+                listOf("", " BDE must be able to SRE", " BDE op", " SRE op").map { "Opt model ref ignition$it" } +
+                listOf("Gasoline", "Ethanol").flatMap { fuel -> (0..9).map { "$main $fuel $it" } }
+            assertEquals(27, expected.size)
+            assertEquals(emptyList(), expected - titles.toSet(), "maps the page did not write")
         } finally {
             koinApp.close()
         }
