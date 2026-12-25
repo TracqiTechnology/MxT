@@ -374,10 +374,12 @@ private fun TargetAndAxesPlate(
                     modifier = Modifier.weight(1.2f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
+                    // Wraps at narrow widths, where the button and the checkbox do not fit beside the heading.
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Kicker("Target (Desired)")
                         Row(
@@ -778,7 +780,8 @@ private fun TorqueTimingWriteBand(
                 what = knock.what,
                 target = writeTarget,
                 enabled = knock.canWrite,
-                values = listOf(
+                // No numbers before there is knock to take out.
+                values = if (knock.mapCount == 0) emptyList() else listOf(
                     WriteBandValue(
                         label = "Largest change",
                         before = "0.00",
