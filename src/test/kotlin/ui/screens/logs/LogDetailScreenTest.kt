@@ -7,9 +7,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.logs.ImportResult
 import data.logs.RevisionLogAnalyzer
@@ -22,7 +25,7 @@ import di.LocalMxTKoin
 import di.fakeMxTModule
 import domain.port.DefaultDispatcherProvider
 import domain.port.DispatcherProvider
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Test
@@ -60,7 +63,7 @@ class LogDetailScreenTest {
     }
 
     @Test
-    fun `Used by displays concrete per-step contributions on real ME7 log and opens VE_MODEL`() {
+    fun `Used by states each tool's own WOT count on a real ME7 log and its links open the step`() {
         val store = ProjectStore(File(tempDir, "store-me7"))
         val customer = store.addCustomer("You")
         val car0 = store.createCar(
@@ -107,17 +110,21 @@ class LogDetailScreenTest {
                 onNodeWithTag("log-linked-definitions-value").assertTextContains("The set Rev. 0 was built with")
                 onNodeWithTag("log-linked-definitions-how").assertTextContains(me7Xdf.name)
 
-                onNodeWithTag("log-used-by-ldrpid").assertTextContains("778 WOT rows →", substring = true)
-                onNodeWithTag("log-used-by-kfzw").assertTextContains("223 knock of 7,224 rows →", substring = true)
-                onNodeWithTag("log-used-by-closed-loop").assertTextContains("7,224 closed-loop rows →", substring = true)
+                // Counted from the CSV: 7,224 data rows, 778 of them with wdkba of 80 or more.
+                waitUntil(timeoutMillis = 30_000) {
+                    onAllNodes(hasTestTag("log-used-by-ldrpid") and hasText("778 WOT rows", substring = true))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                onNodeWithTag("log-used-by-optimizer").assertTextContains("778 WOT rows →", substring = true)
+                // These tools have no WOT count on their page: only what was read is claimed.
+                onNodeWithTag("log-used-by-closed-loop").assertTextContains("7,224 rows read →", substring = true)
+                onNodeWithTag("log-used-by-kfzw").assertTextContains("7,224 rows read →", substring = true)
                 onNodeWithTag("log-used-by-wdkugdn").assertTextContains("No wnwsrm_w →", substring = true)
 
-                onNodeWithTag("log-used-by-ve-model").assertTextContains("VE Model", substring = true)
-                onNodeWithTag("log-used-by-ve-model").assertTextContains("778 WOT rows →", substring = true)
-                onNodeWithTag("log-used-by-ve-model").performClick()
+                onNodeWithTag("log-used-by-closed-loop").performScrollTo().performClick()
                 waitForIdle()
 
-                assertEquals(CalibrationStepId.VE_MODEL, nav.stepOf(ecu.api.EcuWorkflowDescriptor.CalibrationGroupId.AIR_MODEL, emptyList()))
+                assertEquals(CarSection.Calibration(CalibrationGroupId.FUELING), nav.carSection)
             }
         } finally {
             koinApp.close()

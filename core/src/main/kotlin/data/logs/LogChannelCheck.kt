@@ -93,6 +93,9 @@ object LogChannelCheck {
             listOf(Me7LogFileContract.SETPOINT_WORD_LABEL, Me7LogFileContract.SETPOINT_BYTE_LABEL, col(Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER)),
         )
         val stft = ChannelRequirement(col(Me7LogFileContract.Header.STFT_COLUMN_HEADER), listOf(col(Me7LogFileContract.Header.STFT_COLUMN_HEADER), "fr_w", "frm_w"))
+        // The Optimizer's parser takes the profile's own setpoint and requested load, and reads no file without them.
+        val requestedPressure = ChannelRequirement(col(Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER), listOf(col(Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER)))
+        val requestedLoad = ChannelRequirement(col(Me7LogFileContract.Header.REQUESTED_LOAD_HEADER), listOf(col(Me7LogFileContract.Header.REQUESTED_LOAD_HEADER)))
         val mafV = ChannelRequirement(col(Me7LogFileContract.Header.MAF_VOLTAGE_HEADER), listOf(col(Me7LogFileContract.Header.MAF_VOLTAGE_HEADER)))
         val mafG = ChannelRequirement(col(Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER), listOf(col(Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER)))
         val camName = col(Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER)
@@ -101,7 +104,7 @@ object LogChannelCheck {
 
         return when (consumer) {
             LogConsumer.LDRPID -> listOf(rpm, tps, duty, boost, baro, tans)
-            LogConsumer.OPTIMIZER -> listOf(rpm, tps, boost, baro, load, tans)
+            LogConsumer.OPTIMIZER -> listOf(rpm, tps, duty, boost, baro, requestedPressure, requestedLoad, load, tans)
             LogConsumer.PLSOL -> listOf(rpm, tps, boost, baro, setpoint)
             LogConsumer.KFVPDKSD -> listOf(rpm, tps, boost, baro)
             LogConsumer.INTAKE_TEMP -> listOf(rpm, tps, tans)

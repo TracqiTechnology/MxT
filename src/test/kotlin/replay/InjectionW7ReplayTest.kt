@@ -402,7 +402,7 @@ class InjectionW7ReplayTest {
             assertEquals(requested, chartSeries().map { it.name }, "series before any log")
             // A car's PLSOL reads its revision's logs: the hidden "Load DS1 Logs" is an import link now.
             assertTrue(!exists("plsol-load-logs"), "a car's PLSOL has no log directory button")
-            assertEquals("No logs in Rev. 0 yet", toolLogsLabel(), "the logs bar before any import")
+            assertEquals("No logs yet", toolLogsLabel(), "the logs bar before any import")
             val profileCurves = requestedCurves()
             assertRequested("the profile inputs, PSI", PROFILE_HPA, 1013.0, psi = true)
             onNode(isToggleable()).performClick()

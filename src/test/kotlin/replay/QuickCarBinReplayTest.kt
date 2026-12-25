@@ -61,7 +61,7 @@ class QuickCarBinReplayTest : QuickCarBase() {
             assertTrue(exists("draft-banner"), "Calibration is showing with the draft bar")
 
             waitForTag("tool-logs-label")
-            assertTrue(text("tool-logs-label").startsWith("No logs in Rev. 0 yet"), text("tool-logs-label"))
+            assertTrue(text("tool-logs-label").startsWith("No logs yet"), text("tool-logs-label"))
             assertEquals("Import logs into Rev. 0…", text("tool-logs-import"))
             assertEquals("Open Logger", text("tool-logs-open-logger"))
 

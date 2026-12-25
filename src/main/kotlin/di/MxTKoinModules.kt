@@ -166,7 +166,7 @@ fun mxTStoreAppModule(
         StoreCarLogLibraryRepository(
             controller = get<AppProjectController>(),
             dispatchers = get(),
-            calibrationStateProvider = { get<StoreCalibrationRepository>().state.value },
+            calibrationState = { get<StoreCalibrationRepository>().state },
         )
     } onClose {
         (it as? StoreCarLogLibraryRepository)?.close()

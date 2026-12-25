@@ -103,7 +103,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        assertEquals("No logs in Rev. 0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
+        assertEquals("No logs yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
         onNodeWithTag("tool-logs-import").assertExists()
         onNodeWithTag("ldrpid-load-logs").assertDoesNotExist()
     }

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -38,7 +37,6 @@ import ui.screens.kfmiop.KfmiopScreen
 import ui.screens.kfvpdksd.KfvpdksdScreen
 import ui.screens.kfzw.TimingScreen
 import ui.screens.ldrpid.LdrpidScreen
-import ui.screens.logs.LocalCalibrationStep
 import ui.screens.me7maps.Me7ProtectionScreen
 import ui.screens.openloop.OpenLoopScreen
 import ui.screens.optimizer.OptimizerScreen
@@ -96,46 +94,44 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
         }
 
         Box(modifier = Modifier.fillMaxSize().weight(1f).testTag("step-content")) {
-            CompositionLocalProvider(LocalCalibrationStep provides selectedStep) {
-                key(selectedStep) {
-                    when (selectedStep) {
-                        CalibrationStepId.INJECTORS -> InjectorsStep(navState, workflow)
-                        CalibrationStepId.PFI_SHARE -> DualInjectionScreen(
-                            initialTab = 2,
-                            initialKrktePfi = navState.dualInjectionKrktePfi,
-                            initialKrkteGdi = navState.dualInjectionKrkteGdi,
+            key(selectedStep) {
+                when (selectedStep) {
+                    CalibrationStepId.INJECTORS -> InjectorsStep(navState, workflow)
+                    CalibrationStepId.PFI_SHARE -> DualInjectionScreen(
+                        initialTab = 2,
+                        initialKrktePfi = navState.dualInjectionKrktePfi,
+                        initialKrkteGdi = navState.dualInjectionKrkteGdi,
+                    )
+                    CalibrationStepId.FUEL_TRIM -> FuelTrimScreen()
+                    CalibrationStepId.CLOSED_LOOP -> ClosedLoopScreen(
+                        initialTab = navState.closedLoopTab,
+                        initialCorrectionSubTab = navState.closedLoopCorrectionSubTab,
+                        autoFitDegree = navState.autoFitDegree,
+                    )
+                    CalibrationStepId.OPEN_LOOP -> OpenLoopScreen(
+                        initialTab = navState.openLoopTab,
+                        initialLogSubTab = navState.openLoopLogSubTab,
+                        initialCorrectionSubTab = navState.openLoopCorrectionSubTab,
+                        autoFitDegree = navState.autoFitDegree,
+                    )
+                    CalibrationStepId.MAP_SENSOR -> Me7ProtectionScreen()
+                    CalibrationStepId.VE_MODEL -> OptimizerScreen(initialTab = "VE Model")
+                    CalibrationStepId.ALPHA_N -> WdkugdnScreen()
+                    CalibrationStepId.TORQUE_TIMING -> if (torqueTimingSelected == timingLabel) {
+                        TimingScreen(
+                            kfzwopLabel = workflow.nomenclature.kfzwopLabel,
+                            optimalShown = navState.optimalTimingShown,
+                            onShow = { navState.optimalTimingShown = it },
                         )
-                        CalibrationStepId.FUEL_TRIM -> FuelTrimScreen()
-                        CalibrationStepId.CLOSED_LOOP -> ClosedLoopScreen(
-                            initialTab = navState.closedLoopTab,
-                            initialCorrectionSubTab = navState.closedLoopCorrectionSubTab,
-                            autoFitDegree = navState.autoFitDegree,
-                        )
-                        CalibrationStepId.OPEN_LOOP -> OpenLoopScreen(
-                            initialTab = navState.openLoopTab,
-                            initialLogSubTab = navState.openLoopLogSubTab,
-                            initialCorrectionSubTab = navState.openLoopCorrectionSubTab,
-                            autoFitDegree = navState.autoFitDegree,
-                        )
-                        CalibrationStepId.MAP_SENSOR -> Me7ProtectionScreen()
-                        CalibrationStepId.VE_MODEL -> OptimizerScreen(initialTab = "VE Model")
-                        CalibrationStepId.ALPHA_N -> WdkugdnScreen()
-                        CalibrationStepId.TORQUE_TIMING -> if (torqueTimingSelected == timingLabel) {
-                            TimingScreen(
-                                kfzwopLabel = workflow.nomenclature.kfzwopLabel,
-                                optimalShown = navState.optimalTimingShown,
-                                onShow = { navState.optimalTimingShown = it },
-                            )
-                        } else {
-                            KfmiopScreen()
-                        }
-                        CalibrationStepId.SIGNAL_CHAIN -> OptimizerScreen(initialTab = "Signal chain")
-                        CalibrationStepId.BOOST_REQUEST -> PlsolScreen(initialTab = navState.plsolTab)
-                        CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()
-                        CalibrationStepId.BOOST_CONTROL -> LdrpidScreen()
-                        CalibrationStepId.INTAKE_TEMP -> IntakeTempScreen()
-                        CalibrationStepId.RANGE, CalibrationStepId.PRESSURE_SENSORS -> Unit
+                    } else {
+                        KfmiopScreen()
                     }
+                    CalibrationStepId.SIGNAL_CHAIN -> OptimizerScreen(initialTab = "Signal chain")
+                    CalibrationStepId.BOOST_REQUEST -> PlsolScreen(initialTab = navState.plsolTab)
+                    CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()
+                    CalibrationStepId.BOOST_CONTROL -> LdrpidScreen()
+                    CalibrationStepId.INTAKE_TEMP -> IntakeTempScreen()
+                    CalibrationStepId.RANGE, CalibrationStepId.PRESSURE_SENSORS -> Unit
                 }
             }
         }

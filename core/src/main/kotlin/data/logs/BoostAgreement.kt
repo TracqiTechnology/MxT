@@ -18,7 +18,7 @@ import java.util.Locale
  * (`absPressure - baro`, normalized to physical hPa for ME7 5120 half-scale logs), never by BIN map bytes.
  *
  * A candidate revision differs from the reference revision (`onTheCar ?: defaultRevision`) when, over the
- * `16 × 10` `rpm × duty` cells where both revisions have WOT rows, the candidate's median relative boost lies
+ * `16 × 10` `rpm × duty` cells where both revisions have at least [MIN_ROWS_PER_CELL] WOT rows, the candidate's median relative boost lies
  * strictly outside `[min, max]` of the reference revision's own rows in strictly more than half of the shared cells
  * (`outsideCells * 2 > sharedCells`). With fewer than [MIN_SHARED_CELLS] (3) shared cells, the check says nothing
  * (`differs = false`).
@@ -35,6 +35,9 @@ object BoostAgreement {
     )
 
     const val MIN_SHARED_CELLS: Int = 3
+
+    /** A cell is shared only when both revisions have this many rows in it: one or two rows are not a spread. */
+    const val MIN_ROWS_PER_CELL: Int = 3
     const val WOT_TPS_THRESHOLD: Double = 80.0
     const val MIN_WOT_RPM: Double = 1000.0
     const val DEFAULT_BARO_HPA: Double = 1013.25
@@ -106,9 +109,9 @@ object BoostAgreement {
         var shared = 0
         var outside = 0
         for ((cell, candSamples) in candidate.cells) {
-            if (candSamples.isEmpty()) continue
+            if (candSamples.size < MIN_ROWS_PER_CELL) continue
             val refSamples = reference.cells[cell] ?: continue
-            if (refSamples.isEmpty()) continue
+            if (refSamples.size < MIN_ROWS_PER_CELL) continue
             shared++
             var refMin = Double.POSITIVE_INFINITY
             var refMax = Double.NEGATIVE_INFINITY

@@ -23,6 +23,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.Closeable
 import java.io.File
@@ -36,7 +39,8 @@ import java.util.concurrent.atomic.AtomicLong
 class StoreCarLogLibraryRepository(
     private val controller: AppProjectController,
     private val dispatchers: DispatcherProvider = DefaultDispatcherProvider,
-    private val calibrationStateProvider: () -> CalibrationState? = { null },
+    /** The open car's definitions; asked for on the first analysis, then watched for a later parse. */
+    private val calibrationState: () -> StateFlow<CalibrationState>? = { null },
     private val analyzer: RevisionLogAnalyzer = RevisionLogAnalyzer(),
 ) : CarLogLibraryRepository, Closeable {
 
@@ -53,6 +57,14 @@ class StoreCarLogLibraryRepository(
     private val pendingRequests = ConcurrentHashMap<String, RevisionLogAnalyzer.AnalysisRequest>()
 
     override val changes: StateFlow<Long> = _changes.asStateFlow()
+
+    private val calibration: StateFlow<CalibrationState>? by lazy {
+        runCatching { calibrationState() }.getOrNull()?.also { states ->
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                states.map { it.allTableDefinitions to it.isReading }.distinctUntilChanged().drop(1).collect { bump() }
+            }
+        }
+    }
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -101,14 +113,16 @@ class StoreCarLogLibraryRepository(
         if (!snapshot.ready) {
             scheduleAnalysis(req)
         }
-        return snapshot
+        val reading = calibration?.value?.let { it.isReading && it.binParseError == null } == true
+        return snapshot.copy(definitionsPending = reading)
     }
 
     private fun buildAnalysisRequest(car: Car): RevisionLogAnalyzer.AnalysisRequest {
         val refRev = onTheCar(car)?.number ?: defaultRevision(car)?.number
         val logsByRev = logStore.listCar(car)
         val headerConfig = LogChannelCheck.headerConfigFor(car)
-        val calState = runCatching { calibrationStateProvider() }.getOrNull()
+        // Definitions still being read may be the last car's: say nothing about fuel until they are in.
+        val calState = calibration?.value?.takeUnless { it.isReading }
         val assignments = car.definitionFor(refRev)?.maps?.ifEmpty { car.setup.maps } ?: car.setup.maps
         val fuelDefs = if (calState != null && (calState.tables.isNotEmpty() || calState.allTableDefinitions.isNotEmpty())) {
             FuelChangeBoundary.selectFuelDefinitions(

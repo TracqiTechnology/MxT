@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,10 +40,10 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import data.logs.FlashVerdict
+import data.logs.LogChannelCheck
 import data.logs.LogKind
 import data.logs.LogOrigin
 import data.logs.LogVerdicts
-import data.logs.PerLogAnalysis
 import data.logs.RevisionLogStore
 import data.logs.StoredLog
 import data.logs.Tone
@@ -50,13 +51,18 @@ import data.logs.Verdict
 import data.parser.xdf.TableDefinition
 import data.project.Car
 import data.project.revLabel
+import di.LocalMxTKoin
 import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import di.rememberCarLogLibrary
 import domain.math.map.Map3d
+import domain.model.ldrpid.LdrpidCalculator
+import domain.model.optimizer.OptimizerCalculator
 import domain.port.CarLogLibraryRepository
+import domain.port.DispatcherProvider
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
+import kotlinx.coroutines.withContext
 import ui.components.LocalFileChooser
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
@@ -73,7 +79,6 @@ import ui.navigation.NavigationState
 import ui.theme.TqTheme
 import java.io.File
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /**
  * One line of "Linked to": what is linked, how MxT knows, and a mark only where MxT holds the fact itself or
@@ -217,101 +222,69 @@ private fun companionSuffix(others: Int): String = when (others) {
     else -> " · with $others other logs"
 } + " →"
 
+/**
+ * The WOT rows of [log] as [tool]'s own page counts them: the same parser and the same filter. Null for a tool
+ * whose page shows no such count, and for a file that parser cannot read.
+ */
+internal fun wotRows(car: Car, tool: LogTool, log: StoredLog): Int? = runCatching {
+    val adapter = EcuModules.forPlatform(car.family).logs
+    val headers = LogChannelCheck.headerConfigFor(car)
+    when (tool) {
+        LogTool.LDRPID -> {
+            val values = adapter.parseLdrpidLogs(listOf(log.file), log.name, headers = headers).me7FormatValues
+            // One rpm row takes every sample, so the sum is the page's "WOT rows".
+            LdrpidCalculator.analyzeLogDiagnostics(values, arrayOf(0.0)).takeIf { it.isNotEmpty() }?.sumOf { it.sampleCount }
+        }
+        LogTool.OPTIMIZER -> {
+            val parsed = adapter.parseOptimizerLogs(listOf(log.file), log.name, OPTIMIZER_MIN_THROTTLE, headers = headers)
+            parsed.takeIf { it.fatalError == null }
+                ?.let { OptimizerCalculator.filterWotEntries(it.me7FormatValues, OPTIMIZER_MIN_THROTTLE).size }
+        }
+        else -> null
+    }
+}.getOrNull()
+
+/** The throttle angle the Optimizer's page starts with. */
+private const val OPTIMIZER_MIN_THROTTLE = 80.0
+
+/** What [log] gave [tool]: the channel it lacks, else the tool's WOT rows, else only how many rows were read. */
 internal fun formatContribution(
     tool: LogTool,
     log: StoredLog,
-    analysis: PerLogAnalysis?,
+    wotRows: Int?,
     missingChannels: List<String>,
     others: Int,
 ): String {
-    val suffix = companionSuffix(others)
-    if (analysis == null) {
-        return "${fmtCount(log.facts.rows)} ${rowNoun(log.facts.rows)}$suffix"
+    val missing = missingChannels.firstOrNull()
+    val summary = when {
+        tool == LogTool.KFZW && "dwkrz" in missingChannels -> "No knock channels"
+        tool == LogTool.INTAKE_TEMP && "tans" in missingChannels -> "No tans"
+        (tool == LogTool.KFZW || tool == LogTool.WDKUGDN) && missing != null -> "No $missing"
+        wotRows != null -> "${fmtCount(wotRows)} WOT ${rowNoun(wotRows)}"
+        // Its parser reads no file that lacks one of these, so "rows read" would not be true.
+        tool == LogTool.OPTIMIZER && missing != null && missing != "tans" -> "No $missing"
+        else -> "${fmtCount(log.facts.rows)} ${rowNoun(log.facts.rows)} read"
     }
-    val summary = when (tool) {
-        LogTool.LDRPID, LogTool.PLSOL, LogTool.OPTIMIZER, LogTool.OPEN_LOOP ->
-            "${fmtCount(analysis.wotRows)} WOT ${rowNoun(analysis.wotRows)}"
-        LogTool.KFVPDKSD ->
-            if (analysis.zeroDutyWotRows > 0) "${fmtCount(analysis.zeroDutyWotRows)} 0 % duty ${rowNoun(analysis.zeroDutyWotRows)}"
-            else "${fmtCount(analysis.wotRows)} WOT ${rowNoun(analysis.wotRows)}"
-        LogTool.INTAKE_TEMP -> {
-            val minIat = analysis.minIntakeTempC
-            val maxIat = analysis.maxIntakeTempC
-            when {
-                "tans" in missingChannels -> "No tans"
-                analysis.intakeTempWotRows > 0 && minIat != null && maxIat != null ->
-                    "${fmtCount(analysis.intakeTempWotRows)} WOT ${rowNoun(analysis.intakeTempWotRows)} · " +
-                        "${minIat.roundToInt()}–${maxIat.roundToInt()} °C"
-                else -> "0 WOT rows"
-            }
-        }
-        LogTool.CLOSED_LOOP, LogTool.FKKVS ->
-            "${fmtCount(analysis.closedLoopRows)} closed-loop ${rowNoun(analysis.closedLoopRows)}"
-        LogTool.FUEL_TRIM ->
-            "${fmtCount(analysis.closedLoopRows)} trim ${rowNoun(analysis.closedLoopRows)}" +
-                (analysis.trimMapSwitches.singleOrNull()?.let { " · map switch $it" } ?: "")
-        LogTool.DUAL_INJECTION, LogTool.SIMULATOR ->
-            "${fmtCount(log.facts.rows)} ${rowNoun(log.facts.rows)}"
-        LogTool.OPEN_LOOP_AFR ->
-            "${fmtCount(log.facts.rows)} wideband ${rowNoun(log.facts.rows)}"
-        LogTool.WDKUGDN ->
-            if (missingChannels.isNotEmpty()) "No ${missingChannels.first()}"
-            else "${fmtCount(analysis.camRows)} cam ${rowNoun(analysis.camRows)}"
-        LogTool.KFZW ->
-            if (missingChannels.isNotEmpty()) "No knock channels"
-            else "${fmtCount(analysis.knockEventRows)} knock of ${fmtCount(analysis.knockRows)} ${rowNoun(analysis.knockRows)}"
-    }
-    return summary + suffix
+    return summary + companionSuffix(others)
 }
 
-/** The tools and steps whose current log choice includes [log], with what the log contributed to each. */
-internal fun usedByEntries(car: Car, log: StoredLog, logLibrary: CarLogLibraryRepository): List<UsedByEntry> {
-    val snapshot = logLibrary.analysisSnapshot(car)
-    val analysis = snapshot.perLog[log.id]
-    val entries = mutableListOf<UsedByEntry>()
-
-    for (tool in LogTool.entries) {
-        if (!tool.appliesTo(car.family)) continue
-        val resolved = resolveToolLogs(car, tool, logLibrary)
-        if (resolved.logs.any { it.id == log.id }) {
-            val others = resolved.logs.size - 1
-            val missing = resolved.missingChannelsByLogId[log.id].orEmpty()
-            val contribution = formatContribution(tool, log, analysis, missing, others)
-            entries += UsedByEntry(
-                key = tool.key,
-                label = tool.label,
-                contribution = contribution,
-                open = { nav, tables -> nav.openTool(tool, tables) },
-            )
-        }
-    }
-
-    val workflow = EcuModules.forPlatform(car.family).workflow
-    val hasVeModelStep = workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps }
-    if (hasVeModelStep && LogTool.OPTIMIZER.appliesTo(car.family)) {
-        val resolved = resolveToolLogs(car, LogTool.OPTIMIZER, logLibrary, activeStep = CalibrationStepId.VE_MODEL)
-        if (resolved.logs.any { it.id == log.id }) {
-            val others = resolved.logs.size - 1
-            val missing = resolved.missingChannelsByLogId[log.id].orEmpty()
-            val contribution = formatContribution(LogTool.OPTIMIZER, log, analysis, missing, others)
-            entries += UsedByEntry(
-                key = "ve-model",
-                label = "VE Model",
-                contribution = contribution,
-                open = { nav, _ -> nav.openStep(CalibrationStepId.VE_MODEL) },
-            )
-        }
-    }
-
-    return entries
+/** The tools whose current log choice includes [log], with what the log contributed to each. */
+internal fun usedByEntries(
+    car: Car,
+    log: StoredLog,
+    logLibrary: CarLogLibraryRepository,
+    wotRows: Map<LogTool, Int> = emptyMap(),
+): List<UsedByEntry> = LogTool.entries.filter { it.appliesTo(car.family) }.mapNotNull { tool ->
+    val resolved = resolveToolLogs(car, tool, logLibrary)
+    if (resolved.logs.none { it.id == log.id }) return@mapNotNull null
+    val missing = resolved.missingChannelsByLogId[log.id].orEmpty()
+    UsedByEntry(
+        key = tool.key,
+        label = tool.label,
+        contribution = formatContribution(tool, log, wotRows[tool], missing, resolved.logs.size - 1),
+        open = { nav, tables -> nav.openTool(tool, tables) },
+    )
 }
-
-/** The tools whose current log choice includes [log]. */
-internal fun usedBy(car: Car, log: StoredLog, logLibrary: CarLogLibraryRepository): List<Pair<LogTool, Int>> =
-    LogTool.entries.filter { it.appliesTo(car.family) }.mapNotNull { tool ->
-        val resolved = resolveToolLogs(car, tool, logLibrary)
-        if (resolved.logs.any { it.id == log.id }) tool to (resolved.logs.size - 1) else null
-    }
 
 /** Car · Log detail: what the log is linked to, what it contributed to each step, and "Add file as Rev. n". */
 @Composable
@@ -325,6 +298,8 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
     val customer by projectRepo.openCustomer.collectAsState()
     val changes by logLibrary.changes.collectAsState()
     val log = remember(car, logId, changes) { logLibrary.find(car.id, logId) }
+    val koin = LocalMxTKoin.current
+    val dispatchers = remember(koin) { koin.get<DispatcherProvider>() }
     var raw by remember { mutableStateOf(false) }
     var addRevisionError by remember(car.id, logId) { mutableStateOf<String?>(null) }
 
@@ -468,7 +443,15 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
                 }
             }
 
-            val used = remember(car, log, changes) { usedByEntries(car, log, logLibrary) }
+            // Parsing the file the way the pages do takes a moment: off the UI thread, once per file.
+            val counts by produceState(emptyMap<LogTool, Int>(), car.id, log.id, log.sha256) {
+                value = withContext(dispatchers.io) {
+                    LogTool.entries.filter { it.appliesTo(car.family) }
+                        .mapNotNull { tool -> wotRows(car, tool, log)?.let { tool to it } }
+                        .toMap()
+                }
+            }
+            val used = remember(car, log, changes, counts) { usedByEntries(car, log, logLibrary, counts) }
             Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
                     Text("Used by", style = typo.titleMedium, color = colors.text, modifier = Modifier.padding(bottom = 8.dp))

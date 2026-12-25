@@ -13,6 +13,7 @@ import data.repository.StoreCarLogLibraryRepository
 import domain.port.CarLogLibraryRepository
 import domain.port.DispatcherProvider
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.jupiter.api.Test
@@ -282,7 +283,7 @@ class RevisionLogStoreTest {
         val analyzer = RevisionLogAnalyzer(
             fileAnalyzer = { file, kind, headers, hack ->
                 parseCount.incrementAndGet()
-                RevisionLogAnalyzer.analyzeFile(file, kind, headers, hack)
+                BoostAgreement.extractBoostCells(file, kind, headers, hack)
             },
         )
         val repo = StoreCarLogLibraryRepository(controller, dispatchers = testDispatchers, analyzer = analyzer)
@@ -305,9 +306,49 @@ class RevisionLogStoreTest {
             val ready2 = repo.analysisSnapshot(car)
             assertTrue(ready1.ready)
             assertTrue(ready2.ready)
-            assertTrue(imported.log.id in ready1.perLog)
+            assertTrue(imported.log.id in ready1.boostCells)
             scheduler.advanceUntilIdle()
             assertEquals(1, parseCount.get(), "unchanged files must not be re-parsed")
+        } finally {
+            repo.close()
+            controller.close()
+        }
+    }
+
+    @Test
+    fun `a log and a BIN that cannot be read end as no data, once, and nothing stays pending`() {
+        val project = ProjectStore(File(root, "p-unreadable"))
+        val car0 = newCar(project)
+        project.importRevision(car0.id, bin, "Second", null, onTheCar = false)
+        val car = project.cars.value.single { it.id == car0.id }
+        val controller = AppProjectController(project)
+        val immediate = object : DispatcherProvider {
+            override val main: CoroutineDispatcher = Dispatchers.Unconfined
+            override val io: CoroutineDispatcher = Dispatchers.Unconfined
+            override val default: CoroutineDispatcher = Dispatchers.Unconfined
+        }
+        val parses = AtomicInteger(0)
+        val analyzer = RevisionLogAnalyzer(
+            fileAnalyzer = { file, kind, headers, hack ->
+                parses.incrementAndGet()
+                if (file.name.startsWith("broken")) throw java.io.IOException("cannot read")
+                BoostAgreement.extractBoostCells(file, kind, headers, hack)
+            },
+        )
+        val repo = StoreCarLogLibraryRepository(controller, dispatchers = immediate, analyzer = analyzer)
+        try {
+            val broken = File(root, "broken.csv").apply { writeText(source.readText() + "\n") }
+            val bad = assertIs<ImportResult.Imported>(repo.import(car, 0, listOf(broken)).single()).log
+            val good = assertIs<ImportResult.Imported>(repo.import(car, 1, listOf(source)).single()).log
+
+            repo.analysisSnapshot(car)
+            val first = repo.analysisSnapshot(car)
+            val again = repo.analysisSnapshot(car)
+
+            assertTrue(first.ready && again.ready)
+            assertEquals(emptyMap(), first.boostCells.getValue(bad.id))
+            assertTrue(good.id in first.boostCells)
+            assertEquals(2, parses.get())
         } finally {
             repo.close()
             controller.close()

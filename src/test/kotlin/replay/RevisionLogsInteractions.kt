@@ -51,7 +51,7 @@ object RevisionLogsInteractions {
     fun ComposeUiTest.tagExists(tag: String): Boolean =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
-    /** "3 logs from R0" / "No logs in R0 yet" as the open tool shows it. */
+    /** "3 logs from Rev. 0" / "No logs yet" as the open tool shows it. */
     fun ComposeUiTest.toolLogsLabel(prefix: String = "tool-logs"): String? = textUnderTag("$prefix-label")
 
     /** The result lines the tool under [prefix] shows now, in screen order. */
@@ -120,7 +120,7 @@ object RevisionLogsInteractions {
     fun ComposeUiTest.provideLogs(chooser: FakeFileChooser, files: List<File>, revision: Int = 0) {
         waitUntil(timeoutMillis = 30_000) { toolLogsLabel() != null }
         val label = toolLogsLabel()!!
-        if (label.startsWith("No logs in")) {
+        if (label.startsWith("No logs")) {
             val results = importOnTool(chooser, files.sortedBy { it.name }, revision)
             assertEquals(files.size, results.count { it.startsWith("Imported ") }, "import results $results")
         } else {

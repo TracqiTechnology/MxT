@@ -414,7 +414,7 @@ class FuelTrimGridReplayTest {
 
             runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
-                awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded ") || it.startsWith("Error") }
+                awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
                 // The tool opens on the revision the car shows (R1, whose log is not the draft's parent's): tick the
                 // regression log of R0 first, a single revision the draft starts from.
                 with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name) }

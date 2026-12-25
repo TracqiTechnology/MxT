@@ -220,7 +220,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
         onAllNodesWithTag("kfvpdksd-suggested-root").fetchSemanticsNodes().isNotEmpty()
 
     @Test
-    fun `KfvpdksdScreen finishing draft mid-parse into 0-log revision never lets stale R0 data overwrite R1`() {
+    fun `KfvpdksdScreen finishing draft mid-parse into a revision without logs reads R0 and never overwrites R1`() {
         val gate = WorkGate()
         LogsCar.install(
             EcuPlatform.ME7, me7Bin, me7Xdf, partNumber = "8D0907551M", dispatchers = GatedDispatchers(gate)
@@ -264,17 +264,15 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                 onNodeWithTag("draft-finish-confirm").performClick()
                 waitForIdle()
 
-                waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "No logs in Rev. 1 yet" }
-                // The racing background parse completes now; it must be dropped by KfvpdksdLogParser.generation.
+                // Throttle handoff reads every revision whose boost agrees, so Rev. 1, without a log of its own, reads Rev. 0's.
+                waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
+                val saved = car.fixture.store.revisionBin(car.id, 1).readBytes()
+                // The racing background parse completes now; it must change neither the line nor Rev. 1's file.
                 gate.release()
                 gate.awaitQuiescent()
                 waitForIdle()
-                assertEquals("No logs in Rev. 1 yet", toolLogsLabel("tool-logs"))
-                assertFalse(showsSuggestion(), "stale R0 KFVPDKSD log data must never give a suggestion on 0-log R1")
-                assertFalse(
-                    runCatching { onNode(hasText("Write KFVPDKSD") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false),
-                    "stale R0 KFVPDKSD log data must never re-enable write on 0-log R1"
-                )
+                assertEquals("1 log from Rev. 0", toolLogsLabel("tool-logs"))
+                assertTrue(saved.contentEquals(car.fixture.store.revisionBin(car.id, 1).readBytes()), "a late parse must not write into Rev. 1")
             }
         }
     }

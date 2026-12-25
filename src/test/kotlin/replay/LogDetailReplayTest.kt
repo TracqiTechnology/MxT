@@ -97,9 +97,9 @@ class LogDetailReplayTest : ReplayTestBase() {
             // Used by: the tools that read all of R0's logs state what the log contributed and how many others they read with it.
             waitUntil(timeoutMillis = 30_000) { textUnderTag("log-used-by-ldrpid") == "LDRPID0 WOT rows · with 2 other logs →" }
             assertEquals("LDRPID0 WOT rows · with 2 other logs →", textUnderTag("log-used-by-ldrpid"))
-            assertEquals("Optimizer0 WOT rows · with 2 other logs →", textUnderTag("log-used-by-optimizer"))
-            assertEquals("Open loop0 WOT rows · with 2 other logs →", textUnderTag("log-used-by-open-loop"))
-            assertEquals("VE Model0 WOT rows · with 2 other logs →", textUnderTag("log-used-by-ve-model"))
+            // This log has plsol and no pssol_w, which the Optimizer cannot read without; its 60 rows are all Open loop claims.
+            assertEquals("OptimizerNo pssol_w · with 2 other logs →", textUnderTag("log-used-by-optimizer"))
+            assertEquals("Open loop60 rows read · with 2 other logs →", textUnderTag("log-used-by-open-loop"))
 
             // Raw header and signals: the file's own text.
             onNodeWithTag("log-detail-raw-toggle").performClick()
@@ -419,7 +419,11 @@ class LogDetailReplayTest : ReplayTestBase() {
                     textUnderTag("log-linked-car-verdict"), markUnderTag("log-linked-car-verdict"), markUnderTag("log-linked-car-dot"),
                     textUnderTag("log-linked-revision-value"), textUnderTag("log-linked-revision-verdict"),
                     markUnderTag("log-linked-revision-value") ?: markUnderTag("log-linked-revision-verdict"), markUnderTag("log-linked-revision-dot"),
-                    textUnderTag("log-detail-banner-text"), textUnderTag("log-detail-add-revision"), screenText(),
+                    textUnderTag("log-detail-banner-text"),
+                    // The merged node's own text: the button draws its label in capitals under it.
+                    onAllNodesWithTag("log-detail-add-revision").fetchSemanticsNodes().firstOrNull()
+                        ?.config?.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text,
+                    screenText(),
                 )
             }
             out!!

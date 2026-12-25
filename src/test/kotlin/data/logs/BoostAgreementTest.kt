@@ -1,6 +1,5 @@
 package data.logs
 
-import data.contract.LogHeaderConfig
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -30,30 +29,35 @@ class BoostAgreementTest {
         assertEquals(39, cand.cellCount)
 
         val cmp = BoostAgreement.compare(ref, cand)
-        assertEquals(12, cmp.sharedCells)
-        assertEquals(3, cmp.outsideCells)
+        assertEquals(9, cmp.sharedCells)
+        assertEquals(1, cmp.outsideCells)
         assertFalse(cmp.differs)
     }
 
     @Test
-    fun `exact 50 percent outside cells on real ME7 logs does not differ`() {
-        val ref = gridOf(me7Log("log_typical_20200922_105012.csv"))
-        val cand = gridOf(me7Log("log_typical_20190105_094614.csv"))
+    fun `half of the shared cells outside does not differ, and the same pair read the other way does`() {
+        val august = gridOf(me7Log("log_typical_20200825_141742.csv"))
+        val june = gridOf(me7Log("log_typical_20190623_172212.csv"))
 
-        val cmp = BoostAgreement.compare(ref, cand)
-        assertEquals(14, cmp.sharedCells)
-        assertEquals(7, cmp.outsideCells)
-        assertFalse(cmp.differs, "strictly more than half required: 7 of 14 must agree")
+        val augustOnCar = BoostAgreement.compare(reference = august, candidate = june)
+        assertEquals(4, augustOnCar.sharedCells)
+        assertEquals(2, augustOnCar.outsideCells)
+        assertFalse(augustOnCar.differs, "strictly more than half is required")
+
+        val juneOnCar = BoostAgreement.compare(reference = june, candidate = august)
+        assertEquals(4, juneOnCar.sharedCells)
+        assertEquals(3, juneOnCar.outsideCells)
+        assertTrue(juneOnCar.differs)
     }
 
     @Test
-    fun `real ME7 logs with shifted boost response differ when more than half of shared cells lie outside spread`() {
+    fun `real ME7 logs differ when more than half of the shared cells lie outside the car's spread`() {
         val cmp1 = BoostAgreement.compare(
             reference = gridOf(me7Log("log_typical_20190105_094614.csv")),
             candidate = gridOf(me7Log("log_typical_20190623_172212.csv")),
         )
-        assertEquals(17, cmp1.sharedCells)
-        assertEquals(14, cmp1.outsideCells)
+        assertEquals(11, cmp1.sharedCells)
+        assertEquals(8, cmp1.outsideCells)
         assertTrue(cmp1.differs)
 
         val cmp2 = BoostAgreement.compare(
@@ -66,13 +70,26 @@ class BoostAgreementTest {
     }
 
     @Test
-    fun `fewer than three shared cells on real ME7 logs says nothing`() {
+    fun `real ME7 logs with no shared cell say nothing`() {
         val cmp = BoostAgreement.compare(
             reference = gridOf(me7Log("log_typical_20190105_094614.csv")),
             candidate = gridOf(me7Log("log_typical_20181230_101420.csv")),
         )
-        assertEquals(1, cmp.sharedCells)
-        assertFalse(cmp.differs, "fewer than 3 shared cells must never flag Boost differs")
+        assertEquals(0, cmp.sharedCells)
+        assertFalse(cmp.differs)
+    }
+
+    @Test
+    fun `a cell with two rows on either side is not shared`() {
+        fun grid(vararg rows: Pair<Int, DoubleArray>) = BoostAgreement.RevisionBoostGrid(rows.toMap())
+        val three = doubleArrayOf(900.0, 920.0, 940.0)
+        val car = grid(1 to three, 2 to three, 3 to three, 4 to doubleArrayOf(900.0, 940.0))
+        val high = doubleArrayOf(1400.0, 1420.0, 1440.0)
+
+        val cmp = BoostAgreement.compare(car, grid(1 to high, 2 to high, 3 to doubleArrayOf(1400.0, 1440.0), 4 to high))
+
+        assertEquals(2, cmp.sharedCells)
+        assertFalse(cmp.differs, "two shared cells say nothing")
     }
 
     @Test
@@ -112,8 +129,8 @@ class BoostAgreementTest {
         val ref = gridOf(me7Log("log_typical_20200922_105012.csv"))
         val cand5120 = gridOf(halved)
         val cmp = BoostAgreement.compare(ref, cand5120)
-        assertEquals(12, cmp.sharedCells)
-        assertEquals(3, cmp.outsideCells)
+        assertEquals(9, cmp.sharedCells)
+        assertEquals(1, cmp.outsideCells)
         assertFalse(cmp.differs)
     }
 
@@ -122,14 +139,14 @@ class BoostAgreementTest {
         // 2 of 2 outside -> differs = false (< 3 shared cells)
         val refTwo = BoostAgreement.RevisionBoostGrid(
             mapOf(
-                BoostAgreement.cellKey(4, 5) to doubleArrayOf(900.0, 950.0),
-                BoostAgreement.cellKey(5, 5) to doubleArrayOf(1000.0, 1050.0),
+                BoostAgreement.cellKey(4, 5) to doubleArrayOf(900.0, 950.0, 950.0),
+                BoostAgreement.cellKey(5, 5) to doubleArrayOf(1000.0, 1050.0, 1050.0),
             )
         )
         val candTwo = BoostAgreement.RevisionBoostGrid(
             mapOf(
-                BoostAgreement.cellKey(4, 5) to doubleArrayOf(1400.0, 1450.0),
-                BoostAgreement.cellKey(5, 5) to doubleArrayOf(1500.0, 1550.0),
+                BoostAgreement.cellKey(4, 5) to doubleArrayOf(1400.0, 1450.0, 1450.0),
+                BoostAgreement.cellKey(5, 5) to doubleArrayOf(1500.0, 1550.0, 1550.0),
             )
         )
         val cmpTwo = BoostAgreement.compare(refTwo, candTwo)
@@ -140,18 +157,18 @@ class BoostAgreementTest {
         // 3 shared, 2 outside -> differs = true; 4 shared, 2 outside -> differs = false
         val refFour = BoostAgreement.RevisionBoostGrid(
             mapOf(
-                BoostAgreement.cellKey(4, 5) to doubleArrayOf(900.0, 950.0),
-                BoostAgreement.cellKey(5, 5) to doubleArrayOf(1000.0, 1050.0),
-                BoostAgreement.cellKey(6, 5) to doubleArrayOf(1100.0, 1150.0),
-                BoostAgreement.cellKey(7, 5) to doubleArrayOf(1200.0, 1250.0),
+                BoostAgreement.cellKey(4, 5) to doubleArrayOf(900.0, 950.0, 950.0),
+                BoostAgreement.cellKey(5, 5) to doubleArrayOf(1000.0, 1050.0, 1050.0),
+                BoostAgreement.cellKey(6, 5) to doubleArrayOf(1100.0, 1150.0, 1150.0),
+                BoostAgreement.cellKey(7, 5) to doubleArrayOf(1200.0, 1250.0, 1250.0),
             )
         )
         val candTie = BoostAgreement.RevisionBoostGrid(
             mapOf(
-                BoostAgreement.cellKey(4, 5) to doubleArrayOf(1400.0), // outside
-                BoostAgreement.cellKey(5, 5) to doubleArrayOf(1500.0), // outside
-                BoostAgreement.cellKey(6, 5) to doubleArrayOf(1125.0), // inside
-                BoostAgreement.cellKey(7, 5) to doubleArrayOf(1200.0), // on boundary -> inside
+                BoostAgreement.cellKey(4, 5) to doubleArrayOf(1400.0, 1400.0, 1400.0), // outside
+                BoostAgreement.cellKey(5, 5) to doubleArrayOf(1500.0, 1500.0, 1500.0), // outside
+                BoostAgreement.cellKey(6, 5) to doubleArrayOf(1125.0, 1125.0, 1125.0), // inside
+                BoostAgreement.cellKey(7, 5) to doubleArrayOf(1200.0, 1200.0, 1200.0), // on boundary -> inside
             )
         )
         val cmpTie = BoostAgreement.compare(refFour, candTie)
@@ -170,7 +187,7 @@ class BoostAgreementTest {
                     "0.4,3500,95.0,70.0,2350.0,1000.0\n"
             )
         }
-        val ds1Cells = BoostAgreement.extractBoostCells(ds1, LogKind.DS1_CSV, LogHeaderConfig.DEFAULT)
+        val ds1Cells = BoostAgreement.extractBoostCells(ds1, LogKind.DS1_CSV)
         assertEquals(2, ds1Cells.size)
         assertEquals(1200.0, ds1Cells[BoostAgreement.binCell(3000.0, 60.0)]!!.single(), 1e-6)
         assertEquals(1350.0, ds1Cells[BoostAgreement.binCell(3500.0, 70.0)]!!.single(), 1e-6)

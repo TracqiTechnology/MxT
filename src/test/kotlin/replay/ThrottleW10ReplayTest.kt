@@ -382,8 +382,8 @@ class ThrottleW10ReplayTest {
                     openView("KFVPDKSD Table")
 
                     // Nothing imported: the revision has no log, the screen says so, offers nothing to write.
-                    awaitScreen("the empty tool") { toolLogsLabel() == "No logs in Rev. 0 yet" }
-                    assertEquals("No logs in Rev. 0 yet", toolLogsLabel(), "a revision without logs")
+                    awaitScreen("the empty tool") { toolLogsLabel() == "No logs yet" }
+                    assertEquals("No logs yet", toolLogsLabel(), "a revision without logs")
                     onNodeWithText(NO_SUGGESTION).assertExists()
                     onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
 
