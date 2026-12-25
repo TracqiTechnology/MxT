@@ -149,6 +149,7 @@ fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Mo
             state = state,
             reason = (target as? WriteTarget.Refused)?.reason,
             viewedRevision = viewedRevision,
+            openRevision = workspaceRepo::openBinRevision,
             openBin = bin,
             definitionLabel = activeDefName,
             modifier = modifier,
@@ -170,8 +171,7 @@ private fun sameBin(a: File, draft: Draft): Boolean =
 private fun DraftDefinitionPicker(
     projectCar: Car?,
     definitionLabel: String?,
-    isOpenDraft: Boolean,
-    viewedRevNumber: Int?,
+    openRevision: () -> Int?,
     projectRepo: AppProjectRepository,
     enabled: Boolean,
     modifier: Modifier = Modifier,
@@ -205,7 +205,7 @@ private fun DraftDefinitionPicker(
                     .background(if (selected) tq.violetFill else Color.Transparent)
                     .clickable(role = Role.Button) {
                         expanded = false
-                        selectDefinition(projectRepo, isOpenDraft, viewedRevNumber, entry)
+                        selectDefinition(projectRepo, openRevision(), entry)
                     }
                     .padding(horizontal = 12.dp, vertical = 6.dp)
                     .testTag("draft-def-option-$idx"),
@@ -239,7 +239,7 @@ private fun DraftDefinitionPicker(
                         val added = runCatching {
                             projectRepo.addDefinition(projectCar.id, definitionsFromFile(picked))
                         }.getOrNull() ?: return@clickable
-                        selectDefinition(projectRepo, isOpenDraft, viewedRevNumber, added)
+                        selectDefinition(projectRepo, openRevision(), added)
                     }
                     .padding(horizontal = 12.dp, vertical = 6.dp)
                     .testTag("draft-def-add"),
@@ -256,17 +256,13 @@ private fun DraftDefinitionPicker(
     }
 }
 
-private fun selectDefinition(
-    projectRepo: AppProjectRepository,
-    isOpenDraft: Boolean,
-    viewedRevNumber: Int?,
-    entry: DefinitionEntry,
-) {
-    if (isOpenDraft || viewedRevNumber == null) {
-        projectRepo.selectActiveDefinition(entry.id)
-    } else {
-        projectRepo.selectRevisionDefinition(viewedRevNumber, entry.id)
-    }
+/**
+ * Puts [entry] in use. The open revision records it too, so reopening it or drafting from it keeps it; [openRevision]
+ * is null while the draft is what is open.
+ */
+private fun selectDefinition(projectRepo: AppProjectRepository, openRevision: Int?, entry: DefinitionEntry) {
+    projectRepo.selectActiveDefinition(entry.id)
+    openRevision?.let { projectRepo.selectRevisionDefinition(it, entry.id) }
 }
 
 /** A bar narrower than this holds its controls only by wrapping the checksum sentence. */
@@ -407,8 +403,7 @@ private fun OpenDraftBar(
                         DraftDefinitionPicker(
                             projectCar = projectCar,
                             definitionLabel = definitionLabel,
-                            isOpenDraft = true,
-                            viewedRevNumber = null,
+                            openRevision = { null },
                             projectRepo = projectRepo,
                             enabled = !busy,
                         )
@@ -524,6 +519,7 @@ private fun NoDraftBar(
     state: DraftState,
     reason: String?,
     viewedRevision: Revision?,
+    openRevision: () -> Int?,
     openBin: File,
     definitionLabel: String?,
     modifier: Modifier,
@@ -604,8 +600,7 @@ private fun NoDraftBar(
                     DraftDefinitionPicker(
                         projectCar = projectCar,
                         definitionLabel = definitionLabel.takeUnless { unreadable },
-                        isOpenDraft = false,
-                        viewedRevNumber = viewedRevision?.number,
+                        openRevision = openRevision,
                         projectRepo = projectRepo,
                         enabled = !busy,
                     )

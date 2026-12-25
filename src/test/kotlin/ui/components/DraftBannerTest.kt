@@ -474,6 +474,30 @@ class DraftBannerTest {
     }
 
     @Test
+    fun `a definition picked in the bar before the first draft is the one the draft opens with`() = runComposeUiTest {
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        val kp = File(root, "added-damos.kp").apply { File("example/me7/kp/8D0907551M-20190711.kp").copyTo(this) }
+        val userBin = File(root, "new-car.bin").apply { File("example/me7/bin/8D0907551M-0002.bin").copyTo(this) }
+        // As New car leaves it: the open BIN is still the picked file, not Rev. 0's copy.
+        val carId = fixture.openCar(family = EcuPlatform.ME7, bin = userBin, xdf = xdf, carName = "new").car.id
+        setContent {
+            CompositionLocalProvider(LocalFileChooser provides FakeFileChooser(openAnswers = listOf(kp))) {
+                fixture.ProvideKoin { DraftBanner() }
+            }
+        }
+        awaitTag("draft-create")
+        onNodeWithTag("draft-context-def").performClick()
+        awaitTag("draft-def-add")
+        onNodeWithTag("draft-def-add").performClick()
+        waitForIdle()
+        onNodeWithTag("draft-create").performClick()
+        awaitTag("draft-banner")
+
+        val car = fixture.controller.cars.value.first { it.id == carId }
+        assertEquals(CarDefinitions(kp = kp.absolutePath).normalized(), car.definitions.normalized())
+    }
+
+    @Test
     fun `issue 272 - create draft runs on io dispatcher, disables button while in flight, and completes cleanly if disposed`() {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)

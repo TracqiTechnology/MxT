@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarDefinitions
+import data.project.draft.DraftCar
 import replay.FakeFileChooser
 import support.TestCarFixture
 import ui.components.LocalFileChooser
@@ -125,6 +126,21 @@ class SetupDefinitionsTest {
 
             click("setup-add-definition")
             fixture.controller.openRevision(0)
+            waitForIdle()
+
+            assertEquals(CarDefinitions(kp = kp.absolutePath).normalized(), car(carId).definitions.normalized())
+        }
+
+    @Test
+    fun `a definition added before the first draft is the one the draft opens with`() =
+        runDesktopComposeUiTest(width = 1440, height = 4000) {
+            // As New car leaves it: the open BIN is still the picked file, not Rev. 0's copy.
+            val carId = openSetup(kp)
+
+            click("setup-add-definition")
+            val draftCar = DraftCar(carId, fixture.store.carDir(carId))
+            fixture.drafts.create(draftCar)
+            fixture.drafts.open(draftCar)
             waitForIdle()
 
             assertEquals(CarDefinitions(kp = kp.absolutePath).normalized(), car(carId).definitions.normalized())

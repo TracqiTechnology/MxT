@@ -123,14 +123,9 @@ fun ConfigurationScreen(
         setupError = null
         runCatching {
             val entry = projects.addDefinition(car.id, definitionsFromFile(picked))
-            // A revision being viewed records it, so reopening that revision keeps it.
-            val viewed = car.workingBin?.takeIf { it.isNotEmpty() }?.let { bin ->
-                car.revisions.firstOrNull {
-                    projects.revisionBin(car.id, it.number).canonicalFile == File(bin).canonicalFile
-                }
-            }
-            if (viewed != null) projects.selectRevisionDefinition(viewed.number, entry.id)
-            else projects.selectActiveDefinition(entry.id)
+            projects.selectActiveDefinition(entry.id)
+            // The open revision records it too, so reopening it or drafting from it keeps it.
+            vm.openBinRevision()?.let { projects.selectRevisionDefinition(it, entry.id) }
             val pickerId = if (picked.name.endsWith(".kp", ignoreCase = true)) PickerIds.KP else PickerIds.XDF
             picked.parent?.let { uiPrefs.setLastDirectory(pickerId, it) }
         }.onFailure {

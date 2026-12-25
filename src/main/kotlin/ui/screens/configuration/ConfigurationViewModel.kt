@@ -171,6 +171,9 @@ class ConfigurationViewModel(
     fun lastKpDirectory(): String = session.workspace.lastKpDirectory()
     fun lastCsvDirectory(): String = session.workspace.lastCsvDirectory()
 
+    /** The revision the open BIN is, also when it is still the file that revision was made from. */
+    fun openBinRevision(): Int? = session.workspace.openBinRevision()
+
     fun onXdfSelected(file: File) {
         session.workspace.selectXdfFile(file)
     }
