@@ -33,6 +33,6 @@ The application is a Kotlin program on JDK 17 that renders with Compose Desktop 
 - GraalVM Truffle needs `--add-opens` flags on a stock Temurin JDK. They are set for the packaged app, the `cli` task and `replayTest` (`build.gradle.kts:126-131`, `build.gradle.kts:331-336`). A bare JAR lacks them (`1dc3e6d8`).
 - CI builds depend on the platform-specific Compose artifact so the uber JAR bundles the right Skiko natives (`build.gradle.kts:31-43`).
 - The core services are Kotlin `object` singletons (`BinParser`, `src/main/kotlin/data/parser/bin/BinParser.kt:29`; `BinWriter`, `src/main/kotlin/data/writer/BinWriter.kt:43`; `ProfileManager`, `src/main/kotlin/data/profile/ProfileManager.kt:61`). Tests therefore run each Gradle fork as its own JVM and replace the preferences factory (`build.gradle.kts:74-87`).
-- The Compose UI tests and the real-wiring tests need a display; Linux runs wrap Gradle in `xvfb-run` (`.github/workflows/release.yml:54`, [TESTING.md](../../TESTING.md)).
+- The Compose UI tests and the real-wiring tests need a display; Linux runs wrap Gradle in `xvfb-run` (`.github/workflows/release.yml:47`, [TESTING.md](../../TESTING.md)).
 
 Rationale not recorded: why Compose Desktop was chosen over the other JVM or native UI options, and why the Java code was rewritten rather than ported in place.
