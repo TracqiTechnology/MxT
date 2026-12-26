@@ -157,8 +157,7 @@ fun SignalChainScreen(viewModel: SignalChainViewModel? = null) {
         } else {
             ChainPlate(
                 shape, state, empty, shownRows, onShowRows = { shownRows = if (shownRows == it) null else it }, vm,
-                // Following the torque link takes its calculated KFMIOP along.
-                onOpenStep = { if (it == SignalChain.LinkId.TORQUE) vm.handOverKfmiop() },
+                onOpenStep = vm::followLink,
             )
         }
         chain?.links?.firstOrNull { it.id == shownRows }?.let { RowsPlate(it) }
@@ -208,7 +207,11 @@ private fun ChainPlate(
                     }
                 }
             }
-            Limits(chain.limits.filterNot { it.ok })
+            // The turbo's limit is about the duty and boost measured, as the boost link is.
+            Limits(
+                chain.limits.filterNot { it.ok },
+                onOpenStep = { if (it == CalibrationStepId.BOOST_CONTROL) vm.followLink(SignalChain.LinkId.BOOST) },
+            )
             state.feedForward?.let { BoostStrategyChoice(it, vm::setFeedForward, "sc") }
             Setup(state, vm)
         }
@@ -245,14 +248,18 @@ private fun stepOf(link: SignalChain.LinkId): CalibrationStepId = when (link) {
     SignalChain.LinkId.BOOST -> CalibrationStepId.BOOST_CONTROL
 }
 
-/** Opens [step] where the car offers it; null where it does not, so nothing leads to a page that is not there. */
+/**
+ * Opens [step] where the car offers it; null where it does not, so nothing leads to a page that is not there. Torque &
+ * Timing opens on KFMIOP, whatever map was last shown there; the rail keeps showing the last one.
+ */
 @Composable
 private fun opener(step: CalibrationStepId): (() -> Unit)? {
     val navigation = LocalNavigationState.current ?: return null
     val workflow = currentEcuModule().workflow
     val calibration by rememberCalibrationRepository().state.collectAsState()
     val offered = workflow.groupOf(step) != null && workflow.offersStep(step, calibration.tables)
-    return if (offered) { { navigation.openStep(step) } } else null
+    val view = workflow.nomenclature.kfmiopLabel.takeIf { step == CalibrationStepId.TORQUE_TIMING }
+    return if (offered) { { navigation.openStep(step, view) } } else null
 }
 
 @Composable
@@ -365,7 +372,7 @@ private fun stepsFor(kind: SignalChain.LimitKind): List<CalibrationStepId> = whe
 }
 
 @Composable
-private fun Limits(limits: List<SignalChain.Limit>) {
+private fun Limits(limits: List<SignalChain.Limit>, onOpenStep: (CalibrationStepId) -> Unit) {
     if (limits.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         limits.forEachIndexed { index, limit ->
@@ -373,7 +380,7 @@ private fun Limits(limits: List<SignalChain.Limit>) {
             var label = ""
             for (step in stepsFor(limit.kind)) {
                 val found = opener(step) ?: continue
-                open = found
+                open = { onOpenStep(step); found() }
                 label = step.label
                 break
             }

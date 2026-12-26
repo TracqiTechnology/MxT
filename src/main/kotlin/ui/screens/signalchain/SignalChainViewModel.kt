@@ -33,8 +33,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.screens.kfmiop.KfmiopHandoff
+import ui.screens.ldrpid.BoostControlView
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
+import ui.screens.vemodel.VeModelView
 import ui.screens.vemodel.VeModelViewModel
 import java.io.Closeable
 import java.io.File
@@ -159,9 +161,17 @@ class SignalChainViewModel(
         }
     }
 
-    /** Following the torque link takes the KFMIOP the logs ask for along. */
-    fun handOverKfmiop() {
-        _uiState.value.kfmiop?.let(torque::takeSignalChainKfmiop)
+    /**
+     * What following [link] brings along: its page opens on the view the link is about, and the torque link takes the
+     * KFMIOP the logs ask for. Torque & Timing's view is the navigation's. What was typed on a page stays.
+     */
+    fun followLink(link: SignalChain.LinkId) {
+        when (link) {
+            SignalChain.LinkId.TORQUE -> _uiState.value.kfmiop?.let(torque::takeSignalChainKfmiop)
+            SignalChain.LinkId.PLSOL -> veModel.selectView(VeModelView.KFURL)
+            SignalChain.LinkId.BOOST -> boost.selectView(BoostControlView.MEASURED)
+            SignalChain.LinkId.VE -> veModel.selectView(VeModelView.KFPBRK)
+        }
     }
 
     fun onLogsChanged(input: SignalChainLogs?) {
