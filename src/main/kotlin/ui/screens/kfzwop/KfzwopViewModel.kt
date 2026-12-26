@@ -255,33 +255,37 @@ class KfzwopViewModel(
         val leftOut = asked?.takeIf { !followsLoad }?.let { session.binWriter.loadAxisLeftOut(_uiState.value.kfzwopPair?.first, it) }
         _uiState.update { it.copy(loadAxisNote = leftOut) }
         val nextTarget = asked.takeIf { leftOut == null }
-        val native = _uiState.value.originalKfzwop?.xAxis
-        if (nextTarget == null) {
-            val nativeRpm = _uiState.value.originalKfzwop?.yAxis
-            if (rpmAxisFromKfmiop && nativeRpm != null) {
-                rpmAxisFromKfmiop = false
-                rebuildState { it.copy(editedYAxis = arrayOf(nativeRpm.copyOf())) }
+        // A write puts the new file here from its own thread. The file's axis is read and used under the rebuild's lock,
+        // or the old file's goes back over it and the next write carries this map on it.
+        synchronized(this) {
+            val native = _uiState.value.originalKfzwop?.xAxis
+            if (nextTarget == null) {
+                val nativeRpm = _uiState.value.originalKfzwop?.yAxis
+                if (rpmAxisFromKfmiop && nativeRpm != null) {
+                    rpmAxisFromKfmiop = false
+                    rebuildState { it.copy(editedYAxis = arrayOf(nativeRpm.copyOf())) }
+                }
+                if (!propagatedFromKfmiopX && coordinatorTargetMaxLoad == null) return
+                // A load axis typed or pasted since the target stays.
+                val taken = propagatedFromKfmiopX
+                coordinatorTargetMaxLoad = null
+                propagatedFromKfmiopX = false
+                if (taken && native != null && !followsLoad) {
+                    rebuildState { it.copy(editedXAxis = arrayOf(native.copyOf())) }
+                } else {
+                    rebuildState()
+                }
+                return
             }
-            if (!propagatedFromKfmiopX && coordinatorTargetMaxLoad == null) return
-            // A load axis typed or pasted since the target stays.
-            val taken = propagatedFromKfmiopX
-            coordinatorTargetMaxLoad = null
-            propagatedFromKfmiopX = false
-            if (taken && native != null && !followsLoad) {
-                rebuildState { it.copy(editedXAxis = arrayOf(native.copyOf())) }
+            coordinatorTargetMaxLoad = nextTarget
+            propagatedFromKfmiopX = true
+            if (!followsLoad && native != null && native.size >= 2 && native.last() > native.first() && nextTarget > native.first()) {
+                val next = RescaleAxis.rescaleAxis(native, nextTarget)
+                loadHeld = false
+                rebuildState { it.copy(editedXAxis = arrayOf(next)) }
             } else {
                 rebuildState()
             }
-            return
-        }
-        coordinatorTargetMaxLoad = nextTarget
-        propagatedFromKfmiopX = true
-        if (!followsLoad && native != null && native.size >= 2 && native.last() > native.first() && nextTarget > native.first()) {
-            val next = RescaleAxis.rescaleAxis(native, nextTarget)
-            loadHeld = false
-            rebuildState { it.copy(editedXAxis = arrayOf(next)) }
-        } else {
-            rebuildState()
         }
     }
 
@@ -301,19 +305,22 @@ class KfzwopViewModel(
         if (!loadMoved && !rpmMoved) return
         passedLoad = newLoad
         passedRpm = newRpm
-        val x = if (loadMoved) newLoad ?: native.xAxis.takeIf { followsLoad } else null
-        val y = if (rpmMoved) newRpm ?: native.yAxis.takeIf { followsRpm } else null
-        if (loadMoved) {
-            followsLoad = newLoad != null
-            loadHeld = followsLoad
-        }
-        if (rpmMoved) followsRpm = newRpm != null
-        rebuildState {
-            it.copy(
-                editedXAxis = x?.let { axis -> arrayOf(axis.copyOf()) } ?: it.editedXAxis,
-                editedYAxis = y?.let { axis -> arrayOf(axis.copyOf()) } ?: it.editedYAxis,
-                writeOutcome = null,
-            )
+        synchronized(this) {
+            val file = _uiState.value.originalKfzwop ?: return
+            val x = if (loadMoved) newLoad ?: file.xAxis.takeIf { followsLoad } else null
+            val y = if (rpmMoved) newRpm ?: file.yAxis.takeIf { followsRpm } else null
+            if (loadMoved) {
+                followsLoad = newLoad != null
+                loadHeld = followsLoad
+            }
+            if (rpmMoved) followsRpm = newRpm != null
+            rebuildState {
+                it.copy(
+                    editedXAxis = x?.let { axis -> arrayOf(axis.copyOf()) } ?: it.editedXAxis,
+                    editedYAxis = y?.let { axis -> arrayOf(axis.copyOf()) } ?: it.editedYAxis,
+                    writeOutcome = null,
+                )
+            }
         }
     }
 
@@ -369,6 +376,7 @@ class KfzwopViewModel(
         rebuildState { it.copy(editedYAxis = arrayOf(syncAxis.copyOf())) }
     }
 
+    @Synchronized
     fun applySyncXAxis(syncAxis: Array<Double>) {
         val native = _uiState.value.originalKfzwop?.xAxis
         val nextAxis: Array<Double>? = when {

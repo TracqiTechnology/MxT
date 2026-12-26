@@ -23,6 +23,7 @@ import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import java.io.File
 import java.time.Instant
+import kotlin.concurrent.thread
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -650,6 +651,48 @@ class KfmiopKfmirlKfzwopViewModelTest {
             assertFalse(vm.uiState.value.canWrite)
 
             vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    /**
+     * A write publishes the new file on the thread that wrote it, while the coordinator takes the target back on the UI
+     * thread. [rebuilding] stands for the first: it holds [viewModel] as its rebuild does, lets [takeBack] run into it, and
+     * publishes the file.
+     */
+    private fun duringRebuild(viewModel: Any, takeBack: () -> Unit, rebuilding: () -> Unit) {
+        val other = thread(start = false, block = takeBack)
+        synchronized(viewModel) {
+            other.start()
+            val end = System.nanoTime() + 10_000_000_000L
+            while (other.state != Thread.State.BLOCKED) {
+                check(System.nanoTime() < end && other.isAlive) { "the take-back did not wait for the rebuild: ${other.state}" }
+                Thread.onSpinWait()
+            }
+            rebuilding()
+        }
+        other.join()
+    }
+
+    @Test
+    fun `a target taken back while KFZWOP's new file arrives keeps the new load axis`() = runTest {
+        val kfzwop = syntheticKfzwop(xLoad = arrayOf(20.0, 35.0, 50.0, 65.0, 80.0))
+        val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(kfzwop), tableDefinitions = listOf(kfzwop.first)))
+        cal.assignSlot(CalibrationMapSlot.KFZWOP, kfzwop)
+        val koinApp = MxTKoin.createApplication(listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal)))
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "zwop-takeback")
+            val vm = scope.get<KfzwopViewModel> { parametersOf(ctx) }
+            vm.applyTargetLoad(95.0)
+            val written = kfzwop.first to Map3d(assertNotNull(vm.uiState.value.outputKfzwop))
+            assertEquals(95.0, written.second.xAxis.last(), 1e-9)
+
+            duringRebuild(vm, takeBack = { vm.applyTargetLoad(null) }) { cal.assignSlot(CalibrationMapSlot.KFZWOP, written) }
+
+            assertContentEquals(written.second.xAxis, assertNotNull(vm.uiState.value.outputKfzwop).xAxis)
             scope.close()
         } finally {
             koinApp.close()

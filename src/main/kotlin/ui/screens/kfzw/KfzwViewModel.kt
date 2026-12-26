@@ -476,6 +476,7 @@ class KfzwViewModel(
         return null
     }
 
+    @Synchronized
     fun applySyncYAxisToSingle(syncAxis: Array<Double>) {
         val native = _uiState.value.originalKfzw?.yAxis
         rescaleOrCopySyncAxis(native, syncAxis)?.let {
@@ -485,6 +486,7 @@ class KfzwViewModel(
         }
     }
 
+    @Synchronized
     fun applySyncXAxisToSingle(syncAxis: Array<Double>) {
         val native = _uiState.value.originalKfzw?.xAxis
         rescaleOrCopySyncAxis(native, syncAxis, allowLengthRescale = !isDs1MapSwitch)?.let {
@@ -566,6 +568,7 @@ class KfzwViewModel(
         rebuildState()
     }
 
+    @Synchronized
     fun applySyncXAxisToSwitch(syncAxis: Array<Double>) {
         val native = lastFirstSwitchMap?.xAxis
         rescaleOrCopySyncAxis(native, syncAxis)?.let {
@@ -579,6 +582,7 @@ class KfzwViewModel(
         }
     }
 
+    @Synchronized
     fun applySyncYAxisToSwitch(syncAxis: Array<Double>) {
         val native = lastFirstSwitchMap?.yAxis
         rescaleOrCopySyncAxis(native, syncAxis)?.let {
@@ -654,23 +658,26 @@ class KfzwViewModel(
         if (!loadMoved && !rpmMoved) return
         passedLoad = newLoad
         passedRpm = newRpm
-        val x = if (loadMoved) newLoad ?: native.xAxis.takeIf { followsLoad } else null
-        val y = if (rpmMoved) newRpm ?: native.yAxis.takeIf { followsRpm } else null
-        if (loadMoved) {
-            followsLoad = newLoad != null
-            loadHeld = followsLoad
+        synchronized(this) {
+            val file = (if (multi) lastFirstSwitchMap else _uiState.value.originalKfzw) ?: return
+            val x = if (loadMoved) newLoad ?: file.xAxis.takeIf { followsLoad } else null
+            val y = if (rpmMoved) newRpm ?: file.yAxis.takeIf { followsRpm } else null
+            if (loadMoved) {
+                followsLoad = newLoad != null
+                loadHeld = followsLoad
+            }
+            if (rpmMoved) followsRpm = newRpm != null
+            x?.let {
+                if (multi) {
+                    editedSwitchXAxis = arrayOf(it.copyOf())
+                    useCustomSwitchAxes = followsLoad
+                    switchTargetMaxLoad = it.last().toString()
+                    switchTargetGiven = followsLoad
+                } else editedXAxis = arrayOf(it.copyOf())
+            }
+            y?.let { if (multi) editedSwitchYAxis = arrayOf(it.copyOf()) else editedYAxis = arrayOf(it.copyOf()) }
+            if (session.calibration.state.value.binLoaded) rebuildState()
         }
-        if (rpmMoved) followsRpm = newRpm != null
-        x?.let {
-            if (multi) {
-                editedSwitchXAxis = arrayOf(it.copyOf())
-                useCustomSwitchAxes = followsLoad
-                switchTargetMaxLoad = it.last().toString()
-                switchTargetGiven = followsLoad
-            } else editedXAxis = arrayOf(it.copyOf())
-        }
-        y?.let { if (multi) editedSwitchYAxis = arrayOf(it.copyOf()) else editedYAxis = arrayOf(it.copyOf()) }
-        if (session.calibration.state.value.binLoaded) rebuildState()
     }
 
     /** Propagates a unified Target load ceiling from [TorqueTimingViewModel] onto KFZW (single & switch modes). */
@@ -682,55 +689,59 @@ class KfzwViewModel(
         val cal = session.calibration.state.value
         val inputKfmiop = session.calibration.findMap(CalibrationMapSlot.KFMIOP)?.second
         val isScalar = inputKfmiop != null && inputKfmiop.xAxis.isEmpty() && inputKfmiop.yAxis.isEmpty()
-        val native = _uiState.value.originalKfzw?.xAxis
-        val firstSwitch = lastFirstSwitchMap
-        if (targetMaxLoad == null || !targetMaxLoad.isFinite() || targetMaxLoad <= 0.0 || leftOut != null) {
-            if (rpmAxisFromKfmiop) {
-                rpmAxisFromKfmiop = false
-                _uiState.value.originalKfzw?.yAxis?.let { editedYAxis = arrayOf(it.copyOf()) }
-                firstSwitch?.let { editedSwitchYAxis = arrayOf(it.yAxis.copyOf()) }
-                if (cal.binLoaded) rebuildState()
-            }
-            if (!propagatedFromKfmiop) return
-            propagatedFromKfmiop = false
-            if (isScalar) {
-                singleTargetMaxLoad = inputKfmiop!!.zAxis.firstOrNull()?.firstOrNull()?.toString() ?: singleTargetMaxLoad
-                singleTargetGiven = false
-            } else if (native != null && !followsLoad && !typedLoad) {
-                editedXAxis = arrayOf(native.copyOf())
-            }
-            if (firstSwitch != null && !followsLoad && !typedSwitchLoad) {
-                useCustomSwitchAxes = false
-                switchTargetGiven = false
-                switchTargetMaxLoad = if (isScalar) {
-                    inputKfmiop!!.zAxis.firstOrNull()?.firstOrNull()?.toString() ?: switchTargetMaxLoad
-                } else {
-                    firstSwitch.xAxis.lastOrNull()?.toString() ?: switchTargetMaxLoad
+        // A write puts the new file here from its own thread. The file's axis is read and used under the rebuild's lock,
+        // or the old file's goes back over it and the next write carries this map on it.
+        synchronized(this) {
+            val native = _uiState.value.originalKfzw?.xAxis
+            val firstSwitch = lastFirstSwitchMap
+            if (targetMaxLoad == null || !targetMaxLoad.isFinite() || targetMaxLoad <= 0.0 || leftOut != null) {
+                if (rpmAxisFromKfmiop) {
+                    rpmAxisFromKfmiop = false
+                    _uiState.value.originalKfzw?.yAxis?.let { editedYAxis = arrayOf(it.copyOf()) }
+                    firstSwitch?.let { editedSwitchYAxis = arrayOf(it.yAxis.copyOf()) }
+                    if (cal.binLoaded) rebuildState()
                 }
-                editedSwitchXAxis = arrayOf(firstSwitch.xAxis.copyOf())
+                if (!propagatedFromKfmiop) return
+                propagatedFromKfmiop = false
+                if (isScalar) {
+                    singleTargetMaxLoad = inputKfmiop!!.zAxis.firstOrNull()?.firstOrNull()?.toString() ?: singleTargetMaxLoad
+                    singleTargetGiven = false
+                } else if (native != null && !followsLoad && !typedLoad) {
+                    editedXAxis = arrayOf(native.copyOf())
+                }
+                if (firstSwitch != null && !followsLoad && !typedSwitchLoad) {
+                    useCustomSwitchAxes = false
+                    switchTargetGiven = false
+                    switchTargetMaxLoad = if (isScalar) {
+                        inputKfmiop!!.zAxis.firstOrNull()?.firstOrNull()?.toString() ?: switchTargetMaxLoad
+                    } else {
+                        firstSwitch.xAxis.lastOrNull()?.toString() ?: switchTargetMaxLoad
+                    }
+                    editedSwitchXAxis = arrayOf(firstSwitch.xAxis.copyOf())
+                }
+                if (cal.binLoaded) rebuildState()
+                return
+            }
+            propagatedFromKfmiop = true
+            val formatted = targetMaxLoad.toString()
+            if (isScalar) {
+                singleTargetMaxLoad = formatted
+                singleTargetGiven = true
+            } else if (!followsLoad && native != null && native.size >= 2 && native.last() > native.first() && targetMaxLoad > native.first()) {
+                loadHeld = false
+                typedLoad = false
+                editedXAxis = arrayOf(RescaleAxis.rescaleAxis(native, targetMaxLoad))
+            }
+            if (!followsLoad && firstSwitch != null && firstSwitch.xAxis.size >= 2 && targetMaxLoad > firstSwitch.xAxis.first()) {
+                loadHeld = false
+                typedSwitchLoad = false
+                useCustomSwitchAxes = false
+                switchTargetMaxLoad = formatted
+                switchTargetGiven = true
+                editedSwitchXAxis = arrayOf(RescaleAxis.rescaleAxis(firstSwitch.xAxis, targetMaxLoad))
             }
             if (cal.binLoaded) rebuildState()
-            return
         }
-        propagatedFromKfmiop = true
-        val formatted = targetMaxLoad.toString()
-        if (isScalar) {
-            singleTargetMaxLoad = formatted
-            singleTargetGiven = true
-        } else if (!followsLoad && native != null && native.size >= 2 && native.last() > native.first() && targetMaxLoad > native.first()) {
-            loadHeld = false
-            typedLoad = false
-            editedXAxis = arrayOf(RescaleAxis.rescaleAxis(native, targetMaxLoad))
-        }
-        if (!followsLoad && firstSwitch != null && firstSwitch.xAxis.size >= 2 && targetMaxLoad > firstSwitch.xAxis.first()) {
-            loadHeld = false
-            typedSwitchLoad = false
-            useCustomSwitchAxes = false
-            switchTargetMaxLoad = formatted
-            switchTargetGiven = true
-            editedSwitchXAxis = arrayOf(RescaleAxis.rescaleAxis(firstSwitch.xAxis, targetMaxLoad))
-        }
-        if (cal.binLoaded) rebuildState()
     }
 
     /** Selects the DS1 switch map matching [fuel] ("Gasoline"/"Ethanol") and switch index [slot] (0..9). */
