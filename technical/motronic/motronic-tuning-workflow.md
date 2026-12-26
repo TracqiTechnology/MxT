@@ -66,12 +66,12 @@ The profile's column names: RPM `nmot` (not `nmot_w`), `fr_w`, `fra_w`, `uhfm_w`
 
 <img src="/documentation/images/motronic/fueling_motronic.png" alt="Fueling on a Motronic car" width="800">
 
-The Fueling tab has the sub-tabs **KRKTE** (the calculator) and **Injector Scaling**.
+The **Injectors** step has the views **FGAT0** and **Injector Scaling** (no FKKVS view on Motronic).
 
-- The calculator takes injector size (cc/min), displacement (dm³, the engine total), cylinders, fuel density and stoichiometric AFR, with engine and fuel presets, and returns a KRKTE value in ms/%. The Motronic profile preloads 1.781 dm³, 4 cylinders and 210 cc/min.
-- **Injector Scaling** compares stock and new injectors (flow, fuel pressure, dead time at 14 V, optional TVUB table) and applies the `√(P_new ÷ P_old)` flow correction. It is display-only. Its explanatory text is the ME7 wording ("In ME7…").
+- The calculator takes injector size (cc/min), displacement (dm³, the engine total), cylinders, fuel density and stoichiometric AFR, with engine and fuel presets. The Motronic profile preloads 1.781 dm³, 4 cylinders and 210 cc/min. The pinned write band is disabled on Motronic with a notice pointing to **Injector Scaling**.
+- **Injector Scaling** compares stock and new injectors (flow, fuel pressure, dead time at 14 V, optional TVUB table) and applies the `√(P_new ÷ P_old)` flow correction.
 
-Motronic's fuel constant is **FGAT0**, a dimensionless factor, not KRKTE in ms/%. README describes FGAT0 as scaled ×128, with the companion constant KHFM converting airflow to ms/rev. MxT has **no code for KHFM or for a KRKTE-to-FGAT0 conversion.** *Write KRKTE to R<n>* writes the calculator's number, unconverted, through the selected table's own equation. With the example XDF there is no FGAT0 table, so the slot is empty and the button is disabled. If your definition does have an FGAT0 table assigned, **do not write the Fueling tab's ms/% value to it.** Work out FGAT0 and KHFM by hand and write them in your own editor.
+Motronic's fuel constant is **FGAT0**, a dimensionless factor, not KRKTE in ms/%. README describes FGAT0 as scaled ×128, with the companion constant KHFM converting airflow to ms/rev. MxT has **no code for KHFM or for a KRKTE-to-FGAT0 conversion**, and keeps the write button disabled on Motronic (`canWrite = !usesFgat0`). Work out FGAT0 and KHFM from the scaling factor and write them in your own editor.
 
 ## Closed Loop and Open Loop (MLHFM correction)
 
@@ -83,16 +83,14 @@ These are the Motronic tools that work end to end. Both correct **MLHFM**, the M
 
 - Reads ME7Logger CSV trims. The correction factor is `fr_w × fra_w`; when the log also carries `rk_w` and `rka_w`, the additive adaptation is separated out first. A row counts only when lambda control is active (`B_lr`), the throttle and rpm are above the filter minimums and the MAF voltage is changing slower than the maximum dMAFv/dt. Rows with canister purge, full-load enrichment, catalyst heating, transient compensation or a recent fuel cut are dropped when the log has those channels.
 - Required columns: `TIME`, RPM, `fr_w`, `fra_w`, `uhfm_w`, `wdkba`, `B_lr`, `rl_w`.
-- Sub-tabs: **ME7 Logs**, **MLHFM**, **Correction** (AFR Correction %, dMAFv/dt, MLHFM). *Configure Filter* opens the filter. A polynomial fit of the correction is optional.
-- *Write MLHFM to R<n>*.
+- Views: **MLHFM** (default — chart, original beside editable calculated table, pinned write band with polynomial stepper, **Monotone**, **Fit MLHFM**, and *Write MLHFM to Rev. <n>*), **Correction** (**AFR Correction %** and **dMAFv/dt**), and **Logs** (derivative scatter plot and log summary rows). *Configure Filter* stays stationary in the top header.
 
 **Open Loop**
 
 - Pairs an ME7Logger log with a **Zeitronix ZT-2** wideband log. Other wideband formats are not read. Filters come from the profile (throttle ≥ 80, rpm ≥ 2000, ≥ 75 ME7 points, ≥ 150 wideband points).
 - ME7Logger columns: `TIME`, RPM, `fr_w`, `fra_w`, `uhfm_w`, `mshfm_w`, `wdkba`, `B_lr`, `lamsbg_w`, `ti_w`, `rl_w`.
 - The two logs have to come from the same drive: a pair whose clocks and engine speeds don't agree is refused. The **Alignment** sub-tab shifts a pair by hand.
-- Log sub-tabs **Fueling**, **Airflow** and **Alignment**; correction sub-tabs **MLHFM** and **AFR Correction %**.
-- *Write MLHFM to R<n>*.
+- Views: **MLHFM** (default — chart, original beside editable calculated table, pinned write band with polynomial stepper, **Monotone**, **Fit MLHFM**, and *Write MLHFM to Rev. <n>*), **Correction** (**AFR Correction %**), and **Logs** (**Fueling**, **Airflow**, and **Alignment**). Both log bars stay in the stationary header.
 
 What the writer guarantees: the voltage breakpoints cannot change during a correction, a curve with non-increasing breakpoints is refused, and corrected airflow is clamped at zero. It does not check that the airflow values are monotonic. A test (`MotronicDefinitionsReplayTest`) shows that editing MLHFM row 0 changes only that row's bytes.
 

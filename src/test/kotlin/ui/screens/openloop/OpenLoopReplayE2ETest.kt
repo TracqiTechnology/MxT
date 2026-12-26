@@ -193,7 +193,7 @@ class OpenLoopReplayE2ETest {
         }
         onNode(mlhfmTab).performClick()
         waitUntil(timeoutMillis = AWAIT_MS) {
-            onAllNodesWithTag("map-cell-0-0").fetchSemanticsNodes().isNotEmpty()
+            onAllNodesWithTag("mlhfm-calculated-cell-0-0").fetchSemanticsNodes().isNotEmpty()
         }
 
         // 1) The shown output at the affected bins equals the hand-derived
@@ -207,12 +207,12 @@ class OpenLoopReplayE2ETest {
                 EQUATION_KGH -> expected.displayKgh
                 else -> fail("Unexpected MLHFM equation: $resolvedEquation")
             }
-            onNodeWithTag("map-cell-$bin-0").assertTextEquals(display)
+            onNodeWithTag("mlhfm-calculated-cell-$bin-0").assertTextEquals(display)
         }
 
-        // 2) Write through the screen by test tag (the open-loop MLHFM tab writes
+        // 2) Write through the WriteBand button (the open-loop MLHFM view writes
         // without a confirmation dialog), then verify the bytes on disk.
-        onNodeWithTag("ol-mlhfm-write").performClick()
+        onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).performClick()
         waitForIdle()
 
         val selected = session.fixture.findMap(CalibrationMapSlot.MLHFM) ?: fail("MLHFM preference not resolved")
@@ -240,7 +240,7 @@ class OpenLoopReplayE2ETest {
         }
 
         // The Logs tab keeps the action bar clean without inline sample-quality filter clutter.
-        onNodeWithTag("ol-tab-0").performClick()
+        onNodeWithTag("ol-tab-2").performClick()
         waitForIdle()
         assertTrue(
             onAllNodesWithTag("ol-filter-report-rkukg_w").fetchSemanticsNodes().isEmpty(),

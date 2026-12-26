@@ -263,7 +263,8 @@ class OpenLoopViewModelTest {
             assertNull(state.correction)
             assertNull(state.airflowEstimation)
             assertFalse(state.isTabEnabled(1))
-            assertFalse(state.isTabEnabled(2))
+            assertTrue(state.isTabEnabled(2))
+            assertNull(state.effectiveMlhfm)
             assertEquals(1, state.fuelingPlot.desiredAfrSeries.size)
             assertTrue(state.fuelingPlot.actualAfrSeries.isEmpty(), "AFR of another drive must not be drawn as this one's")
         }

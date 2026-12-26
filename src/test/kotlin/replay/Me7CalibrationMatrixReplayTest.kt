@@ -40,6 +40,10 @@ import replay.TunerSession404e.textUnder
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import replay.FuelingBandTestHelpers.bandBefore
+import replay.FuelingBandTestHelpers.clickFuelingBandWrite
+import replay.FuelingBandTestHelpers.isBandWriteEnabled
+import replay.FuelingBandTestHelpers.krkteResultString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -117,14 +121,14 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             val r1 = draftBin(store, car.id, 1)
 
             openStep(CalibrationStepId.INJECTORS)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") }
+            waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") != null }
 
             // 1a. EV14 550 cc/min on 93 oct (density 0.7, stoich 14.7, 2.6976L 6-cyl)
             InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("550")
             waitForIdle()
             val expected550 = KrkteCalculator.calculateKrkte(1.2929, 2.6976 / 6.0, 550.0, 0.7, 14.7)
-            assertEquals(expected550, text("krkte-result").toDouble(), 1e-4, "EV14 550cc KRKTE")
-            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
+            assertEquals(expected550, krkteResultString().toDouble(), 1e-4, "EV14 550cc KRKTE")
+            onNodeWithText("Write KRKTE to Rev. 1").performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -137,8 +141,8 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             InjectionW7.run { fieldHolding("550") }.performScrollTo().performTextReplacement("1050")
             waitForIdle()
             val expected1050E85 = KrkteCalculator.calculateKrkte(1.2929, 2.6976 / 6.0, 1050.0, 0.785, 9.8)
-            assertEquals(expected1050E85, text("krkte-result").toDouble(), 1e-4, "ID1050x E85 KRKTE")
-            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
+            assertEquals(expected1050E85, krkteResultString().toDouble(), 1e-4, "ID1050x E85 KRKTE")
+            onNodeWithText("Write KRKTE to Rev. 1").performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -149,8 +153,8 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             val slider = onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
             slider.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(10f) }
             waitForIdle()
-            assertEquals(expected1050E85 * 1.10, text("krkte-result").toDouble(), 1e-4, "+10% offset")
-            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
+            assertEquals(expected1050E85 * 1.10, krkteResultString().toDouble(), 1e-4, "+10% offset")
+            onNodeWithText("Write KRKTE to Rev. 1").performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -159,8 +163,8 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
 
             slider.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(-8f) }
             waitForIdle()
-            assertEquals(expected1050E85 * 0.92, text("krkte-result").toDouble(), 1e-4, "-8% offset")
-            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
+            assertEquals(expected1050E85 * 0.92, krkteResultString().toDouble(), 1e-4, "-8% offset")
+            onNodeWithText("Write KRKTE to Rev. 1").performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -300,8 +304,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 assertFalse(exists("cl-fit-error"), "Degree $deg fit must not error on Closed Loop")
                 if (deg == 2 || deg == 8) {
-                    onNodeWithTag("cl-correction-write").performClick()
-                    waitForIdle()
+                    clickFuelingBandWrite("cl-write-band")
                     onNodeWithText("Yes").performClick()
                     waitForIdle()
                     waitUntil(timeoutMillis = WAIT_MS) {
@@ -354,12 +357,11 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 assertFalse(exists("ol-fit-error"), "Degree $deg fit must not error on Open Loop")
             }
-            onNodeWithTag("ol-correction-mlhfm-write").performClick()
-            waitForIdle()
+            clickFuelingBandWrite("ol-write-band")
             waitUntil(timeoutMillis = WAIT_MS) { !r1.readBytes().contentEquals(beforeOlWrite) }
             // Verify live filter reactivity: raising maxAfr/minRpm filter recalculates Open Loop correction in place!
             val afterDefaultFilter = r1.readBytes()
-            openView("ME7 Logs")
+            openView("Logs")
             onNodeWithTag("ol-configure-filter").performClick()
             waitForTag("ol-filter-apply")
             onNodeWithTag("ol-filter-rpm").performTextReplacement("4200")
@@ -373,7 +375,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForTag("ol-poly-degree")
             onNodeWithTag("ol-fit-mlhfm").performClick()
             waitForIdle()
-            onNodeWithTag("ol-correction-mlhfm-write").performClick()
+            clickFuelingBandWrite("ol-write-band")
             waitForIdle()
             waitUntil(timeoutMillis = WAIT_MS) { !r1.readBytes().contentEquals(afterDefaultFilter) }
         }

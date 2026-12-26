@@ -30,8 +30,10 @@
 - Calculator screens with a single write target pin a `WriteBand` under scrollable content with
   `PageWithWriteBand`: pass `WriteTarget` so the button text comes from `target.writeLabel(what)`
   (`"Rev. <n>"`), pass any missing-map or validation refusal in `reason` (which replaces `options` and
-  disables the button), and rely on `PageWithWriteBand`'s shared `WriteBandShadowHeight` (18 dp) bottom
-  padding so the last scrolled row always rests above the upward fade.
+  disables the button while keeping left-side `controls` interactive), and rely on `PageWithWriteBand`'s
+  shared `WriteBandShadowHeight` (18 dp) bottom padding so the last scrolled row always rests above the
+  upward fade. Use `WriteBandValue(before = null, after = ..., afterLabel = "Calculated")` when the file
+  value is unknown.
 - Mark cells that a write would change via `MapTable(..., ringed = ...)` (forwarded by
   `OriginalAndCalculated`) so the `1.5.dp` `cellChanged` ring renders without altering cell tags or
   selection borders.

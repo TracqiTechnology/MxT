@@ -10,6 +10,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -260,23 +261,22 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.CLOSED_LOOP)
             importOnTool(chooser, listOf(clLog))
             waitUntil(timeoutMillis = WAIT_MS) {
-                exists("cl-tab-2") && runCatching {
-                    onNodeWithTag("cl-tab-2").performClick()
-                    onAllNodes(hasText("AFR Correction %")).fetchSemanticsNodes().isNotEmpty()
+                exists("cl-tab-1") && runCatching {
+                    onNodeWithTag("cl-tab-1").assertIsEnabled()
+                    true
                 }.getOrDefault(false)
             }
-            onAllNodes(hasText("MLHFM") and hasClickAction())[1].performClick()
             waitForTag("cl-fit-mlhfm")
 
             // Enter negative degree "-1" and click Fit MLHFM — must NOT crash!
-            onNode(hasSetTextAction() and hasText("6")).performTextReplacement("-1")
+            onNodeWithTag("cl-poly-degree").performTextReplacement("-1")
             waitForIdle()
             click("cl-fit-mlhfm")
             waitForIdle()
             assertTrue(exists("cl-fit-error"), "Expected inline polynomial degree error on degree=-1")
 
             // Same for huge degree "500"
-            onNode(hasSetTextAction() and hasText("-1")).performTextReplacement("500")
+            onNodeWithTag("cl-poly-degree").performTextReplacement("500")
             waitForIdle()
             click("cl-fit-mlhfm")
             waitForIdle()

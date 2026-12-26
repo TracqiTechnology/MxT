@@ -95,6 +95,9 @@ class SingleLogToolImportReplayTest : ReplayTestBase() {
 
                 onUi { nav.openStep(CalibrationStepId.OPEN_LOOP) }
                 waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
+                // Several logs are named one per line in the Logs view; MLHFM is the view the step opens on.
+                onNodeWithTag("ol-tab-2").performClick()
+                waitForIdle()
                 keepOnly(a.name)
                 waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from Rev. 0" }
                 waitUntil(timeoutMillis = 30_000) { a.name in screenText() }

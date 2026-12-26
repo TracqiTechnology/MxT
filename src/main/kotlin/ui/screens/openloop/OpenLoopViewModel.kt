@@ -3,6 +3,7 @@ package ui.screens.openloop
 import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
 import data.parser.xdf.TableDefinition
+import data.project.revLabel
 import domain.math.CurveFitter
 import domain.math.map.Map3d
 import domain.model.airflow.AirflowEstimation
@@ -76,6 +77,10 @@ data class OpenLoopUiState(
     val matching: Boolean = false,
     val filterSettings: OpenLoopFilterSettings = OpenLoopFilterSettings(),
     val correction: OpenLoopMlhfmCorrection? = null,
+    val editedMlhfm: Map3d? = null,
+    val polynomialDegreeText: String = "6",
+    val enforceMonotone: Boolean = false,
+    val activeRevisionLabel: String = "BIN",
     val airflowEstimation: AirflowEstimation? = null,
     val fuelingPlot: OpenLoopFuelingPlot = OpenLoopFuelingPlot(),
     val airflowPlot: OpenLoopAirflowPlot = OpenLoopAirflowPlot(),
@@ -93,15 +98,20 @@ data class OpenLoopUiState(
     val hasAfrLogs: Boolean get() = widebandLogs.isNotEmpty() || me7Logs.any { it.hasOwnWideband }
     val hasCorrection: Boolean get() = correction != null
 
+    val effectiveMlhfm: Map3d?
+        get() = editedMlhfm ?: correction?.let { c ->
+            c.fitMlhfm.takeIf { it.yAxis.isNotEmpty() } ?: c.correctedMlhfm
+        }
+
     /** Picked logs are still being read or compared. */
     val readingLogs: Boolean
         get() = matching || (me7FileNames.isNotEmpty() && me7Logs.isEmpty() && logProblem == null) ||
             (afrFileNames.isNotEmpty() && widebandLogs.isEmpty() && afrProblem == null)
 
     fun isTabEnabled(index: Int): Boolean = when (index) {
-        0 -> true
-        1 -> hasMap && hasCorrection
-        2 -> hasMap && hasMe7Logs && hasAfrLogs && hasCorrection
+        0 -> hasMlhfmCapability
+        1 -> hasMlhfmCapability && hasMap && hasMe7Logs && hasAfrLogs && hasCorrection
+        2 -> hasMlhfmCapability
         else -> true
     }
 }
@@ -247,11 +257,12 @@ class OpenLoopViewModel(
                 session.calibration.state,
                 session.logs.openLoopLogs,
                 session.logs.widebandLogs,
-                session.settings.profileVersion,
-                combine(filterTick, session.logs.manualOffsets) { _, offsets -> offsets }
+                session.workspace.state,
+                combine(session.settings.profileVersion, combine(filterTick, session.logs.manualOffsets) { _, offsets -> offsets }) { _, offsets -> offsets }
             ) { cal, me7Logs, widebandLogs, _, offsets ->
                 ObservedInputs(
                     binLoaded = cal.binLoaded,
+                    activeRevisionLabel = resolveActiveRevisionLabel(),
                     nativeMlhfm = session.calibration.findMap(CalibrationMapSlot.MLHFM),
                     me7Logs = me7Logs,
                     widebandLogs = widebandLogs,
@@ -264,8 +275,14 @@ class OpenLoopViewModel(
         }
     }
 
+    private fun resolveActiveRevisionLabel(): String =
+        session.workspace.state.value.openDraft?.number?.let(::revLabel)
+            ?: session.workspace.openBinRevision()?.let(::revLabel)
+            ?: "BIN"
+
     private data class ObservedInputs(
         val binLoaded: Boolean,
+        val activeRevisionLabel: String,
         val nativeMlhfm: Pair<TableDefinition, Map3d>?,
         val me7Logs: List<OpenLoopMe7Log>,
         val widebandLogs: List<OpenLoopWidebandLog>,
@@ -275,6 +292,7 @@ class OpenLoopViewModel(
 
     private fun currentInputs(): ObservedInputs = ObservedInputs(
         binLoaded = session.calibration.state.value.binLoaded,
+        activeRevisionLabel = resolveActiveRevisionLabel(),
         nativeMlhfm = session.calibration.findMap(CalibrationMapSlot.MLHFM),
         me7Logs = session.logs.openLoopLogs.value,
         widebandLogs = session.logs.widebandLogs.value,
@@ -309,6 +327,7 @@ class OpenLoopViewModel(
             state.copy(
                 hasMlhfmCapability = hasCapability,
                 binLoaded = inputs.binLoaded,
+                activeRevisionLabel = inputs.activeRevisionLabel,
                 mlhfmPair = mlhfmPair,
                 mapError = mapError,
                 me7Logs = inputs.me7Logs,
@@ -316,6 +335,7 @@ class OpenLoopViewModel(
                 manualOffsets = inputs.manualOffsets,
                 filterSettings = inputs.filterSettings,
                 correction = if (dropDerivedNow) null else state.correction,
+                editedMlhfm = if (dropDerivedNow) null else state.editedMlhfm,
                 airflowEstimation = if (dropDerivedNow) null else state.airflowEstimation,
                 airflowPlot = if (dropDerivedNow) OpenLoopAirflowPlot() else state.airflowPlot
             )
@@ -344,7 +364,7 @@ class OpenLoopViewModel(
             _uiState.update { it.copy(matches = matches, matching = false, fuelingPlot = fuelingPlot) }
             if (pair == null || matches.aligned.isEmpty()) {
                 _uiState.update {
-                    it.copy(correction = null, airflowEstimation = null, airflowPlot = OpenLoopAirflowPlot())
+                    it.copy(correction = null, editedMlhfm = null, airflowEstimation = null, airflowPlot = OpenLoopAirflowPlot())
                 }
                 return@launch
             }
@@ -385,6 +405,7 @@ class OpenLoopViewModel(
             _uiState.update {
                 it.copy(
                     correction = computedCorrection,
+                    editedMlhfm = null,
                     airflowEstimation = computedAirflow,
                     airflowPlot = airflowPlot,
                     fitError = null
@@ -461,6 +482,48 @@ class OpenLoopViewModel(
         _uiState.update { it.copy(fitError = null) }
     }
 
+    fun updatePolynomialDegreeText(text: String) {
+        _uiState.update { it.copy(polynomialDegreeText = text, fitError = null) }
+    }
+
+    fun stepPolynomialDegree(delta: Int) {
+        _uiState.update { state ->
+            val current = state.polynomialDegreeText.toIntOrNull() ?: 6
+            val next = (current + delta).coerceIn(1, CurveFitter.MAX_POLYNOMIAL_DEGREE)
+            state.copy(polynomialDegreeText = next.toString(), fitError = null)
+        }
+    }
+
+    fun setEnforceMonotone(enabled: Boolean) {
+        _uiState.update { it.copy(enforceMonotone = enabled) }
+    }
+
+    fun editMlhfm(updated: Map3d) {
+        val base = _uiState.value.effectiveMlhfm ?: return
+        if (updated.zAxis.size != base.zAxis.size ||
+            (updated.zAxis.firstOrNull()?.size ?: 0) != (base.zAxis.firstOrNull()?.size ?: 0)
+        ) return
+        _uiState.update { it.copy(editedMlhfm = updated) }
+    }
+
+    fun pasteMlhfm(pasted: Map3d): String? {
+        val base = _uiState.value.correction?.inputMlhfm ?: return "No MLHFM loaded."
+        val expectedRows = base.zAxis.size
+        val expectedCols = base.zAxis.firstOrNull()?.size ?: 0
+        val actualRows = pasted.zAxis.size
+        val actualCols = pasted.zAxis.firstOrNull()?.size ?: 0
+        if (actualRows != expectedRows || actualCols != expectedCols) {
+            return "Pasted table size ($actualRows×$actualCols) does not match MLHFM ($expectedRows×$expectedCols)."
+        }
+        val nextZ = Array(expectedRows) { r -> Array(expectedCols) { c -> pasted.zAxis[r][c] } }
+        _uiState.update { it.copy(editedMlhfm = Map3d(base.xAxis.copyOf(), base.yAxis.copyOf(), nextZ)) }
+        return null
+    }
+
+    fun resetEditedMlhfm() {
+        _uiState.update { it.copy(editedMlhfm = null) }
+    }
+
     fun fitPolynomial(degreeText: String, enforceMonotone: Boolean) {
         val current = _uiState.value.correction ?: return
         val parsedDegree = degreeText.toIntOrNull()
@@ -479,7 +542,15 @@ class OpenLoopViewModel(
                 enforceMonotone = enforceMonotone,
                 mlofsKgH = _uiState.value.filterSettings.mlofsKgH
             )
-            _uiState.update { it.copy(correction = current.copy(fitMlhfm = fitMlhfm), fitError = null) }
+            _uiState.update {
+                it.copy(
+                    correction = current.copy(fitMlhfm = fitMlhfm),
+                    editedMlhfm = null,
+                    polynomialDegreeText = parsedDegree.toString(),
+                    enforceMonotone = enforceMonotone,
+                    fitError = null
+                )
+            }
         } catch (e: IllegalArgumentException) {
             _uiState.update { it.copy(fitError = e.message ?: "Invalid polynomial degree.") }
         }
@@ -489,7 +560,14 @@ class OpenLoopViewModel(
         val current = _uiState.value.correction ?: return
         if (current.correctedMlhfm.yAxis.isEmpty()) return
         val fitMlhfm = MlhfmFitter.fitMlhfm(current.correctedMlhfm, degree)
-        _uiState.update { it.copy(correction = current.copy(fitMlhfm = fitMlhfm), fitError = null) }
+        _uiState.update {
+            it.copy(
+                correction = current.copy(fitMlhfm = fitMlhfm),
+                editedMlhfm = null,
+                polynomialDegreeText = degree.toString(),
+                fitError = null
+            )
+        }
     }
 
     fun clearSuccessMlhfmWriteOutcome() {
@@ -504,13 +582,9 @@ class OpenLoopViewModel(
         }
     }
 
-    /** Write MLHFM from the MLHFM tab (`fitMlhfm` if non-empty, else `correctedMlhfm`). */
+    /** Write MLHFM from the MLHFM tab (`editedMlhfm`, else `fitMlhfm` if non-empty, else `correctedMlhfm`). */
     fun writeFromMlhfmTab(): BinWriteOutcome {
-        val current = _uiState.value.correction
-        val mlhfm = current?.let { c ->
-            c.fitMlhfm.let { if (it.yAxis.isNotEmpty()) it else c.correctedMlhfm }
-        }
-        val outcome = writeMlhfmInternal(mlhfm)
+        val outcome = writeMlhfmInternal(_uiState.value.effectiveMlhfm)
         _uiState.update { it.copy(mlhfmWriteOutcome = outcome) }
         return outcome
     }

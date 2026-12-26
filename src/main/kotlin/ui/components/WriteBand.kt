@@ -57,22 +57,30 @@ internal val WriteBandShadowHeight = 18.dp
  */
 data class WriteBandValue(
     val label: String?,
-    val before: String,
+    val before: String? = null,
     val after: String,
     val unit: String,
     val change: String? = null,
+    val afterLabel: String? = null,
 )
 
 /**
  * Calculator write band (`WriteBand`, `FuelingOutput`): chamfered plate pinned under a calculator
- * showing [title], optional before -> after [values], optional [options] (or the refusal [reason] /
- * [WriteTarget.Refused.reason] in their place), write [status], and the primary write button
- * labelled by `target.writeLabel(what)` (`"Write <what> to Rev. <n>"` or `"Write <what>"`).
+ * showing [title], optional before -> after [values] (or calculated-only when
+ * [WriteBandValue.before] is `null`), left-side [controls] that stay mounted and interactive even
+ * when writing is blocked, optional right-side [options] (replaced by the refusal [reason] /
+ * [WriteTarget.Refused.reason]), write [status], and the primary write button labelled by
+ * `target.writeLabel(what)` (`"Write <what> to Rev. <n>"` or `"Write <what>"`).
+ *
+ * [status] comes and goes, so it never moves anything clickable: it takes the free space beside the
+ * button when it fits there, and otherwise a row of its own above everything else, which a band
+ * pinned to the bottom grows into.
  *
  * Whenever [reason] is non-blank or [target] is [WriteTarget.Refused], [options] are omitted, the
  * refusal text is shown with an amber status dot, and the write button is disabled even if
- * [enabled] is true. At narrow viewports (e.g. 1100 px) the trailing options wrap onto a separate
- * row before the primary write button can be cut or ellipsized.
+ * [enabled] is true, while left-side [controls] remain usable (for example curve-fitting actions).
+ * At narrow viewports (e.g. 1100 px) clusters wrap onto separate rows before the primary write
+ * button can be cut or ellipsized.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,6 +94,7 @@ fun WriteBand(
     values: List<WriteBandValue> = emptyList(),
     reason: String? = null,
     status: BinWriteStatus? = null,
+    controls: @Composable RowScope.() -> Unit = {},
     options: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = TqTheme.colors
@@ -102,6 +111,7 @@ fun WriteBand(
             .padding(horizontal = 24.dp, vertical = 14.dp),
     ) {
         WriteBandTwoClusterLayout(
+            status = status?.takeIf { it != BinWriteStatus.Idle }?.let { shown -> { WriteBandStatusNotice(shown) } },
             left = {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -116,6 +126,7 @@ fun WriteBand(
                     values.forEach { value ->
                         WriteBandValueBlock(value)
                     }
+                    controls()
                 }
             },
             right = {
@@ -139,9 +150,6 @@ fun WriteBand(
                         }
                     } else {
                         options()
-                    }
-                    if (status != null && status != BinWriteStatus.Idle) {
-                        WriteBandStatusNotice(status)
                     }
                     TqPrimaryButton(
                         text = target.writeLabel(what),
@@ -170,31 +178,43 @@ private fun WriteBandValueBlock(value: WriteBandValue) {
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (!value.label.isNullOrBlank()) {
-                Kicker(value.label)
+        if (value.before != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (!value.label.isNullOrBlank()) {
+                    Kicker(value.label)
+                }
+                Text(text = value.before, style = beforeStyle, color = colors.text2, maxLines = 1)
             }
-            Text(text = value.before, style = beforeStyle, color = colors.text2, maxLines = 1)
+            Text(
+                text = "→",
+                style = TqTheme.typography.bodyMedium,
+                color = colors.text3,
+                modifier = Modifier.padding(bottom = 3.dp),
+            )
         }
-        Text(
-            text = "→",
-            style = TqTheme.typography.bodyMedium,
-            color = colors.text3,
-            modifier = Modifier.padding(bottom = 3.dp),
-        )
-        Row(
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(text = value.after, style = afterStyle, color = colors.text, maxLines = 1)
-            if (value.unit.isNotEmpty()) {
-                Text(
-                    text = value.unit,
-                    style = TqTheme.typography.monoNumbers,
-                    color = colors.text3,
-                    maxLines = 1,
-                    modifier = Modifier.padding(bottom = 3.dp),
-                )
+        val afterKicker = if (value.before != null) {
+            value.afterLabel?.takeIf { it.isNotBlank() }
+        } else {
+            value.afterLabel?.takeIf { it.isNotBlank() } ?: value.label?.takeIf { it.isNotBlank() }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (afterKicker != null) {
+                Kicker(afterKicker)
+            }
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(text = value.after, style = afterStyle, color = colors.text, maxLines = 1)
+                if (value.unit.isNotEmpty()) {
+                    Text(
+                        text = value.unit,
+                        style = TqTheme.typography.monoNumbers,
+                        color = colors.text3,
+                        maxLines = 1,
+                        modifier = Modifier.padding(bottom = 3.dp),
+                    )
+                }
             }
         }
         if (!value.change.isNullOrBlank()) {
@@ -252,6 +272,7 @@ private fun WriteBandStatusNotice(status: BinWriteStatus) {
 
 @Composable
 private fun WriteBandTwoClusterLayout(
+    status: (@Composable () -> Unit)?,
     left: @Composable () -> Unit,
     right: @Composable () -> Unit,
 ) {
@@ -259,40 +280,52 @@ private fun WriteBandTwoClusterLayout(
         content = {
             Box { left() }
             Box { right() }
+            if (status != null) {
+                Box { status() }
+            }
         },
     ) { measurables, constraints ->
         val hGap = 24.dp.roundToPx()
         val vGap = 12.dp.roundToPx()
+        val statusGap = 12.dp.roundToPx()
         val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
         val leftPlaceable = measurables[0].measure(childConstraints)
         val rightPlaceable = measurables[1].measure(childConstraints)
+        val statusPlaceable = measurables.getOrNull(2)?.measure(childConstraints)
 
         val singleRow = !constraints.hasBoundedWidth ||
             (leftPlaceable.width + hGap + rightPlaceable.width <= constraints.maxWidth)
 
-        if (singleRow) {
-            val width = if (constraints.hasBoundedWidth) {
-                constraints.maxWidth
-            } else {
-                leftPlaceable.width + hGap + rightPlaceable.width
-            }
-            val height = maxOf(leftPlaceable.height, rightPlaceable.height)
-            layout(width, height) {
-                leftPlaceable.placeRelative(0, (height - leftPlaceable.height) / 2)
-                rightPlaceable.placeRelative(
-                    (width - rightPlaceable.width).coerceAtLeast(0),
-                    (height - rightPlaceable.height) / 2,
-                )
-            }
+        val width = if (constraints.hasBoundedWidth) {
+            constraints.maxWidth
         } else {
-            val width = constraints.maxWidth
-            val height = leftPlaceable.height + vGap + rightPlaceable.height
-            layout(width, height) {
-                leftPlaceable.placeRelative(0, 0)
-                rightPlaceable.placeRelative(
-                    (width - rightPlaceable.width).coerceAtLeast(0),
-                    leftPlaceable.height + vGap,
-                )
+            leftPlaceable.width + hGap + rightPlaceable.width
+        }
+        // The two clusters are placed as if there were no status, so it cannot move them.
+        val rowHeight = if (singleRow) maxOf(leftPlaceable.height, rightPlaceable.height) else rightPlaceable.height
+        val clustersHeight = if (singleRow) rowHeight else leftPlaceable.height + vGap + rightPlaceable.height
+        val rowTop = clustersHeight - rowHeight
+        val rightX = (width - rightPlaceable.width).coerceAtLeast(0)
+        val freeBesideRight = if (singleRow) rightX - leftPlaceable.width - hGap else rightX
+        val beside = statusPlaceable != null &&
+            statusPlaceable.width + statusGap <= freeBesideRight &&
+            statusPlaceable.height <= rowHeight
+        val statusRowHeight = if (statusPlaceable == null || beside) 0 else statusPlaceable.height + vGap
+
+        layout(width, statusRowHeight + clustersHeight) {
+            if (singleRow) {
+                leftPlaceable.placeRelative(0, statusRowHeight + (rowHeight - leftPlaceable.height) / 2)
+                rightPlaceable.placeRelative(rightX, statusRowHeight + (rowHeight - rightPlaceable.height) / 2)
+            } else {
+                leftPlaceable.placeRelative(0, statusRowHeight)
+                rightPlaceable.placeRelative(rightX, statusRowHeight + rowTop)
+            }
+            statusPlaceable?.let {
+                if (beside) {
+                    it.placeRelative(rightX - statusGap - it.width, rowTop + (rowHeight - it.height) / 2)
+                } else {
+                    it.placeRelative((width - it.width).coerceAtLeast(0), 0)
+                }
             }
         }
     }
