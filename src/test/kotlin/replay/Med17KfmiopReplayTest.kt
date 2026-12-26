@@ -95,8 +95,8 @@ class Med17KfmiopReplayTest : ReplayTestBase() {
             onNodeWithTag(CELL_TAG).assertTextEquals("5000.00")
 
             // 3. Write through the production dialog.
-            writePage(label = "Write KFLMIOP to Rev. 1") {
-                onNodeWithText("Are you sure you want to write KFLMIOP to the binary?").assertExists()
+            writePage(label = "Write 2 maps to Rev. 1") {
+                onNodeWithText("Are you sure you want to write KFLMIOP and KFLMIRL to the binary?").assertExists()
                 onNode(hasTestTag("write-confirm-yes") and hasText("Yes")).assertExists()
             }
 

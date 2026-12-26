@@ -138,12 +138,18 @@ class NewCarReplayTest : ProjectReplayTest() {
             clickPageWrite()
             // 100 % torque stood for 212.93 % load and now for 244.21 %, rl of 2550 mbar: x 0.872, and 600 Nm / 0.872 = 688.
             // The page's one write names every map that goes with KFMIOP: the timing maps and the monitor's copy too.
-            onNode(
-                hasText("Are you sure you want to write KFMIOP, KFMIRL, ", substring = true) and hasText(
-                    "to the binary? Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.872, MDNORM 600 → 690 Nm.",
-                    substring = true
-                )
-            ).assertExists()
+            val question = "Are you sure you want to write KFMIOP, KFMIRL, KFMDS, KFMRES, KFMRESK, KFDMDARO, KFDMDADP, MDNORM, " +
+                "KFMI_UM, KFZWOP, KFZWOP2, KFZW and KFZW2 to the binary? Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and " +
+                "KFDMDADP × 0.872, MDNORM 600 → 690 Nm. KFMI_UM (50 cell(s)) updates with KFMIOP."
+            val asked = with(TunerSession404e) { allTexts() }
+            assertTrue(question in asked, "the question: ${asked.filter { "to the binary" in it }}")
+            assertEquals(
+                listOf("KFDZK", "KFMDS", "KFSWKFZK", "KFZW2", "KFZWMS", "KFZWOP", "KFZWOP2"),
+                with(TunerSession404e) { listedSharers() }.map { it.substringBefore(" (z 0x") }.sorted(),
+                "the maps the question lists as resampled"
+            )
+            val warning = with(TunerSession404e) { textUnder("shared-axis-warning") }
+            assertTrue("resampled onto the new breakpoints" in warning, warning)
             mainClock.autoAdvance = false   // keep "Written successfully" on screen long enough to read
             onNodeWithText("Write anyway").performClick()
             mainClock.advanceTimeByFrame()

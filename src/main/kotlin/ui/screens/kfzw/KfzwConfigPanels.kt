@@ -30,7 +30,8 @@ import java.util.Locale
 @Composable
 internal fun KfzwTargetMaxLoadRow(state: KfzwUiState, onSingleChange: (String) -> Unit, onSwitchChange: (String) -> Unit) {
     val multi = state.useMultiSwitchMode
-    if (!state.kfmiopIsScalar) return
+    // Switch maps take a target of their own beside any KFMIOP; the single map only beside a single-value one.
+    if (!multi && !state.kfmiopIsScalar) return
     val colors = TqTheme.colors
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),

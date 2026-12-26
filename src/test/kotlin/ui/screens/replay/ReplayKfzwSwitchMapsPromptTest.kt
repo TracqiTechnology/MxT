@@ -10,6 +10,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import domain.port.CalibrationMapSlot
+import replay.clickPageWrite
+import replay.pageStatus
+import replay.pageWriteLabel
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
 import support.nodeText
@@ -64,9 +67,10 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
     }
 
     private fun ComposeUiTest.requestSwitchWrite(targetMaxLoad: String) {
-        onNodeWithTag("kfmiop-scalar-value").performTextReplacement(targetMaxLoad)
+        onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement(targetMaxLoad)
         waitForIdle()
-        onNodeWithText("Write", substring = true).performClick()
+        assertEquals("Write 2 maps to Rev. 1", pageWriteLabel(), "the two switch maps are what is written")
+        clickPageWrite()
         waitForIdle()
     }
 
@@ -117,7 +121,8 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
             requestSwitchWrite("300")
             onNodeWithText("Write anyway").performClick()
             waitForIdle()
-            onNodeWithText("Written successfully").assertExists()
+            val status = pageStatus()
+            assertTrue(status.contains("Written successfully"), "confirmed switch-map write must succeed, got: $status")
         }
 
         // On disk: the shared axis' last breakpoint is the 300 % target

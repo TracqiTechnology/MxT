@@ -1380,7 +1380,10 @@ class TorqueTimingViewModel(
                 title = if (assembled.hasChanges) assembled.bandTitle() else pillLabelForEmpty(effectivePill),
                 what = assembled.bandWhat(workflow.nomenclature.kfmiopLabel),
                 canWrite = assembled.hasChanges && assembled.refusal == null,
-                refusal = assembled.refusal,
+                // KFMIRL is KFMIOP's inverse: its pill says what is missing, whether or not anything was typed.
+                refusal = assembled.refusal ?: "Select the ${workflow.nomenclature.kfmiopLabel} map definition.".takeIf {
+                    effectivePill == TorqueTimingPill.KFMIRL && iopSt.kfmiopPair == null && !assembled.hasChanges
+                },
                 atMaximumNotice = assembled.atMaximumNotice,
             )
         }

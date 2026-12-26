@@ -307,6 +307,15 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             click("kfmiop-keep")
             pageWriteButton().assertIsNotEnabled()
             assertContentEquals(afterIrl1, r1.readBytes(), "nothing to write after the re-read")
+
+            // The same target entered again asks for what the file already holds.
+            click("kfmiop-keep")
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("")
+            waitForIdle()
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
+            waitForIdle()
+            pageWriteButton().assertIsNotEnabled()
+            assertContentEquals(afterIrl1, r1.readBytes(), "the same target again leaves the file as it is")
         }
     }
 

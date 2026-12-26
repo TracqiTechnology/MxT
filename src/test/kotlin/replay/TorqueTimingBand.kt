@@ -58,9 +58,12 @@ internal fun ComposeUiTest.awaitPageWritten() {
     waitUntil("the page says it wrote: ${pageBandText()}", timeoutMillis = BAND_WAIT_MS) { pageStatus() == "Written successfully" }
 }
 
-/** Presses the band's button, lets [dialog] read the question, answers yes and waits for the write. */
+/**
+ * Presses the band's button, lets [dialog] read the question, answers it and waits for the write. The question's button
+ * says [answer]: "Yes", or "Write anyway" where the question carries a warning.
+ */
 @OptIn(ExperimentalTestApi::class)
-internal fun ComposeUiTest.writePage(label: String? = null, dialog: () -> Unit = {}) {
+internal fun ComposeUiTest.writePage(label: String? = null, answer: String = "Yes", dialog: () -> Unit = {}) {
     if (label != null) {
         waitUntil("the button says \"$label\", not \"${pageWriteLabel()}\"", timeoutMillis = BAND_WAIT_MS) { pageWriteLabel() == label }
     }
@@ -69,7 +72,7 @@ internal fun ComposeUiTest.writePage(label: String? = null, dialog: () -> Unit =
         onAllNodes(hasTestTag("write-confirm-yes")).fetchSemanticsNodes().isNotEmpty()
     }
     dialog()
-    onNode(hasTestTag("write-confirm-yes")).performClick()
+    onNode(hasTestTag("write-confirm-yes") and hasText(answer)).performClick()
     waitForIdle()
     awaitPageWritten()
 }

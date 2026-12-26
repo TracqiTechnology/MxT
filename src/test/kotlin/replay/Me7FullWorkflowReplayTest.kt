@@ -441,8 +441,11 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assertContentEquals(beforeZw, r1.readBytes(), "Refused 8-bit KFZW stretch must change zero bytes")
 
                 // Re-enter KFZW, apply RPM 7000 only, and write cleanly.
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
+                // A refused write keeps what was applied. Ticking Keep KFMIOP takes back the axes taken from it.
+                onNodeWithTag("kfmiop-keep").performClick()
+                waitForIdle()
+                onNodeWithTag("kfmiop-keep").performClick()
+                waitForIdle()
                 onNodeWithTag("kfzw-sync-y-apply").performClick()
                 waitForIdle()
                 clickPageWrite()

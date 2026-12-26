@@ -559,6 +559,8 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
                 boostTexts.any { it.toDoubleOrNull()?.let { v -> v in 5184.0..5188.0 } == true },
                 "KFLMIOP Boost tab must NOT show the old 5186 mbar offset!"
             )
+            onNodeWithTag("torque-timing-mode-tables").performClick()
+            waitForIdle()
 
             // Back to the KFLMIOP view, edit RPM 7000 -> 9000 (DO NOT write KFLMIOP yet!)
             onAllNodes(hasText("KFLMIOP") and hasClickAction())[0].performClick()
@@ -576,7 +578,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             // C. One write -> wait for re-read -> Current (Analyzed) MUST read back 5200/5200!
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             clickPageWrite()
-            confirm("Yes")
+            confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r1.readBytes() }
             assertTrue(pageStatus().contains("Written successfully"), "KFLMIOP 5200/5200 write must succeed")
 
             waitUntil(timeoutMillis = WAIT_MS) {
@@ -645,7 +647,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
                 waitForIdle()
                 clickPageWrite()
-                confirm("Yes")
+                confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r1.readBytes() }
                 assertTrue(pageStatus().contains("Written successfully"), "$label: KFLMIOP write failed: ${pageStatus()}")
                 waitUntil(timeoutMillis = WAIT_MS) {
                     onAllNodes(hasTestTag("kfmiop-current-map-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty() &&

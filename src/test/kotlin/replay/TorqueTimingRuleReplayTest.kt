@@ -231,4 +231,48 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
         assertTrue(nonCs.any { it in kfmiop }, "KFMIOP z must be resampled")
         assertTrue(nonCs.any { it in kfmiUm }, "KFMI_UM must follow resampled KFMIOP")
     }
+
+    /** The order the two old pages refused with "Write KFMIOP first", though nobody had changed KFMIOP. */
+    @Test
+    fun `with a stored target, KFMIOP looked at and a KFZWOP breakpoint moved, one write resamples KFMIOP only as a sharer`() {
+        val stock = openMe7()
+        fixture!!.settings.saveKfmiopSettings(KfmiopSettings(maxMapPressure = 4000.0, maxBoostPressure = 3000.0))
+
+        runReplayUiTest {
+            setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
+            waitForIdle()
+            onNodeWithTag("torque-timing-pill-kfzwop").performClick()
+            waitForIdle()
+
+            val last = onNodeWithTag("kfzwop-output-x_cell_0_10")
+            last.performScrollTo()
+            last.performClick()
+            last.performClick()
+            val editor = onNode(hasSetTextAction() and isFocused())
+            editor.performTextReplacement("170")
+            editor.performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+
+            onNodeWithText("Write", substring = true).performClick()
+            waitForIdle()
+            assertTrue("KFMIOP" in nodeText("shared-axis-affected-list"), "KFMIOP is listed as a resampled sharer")
+            onNodeWithTag("write-confirm-yes").performClick()
+            waitForIdle()
+        }
+
+        // KFMIOP holds the torque the file had at each new breakpoint, not the stored target's.
+        val after = readBinBytes()
+        val iop = map("KFMIOP")
+        val loads = iop.otherAxis(after).values(after).flatten()
+        val speeds = iop.speedAxis(after).values(after).flatten()
+        assertEquals(170.0, loads.last(), 0.05, "the moved breakpoint is in the file")
+        for (rpm in speeds) for (load in loads) {
+            assertEquals(iop.at(stock, load, rpm), iop.at(after, load, rpm), 0.0016, "KFMIOP at $load % and $rpm rpm")
+        }
+        val irl = map("KFMIRL").z.bytes!!
+        assertContentEquals(
+            stock.copyOfRange(irl.first, irl.last + 1), after.copyOfRange(irl.first, irl.last + 1),
+            "KFMIRL does not follow a resampled KFMIOP"
+        )
+    }
 }
