@@ -544,6 +544,8 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
                 // ── STEP 9: LDRPID (refusal before edit -> fix -> KFLDRL + KFLDIMX) ──
                 openStep(CalibrationStepId.BOOST_CONTROL)
+                // The boost literals below are the logged rows' means, so they are read as recorded, not at 20 °C.
+                with(LdrpidW4Interactions) { readBoostAsLogged() }
                 if (daza) {
                     // derive_ldrpid_w4.py and derive_ldrpid_pid.py, each WOT file separately.
                     // At 5000 rpm / 95% duty the first log has two positive boost samples,
@@ -556,10 +558,10 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                         waitUntil(timeoutMillis = WAIT_MS) {
                             exists("ldrpid-nonlinear-cell-11-9") && cells("ldrpid-nonlinear", 16, 10)[11][9] == boost
                         }
-                        openView("PID analysis")
+                        openView("Tracking")
                         val columns = listOf("samples", "duty-cells", "avg-error", "within-tolerance")
                         assertEquals(diagnostic, columns.map { textUnder("ldrpid-diagnostic-5000-$it") }, file.name)
-                        openView("Boost tables")
+                        openView("Measured")
                     }
                 }
                 keepOnly(wotLog1.name, wotLog2.name)
@@ -581,7 +583,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 // Re-parse after KFLDRL write clears the calculated tables: reload and re-apply the boost edits before KFLDIMX.
                 awaitCleared()
                 reloadTool()
-                openView("Boost tables")
+                openView("Measured")
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-nonlinear-cell-10-4") && cells("ldrpid-nonlinear", 16, 10)[10][4] == "23.81" }
                 editCell("ldrpid-nonlinear-cell-10-4", "7.25")
                 editCell("ldrpid-nonlinear-cell-10-5", "8.7")

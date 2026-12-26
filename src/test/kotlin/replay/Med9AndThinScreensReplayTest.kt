@@ -8,6 +8,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -31,6 +32,7 @@ import replay.TunerSession404e.textUnder
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.sqrt
+import replay.FuelingBandTestHelpers.krkteResultString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -105,10 +107,10 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
 
             // Sweep KRKTE on MED9 (e.g. upgraded RS4 / S3 DI injector)
             openStep(CalibrationStepId.INJECTORS)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-result") }
-            val stockKrkateShown = text("krkte-result")
+            waitUntil(timeoutMillis = WAIT_MS) { krkteResultString().isNotBlank() }
+            val stockKrkateShown = krkteResultString()
             assertTrue(stockKrkateShown.toDoubleOrNull()?.let { it > 0.0 } == true, "MED9 stock KRKATE must be positive")
-            onNodeWithText("Write KRKATE to Rev. 1").performScrollTo().performClick()
+            onNodeWithText("Write KRKATE to Rev. 1").performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -183,9 +185,9 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
             openView("Injector Scaling")
 
             // Stock 310 cc @ 3.0 bar -> New 630 cc @ 4.0 bar ref, dead time 0.8 -> 1.1 ms + TVUB pairs
-            val flowFields = onAllNodes(hasSetTextAction() and hasText("Flow Rate (cc/min)", substring = true))
-            val pressFields = onAllNodes(hasSetTextAction() and hasText("Fuel Pressure (bar, gauge)", substring = true))
-            val dtFields = onAllNodes(hasSetTextAction() and hasText("Dead Time @ 14V (ms)", substring = true))
+            val flowFields = onAllNodes(hasSetTextAction() and hasContentDescription("Flow Rate (cc/min)", substring = true))
+            val pressFields = onAllNodes(hasSetTextAction() and hasContentDescription("Fuel Pressure (bar, gauge)", substring = true))
+            val dtFields = onAllNodes(hasSetTextAction() and hasContentDescription("Dead Time @ 14V (ms)", substring = true))
 
             flowFields[0].performScrollTo().performTextReplacement("310")
             pressFields[0].performScrollTo().performTextReplacement("3.0")

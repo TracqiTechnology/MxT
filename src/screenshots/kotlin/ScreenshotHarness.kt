@@ -428,29 +428,27 @@ private fun captureMe7Documentation() {
     }
     captureScreenWithLogData("closed_loop_mlhfm_corrected_percentage.png") {
         val navState = carNavState()
-        navState.closedLoopTab = 2
+        navState.closedLoopTab = 1
         navState.closedLoopCorrectionSubTab = 0
         navState.openStep(CalibrationStepId.CLOSED_LOOP)
         MxTApp(navState)
     }
     captureScreenWithLogData("closed_loop_mlhfm_derivative.png") {
         val navState = carNavState()
-        navState.closedLoopTab = 2
+        navState.closedLoopTab = 1
         navState.closedLoopCorrectionSubTab = 1
         navState.openStep(CalibrationStepId.CLOSED_LOOP)
         MxTApp(navState)
     }
     captureScreenWithLogData("closed_loop_mlhfm_corrected.png") {
         val navState = carNavState()
-        navState.closedLoopTab = 2
-        navState.closedLoopCorrectionSubTab = 2
+        navState.closedLoopTab = 0
         navState.openStep(CalibrationStepId.CLOSED_LOOP)
         MxTApp(navState)
     }
     captureScreenWithLogData("closed_loop_mlhfm_corrected_best_fit.png") {
         val navState = carNavState()
-        navState.closedLoopTab = 2
-        navState.closedLoopCorrectionSubTab = 2
+        navState.closedLoopTab = 0
         navState.autoFitDegree = 6
         navState.openStep(CalibrationStepId.CLOSED_LOOP)
         MxTApp(navState)
@@ -464,21 +462,21 @@ private fun captureMe7Documentation() {
     useLogs(openLoopLogs)
     captureScreenWithLogData("open_loop_mlhfm.png") {
         val navState = carNavState()
-        navState.openLoopTab = 0
+        navState.openLoopTab = 2
         navState.openLoopLogSubTab = 0
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)
     }
     captureScreenWithLogData("open_loop_mlhfm_airflow.png") {
         val navState = carNavState()
-        navState.openLoopTab = 0
+        navState.openLoopTab = 2
         navState.openLoopLogSubTab = 1
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)
     }
     captureScreenWithLogData("open_loop_mlhfm_alignment.png") {
         val navState = carNavState()
-        navState.openLoopTab = 0
+        navState.openLoopTab = 2
         navState.openLoopLogSubTab = 2
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)
@@ -489,8 +487,7 @@ private fun captureMe7Documentation() {
         loadPhase2 = { },
     ) {
         val navState = carNavState()
-        navState.openLoopTab = 2
-        navState.openLoopCorrectionSubTab = 0
+        navState.openLoopTab = 0
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)
     }
@@ -500,8 +497,7 @@ private fun captureMe7Documentation() {
         loadPhase2 = { },
     ) {
         val navState = carNavState()
-        navState.openLoopTab = 2
-        navState.openLoopCorrectionSubTab = 1
+        navState.openLoopTab = 1
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)
     }
@@ -511,8 +507,7 @@ private fun captureMe7Documentation() {
         loadPhase2 = { },
     ) {
         val navState = carNavState()
-        navState.openLoopTab = 2
-        navState.openLoopCorrectionSubTab = 0
+        navState.openLoopTab = 0
         navState.autoFitDegree = 6
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)
@@ -632,7 +627,7 @@ private fun captureMe7Documentation() {
     captureScreen("wdkugdn.png") { AppBehindDialog(CalibrationStepId.ALPHA_N) }
     captureScreenWithLogData("alpha_n.png", height = 1700) { AppBehindDialog(CalibrationStepId.ALPHA_N) }
 
-    // LDRPID (Boost tables, KFLDRL, PID analysis — all with R0's logs)
+    // Boost Control (Measured, KFLDRL, KFLDIMX, Tracking, PID gains — all with R0's logs)
     captureScreenWithLogData("ldrpid.png") { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
     captureInteractive(
         filename = "ldrpid_kfldrl.png",
@@ -644,16 +639,19 @@ private fun captureMe7Documentation() {
     ) {
         AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
     }
-    captureInteractive(
-        filename = "ldrpid_pid.png",
-        waitMs = 3500,
-        interact = { scene, frame ->
-            scene.clickTextInTag("ldrpid-views", "PID analysis", frame)
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
-    }
+    listOf("Tracking" to "ldrpid_pid.png")
+        .forEach { (view, filename) ->
+            captureInteractive(
+                filename = filename,
+                waitMs = 3500,
+                interact = { scene, frame ->
+                    scene.clickTextInTag("ldrpid-views", view, frame)
+                    renderFor(scene, 600) { frame[0]++ }
+                },
+            ) {
+                AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
+            }
+        }
 
     // Intake Temp (Beta): the boost chart, loads/limits, and the four map panels
     captureScreenWithLogData("me7_intake_temp.png") { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
@@ -781,6 +779,15 @@ private fun captureLoggerTab(filename: String, vararg tags: String) {
     println(" done")
 }
 
+/** Ends the recording and waits for its file. The recorder writes it in the background, and a late one would join the next log list. */
+private fun endRecording(mock: MockLoggerProcess) {
+    runBlocking {
+        harnessRecorder.stopAndSaveAll()?.let { error("The recording was not saved: $it") }
+        mock.disconnect()
+    }
+    harnessRecorder.reset()
+}
+
 /** Records briefly with MockLoggerProcess into R0 on the open 551M car, then restores R0's exact log list. */
 private fun captureWorkflowLogger(carId: String, restoreLogs: List<File>) {
     print("Capturing workflow/me7-logger.png (live recording)...")
@@ -804,8 +811,7 @@ private fun captureWorkflowLogger(carId: String, restoreLogs: List<File>) {
     val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode workflow/me7-logger.png")
     writeImage("workflow/me7-logger.png", data.bytes)
     scene.close()
-    runBlocking { mock.disconnect() }
-    harnessRecorder.reset()
+    endRecording(mock)
     // Keep R0 strictly at the 3 workflow logs.
     useLogs(restoreLogs)
     check(harnessLogs.list(carId, 0).size == restoreLogs.size)
@@ -1373,7 +1379,7 @@ private object FuelTrimTaps {
     fun Layout.cell(row: Int, col: Int): Pair<Float, Float> = (firstCell.first + 56f * col) to (firstCell.second + 32f * row)
 }
 
-/** LDRPID on the open car's draft with [logs]: clicks "PID analysis". */
+/** LDRPID on the open car's draft with [logs]: clicks "Tracking". */
 private fun captureLdrpidPid(filename: String, logs: List<File>) {
     captureInteractive(
         filename = filename,
@@ -1382,7 +1388,7 @@ private fun captureLdrpidPid(filename: String, logs: List<File>) {
         waitMs = 4500,
         loadData = { useLogs(logs) },
         interact = { scene, frame ->
-            scene.clickTextInTag("ldrpid-views", "PID analysis", frame)
+            scene.clickTextInTag("ldrpid-views", "Tracking", frame)
             renderFor(scene, 600) { frame[0]++ }
         },
     ) {
@@ -1475,8 +1481,7 @@ private fun captureLogsAndLogger() {
         Thread.sleep(2500)
         shot("logs/logger_saved_$size.png")
         scene.close()
-        runBlocking { mock.disconnect() }
-        harnessRecorder.reset()
+        endRecording(mock)
     }
 
     val recorded = harnessLogs.list(car.id, revision).last { it.origin == data.logs.LogOrigin.RECORDED }

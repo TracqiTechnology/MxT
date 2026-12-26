@@ -54,6 +54,10 @@ import replay.TunerSession404e.textUnder
 import replay.TunerSession404e.withRegions
 import java.io.File
 import kotlin.math.abs
+import replay.FuelingBandTestHelpers.bandBefore
+import replay.FuelingBandTestHelpers.bandHasText
+import replay.FuelingBandTestHelpers.clickFuelingBandWrite
+import replay.FuelingBandTestHelpers.krkteResultString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -256,27 +260,27 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 waitForIdle()
 
                 // ── STEP 1: Fueling (KRKTE) ───────────────────────────────
-                waitForText("krkte-bin-value", "In BIN: 0.097680 ms/%")
+                waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") == "0.09768" }
                 assertEquals("0.45", text("krkte-cylinder-displacement"), "2.7L / 6 cyl = 0.45 dm^3")
                 InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("550")
                 waitForIdle()
-                val shownKrkte = text("krkte-result")
+                val shownKrkte = krkteResultString()
                 assertEquals("0.0617", shownKrkte, "KRKTE 550 cc/min on screen")
                 assertTrue(
                     abs(shownKrkte.toDouble() - KRKTE_550_FR) <= KRKTE_550_FR * 0.0005,
                     "KRKTE $shownKrkte must match ME7 FR $KRKTE_550_FR"
                 )
                 val beforeKrkte = r1.readBytes()
-                onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
+                onNodeWithText("Write KRKTE to Rev. 1").performClick()
                 waitForIdle()
                 onNodeWithText("Are you sure you want to write KRKTE to the binary?").assertExists()
                 onNodeWithText("Yes").performClick()
                 waitForIdle()
-                assertEquals("Written successfully", tagText("krkte-write-status"), "Step 1 KRKTE status")
+                assertTrue(bandHasText("krkte-write-band", "Written successfully"), "Step 1 KRKTE status")
                 val afterKrkte = r1.readBytes()
                 assertEquals(KRKTE_550_RAW, u16(afterKrkte, KRKTE_ADDR), "Step 1 KRKTE word 555 (0x022B)")
                 assertChangedOnly("Step 1 KRKTE", beforeKrkte, afterKrkte, KRKTE_ADDR..KRKTE_ADDR + 1)
-                waitForText("krkte-bin-value", "In BIN: 0.061605 ms/%")
+                waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") == "0.061605" }
 
                 // ── STEP 2: WDKUGDN (ME7 FR DAMOS #192 calculation on stock BIN before non-cam logs enter R0) ──
                 openStep(CalibrationStepId.ALPHA_N)
@@ -297,9 +301,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 openStep(CalibrationStepId.CLOSED_LOOP)
                 importOnTool(chooser, listOf(clLog))
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from Rev. 0" }
-                openMlhfmTab("cl-tab-1")
+                openMlhfmTab("cl-tab-0")
                 val beforeCl = r1.readBytes()
-                click("cl-mlhfm-write")
+                clickFuelingBandWrite("cl-write-band")
                 click("cl-write-confirm-yes")
                 val afterCl = r1.readBytes()
                 assertEquals(
@@ -323,9 +327,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 importOnTool(chooser, listOf(olLog, afrLog), prefix = "tool-logs-afr")
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "2 logs from Rev. 0" }
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" }
-                openMlhfmTab("ol-tab-1")
+                openMlhfmTab("ol-tab-0")
                 val beforeOl = r1.readBytes()
-                click("ol-mlhfm-write")
+                clickFuelingBandWrite("ol-write-band")
                 val afterOl = r1.readBytes()
                 assertEquals(
                     OL_MLHFM_SHA256,
@@ -511,7 +515,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 // Re-parse after KFLDRL write clears the calculated tables: reload and re-apply the outlier edit before KFLDIMX.
                 awaitCleared()
                 reloadTool()
-                openView("Boost tables")
+                openView("Measured")
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-nonlinear-cell-12-8") && cells("ldrpid-nonlinear", 16, 10)[12][8] != "0" }
                 editCell("ldrpid-nonlinear-cell-12-8", "31.62")
 
@@ -600,7 +604,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         app(FakeFileChooser(), window = E2E_WINDOW) {
             awaitMapParsed { list -> list.any { it.first.tableName == "KRKTE" } }
             openStep(CalibrationStepId.INJECTORS)
-            waitForText("krkte-bin-value", "In BIN: 0.061605 ms/%")
+            waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") == "0.061605" }
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             assertEquals(listOf("3000", "2500"), analyzedPressures(), "KFMIOP analyzed pressures survive restart")
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")

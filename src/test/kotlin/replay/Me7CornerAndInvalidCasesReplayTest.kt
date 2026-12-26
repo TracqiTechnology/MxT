@@ -39,6 +39,8 @@ import replay.TunerSession404e.clickWrite
 import replay.TunerSession404e.confirm
 import replay.TunerSession404e.textUnder
 import java.io.File
+import replay.FuelingBandTestHelpers.bandBefore
+import replay.FuelingBandTestHelpers.krkteResultString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -119,7 +121,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                     projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null
             }
             openStep(CalibrationStepId.INJECTORS)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") && text("krkte-bin-value") == "In BIN: 0.097680 ms/%" }
+            waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") == "0.09768" }
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-output-y_cell_0_15")
         }
@@ -147,14 +149,14 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
             openStep(CalibrationStepId.INJECTORS)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") }
+            waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") != null }
             val writeBtn = hasText("Write KRKTE to Rev. 1") and hasClickAction()
             onNode(writeBtn).assertExists()
 
             // Case A: Injector size = "0" -> division by zero (Infinity!) must disable Write and NOT show "∞"
             InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("0")
             waitForIdle()
-            assertFalse("∞" in text("krkte-result") || "NaN" in text("krkte-result"), "Result must not show ∞/NaN: '${text("krkte-result")}'")
+            assertFalse("∞" in krkteResultString() || "NaN" in krkteResultString(), "Result must not show ∞/NaN: '${krkteResultString()}'")
             onNode(writeBtn).assertIsNotEnabled()
 
             // Case B: Injector size = "-550" -> negative KRKTE must disable Write
@@ -354,9 +356,8 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
 
                 // On LDRPID: zero-WOT log has no WOT rows -> Write buttons stay disabled, zero bytes changed
                 openStep(CalibrationStepId.BOOST_CONTROL)
-                waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-write-kfldrl") }
-                onNodeWithTag("ldrpid-write-kfldrl").assertIsNotEnabled()
-                onNodeWithTag("ldrpid-write-kfldimx").assertIsNotEnabled()
+                waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-write-band") }
+                assertTrue(!with(LdrpidW4Interactions) { ldrpidWriteOffered() }, "no full-throttle row, so nothing to write")
 
                 // On Optimizer: zero-WOT log produces 0 WOT rows, offers NO maps and NO write button
                 openStep(CalibrationStepId.SIGNAL_CHAIN)

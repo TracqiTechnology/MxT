@@ -21,7 +21,11 @@ import java.io.File
  * Domain outcome of loading ME7/Motronic closed-loop log files.
  */
 sealed interface ClosedLoopLogOutcome {
-    data class Loaded(val data: Map<Me7LogFileContract.Header, List<Double>>) : ClosedLoopLogOutcome
+    data class Loaded(
+        val data: Map<Me7LogFileContract.Header, List<Double>>,
+        /** Names the files left out for lacking columns, and what each lacks; null when every file had them. */
+        val skippedNote: String? = null,
+    ) : ClosedLoopLogOutcome
     data class Empty(val reason: String) : ClosedLoopLogOutcome
 }
 

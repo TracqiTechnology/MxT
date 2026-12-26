@@ -210,22 +210,23 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.CLOSED_LOOP)
             importOnTool(chooser, listOf(clLog), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) {
-                exists("cl-tab-2") && runCatching {
-                    assertEnabled("cl-tab-2", true); true
+                exists("cl-tab-1") && runCatching {
+                    assertEnabled("cl-tab-1", true); true
                 }.getOrDefault(false)
             }
             captureAndAudit("me7_05_closed_loop_logs")
-            click("cl-tab-2")
+            click("cl-tab-1")
             captureAndAudit("me7_06_closed_loop_correction")
 
             openStep(CalibrationStepId.OPEN_LOOP)
             importOnTool(chooser, listOf(olMe7Log), revision = 0)
             importOnTool(chooser, listOf(olAfrLog), revision = 0, prefix = "tool-logs-afr")
             waitUntil(timeoutMillis = WAIT_MS) {
-                exists("ol-tab-2") && runCatching {
-                    assertEnabled("ol-tab-2", true); true
+                exists("ol-tab-1") && runCatching {
+                    assertEnabled("ol-tab-1", true); true
                 }.getOrDefault(false)
             }
+            click("ol-tab-2")
             captureAndAudit("me7_07_open_loop_logs")
             click("ol-log-tab-2")
             waitUntil(timeoutMillis = WAIT_MS) { exists("ol-align-status") }
@@ -270,9 +271,9 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             waitForTag("ldrpid-nonlinear-root", timeoutMs = WAIT_MS)
             captureAndAudit("me7_15_ldrpid_boost")
             click("ldrpid-view-2")
-            waitForTag("ldrpid-kfldimx-root", timeoutMs = WAIT_MS)
-            onNodeWithTag("ldrpid-kfldimx-root").performScrollTo()
-            assertTableUncollapsed("ldrpid-kfldimx-root", "me7_16_ldrpid_kfldimx")
+            waitForTag("ldrpid-kfldimx-calculated-root", timeoutMs = WAIT_MS)
+            onNodeWithTag("ldrpid-kfldimx-calculated-root").performScrollTo()
+            assertTableUncollapsed("ldrpid-kfldimx-calculated-root", "me7_16_ldrpid_kfldimx")
             captureAndAudit("me7_16_ldrpid_kfldimx")
 
             openStep(CalibrationStepId.INTAKE_TEMP)
@@ -427,9 +428,9 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.CLOSED_LOOP)
             importOnTool(chooser, listOf(clLog, ldrLog), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) {
-                exists("cl-tab-2") && runCatching { assertEnabled("cl-tab-2", true); true }.getOrDefault(false)
+                exists("cl-tab-1") && runCatching { assertEnabled("cl-tab-1", true); true }.getOrDefault(false)
             }
-            click("cl-tab-2")
+            click("cl-tab-1")
             captureAndAudit("light_1440_me7_closed_loop")
 
             openStep(CalibrationStepId.MAP_SENSOR)

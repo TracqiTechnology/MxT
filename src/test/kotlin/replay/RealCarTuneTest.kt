@@ -19,6 +19,7 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
@@ -33,6 +34,12 @@ import org.junit.jupiter.params.provider.ArgumentsSource
 import replay.ComposeInteractions.bandWriteButton
 import replay.ComposeInteractions.clickBandWrite
 import replay.ComposeInteractions.editCell
+import replay.FuelingBandTestHelpers.bandHasText
+import replay.FuelingBandTestHelpers.clickFuelingBandWrite
+import replay.FuelingBandTestHelpers.isBandWriteEnabled
+import replay.FuelingBandTestHelpers.krkteBinNumber
+import replay.FuelingBandTestHelpers.krkteHasWritten
+import replay.FuelingBandTestHelpers.krkteResultString
 import replay.LdrpidW4Interactions.awaitCleared
 import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.offeredExports
@@ -314,11 +321,11 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val table = table(slot)
             val before = bin()
             val held = table.z.values(before)[0][0]
-            assertEquals(held, number(text("krkte-bin-value").substringAfter("In BIN:")), 5.1e-7, "$name: the screen's ${table.name} against the BIN")
+            assertEquals(held, krkteBinNumber()!!, 5.1e-7, "$name: the screen's ${table.name} against the BIN")
 
             val fitted = fieldBeside("Injector Size")
             val oldSize = number(valueOf(fitted))
-            val oldResult = number(text("krkte-result"))
+            val oldResult = number(krkteResultString())
             val newSize = oldSize * (1 + tune.by(0.25))
             fitted.performScrollTo().performTextReplacement("%.1f".format(Locale.ROOT, newSize))
             waitForIdle()
@@ -326,13 +333,13 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             onAllNodes(SemanticsMatcher("a slider") { SemanticsActions.SetProgress in it.config })[0]
                 .performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(offset.toFloat()) }
             waitForIdle()
-            val result = number(text("krkte-result"))
+            val result = number(krkteResultString())
             val sizeShown = number(valueOf(fieldBeside("Injector Size")))
             assertEquals(oldResult * oldSize / sizeShown * (1 + offset / 100), result, oldResult * 0.002, "$name: open time is inverse to injector size, plus the fuel offset")
 
             clickText("Write", startsWith = true)
             confirmWrite()
-            awaitWritten("krkte-write-status")
+            waitUntil("$name: KRKTE written", timeoutMillis = WAIT_MS) { krkteHasWritten() }
             val after = bin()
             assertEquals(result, table.z.values(after)[0][0], table.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${table.name} in the BIN against the screen's result")
             proof.wrote("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %, fuel ${"%+.0f".format(Locale.ROOT, offset)} %", "KRKTE", table, before, after, direction = (table.z.values(after)[0][0] - held).sign.toInt())
@@ -795,14 +802,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             typeInto("cl-filter-tps", "2.0"); typeInto("cl-filter-rpm", "1000"); typeInto("cl-filter-maxdt", "40")
             click("cl-filter-apply")
             waitUntil("$name: a corrected curve", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
-            click("cl-tab-1")
-            waitForTag("map-cell-0-0")
+            click("cl-tab-0")
+            waitForTag("mlhfm-calculated-cell-0-0")
             val table = table(slot)
             val before = bin()
-            val shown = cells("map")
-            press("cl-mlhfm-write")
+            val shown = cells("mlhfm-calculated")
+            clickFuelingBandWrite("cl-write-band")
             click("cl-write-confirm-yes")
-            awaitWritten("mlhfm-write-status")
+            waitUntil("$name: MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("cl-write-band", "Written successfully") }
             val after = bin()
             proof.wrote("Air mass meter from ${logs.size} logs", "MLHFM", table, before, after, shown, direction = 0)
             oracle.airMass(table, before, after, throttle = 2.0, rpm = 1000.0, steepest = 40.0)
@@ -815,14 +822,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             tab("FUELING")
             click("fueling-tab-fkkvs")
             useLogs()
-            waitUntil("$name: FKKVS is calculated: ${if (exists("fkkvs-summary")) textUnder("fkkvs-summary") else ""}", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("fkkvs-write-button") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
+            waitUntil("$name: FKKVS is calculated: ${if (exists("fkkvs-summary")) textUnder("fkkvs-summary") else ""}", timeoutMillis = LOGS_MS) { isBandWriteEnabled("fkkvs-write-band") && idle() }
             val table = proof.xdf.tables.first { it.name == "FKKVS" }
             val before = bin()
-            proof.assertShows("FKKVS on opening", table.z, before, cells("fkkvs-base"))
-            val shown = cells("fkkvs-proposed")
-            press("fkkvs-write-button")
+            proof.assertShows("FKKVS on opening", table.z, before, cells("fkkvs-original"))
+            val shown = cells("fkkvs-calculated")
+            clickFuelingBandWrite("fkkvs-write-band")
             confirmWrite()
-            awaitWritten("fkkvs-write-status")
+            waitUntil("$name: FKKVS written", timeoutMillis = WAIT_MS) { bandHasText("fkkvs-write-band", "Written successfully") }
             val after = bin()
             proof.wrote("Fuel supply from ${logs.size} logs", "FKKVS", table, before, after, shown, direction = 0)
             oracle.fuelSupply(table, before, after)
@@ -939,21 +946,33 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** The boost controller's gains, from how the logged boost overshot or lagged. */
         private fun SkikoComposeUiTest.boostGains() {
             if (logs.isEmpty() || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
-            val prefix = "ldrpid-pid-opt"
-            openView("PID analysis")
-            if (!exists("$prefix-card")) return
+            openView("PID gains")
             val before = bin()
-            val gains = listOf("q0", "q1", "q2").filter { onAllNodes(hasTestTag("$prefix-tab-$it") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }.mapNotNull { q ->
-                press("$prefix-tab-$q")
-                if (byTag(Regex("$prefix-kfldr$q-suggested-cell-(\\d+)-(\\d+)")).isEmpty()) return@mapNotNull null
-                val was = cells("$prefix-kfldr$q-current")
+            val gains = listOf("q0", "q1", "q2").mapNotNull { q ->
+                press("ldrpid-pid-kfldr$q")
+                val prefix = "ldrpid-pid-kfldr$q"
+                if (byTag(Regex("$prefix-calculated-cell-(\\d+)-(\\d+)")).isEmpty()) return@mapNotNull null
+                val was = cells("$prefix-original")
                 val table = proof.shownTable(projectFixture!!.findMap(CalibrationMapSlot.valueOf("KFLDR${q.uppercase()}"))!!.first.tableName, before, was)
-                table to cells("$prefix-kfldr$q-suggested")
+                table to cells("$prefix-calculated")
             }
-            if (!exists("$prefix-write-all")) return
-            press("$prefix-write-all")
-            confirmWrite()
-            awaitWritten("$prefix-write-status", "ritten")
+            val write = hasClickAction() and isEnabled() and hasText("Write", substring = true) and
+                hasAnyAncestor(hasTestTag("ldrpid-pid-write-band"))
+            if (onAllNodes(write).fetchSemanticsNodes().isEmpty()) return
+            onNode(write).performClick()
+            waitForIdle()
+            mainClock.autoAdvance = false // the success line goes after 3 s
+            try {
+                onNodeWithText("Yes").performClick()
+                mainClock.advanceTimeBy(500)
+                assertTrue(
+                    onAllNodes(hasText("Written successfully")).fetchSemanticsNodes().isNotEmpty(),
+                    "$name: the gains' write reports success"
+                )
+            } finally {
+                mainClock.autoAdvance = true
+                waitForIdle()
+            }
             val after = bin()
             for ((table, shown) in gains.filter { (t, _) -> t.z.values(before) != t.z.values(after) }) {
                 proof.wrote("Boost control gains", "KFLDRQ", table, before, after, shown, direction = 0, shares = gains.map { it.first })
@@ -979,15 +998,15 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             }
             importOnTool(chooser, listOf(pull, wideband))
             with(RevisionLogsInteractions) { keepOnly(pull.name) }
-            waitUntil("$name: Open Loop calculates a correction", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("ol-tab-2") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
-            click("ol-tab-2")
-            waitForTag("map-cell-0-0")
+            waitUntil("$name: Open Loop calculates a correction", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("ol-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
+            click("ol-tab-0")
+            waitForTag("mlhfm-calculated-cell-0-0")
             val table = table(slot)
             val before = bin()
-            val shown = cells("map")
-            press("ol-correction-mlhfm-write")
+            val shown = cells("mlhfm-calculated")
+            clickFuelingBandWrite("ol-write-band")
             if (onAllNodes(hasTestTag("write-confirm-yes") or hasTestTag("ol-write-confirm-yes")).fetchSemanticsNodes().isNotEmpty()) confirmWrite()
-            awaitWritten("ol-correction-mlhfm-write-status")
+            waitUntil("$name: Open Loop MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("ol-write-band", "Written successfully") }
             val after = bin()
             proof.wrote("Open loop from a wideband log", "MLHFM (open loop)", table, before, after, shown, direction = 0)
             val ratio = table.z.values(before).flatten().zip(table.z.values(after).flatten()).filter { (a, b) -> a != b && abs(a) > 20 }.map { (a, b) -> b / a }.average()
@@ -1002,9 +1021,12 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             openStep(CalibrationStepId.INJECTORS)
             tab("LDRPID")
             useLogs()
+            openView("Measured")
+            // The oracle means the logged rows, so the boost is read as recorded.
+            with(LdrpidW4Interactions) { readBoostAsLogged() }
             if (projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) { // the definition has none: the app must name what is missing
-                waitUntil("$name: LDRPID names the missing map", timeoutMillis = LOGS_MS) { allTexts().any { it.startsWith("Select") && "KFLDRL" in it && it.endsWith("in Setup.") } }
-                assertTrue(!exists("ldrpid-write-kfldrl") || onAllNodes(hasTestTag("ldrpid-write-kfldrl") and isEnabled()).fetchSemanticsNodes().isEmpty(), "$name: LDRPID offers to write a KFLDRL the definition does not have")
+                waitUntil("$name: LDRPID names the missing map", timeoutMillis = LOGS_MS) { "KFLDRL is not in this definition" in allTexts() }
+                assertTrue(!with(LdrpidW4Interactions) { ldrpidWriteOffered() }, "$name: LDRPID offers to write a KFLDRL the definition does not have")
                 return
             }
             boostTables()
@@ -1013,8 +1035,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (speedsWithoutBoost().size == cells("ldrpid-nonlinear").size) {
                 assertEquals("MED9", pair.platform, "$name: LDRPID can use no engine speed of these logs: ${boostNotes()}")
                 val before = bin()
-                click("ldrpid-write-kfldrl"); waitForIdle()
-                assertTrue("no RPM row of these logs can be linearized" in textUnder("ldrpid-kfldrl-write-status"), "$name: LDRPID has nothing to write and says '${textUnder("ldrpid-kfldrl-write-status")}'")
+                with(LdrpidW4Interactions) { pressWrite("KFLDRL") }
+                val refusal = with(LdrpidW4Interactions) { writeStatus() }.orEmpty()
+                assertTrue("no RPM row of these logs can be linearized" in refusal, "$name: LDRPID has nothing to write and says '$refusal'")
                 assertContentEquals(before, bin(), "$name: a refused LDRPID write must leave the BIN alone")
                 return
             }
@@ -1026,18 +1049,26 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 openView(map.first)
                 val table = table(map.second)
                 val before = bin()
-                val shown = cells("ldrpid-${map.first.lowercase()}")
+                val shown = cells("ldrpid-${map.first.lowercase()}-calculated")
                 val load = if (map.first == "KFLDIMX") axis("ldrpid-kfldimx-x") else null
-                click("ldrpid-write-${map.first.lowercase()}")
-                val listed = confirmWrite()
-                awaitWritten("ldrpid-${map.first.lowercase()}-write-status", "Written")
+                with(LdrpidW4Interactions) { pressWrite(map.first) }
+                mainClock.autoAdvance = false // the success line goes after 3 s
+                val listed = try {
+                    val affected = confirmWrite()
+                    mainClock.advanceTimeBy(500)
+                    assertEquals("Written", with(LdrpidW4Interactions) { writeStatus() }, "$name: the ${map.first} write")
+                    affected
+                } finally {
+                    mainClock.autoAdvance = true
+                    waitForIdle()
+                }
                 val after = bin()
                 proof.wrote("Boost control from ${logs.size} logs", map.first, table, before, after, shown, direction = 0, listed = listed, movesAxes = map.first == "KFLDIMX")
                 if (load != null) proof.wroteAxis("Boost control from ${logs.size} logs", "KFLDIMX load axis", table.otherAxis(before), before, after, load, 0)
                 if (map.first == "KFLDRL") oracle.linearized(table, before, after, curve, usable) else oracle.limited(table, drl, before, after, curve, usable)
                 awaitCleared()
                 with(RevisionLogsInteractions) { reloadTool() }
-                openView("Boost tables")
+                openView("Measured")
                 boostTables()
             }
         }
@@ -1243,7 +1274,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 listOf(CalibrationMapSlot.KRKTE_PFI, CalibrationMapSlot.KRKTE).firstOrNull { projectFixture!!.findMap(it) != null }?.let { slot ->
                     tab("FUELING")
                     if (exists("krkte-target-pfi") && slot == CalibrationMapSlot.KRKTE_PFI) press("krkte-target-pfi")
-                    assertEquals(table(slot).z.values(finished)[0][0], number(text("krkte-bin-value").substringAfter("In BIN:")), 5.1e-7, "$name: ${table(slot).name} after a restart")
+                    assertEquals(table(slot).z.values(finished)[0][0], krkteBinNumber()!!, 5.1e-7, "$name: ${table(slot).name} after a restart")
                 }
                 if (pair.platform == "ME7" || med17) for (slot in CalibrationMapSlot.entries) if (projectFixture!!.findMap(slot) != null) awaitApp(table(slot), finished) { projectFixture!!.findMap(slot)?.second }
             }
@@ -1392,7 +1423,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
 
         /** The text field on the same line as "[label]:". */
         private fun SkikoComposeUiTest.fieldBeside(label: String): SemanticsNodeInteraction {
-            val line = onAllNodes(hasText("$label:"), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.positionOnScreen()
+            val line = onAllNodes(hasText("$label:") or hasText(label), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.positionOnScreen()
                 ?: fail("$name: no '$label' on screen")
             val fields = onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
             val i = fields.indices.filter { fields[it].positionOnScreen().x > line.x }.minByOrNull { abs(fields[it].positionOnScreen().y - line.y) }

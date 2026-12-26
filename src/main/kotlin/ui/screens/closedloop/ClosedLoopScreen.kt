@@ -1,38 +1,45 @@
 package ui.screens.closedloop
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import data.logs.StoredLog
+import data.project.revLabel
 import di.rememberClosedLoopViewModel
-import domain.math.CurveFitter
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrection
 import domain.port.BinWriteOutcome
 import domain.port.ClosedLoopFilterSettings
 import kotlinx.coroutines.delay
 import org.apache.commons.math3.stat.descriptive.moment.Mean
 import ui.components.*
+import ui.components.tq.Plate
+import ui.components.tq.PlateVariant
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqSegmented
+import ui.components.tq.TqTableCell
+import ui.components.tq.TqTableHeaderCell
+import ui.components.tq.TqTableRowDivider
+import ui.components.tq.TqViewPills
+import ui.navigation.CarSection
+import ui.navigation.LocalNavigationState
 import ui.screens.fueling.Med9MlhfmUnavailable
+import ui.screens.fueling.MlhfmChartAndTables
+import ui.screens.fueling.PolynomialFitBandControls
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogs
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
-import ui.theme.ChartBlue
-import ui.theme.ChartGreen
-import ui.theme.ChartMagenta
-import ui.theme.ChartRed
-import ui.theme.Primary
 import ui.theme.TqTheme
 import ui.theme.chartBlue
 import ui.theme.chartGreen
 import ui.theme.chartRed
+import java.util.Locale
+import kotlin.math.roundToLong
 
 private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
@@ -45,10 +52,15 @@ fun ClosedLoopScreen(
     initialTab: Int = 0,
     initialCorrectionSubTab: Int = 0,
     autoFitDegree: Int? = null,
-    viewModel: ClosedLoopViewModel? = null
+    viewModel: ClosedLoopViewModel? = null,
 ) {
     val vm = viewModel ?: rememberClosedLoopViewModel()
     val state by vm.uiState.collectAsState()
+    val writeTarget = rememberWriteTarget()
+    val tq = TqTheme.colors
+    var showFilterDialog by remember { mutableStateOf(false) }
+    var showWriteConfirmation by remember { mutableStateOf(false) }
+
     LaunchedEffect(initialTab) {
         if (initialTab != 0) vm.setInitialTab(initialTab)
     }
@@ -59,9 +71,17 @@ fun ClosedLoopScreen(
         }
     }
 
-    val tabTitles = listOf("ME7 Logs", "MLHFM", "Correction")
+    // Auto-fit for screenshot harness.
+    var autoFitDone by remember(autoFitDegree) { mutableStateOf(false) }
+    LaunchedEffect(autoFitDegree, state.correction) {
+        val correction = state.correction
+        if (autoFitDegree != null && !autoFitDone && correction != null && correction.correctedMlhfm.yAxis.isNotEmpty()) {
+            autoFitDone = true
+            vm.applyAutoFit(autoFitDegree)
+        }
+    }
 
-    // The open car's logs: forwarded to the ViewModel whenever the revision log signature or map availability changes.
+    val tabTitles = listOf("MLHFM", "Correction", "Logs")
     val toolLogs = rememberToolLogs(LogTool.CLOSED_LOOP)
     LaunchedEffect(toolLogs?.signature, state.hasMap, state.hasMlhfmCapability) {
         val logs = toolLogs ?: return@LaunchedEffect
@@ -69,166 +89,162 @@ fun ClosedLoopScreen(
             signature = logs.signature,
             files = logs.files,
             label = logs.label,
-            hasLogs = logs.logs.isNotEmpty()
+            hasLogs = logs.logs.isNotEmpty(),
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        PrimaryTabRow(selectedTabIndex = state.selectedTab) {
-            tabTitles.forEachIndexed { index, title ->
-                val enabled = state.isTabEnabled(index)
-                Tab(
-                    selected = state.selectedTab == index,
-                    onClick = { vm.selectTab(index) },
-                    enabled = enabled,
-                    modifier = Modifier.testTag("cl-tab-$index"),
-                    text = {
-                        Text(
-                            title,
-                            color = if (enabled) MaterialTheme.colorScheme.onSurface
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                        )
-                    }
+    if (!state.hasMlhfmCapability) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TqViewPills(
+                    views = tabTitles.indices.toList(),
+                    selected = 0,
+                    onSelect = {},
+                    label = { tabTitles[it] },
+                    enabled = { false },
+                    optionTag = { "cl-tab-$it" },
                 )
+            }
+            Med9MlhfmUnavailable("cl-platform-unavailable")
+        }
+        return
+    }
+
+    val bandReason = when {
+        !state.binLoaded -> "Load a BIN file to write."
+        state.mapError != null -> state.mapError
+        !state.hasMap -> "MLHFM is not in this definition"
+        else -> null
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Stationary header (#370): controls never share a row with transient loading indicators.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TqViewPills(
+                    views = tabTitles.indices.toList(),
+                    selected = state.selectedTab.coerceIn(0, tabTitles.lastIndex),
+                    onSelect = { vm.selectTab(it) },
+                    label = { tabTitles[it] },
+                    enabled = { state.isTabEnabled(it) },
+                    optionTag = { "cl-tab-$it" },
+                )
+                TqOutlineButton(
+                    text = "Configure Filter",
+                    onClick = { showFilterDialog = true },
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("cl-configure-filter"),
+                )
+            }
+            toolLogs?.let { ToolLogsBar(logs = it, facts = null) }
+            Box(modifier = Modifier.fillMaxWidth().height(4.dp)) {
+                val progress = state.loadProgress
+                if (progress != null) {
+                    if (progress.total > 0) {
+                        LinearProgressIndicator(
+                            progress = { (progress.loaded.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxSize())
+                    }
+                }
             }
         }
 
-        if (!state.hasMlhfmCapability) {
-            Med9MlhfmUnavailable("cl-platform-unavailable")
-        } else if (!state.hasMap) {
-            Text(
-                state.mapError ?: "Load a BIN and select its MLHFM map in Setup → Map Definitions.",
-                modifier = Modifier.padding(16.dp),
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-
-        when (state.selectedTab) {
-            0 -> ClosedLoopLogsTab(
-                state = state,
-                toolLogs = toolLogs,
-                onApplyFilter = { vm.updateFilterSettings(it) }
-            )
-            1 -> ClosedLoopMlhfmTab(
-                state = state,
-                onWriteMlhfm = { vm.writeMlhfmToDraft() }
-            )
-            2 -> ClosedLoopCorrectionTab(
-                state = state,
-                initialSubTab = initialCorrectionSubTab,
-                autoFitDegree = autoFitDegree,
-                onAutoFit = { vm.applyAutoFit(it) },
-                onFitPolynomial = { degreeText, monotone -> vm.fitPolynomial(degreeText, monotone) },
-                onClearFitError = { vm.clearFitError() },
-                onWriteMlhfm = { vm.writeMlhfmToDraft() }
-            )
-        }
-    }
-}
-
-// -- ME7 Logs Tab --
-
-@Composable
-private fun ClosedLoopLogsTab(
-    state: ClosedLoopUiState,
-    toolLogs: ToolLogs?,
-    onApplyFilter: (ClosedLoopFilterSettings) -> Unit
-) {
-    val tq = TqTheme.colors
-    var showFilterDialog by remember { mutableStateOf(false) }
-
-    val chartSeries = remember(state.derivativePlot, tq) {
-        val plot = state.derivativePlot
-        if (plot.excludedPoints.isEmpty() && plot.includedPoints.isEmpty()) emptyList()
-        else listOf(
-            ChartSeries("Excluded Sample", plot.excludedPoints, tq.chartRed, showLine = false, showPoints = true),
-            ChartSeries("Included Sample", plot.includedPoints, tq.chartGreen, showLine = false, showPoints = true)
-        )
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            ScatterPlot(
-                series = chartSeries,
-                title = "Derivative",
-                xAxisLabel = "MAF Voltage",
-                yAxisLabel = "dMAFv/dt"
-            )
-        }
-
-        // Action bar with prerequisite
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp)
+        PageWithWriteBand(
+            modifier = Modifier.weight(1f),
+            band = {
+                WriteBand(
+                    title = "MLHFM",
+                    what = "MLHFM",
+                    target = writeTarget,
+                    onWrite = { showWriteConfirmation = true },
+                    enabled = state.canWrite && state.effectiveMlhfm != null,
+                    reason = bandReason,
+                    status = state.writeOutcome.toWriteStatus(),
+                    modifier = Modifier.testTag("cl-write-band"),
+                    controls = {
+                        PolynomialFitBandControls(
+                            prefix = "cl",
+                            degreeText = state.polynomialDegreeText,
+                            enforceMonotone = state.enforceMonotone,
+                            fitEnabled = state.hasCorrection,
+                            onDegreeChange = { vm.updatePolynomialDegreeText(it) },
+                            onStepDegree = { vm.stepPolynomialDegree(it) },
+                            onMonotoneChange = { vm.setEnforceMonotone(it) },
+                            onFit = { vm.fitPolynomial(state.polynomialDegreeText, state.enforceMonotone) },
+                        )
+                    },
+                )
+            },
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                if (state.hasMlhfmCapability) {
-                    PrerequisiteRow(
-                        label = "MLHFM map",
-                        detail = state.mlhfmMapName ?: "Not configured",
-                        met = state.hasMap
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(onClick = { showFilterDialog = true }, modifier = Modifier.testTag("cl-configure-filter")) {
-                        Text("Configure Filter")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                state.logProblem?.let { problem ->
+                    Plate(variant = PlateVariant.Amber, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = problem,
+                            style = TqTheme.typography.bodySmall,
+                            color = tq.bad,
+                            modifier = Modifier.testTag("cl-log-problem"),
+                        )
                     }
-
-                    Spacer(Modifier.width(24.dp))
-
-                    // MED9 has no MLHFM to correct: a car there offers no logs to read here.
-                    if (state.hasMlhfmCapability) toolLogs?.let { ToolLogsBar(it) }
-
-                    state.loadProgress?.let { progress ->
-                        Spacer(Modifier.width(24.dp))
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            if (progress.total > 0) {
-                                Text(
-                                    text = "Loading log ${progress.loaded} of ${progress.total}...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(bottom = 4.dp)
-                                )
-                                LinearProgressIndicator(
-                                    progress = { progress.loaded.toFloat() / progress.total.toFloat() },
-                                    modifier = Modifier.width(200.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = "Preparing...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(bottom = 4.dp)
-                                )
-                                LinearProgressIndicator(modifier = Modifier.width(200.dp))
-                            }
-                        }
+                }
+                state.skippedNote?.let { note ->
+                    Plate(variant = PlateVariant.Amber, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = note,
+                            style = TqTheme.typography.bodySmall,
+                            color = tq.text,
+                            modifier = Modifier.testTag("cl-skipped-logs"),
+                        )
+                    }
+                }
+                state.fitError?.let { msg ->
+                    Plate(variant = PlateVariant.Amber, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = msg,
+                            style = TqTheme.typography.bodySmall,
+                            color = tq.bad,
+                            modifier = Modifier.testTag("cl-fit-error"),
+                        )
                     }
                 }
 
-                state.logProblem?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 8.dp).testTag("cl-log-problem")
+                when (state.selectedTab) {
+                    0 -> ClosedLoopMlhfmView(
+                        state = state,
+                        toolLogs = toolLogs,
+                        onEdited = { vm.editMlhfm(it) },
+                        onMapPasted = { vm.pasteMlhfm(it) },
+                        onResetEdited = { vm.resetEditedMlhfm() },
                     )
-                }
-
-                if (state.hasMlhfmCapability && !state.hasMap) {
-                    Text(
-                        text = "Configure the MLHFM map definition in Setup to load logs.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp)
+                    1 -> ClosedLoopCorrectionView(
+                        correction = state.correction,
+                        initialSubTab = initialCorrectionSubTab,
+                    )
+                    2 -> ClosedLoopLogsView(
+                        state = state,
+                        toolLogs = toolLogs,
                     )
                 }
             }
@@ -241,331 +257,24 @@ private fun ClosedLoopLogsTab(
             detectedMlofs = state.detectedMlofsKgH,
             onDismiss = { showFilterDialog = false },
             onApply = { updated ->
-                onApplyFilter(updated)
+                vm.updateFilterSettings(updated)
                 showFilterDialog = false
-            }
+            },
         )
-    }
-}
-
-@Composable
-private fun ClosedLoopFilterDialog(
-    initialSettings: ClosedLoopFilterSettings,
-    detectedMlofs: Double = 0.0,
-    onDismiss: () -> Unit,
-    onApply: (ClosedLoopFilterSettings) -> Unit
-) {
-    var minTps by remember(initialSettings) { mutableStateOf(initialSettings.minThrottleAngle.toString()) }
-    var minRpm by remember(initialSettings) { mutableStateOf(initialSettings.minRpm.toString()) }
-    var maxDt by remember(initialSettings) { mutableStateOf(initialSettings.maxDerivative.toString()) }
-    var mlofsText by remember(initialSettings) { mutableStateOf(initialSettings.mlofsKgH.toString()) }
-    var robustEstimator by remember(initialSettings) { mutableStateOf(initialSettings.useRobustEstimator) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Configure Closed Loop Filter") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ParameterField(
-                    value = minTps,
-                    onValueChange = { minTps = it },
-                    label = "Minimum Throttle Angle",
-                    tooltip = "Minimum throttle plate opening angle (%) to include a log sample. Filters out idle and light-load data — set to your WOT or part-throttle threshold.",
-                    modifier = Modifier.fillMaxWidth().testTag("cl-filter-tps")
-                )
-                ParameterField(
-                    value = minRpm,
-                    onValueChange = { minRpm = it },
-                    label = "Minimum RPM",
-                    tooltip = "Minimum engine speed (RPM) to include a sample. Excludes cranking, idle, and low-speed data that would skew the MLHFM correction.",
-                    modifier = Modifier.fillMaxWidth().testTag("cl-filter-rpm")
-                )
-                ParameterField(
-                    value = maxDt,
-                    onValueChange = { maxDt = it },
-                    label = "Max dMAFv/dt",
-                    tooltip = "Maximum rate of change of MAF sensor voltage per sample interval. Filters out transient spikes during rapid throttle movements that produce unreliable AFR readings.",
-                    modifier = Modifier.fillMaxWidth().testTag("cl-filter-maxdt")
-                )
-                ParameterField(
-                    value = mlofsText,
-                    onValueChange = { mlofsText = it },
-                    label = "MLOFS Offset (kg/h)",
-                    tooltip = "HFM5 zero-flow offset (typically 200 kg/h). Keep 0 when your XDF formula already subtracts 200 (0.1*X - 200); set 200 for raw 0.1*X XDFs so scaling only affects net forward airflow.",
-                    modifier = Modifier.fillMaxWidth().testTag("cl-filter-mlofs")
-                )
-                if (detectedMlofs > 0.0 && (mlofsText.parseDecimalOrNull() ?: 0.0) == 0.0) {
-                    Text(
-                        "Detected ~200 kg/h MLOFS floor in MLHFM — consider setting MLOFS Offset to 200.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = robustEstimator,
-                        onCheckedChange = { robustEstimator = it },
-                        modifier = Modifier.testTag("cl-filter-robust")
-                    )
-                    Text(
-                        "Use robust median + linear gap fill",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val tps = minTps.parseDecimalOrNull()?.takeIf { it in 0.0..100.0 } ?: return@TextButton
-                    val rpm = minRpm.parseDecimalOrNull()?.takeIf { it >= 0.0 } ?: return@TextButton
-                    val dt = maxDt.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: return@TextButton
-                    val mlofs = mlofsText.parseDecimalOrNull()?.takeIf { it >= 0.0 } ?: return@TextButton
-                    onApply(
-                        ClosedLoopFilterSettings(
-                            minThrottleAngle = tps,
-                            minRpm = rpm,
-                            maxDerivative = dt,
-                            mlofsKgH = mlofs,
-                            useRobustEstimator = robustEstimator
-                        )
-                    )
-                },
-                modifier = Modifier.testTag("cl-filter-apply")
-            ) { Text("OK") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-// -- Correction Tab --
-
-@Composable
-private fun ClosedLoopCorrectionTab(
-    state: ClosedLoopUiState,
-    initialSubTab: Int = 0,
-    autoFitDegree: Int? = null,
-    onAutoFit: (Int) -> Unit,
-    onFitPolynomial: (String, Boolean) -> Unit,
-    onClearFitError: () -> Unit,
-    onWriteMlhfm: () -> Unit
-) {
-    // Above the early return: re-reading a written BIN drops the correction for a moment, so
-    // write status, active sub-tab, and polynomial degree must survive the transient null.
-    val writeStatus = state.writeOutcome.toWriteStatus()
-    var polynomialDegree by remember { mutableStateOf(autoFitDegree ?: 6) }
-    var degreeText by remember { mutableStateOf(polynomialDegree.toString()) }
-    var correctionSubTab by remember { mutableStateOf(initialSubTab) }
-
-    val correction = state.correction
-    if (correction == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No correction data available.")
-        }
-        return
-    }
-
-    // Auto-fit for screenshot harness
-    var autoFitDone by remember(autoFitDegree) { mutableStateOf(false) }
-    LaunchedEffect(autoFitDegree, correction) {
-        if (autoFitDegree != null && !autoFitDone && correction.correctedMlhfm.yAxis.isNotEmpty()) {
-            autoFitDone = true
-            onAutoFit(autoFitDegree)
-        }
-    }
-    val correctionSubTabs = listOf("AFR Correction %", "dMAFv/dt", "MLHFM")
-
-    var showWriteConfirmation by remember { mutableStateOf(false) }
-    val writeTarget = rememberWriteTarget()
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Sub-tab row
-        PrimaryTabRow(selectedTabIndex = correctionSubTab) {
-            correctionSubTabs.forEachIndexed { index, title ->
-                Tab(
-                    selected = correctionSubTab == index,
-                    onClick = { correctionSubTab = index },
-                    text = { Text(title, style = MaterialTheme.typography.bodySmall) }
-                )
-            }
-        }
-
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (correctionSubTab) {
-                0 -> AfrCorrectionChart(correction)
-                1 -> DerivativeChart(correction)
-                2 -> CorrectionMlhfmChart(correction)
-            }
-        }
-
-        // Polynomial fit + write controls
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                if (correctionSubTab == 2) {
-                    Text(
-                        text = "Polynomial Fit",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-
-                    var enforceMonotone by remember { mutableStateOf(false) }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Polynomial Degree:", style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.width(4.dp))
-                        InfoTooltip(
-                            title = "Polynomial Degree",
-                            text = "Degree of the polynomial curve fit applied to the MLHFM correction. Higher values fit more closely but may overfit noise. 5–7 is typical for a smooth result."
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        val currentInt = degreeText.toIntOrNull()
-                        OutlinedButton(
-                            onClick = {
-                                val next = ((currentInt ?: polynomialDegree) - 1).coerceAtLeast(1)
-                                degreeText = next.toString()
-                                polynomialDegree = next
-                                onClearFitError()
-                            },
-                            enabled = (currentInt ?: polynomialDegree) > 1,
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(40.dp).testTag("cl-poly-degree-dec")
-                        ) {
-                            Text("−", style = MaterialTheme.typography.titleMedium)
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        OutlinedTextField(
-                            value = degreeText,
-                            onValueChange = {
-                                degreeText = it
-                                onClearFitError()
-                                it.toIntOrNull()?.let { v -> polynomialDegree = v }
-                            },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center),
-                            modifier = Modifier.width(68.dp).testTag("cl-poly-degree")
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        OutlinedButton(
-                            onClick = {
-                                val next = ((currentInt ?: polynomialDegree) + 1)
-                                    .coerceAtMost(CurveFitter.MAX_POLYNOMIAL_DEGREE)
-                                degreeText = next.toString()
-                                polynomialDegree = next
-                                onClearFitError()
-                            },
-                            enabled = (currentInt ?: polynomialDegree) < CurveFitter.MAX_POLYNOMIAL_DEGREE,
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(40.dp).testTag("cl-poly-degree-inc")
-                        ) {
-                            Text("+", style = MaterialTheme.typography.titleMedium)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = enforceMonotone,
-                                onCheckedChange = { enforceMonotone = it },
-                                modifier = Modifier.testTag("cl-fit-monotone")
-                            )
-                            Text("Monotone", style = MaterialTheme.typography.bodySmall)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = { onFitPolynomial(degreeText, enforceMonotone) },
-                            modifier = Modifier.testTag("cl-fit-mlhfm")
-                        ) {
-                            Text("Fit MLHFM")
-                        }
-                    }
-                    state.fitError?.let { msg ->
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(top = 6.dp).testTag("cl-fit-error")
-                        )
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                }
-
-                Text(
-                    text = "Write to Binary",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(bottom = 12.dp)
-                )
-
-                PrerequisiteRow(
-                    label = "BIN file",
-                    detail = state.binFileName ?: "Not loaded",
-                    met = state.binLoaded
-                )
-
-                PrerequisiteRow(
-                    label = "MLHFM map",
-                    detail = state.mlhfmMapName ?: "Not configured",
-                    met = state.hasMap
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        onClick = { showWriteConfirmation = true },
-                        enabled = state.canWrite && writeTarget.isWritable,
-                        modifier = Modifier.testTag("cl-correction-write")
-                    ) {
-                        Text(writeTarget.writeLabel("MLHFM"))
-                    }
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    WriteStatusLine(
-                        status = writeStatus,
-                        modifier = Modifier.testTag("mlhfm-write-status")
-                    )
-                }
-                WriteTargetNote(writeTarget)
-
-                if (!state.canWrite) {
-                    val message = when {
-                        !state.binLoaded && !state.hasMap -> "Load a BIN file and configure the MLHFM map in Setup."
-                        !state.binLoaded -> "Load a BIN file to write."
-                        else -> "Configure the MLHFM map definition in Setup."
-                    }
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-            }
-        }
     }
 
     if (showWriteConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text(writeTarget.writeQuestion("MLHFM")) },
-            text = { Text("Are you sure you want to write the corrected MLHFM to the binary?") },
+            text = { Text("Are you sure you want to write MLHFM to the binary?") },
             confirmButton = {
                 TextButton(
                     modifier = Modifier.testTag("cl-write-confirm-yes"),
                     onClick = {
                         showWriteConfirmation = false
-                        onWriteMlhfm()
-                    }
+                        vm.writeMlhfmToDraft()
+                    },
                 ) {
                     Text("Yes")
                 }
@@ -574,13 +283,206 @@ private fun ClosedLoopCorrectionTab(
                 TextButton(onClick = { showWriteConfirmation = false }) {
                     Text("No")
                 }
-            }
+            },
         )
     }
 }
 
 @Composable
+private fun ClosedLoopMlhfmView(
+    state: ClosedLoopUiState,
+    toolLogs: ToolLogs?,
+    onEdited: (domain.math.map.Map3d) -> Unit,
+    onMapPasted: (domain.math.map.Map3d) -> String?,
+    onResetEdited: () -> Unit,
+) {
+    val tq = TqTheme.colors
+    val nav = LocalNavigationState.current
+
+    if (state.mapError != null) {
+        Plate(variant = PlateVariant.Amber, modifier = Modifier.fillMaxWidth()) {
+            Text(state.mapError, style = TqTheme.typography.bodyMedium, color = tq.bad)
+        }
+        return
+    }
+
+    if (!state.hasMap) {
+        Plate(variant = PlateVariant.Amber, modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("MLHFM is not in this definition", style = TqTheme.typography.bodyMedium, color = tq.text)
+                TqOutlineButton(
+                    text = "Open Setup",
+                    onClick = { nav?.openCarSection(CarSection.Setup) },
+                    size = TqButtonSize.SMALL,
+                )
+            }
+        }
+        return
+    }
+
+    val correction = state.correction
+    val effective = state.effectiveMlhfm
+    if (correction == null || effective == null) {
+        if (state.logProblem == null) {
+            val emptyMessage = when {
+                toolLogs != null && toolLogs.logs.isEmpty() ->
+                    if (toolLogs.available.values.all { it.isEmpty() }) "No logs yet" else "No logs selected"
+                else -> "No correction data available."
+            }
+            Plate(modifier = Modifier.fillMaxWidth()) {
+                Text(emptyMessage, style = TqTheme.typography.bodyMedium, color = tq.text2)
+            }
+        }
+        return
+    }
+
+    val inputPoints = remember(correction) {
+        correction.inputMlhfm.yAxis.indices.map { i ->
+            correction.inputMlhfm.yAxis[i] to correction.inputMlhfm.zAxis[i][0]
+        }
+    }
+    val correctedPoints = remember(correction) {
+        correction.correctedMlhfm.yAxis.indices.map { i ->
+            correction.correctedMlhfm.yAxis[i] to correction.correctedMlhfm.zAxis[i][0]
+        }
+    }
+    val fitPoints = remember(correction) {
+        if (correction.fitMlhfm.yAxis.isNotEmpty()) {
+            correction.fitMlhfm.yAxis.indices.map { i ->
+                correction.fitMlhfm.yAxis[i] to correction.fitMlhfm.zAxis[i][0]
+            }
+        } else emptyList()
+    }
+    val series = remember(correction, state.activeRevisionLabel, tq) {
+        buildList {
+            add(ChartSeries("In ${state.activeRevisionLabel}", inputPoints, tq.violet, showLine = true, showPoints = false))
+            add(ChartSeries("Corrected", correctedPoints, tq.chartRed, showLine = true, showPoints = false))
+            if (fitPoints.isNotEmpty()) {
+                add(ChartSeries("Fitted", fitPoints, tq.chartBlue, showLine = true, showPoints = false))
+            }
+        }
+    }
+
+    MlhfmChartAndTables(
+        series = series,
+        original = correction.inputMlhfm,
+        calculated = effective,
+        onEdited = onEdited,
+        onMapPasted = onMapPasted,
+        onReset = if (state.editedMlhfm != null) onResetEdited else null,
+    )
+}
+
+@Composable
+private fun ClosedLoopCorrectionView(
+    correction: ClosedLoopFuelingCorrection?,
+    initialSubTab: Int = 0,
+) {
+    val tq = TqTheme.colors
+    if (correction == null) {
+        Plate(modifier = Modifier.fillMaxWidth()) {
+            Text("No correction data available.", style = TqTheme.typography.bodyMedium, color = tq.text2)
+        }
+        return
+    }
+    var subTab by remember { mutableStateOf(initialSubTab.coerceIn(0, 1)) }
+    val subTabs = listOf("AFR Correction %", "dMAFv/dt")
+
+    Plate(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TqSegmented(
+                options = subTabs.indices.toList(),
+                selected = subTab,
+                onSelect = { subTab = it },
+                label = { subTabs[it] },
+                optionTag = { "cl-correction-subtab-$it" },
+            )
+            Box(modifier = Modifier.fillMaxWidth().height(460.dp)) {
+                when (subTab) {
+                    0 -> AfrCorrectionChart(correction)
+                    1 -> DerivativeChart(correction)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClosedLoopLogsView(
+    state: ClosedLoopUiState,
+    toolLogs: ToolLogs?,
+) {
+    val tq = TqTheme.colors
+    val chartSeries = remember(state.derivativePlot, tq) {
+        val plot = state.derivativePlot
+        if (plot.excludedPoints.isEmpty() && plot.includedPoints.isEmpty()) emptyList()
+        else listOf(
+            ChartSeries("Excluded Sample", plot.excludedPoints, tq.chartRed, showLine = false, showPoints = true),
+            ChartSeries("Included Sample", plot.includedPoints, tq.chartGreen, showLine = false, showPoints = true),
+        )
+    }
+
+    Plate(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth().height(400.dp)) {
+            ScatterPlot(
+                series = chartSeries,
+                title = "Derivative",
+                xAxisLabel = "MAF Voltage",
+                yAxisLabel = "dMAFv/dt",
+            )
+        }
+    }
+
+    Plate(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Loaded logs", style = TqTheme.typography.titleMedium, color = tq.text)
+            val logs = toolLogs?.logs.orEmpty()
+            if (logs.isEmpty()) {
+                val emptyMessage = if (toolLogs != null && toolLogs.available.values.any { it.isNotEmpty() }) {
+                    "No logs selected"
+                } else {
+                    "No logs yet"
+                }
+                Text(emptyMessage, style = TqTheme.typography.bodyMedium, color = tq.text2)
+            } else {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    TqTableHeaderCell("Revision", modifier = Modifier.width(96.dp))
+                    TqTableHeaderCell("File", modifier = Modifier.weight(1f))
+                    TqTableHeaderCell("Duration", modifier = Modifier.width(96.dp), numeric = true)
+                    TqTableHeaderCell("Rows", modifier = Modifier.width(96.dp), numeric = true)
+                }
+                TqTableRowDivider()
+                logs.forEach { log ->
+                    LogSummaryRow(log)
+                    TqTableRowDivider()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogSummaryRow(log: StoredLog) {
+    val duration = log.facts.durationSeconds?.let { seconds ->
+        val total = seconds.roundToLong().coerceAtLeast(0L)
+        String.format(Locale.ROOT, "%d:%02d", total / 60, total % 60)
+    } ?: "—"
+    val rows = if (log.facts.rows > 0) String.format(Locale.ROOT, "%,d", log.facts.rows) else "—"
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TqTableCell(revLabel(log.revision), modifier = Modifier.width(96.dp))
+        TqTableCell(log.name, modifier = Modifier.weight(1f))
+        TqTableCell(duration, modifier = Modifier.width(96.dp), numeric = true)
+        TqTableCell(rows, modifier = Modifier.width(96.dp), numeric = true)
+    }
+}
+
+@Composable
 private fun AfrCorrectionChart(correction: ClosedLoopFuelingCorrection) {
+    val tq = TqTheme.colors
     val mean = remember { Mean() }
 
     val rawPoints = remember(correction) {
@@ -607,275 +509,128 @@ private fun AfrCorrectionChart(correction: ClosedLoopFuelingCorrection) {
     }
 
     val series = listOf(
-        ChartSeries("AFR Corrections %", rawPoints, Primary, showLine = false, showPoints = true),
-        ChartSeries("Final AFR Correction %", correctedLine, ChartRed, showLine = true, showPoints = false),
-        ChartSeries("Mean AFR Correction %", meanLine, ChartGreen, showLine = true, showPoints = false),
-        ChartSeries("Mode AFR Correction %", modeLine, ChartMagenta, showLine = true, showPoints = false)
+        ChartSeries("AFR Corrections %", rawPoints, tq.violet, showLine = false, showPoints = true),
+        ChartSeries("Final AFR Correction %", correctedLine, tq.chartRed, showLine = true, showPoints = false),
+        ChartSeries("Mean AFR Correction %", meanLine, tq.chartGreen, showLine = true, showPoints = false),
+        ChartSeries("Mode AFR Correction %", modeLine, tq.chart[6], showLine = true, showPoints = false),
     )
 
     ScatterPlot(
         series = series,
         title = "AFR Correction %",
         xAxisLabel = "Voltage",
-        yAxisLabel = "Correction %"
+        yAxisLabel = "Correction %",
     )
 }
 
 @Composable
 private fun DerivativeChart(correction: ClosedLoopFuelingCorrection) {
+    val tq = TqTheme.colors
     val points = remember(correction) {
         correction.filteredVoltageDt.flatMap { (voltage, values) ->
             values.map { voltage to it }
         }
     }
     val series = listOf(
-        ChartSeries("dMAFv/dt", points, Primary, showLine = false, showPoints = true)
+        ChartSeries("dMAFv/dt", points, tq.violet, showLine = false, showPoints = true),
     )
 
     ScatterPlot(
         series = series,
         title = "Derivative",
         xAxisLabel = "Voltage",
-        yAxisLabel = "dMAFv/dt"
+        yAxisLabel = "dMAFv/dt",
     )
 }
 
 @Composable
-private fun CorrectionMlhfmChart(correction: ClosedLoopFuelingCorrection) {
-    val inputPoints = remember(correction) {
-        correction.inputMlhfm.yAxis.indices.map { i ->
-            correction.inputMlhfm.yAxis[i] to correction.inputMlhfm.zAxis[i][0]
-        }
-    }
-    val correctedPoints = remember(correction) {
-        val mlhfm = correction.fitMlhfm
-        if (mlhfm.yAxis.isNotEmpty()) {
-            mlhfm.yAxis.indices.map { i ->
-                mlhfm.yAxis[i] to mlhfm.zAxis[i][0]
-            }
-        } else {
-            correction.correctedMlhfm.yAxis.indices.map { i ->
-                correction.correctedMlhfm.yAxis[i] to correction.correctedMlhfm.zAxis[i][0]
-            }
-        }
-    }
-
-    Row(modifier = Modifier.fillMaxSize()) {
-        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-            LineChart(
-                series = listOf(
-                    ChartSeries("MLHFM", inputPoints, Primary, showLine = true, showPoints = false),
-                    ChartSeries("Corrected MLHFM", correctedPoints, ChartRed, showLine = true, showPoints = false)
-                ),
-                title = "Corrected MLHFM",
-                xAxisLabel = "Voltage",
-                yAxisLabel = "kg/hr"
-            )
-        }
-
-        // MapTable for corrected values
-        val displayMlhfm = correction.fitMlhfm.let {
-            if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm
-        }
-        if (displayMlhfm.zAxis.isNotEmpty()) {
-            Box(modifier = Modifier.width(140.dp).fillMaxHeight()) {
-                MapTable(map = displayMlhfm, editable = false)
-            }
-        }
-    }
-}
-
-// -- MLHFM Tab --
-
-@Composable
-private fun ClosedLoopMlhfmTab(
-    state: ClosedLoopUiState,
-    onWriteMlhfm: () -> Unit
+private fun ClosedLoopFilterDialog(
+    initialSettings: ClosedLoopFilterSettings,
+    detectedMlofs: Double = 0.0,
+    onDismiss: () -> Unit,
+    onApply: (ClosedLoopFilterSettings) -> Unit,
 ) {
-    val tq = TqTheme.colors
-    // Above the early return: re-reading a written BIN drops the correction for a moment, and the
-    // result of that write has to survive it.
-    val writeStatus = state.writeOutcome.toWriteStatus()
+    var minTps by remember(initialSettings) { mutableStateOf(initialSettings.minThrottleAngle.toString()) }
+    var minRpm by remember(initialSettings) { mutableStateOf(initialSettings.minRpm.toString()) }
+    var maxDt by remember(initialSettings) { mutableStateOf(initialSettings.maxDerivative.toString()) }
+    var mlofsText by remember(initialSettings) { mutableStateOf(initialSettings.mlofsKgH.toString()) }
+    var robustEstimator by remember(initialSettings) { mutableStateOf(initialSettings.useRobustEstimator) }
 
-    val correction = state.correction
-    if (correction == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No correction data available.")
-        }
-        return
-    }
-
-    var showWriteConfirmation by remember { mutableStateOf(false) }
-    val writeTarget = rememberWriteTarget()
-
-    val inputPoints = remember(correction) {
-        correction.inputMlhfm.yAxis.indices.map { i ->
-            correction.inputMlhfm.yAxis[i] to correction.inputMlhfm.zAxis[i][0]
-        }
-    }
-    val correctedPoints = remember(correction) {
-        correction.correctedMlhfm.yAxis.indices.map { i ->
-            correction.correctedMlhfm.yAxis[i] to correction.correctedMlhfm.zAxis[i][0]
-        }
-    }
-    val fitPoints = remember(correction) {
-        if (correction.fitMlhfm.yAxis.isNotEmpty()) {
-            correction.fitMlhfm.yAxis.indices.map { i ->
-                correction.fitMlhfm.yAxis[i] to correction.fitMlhfm.zAxis[i][0]
-            }
-        } else emptyList()
-    }
-
-    val allSeries = remember(correction) {
-        buildList {
-            add(ChartSeries("Original MLHFM", inputPoints, tq.violet, showLine = true, showPoints = false))
-            add(ChartSeries("Corrected MLHFM", correctedPoints, tq.chartRed, showLine = true, showPoints = false))
-            if (fitPoints.isNotEmpty()) {
-                add(ChartSeries("Fitted MLHFM", fitPoints, tq.chartBlue, showLine = true, showPoints = false))
-            }
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                LineChart(
-                    series = allSeries,
-                    title = "MLHFM",
-                    xAxisLabel = "Voltage",
-                    yAxisLabel = "kg/hr"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Configure Closed Loop Filter") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ParameterField(
+                    value = minTps,
+                    onValueChange = { minTps = it },
+                    label = "Minimum Throttle Angle",
+                    tooltip = "Minimum throttle plate opening angle (%) to include a log sample. Filters out idle and light-load data — set to your WOT or part-throttle threshold.",
+                    modifier = Modifier.fillMaxWidth().testTag("cl-filter-tps"),
                 )
-            }
-
-            val displayMlhfm = correction.fitMlhfm.let {
-                if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm
-            }
-            if (displayMlhfm.zAxis.isNotEmpty()) {
-                Box(modifier = Modifier.width(140.dp).fillMaxHeight()) {
-                    MapTable(map = displayMlhfm, editable = false)
-                }
-            }
-        }
-
-        // Write to Binary section
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Write to Binary",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(bottom = 12.dp)
+                ParameterField(
+                    value = minRpm,
+                    onValueChange = { minRpm = it },
+                    label = "Minimum RPM",
+                    tooltip = "Minimum engine speed (RPM) to include a sample. Excludes cranking, idle, and low-speed data that would skew the MLHFM correction.",
+                    modifier = Modifier.fillMaxWidth().testTag("cl-filter-rpm"),
                 )
-
-                PrerequisiteRow(
-                    label = "BIN file",
-                    detail = state.binFileName ?: "Not loaded",
-                    met = state.binLoaded
+                ParameterField(
+                    value = maxDt,
+                    onValueChange = { maxDt = it },
+                    label = "Max dMAFv/dt",
+                    tooltip = "Maximum rate of change of MAF sensor voltage per sample interval. Filters out transient spikes during rapid throttle movements that produce unreliable AFR readings.",
+                    modifier = Modifier.fillMaxWidth().testTag("cl-filter-maxdt"),
                 )
-
-                PrerequisiteRow(
-                    label = "MLHFM map",
-                    detail = state.mlhfmMapName ?: "Not configured",
-                    met = state.hasMap
+                ParameterField(
+                    value = mlofsText,
+                    onValueChange = { mlofsText = it },
+                    label = "MLOFS Offset (kg/h)",
+                    tooltip = "HFM5 zero-flow offset (typically 200 kg/h). Keep 0 when your XDF formula already subtracts 200 (0.1*X - 200); set 200 for raw 0.1*X XDFs so scaling only affects net forward airflow.",
+                    modifier = Modifier.fillMaxWidth().testTag("cl-filter-mlofs"),
                 )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        onClick = { showWriteConfirmation = true },
-                        enabled = state.canWrite && writeTarget.isWritable,
-                        modifier = Modifier.testTag("cl-mlhfm-write")
-                    ) {
-                        Text(writeTarget.writeLabel("MLHFM"))
-                    }
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    WriteStatusLine(
-                        status = writeStatus,
-                        modifier = Modifier.testTag("mlhfm-write-status")
-                    )
-                }
-                WriteTargetNote(writeTarget)
-
-                if (!state.canWrite) {
-                    val message = when {
-                        !state.binLoaded && !state.hasMap -> "Load a BIN file and configure the MLHFM map in Setup."
-                        !state.binLoaded -> "Load a BIN file to write."
-                        else -> "Configure the MLHFM map definition in Setup."
-                    }
+                if (detectedMlofs > 0.0 && (mlofsText.parseDecimalOrNull() ?: 0.0) == 0.0) {
                     Text(
-                        text = message,
+                        "Detected ~200 kg/h MLOFS floor in MLHFM — consider setting MLOFS Offset to 200.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp)
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = robustEstimator,
+                        onCheckedChange = { robustEstimator = it },
+                        modifier = Modifier.testTag("cl-filter-robust"),
+                    )
+                    Text(
+                        "Use robust median + linear gap fill",
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
-        }
-    }
-
-    if (showWriteConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showWriteConfirmation = false },
-            title = { Text(writeTarget.writeQuestion("MLHFM")) },
-            text = { Text("Are you sure you want to write MLHFM to the binary?") },
-            confirmButton = {
-                TextButton(
-                    modifier = Modifier.testTag("cl-write-confirm-yes"),
-                    onClick = {
-                        showWriteConfirmation = false
-                        onWriteMlhfm()
-                    }
-                ) {
-                    Text("Yes")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showWriteConfirmation = false }) {
-                    Text("No")
-                }
-            }
-        )
-    }
-}
-
-// -- Shared Private Composables --
-
-@Composable
-private fun PrerequisiteRow(label: String, detail: String, met: Boolean) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = if (met) Icons.Default.Check else Icons.Default.Warning,
-            contentDescription = if (met) "Ready" else "Not ready",
-            tint = if (met) MaterialTheme.colorScheme.tertiary
-            else MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(16.dp)
-        )
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Text(
-            text = "$label:",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.width(80.dp)
-        )
-
-        Text(
-            text = detail,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val tps = minTps.parseDecimalOrNull()?.takeIf { it in 0.0..100.0 } ?: return@TextButton
+                    val rpm = minRpm.parseDecimalOrNull()?.takeIf { it >= 0.0 } ?: return@TextButton
+                    val dt = maxDt.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: return@TextButton
+                    val mlofs = mlofsText.parseDecimalOrNull()?.takeIf { it >= 0.0 } ?: return@TextButton
+                    onApply(
+                        ClosedLoopFilterSettings(
+                            minThrottleAngle = tps,
+                            minRpm = rpm,
+                            maxDerivative = dt,
+                            mlofsKgH = mlofs,
+                            useRobustEstimator = robustEstimator,
+                        ),
+                    )
+                },
+                modifier = Modifier.testTag("cl-filter-apply"),
+            ) { Text("OK") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }

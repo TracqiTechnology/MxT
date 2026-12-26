@@ -1,7 +1,7 @@
 package ui.screens.me7.replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import domain.port.CalibrationMapSlot
 import kotlin.math.abs
@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Tag
-import ui.screens.mlhfm.MlhfmScreen
+import ui.screens.closedloop.ClosedLoopScreen
 import replay.ReplayTestBase
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_XDF
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_BIN
@@ -47,11 +47,11 @@ class Me7MboxMlhfmReplayTest : ReplayTestBase() {
         workspace.applyMBoxProfile()
 
         runReplayUiTest {
-            setContent { workspace.fixture.ProvideKoin { MlhfmScreen() } }
+            setContent { workspace.fixture.ProvideKoin { ClosedLoopScreen() } }
             waitForIdle()
-            // The status line shows "<title> <description>" of the selected table.
-            onNodeWithText("MLHFM Linearization of MAF voltage", substring = true)
-                .assertTextEquals("MLHFM Linearization of MAF voltage")
+            onNodeWithTag("cl-tab-0").assertExists()
+            onNodeWithText("MLHFM is not in this definition").assertDoesNotExist()
+            onNodeWithText("No logs yet").assertExists()
         }
 
         val selected = assertNotNull(workspace.fixture.findMap(CalibrationMapSlot.MLHFM), "MLHFM selection")

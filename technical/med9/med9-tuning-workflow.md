@@ -85,12 +85,12 @@ The profile names the columns MxT expects. They are ME7Logger names: RPM is `nmo
 
 MED9 injects directly, so injection time is `te = rk_w × KRKATE + TVUB(ubat)`. KRKATE is a scalar in ms/% and plays the role of ME7's KRKTE. In the XDF it is *Conversion of Relative Fuel Mass into Effective Injection time (KRKATE)*, a 1×1 map.
 
-**KRKTE sub-tab** (the calculator for KRKATE; the tab keeps the ME7 label):
+**KRKATE view** (the calculator for KRKATE on MED9):
 
-1. Inputs: injector size (cc/min), displacement (dm³, the engine total), number of cylinders, gasoline density, stoichiometric AFR, and an *Injector Offset* slider of −25 % to +25 %. Air density is read-only (1.2929).
+1. Inputs: injector size (cc/min), displacement (dm³, the engine total), number of cylinders, gasoline density, stoichiometric AFR, rail-pressure adjustment, and an *Injector Offset* slider of −25 % to +25 %. Air density is read-only (1.2929).
 2. *Apply Engine Preset* offers EA855 EVO 2.5T, EA825 4.0T, 5.2 V10 FSI, EA113 1.8T and EA835 2.7T. There is **no EA113 2.0 TFSI preset**: the MED9 profile preloads 1.984 dm³ and 4 cylinders instead.
-3. *Apply Fuel Preset* offers E0 (0.755 g/cc, AFR 14.7), E85 (0.78, 9.765), E100 (0.789, 9.0), Race Gas 100 and Race Gas 116 (leaded). *Ethanol Blend (E0–E100 slider)* interpolates between the E0 and E100 endpoints, and *Expert* edits those endpoints. A dual-fuel mode shows E0 and E100 side by side.
-4. *Write KRKATE to R<n>* writes the value to the KRKTE slot.
+3. *Apply Fuel Preset* offers E0 (0.755 g/cc, AFR 14.7), E85 (0.78, 9.765), E100 (0.789, 9.0), Race Gas 100 and Race Gas 116 (leaded). *Ethanol Blend (E0–E100 slider)* interpolates between the E0 and E100 endpoints, and *Expert* edits those endpoints.
+4. The pinned write band shows `In Rev. <n> <bin> → Calculated <calc> ms/% <change>` (or only the calculated side when the file value is unknown) and *Write KRKATE to Rev. <n>* writes the value to the KRKTE slot.
 
 The calculator has **no rail-pressure term**: it works from the nominal injector flow, air density, cylinder displacement (the engine total divided by the cylinder count), fuel density and AFR.
 
@@ -178,9 +178,8 @@ Edit KFVPDKLD outside MxT. When you raise boost, check the related limiters in t
 LDRPID turns WOT logs into a linearized wastegate duty map. In the example XDF the maps are *Boost Linearization (KFLDRL)* (x engine speed, y duty cycle from controller; 16 by 10) and *Boost I-Regulator Limit (KFLDIMX)* (x engine speed, y relative pressure; 16 by 8).
 
 1. Import WOT logs into the revision (see [Logs](#logs) for the columns).
-2. Views: **Boost tables** (the non-linear and linear maps), **KFLDRL**, **KFLDIMX** and **PID analysis** (per-cell sample counts and per-RPM diagnostics).
-3. *Export to Optimizer* hands the KFLDRL to the Optimizer.
-4. *Write KFLDRL to R<n>* and *Write KFLDIMX to R<n>*.
+2. Views: **Measured** (WOT rows by duty and rpm, boost over duty, the non-linear and linear maps), **KFLDRL**, **KFLDIMX**, **Tracking** (requested and logged boost by rpm) and **PID gains**.
+3. *Write 2 maps to Rev. <n>* writes KFLDRL and KFLDIMX together. Untick a map to leave it. **KFLDIMX from steady duty** (off by default) takes KFLDIMX from the duty the logs held on their boost request and keeps KFLDRL; **Invert through KFLDRL** does the same through the file's KFLDRL.
 
 After a turbo or wastegate change the stock KFLDRL no longer matches the hardware. Repeat the log, write and re-log cycle: each pass gives the next one cleaner data.
 

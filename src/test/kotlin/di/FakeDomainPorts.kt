@@ -128,6 +128,7 @@ import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
 import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logger.LoggerConnections
 import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
@@ -1352,6 +1353,9 @@ fun fakeMxTModule(
         }
         factory { (carContext: CarContext) ->
             LdrpidViewModel(session = get { parametersOf(carContext) })
+        }
+        factory { (carContext: CarContext) ->
+            PidGainsViewModel(session = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
             IntakeTempViewModel(session = get { parametersOf(carContext) })

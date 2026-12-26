@@ -36,6 +36,9 @@ import replay.ClosedOpenLoopW8.shownRows
 import replay.ClosedOpenLoopW8.textExists
 import replay.ClosedOpenLoopW8.waitFor
 import replay.ClosedOpenLoopW8.word
+import replay.FuelingBandTestHelpers.bandHasText
+import replay.FuelingBandTestHelpers.clickFuelingBandWrite
+import replay.FuelingBandTestHelpers.isBandWriteEnabled
 import ui.components.LocalFileChooser
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
@@ -97,7 +100,7 @@ class ClosedOpenLoopW8ReplayTest {
                     importOnTool(chooser, listOf(closedLog))
                     assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
                     awaitLabel("1 log from Rev. 0")
-                    openMlhfmTab("cl-tab-1")
+                    openMlhfmTab("cl-tab-0")
                     assertEquals(expectedRows { it.closedShown }, shownRows(), "closed-loop corrected MLHFM on screen")
 
                     // The map those numbers were computed from, as the app reads the stock BIN.
@@ -106,8 +109,7 @@ class ClosedOpenLoopW8ReplayTest {
                     assertCurve("stock", s, rows.map { it.stockWord })
 
                     // ── 2. Write it ──
-                    onNodeWithTag("cl-mlhfm-write").performClick()
-                    waitForIdle()
+                    clickFuelingBandWrite("cl-write-band")
                     onNodeWithText(WRITE_QUESTION).assertExists()
                     onNodeWithTag("cl-write-confirm-yes").performClick()
                     waitForIdle()
@@ -118,7 +120,7 @@ class ClosedOpenLoopW8ReplayTest {
                     s.awaitShownMatchesDisk(listOf(mlhfm))
                     assertCurve("after the closed-loop write", s, rows.map { it.closedWord })
                     awaitRows("closed-loop screen after the re-parse") { it.afterClosed }
-                    assertWritten("closed-loop write, once the screen has re-read it", "mlhfm-write-status")
+                    assertWritten("closed-loop write, once the screen has re-read it", "cl-write-band")
 
                     // ── 4. Point the injector header at the one the logs have ──
                     chooseLogInjectorHeader()
@@ -132,18 +134,17 @@ class ClosedOpenLoopW8ReplayTest {
                     awaitLabel("2 logs from Rev. 0")
                     assertEquals(listOf("Import logs into Rev. 0", "Import logs into Rev. 0"), chooser.openTitles)
                     awaitLabel("1 log from Rev. 0", AFR_BAR)
-                    openMlhfmTab("ol-tab-1")
+                    openMlhfmTab("ol-tab-0")
                     awaitRows("open-loop corrected MLHFM on screen") { it.openShown }
 
-                    onNodeWithTag("ol-mlhfm-write").performClick()
-                    waitForIdle()
+                    clickFuelingBandWrite("ol-write-band")
                     afterOpenLoop = s.bytes()
                     assertWrite("open-loop write", afterClosedLoop, afterOpenLoop, ClosedOpenLoopW8.OPEN_WRITE)
 
                     s.awaitShownMatchesDisk(listOf(mlhfm))
                     assertCurve("after the open-loop write", s, rows.map { it.openWord })
                     awaitRows("open-loop screen after the re-parse") { it.afterOpen }
-                    assertWritten("open-loop write, once the screen has re-read it", "ol-mlhfm-write-status")
+                    assertWritten("open-loop write, once the screen has re-read it", "ol-write-band")
                 }
 
                 // ── 6. Reopen the written BIN ──
@@ -153,11 +154,10 @@ class ClosedOpenLoopW8ReplayTest {
                     val again = FakeFileChooser()
                     app(again) {
                         openStep(CalibrationStepId.CLOSED_LOOP)
-                        onNodeWithText("MLHFM map:").assertExists()
-                        assertTrue(!textExists("Not configured"), "the MLHFM prerequisite is met")
+                        assertTrue(!textExists("MLHFM is not in this definition"), "the MLHFM map is configured")
                         onNodeWithTag("tool-logs-import").assertIsEnabled()
                         importOnTool(again, listOf(closedLog))
-                        openMlhfmTab("cl-tab-1")
+                        openMlhfmTab("cl-tab-0")
                         awaitRows("closed-loop screen on the reopened BIN") { it.reopened }
                     }
                     assertContentEquals(afterOpenLoop, fresh.bytes(), "looking changes nothing")
@@ -180,21 +180,20 @@ class ClosedOpenLoopW8ReplayTest {
                 app(closedChooser) {
                     openStep(CalibrationStepId.CLOSED_LOOP)
                     importOnTool(closedChooser, listOf(closedLog))
-                    openMlhfmTab("cl-tab-1")
+                    openMlhfmTab("cl-tab-0")
                     val mlhfm = s.fixture.findMap(CalibrationMapSlot.MLHFM)?.first ?: fail("the profile selected no MLHFM map")
-                    onNodeWithTag("cl-tab-2").performClick()
+                    onNodeWithTag("cl-tab-1").performClick()
                     waitForIdle()
-                    onNodeWithTag("cl-correction-write").performClick()
-                    waitForIdle()
+                    clickFuelingBandWrite("cl-write-band")
                     onNodeWithTag("cl-write-confirm-yes").performClick()
                     waitForIdle()
                     afterClosedLoop = s.bytes()
                     assertWrite("closed-loop Correction tab", stock, afterClosedLoop, ClosedOpenLoopW8.CLOSED_WRITE)
                     s.awaitShownMatchesDisk(listOf(mlhfm))
                     assertCurve("after the closed-loop Correction tab write", s, rows.map { it.closedWord })
-                    assertTrue(waitFor(30_000) { exists("cl-correction-write") }, "the correction never came back")
-                    assertWritten("closed-loop Correction tab, once the screen has re-read it", "mlhfm-write-status")
-                    openMlhfmTab("cl-tab-1")
+                    assertTrue(waitFor(30_000) { isBandWriteEnabled("cl-write-band") }, "the correction never came back")
+                    assertWritten("closed-loop Correction tab, once the screen has re-read it", "cl-write-band")
+                    openMlhfmTab("cl-tab-0")
                     awaitRows("closed-loop screen after the Correction tab write") { it.afterClosed }
                 }
 
@@ -209,20 +208,19 @@ class ClosedOpenLoopW8ReplayTest {
                         openStep(CalibrationStepId.OPEN_LOOP)
                         importOnTool(openChooser, listOf(openLog))
                         importOnTool(openChooser, listOf(afrLog), prefix = AFR_BAR)
-                        openMlhfmTab("ol-tab-1")
+                        openMlhfmTab("ol-tab-0")
                         awaitRows("open-loop corrected MLHFM on screen") { it.openShown }
                         val mlhfm = second.fixture.findMap(CalibrationMapSlot.MLHFM)?.first ?: fail("the profile selected no MLHFM map")
-                        onNodeWithTag("ol-tab-2").performClick()
+                        onNodeWithTag("ol-tab-1").performClick()
                         waitForIdle()
-                        onNodeWithTag("ol-correction-mlhfm-write").performClick()
-                        waitForIdle()
+                        clickFuelingBandWrite("ol-write-band")
                         afterOpenLoop = second.bytes()
                         assertWrite("open-loop Correction tab", afterClosedLoop, afterOpenLoop, ClosedOpenLoopW8.OPEN_WRITE)
                         second.awaitShownMatchesDisk(listOf(mlhfm))
                         assertCurve("after the open-loop Correction tab write", second, rows.map { it.openWord })
-                        assertTrue(waitFor(30_000) { exists("ol-correction-mlhfm-write") }, "the correction never came back")
-                        assertWritten("open-loop Correction tab, once the screen has re-read it", "ol-correction-mlhfm-write-status")
-                        openMlhfmTab("ol-tab-1")
+                        assertTrue(waitFor(30_000) { isBandWriteEnabled("ol-write-band") }, "the correction never came back")
+                        assertWritten("open-loop Correction tab, once the screen has re-read it", "ol-write-band")
+                        openMlhfmTab("ol-tab-0")
                         awaitRows("open-loop screen after the Correction tab write") { it.afterOpen }
                     }
                     motronic(xdf, second.binFile) { third ->
@@ -248,8 +246,8 @@ class ClosedOpenLoopW8ReplayTest {
     }
 
     /** The success status of a Write button is still there after the screen has recalculated from the new BIN. */
-    private fun SkikoComposeUiTest.assertWritten(what: String, tag: String) {
-        assertEquals("Written successfully", if (exists(tag)) tagText(tag) else "(no status on screen)", what)
+    private fun SkikoComposeUiTest.assertWritten(what: String, bandTag: String) {
+        assertTrue(bandHasText(bandTag, "Written successfully"), "$what: expected Written successfully in $bandTag")
     }
 
     private fun motronic(xdf: File, bin: File, session: (ReplaySession) -> Unit) =
@@ -299,7 +297,7 @@ class ClosedOpenLoopW8ReplayTest {
     }
 
     private fun SkikoComposeUiTest.awaitRows(what: String, text: (ClosedOpenLoopW8.Row) -> String) {
-        waitFor(30_000) { exists("map-cell-0-0") && shownRows() == expectedRows(text) }
+        waitFor(30_000) { exists("mlhfm-calculated-cell-0-0") && shownRows() == expectedRows(text) }
         assertEquals(expectedRows(text), shownRows(), what)
     }
 
@@ -326,31 +324,28 @@ class ClosedOpenLoopW8ReplayTest {
                     openStep(CalibrationStepId.OPEN_LOOP)
                     reloadTool()
                     reloadTool(AFR_BAR)
-                    openMlhfmTab("ol-tab-1")
-                    onNodeWithTag("ol-tab-0").performClick()
-                    waitForIdle()
+                    openMlhfmTab("ol-tab-0")
                     assertTrue(!exists("ol-log-problem"), "a usable log carries no refusal")
 
                     // An ME7 log of another day next to it: its pulls have no wideband reading, and the good one's
-                    // correction stays. (A Zeitronix export never reaches the ME7 slot: the revision keeps the two
-                    // kinds apart.)
+                    // correction stays.
                     val other = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG_2)
                     importOnTool(chooser, listOf(other))
                     awaitLabel("2 logs from Rev. 0")
+                    onNodeWithTag("ol-tab-2").performClick()
+                    waitForIdle()
                     assertTrue(
                         waitFor(30_000) { "${other.name}: 4 open-loop pulls, no matching Zeitronix log. ${afrLog.name}: " in screenText() },
                         "the other log's refusal"
                     )
-                    openMlhfmTab("ol-tab-1")
-                    onNodeWithTag("ol-tab-0").performClick()
-                    waitForIdle()
+                    openMlhfmTab("ol-tab-0")
 
                     // On its own the other log corrects nothing, and the good one's correction is gone.
                     keepOnly(other.name)
                     awaitLabel("1 log from Rev. 0")
                     waitFor(3_000) { false } // time for a correction to appear, if the screen were still to make one
                     onNodeWithTag("ol-tab-1").assertIsNotEnabled()
-                    onNodeWithTag("ol-tab-2").assertIsNotEnabled()
+                    assertTrue(!isBandWriteEnabled("ol-write-band"))
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }
@@ -405,7 +400,7 @@ class ClosedOpenLoopW8ReplayTest {
                             "Closed loop reads ME7Logger CSV, MxT Logger CSV."
                     )
                     onNodeWithTag("cl-tab-1").assertIsNotEnabled()
-                    onNodeWithTag("cl-tab-2").assertIsNotEnabled()
+                    assertTrue(!isBandWriteEnabled("cl-write-band"))
 
                     importOnTool(chooser, listOf(wrong))
                     keepOnly(wrong.name)
@@ -415,9 +410,7 @@ class ClosedOpenLoopW8ReplayTest {
                     keepOnly(good.name)
                     awaitLabel("1 log from Rev. 0")
                     waitFor(2_000) { false } // the load of the logs read before the pick settles
-                    openMlhfmTab("cl-tab-1")
-                    onNodeWithTag("cl-tab-0").performClick()
-                    waitForIdle()
+                    openMlhfmTab("cl-tab-0")
                     assertTrue(!exists("cl-log-problem"), "usable logs carry no refusal")
 
                     // The wrong log after a good one takes its correction away with it.
@@ -429,14 +422,14 @@ class ClosedOpenLoopW8ReplayTest {
         }
     }
 
-    /** The reason is on screen and neither correction tab is on offer. */
+    /** The reason is on screen and correction/write are not on offer. */
     private fun SkikoComposeUiTest.assertLogRefused(what: String, prefix: String, reason: String) {
         val tag = "$prefix-log-problem"
         waitFor(20_000) { exists(tag) && tagText(tag) == reason }
         assertEquals(reason, if (exists(tag)) tagText(tag) else "(no reason on screen)", what)
         waitFor(3_000) { false } // time for a correction to appear, if the screen were still to make one
         onNodeWithTag("$prefix-tab-1").assertIsNotEnabled()
-        onNodeWithTag("$prefix-tab-2").assertIsNotEnabled()
+        assertTrue(!isBandWriteEnabled("$prefix-write-band"))
     }
 
     // ── MED9 ──────────────────────────────────────────────────────────────
