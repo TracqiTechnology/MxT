@@ -14,6 +14,7 @@ import replay.OptimizerW9Interactions.assertBoostChannel
 import replay.OptimizerW9Interactions.assertCalibrationWithoutKfldrl
 import replay.OptimizerW9Interactions.assertExportWithoutKfldrl
 import replay.OptimizerW9Interactions.assertFeedForwardBoostMode
+import replay.OptimizerW9Interactions.assertFeedForwardRefused
 import replay.OptimizerW9Interactions.assertKfldimxAxes
 import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.assertNoKfldrlSuggestion
@@ -32,7 +33,6 @@ import replay.OptimizerW9Interactions.selectBoostControlMode
 import replay.OptimizerW9Interactions.suggestedDuty
 import replay.OptimizerW9Interactions.uncheckExport
 import replay.OptimizerW9Interactions.writeKfldimx
-import replay.OptimizerW9Interactions.writeKfldrl
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
@@ -123,69 +123,35 @@ class OptimizerW9ReplayTest {
     }
 
     /**
-     * Full end-to-end Feed-Forward Pre-Control path on a repurposed uniform-KFLDIMX BIN (404E Stage 4):
-     * AUTO detects Feed-Forward, suggests KFLDRL while preserving KFLDIMX, writes strictly KFLDRL Z bytes
-     * into the draft, reloads the BIN, and reopens cleanly in a fresh session.
+     * The Feed-Forward path on a repurposed uniform-KFLDIMX BIN (404E Stage 4). With KFLDRL read between its
+     * breakpoints, these logs would need more than 100 % duty: the refusal names the rows and no byte changes.
      */
     private fun feedForwardSession(pair: OptimizerW9.Pair, file: (String) -> File) {
-        val snapshots = Files.createTempDirectory("mxt-w9-ff").toFile()
         var logs: File? = null
         var session: ReplaySession? = null
         try {
             OptimizerW9Interactions.withDefaultParameters {
                 val xdf = file(pair.xdf)
-                var open = DraftSessions.open(xdf, file(pair.bin), family = pair.platform).also { session = it }
+                val open = DraftSessions.open(xdf, file(pair.bin), family = pair.platform).also { session = it }
                 assertTrue(open.xdfLoaded, "the app must load ${xdf.name}")
                 applyProfile(pair)
                 val stock = open.bytes()
-                val kfldrlDef = checkNotNull(open.fixture.findMap(CalibrationMapSlot.KFLDRL)?.first) {
-                    "the profile must assign KFLDRL"
-                }
-                val kfldrlBytes = kfldrlDef.zAxis.rowCount * kfldrlDef.zAxis.columnCount * (kfldrlDef.zAxis.sizeBits / 8)
-                val kfldrlRange = kfldrlDef.zAxis.address until (kfldrlDef.zAxis.address + kfldrlBytes)
 
                 val directory = OptimizerW9Interactions.logDirectory(pair.logs.map(file)).also { logs = it }
                 OptimizerW9Interactions.openCarWithLogs(directory)
-                val generation = mutableStateOf(0)
-                val activeFixture = mutableStateOf<TestCarFixture?>(open.fixture)
-
                 runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
-                        activeFixture.value?.let { f ->
-                            key(generation.value) { f.ProvideKoin { OptimizerScreen() } }
-                        }
+                        open.fixture.ProvideKoin { OptimizerScreen() }
                     }
                     waitForIdle()
                     awaitAnalysis(pair.wotRows)
                     assertLogsBar(pair.logs.size, pair.wotRows)
-                    assertFeedForwardBoostMode(expectAutoDetected = true)
-
-                    // Write suggested KFLDRL to the draft and verify strictly KFLDRL Z bytes changed (KFLDIMX untouched).
-                    writeKfldrl()
-                    val written = open.bytes()
-                    val changed = SweepOracles.nonChecksumChangedOffsets(stock, written)
-                    assertTrue(changed.isNotEmpty(), "Write KFLDRL in Feed-Forward mode changed no bytes")
-                    val outside = changed.filter { it !in kfldrlRange }
-                    assertTrue(outside.isEmpty(), "Write KFLDRL changed ${outside.size} bytes outside KFLDRL Z (first at 0x${outside.firstOrNull()?.toString(16)})")
-                    assertStockWords(pair, written)
-                    open.awaitShownMatchesDisk()
-                    waitForIdle()
-
-                    // Reopen written BIN in a fresh session and confirm Feed-Forward auto-detection & bytes stay intact.
-                    val copy = File(snapshots, "ff-${File(pair.bin).name}").apply { writeBytes(written) }
-                    activeFixture.value = null
-                    waitForIdle()
-                    open.close()
-                    open = DraftSessions.open(xdf, copy, family = pair.platform).also { session = it }
-                    applyProfile(pair)
-                    activeFixture.value = open.fixture
-                    generation.value++
-                    waitForIdle()
-                    OptimizerW9Interactions.openCarWithLogs(directory)
-                    reloadLogs()
-                    awaitAnalysis(pair.wotRows)
-                    assertFeedForwardBoostMode(expectAutoDetected = true)
-                    assertTrue(written.contentEquals(open.bytes()), "Feed-Forward reopen must not mutate the BIN")
+                    // The logs' requests lie between the first two KFLDIMX columns: the duty that held them would need
+                    // more than 100 % there, so nothing is offered and the BIN stays as it is.
+                    openView("Boost Control")
+                    awaitTag("opt-boost-mode-auto", 180_000) { "Feed-Forward" in it }
+                    assertFeedForwardRefused()
+                    assertTrue(stock.contentEquals(open.bytes()), "a refused Feed-Forward must not change the BIN")
                 }
             }
         } finally {
@@ -193,7 +159,6 @@ class OptimizerW9ReplayTest {
                 session?.close()
             } finally {
                 logs?.deleteRecursively()
-                snapshots.deleteRecursively()
             }
         }
     }
@@ -240,8 +205,8 @@ class OptimizerW9ReplayTest {
                         selectBoostControlMode(OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID)
                     } else if (pair.label == "551M stock" || pair.label == "404E Stage 1") {
                         // Also exercise manual Feed-Forward toggle and return to Auto (Bosch PID) on a PID BIN.
-                        selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL)
-                        assertFeedForwardBoostMode(expectAutoDetected = false)
+                        selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL, refused = true)
+                        assertFeedForwardRefused()
                         selectBoostControlMode(
                             OptimizerCalculator.BoostControlMode.AUTO,
                             expectedEffective = OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID,

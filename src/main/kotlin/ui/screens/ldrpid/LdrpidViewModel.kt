@@ -219,7 +219,7 @@ data class LdrpidUiState(
         get() = when {
             linearizes -> LDRPID_NOTHING_TO_WRITE
             proposal?.kfldimxNote == OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE -> OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE
-            proposal?.strategy == BoostControlMode.FEED_FORWARD_PRECONTROL -> LDRPID_NOTHING_ON_REQUEST
+            proposal?.strategy == BoostControlMode.FEED_FORWARD_PRECONTROL -> proposal.kfldrlNote ?: LDRPID_NOTHING_ON_REQUEST
             else -> LDRPID_NOTHING_STEADY
         }
     val canWriteKfldrlBase: Boolean

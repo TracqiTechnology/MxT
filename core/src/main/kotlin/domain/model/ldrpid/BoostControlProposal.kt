@@ -144,14 +144,14 @@ object BoostControlProposal {
             val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(
                 wotEntries(values, options.minThrottleAngle), kfldrl, kfldimx, options.toleranceMbar
             )
-            val supported = delta.sampleCounts.any { row -> row.any { it > 0 } }
+            val supported = delta.refusal == null && delta.sampleCounts.any { row -> row.any { it > 0 } }
             return Proposal(
                 strategy, measured,
                 kfldrl = if (supported) delta.suggested else kfldrl,
                 kfldimx = kfldimx,
                 proposesKfldrl = supported,
                 proposesKfldimx = false,
-                kfldrlNote = null,
+                kfldrlNote = delta.refusal,
                 kfldimxNote = OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE,
                 kfldrlSampleCounts = delta.sampleCounts,
                 kfldimxSampleCounts = kept(kfldimx),

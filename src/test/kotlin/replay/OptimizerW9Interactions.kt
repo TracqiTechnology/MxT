@@ -320,6 +320,7 @@ object OptimizerW9Interactions {
     fun ComposeUiTest.selectBoostControlMode(
         mode: OptimizerCalculator.BoostControlMode,
         expectedEffective: OptimizerCalculator.BoostControlMode = mode,
+        refused: Boolean = false,
     ) {
         openView("Boost Control")
         val tag = "opt-boost-mode-${mode.name.lowercase(java.util.Locale.ROOT)}"
@@ -331,12 +332,32 @@ object OptimizerW9Interactions {
             OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID -> awaitTag(tag, TIMEOUT_MS) { it == "Auto (Bosch PID)" }
             OptimizerCalculator.BoostControlMode.AUTO -> {}
         }
-        // The analysis runs again for the new mode: only Feed-Forward offers KFLDRL.
-        val feedForward = expectedEffective == OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
+        // The analysis runs again for the new mode: only Feed-Forward offers KFLDRL, unless it refuses the logs.
+        val feedForward = expectedEffective == OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL && !refused
         waitUntil("the analysis is in $expectedEffective", timeoutMillis = TIMEOUT_MS) {
             onAllNodes(hasTestTag("opt-kfldrl-write"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() == feedForward
         }
         waitForIdle()
+    }
+
+    /**
+     * Feed-Forward on logs that would need more than 100 % duty between two KFLDRL columns: nothing of KFLDRL is
+     * offered, and the warnings name the speeds and cells.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.assertFeedForwardRefused() {
+        openView("Details")
+        waitUntil("the warnings show", timeoutMillis = TIMEOUT_MS) { textUnder("opt-warning-0") != null }
+        val warnings = (0..15).mapNotNull { textUnder("opt-warning-$it") }
+        assertTrue(
+            warnings.any { "No feed-forward KFLDRL: the logs need more than 100 % duty at " in it && " rpm (" in it },
+            "expected the refusal among the warnings: $warnings"
+        )
+        openView("Boost Control")
+        assertTrue(
+            onAllNodes(hasTestTag("opt-kfldrl-write"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
+            "a refused KFLDRL must not be offered"
+        )
     }
 
     /** Verifies Boost Control, Calibration, and Signal Chain all reflect Feed-Forward Pre-Control (KFLDRL) mode. */

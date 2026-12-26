@@ -51,6 +51,95 @@ class OptimizerFeedForwardKfldrlTest {
             Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER to entries.map { it.relativeRequestedMbar }
         )
 
+    /** A two-column table the spring anchors at 0 %, and a KFLDIMX whose duty is the request's hundredth part. */
+    private fun anchored() = Map3d(arrayOf(0.0, 40.0), arrayOf(4000.0), arrayOf(arrayOf(0.0, 30.0)))
+    private fun dutyIsHundredthOfRequest() =
+        Map3d(arrayOf(0.0, 10000.0), arrayOf(4000.0), arrayOf(arrayOf(0.0, 100.0)))
+
+    private fun held(rpm: Double, ldtvr: Double, duty: Double, rows: Int = 1) = List(rows) {
+        OptimizerCalculator.WotLogEntry(
+            rpm = rpm, requestedLoad = 200.0, actualLoad = 200.0, requestedMap = 2000.0, actualMap = 2000.0,
+            barometricPressure = 1000.0, wgdc = duty, throttleAngle = 100.0, loggedRelativeRequest = ldtvr * 100.0
+        )
+    }
+
+    /** KFLDRL as the ECU reads it: linear between the breakpoints of both axes. */
+    private fun read(map: Map3d, rpm: Double, duty: Double): Double {
+        fun along(axis: Array<Double>, v: Double): Pair<Int, Double> {
+            val high = axis.indexOfFirst { it > v }
+            if (high == 0) return 0 to 0.0
+            if (high < 0) return axis.lastIndex to 0.0
+            return high - 1 to (v - axis[high - 1]) / (axis[high] - axis[high - 1])
+        }
+        val (r, rt) = along(map.yAxis, rpm)
+        val (c, ct) = along(map.xAxis, duty)
+        fun row(i: Int) = map.zAxis[i][c] + if (ct > 0) ct * (map.zAxis[i][c + 1] - map.zAxis[i][c]) else 0.0
+        return row(r) + if (rt > 0) rt * (row(r + 1) - row(r)) else 0.0
+    }
+
+    @Test
+    fun `a duty held halfway between two columns is read back from the solved cell`() {
+        for ((need, cell) in listOf(40.0 to 80.0, 50.0 to 100.0)) {
+            val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(held(4000.0, 20.0, need), anchored(), dutyIsHundredthOfRequest())
+            assertNull(delta.refusal)
+            assertEquals(0.0, delta.suggested.zAxis[0][0], 1e-9)
+            assertEquals(cell, delta.suggested.zAxis[0][1], 1e-4)
+            assertEquals(need, read(delta.suggested, 4000.0, 20.0), 1e-4)
+        }
+    }
+
+    @Test
+    fun `a demand over 100 percent duty is refused whole and names the speed, the cell and the duty`() {
+        val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(held(4000.0, 20.0, 51.0), anchored(), dutyIsHundredthOfRequest())
+
+        assertEquals(
+            "No feed-forward KFLDRL: the logs need more than 100 % duty at 4000 rpm (40 % duty needs 102.0 %).",
+            delta.refusal
+        )
+        assertEquals(30.0, delta.suggested.zAxis[0][1], 1e-9)
+        val result = OptimizerCalculator.analyze(
+            values = buildLogMap(held(4000.0, 20.0, 51.0)), kfldrlMap = anchored(), kfldimxMap = dutyIsHundredthOfRequest(),
+            kfpbrkMap = null, boostControlMode = OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
+        )
+        assertNull(result.suggestedKfldrl)
+        assertNull(result.suggestedMaps.kfldrl)
+        assertTrue(result.warnings.any { delta.refusal!! in it })
+    }
+
+    @Test
+    fun `speeds between two rows are solved in both rows and rows without logs keep the file's values`() {
+        val kfldrl = Map3d(
+            arrayOf(0.0, 40.0, 80.0), arrayOf(3000.0, 4000.0, 5000.0),
+            arrayOf(arrayOf(0.0, 40.0, 80.0), arrayOf(0.0, 40.0, 80.0), arrayOf(0.0, 90.0, 20.0))
+        )
+        val imx = Map3d(arrayOf(0.0, 10000.0), arrayOf(3000.0, 5000.0), arrayOf(arrayOf(0.0, 100.0), arrayOf(0.0, 100.0)))
+        val entries = held(3250.0, 30.0, 42.0, 20) + held(3750.0, 60.0, 66.0, 20)
+
+        val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(entries, kfldrl, imx)
+
+        assertNull(delta.refusal)
+        assertEquals(42.0, read(delta.suggested, 3250.0, 30.0), 0.001)
+        assertEquals(66.0, read(delta.suggested, 3750.0, 60.0), 0.001)
+        // No log reaches 5000 rpm: its row stays, falling tail and all
+        assertEquals(listOf(0.0, 90.0, 20.0), delta.suggested.zAxis[2].toList())
+        for (row in delta.suggested.zAxis.take(2)) assertEquals(row.toList().sorted(), row.toList())
+    }
+
+    @Test
+    fun `equal breakpoints hold one value and a table no log reaches is the file's`() {
+        val kfldrl = Map3d(
+            arrayOf(0.0, 40.0, 40.0, 80.0), arrayOf(4000.0), arrayOf(arrayOf(0.0, 40.0, 40.0, 80.0))
+        )
+        val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(held(4000.0, 40.0, 55.0, 3), kfldrl, dutyIsHundredthOfRequest())
+        assertEquals(listOf(0.0, 55.0, 55.0, 80.0), delta.suggested.zAxis[0].toList().map { Math.round(it * 1000) / 1000.0 })
+        assertEquals(listOf(0, 3, 3, 0), delta.sampleCounts[0].toList())
+
+        val unreached = OptimizerCalculator.suggestKfldrlFeedForwardDelta(held(4000.0, 0.0, 55.0), kfldrl, dutyIsHundredthOfRequest())
+        assertEquals(kfldrl.zAxis[0].toList(), unreached.suggested.zAxis[0].toList())
+        assertEquals(0, unreached.sampleCounts[0].sum())
+        assertNull(unreached.refusal)
+    }
+
     @Test
     fun `detectBoostControlMode identifies uniform KFLDIMX as Feed-Forward and RPM-varying as Bosch PID`() {
         assertEquals(
@@ -105,12 +194,13 @@ class OptimizerFeedForwardKfldrlTest {
         assertEquals(OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE, result.kfldimxNote)
 
         val suggestedZ = result.suggestedKfldrl!!.zAxis
-        // Row 3 (5000 RPM), col 5 (50% ldtvr_w) receives the observed 42.5% steady-state WGDC
-        assertEquals(42.5, suggestedZ[3][5], 0.05)
+        // At 5000 RPM the ECU reads 54.31 % between the 50 % and 60 % columns: that reading gives the held 42.5 %
+        assertEquals(42.5, suggestedZ[3][5] + 0.431 * (suggestedZ[3][6] - suggestedZ[3][5]), 0.001)
         // Column 3 (30% ldtvr_w — where raw 34 PSI used to land wrongly!) must remain untouched at 30.0%
         assertEquals(30.0, suggestedZ[3][3], 1e-6)
         assertEquals(0, result.suggestedMaps.kfldrl!!.sampleCounts[3][3])
         assertEquals(15, result.suggestedMaps.kfldrl!!.sampleCounts[3][5])
+        assertEquals(15, result.suggestedMaps.kfldrl!!.sampleCounts[3][6])
     }
 
     /**
@@ -126,7 +216,8 @@ class OptimizerFeedForwardKfldrlTest {
                 barometricPressure = 1000.0, wgdc = 42.0, throttleAngle = 95.0, loggedRelativeRequest = 2550.0
             )
         }
-        val row = OptimizerCalculator.suggestKfldrlFeedForwardDelta(entries, baselineKfldrl(), uniformKfldimx()).suggested.zAxis[2].toList()
+        val row = OptimizerCalculator.suggestKfldrlFeedForwardDelta(entries, baselineKfldrl(), uniformKfldimx()).suggested.zAxis[2]
+            .map { Math.round(it * 1e6) / 1e6 }
         assertEquals(listOf(0.0, 10.0, 20.0, 30.0, 40.0, 42.0, 42.0, 70.0, 80.0, 95.0), row)
     }
 
@@ -157,10 +248,11 @@ class OptimizerFeedForwardKfldrlTest {
         assertNull(result.kfldrlRefusal)
         assertNotNull(result.suggestedKfldrl)
         assertNull(result.suggestedKfldimx, "Must NOT overwrite KFLDIMX with 0%")
-        // 350 mbar * 0.04 %/mbar = +14.0% safe incremental step at (5000 RPM, col 80%)
-        assertEquals(14.0, result.suggestedKfldrl!!.zAxis[3][8], 0.1)
-        // Rightward monotonicity propagates 14.0% to col 9 (95%)
-        assertEquals(14.0, result.suggestedKfldrl!!.zAxis[3][9], 0.1)
+        // 350 mbar * 0.04 %/mbar = +14.0% safe incremental step, read at 79.16 % between the 70 % and 80 % columns
+        val row = result.suggestedKfldrl!!.zAxis[3]
+        assertEquals(14.0, row[7] + 0.916 * (row[8] - row[7]), 0.01)
+        // The duty does not fall towards 95 %
+        assertEquals(row[8], row[9], 1e-6)
         // Column 0 stays anchored at 0%
         assertEquals(0.0, result.suggestedKfldrl!!.zAxis[3][0], 1e-6)
     }
@@ -232,7 +324,9 @@ class OptimizerFeedForwardKfldrlTest {
         assertEquals(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL, ffRes.boostControlMode)
         assertNull(ffRes.kfldrlRefusal)
         assertNotNull(ffRes.suggestedKfldrl)
-        assertEquals(52.0, ffRes.suggestedKfldrl!!.zAxis[2][5], 0.1)
+        // 46.5 % lies between the 40 % and 50 % columns, 65 % of the way up
+        val read = ffRes.suggestedKfldrl!!.zAxis[2].let { it[4] + 0.65 * (it[5] - it[4]) }
+        assertEquals(52.0, read, 0.001)
         assertTrue(ffRes.suggestedMaps.kfldrl!!.cellsModified >= 1)
     }
 }

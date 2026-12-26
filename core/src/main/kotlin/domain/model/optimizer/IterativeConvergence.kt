@@ -129,7 +129,9 @@ object IterativeConvergence {
             // Compute suggestions from current simulation
             val kfldrlDelta = if (currentKfldrl != null) {
                 if (kfldimxLookupMap != null) {
+                    // A demand over 100 % duty leaves the map as it is.
                     OptimizerCalculator.suggestKfldrlFeedForwardDelta(wotEntries, currentKfldrl, kfldimxLookupMap, toleranceMbar)
+                        .takeIf { it.refusal == null }
                 } else {
                     OptimizerCalculator.suggestKfldrlDelta(wotEntries, currentKfldrl, toleranceMbar)
                 }

@@ -95,9 +95,11 @@ open class StaticVeOptimizerPipeline(
         )
 
         // ── MapDelta-based suggestions ──────────────────────────
-        val kfldrlDelta = if (isFeedForwardMode && kfldrlMap != null && kfldimxMap != null) {
+        val feedForward = if (isFeedForwardMode && kfldrlMap != null && kfldimxMap != null) {
             OptimizerCalculator.suggestKfldrlFeedForwardDelta(wotEntries, kfldrlMap, kfldimxMap, toleranceMbar)
         } else null
+        // A demand over 100 % duty is refused whole: nothing of it is proposed.
+        val kfldrlDelta = feedForward?.takeIf { it.refusal == null }
 
         val zeroWgdcBlocked = !isFeedForwardMode && OptimizerCalculator.isZeroWgdcCondition(wotEntries)
         val kfldimxNote = when {
@@ -139,7 +141,8 @@ open class StaticVeOptimizerPipeline(
         val loadErrors = OptimizerCalculator.computeLoadErrors(wotEntries)
 
         val interventionWarnings = OptimizerCalculator.checkInterventions(wotEntries, ldrxnTarget, isMed17 = false)
-        val allWarnings = interventionWarnings + mechanicalLimits.warnings + kfmiopSuggestion?.leftUnchanged.orEmpty()
+        val allWarnings = interventionWarnings + listOfNotNull(feedForward?.refusal?.let { "WARNING: $it" }) +
+            mechanicalLimits.warnings + kfmiopSuggestion?.leftUnchanged.orEmpty()
 
         val simulatedPressureSeries = simulationResults.map { Pair(it.rpm, it.simulatedPssol) }
         val simulatedLoadSeries = simulationResults

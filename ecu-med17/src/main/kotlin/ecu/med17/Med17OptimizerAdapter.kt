@@ -67,9 +67,11 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
         val isFeedForwardMode = effectiveMode == BoostControlMode.FEED_FORWARD_PRECONTROL
 
         val kfldrlRefusal = if (!isFeedForwardMode && kfldrlMap != null) OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL else null
-        val kfldrlDelta = if (isFeedForwardMode && kfldrlMap != null && kfldimxMap != null) {
+        val feedForward = if (isFeedForwardMode && kfldrlMap != null && kfldimxMap != null) {
             OptimizerCalculator.suggestKfldrlFeedForwardDelta(wotEntries, kfldrlMap, kfldimxMap, toleranceMbar)
         } else null
+        // A demand over 100 % duty is refused whole: nothing of it is proposed.
+        val kfldrlDelta = feedForward?.takeIf { it.refusal == null }
 
         val zeroWgdcBlocked = !isFeedForwardMode && OptimizerCalculator.isZeroWgdcCondition(wotEntries)
         val kfldimxNote = when {
@@ -229,6 +231,7 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
 
         val v4Warnings = mutableListOf<String>()
         v4Warnings.addAll(kfmiopSuggestion?.leftUnchanged.orEmpty())
+        feedForward?.refusal?.let { v4Warnings.add("WARNING: $it") }
         v4Warnings.addAll(mechanicalLimits.warnings)
         v4Warnings.addAll(safetyModes.warnings)
         v4Warnings.addAll(transients.warnings)
