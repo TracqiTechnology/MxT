@@ -9,12 +9,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -33,6 +35,7 @@ import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.vemodel.VeModelScreen
 import ui.screens.vemodel.VeModelViewModel
 import data.project.CarContext
+import data.project.draft.DraftCar
 import domain.port.CalibrationMapSlot
 import domain.model.me7.Me7Checksum
 import domain.port.CarLogLibraryRepository.ToolLogChoice
@@ -267,6 +270,91 @@ class SignalChainWriteReplayTest {
 
         assertContentEquals(stock, open.bytes())
         assertEquals(null, app.torque.uiState.value.kfmiopState.handoff)
+    }
+
+    private val draftChanged = "The draft changed while the question was open. Nothing was written."
+
+    private fun draftCar(open: ReplaySession) =
+        open.fixture.openCar!!.let { DraftCar(it.id, open.fixture.store.carDir(it.id)) }
+
+    /**
+     * Rev. 1 is finished while the question about it is open and Rev. 2, byte for byte the same, is started. The pages
+     * read Rev. 2 and would write the same maps, so only the draft differs from what was asked. The yes belongs to
+     * Rev. 1: it writes nowhere, and no page counts it as written.
+     */
+    @Test
+    fun `a yes to one draft writes nothing into the draft that replaced it`() = session { open, app ->
+        val car = draftCar(open)
+        app.awaitBand()
+        app.ui.onNodeWithTag("sc-tick-TORQUE").performClick()
+        app.ui.waitForIdle()
+        app.pressBand()
+        open.fixture.drafts.finish(car, "bench")
+        val second = open.fixture.drafts.create(car)
+        assertEquals(2, second.number)
+        val finished = open.fixture.store.revisionBin(car.id, 1)
+        val untouched = finished.readBytes()
+        assertContentEquals(untouched, second.binFile.readBytes(), "the two are byte-identical")
+        app.awaitPagesRead(open, second.binFile, listOf("VE", "BOOST"))
+        val stillAsked = with(TunerSession404e) { app.ui.allTexts() }.single { "Write " in it && it.endsWith("?") }
+
+        app.ui.onNodeWithTag("write-confirm-yes").performClick()
+        app.ui.waitForIdle()
+
+        assertContentEquals(untouched, second.binFile.readBytes(), "Rev. 2")
+        assertContentEquals(untouched, finished.readBytes(), "Rev. 1")
+        assertEquals("Write KFURL, KFPBRK, KFLDRL and KFLDIMX to Rev. 1?", stillAsked)
+        app.ui.onNodeWithText(draftChanged).assertIsDisplayed()
+        assertEquals(null, app.chain.band.value.outcome, "no write was made")
+        assertEquals(null, app.veModel.uiState.value.writeOutcome, "VE Model")
+        assertEquals(null, app.boost.uiState.value.writeOutcome, "Boost Control")
+
+        // Asked again, the question is about Rev. 2 and its yes writes there.
+        app.writeBand()
+        assertEquals("Write KFURL, KFPBRK, KFLDRL and KFLDIMX to Rev. 2?", app.question)
+        assertTrue(!untouched.contentEquals(second.binFile.readBytes()), "Rev. 2 is written")
+        assertContentEquals(untouched, finished.readBytes(), "Rev. 1 stays as it was finished")
+    }
+
+    /**
+     * What mxt_project can do while the question is open: the draft is discarded and another is started from another
+     * revision. It has the same number and the same file, so only its parent and its creation time tell them apart.
+     */
+    @Test
+    fun `a yes to a draft replaced from another revision writes nothing and takes the KFMIOP back`() = session { open, app ->
+        val car = draftCar(open)
+        val stock = open.fixture.store.revisionBin(car.id, 0).readBytes()
+        open.fixture.drafts.finish(car, "bench")
+        val asked = open.fixture.drafts.create(car)
+        assertEquals(2 to 1, asked.number to asked.parent)
+        // Signal Chain reads its own revision's logs until the tuner picks others.
+        val library = open.fixture.logLibrary
+        val logCar = open.fixture.openCar!!
+        val ids = library.listCar(logCar).values.flatten().map { it.id }.toSet()
+        library.setChoice(logCar.id, "optimizer", ToolLogChoice(library.defaultRevision(logCar)!!.number, ids))
+        app.awaitBand()
+        app.pressBand()
+        open.fixture.drafts.discard(car)
+        val next = open.fixture.drafts.create(car, fromParent = 0)
+        assertEquals(2 to 0, next.number to next.parent)
+        assertEquals(asked.binFile, next.binFile, "the same file")
+        assertContentEquals(stock, next.binFile.readBytes(), "byte-identical")
+        app.awaitPagesRead(open, next.binFile, listOf("TORQUE", "VE", "BOOST"))
+
+        app.ui.onNodeWithTag("write-confirm-yes").performClick()
+        app.ui.waitForIdle()
+
+        assertContentEquals(stock, next.binFile.readBytes(), "the new draft")
+        assertContentEquals(stock, open.fixture.store.revisionBin(car.id, 1).readBytes(), "Rev. 1")
+        app.ui.onNodeWithText(draftChanged).assertIsDisplayed()
+        assertEquals(null, app.torque.uiState.value.kfmiopState.handoff, "the KFMIOP handed over for that question")
+        assertEquals(null, app.veModel.uiState.value.writeOutcome, "VE Model")
+        assertEquals(null, app.boost.uiState.value.writeOutcome, "Boost Control")
+
+        app.awaitBand()
+        app.writeBand()
+        assertEquals("Write KFMIOP, KFMIRL, KFURL, KFPBRK, KFLDRL and KFLDIMX to Rev. 2?", app.question)
+        assertTrue(!stock.contentEquals(next.binFile.readBytes()), "the new draft is written")
     }
 
     @Test
@@ -567,6 +655,17 @@ class SignalChainWriteReplayTest {
             ui.waitUntil(timeoutMillis = 60_000) {
                 !veModel.uiState.value.logsLoading &&
                     chain.band.value.steps.map { it.step.name } == listOf("TORQUE", "VE", "BOOST")
+            }
+            ui.waitForIdle()
+        }
+
+        /** The app shows [bin] and every page has read it: the band offers [steps]. */
+        fun awaitPagesRead(open: ReplaySession, bin: File, steps: List<String>) {
+            ui.waitUntil(timeoutMillis = 60_000) {
+                open.fixture.calibration.state.value.binFile?.canonicalFile == bin.canonicalFile &&
+                    !open.fixture.calibration.state.value.isReading &&
+                    !veModel.uiState.value.logsLoading && !chain.uiState.value.analysing &&
+                    chain.band.value.steps.map { it.step.name } == steps
             }
             ui.waitForIdle()
         }

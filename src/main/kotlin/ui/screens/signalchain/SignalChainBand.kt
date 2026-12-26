@@ -1,6 +1,7 @@
 package ui.screens.signalchain
 
 import data.parser.xdf.TableDefinition
+import data.project.draft.Draft
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.port.BinWriteOutcome
@@ -9,7 +10,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import ui.components.isWritable
 import ui.screens.kfmiop.KfmiopHandoff
 import ui.screens.kfmiop.keptRowsText
 import ui.screens.ldrpid.LdrpidViewModel
@@ -31,8 +31,9 @@ data class BandStep(
     val writable: Boolean get() = reason == null && maps.isNotEmpty()
 }
 
-/** The one question about the ticked steps, with the batch it was asked about. */
+/** The one question about the ticked steps, with the draft and the batch it was asked about. */
 class PendingChainWrite(
+    val draft: Draft,
     val names: List<String>,
     val warnings: List<String>,
     val batch: List<Pair<TableDefinition, Map3d>>,
@@ -44,7 +45,7 @@ data class ChainBandState(
     val steps: List<BandStep> = emptyList(),
     val pending: PendingChainWrite? = null,
     val outcome: BinWriteOutcome? = null,
-    /** Why the last press asked nothing. */
+    /** Why the last press asked nothing, or why the yes to it wrote nothing. */
     val refusal: String? = null,
 ) {
     /** The maps of the ticked steps, each once. */
@@ -136,7 +137,7 @@ class SignalChainBand(
     /** Asks about the ticked steps. A KFMIOP the logs ask for goes to Torque & Timing here, as following its link does. */
     fun requestWrite(writeTarget: WriteTarget) {
         _state.update { it.copy(pending = null, outcome = null, refusal = null) }
-        if (!writeTarget.isWritable) return
+        val draft = (writeTarget as? WriteTarget.ToDraft)?.draft ?: return
         refresh()
         val steps = _state.value.steps.filter { it.ticked && it.writable }.map { it.step }
         if (steps.isEmpty()) return
@@ -155,7 +156,9 @@ class SignalChainBand(
                 _state.update { it.copy(refusal = prepared.reason) }
             }
             is Prepared.Batch -> _state.update {
-                it.copy(pending = PendingChainWrite(prepared.names, prepared.warnings, prepared.batch, steps, handedNow))
+                it.copy(
+                    pending = PendingChainWrite(draft, prepared.names, prepared.warnings, prepared.batch, steps, handedNow)
+                )
             }
         }
         refresh()
@@ -171,6 +174,13 @@ class SignalChainBand(
     fun confirmWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val pending = _state.value.pending ?: return
         _state.update { it.copy(pending = null) }
+        // The yes is for the draft it was asked about; the gateway writes to whatever draft is open now.
+        if ((writeTarget as? WriteTarget.ToDraft)?.draft != pending.draft) {
+            if (pending.handedNow) torque.takeBackSignalChainKfmiop()
+            _state.update { it.copy(refusal = "The draft changed while the question was open. Nothing was written.") }
+            refresh()
+            return
+        }
         // Asked again: a page, the file or the logs may have moved while the question was open.
         val now = prepare(pending.steps, writeTarget)
         val outcome = when {

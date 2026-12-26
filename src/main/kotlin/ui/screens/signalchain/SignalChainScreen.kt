@@ -164,7 +164,7 @@ fun SignalChainScreen(viewModel: SignalChainViewModel? = null) {
         chain?.links?.firstOrNull { it.id == shownRows }?.let { RowsPlate(it) }
     }
     }
-    band.pending?.let { ChainWriteQuestion(it, writeTarget, onYes = vm::confirmWrite, onNo = vm::dismissWrite) }
+    band.pending?.let { ChainWriteQuestion(it, onYes = vm::confirmWrite, onNo = vm::dismissWrite) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -497,7 +497,7 @@ private val BandStep.label: String
     }
 
 @Composable
-private fun ChainWriteQuestion(pending: PendingChainWrite, target: WriteTarget, onYes: () -> Unit, onNo: () -> Unit) {
+private fun ChainWriteQuestion(pending: PendingChainWrite, onYes: () -> Unit, onNo: () -> Unit) {
     val colors = TqTheme.colors
     val names = pending.names
     val list = if (names.size < 2) names.joinToString() else "${names.dropLast(1).joinToString(", ")} and ${names.last()}"
@@ -505,7 +505,12 @@ private fun ChainWriteQuestion(pending: PendingChainWrite, target: WriteTarget, 
         onDismissRequest = onNo,
         shape = TqShapes.Plate,
         containerColor = colors.plate1,
-        title = { Text(target.writeQuestion(list), style = TqTheme.typography.titleMedium, color = colors.text) },
+        title = {
+            Text(
+                WriteTarget.ToDraft(pending.draft).writeQuestion(list),
+                style = TqTheme.typography.titleMedium, color = colors.text,
+            )
+        },
         text = if (pending.warnings.isEmpty()) null else {
             {
                 Column(
