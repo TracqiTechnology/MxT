@@ -443,10 +443,17 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             assertTrue(saved.outlierTolerancePercent.isFinite() && saved.outlierTolerancePercent >= 0.0)
             assertTrue(saved.minimumSamples >= 1)
 
-            // Finish R1 (now active revision R1 has 0 logs!) -> stale R0 analysis must clear!
             // The dialog closes onto the Samples view, which holds the "Processed" line.
             click("fuel-trim-filter-dialog-done")
             assertTrue(onAllNodes(hasText("Processed ", substring = true)).fetchSemanticsNodes().isNotEmpty())
+
+            // Write the correction, so R1 runs other fueling maps than R0 and does not share its logs. Then finish R1
+            // (now active revision R1 has 0 logs!) -> stale R0 analysis must clear!
+            assertTrue(writeAllFuelTrimTables().startsWith("✓"), "the correction is written")
+            assertTrue(
+                onAllNodes(hasText("Processed ", substring = true)).fetchSemanticsNodes().isNotEmpty(),
+                "the analysis of R0's log is still shown after the write"
+            )
             finishDraftAndWait("R1 No Logs")
             waitUntil(timeoutMillis = WAIT_MS) {
                 !exists("fuel-trim-status") || !textUnder("fuel-trim-status").contains("Loaded", ignoreCase = true)
@@ -455,6 +462,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
                 onAllNodes(hasText("Processed ", substring = true)).fetchSemanticsNodes().isNotEmpty(),
                 "Stale R0 Fuel Trim diagnostic banner must clear when switching to 0-log R1"
             )
+            assertEquals("No logs selected", toolLogsLabel(), "R0's log ran other fueling maps")
         }
     }
 

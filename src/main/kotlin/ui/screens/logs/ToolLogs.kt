@@ -229,9 +229,7 @@ enum class LogTool(
     LDRPID("ldrpid", "LDRPID", LogConsumer.LDRPID, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
     OPTIMIZER("optimizer", "Optimizer", LogConsumer.OPTIMIZER),
     VE_MODEL("ve-model", "VE Model", LogConsumer.OPTIMIZER, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
-    // FuelTrimBase refuses logs of more than one revision: Fuel trim stays on this one until it accepts
-    // the revisions in [ToolLogs.sameFuelRevisions].
-    FUEL_TRIM("fuel-trim", "Fuel trim", LogConsumer.FUEL_TRIM),
+    FUEL_TRIM("fuel-trim", "Fuel trim", LogConsumer.FUEL_TRIM, scope = LogScope.SINCE_FUEL_CHANGE),
     PLSOL("plsol", "PLSOL", LogConsumer.PLSOL, scope = LogScope.AGREEING_REVISIONS),
     CLOSED_LOOP("closed-loop", "Closed loop", LogConsumer.CLOSED_LOOP),
     OPEN_LOOP("open-loop", "Open loop", LogConsumer.OPEN_LOOP),

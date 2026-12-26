@@ -127,8 +127,7 @@ class ToolLogsScopeAndDialogTest {
             assertEquals(LogScope.AGREEING_REVISIONS, LogTool.KFVPDKSD.scope(family))
             assertEquals(LogScope.AGREEING_REVISIONS, LogTool.INTAKE_TEMP.scope(family))
             assertEquals(LogScope.THIS_REVISION, LogTool.OPTIMIZER.scope(family))
-            // Fuel Trim's page refuses logs of several revisions, so it keeps reading this one for now.
-            assertEquals(LogScope.THIS_REVISION, LogTool.FUEL_TRIM.scope(family))
+            assertEquals(LogScope.SINCE_FUEL_CHANGE, LogTool.FUEL_TRIM.scope(family))
             assertEquals(LogScope.SINCE_FUEL_CHANGE, LogTool.DUAL_INJECTION.scope(family))
             assertEquals(LogScope.EVERY_REVISION, LogTool.OPEN_LOOP_AFR.scope(family))
             assertEquals(LogScope.THIS_REVISION, LogTool.CLOSED_LOOP.scope(family))
@@ -455,18 +454,21 @@ class ToolLogsScopeAndDialogTest {
     )
 
     @Test
-    fun `fuel trim reads this revision and names the revisions that share its fueling maps`() {
-        val car = twoRevisionCar("trim").copy(family = EcuPlatform.MED17)
+    fun `fuel trim pools the revisions with its fueling maps and names the one left out`() {
+        val two = twoRevisionCar("trim")
+        val car = two.copy(family = EcuPlatform.MED17, revisions = two.revisions + rev(3, "v1.2"))
         val lib = FakeCarLogLibraryRepository().apply {
-            putLogs(car.id, 1, listOf(ds1Log(car.id, 1, "r1.csv")))
-            putLogs(car.id, 2, listOf(ds1Log(car.id, 2, "r2.csv")))
+            for (rev in 1..3) putLogs(car.id, rev, listOf(ds1Log(car.id, rev, "r$rev.csv")))
             snapshotProvider = { CarLogAnalysisSnapshot(ready = true, fuelAgreeingRevisions = setOf(1, 2)) }
         }
 
         val resolved = resolveToolLogs(car, LogTool.FUEL_TRIM, lib)
 
-        assertEquals(listOf("R2/r2.csv"), resolved.logs.map { it.id })
+        assertEquals(listOf("R1/r1.csv", "R2/r2.csv"), resolved.logs.map { it.id })
+        assertEquals("Rev. 3 left out", resolved.leftOutBadges.first())
+        assertEquals(listOf(ExcludedRevision(3, ExclusionReason.FUEL_DIFFERS)), resolved.excludedRevisions)
         assertEquals(setOf(1, 2), resolved.sameFuelRevisions)
+        assertEquals(2, resolved.referenceRevision)
     }
 
     @Test

@@ -483,16 +483,20 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             importOnTool(chooser, listOf(ds1Log1, ds1Log2, ds1Log3), revision = 0)
             // Wait for initial load so Reload link is present
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
-            showView("samples") // holds the "Processed" line the check below looks for
             // Finish R1 while the parse that Reload started is unfinished; then let it end and try to overwrite state!
-            reloadHeldUntil(gate) { finishDraftAndWait("R1 MidParse FT") }
-            assertFalse(
-                exists("fuel-trim-status") && text("fuel-trim-status").contains("Loaded", ignoreCase = true),
-                "RACE BUG: stale Fuel Trim IO callback overwrote 0-log R1 with '${if (exists("fuel-trim-status")) text("fuel-trim-status") else ""}'"
-            )
-            assertFalse(
-                onAllNodes(hasText("Processed ", substring = true)).fetchSemanticsNodes().isNotEmpty(),
-                "RACE BUG: stale Fuel Trim diagnostic banner reappeared on 0-log R1!"
+            // R1 has R0's fueling maps, so without a log of its own it reads R0's three. Supersede that set with one
+            // log while its parse is held: the late parse must not replace that log's analysis.
+            reloadHeldUntil(gate) {
+                finishDraftAndWait("R1 MidParse FT")
+                keepOnly(ds1Log1.name)
+                waitUntil(timeoutMillis = WAIT_MS) {
+                    exists("fuel-trim-status") && text("fuel-trim-status").startsWith("✓ Loaded 1 file(s)")
+                }
+                assertEquals("1 log from Rev. 0", text("tool-logs-label"))
+            }
+            assertTrue(
+                text("fuel-trim-status").startsWith("✓ Loaded 1 file(s)"),
+                "RACE BUG: stale Fuel Trim IO callback replaced the one log's analysis with '${text("fuel-trim-status")}'"
             )
 
             // ── Race B: LDRPID — import DS1 logs on R1 while editing R2, fire Reload and IMMEDIATELY Finish R2 ──

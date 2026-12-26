@@ -258,11 +258,11 @@ class FuelTrimGridReplayTest {
             FuelTrimW3.applyProfile()
             val origin = DraftSessions.originOf(open)
             val stock = open.bytes()
-            // A second revision, R1 (from R0, one byte different from the draft's BIN so it is not taken for
-            // the draft's finished copy): the draft becomes R2 and still starts from R0.
+            // A second revision, R1 (from R0, with another rk_w word: a revision with R0's fueling maps would share
+            // its logs with R0): the draft becomes R2 and still starts from R0.
             val other = File.createTempFile("mxt-other-tune", ".bin").also { f ->
                 f.deleteOnExit()
-                f.writeBytes(stock.copyOf().also { it[0x10] = (it[0x10] + 1).toByte() })
+                f.writeBytes(otherFuel(stock))
             }
             origin.store.importRevision(origin.car.id, other, "Other tune", null, false, parent = 0)
             other.delete()
@@ -399,7 +399,7 @@ class FuelTrimGridReplayTest {
             CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
             val other = File.createTempFile("mxt-other-tune", ".bin").also { f ->
                 f.deleteOnExit()
-                f.writeBytes(stock.copyOf().also { it[0x10] = (it[0x10] + 1).toByte() })
+                f.writeBytes(otherFuel(stock))
             }
             origin.store.importRevision(origin.car.id, other, "Other tune", null, false, parent = 0)
             other.delete()
@@ -448,6 +448,60 @@ class FuelTrimGridReplayTest {
             session?.close()
         }
     }
+
+    /**
+     * R1 differs from R0 in a byte outside the fueling maps, so both ran the same rk_w and their logs count together.
+     * R2 has another rk_w word: its log is left out, and the logs bar names it.
+     */
+    @Test
+    fun `logs of two revisions with the same fueling maps are read together and written, one with other maps is left out`() {
+        var session: ReplaySession? = null
+        try {
+            val open = DraftSessions.open(
+                FuelTrimW3.file(FuelTrimW3.XDF), FuelTrimW3.file(FuelTrimW3.bins.first()), family = EcuPlatform.MED17
+            ).also { session = it }
+            FuelTrimW3.applyProfile()
+            val origin = DraftSessions.originOf(open)
+            val stock = open.bytes()
+            CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
+            fun addRevision(name: String, bytes: ByteArray, parent: Int, onTheCar: Boolean) {
+                val bin = File.createTempFile("mxt-revision", ".bin").also { it.deleteOnExit() }
+                bin.writeBytes(bytes)
+                origin.store.importRevision(origin.car.id, bin, name, null, onTheCar, parent = parent)
+                bin.delete()
+            }
+            addRevision("Same fuel", stock.copyOf().also { it[0x10] = (it[0x10] + 1).toByte() }, parent = 0, onTheCar = true)
+            addRevision("Other fuel", otherFuel(stock), parent = 1, onTheCar = false)
+            val car = open.fixture.openCar ?: error("no open car")
+            for ((revision, log) in listOf(1 to FuelTrimW3.WARM_LOG, 2 to FuelTrimW3.COLD_LOG)) {
+                open.fixture.logLibrary.import(car, revision, listOf(FuelTrimW3.file(log))).forEach {
+                    check(it is data.logs.ImportResult.Imported) { "import: $it" }
+                }
+            }
+            open.fixture.drafts.open(origin.car)
+
+            runReplayUiTest(testTimeout = 10.minutes) {
+                setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
+                waitUntil("the logs of Rev. 0 and Rev. 1 are read", 120_000) {
+                    with(RevisionLogsInteractions) { toolLogsLabel() } == "2 logs · 2 revisions"
+                }
+                assertEquals("Rev. 2 left out", with(RevisionLogsInteractions) { textUnderTag("tool-logs-warning-0") })
+                awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 2 file(s)") || it.startsWith("Error") }
+                assertTrue(onAllNodesWithTag("fuel-trim-base-refused").fetchSemanticsNodes().isEmpty(), "no refusal")
+
+                pickMapSwitch(0)
+                writeFuelTrim(6, "Rev. 3")
+            }
+            assertTrue(changedCells(stock, open.bytes(), emptySet()).isNotEmpty(), "the draft's rk_w is corrected")
+            assertSwitch0Write(stock, open.bytes())
+        } finally {
+            session?.close()
+        }
+    }
+
+    /** [stock] with another word in the Input table's (0,0): a revision that ran another rk_w. */
+    private fun otherFuel(stock: ByteArray): ByteArray =
+        stock.copyOf().also { it[at(0, 0)] = (it[at(0, 0)] + 1).toByte() }
 
     /** (row, col) of the cells of the Input table whose word differs between [before] and [after], leaving out [except]. */
     private fun changedCells(before: ByteArray, after: ByteArray, except: Set<Pair<Int, Int>>): List<Pair<Int, Int>> =
