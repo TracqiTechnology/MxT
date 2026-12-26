@@ -9,6 +9,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -33,6 +37,7 @@ import domain.port.CalibrationMapSlot
 import domain.model.me7.Me7Checksum
 import domain.port.CarLogLibraryRepository.ToolLogChoice
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.io.TempDir
 import replay.OptimizerW9Interactions.applyProfile
 import support.runReplayUiTest
 import ui.navigation.LocalNavigationState
@@ -351,6 +356,81 @@ class SignalChainWriteReplayTest {
         assertEquals(listOf("VE", "BOOST"), app.chain.band.value.steps.map { it.step.name })
     }
 
+    private fun keptText(rows: List<Double>) =
+        "${rows.joinToString(", ") { it.toInt().toString() }} rpm keep the file's torque: the load asked is above KFMIOP's maximum of 100.006 %"
+
+    /** The bytes of the KFMIOP rows at [rpm]. */
+    private fun rowBytes(bytes: ByteArray, rpmAxis: List<Double>, rpm: List<Double>): List<List<Int>> =
+        rpm.map { speed -> rpmAxis.indexOf(speed).also { assertTrue(it >= 0, "no KFMIOP row at $speed rpm") } }
+            .map { row -> (0 until columns).map { word(bytes, kfmiop + (row * columns + it) * 2) } }
+
+    @Test
+    fun `rows KFMIOP cannot hold are named on Signal Chain as on Torque and Timing`() = session { open, app ->
+        val stock = open.bytes()
+        app.awaitBand()
+        val note = app.text("sc-note-TORQUE")
+        app.ui.onNodeWithTag("sc-tick-TORQUE").assertIsOn().assertIsEnabled()
+
+        app.followTorqueLink()
+        val speeds = app.kfmiopRpm()
+        val oracle = expected(stock, speeds)
+        assertEquals(listOf(3520.0, 6520.0), oracle.kept)
+        assertEquals(keptText(oracle.kept), note, "Signal Chain's Torque row")
+        assertEquals(note, app.text("torque-timing-kept-rows"), "the same words on both pages")
+
+        app.open(Page.CHAIN)
+        app.awaitBand()
+        app.ui.onNodeWithTag("sc-tick-VE").performClick()
+        app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
+        app.ui.waitForIdle()
+        app.writeBand()
+        assertEquals(rowBytes(stock, speeds, oracle.kept), rowBytes(open.bytes(), speeds, oracle.kept), "the named rows")
+        assertTrue(rowBytes(stock, speeds, oracle.scaled) != rowBytes(open.bytes(), speeds, oracle.scaled), "the other rows are written")
+    }
+
+    @Test
+    fun `a typed target on the page leaves Signal Chain's Torque row without the note`() = session { _, app ->
+        app.openTorqueDirectly()
+        app.type("kfmiop-target-boost-pressure", "1900")
+        app.open(Page.CHAIN)
+        app.awaitBand()
+        assertEquals(null, app.text("sc-note-TORQUE"))
+        assertEquals(null, app.text("sc-reason-TORQUE"))
+    }
+
+    /** Every row's last cell is at the u16 maximum, so no row the logs scale can be stored. */
+    @Test
+    fun `with every row the logs ask for past the maximum the Torque row says so and cannot be ticked`(@TempDir dir: File) {
+        val bin = File(dir, "551M_full.bin")
+        bin.writeBytes(ReplayFixtures.file(pair.bin).readBytes().also { bytes ->
+            for (row in 0 until rows) {
+                val at = kfmiop + (row * columns + columns - 1) * 2
+                bytes[at] = 0xFF.toByte()
+                bytes[at + 1] = 0xFF.toByte()
+            }
+        })
+        session(bin) { open, app ->
+            val stock = open.bytes()
+            app.awaitBand()
+            val reason = app.text("sc-reason-TORQUE")
+            app.ui.onNodeWithTag("sc-tick-TORQUE").assertIsOff().assertIsNotEnabled()
+            assertEquals(null, app.text("sc-maps-TORQUE"))
+
+            app.followTorqueLink()
+            val speeds = app.kfmiopRpm()
+            val oracle = expected(stock, speeds)
+            assertEquals(emptyList<Double>() to listOf(3520.0, 6000.0, 6520.0), oracle.scaled to oracle.kept)
+            assertEquals(keptText(oracle.kept), reason, "Signal Chain's Torque row")
+            assertEquals(reason, app.text("torque-timing-kept-rows"), "the same words on both pages")
+
+            app.open(Page.CHAIN)
+            app.awaitBand()
+            app.writeBand()
+            assertEquals("Write KFURL, KFPBRK, KFLDRL and KFLDIMX to Rev. 1?", app.question)
+            assertEquals(rowBytes(stock, speeds, oracle.kept), rowBytes(open.bytes(), speeds, oracle.kept), "the named rows")
+        }
+    }
+
     private enum class Page { CHAIN, TORQUE, VE, BOOST }
 
     /** The pages in one window, sharing the car's view models as the app does. */
@@ -446,12 +526,12 @@ class SignalChainWriteReplayTest {
         }
     }
 
-    private fun session(test: (ReplaySession, App) -> Unit) {
+    private fun session(bin: File = ReplayFixtures.file(pair.bin), test: (ReplaySession, App) -> Unit) {
         var directory: File? = null
         var session: ReplaySession? = null
         try {
             OptimizerW9Interactions.withDefaultParameters {
-                val open = DraftSessions.open(ReplayFixtures.file(pair.xdf), ReplayFixtures.file(pair.bin), family = pair.platform)
+                val open = DraftSessions.open(ReplayFixtures.file(pair.xdf), bin, family = pair.platform)
                     .also { session = it }
                 applyProfile(pair)
                 directory = OptimizerW9Interactions.logDirectory(logs)

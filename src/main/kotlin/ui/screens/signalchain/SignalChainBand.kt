@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import ui.components.isWritable
 import ui.screens.kfmiop.KfmiopHandoff
+import ui.screens.kfmiop.keptRowsText
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
@@ -89,13 +90,18 @@ class SignalChainBand(
             // A map handed over earlier counts only while these logs and settings still ask for it.
             val handedOver = !torqueState.userActedOnKfmiop && !torqueState.keepKfmiop &&
                 kfmiop?.let { it.map != it.source } == true
+            // The rows the logs' KFMIOP cannot raise, in Torque & Timing's words. Nothing where the page's own values win.
+            val kept = kfmiop?.takeIf { !torqueState.userActedOnKfmiop && !torqueState.keepKfmiop }
+                ?.let { keptRowsText(it, torqueState.mapLabel) }
             if (own || handedOver) {
                 val inverse = session.calibration.findMap(CalibrationMapSlot.KFMIRL) != null
                 val labels = session.ecuModule.workflow.nomenclature
                 val maps = listOfNotNull(
                     labels.kfmiopLabel.takeIf { !torqueState.keepKfmiop }, labels.kfmirlLabel.takeIf { inverse }
                 )
-                add(BandStep(ChainStep.TORQUE, maps))
+                add(BandStep(ChainStep.TORQUE, maps, notes = listOfNotNull(kept)))
+            } else if (kept != null) {
+                add(BandStep(ChainStep.TORQUE, emptyList(), kept))
             }
             // A step the chain asks for keeps its row, with its page's reason, when the page has nothing to write.
             // A missing map is named at the top instead, and logs still being read give no reason yet.
