@@ -788,8 +788,14 @@ class TorqueTimingViewModel(
     }
 
     /**
-     * The KFMIOP part of this page's write, with what has to go with it, for Signal Chain. Timing maps typed here stay
-     * on the page.
+     * The timing maps this page's write changes, by the write's own labels: [kfmiopStepWrite] writes them too. A KFMIOP
+     * Signal Chain hands over keeps the file's load axis, so it adds none to these.
+     */
+    fun timingMapsWritten(): List<String> = lastAssembled?.let { it.kfzwopChangedLabels + it.kfzwChangedLabels }.orEmpty()
+
+    /**
+     * The KFMIOP part of this page's write, with what has to go with it, for Signal Chain. That includes every timing
+     * map the page's own write would change, one typed here too.
      */
     fun kfmiopStepWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()): StepWrite {
         val assembled = assembleBatch(includeKfmiop = true, includeKfzwop = true, includeKfzw = true)

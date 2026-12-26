@@ -336,8 +336,48 @@ class SignalChainWriteReplayTest {
             app.ui.onNodeWithTag("sc-tick-VE").performClick()
             app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
             app.ui.waitForIdle()
+            val row = app.text("sc-maps-TORQUE")!!.split(" · ")
             app.writeBand()
             assertContentEquals(alone, open.bytes(), "the chain's torque step and the page's own write")
+            val asked = app.question.substringAfter("Write ").substringBefore(" to Rev.").split(", ", " and ")
+            val timing = asked.filter { it.startsWith("KFZW") && !it.endsWith("_UM") }
+            assertTrue(timing.isNotEmpty(), app.question)
+            assertEquals(timing, row.filter { it.startsWith("KFZW") }, "the row's timing maps")
+        }
+    }
+
+    /** The chain writes what the page writes, a timing cell typed there included, so the row names that map. */
+    @Test
+    fun `the Torque row names a timing map typed on its page, which the chain writes`() {
+        for (typed in listOf(false, true)) session { open, app ->
+            val stock = open.bytes()
+            app.awaitBand()
+            if (typed) {
+                app.openTorqueDirectly()
+                app.torque.selectPill(TorqueTimingPill.KFZW)
+                app.ui.waitForIdle()
+                with(ComposeInteractions) { app.ui.editCell("kfzw-calculated-cell-0-0", "20.25") }
+                app.open(Page.CHAIN)
+                app.awaitBand()
+            }
+            val maps = if (typed) "KFMIOP · KFMIRL · KFZW" else "KFMIOP · KFMIRL"
+            assertEquals(maps, app.text("sc-maps-TORQUE"), "before the link is followed, typed=$typed")
+            app.followTorqueLink()
+            app.open(Page.CHAIN)
+            app.awaitBand()
+            assertEquals(maps, app.text("sc-maps-TORQUE"), "with the link followed, typed=$typed")
+            app.ui.onNodeWithTag("sc-tick-VE").performClick()
+            app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
+            app.ui.waitForIdle()
+            val kfzw = app.torque.kfzw!!.uiState.value.kfzwPair!!.first.zAxis
+            app.writeBand()
+            assertEquals(typed, Regex("\\bKFZW\\b").containsMatchIn(app.question), app.question)
+            val written = open.bytes()
+            val size = kfzw.sizeBits / 8
+            val changed = (0 until kfzw.rowCount * kfzw.columnCount).filter { cell ->
+                (0 until size).any { stock[kfzw.address + cell * size + it] != written[kfzw.address + cell * size + it] }
+            }
+            assertEquals(if (typed) listOf(0) else emptyList(), changed, "KFZW's cells that changed, typed=$typed")
         }
     }
 

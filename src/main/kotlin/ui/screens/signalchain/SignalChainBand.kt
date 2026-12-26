@@ -97,7 +97,7 @@ class SignalChainBand(
                 val labels = session.ecuModule.workflow.nomenclature
                 val maps = listOfNotNull(
                     labels.kfmiopLabel.takeIf { !torqueState.keepKfmiop }, labels.kfmirlLabel.takeIf { inverse }
-                )
+                ) + torque.timingMapsWritten()
                 add(BandStep(ChainStep.TORQUE, maps, notes = listOfNotNull(kept)))
             } else if (kept != null) {
                 add(BandStep(ChainStep.TORQUE, emptyList(), kept))
