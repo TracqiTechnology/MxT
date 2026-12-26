@@ -8,6 +8,7 @@ import agent.AgentJson.str
 import agent.AgentJson.strList
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.ldrpid.BoostControlProposal
 import domain.model.optimizer.MapDelta
 import domain.model.optimizer.OptimizerCalculator
 import kotlinx.serialization.json.JsonArray
@@ -72,11 +73,43 @@ internal object AgentOptimizerRunner {
         )
         val kfmiopMaxEncodable = kfmiopPair?.first?.let { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive }
 
-        val modeStr = args.str("boost_control_mode")?.uppercase(Locale.ROOT)
-        val boostMode = when (modeStr) {
+        // The strategy is the tuner's: this call's argument, else the car's saved choice, else Bosch PID. It is never
+        // read off the maps (a KFLDIMX equal at every rpm only offers feed-forward).
+        val requested = when (args.str("boost_control_mode")?.uppercase(Locale.ROOT)) {
             "FEED_FORWARD", "FEED_FORWARD_PRECONTROL", "KFLDRL" -> OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
             "BOSCH", "BOSCH_LINEARIZED_PID", "KFLDIMX" -> OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID
-            else -> OptimizerCalculator.BoostControlMode.AUTO
+            else -> null
+        }
+        val saved = engine.activeCar()?.setup?.feedForward?.let {
+            if (it) OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
+            else OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID
+        }
+        val boostMode = requested ?: saved ?: OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID
+        val boostModeSource = when {
+            requested != null -> "argument"
+            saved != null -> "saved_choice"
+            else -> "default"
+        }
+        var boost: BoostControlProposal.Inputs? = null
+        var boostUnreadable: String? = null
+        val drlPair = norm.kfldrlPair ?: kfldrlPair
+        val imxPair = norm.kfldimxPair ?: kfldimxPair
+        if (drlPair != null && imxPair != null) {
+            try {
+                // Boost Control's own parse, so the command and the page propose from the same rows.
+                val rows = ecuModule.logs.parseLdrpidLogs(
+                    files = engine.loadedLogFiles,
+                    label = engine.loadedLogFiles.first().name,
+                    emptyMessage = null,
+                    kfldimxXSlope = BoostControlProposal.loadAxisSlope(imxPair),
+                    carIs5120 = engine.hack5120,
+                    onProgress = { _, _ -> },
+                    headers = engine.currentLogHeaderConfig(),
+                )
+                boost = BoostControlProposal.inputs(rows.me7FormatValues, drlPair.second, imxPair, engine.binWriteGateway)
+            } catch (e: IllegalArgumentException) {
+                boostUnreadable = e.message
+            }
         }
         val result = requireNotNull(
             ecuModule.optimizer.analyze(
@@ -109,6 +142,8 @@ internal object AgentOptimizerRunner {
                         engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive?.times(norm.kfldrq2.zScale)
                     },
                     boostControlMode = boostMode,
+                    boost = boost,
+                    boostUnreadable = boostUnreadable,
                     directInjectorFlowCcMin = engine.activeCar()?.setup?.settings?.dualInjection?.directInjectorFlowRateCcMin,
                     allTables = engine.mapList,
                 )
@@ -173,6 +208,7 @@ internal object AgentOptimizerRunner {
         return okObj {
             put("platform", engine.platform.name)
             put("boost_control_mode", result.boostControlMode.name)
+            put("boost_control_mode_source", boostModeSource)
             put("detected_boost_control_mode", result.detectedBoostControlMode.name)
             result.kfldimxNote?.let { put("kfldimx_note", it) }
             put("wot_samples", result.wotEntries.size)

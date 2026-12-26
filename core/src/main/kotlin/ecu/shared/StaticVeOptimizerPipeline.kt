@@ -71,7 +71,6 @@ open class StaticVeOptimizerPipeline(
         val effectiveMode = OptimizerCalculator.resolveBoostControlMode(boostControlMode, kfldimxMap, kfldrlMap)
         val isFeedForwardMode = effectiveMode == BoostControlMode.FEED_FORWARD_PRECONTROL
 
-        val kfldrlRefusal = if (!isFeedForwardMode && kfldrlMap != null) OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL else null
         val activeKfldrlForSim = kfldrlMap?.takeIf { isFeedForwardMode }
 
         val calibration = Me7Simulator.CalibrationSet(
@@ -95,26 +94,10 @@ open class StaticVeOptimizerPipeline(
         )
 
         // ── MapDelta-based suggestions ──────────────────────────
-        val feedForward = if (isFeedForwardMode && kfldrlMap != null && kfldimxMap != null) {
-            OptimizerCalculator.suggestKfldrlFeedForwardDelta(wotEntries, kfldrlMap, kfldimxMap, toleranceMbar)
-        } else null
-        // A demand over 100 % duty is refused whole: nothing of it is proposed.
-        val kfldrlDelta = feedForward?.takeIf { it.refusal == null }
-
-        val zeroWgdcBlocked = !isFeedForwardMode && OptimizerCalculator.isZeroWgdcCondition(wotEntries)
-        val kfldimxNote = when {
-            isFeedForwardMode && kfldimxMap != null -> OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE
-            zeroWgdcBlocked && kfldimxMap != null -> OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE
-            else -> null
-        }
-
-        val kfldimxDelta = if (!isFeedForwardMode && !zeroWgdcBlocked && kfldimxMap != null) {
-            OptimizerCalculator.suggestKfldimxDelta(
-                wotEntries, kfldrlDelta, kfldimxMap, kfldimxOverheadPercent,
-                currentKfldrl = kfldrlMap,
-                invertThroughKfldrl = invertThroughKfldrl
-            )
-        } else null
+        // KFLDRL and KFLDIMX are Boost Control's own proposal.
+        val boost = OptimizerBoostMaps.of(request, effectiveMode, wotEntries)
+        val kfldrlDelta = boost.kfldrl
+        val kfldimxDelta = boost.kfldimx
 
         val kfpbrkDelta = if (kfpbrkMap != null) {
             OptimizerCalculator.suggestKfpbrkDelta(wotEntries, kfpbrkMap, toleranceMbar, simulationResults = simulationResults)
@@ -141,7 +124,7 @@ open class StaticVeOptimizerPipeline(
         val loadErrors = OptimizerCalculator.computeLoadErrors(wotEntries)
 
         val interventionWarnings = OptimizerCalculator.checkInterventions(wotEntries, ldrxnTarget, isMed17 = false)
-        val allWarnings = interventionWarnings + listOfNotNull(feedForward?.refusal?.let { "WARNING: $it" }) +
+        val allWarnings = interventionWarnings + boost.warnings +
             mechanicalLimits.warnings + kfmiopSuggestion?.leftUnchanged.orEmpty()
 
         val simulatedPressureSeries = simulationResults.map { Pair(it.rpm, it.simulatedPssol) }
@@ -314,10 +297,10 @@ open class StaticVeOptimizerPipeline(
             pidSimulation = pidSimulation,
             pidOptimization = pidOptimization,
             kfprgSolverResult = kfprgSolverResult,
-            kfldrlRefusal = kfldrlRefusal,
+            kfldrlRefusal = boost.kfldrlNote.takeUnless { isFeedForwardMode },
             boostControlMode = effectiveMode,
             detectedBoostControlMode = detectedMode,
-            kfldimxNote = kfldimxNote,
+            kfldimxNote = boost.kfldimxNote,
             ldrxnTarget = ldrxnTarget,
             toleranceMbar = toleranceMbar
         )

@@ -161,6 +161,17 @@ fun OptimizerScreen(initialTab: String? = null) {
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Checkbox(
+                        checked = state.kfldimxFromSteadyDuty,
+                        onCheckedChange = vm::onKfldimxFromSteadyDutyChanged,
+                        modifier = Modifier.testTag("opt-steady-duty")
+                    )
+                    Text("KFLDIMX from steady duty", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
@@ -193,7 +204,7 @@ fun OptimizerScreen(initialTab: String? = null) {
             }
 
             if (state.showProgress) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                CircularProgressIndicator(modifier = Modifier.size(24.dp).testTag("opt-analysis-running"))
             }
         }
 
@@ -294,10 +305,8 @@ fun OptimizerScreen(initialTab: String? = null) {
                     kfldrq0Pair = state.kfldrq0Pair,
                     kfldrq1Pair = state.kfldrq1Pair,
                     kfldrq2Pair = state.kfldrq2Pair,
-                    importedKfldrl = state.importedKfldrl,
                     kfldrlWriteStatus = state.kfldrlWriteStatus,
                     kfldimxWriteStatus = state.kfldimxWriteStatus,
-                    onImportFromLdrpid = vm::importKfldrlFromLdrpid,
                     onWriteKfldrl = vm::writeSuggestedKfldrl,
                     onWriteKfldimx = vm::writeSuggestedKfldimx,
                     onWritePidGains = vm::writePidGainsBatch

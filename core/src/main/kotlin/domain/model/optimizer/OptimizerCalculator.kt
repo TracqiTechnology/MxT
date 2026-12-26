@@ -430,7 +430,9 @@ object OptimizerCalculator {
         /** When true, invert measured actuator duty (ldtvm) through KFLDRL⁻¹ to obtain pre-linearization I-limit. */
         invertThroughKfldrl: Boolean = false,
         /** Boost control optimization strategy (AUTO detects repurposed uniform KFLDIMX vs stock Bosch PID). */
-        boostControlMode: BoostControlMode = BoostControlMode.AUTO
+        boostControlMode: BoostControlMode = BoostControlMode.AUTO,
+        /** Under Bosch PID, KFLDIMX from the duty on target with KFLDRL kept; false linearizes both. */
+        kfldimxFromSteadyDuty: Boolean = true
     ): OptimizerResult = requireNotNull(
         ecu.registry.EcuModules.forPlatform(EcuPlatform.ME7).optimizer.analyze(
             ecu.api.EcuOptimizerAdapter.AnalysisRequest(
@@ -453,6 +455,7 @@ object OptimizerCalculator {
                 logSummaries = logSummaries,
                 kfmiopMaxEncodable = kfmiopMaxEncodable,
                 invertThroughKfldrl = invertThroughKfldrl,
+                kfldimxFromSteadyDuty = kfldimxFromSteadyDuty,
                 boostControlMode = boostControlMode
             )
         )
@@ -491,7 +494,9 @@ object OptimizerCalculator {
         rawMed17Values: Map<Med17LogFileContract.Header, List<Double>>? = null,
         /** Optional GDI static flow rate (cc/min) and parsed table list for DNWA (5.0 ms) vs DAZA (6.0 ms) HPFP ceiling detection. */
         directInjectorFlowCcMin: Double? = null,
-        allTables: List<Pair<TableDefinition, Map3d>> = emptyList()
+        allTables: List<Pair<TableDefinition, Map3d>> = emptyList(),
+        /** Under Bosch PID, KFLDIMX from the duty on target with KFLDRL kept; false linearizes both. */
+        kfldimxFromSteadyDuty: Boolean = true
     ): OptimizerResult = requireNotNull(
         ecu.registry.EcuModules.forPlatform(EcuPlatform.MED17).optimizer.analyze(
             ecu.api.EcuOptimizerAdapter.AnalysisRequest(
@@ -512,6 +517,7 @@ object OptimizerCalculator {
                 logSummaries = logSummaries,
                 kfmiopMaxEncodable = kfmiopMaxEncodable,
                 invertThroughKfldrl = invertThroughKfldrl,
+                kfldimxFromSteadyDuty = kfldimxFromSteadyDuty,
                 boostControlMode = boostControlMode,
                 directInjectorFlowCcMin = directInjectorFlowCcMin,
                 allTables = allTables

@@ -317,6 +317,11 @@ class LdrpidViewModel(
                 onCalibrationChanged()
             }
         }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.optimizerSettings.drop(1).collect {
+                onCalibrationChanged()
+            }
+        }
     }
 
     fun setFeedForward(enabled: Boolean) {
@@ -434,22 +439,6 @@ class LdrpidViewModel(
             }
         }
         if (reload) maybeTriggerLogLoad()
-    }
-
-    fun exportToOptimizer() {
-        val s = _uiState.value
-        s.kfldrlMap?.let { raw ->
-            val out = if (s.kfldrlPair != null && domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(s.kfldrlPair.second)) {
-                Map3d.transpose(raw)
-            } else raw
-            session.sharedAxes.exportLdrpidKfldrl(out)
-        }
-        s.kfldimxMap?.let { raw ->
-            val out = if (s.kfldimxPair != null && domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(s.kfldimxPair.second)) {
-                Map3d.transpose(raw)
-            } else raw
-            session.sharedAxes.exportLdrpidKfldimx(out)
-        }
     }
 
     fun writePidGainsBatch(writes: List<Pair<TableDefinition, Map3d>>): BinWriteOutcome {
@@ -740,7 +729,8 @@ class LdrpidViewModel(
                 state.invertThroughKfldrl.toString(),
                 state.kfldimxFromSteadyDuty.toString(),
                 state.correctAt20C.toString(),
-                state.feedForward.toString()
+                state.feedForward.toString(),
+                session.settings.optimizerSettings.value.run { "$mapToleranceMbar/$kfldimxOverheadPercent/$minThrottleAngle" }
             ).joinToString("|")
 
             if (triggerKey == lastLoadTriggerKey) return
@@ -882,13 +872,12 @@ class LdrpidViewModel(
 
                 val computed = withContext(session.dispatchers.default) {
                     val normalizedValues = parsedLogs.me7FormatValues
-                    val maxEncX = imxPressureAxis?.let { session.binWriter.encodableRange(it)?.endInclusive }
-                    val drlWorking = if (drlRpmOnX) Map3d.transpose(req.kfldrlPair.second) else req.kfldrlPair.second
-                    val imxWorking = if (imxRpmOnX) Map3d.transpose(req.kfldimxScaled.second) else req.kfldimxScaled.second
-                    val result = BoostControlProposal.propose(
+                    val setup = session.settings.optimizerSettings.value
+                    val inputs = BoostControlProposal.inputs(
                         values = normalizedValues,
-                        kfldrl = drlWorking,
-                        kfldimx = imxWorking,
+                        kfldrl = req.kfldrlPair.second,
+                        kfldimx = req.kfldimxScaled,
+                        gateway = session.binWriter,
                         options = BoostControlProposal.Options(
                             // The tuner's choice, never AUTO: a KFLDIMX equal at every rpm only offers feed-forward (#439).
                             mode = if (req.feedForward) BoostControlMode.FEED_FORWARD_PRECONTROL
@@ -899,15 +888,14 @@ class LdrpidViewModel(
                             wastegateSpringPsi = req.parsedSpringPsi,
                             filterTransients = req.filterSpoolTransients,
                             allowExpandPastNative = req.allowExpandKfldimxAxis,
-                            maxEncodableX = maxEncX
-                        ),
-                        storedLoad = { v ->
-                            if (imxPressureAxis != null && imxPressureAxis.address != 0 && imxPressureAxis.sizeBits > 0) {
-                                runCatching { session.binWriter.storedValue(imxPressureAxis, v) }
-                                    .getOrNull()?.takeIf { it.isFinite() } ?: v
-                            } else v
-                        }
+                            toleranceMbar = setup.mapToleranceMbar,
+                            overheadPercent = setup.kfldimxOverheadPercent,
+                            minThrottleAngle = setup.minThrottleAngle
+                        )
                     )
+                    val drlWorking = inputs.kfldrl
+                    val imxWorking = inputs.kfldimx
+                    val result = BoostControlProposal.propose(inputs)
                     val pidOpt = optimizePidGains(
                         values = normalizedValues,
                         q0 = req.q0Map?.let { PidGainMap(it, req.q0MaxEncodable) },

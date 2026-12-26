@@ -1148,6 +1148,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 return
             }
             waitUntil(timeoutMillis = LOGS_MS) { exists("opt-analysis-summary") && "WOT" in textUnder("opt-analysis-summary") && idle() }
+            // The steady-duty KFLDIMX is the tuner's option now; Bosch PID alone linearizes as Boost Control does.
+            if (!exists("opt-steady-duty")) press("opt-settings")
+            press("opt-steady-duty")
+            waitUntil(timeoutMillis = LOGS_MS) { !exists("opt-analysis-running") && exists("opt-analysis-summary") && "WOT" in textUnder("opt-analysis-summary") && idle() }
             if (tune == Tune.MORE) { // the option for a car whose KFLDRL is linearized, as this one's is now
                 if (!exists("opt-invert-kfldrl")) press("opt-settings")
                 press("opt-invert-kfldrl")
@@ -1232,10 +1236,19 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             useLogs()
             waitUntil(timeoutMillis = LOGS_MS) { exists("opt-analysis-summary") && "WOT" in textUnder("opt-analysis-summary") && idle() }
             openView("Boost Control")
-            press("opt-boost-mode-feed_forward_precontrol")
-            waitUntil("$name: the Optimizer offers a feed-forward KFLDRL", timeoutMillis = LOGS_MS) { exists("opt-kfldrl-write") && idle() }
-            val table = table(CalibrationMapSlot.KFLDRL)
             val before = bin()
+            press("opt-boost-mode-feed_forward_precontrol")
+            waitForIdle()
+            waitUntil("$name: the Optimizer's feed-forward analysis", timeoutMillis = LOGS_MS) { !exists("opt-analysis-running") && idle() }
+            if (!exists("opt-kfldrl-write")) { // refused whole: the duty these logs need cannot be stored
+                openView("Details")
+                waitUntil("$name: the refusal names speeds and cells", timeoutMillis = LOGS_MS) {
+                    allTexts().any { "No feed-forward KFLDRL: the logs need more than 100 % duty at " in it && " rpm (" in it }
+                }
+                assertContentEquals(before, bin(), "$name: a refused feed-forward must not change the BIN")
+                return
+            }
+            val table = table(CalibrationMapSlot.KFLDRL)
             val shown = cells("opt-kfldrl-suggested")
             press("opt-kfldrl-write")
             awaitWritten("opt-kfldrl-write-status")

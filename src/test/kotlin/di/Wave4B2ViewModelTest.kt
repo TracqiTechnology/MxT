@@ -388,7 +388,17 @@ class Wave4B2ViewModelTest {
                 }
             }
         }
+        // Boost Control's parse of the same rows: on KFLDIMX's own scale, half the sensor's on a 5120 file.
+        fun boostRows(scale: Double) = EcuLogAdapter.ParsedLdrpidLogs(
+            me7FormatValues = overshootLogs.mapValues { (header, values) ->
+                if (header == Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER ||
+                    header == Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER ||
+                    header == Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER
+                ) values.map { it * scale } else values
+            }
+        )
         val logsRepo = FakeLogSessionRepository().apply {
+            nextLdrpidLogs = boostRows(0.5)
             nextOptimizerLogs = EcuLogAdapter.ParsedOptimizerLogs(
                 me7FormatValues = overshootLogs,
                 normalizedFrom5120 = true
@@ -415,6 +425,7 @@ class Wave4B2ViewModelTest {
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "opt-5120-delegation")
             val vm = scope.get<OptimizerViewModel> { parametersOf(ctx) }
 
+            vm.onKfldimxFromSteadyDutyChanged(true)
             vm.onToolLogsChanged(OptimizerToolLogsInput("rev0:pull_5120.csv", listOf(logFile), "1 log"))
             advanceUntilIdle()
 
@@ -649,6 +660,7 @@ class Wave4B2ViewModelTest {
                 )
             }
 
+            logsRepo.nextLdrpidLogs = boostRows(1.0)
             // 7. With settings.hack5120=false, workspace.openCarHack5120=false, AND normalizedFrom5120=false
             //    (even with DSLGRAD=562.5 in tables), UI must NOT auto-halve KFURL or auto-double KFLDIMX.
             ws.setState(ws.state.value.copy(openCarHack5120 = false))

@@ -9,7 +9,7 @@ import replay.OptimizerW9Interactions.assertCalibrationWithoutKfldrl
 import replay.OptimizerW9Interactions.assertExportWithoutKfldrl
 import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.assertNoKfldrlSuggestion
-import replay.OptimizerW9Interactions.awaitAnalysis
+import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
 import replay.OptimizerW9Interactions.calibrationValues
 import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.offeredExports
@@ -78,7 +78,7 @@ class OptimizerUnitStringAndInverseReplayTest {
                     waitForIdle()
                     openSettings()
                     with(screen) { typeInSetup("setup-kfldimx-overhead", "0") }
-                    awaitAnalysis(pair.wotRows)
+                    awaitSteadyDutyAnalysis(pair.wotRows)
                     block(session)
                 }
             }

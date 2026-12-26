@@ -37,6 +37,7 @@ import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
 import replay.LdrpidW4Interactions.refusedWrite
 import replay.OptimizerW9Interactions.awaitAnalysis
+import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
 import replay.OptimizerW9Interactions.offeredExports
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
@@ -154,7 +155,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 // B. Mixed with valid WOT log in R0: MUST NOT crash or discard the valid log!
                 // Must analyze all 208 WOT rows (wdkba >= 80%) of 2023-05-19_21.31.12_log.csv AND report the skipped incomplete file!
                 importOnTool(chooser, listOf(validWotLog))
-                awaitAnalysis(208)
+                awaitSteadyDutyAnalysis(208)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("opt-log-problem") }
                 val mixedNotice = text("opt-log-problem")
                 assertTrue(
@@ -167,7 +168,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 // Must analyze cleanly with 138 WOT rows (wdkba >= 80%) and no opt-log-problem!
                 importOnTool(chooser, listOf(rlmdsFallbackLog))
                 keepOnly(rlmdsFallbackLog.name)
-                awaitAnalysis(138)
+                awaitSteadyDutyAnalysis(138)
                 assertFalse(exists("opt-log-problem"), "rlmds_w fallback log must analyze without opt-log-problem")
                 assertContentEquals(stockBytes, r1.readBytes())
             }

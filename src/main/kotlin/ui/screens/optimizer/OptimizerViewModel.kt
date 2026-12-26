@@ -5,7 +5,9 @@ import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.ldrpid.KfldimxAxisConflict
+import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.kfldimxAxisConflicts
+import ui.screens.ldrpid.loadAxisSlope
 import domain.model.ldrpid.scaledKfldimx
 import domain.model.optimizer.KfurlSolver
 import domain.model.optimizer.MapDelta
@@ -86,6 +88,7 @@ data class OptimizerUiState(
     val ldrxnTargetText: String = "191.0",
     val kfurlText: String = "0.106",
     val invertThroughKfldrl: Boolean = false,
+    val kfldimxFromSteadyDuty: Boolean = false,
     val boostControlMode: OptimizerCalculator.BoostControlMode = OptimizerCalculator.BoostControlMode.AUTO,
     // Analysis & log state
     val logsPresent: Boolean = false,
@@ -95,7 +98,6 @@ data class OptimizerUiState(
     val showProgress: Boolean = false,
     val result: OptimizerCalculator.OptimizerResult? = null,
     // Boost / VE / Export tab state
-    val importedKfldrl: Map3d? = null,
     val kfldrlWriteStatus: BinWriteStatus = BinWriteStatus.Idle,
     val kfldimxWriteStatus: BinWriteStatus = BinWriteStatus.Idle,
     val kfpbrkWriteStatus: BinWriteStatus = BinWriteStatus.Idle,
@@ -118,6 +120,8 @@ private data class OptimizerAnalysisKey(
     val kfldimxAxisChoice: Int,
     val params: OptimizerParamValues,
     val invertThroughKfldrl: Boolean,
+    val kfldimxFromSteadyDuty: Boolean,
+    val feedForward: Boolean,
     val boostControlMode: OptimizerCalculator.BoostControlMode,
     val platform: EcuPlatform,
     val carHack5120: Boolean,
@@ -170,6 +174,9 @@ class OptimizerViewModel(
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.hack5120.collect { recomputeAndMaybeAnalyze() }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.feedForward.collect { recomputeAndMaybeAnalyze() }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.dualInjectionSettings.collect { recomputeAndMaybeAnalyze() }
@@ -246,6 +253,13 @@ class OptimizerViewModel(
         recomputeAndMaybeAnalyze()
     }
 
+    fun onKfldimxFromSteadyDutyChanged(checked: Boolean) {
+        synchronized(stateLock) {
+            _uiState.update { it.copy(kfldimxFromSteadyDuty = checked) }
+        }
+        recomputeAndMaybeAnalyze()
+    }
+
     fun onBoostControlModeChanged(mode: OptimizerCalculator.BoostControlMode) {
         synchronized(stateLock) {
             _uiState.update { it.copy(boostControlMode = mode) }
@@ -258,13 +272,6 @@ class OptimizerViewModel(
             _uiState.update { it.copy(kfldimxAxisChoice = choice) }
         }
         recomputeAndMaybeAnalyze()
-    }
-
-    fun importKfldrlFromLdrpid() {
-        val imported = session.sharedAxes.importLdrpidKfldrl()
-        synchronized(stateLock) {
-            _uiState.update { it.copy(importedKfldrl = imported) }
-        }
     }
 
     fun writeSuggestedKfldrl(suggested: Map3d) {
@@ -413,6 +420,9 @@ class OptimizerViewModel(
         val autoKfurlPair: Pair<TableDefinition, Map3d>?,
         val kfmiopMaxEncodable: Double?,
         val invertThroughKfldrl: Boolean,
+        val kfldimxFromSteadyDuty: Boolean,
+        /** The car's boost strategy, which "Auto" follows. */
+        val feedForward: Boolean,
         val boostControlMode: OptimizerCalculator.BoostControlMode,
         val carHack5120: Boolean,
         val directInjectorFlowCcMin: Double,
@@ -530,6 +540,8 @@ class OptimizerViewModel(
                     kfldimxAxisChoice = nextAxisChoice,
                     params = params,
                     invertThroughKfldrl = prev.invertThroughKfldrl,
+                    kfldimxFromSteadyDuty = prev.kfldimxFromSteadyDuty,
+                    feedForward = session.settings.feedForward.value,
                     boostControlMode = nextBoostMode,
                     platform = platform,
                     carHack5120 = carHack5120,
@@ -574,6 +586,8 @@ class OptimizerViewModel(
                         autoKfurlPair = autoKfurlPair,
                         kfmiopMaxEncodable = kfmiopMaxEncodable,
                         invertThroughKfldrl = prev.invertThroughKfldrl,
+                        kfldimxFromSteadyDuty = prev.kfldimxFromSteadyDuty,
+                        feedForward = session.settings.feedForward.value,
                         boostControlMode = nextBoostMode,
                         carHack5120 = carHack5120,
                         directInjectorFlowCcMin = directInjectorFlowCcMin,
@@ -661,6 +675,30 @@ class OptimizerViewModel(
                 kfldrlPair = launch.kfldrlPair,
             )
 
+            var boost: BoostControlProposal.Inputs? = null
+            var boostUnreadable: String? = null
+            val drlPair = norm.kfldrlPair ?: launch.kfldrlPair
+            val imxPair = norm.kfldimxPair ?: launch.kfldimxScaled
+            if (!fatalProblem && drlPair != null && imxPair != null) {
+                try {
+                    // Boost Control's own parse, so both pages propose from the same rows.
+                    val rows = session.logs.parseLdrpidLogs(
+                        ecuModule = ecuModule,
+                        files = launch.files,
+                        label = launch.label,
+                        emptyMessage = null,
+                        kfldimxXSlope = loadAxisSlope(imxPair),
+                        carIs5120 = session.settings.hack5120.value,
+                        onProgress = { _, _ -> }
+                    )
+                    boost = BoostControlProposal.inputs(rows.me7FormatValues, drlPair.second, imxPair, session.binWriter)
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    boostUnreadable = e.message ?: e::class.simpleName
+                }
+            }
+
             val analysisResult = if (fatalProblem || !ecuModule.optimizer.supported) {
                 null
             } else try {
@@ -700,7 +738,16 @@ class OptimizerViewModel(
                                 session.binWriter.encodableRange(it.zAxis)?.endInclusive?.times(norm.kfldrq2.zScale)
                             },
                             invertThroughKfldrl = launch.invertThroughKfldrl,
-                            boostControlMode = launch.boostControlMode,
+                            boostControlMode = if (launch.boostControlMode != OptimizerCalculator.BoostControlMode.AUTO) {
+                                launch.boostControlMode
+                            } else if (launch.feedForward) {
+                                OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
+                            } else {
+                                OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID
+                            },
+                            boost = boost,
+                            boostUnreadable = boostUnreadable,
+                            kfldimxFromSteadyDuty = launch.kfldimxFromSteadyDuty,
                             directInjectorFlowCcMin = launch.directInjectorFlowCcMin,
                             allTables = launch.usedMaps
                         )

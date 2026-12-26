@@ -4,6 +4,7 @@ import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.ldrpid.BoostControlProposal
 import domain.model.optimizer.LogSummary
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.SignalChain
@@ -44,7 +45,15 @@ interface EcuOptimizerAdapter {
         val invertThroughKfldrl: Boolean = false,
         val boostControlMode: OptimizerCalculator.BoostControlMode = OptimizerCalculator.BoostControlMode.AUTO,
         val directInjectorFlowCcMin: Double? = null,
-        val allTables: List<Pair<TableDefinition, Map3d>> = emptyList()
+        val allTables: List<Pair<TableDefinition, Map3d>> = emptyList(),
+        /**
+         * What Boost Control reads for KFLDRL and KFLDIMX. Its mode, tolerance, overhead, throttle and inversion
+         * are taken from this request. Without it the proposal reads [values] and the maps above.
+         */
+        val boost: BoostControlProposal.Inputs? = null,
+        /** Why Boost Control's log parse cannot read these logs. The proposal then reads [values], and says so. */
+        val boostUnreadable: String? = null,
+        val kfldimxFromSteadyDuty: Boolean = false
     )
 
     /** True when the Optimizer supports this ECU family. */

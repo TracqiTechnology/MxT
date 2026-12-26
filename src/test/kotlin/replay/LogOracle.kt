@@ -296,32 +296,69 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     }
 
     /**
-     * The Optimizer's KFLDRL in its feed-forward mode. A full-throttle row belongs to its speed and to the controller duty
-     * KFLDIMX gives its requested boost. Rows within 30 hPa of the request say which duty held it; where there are none, the
-     * duty goes 0.04 % per missing hPa, 25 % at most. Along a speed no duty falls: the cells between move with the measured
-     * ones. 0 % stays 0 %.
+     * The Optimizer's KFLDRL in its feed-forward mode, judged as the ECU reads it: bilinearly, at a row's engine speed
+     * and the controller duty KFLDIMX gives its requested boost. A row within 30 hPa of the request needs the duty it
+     * ran; another 0.04 % more per missing hPa, 25 % at most. Rows between the same four cells are one reading, the
+     * ones on target alone where there are any. The new table must read these closer than the old one, keep every speed
+     * non-decreasing within 0..100 % and 0 % at 0 %, leave speeds no row reaches, and either meet every reading or be a
+     * table that no single cell can be moved half a percent from without reading them worse.
      */
     fun feedForward(drl: RawXdf.Table, imx: RawXdf.Table, before: ByteArray, after: ByteArray) {
         val old = Upright(drl, before); val new = Upright(drl, after); val request = Upright(imx, before)
-        val cells = rows.filter { it.steadyDuty != null && it.request != null && it.askedPressure != null && it.pressure > it.ambient }.groupBy { row ->
+        fun bracket(axis: List<Double>, value: Double): Pair<Int, Double> {
+            if (value <= axis.first()) return 0 to 0.0
+            if (value >= axis.last()) return axis.lastIndex to 0.0
+            val high = axis.indexOfFirst { it > value }
+            return high - 1 to (value - axis[high - 1]) / (axis[high] - axis[high - 1])
+        }
+        // Equal breakpoints are one column.
+        fun column(c: Int) = old.x.indexOf(old.x[c])
+        class Read(val interval: Pair<Int, Int>, val weights: Map<Pair<Int, Int>, Double>, val need: Double, val held: Boolean)
+        fun anchored(r: Int, c: Int) = old.x[c] <= 0.5 && old.z[r][c] <= 0.5
+        val reads = rows.filter { it.steadyDuty != null && it.request != null && it.askedPressure != null && it.pressure > it.ambient }.map { row ->
             val duty = at(request.rpm, request.z.map { at(request.x, it, row.request!!) }, row.rpm).coerceIn(0.0, 100.0)
-            nearest(old.rpm, row.rpm) to nearest(old.x, duty)
-        }.filterKeys { (r, c) -> old.x[c] > 0.5 || old.z[r][c] > 0.5 }
-        assertTrue(cells.isNotEmpty(), "$who: the logs reach no KFLDRL cell")
+            val (r, rt) = bracket(old.rpm, row.rpm)
+            val (c, ct) = bracket(old.x, duty)
+            val weights = mutableMapOf<Pair<Int, Int>, Double>()
+            for ((i, rowShare) in listOf(r to 1.0 - rt, r + 1 to rt)) for ((j, colShare) in listOf(c to 1.0 - ct, c + 1 to ct)) {
+                if (rowShare * colShare > 1e-9) weights.merge(i to column(j), rowShare * colShare, Double::plus)
+            }
+            val error = (row.askedPressure!! - row.pressure) / pressureUnit
+            val held = abs(error) <= 30
+            val need = if (held) row.steadyDuty!!.coerceIn(0.0, 100.0)
+                else (row.steadyDuty!! + (error * 0.04).coerceIn(-25.0, 25.0)).coerceIn(0.0, 95.0)
+            Read(r to c, weights, need, held)
+        }.filterNot { read -> read.weights.keys.all { anchored(it.first, it.second) } }
+        assertTrue(reads.isNotEmpty(), "$who: the logs reach no KFLDRL cell")
+        val readings = reads.groupBy { it.interval }.values.map { group ->
+            val used = group.filter { it.held }.ifEmpty { group }
+            used.flatMap { it.weights.entries }.groupBy({ it.key }, { it.value }).mapValues { (_, shares) -> shares.sum() / used.size } to
+                used.sumOf { it.need } / used.size
+        }
+        fun shown(z: List<List<Double>>, weights: Map<Pair<Int, Int>, Double>) = weights.entries.sumOf { (cell, w) -> w * z[cell.first][cell.second] }
+        fun miss(z: List<List<Double>>) = readings.sumOf { (weights, need) -> (shown(z, weights) - need).let { it * it } }
+        val worst = readings.maxOf { (weights, need) -> abs(shown(new.z, weights) - need) }
+        assertTrue(miss(new.z) < miss(old.z) || worst <= 0.5 + new.count, "$who: the feed-forward KFLDRL reads the logs no closer than the file's")
+        val reached = readings.flatMap { (weights, _) -> weights.keys.map { it.first } }.toSet()
         for (r in old.z.indices) {
-            val want = old.z[r].toMutableList()
-            val measured = want.indices.filter { r to old.x.indexOf(old.x[it]) in cells } // equal breakpoints are one bin
-            for ((i, c) in measured.withIndex()) {
-                val (held, off) = cells.getValue(r to old.x.indexOf(old.x[c])).partition { abs(it.askedPressure!! - it.pressure) <= 30 * pressureUnit }
-                val duty = if (held.isNotEmpty()) held.map { it.steadyDuty!!.coerceIn(0.0, 95.0) }.average()
-                    else off.map { (it.steadyDuty!! + ((it.askedPressure!! - it.pressure) / pressureUnit * 0.04).coerceIn(-25.0, 25.0)).coerceIn(0.0, 95.0) }.average()
-                want[c] = if (i == 0) duty else maxOf(duty, want[measured[i - 1]])
+            if (r !in reached) {
+                assertEquals(old.z[r], new.z[r], "$who: KFLDRL at ${old.rpm[r]} rpm, which no row reaches")
+                continue
             }
-            if (measured.isNotEmpty()) {
-                for (c in measured.last() - 1 downTo 0) if (c !in measured) want[c] = minOf(want[c], want[c + 1])
-                for (c in measured.first() + 1..want.lastIndex) if (c !in measured) want[c] = maxOf(want[c], want[c - 1])
+            for (c in old.x.indices) {
+                assertTrue(new.z[r][c] in -new.count..(100.0 + new.count), "$who: KFLDRL at ${old.rpm[r]} rpm is ${new.z[r][c]} %")
+                if (c > 0) assertTrue(new.z[r][c] >= new.z[r][c - 1] - new.count, "$who: KFLDRL falls at ${old.rpm[r]} rpm and ${old.x[c]} %")
+                if (anchored(r, c)) assertEquals(old.z[r][c], new.z[r][c], new.count, "$who: 0 % stays 0 % at ${old.rpm[r]} rpm")
             }
-            for (c in want.indices) assertEquals(want[c], new.z[r][c], new.count * 1.01 + 0.01, "$who: the Optimizer's feed-forward KFLDRL at ${old.rpm[r]} rpm and ${old.x[c]} %${if (c in measured) ", where the logs reach" else ""}")
+        }
+        if (worst <= 0.5 + new.count) return
+        val best = miss(new.z)
+        for (r in reached) for (c in old.x.indices.filter { column(it) == it && !anchored(r, it) }) for (step in listOf(-0.5, 0.5)) {
+            val moved = new.z.map { it.toMutableList() }
+            for (k in old.x.indices) if (column(k) == c) moved[r][k] += step
+            val rises = moved[r].zipWithNext().all { (a, b) -> b >= a - new.count }
+            if (!rises || moved[r][c] !in 0.0..100.0) continue
+            assertTrue(miss(moved) >= best - readings.size * new.count, "$who: KFLDRL at ${old.rpm[r]} rpm and ${old.x[c]} % reads the logs better $step % away")
         }
     }
 

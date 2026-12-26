@@ -11,6 +11,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** #439: the tuner's choice of boost control is saved with the car, and starts on Bosch PID. */
@@ -37,8 +38,8 @@ class BoostStrategyChoiceTest {
         assertTrue(settings.feedForward.value)
         assertFalse(other.feedForward.value)
         val reopened = ProjectStore(root)
-        assertTrue(reopened.car(s4.id).setup.feedForward)
-        assertFalse(reopened.car(rs3.id).setup.feedForward)
+        assertEquals(true, reopened.car(s4.id).setup.feedForward)
+        assertNull(reopened.car(rs3.id).setup.feedForward, "a car nobody chose for has no saved choice")
         settings.close()
         other.close()
     }
@@ -53,7 +54,7 @@ class BoostStrategyChoiceTest {
 
         val reopened = ProjectStore(root)
 
-        assertFalse(reopened.car(car.id).setup.feedForward)
+        assertNull(reopened.car(car.id).setup.feedForward)
         assertEquals(before, file.readText())
     }
 }

@@ -3,6 +3,7 @@ package replay
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -108,6 +109,28 @@ object OptimizerW9Interactions {
     fun ComposeUiTest.awaitAnalysis(wotRows: Int) {
         val expected = "Analysis: $wotRows WOT data points"
         awaitTag("opt-analysis-summary", TIMEOUT_MS) { it == expected }
+    }
+
+    /**
+     * [awaitAnalysis] for a session that reads the Optimizer's KFLDIMX as the duty the logs held, with KFLDRL as the
+     * file has it: ticks "KFLDIMX from steady duty" in the settings panel where it is not ticked yet.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.awaitSteadyDutyAnalysis(wotRows: Int) {
+        awaitAnalysis(wotRows)
+        fun shown() = onAllNodes(hasTestTag("opt-steady-duty")).fetchSemanticsNodes().firstOrNull()
+        val closed = shown() == null
+        if (closed) openSettings()
+        if (shown()!!.config.getOrNull(SemanticsProperties.ToggleableState) != ToggleableState.On) {
+            onNodeWithTag("opt-steady-duty").performScrollTo().performClick()
+            waitForIdle()
+        }
+        if (closed) openSettings()
+        // The summary of the analysis before stays on screen until the new one is in.
+        waitUntil("the analysis has run again", timeoutMillis = TIMEOUT_MS) {
+            onAllNodes(hasTestTag("opt-analysis-running"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+        }
+        awaitAnalysis(wotRows)
     }
 
     /** The text drawn under [tag] (table headers do not merge their text into the tagged node). */

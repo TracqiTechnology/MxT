@@ -12,7 +12,7 @@ import replay.OptimizerW9Interactions.openView
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertKfldimxAxes
 import replay.OptimizerW9Interactions.assertKfldimxCells
-import replay.OptimizerW9Interactions.awaitAnalysis
+import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
 import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.openSettings
 import replay.OptimizerW9Interactions.suggestedDuty
@@ -73,7 +73,7 @@ class OptimizerKfldimxAxisReplayTest {
                     waitForIdle()
                     openSettings()
                     with(screen) { typeInSetup("setup-kfldimx-overhead", "0") }
-                    awaitAnalysis(pair.wotRows)
+                    awaitSteadyDutyAnalysis(pair.wotRows)
                     block(session)
                 }
             }
@@ -94,7 +94,7 @@ class OptimizerKfldimxAxisReplayTest {
         waitUntil(timeoutMillis = 180_000) {
             textUnder("opt-kfldimx-suggested-x-0")?.toDoubleOrNull()?.let { kotlin.math.abs(it - 250.0) < 0.1 } == true
         }
-        awaitAnalysis(ownScale.wotRows)
+        awaitSteadyDutyAnalysis(ownScale.wotRows)
     }
 
     private fun words(image: ByteArray, at: Int, count: Int) = List(count) { OptimizerW9.u16(image, at + 2 * it) }

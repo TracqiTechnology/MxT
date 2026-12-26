@@ -63,10 +63,8 @@ internal fun BoostControlTab(
     kfldrq0Pair: Pair<TableDefinition, Map3d>? = null,
     kfldrq1Pair: Pair<TableDefinition, Map3d>? = null,
     kfldrq2Pair: Pair<TableDefinition, Map3d>? = null,
-    importedKfldrl: Map3d? = null,
     kfldrlWriteStatus: BinWriteStatus = BinWriteStatus.Idle,
     kfldimxWriteStatus: BinWriteStatus = BinWriteStatus.Idle,
-    onImportFromLdrpid: () -> Unit = {},
     onWriteKfldrl: (Map3d) -> Unit = {},
     onWriteKfldimx: (Map3d) -> Unit = {},
     onWritePidGains: (List<Pair<TableDefinition, Map3d>>) -> BinWriteOutcome = { BinWriteOutcome.Error("Not wired") }
@@ -120,8 +118,6 @@ internal fun BoostControlTab(
                 val suggestedKfldrl = result.suggestedKfldrl
                 if (refusal != null) {
                     Text(refusal, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("opt-kfldrl-refusal"))
-                    Spacer(Modifier.height(8.dp))
-                    TqOutlineButton(text = "Import from LDRPID", onClick = onImportFromLdrpid)
                 } else if (suggestedKfldrl != null) {
                     Box(modifier = Modifier.heightIn(max = 400.dp)) {
                         MapTable(
@@ -139,43 +135,16 @@ internal fun BoostControlTab(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TqPrimaryButton(
-                            text = writeTarget.writeLabel("KFLDRL"),
-                            modifier = Modifier.testTag("opt-kfldrl-write"),
-                            enabled = writeTarget.isWritable,
-                            onClick = { onWriteKfldrl(suggestedKfldrl) }
-                        )
-                        TqOutlineButton(text = "Import from LDRPID", onClick = onImportFromLdrpid)
-                    }
+                    TqPrimaryButton(
+                        text = writeTarget.writeLabel("KFLDRL"),
+                        modifier = Modifier.testTag("opt-kfldrl-write"),
+                        enabled = writeTarget.isWritable,
+                        onClick = { onWriteKfldrl(suggestedKfldrl) }
+                    )
                     WriteStatusLine(kfldrlWriteStatus, Modifier.testTag("opt-kfldrl-write-status"))
                     WriteTargetNote(writeTarget)
                 } else {
                     Text("No suggestion (KFLDRL not configured)", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-
-        // Imported LDRPID comparison
-        if (importedKfldrl != null) {
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        "LDRPID-Computed KFLDRL (comparison baseline)",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    )
-                    Box(modifier = Modifier.heightIn(max = 300.dp)) {
-                        MapTable(map = importedKfldrl!!, editable = false)
-                    }
                 }
             }
         }

@@ -627,12 +627,10 @@ class Med9EndToEndTuneWorkflowTest {
             val writeStatus = optVm.writeSelectedChanges(changes, optRes.kfldimxAxis)
             assertTrue(writeStatus.startsWith("OK:"), "OptimizerViewModel.writeSelectedChanges on MED9 failed: $writeStatus")
 
-            // Bug 4 reproduction: Export from LdrpidViewModel -> Import into OptimizerViewModel must match native MED9 10x16 KFLDRL shape!
-            ldrVm.exportToOptimizer()
-            optVm.importKfldrlFromLdrpid()
-            val importedDrl = assertNotNull(optVm.uiState.value.importedKfldrl, "Expected importedKfldrl after exportToOptimizer + importKfldrlFromLdrpid")
-            assertEquals(10, importedDrl.zAxis.size, "Imported MED9 KFLDRL in Optimizer must be denormalized to 10 duty rows (native storage), not 16 RPM rows")
-            assertEquals(16, importedDrl.zAxis[0].size, "Imported MED9 KFLDRL in Optimizer must be denormalized to 16 RPM cols (native storage), not 10 duty cols")
+            // Bug 4: the Optimizer's KFLDRL keeps the native MED9 10x16 shape (10 duty rows by 16 RPM columns).
+            val drlDelta = assertNotNull(optRes.suggestedMaps.kfldrl, "Expected KFLDRL suggestion on MED9")
+            assertEquals(10, drlDelta.suggested.zAxis.size, "Optimizer KFLDRL on MED9 must keep 10 duty rows (native storage), not 16 RPM rows")
+            assertEquals(16, drlDelta.suggested.zAxis[0].size, "Optimizer KFLDRL on MED9 must keep 16 RPM cols (native storage), not 10 duty cols")
 
             scope.close()
         } finally {
@@ -761,6 +759,9 @@ class Med9EndToEndTuneWorkflowTest {
             cal.updateState { it.copy(tables = it.tables + (sqImxDef to sqImxMap), tableDefinitions = it.tableDefinitions + sqImxDef) }
             cal.assignSlot(domain.port.CalibrationMapSlot.KFLDIMX, sqImxDef to sqImxMap)
             val optVm = scope.get<ui.screens.optimizer.OptimizerViewModel> { org.koin.core.parameter.parametersOf(ctx) }
+            optVm.onKfldimxFromSteadyDutyChanged(true)
+            // These logs have no gear column, so the Optimizer's own rows are what the proposal reads.
+            fakeLogs.nextLdrpidLogs = ecu.api.EcuLogAdapter.ParsedLdrpidLogs(fakeLogs.nextOptimizerLogs.me7FormatValues)
             optVm.onToolLogsChanged(ui.screens.optimizer.OptimizerToolLogsInput("rev0:sq8", listOf(singlePointWotLog), singlePointWotLog.name))
             val sqDelta = assertNotNull(optVm.uiState.value.result?.suggestedMaps?.kfldimx, "Expected square 8x8 KFLDIMX delta")
             assertTrue(sqDelta.sampleCounts[7][2] > 0, "Square 8x8 transposed KFLDIMX sampleCounts[row=7 (1250 mbar)][col=2 (3000 RPM)] must be > 0, got ${sqDelta.sampleCounts[7][2]} (untransposed [2][7]=${sqDelta.sampleCounts[2][7]})")

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import data.model.EcuPlatform
 import domain.model.optimizer.OptimizerCalculator
+import ecu.shared.OptimizerBoostMaps
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.openView
@@ -20,6 +21,7 @@ import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.assertNoKfldrlSuggestion
 import replay.OptimizerW9Interactions.assertBoostLinkWithoutKfldrlCorrection
 import replay.OptimizerW9Interactions.awaitAnalysis
+import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
 import replay.OptimizerW9Interactions.calibrationValues
 import replay.OptimizerW9Interactions.kfmiopSuggestionShown
 import replay.OptimizerW9Interactions.exportSelected
@@ -84,7 +86,7 @@ class OptimizerW9ReplayTest {
                 runReplayUiTest(testTimeout = 5.minutes) {
                     setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
                     waitForIdle()
-                    awaitAnalysis(OptimizerW9.PVDG1_LOG_WOT_ROWS)
+                    awaitSteadyDutyAnalysis(OptimizerW9.PVDG1_LOG_WOT_ROWS)
                     assertLogsBar(1, OptimizerW9.PVDG1_LOG_WOT_ROWS)
                     assertBoostChannel(OptimizerW9.BOOST_FROM_PSRG)
                     openView("Boost Control")
@@ -148,8 +150,12 @@ class OptimizerW9ReplayTest {
                     assertLogsBar(pair.logs.size, pair.wotRows)
                     // The logs' requests lie between the first two KFLDIMX columns: the duty that held them would need
                     // more than 100 % there, so nothing is offered and the BIN stays as it is.
+                    // Auto is Bosch PID on a car nobody chose for, and only says the maps read as feed-forward.
                     openView("Boost Control")
                     awaitTag("opt-boost-mode-auto", 180_000) { "Feed-Forward" in it }
+                    // Bosch PID linearizes, and no rpm row of these logs can be: nothing of either boost map is offered.
+                    awaitTag("opt-kfldrl-refusal", 180_000) { it == OptimizerBoostMaps.NO_LINEARIZABLE_ROW }
+                    selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL, refused = true)
                     assertFeedForwardRefused()
                     assertTrue(stock.contentEquals(open.bytes()), "a refused Feed-Forward must not change the BIN")
                 }
@@ -197,7 +203,7 @@ class OptimizerW9ReplayTest {
                     // ── 1. Overhead 0: the suggestion is the logged steady-state duty ──
                     openSettings()
                     with(screen) { typeInSetup("setup-kfldimx-overhead", "0") }
-                    awaitAnalysis(pair.wotRows)
+                    awaitSteadyDutyAnalysis(pair.wotRows)
                     assertLogsBar(pair.logs.size, pair.wotRows)
                     openView("Boost Control")
                     if (pair.isFeedForward) {
@@ -240,7 +246,7 @@ class OptimizerW9ReplayTest {
                         val now = kfldimxTexts("opt-kfldimx-suggested")
                         now.all { it != null } && now != before
                     }
-                    awaitAnalysis(pair.wotRows)
+                    awaitSteadyDutyAnalysis(pair.wotRows)
                     assertKfldimxCells("suggested at 8 % overhead", "opt-kfldimx-suggested", pair) { suggestedDuty(it, 8.0) }
                     writeKfldimx()
                     val second = open.bytes()
@@ -258,7 +264,7 @@ class OptimizerW9ReplayTest {
                         val now = kfldimxTexts("opt-kfldimx-suggested")
                         now.all { it != null } && now != at8
                     }
-                    awaitAnalysis(pair.wotRows)
+                    awaitSteadyDutyAnalysis(pair.wotRows)
                     val exported = if (pair.platform == EcuPlatform.MED17) export404E(pair, open)
                     else export551M(pair, open)
                     assertWrittenWords("export", pair, exported) { it.raw0 }
@@ -287,7 +293,7 @@ class OptimizerW9ReplayTest {
                         // A fresh session is a new car: its R0 gets the same logs, read again with this BIN
                         OptimizerW9Interactions.openCarWithLogs(directory)
                         reloadLogs()
-                        awaitAnalysis(pair.wotRows)
+                        awaitSteadyDutyAnalysis(pair.wotRows)
                         openView("Boost Control")
                         assertShownRaws("$label reopened", pair, raw)
                         assertTrue(image.contentEquals(open.bytes()), "$label: reopening must not change the BIN")

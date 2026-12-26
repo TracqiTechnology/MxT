@@ -650,6 +650,7 @@ class CliContext(
               calibrate-me7 <calc> [--key val ...] [--dry-run] [--apply]
               calibrate-med17 <calc> [--key val ...] [--dry-run] [--apply]
               optimize [--ldrxn V] [--targets KFLDRL,KFLDIMX] [--dry-run] [--apply]
+                       [--boost-control-mode BOSCH|FEED_FORWARD]     Default: the car's saved choice, else BOSCH
               simulate [plant|static|pid] [--rpm R] [--load L] [--target P]
               write-map <name> [--scalar V] [--scale F] [--offset D] [--dry-run]
               checksum <verify|fix> [in.bin] [out.bin] [--out out.bin]

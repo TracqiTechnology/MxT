@@ -382,6 +382,7 @@ class Step2LifecycleAndIsolationTest {
                 fakeLog,
             )
             fakeLogs.nextOptimizerLogs = ecu.api.EcuLogAdapter.ParsedOptimizerLogs(me7FormatValues = parsedMe7)
+            fakeLogs.nextLdrpidLogs = ecu.api.EcuLogAdapter.ParsedLdrpidLogs(me7FormatValues = parsedMe7)
 
             val app = MxTKoin.createApplication(
                 listOf(
@@ -397,6 +398,7 @@ class Step2LifecycleAndIsolationTest {
             val (scope, _) = MxTKoin.openCarScope(app.koin, carContext, keyPrefix = "opt-export")
             val vm = scope.get<OptimizerViewModel> { parametersOf(carContext) }
             try {
+                vm.onKfldimxFromSteadyDutyChanged(true)
                 vm.onToolLogsChanged(OptimizerToolLogsInput("sig-1", listOf(fakeLog), "Rev. 0"))
                 testScheduler.advanceUntilIdle()
                 val result = assertNotNull(vm.uiState.value.result, "OptimizerViewModel did not produce a result")

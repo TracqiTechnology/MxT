@@ -1,9 +1,13 @@
 package domain.model.ldrpid
 
 import data.contract.Me7LogFileContract.Header
+import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
+import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.port.BinWriteGateway
 
 /**
  * The one proposal for KFLDRL and KFLDIMX, chosen by the boost strategy the file runs. Boost Control shows it, and
@@ -62,6 +66,47 @@ object BoostControlProposal {
         /** Neither map has anything the logs support. */
         val nothingToWrite: Boolean get() = !proposesKfldrl && !proposesKfldimx
     }
+
+    /** What one proposal reads. Both maps are RPM on the y axis, scaled as the file scales them. */
+    data class Inputs(
+        /** The rows of the Boost Control log parse (`parseLdrpidLogs`), on KFLDIMX's own pressure scale. */
+        val values: Map<Header, List<Double>>,
+        val kfldrl: Map3d,
+        val kfldimx: Map3d,
+        val options: Options = Options(),
+        val storedLoad: (Double) -> Double = { it }
+    )
+
+    /** How the definition scales KFLDIMX's load axis, which decides how a 5120 car's logs are read. */
+    fun loadAxisSlope(kfldimx: Pair<TableDefinition, Map3d>): Double? = Hack5120Mode.linearSlope(
+        if (EcuCalibrationSnapshot.isRpmOnXAxis(kfldimx.second)) kfldimx.first.yAxis else kfldimx.first.xAxis
+    )
+
+    /** [Inputs] from the two maps as the file has them: turned to RPM on the y axis, with what the file can store. */
+    fun inputs(
+        values: Map<Header, List<Double>>,
+        kfldrl: Map3d,
+        kfldimx: Pair<TableDefinition, Map3d>,
+        gateway: BinWriteGateway,
+        options: Options = Options()
+    ): Inputs {
+        val imxRpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kfldimx.second)
+        val loadAxis = if (imxRpmOnX) kfldimx.first.yAxis else kfldimx.first.xAxis
+        return Inputs(
+            values = values,
+            kfldrl = if (EcuCalibrationSnapshot.isRpmOnXAxis(kfldrl)) Map3d.transpose(kfldrl) else kfldrl,
+            kfldimx = if (imxRpmOnX) Map3d.transpose(kfldimx.second) else kfldimx.second,
+            options = options.copy(maxEncodableX = loadAxis?.let { gateway.encodableRange(it)?.endInclusive }),
+            storedLoad = { value ->
+                if (loadAxis != null && loadAxis.address != 0 && loadAxis.sizeBits > 0) {
+                    runCatching { gateway.storedValue(loadAxis, value) }.getOrNull()?.takeIf { it.isFinite() } ?: value
+                } else value
+            }
+        )
+    }
+
+    fun propose(inputs: Inputs): Proposal =
+        propose(inputs.values, inputs.kfldrl, inputs.kfldimx, inputs.options, inputs.storedLoad)
 
     fun propose(
         values: Map<Header, List<Double>>,

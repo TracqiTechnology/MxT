@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.openView
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertKfldimxCells
-import replay.OptimizerW9Interactions.awaitAnalysis
+import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
 import support.TestCarFixture
 import ui.screens.optimizer.OptimizerScreen
 import java.io.File
@@ -53,7 +53,7 @@ class OptimizerOpenBinReplayTest {
                 mainClock.autoAdvance = true
             }
             waitForIdle()
-            awaitAnalysis(fiveK.wotRows)
+            awaitSteadyDutyAnalysis(fiveK.wotRows)
             openView("Boost Control")
             assertKfldimxCells("Suggested KFLDIMX of the opened BIN", "opt-kfldimx-suggested", fiveK) { it.raw8 * OptimizerW9.Z_FACTOR }
         }
@@ -78,7 +78,7 @@ class OptimizerOpenBinReplayTest {
                 if (held) mutex.unlock()
                 held = false
             }
-            awaitAnalysis(fiveK.wotRows)
+            awaitSteadyDutyAnalysis(fiveK.wotRows)
             openView("Boost Control")
             assertKfldimxCells("Suggested KFLDIMX of the opened BIN", "opt-kfldimx-suggested", fiveK) { it.raw8 * OptimizerW9.Z_FACTOR }
         }
@@ -90,7 +90,7 @@ class OptimizerOpenBinReplayTest {
     private fun ComposeUiTest.showStockResult(open: ReplaySession) {
         setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
         waitForIdle()
-        awaitAnalysis(stock.wotRows)
+        awaitSteadyDutyAnalysis(stock.wotRows)
         openView("Boost Control")
         assertKfldimxCells("Suggested KFLDIMX of the stock BIN", "opt-kfldimx-suggested", stock) { it.raw8 * OptimizerW9.Z_FACTOR }
     }

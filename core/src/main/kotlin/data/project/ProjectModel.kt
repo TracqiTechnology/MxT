@@ -74,7 +74,7 @@ data class CarSetup(
     /** Older cars and logger-only setups retain the family default until explicitly confirmed. */
     val calibrationStrategy: CalibrationStrategy? = null,
     /** The tuner's choice of boost control for this car: Bosch PID until they pick Feed-forward. */
-    val feedForward: Boolean = false,
+    val feedForward: Boolean? = null,
 )
 
 /** How MxT names revision [number] to the user. Its files stay `R<number>.bin`; on screen "R8" would read as the Audi. */
