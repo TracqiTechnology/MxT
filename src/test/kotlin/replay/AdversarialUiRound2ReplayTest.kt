@@ -480,41 +480,41 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null }
 
-            // 6A. Closed Loop: load log on R0 -> open Correction tab -> Finish R1 (0 logs) -> cl-tab-2 disabled!
+            // 6A. Closed Loop: load log on R0 -> open Correction tab -> Finish R1 (0 logs) -> cl-tab-1 disabled!
             openStep(CalibrationStepId.CLOSED_LOOP)
             importOnTool(chooser, listOf(clLog))
             waitUntil(timeoutMillis = WAIT_MS) {
-                exists("cl-tab-2") && runCatching {
-                    onNodeWithTag("cl-tab-2").assertIsEnabled()
+                exists("cl-tab-1") && runCatching {
+                    onNodeWithTag("cl-tab-1").assertIsEnabled()
                     true
                 }.getOrDefault(false)
             }
-            click("cl-tab-2")
+            click("cl-tab-1")
             finishDraftAndWait("R1 CL")
             waitUntil(timeoutMillis = WAIT_MS) {
                 runCatching {
-                    onNodeWithTag("cl-tab-2").assertIsNotEnabled()
+                    onNodeWithTag("cl-tab-1").assertIsNotEnabled()
                     true
                 }.getOrDefault(false)
             }
 
             // 6B. Create draft R2 from 0-log R1, load Open Loop logs (1 ME7 + 1 AFR) onto R1,
-            //     open Correction tab (tab 2) -> Finish R2 (0 logs) -> ol-tab-2 must disable!
+            //     open Correction tab (tab 1) -> Finish R2 (0 logs) -> ol-tab-1 must disable!
             createDraftAndWait()
             openStep(CalibrationStepId.OPEN_LOOP)
             importOnTool(chooser, listOf(olMe7Log), revision = 1)
             importOnTool(chooser, listOf(olAfrLog), revision = 1, prefix = "tool-logs-afr")
             waitUntil(timeoutMillis = WAIT_MS) {
-                exists("ol-tab-2") && runCatching {
-                    onNodeWithTag("ol-tab-2").assertIsEnabled()
+                exists("ol-tab-1") && runCatching {
+                    onNodeWithTag("ol-tab-1").assertIsEnabled()
                     true
                 }.getOrDefault(false)
             }
-            click("ol-tab-2")
+            click("ol-tab-1")
             finishDraftAndWait("R2 OL")
             waitUntil(timeoutMillis = WAIT_MS) {
                 runCatching {
-                    onNodeWithTag("ol-tab-2").assertIsNotEnabled()
+                    onNodeWithTag("ol-tab-1").assertIsNotEnabled()
                     true
                 }.getOrDefault(false)
             }
@@ -594,20 +594,20 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             importOnTool(chooser, listOf(olMe7Log))
             importOnTool(chooser, listOf(olAfrLog), prefix = "tool-logs-afr")
             waitUntil(timeoutMillis = WAIT_MS) {
-                exists("ol-tab-2") && runCatching {
-                    onNodeWithTag("ol-tab-2").assertIsEnabled()
+                exists("ol-tab-1") && runCatching {
+                    onNodeWithTag("ol-tab-1").assertIsEnabled()
                     true
                 }.getOrDefault(false)
             }
-            click("ol-tab-2")
+            click("ol-tab-1")
             waitForTag("ol-fit-mlhfm")
 
-            onNode(hasSetTextAction() and hasText("6")).performTextReplacement("-1")
+            onNodeWithTag("ol-poly-degree").performTextReplacement("-1")
             waitForIdle()
             click("ol-fit-mlhfm")
             assertTrue(exists("ol-fit-error"), "Expected inline ol-fit-error on degree=-1")
 
-            onNode(hasSetTextAction() and hasText("-1")).performTextReplacement("500")
+            onNodeWithTag("ol-poly-degree").performTextReplacement("500")
             waitForIdle()
             click("ol-fit-mlhfm")
             assertTrue(exists("ol-fit-error"), "Expected inline ol-fit-error on degree=500")

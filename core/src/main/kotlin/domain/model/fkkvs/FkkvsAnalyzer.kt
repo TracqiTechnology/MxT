@@ -136,6 +136,34 @@ object FkkvsAnalyzer {
     }
 
     /**
+     * `"Skipped <file>: lacks <cols>."` for each ME7 log [loadMe7Files] takes nothing from because a column it
+     * requires is missing from the header (#307).
+     */
+    fun findSkippedFileWarnings(files: List<File>): List<String> = files.filter { it.isFile }.mapNotNull { file ->
+        val header = readMe7Header(file) ?: return@mapNotNull null
+        val missing = buildList {
+            if ("nmot" !in header && "nmot_w" !in header) add("nmot")
+            if ("ti_b1" !in header && "te_w" !in header && "ti_b2" !in header) add("ti_b1")
+            if ("fr_w" !in header && "frm_w" !in header) add("fr_w")
+        }
+        if (missing.isEmpty()) null else "Skipped ${file.name}: lacks ${missing.joinToString(", ")}."
+    }
+
+    /** The lower-cased column names of [file]'s `TimeStamp` row, or null when it has none. */
+    private fun readMe7Header(file: File): Set<String>? = runCatching {
+        file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
+            CSVFormat.RFC4180.withDelimiter(detectCsvDelimiter(file)).parse(reader)
+                .firstNotNullOfOrNull { rec ->
+                    val names = (0 until rec.size()).map {
+                        rec.get(it).trim().removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF")
+                            .removeSurrounding("\"").trim().lowercase(Locale.ROOT)
+                    }
+                    names.takeIf { it.firstOrNull() == "timestamp" || it.firstOrNull() == "time" }?.toSet()
+                }
+        }
+    }.getOrNull()
+
+    /**
      * Bin [samples] onto [baseFkkvs]'s exact `(ti_b1 × nmot)` grid and compute conservative
      * median-based multiplicative corrections to `FKKVS`.
      */

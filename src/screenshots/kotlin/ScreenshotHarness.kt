@@ -428,29 +428,27 @@ private fun captureMe7Documentation() {
     }
     captureScreenWithLogData("closed_loop_mlhfm_corrected_percentage.png") {
         val navState = carNavState()
-        navState.closedLoopTab = 2
+        navState.closedLoopTab = 1
         navState.closedLoopCorrectionSubTab = 0
         navState.openStep(CalibrationStepId.CLOSED_LOOP)
         MxTApp(navState)
     }
     captureScreenWithLogData("closed_loop_mlhfm_derivative.png") {
         val navState = carNavState()
-        navState.closedLoopTab = 2
+        navState.closedLoopTab = 1
         navState.closedLoopCorrectionSubTab = 1
         navState.openStep(CalibrationStepId.CLOSED_LOOP)
         MxTApp(navState)
     }
     captureScreenWithLogData("closed_loop_mlhfm_corrected.png") {
         val navState = carNavState()
-        navState.closedLoopTab = 2
-        navState.closedLoopCorrectionSubTab = 2
+        navState.closedLoopTab = 0
         navState.openStep(CalibrationStepId.CLOSED_LOOP)
         MxTApp(navState)
     }
     captureScreenWithLogData("closed_loop_mlhfm_corrected_best_fit.png") {
         val navState = carNavState()
-        navState.closedLoopTab = 2
-        navState.closedLoopCorrectionSubTab = 2
+        navState.closedLoopTab = 0
         navState.autoFitDegree = 6
         navState.openStep(CalibrationStepId.CLOSED_LOOP)
         MxTApp(navState)
@@ -464,21 +462,21 @@ private fun captureMe7Documentation() {
     useLogs(openLoopLogs)
     captureScreenWithLogData("open_loop_mlhfm.png") {
         val navState = carNavState()
-        navState.openLoopTab = 0
+        navState.openLoopTab = 2
         navState.openLoopLogSubTab = 0
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)
     }
     captureScreenWithLogData("open_loop_mlhfm_airflow.png") {
         val navState = carNavState()
-        navState.openLoopTab = 0
+        navState.openLoopTab = 2
         navState.openLoopLogSubTab = 1
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)
     }
     captureScreenWithLogData("open_loop_mlhfm_alignment.png") {
         val navState = carNavState()
-        navState.openLoopTab = 0
+        navState.openLoopTab = 2
         navState.openLoopLogSubTab = 2
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)
@@ -489,8 +487,7 @@ private fun captureMe7Documentation() {
         loadPhase2 = { },
     ) {
         val navState = carNavState()
-        navState.openLoopTab = 2
-        navState.openLoopCorrectionSubTab = 0
+        navState.openLoopTab = 0
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)
     }
@@ -500,8 +497,7 @@ private fun captureMe7Documentation() {
         loadPhase2 = { },
     ) {
         val navState = carNavState()
-        navState.openLoopTab = 2
-        navState.openLoopCorrectionSubTab = 1
+        navState.openLoopTab = 1
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)
     }
@@ -511,8 +507,7 @@ private fun captureMe7Documentation() {
         loadPhase2 = { },
     ) {
         val navState = carNavState()
-        navState.openLoopTab = 2
-        navState.openLoopCorrectionSubTab = 0
+        navState.openLoopTab = 0
         navState.autoFitDegree = 6
         navState.openStep(CalibrationStepId.OPEN_LOOP)
         MxTApp(navState)

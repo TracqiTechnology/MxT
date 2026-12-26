@@ -545,7 +545,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
             // Finish R1 while the ClosedLoopLogParser.loadFiles that Reload started is unfinished!
             reloadHeldUntil(gate) { finishDraftAndWait("R1 MidParse CL") }
-            onNodeWithTag("cl-tab-2").assertIsNotEnabled()
+            onNodeWithTag("cl-tab-1").assertIsNotEnabled()
         }
     }
 }

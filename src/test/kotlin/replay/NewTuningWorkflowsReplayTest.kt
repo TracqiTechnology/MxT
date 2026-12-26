@@ -30,6 +30,8 @@ import support.RequiresPrivateTestData
 import java.io.File
 import java.io.FileInputStream
 import kotlin.math.abs
+import replay.FuelingBandTestHelpers.bandHasText
+import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -246,9 +248,9 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
                 onAllNodesWithTag("fkkvs-summary", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
             val fkkvsBefore = stockDiskMaps.first { (d, _) -> d.tableName.equals("FKKVS", ignoreCase = true) }.second
-            safeClick("fkkvs-write-button")
+            clickFuelingBandWrite("fkkvs-write-band")
             confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("fkkvs-write-status") == "Written successfully" }
+            waitUntil(timeoutMillis = WAIT_MS) { bandHasText("fkkvs-write-band", "Written successfully") }
             val fkkvsAfter = parseFromDisk(r1, defs).first { (d, _) -> d.tableName.equals("FKKVS", ignoreCase = true) }.second
             var fkkvsChangedCells = 0
             for (r in fkkvsBefore.zAxis.indices) {
