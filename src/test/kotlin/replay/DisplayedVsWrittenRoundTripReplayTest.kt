@@ -50,6 +50,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
+import replay.LdrpidW4Interactions.write as writeLdrpidMap
 
 /**
  * Round 3A: Displayed-UI vs. Written-BIN equivalence across every editable ME7 & MED17 table.
@@ -411,8 +412,8 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
 
             openView("KFLDRL")
             val kfldrlDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFLDRL)).first
-            val kfldrlShown = readDisplayedTable("ldrpid-kfldrl", kfldrlDef.zAxis.rowCount, kfldrlDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFLDRL")
+            val kfldrlShown = readDisplayedTable("ldrpid-kfldrl-calculated", kfldrlDef.zAxis.rowCount, kfldrlDef.zAxis.columnCount)
+            assertEquals("Written", writeLdrpidMap("KFLDRL"), "ME7 KFLDRL write status")
             val kfldrlDisk = parseMapFromDisk(r1Bin, xdf, kfldrlDef)
             assertTableMatchesDisplayed("ME7 KFLDRL z", kfldrlShown, kfldrlDisk, tolerance = 0.05)
 
@@ -420,11 +421,11 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             onNodeWithTag("tool-logs-reload").performClick()
             waitForIdle()
             openView("KFLDIMX")
-            waitForTag("ldrpid-kfldimx-root", timeoutMs = WAIT_MS)
+            waitForTag("ldrpid-kfldimx-calculated-root", timeoutMs = WAIT_MS)
             val kfldimxDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX)).first
-            val kfldimxShown = readDisplayedTable("ldrpid-kfldimx", kfldimxDef.zAxis.rowCount, kfldimxDef.zAxis.columnCount)
+            val kfldimxShown = readDisplayedTable("ldrpid-kfldimx-calculated", kfldimxDef.zAxis.rowCount, kfldimxDef.zAxis.columnCount)
             val kfldimxShownX = readDisplayedAxis("ldrpid-kfldimx-x", kfldimxDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFLDIMX")
+            assertEquals("Written", writeLdrpidMap("KFLDIMX"), "ME7 KFLDIMX write status")
             val kfldimxDisk = parseMapFromDisk(r1Bin, xdf, kfldimxDef)
             assertTableMatchesDisplayed("ME7 KFLDIMX z", kfldimxShown, kfldimxDisk, tolerance = 0.05)
             for (c in kfldimxShownX.indices) {
