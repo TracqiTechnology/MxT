@@ -5,6 +5,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
@@ -17,6 +18,7 @@ import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.EnginePlantCalibrator
+import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.TunerSession404e.textUnder
@@ -53,6 +55,8 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
         const val MED17_STOCK_REL = "example/med17/404E/MED17_1_62_STOCK.bin"
         const val MED17_OTS2_REL = "example/med17/404E/ots/ots-stage-2.bin"
         const val MED17_LOG_REL = "example/med17/logs/stock-moderate/2023-05-19_21.31.12_log.csv"
+        const val MED17_DS1_REL = "example/med17/404E/ots/ots-stage-2-980cc.bin"
+        const val MED17_DS1_LOG_REL = "example/med17/logs/2025-01-21_16.24.32_log(1).csv"
     }
 
     private fun prepareMe7CarFiles(prefix: String): File {
@@ -195,8 +199,14 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
             // 5) Tab 2 (Virtual Dyno) + Gear selector switch
             click("sim-tab-2")
             assertChartHasData("sim-chart-dyno")
+            typeInto("sim-inj-ratio-input", "1.00")
+            awaitTag("sim-prediction", timeoutMs = 60_000)
+            // The log was driven in 3rd: a pull in 4th is compared, but is no prediction.
             click("sim-gear-4")
+            waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithTag("sim-prediction").fetchSemanticsNodes().isEmpty() }
             assertChartHasData("sim-chart-dyno")
+            click("sim-gear-3")
+            awaitTag("sim-prediction", timeoutMs = 60_000)
 
             // 6) Tab 3 (Timing & Knock Risk)
             click("sim-tab-3")
@@ -294,6 +304,44 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
             click("sim-tab-3")
             assertChartHasData("sim-chart-timing")
             awaitTag("sim-knock-table")
+        }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `MED17 draft predicts nothing for a DS1 map slot the log did not run`() {
+        val store = firstStart()
+        val dir = tempDir("sim-med17-slot")
+        val xdf = PrivateTestData.file(MED17_XDF_REL)
+        xdf.copyTo(File(dir, xdf.name))
+        val bin = PrivateTestData.file(MED17_DS1_REL).let { it.copyTo(File(dir, it.name)) }
+        val log = PrivateTestData.file(MED17_DS1_LOG_REL)
+        val chooser = FakeFileChooser()
+
+        app(chooser, window = WINDOW) {
+            addCustomer("SimSlot")
+            val car = createCar(chooser, bin, "RS3 DS1", chooseProfileOption = 0)
+            projectFixture!!.logLibrary.import(car, 0, listOf(log))
+            waitUntil(timeoutMillis = 60_000) { projectFixture!!.tables.isNotEmpty() }
+            openStep(CalibrationStepId.INJECTORS)
+            click("draft-create")
+            waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) != null }
+            val (definition, map) = projectFixture!!.findMap(CalibrationMapSlot.KFLDRL)!!
+            val lower = Map3d(map.xAxis, map.yAxis, map.zAxis.map { row -> row.map { it * 0.9 }.toTypedArray() }.toTypedArray())
+            val written = projectFixture!!.binWriter.writeBatchToDraft(listOf(definition to lower))
+            assertTrue(written is BinWriteOutcome.Success, "$written")
+
+            click("rail-sub-Simulate")
+            awaitTag("sim-kpi-boost", timeoutMs = 60_000)
+            awaitTag("sim-prediction", timeoutMs = 60_000)
+            // The log ran map switch 2 on ethanol.
+            onNodeWithTag("sim-ds1-slot-2").assertIsSelected()
+
+            click("sim-ds1-slot-3")
+            waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithTag("sim-prediction").fetchSemanticsNodes().isEmpty() }
+            assertChartHasData("sim-chart-pull")
+            click("sim-ds1-slot-2")
+            awaitTag("sim-prediction", timeoutMs = 60_000)
         }
     }
 

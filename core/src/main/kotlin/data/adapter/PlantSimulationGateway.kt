@@ -71,16 +71,13 @@ class PlantSimulationGateway : SimulationGateway {
             ecuModule.mapCatalog.hasActiveMapSwitchCalibration(baseMaps) ||
             ecuModule.mapCatalog.hasActiveMapSwitchCalibration(candMaps)
 
-        val effectiveDs1Label = if (
-            request.ds1SwitchAutoDetect &&
-            ecuModule.writeTargetPolicy.supportsMapSwitching &&
-            samples.isNotEmpty() &&
-            hasSwitchCal
-        ) {
-            detectDs1MapSwitchLabel(samplesByLog, request.ds1MapSwitchLabel)
-        } else {
-            request.ds1MapSwitchLabel
-        }
+        // Where no map is switched, the slot changes nothing and is never a what-if.
+        val switchesMaps = ecuModule.writeTargetPolicy.supportsMapSwitching && hasSwitchCal
+        // A request that leaves the slot to the logs names what to run where they give none; a hand-picked one does not.
+        val unlogged = if (request.ds1SwitchAutoDetect) request.ds1MapSwitchLabel else UNLOGGED_DS1_LABEL
+        val loggedDs1Label = if (switchesMaps) detectDs1MapSwitchLabel(samplesByLog, unlogged) else null
+        val effectiveDs1Label =
+            if (request.ds1SwitchAutoDetect && loggedDs1Label != null) loggedDs1Label else request.ds1MapSwitchLabel
 
         val baseSnap = snapshotOf(request, request.baseChoice, baseMaps, "Base BIN", effectiveDs1Label)
         val candSnap = snapshotOf(request, request.candidateChoice, candMaps, "Active BIN", effectiveDs1Label)
@@ -96,7 +93,9 @@ class PlantSimulationGateway : SimulationGateway {
             targetLoadOverridePct = request.targetLoadOverridePct
         )
 
-        return ClosedLoopEngineSimulator.compareBins(plant, baseSnap, candSnap, cond)
+        val asLogged = cond.gear == plant.summary.dominantGear &&
+            (loggedDs1Label == null || effectiveDs1Label == loggedDs1Label)
+        return ClosedLoopEngineSimulator.compareBins(plant, baseSnap, candSnap, cond).copy(asLogged = asLogged)
     }
 
     private fun snapshotOf(
@@ -245,5 +244,6 @@ class PlantSimulationGateway : SimulationGateway {
     private companion object {
         /** How many revisions the simulator is checked against. */
         const val HELD_OUT_REVISIONS = 6
+        const val UNLOGGED_DS1_LABEL = "Gasoline 0"
     }
 }

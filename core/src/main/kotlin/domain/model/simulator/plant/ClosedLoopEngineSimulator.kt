@@ -168,7 +168,9 @@ data class BinComparisonResult(
     val candidateResult: PullSimulationResult,
     val mapChanges: List<MapChangeSummary>,
     val knockAudit: List<KnockRiskAssessment>,
-    val highlights: List<String>
+    val highlights: List<String>,
+    /** False when the pull ran in another gear or DS1 map slot than the logs give: a what-if. */
+    val asLogged: Boolean = true
 )
 
 /**

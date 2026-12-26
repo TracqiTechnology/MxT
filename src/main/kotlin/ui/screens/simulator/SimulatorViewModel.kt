@@ -73,7 +73,10 @@ data class SimulatorUiState(
     val isRunning: Boolean = false,
     val errorMessage: String? = null,
     val comparison: BinComparisonResult? = null,
-    /** Set only when [comparison] is the draft against the revision it came from, under the logs' own conditions. */
+    /**
+     * Set only when [comparison] is the draft against the revision it came from, under the logs' own conditions, gear
+     * and DS1 map slot.
+     */
     val prediction: DraftPrediction? = null,
     val absoluteBoost: Boolean = false,
     val accuracy: AccuracyCheck = AccuracyCheck.NotPossible
@@ -428,7 +431,7 @@ class SimulatorViewModel(
                             _uiState.update {
                                 it.copy(
                                     comparison = result,
-                                    prediction = if (predicts && result.mapChanges.isNotEmpty()) {
+                                    prediction = if (predicts && result.asLogged && result.mapChanges.isNotEmpty()) {
                                         DraftPrediction.of(
                                             result.baseResult.steps, result.candidateResult.steps,
                                             EcuModules.forPlatform(request.platform).physics.usesAdaptiveVeModel
