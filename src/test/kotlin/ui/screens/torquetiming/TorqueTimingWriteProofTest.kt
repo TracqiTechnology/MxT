@@ -1,5 +1,7 @@
 package ui.screens.torquetiming
 
+import kotlinx.coroutines.test.TestScope
+import data.parser.xdf.TableDefinition
 import data.adapter.FileBinWriteGateway
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
@@ -89,6 +91,23 @@ class TorqueTimingWriteProofTest {
         return koinApp to (ttVm to cal)
     }
 
+    /** The file read again, as the app reads it after a write: no pill offers another. */
+    private fun TestScope.nothingLeftToWrite(ttVm: TorqueTimingViewModel, cal: FakeCalibrationRepository, xdf: File, bin: File) {
+        val (_, defs) = FileInputStream(xdf).use { XdfParser.parseToList(it) }
+        val tables = FileInputStream(bin).use { BinParser.parseToList(it, defs) }
+        fun read(map: Pair<TableDefinition, Map3d>) = tables.first { it.first == map.first }
+        cal.slotMaps.entries.forEach { it.setValue(read(it.value)) }
+        cal.updateState { it.copy(tables = tables, tableDefinitions = defs, mapSelectionVersion = it.mapSelectionVersion + 1) }
+        advanceUntilIdle()
+        for (pill in TorqueTimingPill.entries) {
+            ttVm.selectPill(pill)
+            advanceUntilIdle()
+            ttVm.requestWrite()
+            advanceUntilIdle()
+            assertNull(ttVm.uiState.value.pendingWrite, "after the write, $pill offers another")
+        }
+    }
+
     @Test
     fun `me7 single-cell KFZW edit changes only that 1 byte plus checksums`(@TempDir tmp: File) = runTest {
         val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
@@ -133,6 +152,7 @@ class TorqueTimingWriteProofTest {
             assertEquals(listOf(cellOffset), nonCs, "Only KFZW[$targetRow][$targetCol] byte may change")
             val expectedRaw = (origRaw - 2) and 0xFF // 1.5 deg / 0.75 deg per count = 2 counts
             assertEquals(expectedRaw, after[cellOffset].toInt() and 0xFF)
+            nothingLeftToWrite(ttVm, cal, xdf, draftBin)
         } finally {
             koinApp.close()
         }
@@ -182,6 +202,7 @@ class TorqueTimingWriteProofTest {
             val changed = oracle.assertWritten(draftBin.readBytes(), "ME7 full target write")
             val named = listOf("KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2", "KFZW", "KFZW2", "KFMDS", "KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP", "MDNORM", "KFMI_UM")
             assertEquals(emptyList(), named - changed.toSet(), "maps the target left as they were")
+            nothingLeftToWrite(ttVm, cal, xdf, draftBin)
         } finally {
             koinApp.close()
         }
@@ -245,6 +266,7 @@ class TorqueTimingWriteProofTest {
             assertEquals(emptyList(), changed.filter { it in kfzwOwn }, "KFZW and its load axis stay byte-identical")
             val iop = raw.first { it.name == "KFMIOP" }
             assertTrue(iop.otherAxis(after).values(after).flatten().last() > iop.otherAxis(before).values(before).flatten().last())
+            nothingLeftToWrite(ttVm, cal, xdf, draftBin)
         } finally {
             koinApp.close()
         }
@@ -292,6 +314,7 @@ class TorqueTimingWriteProofTest {
             val changed = oracle.assertWritten(draftBin.readBytes(), "MED9 full target write")
             val named = listOf("KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2", "KFZW_0_A", "KFZW_1_A", "KFZW_2_A").map { one(it).name }
             assertEquals(emptyList(), named - changed.toSet(), "maps the target left as they were")
+            nothingLeftToWrite(ttVm, cal, xdf, draftBin)
         } finally {
             koinApp.close()
         }
@@ -355,6 +378,7 @@ class TorqueTimingWriteProofTest {
                 modes.map { it.name } + switchMaps.map { it.name }
             assertEquals(27, named.size)
             assertEquals(emptyList(), named - changed.toSet(), "maps the target left as they were")
+            nothingLeftToWrite(ttVm, cal, xdf, draftBin)
         } finally {
             koinApp.close()
         }
@@ -479,6 +503,7 @@ class TorqueTimingWriteProofTest {
             assertEquals(48, after[0x153].toInt() and 0xFF, "KFZW[1][1] must encode 13.5 deg as 48")
             val changedOffsets = before.indices.filter { before[it] != after[it] }
             assertEquals(listOf(0x130, 0x153), changedOffsets, "Only the 2 edited bytes may differ in Motronic BIN")
+            nothingLeftToWrite(ttVm, cal, xdf, draftBin)
         } finally {
             koinApp.close()
         }

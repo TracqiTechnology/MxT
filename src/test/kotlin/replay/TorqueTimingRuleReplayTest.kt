@@ -3,6 +3,9 @@ package replay
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithTag
@@ -66,6 +69,36 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
 
     private fun readBinBytes(): ByteArray = draftCar!!.draftBin.readBytes()
 
+    /** After a write the file is what the page shows: no pill offers another. */
+    private fun SkikoComposeUiTest.assertNothingLeftToWrite() {
+        for (pill in listOf("kfmiop", "kfmirl", "kfzwop", "kfzw")) {
+            onNodeWithTag("torque-timing-pill-$pill").performClick()
+            waitForIdle()
+            waitUntil("$pill offers no write", timeoutMillis = 30_000) {
+                onAllNodes(hasText("Write", substring = true) and isEnabled()).fetchSemanticsNodes().isEmpty()
+            }
+        }
+    }
+
+    /**
+     * The whole file against what a write may move: the [named] maps' cells, the axes that moved, the maps that read those
+     * axes, and the followers of a map that was written. Nothing else.
+     */
+    private fun assertAllowed(stock: ByteArray, after: ByteArray, vararg named: String) {
+        fun called(names: List<String>) = xdf.tables.filter { it.name in names }
+        fun changed(name: String) = called(listOf(name)).any { t -> t.z.bytes!!.any { stock[it] != after[it] } }
+        val moved = xdf.tables.flatMap { listOfNotNull(it.x, it.y) }.filter { a -> a.bytes?.any { stock[it] != after[it] } == true }
+        val movedAt = moved.map { it.address }.toSet()
+        val readers = xdf.tables.filter { t -> listOfNotNull(t.x?.address, t.y?.address).any { it in movedAt } }
+        val followers = buildList {
+            if (changed("KFMIOP")) addAll(listOf("KFMIRL", "KFMDS", "MDNORM", "KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP", "KFMI_UM"))
+            if (changed("KFZWOP") || changed("KFZWOP2")) add("KFZW_UM")
+        }
+        val allowed = (called(named.toList()) + readers + called(followers)).flatMap { it.z.bytes?.toList().orEmpty() }.toSet() +
+            moved.flatMap { it.bytes!!.toList() }
+        assertEquals(emptyList(), SweepOracles.nonChecksumChangedOffsets(stock, after).filter { it !in allowed }, "bytes the write may not move")
+    }
+
     private fun rawIopRanges(): List<IntRange> = listOf(kfmiopLoadAxis, kfmiopRpmAxis, kfmiop)
 
     @Test
@@ -99,6 +132,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             waitForIdle()
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
+            assertNothingLeftToWrite()
         }
 
         val after = readBinBytes()
@@ -133,12 +167,14 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             waitForIdle()
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
+            assertNothingLeftToWrite()
         }
 
         val changed = SweepOracles.nonChecksumChangedOffsets(stock, readBinBytes())
         assertTrue(changed.any { it in kfmiopLoadAxis }, "KFMIOP's load axis, which KFZWOP reads, moves")
         assertTrue(changed.any { it in kfmiop }, "KFMIOP is in the write")
         assertTrue(changed.any { it in kfzwop }, "KFZWOP takes the axis in the same write")
+        assertAllowed(stock, readBinBytes(), "KFMIOP")
     }
 
     @Test
@@ -187,6 +223,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             waitForIdle()
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
+            assertNothingLeftToWrite()
         }
 
         val afterKeep = readBinBytes()
@@ -201,6 +238,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
                 "With Keep ticked, KFMIOP must remain byte-identical"
             )
         }
+        assertAllowed(stock, afterKeep, "KFZWOP", "KFMIRL")
     }
 
     @Test
@@ -228,6 +266,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             assertTrue(listed.contains("KFMIOP"), "Expected KFMIOP in shared-axis list: $listed")
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
+            assertNothingLeftToWrite()
         }
 
         val after = readBinBytes()
@@ -235,6 +274,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
         assertTrue(nonCs.any { it in kfmiopLoadAxis }, "Shared load axis must change")
         assertTrue(nonCs.any { it in kfmiop }, "KFMIOP z must be resampled")
         assertTrue(nonCs.any { it in kfmiUm }, "KFMI_UM must follow resampled KFMIOP")
+        assertAllowed(stock, after)
     }
 
     /** The order the two old pages refused with "Write KFMIOP first", though nobody had changed KFMIOP. */
@@ -263,6 +303,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             assertTrue("KFMIOP" in nodeText("shared-axis-affected-list"), "KFMIOP is listed as a resampled sharer")
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
+            assertNothingLeftToWrite()
         }
 
         // KFMIOP holds the torque the file had at each new breakpoint, not the stored target's.
@@ -279,6 +320,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             stock.copyOfRange(irl.first, irl.last + 1), after.copyOfRange(irl.first, irl.last + 1),
             "KFMIRL does not follow a resampled KFMIOP"
         )
+        assertAllowed(stock, after)
     }
 
     /** A reload that takes a pill away for a moment (another BIN, another definition) must not undo the tuner's choice. */

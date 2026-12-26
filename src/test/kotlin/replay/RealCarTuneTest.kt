@@ -483,6 +483,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val step = "Boost ceiling x ${"%.2f".format(Locale.ROOT, factor)}"
             val perLoad = proof.assertTorqueRescaled(step, table, before, after, sensor)
             proof.wrote(step, "KFMIOP", table, before, after, shown, direction = 0, shares = listOfNotNull(requests) + writtenWithTarget(), listed = listed, movesAxes = true, torqueScale = perLoad.takeIf { pair.platform == "ME7" })
+            // A timing map takes KFMIOP's new load target on its axis: where the axis stays, so does the map.
+            // Two listings can stand over one map (an 8-bit and a 16-bit KFZW): an axis of either moves it.
+            val onAMovedAxis = proof.xdf.tables.filter { t -> listOfNotNull(t.x, t.y).any { it.address != null && it.values(before) != it.values(after) } }.map { it.z.address }.toSet()
+            for (timing in writtenWithTarget() - monitorCopies("KFMI_UM", "KFZW_UM").toSet()) {
+                if (timing.z.address !in onAMovedAxis) {
+                    assertEquals(timing.z.values(before), timing.z.values(after), "$name: ${timing.name} changed and no axis of it moved")
+                }
+            }
             proof.wroteAxis(step, "KFMIOP load axis", table.otherAxis(before), before, after, shownLoad, tune.sign)
             awaitApp(CalibrationMapSlot.KFMIOP)
         }
@@ -1401,6 +1409,15 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val listed = confirmWrite()
             awaitPageWriteStatus()
             assertEquals("Written successfully", pageStatus(), "$name: write status")
+            // The file is what the page shows now: no pill offers another write.
+            for (pill in listOf("kfmiop", "kfmirl", "kfzwop", "kfzwop2", "kfzw", "kfzw2")) {
+                val tag = "torque-timing-pill-$pill"
+                if (!exists(tag)) continue
+                press(tag)
+                waitUntil("$name: after the write, $pill offers no other", timeoutMillis = WAIT_MS) {
+                    onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty()
+                }
+            }
             return listed
         }
 
