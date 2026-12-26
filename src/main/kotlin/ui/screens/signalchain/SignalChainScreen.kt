@@ -273,7 +273,7 @@ private fun LinkCard(
     val colors = TqTheme.colors
     val accent = when (link.kicker) {
         SignalChain.Kicker.FIX_FIRST -> colors.coral
-        SignalChain.Kicker.THEN -> colors.amber
+        SignalChain.Kicker.THEN -> colors.warn
         null -> colors.lime
     }
     val step = stepOf(link.id)
@@ -481,11 +481,11 @@ private fun ChainWriteBand(
                                     modifier = Modifier.testTag("sc-logs-${step.step.name}"))
                             }
                             step.reason?.let {
-                                Text(it, style = TqTheme.typography.labelSmall, color = colors.amber,
+                                Text(it, style = TqTheme.typography.labelSmall, color = colors.warn,
                                     modifier = Modifier.testTag("sc-reason-${step.step.name}"))
                             }
                             step.notes.forEach {
-                                Text(it, style = TqTheme.typography.labelSmall, color = colors.amber,
+                                Text(it, style = TqTheme.typography.labelSmall, color = colors.warn,
                                     modifier = Modifier.testTag("sc-note-${step.step.name}"))
                             }
                         }

@@ -67,7 +67,8 @@ fun keptRowsText(handoff: KfmiopHandoff, mapLabel: String): String? {
     }
     val above = handoff.maximum?.let { "above $mapLabel's maximum of ${"%.3f".format(Locale.ROOT, it)} %" }
         ?: "above what $mapLabel stores"
-    return "$rows rpm keep the file's torque: the load asked is $above"
+    val verb = if (handoff.keptRpm.size == 1) "keeps" else "keep"
+    return "$rows rpm $verb the file's torque: the load asked is $above"
 }
 
 /**

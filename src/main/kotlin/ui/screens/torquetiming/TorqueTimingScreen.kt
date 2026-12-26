@@ -364,7 +364,7 @@ private fun SignalChainKfmiopNotice(handoff: KfmiopHandoff, mapLabel: String, on
     ) {
         Kicker("From Signal Chain")
         keptRowsText(handoff, mapLabel)?.let {
-            Text(it, style = TqTheme.typography.bodyMedium, color = TqTheme.colors.amber,
+            Text(it, style = TqTheme.typography.bodyMedium, color = TqTheme.colors.warn,
                 modifier = Modifier.testTag("torque-timing-kept-rows"))
         }
         TqLink("Take back", onClick = onTakeBack, modifier = Modifier.testTag("torque-timing-take-back"))
