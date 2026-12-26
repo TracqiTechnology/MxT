@@ -498,7 +498,6 @@ object KfprgSolver {
 
         val minRpm = wotEntries.minOf { it.rpm }
         val maxRpm = wotEntries.maxOf { it.rpm }
-        if (maxRpm - minRpm < rpmBinWidth) return Bins(null)
 
         val rpmBreakpoints = mutableListOf<Double>()
         var r = (minRpm / rpmBinWidth).toInt() * rpmBinWidth + rpmBinWidth / 2
@@ -506,8 +505,6 @@ object KfprgSolver {
             rpmBreakpoints.add(r)
             r += rpmBinWidth
         }
-
-        if (rpmBreakpoints.size < 2) return Bins(null)
 
         // Solve scalar for comparison
         val scalarResult = solveScalar(wotEntries, kfurl, kfpbrkMap, searchRange, steps)
@@ -564,7 +561,10 @@ object KfprgSolver {
             }
         }
 
-        if (perRpmValues.size < 2 || totalSamples == 0) return Bins(null, fittedBins, limitHpa)
+        // A narrow span can still cross a bin boundary. Keep its limit evidence even without a per-RPM curve.
+        if (maxRpm - minRpm < rpmBinWidth || perRpmValues.size < 2 || totalSamples == 0) {
+            return Bins(null, fittedBins, limitHpa)
+        }
 
         val perRpmRmse = sqrt(totalPerRpmSqError / totalSamples)
         val scalarRmse = sqrt(totalScalarSqError / totalSamples)

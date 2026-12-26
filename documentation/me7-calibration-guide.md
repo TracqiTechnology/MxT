@@ -946,7 +946,7 @@ Log these channels simultaneously across various RPM and load conditions (idle, 
 - KFPRG keeps the file's offsets between cam rows. Where that would put a cell below 0 hPa, KFPRG is not offered. Nothing is clamped: a cell the table cannot hold is refused at the write
 - KFURL is always the open file's. Without one there is no fit and no line on the chart
 - VE Model keeps its own choice of logs, apart from the Optimizer's
-- KFPRG is fitted to what is left after KFURL's shape over engine speed, and KFPBRK to what is left after the KFURL and KFPRG the write holds, so one write does not correct the same error twice. A KFPBRK row within 2% of the file stays as it is. With `pssol_w`, only rows where boost tracked it within 30 mbar correct KFPBRK; without any, or without the signal, every row is used
+- KFPRG is fitted to what is left after KFURL's shape over engine speed, and KFPBRK to what is left after the KFURL and KFPRG the write holds, so one write does not correct the same error twice. When boost tracks `pssol_w` within 30 mbar, only the matching samples correct KFPBRK and each map row within 2% of the file stays as it is. With no matching samples or no `pssol_w`, every sample is used and the whole map stays as it is if all corrections are within 2%
 - Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. A hand edit can still be written
 - A fit needs 20 usable samples
 - Logs from a 5120 hPa sensor put the page in 5120 mode, whatever the car's setting

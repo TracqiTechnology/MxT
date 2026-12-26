@@ -307,6 +307,17 @@ class KfprgSolverTest {
     }
 
     @Test
+    fun `adjacent populated rpm bins at opposite limits are refused even with a narrow rpm span`() {
+        val adjacent = twoBins(-200.0, 600.0).mapIndexed { index, entry ->
+            entry.copy(rpm = if (index < 12) 2450.0 else 2550.0)
+        }
+
+        val outcome = KfprgSolver.fit(adjacent, kfurl = 0.105)
+
+        assertEquals(KfprgSolver.FitOutcome.AtSearchLimit(0.0, 0.0..400.0), outcome)
+    }
+
+    @Test
     fun `a log of one rpm bin inside the range keeps its single value`() {
         val oneBin = (0 until 24).map { i ->
             val ps = 1000.0 + 50.0 * i
