@@ -550,8 +550,16 @@ private fun captureMe7Documentation() {
         filename = "dialogs/write_confirmation.png",
         waitMs = 600,
         interact = { scene, frame ->
-            scene.clickText("Write", frame)
+            // A higher sensor and boost ceiling than the file's, so that KFMIOP has something to write.
+            scene.setTagText("kfmiop-target-map-pressure", "2550", frame)
+            scene.setTagText("kfmiop-target-boost-pressure", "2100", frame)
             renderFor(scene, 500) { frame[0]++ }
+            // The band's button, "Write ... to Rev. 1".
+            scene.clickTextInTag("torque-timing-write-band", "to Rev.", frame, exact = false)
+            renderFor(scene, 500) { frame[0]++ }
+            check(scene.allNodes().any { node -> node.nodeTexts().any { it.endsWith("to Rev. 1?") } }) {
+                "No write question: " + scene.allNodes().flatMap { it.nodeTexts() }.filter { "Rev." in it || "Nm" in it }
+            }
         },
     ) {
         AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
