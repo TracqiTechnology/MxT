@@ -871,7 +871,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = 60_000L) { exists("sim-kpi-boost") }
                 // Switch Base BIN picker to Stock R0 so we compare full Stock R0 -> 900 HP R2!
                 click("sim-base-picker")
-                onNode(hasText("Rev. 0", substring = true) and hasClickAction()).performClick()
+                // The logs line under the bar also opens a dialog and names a revision: pick the menu item, not it.
+                onNode(hasText("Rev. 0", substring = true) and hasClickAction() and !hasTestTag("tool-logs-label")).performClick()
                 waitForIdle()
                 waitUntil(timeoutMillis = 60_000L) {
                     exists("sim-plant-status") && textUnder("sim-plant-status").contains("Boost RMSE") &&

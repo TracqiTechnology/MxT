@@ -28,6 +28,7 @@ import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.ComposeInteractions.editCell
 import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.toolLogsLabel
 import replay.TunerSession404e.allTexts
 import replay.TunerSession404e.textUnder
 import support.PrivateTestData
@@ -527,16 +528,27 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             waitForTag("ldrpid-nonlinear-root", timeoutMs = WAIT_MS)
 
             finishDraftAndWait("R3 LDRPID")
-            waitUntil(timeoutMillis = WAIT_MS) { !exists("ldrpid-nonlinear-root") }
+            // R3 has no log of its own and agrees with the others, so LDRPID keeps pooling theirs: what it shows
+            // is derived from the logs its line names, not left over. (6A and 6B cover tools that read one revision.)
+            waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel()?.contains("revisions") == true }
+            waitForTag("ldrpid-nonlinear-root", timeoutMs = WAIT_MS)
 
             // 6D. Create draft R4 from 0-log R3, load bad PLSOL log onto R3 -> plsol-log-problem appears ->
             //     Finish R4 (0 logs) while staying on PLSOL -> plsol-log-problem must disappear!
             createDraftAndWait()
             openStep(CalibrationStepId.BOOST_REQUEST)
             importOnTool(chooser, listOf(badPlsolLog), revision = 3)
+            // PLSOL pools the revisions, and good logs raise no problem: pick the bad one alone for R3.
+            click("tool-logs-change")
+            waitForTag("change-logs-all-check")
+            click("change-logs-all-check")
+            click("change-logs-expand-3")
+            click("change-logs-check-R3/empty_plsol.csv")
+            click("change-logs-apply")
             waitForTag("plsol-log-problem", timeoutMs = WAIT_MS)
 
             finishDraftAndWait("R4 PLSOL")
+            // The pick was R3's: R4 reads its pool again, and nothing of the picked log's problem may stay.
             waitUntil(timeoutMillis = WAIT_MS) { !exists("plsol-log-problem") }
         }
     }

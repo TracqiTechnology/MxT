@@ -670,7 +670,8 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = 60_000L) { exists("sim-kpi-boost") }
                 // Switch Base BIN picker from R1 to Stock R0 so we diff the full Stock -> 900 HP build (incl. R1 MLHFM)!
                 click("sim-base-picker")
-                onNode(hasText("Rev. 0", substring = true) and hasClickAction()).performClick()
+                // The logs line under the bar also opens a dialog and names a revision: pick the menu item, not it.
+                onNode(hasText("Rev. 0", substring = true) and hasClickAction() and !hasTestTag("tool-logs-label")).performClick()
                 waitForIdle()
                 waitUntil(timeoutMillis = 60_000L) {
                     exists("sim-changed-maps") && textUnder("sim-changed-maps").contains("MLHFM")
