@@ -102,7 +102,9 @@ data class OptimizerBoostMaps(
             val turned = EcuCalibrationSnapshot.isRpmOnXAxis(analysed)
             val loadAxis = if (turned) analysed.yAxis else analysed.xAxis
             // A 5120 file's axis is analysed at twice what it stores; both read the same words, so the ratio is exact.
-            val factor = if (scaleX) loadAxis.last() / delta.current.xAxis.last() else 1.0
+            // A table listed without axis values has no scale to restate.
+            val own = delta.current.xAxis.lastOrNull()?.takeIf { it != 0.0 }
+            val factor = if (scaleX && own != null) (loadAxis.lastOrNull() ?: own) / own else 1.0
             fun restated(map: Map3d): Map3d {
                 val scaled = if (factor == 1.0) map
                 else Map3d(Array(map.xAxis.size) { map.xAxis[it] * factor }, map.yAxis, map.zAxis)
