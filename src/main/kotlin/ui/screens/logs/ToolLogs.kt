@@ -134,7 +134,7 @@ enum class LogTool(
     val everyRevision: Boolean = false,
 ) {
     LDRPID("ldrpid", "LDRPID", LogConsumer.LDRPID),
-    OPTIMIZER("optimizer", "Signal Chain", LogConsumer.OPTIMIZER),
+    OPTIMIZER("optimizer", "Optimizer", LogConsumer.OPTIMIZER),
     VE_MODEL("ve-model", "VE Model", LogConsumer.OPTIMIZER),
     FUEL_TRIM("fuel-trim", "Fuel trim", LogConsumer.FUEL_TRIM),
     PLSOL("plsol", "PLSOL", LogConsumer.PLSOL),

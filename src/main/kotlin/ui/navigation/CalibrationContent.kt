@@ -38,7 +38,7 @@ import ui.screens.kfvpdksd.KfvpdksdScreen
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.me7maps.Me7ProtectionScreen
 import ui.screens.openloop.OpenLoopScreen
-import ui.screens.signalchain.SignalChainScreen
+import ui.screens.optimizer.OptimizerScreen
 import ui.screens.plsol.PlsolScreen
 import ui.screens.torquetiming.TorqueTimingScreen
 import ui.screens.vemodel.VeModelScreen
@@ -116,7 +116,7 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                     CalibrationStepId.VE_MODEL -> VeModelScreen()
                     CalibrationStepId.ALPHA_N -> WdkugdnScreen()
                     CalibrationStepId.TORQUE_TIMING -> TorqueTimingScreen(navState = navState)
-                    CalibrationStepId.SIGNAL_CHAIN -> SignalChainScreen()
+                    CalibrationStepId.SIGNAL_CHAIN -> OptimizerScreen(initialTab = "Signal chain")
                     CalibrationStepId.BOOST_REQUEST -> PlsolScreen(initialTab = navState.plsolTab)
                     CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()
                     CalibrationStepId.BOOST_CONTROL -> LdrpidScreen()
