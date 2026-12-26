@@ -201,8 +201,8 @@ class ThrottleW10ReplayTest {
     }
 
     /**
-     * Writes WDKUGDN for [case] from the screen and checks the BIN against the hand derivation (#161). The WDKUGDN screen
-     * shows only the calculated output, never the stored map, so the re-read is checked on the maps the app parsed.
+     * Writes WDKUGDN for [case] from the screen and checks the BIN against the hand derivation (#161). The stored map is
+     * checked on the maps the app parsed, the calculated one on screen.
      * Returns the BIN after the write.
      */
     private fun ComposeUiTest.writeWdkugdn(
@@ -224,7 +224,7 @@ class ThrottleW10ReplayTest {
 
     /** The output row against the derived percentages, to the two decimals the grid shows. */
     private fun ComposeUiTest.assertWdkugdnOutput(what: String, case: WdkCase) {
-        val shown = grid("wdkugdn-output", 1, 12)[0]
+        val shown = grid("wdkugdn-calculated", 1, 12)[0]
         ThrottleW10.WDK_COLUMNS.forEachIndexed { i, column ->
             assertEquals(case.percent[i], shown[column].toDouble(), 0.0051, "$what: WDKUGDN[$column] (shown ${shown[column]})")
         }
@@ -687,13 +687,14 @@ class ThrottleW10ReplayTest {
     // ── MED9 ──────────────────────────────────────────────────────────────
 
     @Test
-    fun `MED9 WDKUGDN says KFWDKMSN is not configured and writes nothing`() = med9 { s ->
+    fun `MED9 WDKUGDN names the maps the definition lacks, shows the file's map read-only and writes nothing`() = med9 { s ->
         val stock = s.bytes()
         app(FakeFileChooser()) {
             openStep(CalibrationStepId.ALPHA_N)
-            onNodeWithText("KFWDKMSN map:").assertExists()
-            onNodeWithText("Not configured").assertExists()
-            onNodeWithText("No data available. Ensure WDKUGDN and KFWDKMSN map definitions are configured.").assertExists()
+            onNodeWithText("KFURL, KFPRG, KUMSRL and KFWDKMSN are not in this definition").assertExists()
+            onNodeWithTag("wdkugdn-inputs-open-setup").assertExists()
+            onNodeWithTag("wdkugdn-original-root").assertExists()
+            onNodeWithTag("wdkugdn-calculated-root").assertDoesNotExist()
             onNodeWithText("Write WDKUGDN to Rev. 1").assertIsNotEnabled()
         }
         assertContentEquals(stock, s.bytes(), "nothing was written")

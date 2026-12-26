@@ -280,8 +280,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
                 // ── STEP 2: WDKUGDN (ME7 FR DAMOS #192 calculation on stock BIN before non-cam logs enter R0) ──
                 openStep(CalibrationStepId.ALPHA_N)
-                waitForTag("wdkugdn-output-cell-0-0")
-                val wdkShown = grid("wdkugdn-output", 1, 12)[0]
+                waitForTag("wdkugdn-calculated-cell-0-0")
+                val wdkShown = grid("wdkugdn-calculated", 1, 12)[0]
                 ThrottleW10.WDK_COLUMNS.forEachIndexed { i, col ->
                     assertEquals(ThrottleW10.WDK_FR.percent[i], wdkShown[col].toDouble(), 0.0051, "Step 2 WDKUGDN[$col]")
                 }

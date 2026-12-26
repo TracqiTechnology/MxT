@@ -274,6 +274,16 @@ object Me7ProtectionMaps {
         TABGBTS("TABGBTS", "TABGBTS (°C)", "Exhaust-gas temperature threshold activating KFLBTS", isFuelingGroup = true)
     }
 
+    /**
+     * Raw limit-table editors hosted in `Tools -> Limit Maps`.
+     *
+     * Excludes `KFTARX` (calculated on Intake Temp) and `KFMIZUFIL` (calculated on Torque Monitor),
+     * while keeping them in [Me7MapSpec] for `:ecu-me7` canonical map resolution.
+     */
+    val LIMIT_MAP_SPECS: List<Me7MapSpec> = Me7MapSpec.entries.filterNot {
+        it == Me7MapSpec.KFTARX || it == Me7MapSpec.KFMIZUFIL
+    }
+
     private val PRESSURE_UNIT_TOKEN_REGEX = Regex("""(?<![a-z])(psi|m?bar)(?![a-z])""", RegexOption.IGNORE_CASE)
 
     /** True when [d] is a codeword, RAM address pointer, or standalone X/Y axis view rather than a calibration map. */

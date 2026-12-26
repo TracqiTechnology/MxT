@@ -2,6 +2,8 @@ package domain.model.optimizer
 
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.me7.Hack5120Mode
+import domain.model.me7.Me7ProtectionMaps
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -109,6 +111,227 @@ object KfprgSolver {
         return null
     }
 
+    /** Every `KFPRG` map definition in [mapList] (excluding axis/codeword tables). */
+    fun kfprgCandidates(mapList: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> =
+        mapList.filter { (d, m) ->
+            if (m.zAxis.isEmpty() || Me7ProtectionMaps.isAxisOrPointerTable(d)) return@filter false
+            val tn = d.tableName.trim()
+            tn.equals("KFPRG", ignoreCase = true) ||
+                tn.startsWith("KFPRG_", ignoreCase = true) ||
+                tn.startsWith("KFPRG ", ignoreCase = true) ||
+                tn.startsWith("[KFPRG]", ignoreCase = true)
+        }
+
+    /** Which `KFPRG` table to read: assigned in Setup, the single definition, none, or ambiguous (`DefinedTwice`). */
+    fun selectKfprg(
+        mapList: List<Pair<TableDefinition, Map3d>>,
+        assigned: Pair<TableDefinition, Map3d>?
+    ): KfurlSelection<Pair<TableDefinition, Map3d>> = KfurlSelection.of(kfprgCandidates(mapList), assigned)
+
+    /**
+     * Physical hPa -> table display unit multiplier for writing/reading `KFPRG` (`tableValue = physicalHpa * scale`).
+     *
+     * - `0.5`: 5120 mode on a native-scale `KFPRG` XDF (ECU holds half-pressure hPa).
+     * - `2.0`: stock sensor viewed through a 5120-scaled `KFPRG` XDF (view doubles raw counts).
+     * - `1.0`: stock mode with native XDF, or 5120 mode with 5120-scaled XDF.
+     */
+    fun physicalToTableScale(
+        kfprgDef: TableDefinition,
+        kfurlPair: Pair<TableDefinition, Map3d>?,
+        hack5120: Boolean
+    ): Double {
+        val is5120View = Hack5120Mode.is5120ScaledKfprg(kfprgDef)
+        val stockBehind5120 = kfurlPair != null && Hack5120Mode.isStockSensorBehind5120View(kfurlPair, hack5120)
+        return when {
+            hack5120 && !is5120View -> 0.5
+            stockBehind5120 && is5120View -> 2.0
+            else -> 1.0
+        }
+    }
+
+    /** Structured outcome of fitting `KFPRG` so callers distinguish search-limit refusals from insufficient data. */
+    sealed interface FitOutcome {
+        data class Fitted(val result: SolverResult) : FitOutcome
+        data class AtSearchLimit(
+            val boundaryHpa: Double,
+            val range: ClosedFloatingPointRange<Double>
+        ) : FitOutcome
+        data object InsufficientData : FitOutcome
+    }
+
+    /**
+     * Fit `KFPRG` over [searchRange], returning [FitOutcome.AtSearchLimit] when the scalar optimum lands at
+     * either end of the range (`0` or `400 hPa`, issues `#221`, `#300`, `#315`), or when an rpm bin's does and
+     * fewer than two bins remain inside it, or [FitOutcome.InsufficientData] when fewer than 20 rows are available.
+     */
+    fun fit(
+        wotEntries: List<OptimizerCalculator.WotLogEntry>,
+        kfurl: Double = 0.106,
+        kfpbrkMap: Map3d? = null,
+        searchRange: ClosedFloatingPointRange<Double> = DEFAULT_SEARCH_RANGE,
+        steps: Int = DEFAULT_STEPS,
+        rpmBinWidth: Double = 500.0,
+        currentKfprg: Double = DEFAULT_KFPRG
+    ): FitOutcome {
+        if (wotEntries.size < 20) return FitOutcome.InsufficientData
+
+        val scalar = solveScalar(wotEntries, kfurl, kfpbrkMap, searchRange, steps, currentKfprg)
+        if (scalar.atLimit) {
+            return FitOutcome.AtSearchLimit(scalar.optimalKfprg, searchRange)
+        }
+
+        val bins = solveBins(wotEntries, kfurl, kfpbrkMap, searchRange, steps, rpmBinWidth)
+        // Errors that oppose each other over rpm meet inside the range when pooled: without two bins that fit,
+        // there is no curve to write, and one value for all of them would be none of theirs.
+        if (bins.limitHpa != null && bins.fittedBins < 2) {
+            return FitOutcome.AtSearchLimit(bins.limitHpa, searchRange)
+        }
+        val perRpmResult = bins.perRpm
+        return FitOutcome.Fitted(
+            SolverResult(
+                optimalKfprg = scalar.optimalKfprg,
+                rmse = scalar.rmse,
+                errorReductionPercent = scalar.errorReductionPercent,
+                sensitivityCurve = scalar.sensitivityCurve,
+                perRpmKfprg = perRpmResult,
+                baselineRmse = scalar.baselineRmse
+            )
+        )
+    }
+
+    /** Fit `KFPRG` directly from [KfurlSolver.MeasuredPressureSample] rows (shared by `VE Model` and `AlphaNDiagnostic`). */
+    fun fitFromMeasuredPressure(
+        samples: List<KfurlSolver.MeasuredPressureSample>,
+        kfurl: Double = 0.106,
+        kfpbrkMap: Map3d? = null,
+        searchRange: ClosedFloatingPointRange<Double> = DEFAULT_SEARCH_RANGE,
+        steps: Int = DEFAULT_STEPS,
+        rpmBinWidth: Double = 500.0,
+        currentKfprg: Double = DEFAULT_KFPRG
+    ): FitOutcome {
+        val entries = samples.map { s ->
+            OptimizerCalculator.WotLogEntry(
+                rpm = s.rpm,
+                requestedLoad = s.actualLoadPct,
+                actualLoad = s.actualLoadPct,
+                requestedMap = s.manifoldPressureHpa,
+                actualMap = s.manifoldPressureHpa,
+                barometricPressure = s.baroHpa,
+                wgdc = 0.0,
+                throttleAngle = s.throttleDeg,
+                intakeAirTemp = s.iatC
+            )
+        }
+        return fit(entries, kfurl, kfpbrkMap, searchRange, steps, rpmBinWidth, currentKfprg)
+    }
+
+    /** What [buildSuggestedMap] makes of a fit: the map, or the first cell that would be below 0 hPa. */
+    sealed interface Suggestion {
+        data class Built(val map: Map3d) : Suggestion
+        data class BelowZero(val rpm: Double, val hpa: Double) : Suggestion
+    }
+
+    /**
+     * Build a suggested `KFPRG` [Map3d] on [currentMap]'s exact axes from a valid [SolverResult].
+     *
+     * - Interpolates per-RPM fitted `KFPRG` across RPM breakpoints (falling back to [SolverResult.optimalKfprg]
+     *   when fewer than 2 interior RPM bins fitted).
+     * - Preserves `0.0` disabled cells untouched.
+     * - For 2D `cam × RPM` (or `RPM × cam`) maps, preserves each cam row's additive physical offset relative to
+     *   the first active cam row (`cam = 0 °KW`), before applying [kfprgZScale].
+     * - Nothing is clamped. A cell above 400 hPa (the end of the fit's search, not of the table) is kept as computed,
+     *   and the writer refuses what the table cannot encode. A cell below 0 hPa gives [Suggestion.BelowZero].
+     * - [kfprgZScale] is the physical-to-table multiplier ([physicalToTableScale]): `0.5` for 5120 on native XDF,
+     *   `2.0` for stock sensor on 5120-scaled XDF, `1.0` otherwise.
+     */
+    fun buildSuggestedMap(
+        currentMap: Map3d,
+        result: SolverResult,
+        kfprgZScale: Double = 1.0
+    ): Suggestion {
+        val z = currentMap.zAxis
+        if (z.isEmpty() || z[0].isEmpty()) return Suggestion.Built(Map3d(currentMap))
+
+        val scale = if (kfprgZScale.isFinite() && kfprgZScale > 0.0) kfprgZScale else 1.0
+        val sortedPerRpm = result.perRpmKfprg?.rpmValues?.sortedBy { it.first }
+        val scalarPhysical = result.optimalKfprg
+
+        fun interpPhysical(rpm: Double): Double {
+            if (sortedPerRpm == null || sortedPerRpm.size < 2) return scalarPhysical
+            if (rpm <= sortedPerRpm.first().first) return sortedPerRpm.first().second
+            if (rpm >= sortedPerRpm.last().first) return sortedPerRpm.last().second
+            for (i in 0 until sortedPerRpm.size - 1) {
+                val (r0, v0) = sortedPerRpm[i]
+                val (r1, v1) = sortedPerRpm[i + 1]
+                if (rpm in r0..r1) {
+                    val t = if (r1 > r0) (rpm - r0) / (r1 - r0) else 0.0
+                    return v0 + t * (v1 - v0)
+                }
+            }
+            return scalarPhysical
+        }
+
+        val isScalar = z.size == 1 && z[0].size == 1
+        val isRowMap = z.size == 1 && z[0].size > 1
+        val isColMap = z.size > 1 && z[0].size == 1
+        val xMax = currentMap.xAxis.maxOrNull() ?: 0.0
+        val newZ = Array(z.size) { z[it].copyOf() }
+
+        when {
+            isScalar -> {
+                if (z[0][0] != 0.0) newZ[0][0] = scalarPhysical * scale
+            }
+            isRowMap -> {
+                val rpmAxis = currentMap.xAxis
+                for (col in rpmAxis.indices) {
+                    if (z[0][col] == 0.0) continue
+                    newZ[0][col] = interpPhysical(rpmAxis[col]) * scale
+                }
+            }
+            isColMap -> {
+                val rpmAxis = currentMap.yAxis
+                for (row in rpmAxis.indices) {
+                    if (z[row][0] == 0.0) continue
+                    newZ[row][0] = interpPhysical(rpmAxis[row]) * scale
+                }
+            }
+            xMax > 200.0 -> {
+                // RPM on x-axis (columns), cam angle on y-axis (rows) — stock 551M layout.
+                val rpmAxis = currentMap.xAxis
+                for (col in rpmAxis.indices) {
+                    val basePhysical = interpPhysical(rpmAxis[col])
+                    val refRow = z.indices.firstOrNull { r -> z[r][col] != 0.0 } ?: continue
+                    val refCurrentPhysical = z[refRow][col] / scale
+                    for (row in z.indices) {
+                        if (z[row][col] == 0.0) continue
+                        val camOffsetPhysical = (z[row][col] / scale) - refCurrentPhysical
+                        val nextPhysical = basePhysical + camOffsetPhysical
+                        if (nextPhysical < 0.0) return Suggestion.BelowZero(rpmAxis[col], nextPhysical)
+                        newZ[row][col] = nextPhysical * scale
+                    }
+                }
+            }
+            else -> {
+                // RPM on y-axis (rows), cam angle on x-axis (columns).
+                val rpmAxis = currentMap.yAxis
+                for (row in rpmAxis.indices) {
+                    val basePhysical = interpPhysical(rpmAxis[row])
+                    val refCol = z[row].indices.firstOrNull { c -> z[row][c] != 0.0 } ?: continue
+                    val refCurrentPhysical = z[row][refCol] / scale
+                    for (col in z[row].indices) {
+                        if (z[row][col] == 0.0) continue
+                        val camOffsetPhysical = (z[row][col] / scale) - refCurrentPhysical
+                        val nextPhysical = basePhysical + camOffsetPhysical
+                        if (nextPhysical < 0.0) return Suggestion.BelowZero(rpmAxis[row], nextPhysical)
+                        newZ[row][col] = nextPhysical * scale
+                    }
+                }
+            }
+        }
+
+        return Suggestion.Built(Map3d(currentMap.xAxis.copyOf(), currentMap.yAxis.copyOf(), newZ))
+    }
+
     /**
      * Auto-read KFPRG as a full Map3d from BIN/XDF.
      *
@@ -191,7 +414,8 @@ object KfprgSolver {
         val errorReductionPercent: Double,
         val sensitivityCurve: List<Pair<Double, Double>>,
         /** The best grid point is the first or the last: the optimum is at (or past) the search limit. */
-        val atLimit: Boolean
+        val atLimit: Boolean,
+        val baselineRmse: Double = rmse
     )
 
     private fun solveScalar(
@@ -199,7 +423,8 @@ object KfprgSolver {
         kfurl: Double,
         kfpbrkMap: Map3d?,
         searchRange: ClosedFloatingPointRange<Double>,
-        steps: Int
+        steps: Int,
+        baselineKfprg: Double = DEFAULT_KFPRG
     ): ScalarSolveResult {
         var bestKfprg = DEFAULT_KFPRG
         var bestIndex = -1
@@ -218,13 +443,20 @@ object KfprgSolver {
             }
         }
 
-        // RMSE at default KFPRG for comparison
-        val defaultRmse = computeRmse(wotEntries, kfurl, DEFAULT_KFPRG, kfpbrkMap)
+        // RMSE at baseline KFPRG for comparison
+        val defaultRmse = computeRmse(wotEntries, kfurl, baselineKfprg, kfpbrkMap)
         val errorReduction = if (defaultRmse > 0) {
             ((defaultRmse - bestRmse) / defaultRmse) * 100.0
         } else 0.0
 
-        return ScalarSolveResult(bestKfprg, bestRmse, errorReduction, sensitivityData, bestIndex == 0 || bestIndex == steps)
+        return ScalarSolveResult(
+            bestKfprg,
+            bestRmse,
+            errorReduction,
+            sensitivityData,
+            bestIndex == 0 || bestIndex == steps,
+            baselineRmse = defaultRmse
+        )
     }
 
     /**
@@ -246,12 +478,26 @@ object KfprgSolver {
         searchRange: ClosedFloatingPointRange<Double> = DEFAULT_SEARCH_RANGE,
         steps: Int = DEFAULT_STEPS,
         rpmBinWidth: Double = 500.0
-    ): PerRpmKfprgResult? {
-        if (wotEntries.size < 20) return null
+    ): PerRpmKfprgResult? = solveBins(wotEntries, kfurl, kfpbrkMap, searchRange, steps, rpmBinWidth).perRpm
+
+    /**
+     * What the rpm bins came to: the curve, how many bins that hold rows have an optimum inside the range, and
+     * the end of the range the first of the others stopped at.
+     */
+    private class Bins(val perRpm: PerRpmKfprgResult?, val fittedBins: Int = 0, val limitHpa: Double? = null)
+
+    private fun solveBins(
+        wotEntries: List<OptimizerCalculator.WotLogEntry>,
+        kfurl: Double,
+        kfpbrkMap: Map3d?,
+        searchRange: ClosedFloatingPointRange<Double>,
+        steps: Int,
+        rpmBinWidth: Double
+    ): Bins {
+        if (wotEntries.size < 20) return Bins(null)
 
         val minRpm = wotEntries.minOf { it.rpm }
         val maxRpm = wotEntries.maxOf { it.rpm }
-        if (maxRpm - minRpm < rpmBinWidth) return null
 
         val rpmBreakpoints = mutableListOf<Double>()
         var r = (minRpm / rpmBinWidth).toInt() * rpmBinWidth + rpmBinWidth / 2
@@ -260,8 +506,6 @@ object KfprgSolver {
             r += rpmBinWidth
         }
 
-        if (rpmBreakpoints.size < 2) return null
-
         // Solve scalar for comparison
         val scalarResult = solveScalar(wotEntries, kfurl, kfpbrkMap, searchRange, steps)
 
@@ -269,6 +513,8 @@ object KfprgSolver {
         var totalPerRpmSqError = 0.0
         var totalScalarSqError = 0.0
         var totalSamples = 0
+        var fittedBins = 0
+        var limitHpa: Double? = null
 
         for (rpmCenter in rpmBreakpoints) {
             val binEntries = wotEntries.filter {
@@ -298,8 +544,12 @@ object KfprgSolver {
             }
 
             // The optimum is the end of the search range: not a fit, so the bin has no value.
-            if (bestIndex == 0 || bestIndex == steps) continue
+            if (bestIndex == 0 || bestIndex == steps) {
+                if (limitHpa == null) limitHpa = bestKfprg
+                continue
+            }
 
+            fittedBins++
             perRpmValues.add(rpmCenter to bestKfprg)
             totalPerRpmSqError += bestSqError
             totalSamples += binEntries.size
@@ -311,8 +561,10 @@ object KfprgSolver {
             }
         }
 
-        if (perRpmValues.size < 2) return null
-        if (totalSamples == 0) return null
+        // A narrow span can still cross a bin boundary. Keep its limit evidence even without a per-RPM curve.
+        if (maxRpm - minRpm < rpmBinWidth || perRpmValues.size < 2 || totalSamples == 0) {
+            return Bins(null, fittedBins, limitHpa)
+        }
 
         val perRpmRmse = sqrt(totalPerRpmSqError / totalSamples)
         val scalarRmse = sqrt(totalScalarSqError / totalSamples)
@@ -320,11 +572,15 @@ object KfprgSolver {
             ((scalarRmse - perRpmRmse) / scalarRmse) * 100.0
         } else 0.0
 
-        return PerRpmKfprgResult(
-            rpmValues = perRpmValues,
-            perRpmRmse = perRpmRmse,
-            scalarRmse = scalarRmse,
-            improvementPercent = improvement
+        return Bins(
+            PerRpmKfprgResult(
+                rpmValues = perRpmValues,
+                perRpmRmse = perRpmRmse,
+                scalarRmse = scalarRmse,
+                improvementPercent = improvement
+            ),
+            fittedBins,
+            limitHpa
         )
     }
 
@@ -356,7 +612,9 @@ object KfprgSolver {
         /** KFPRG value → RMSE — for charting sensitivity. */
         val sensitivityCurve: List<Pair<Double, Double>>,
         /** Per-RPM optimal KFPRG values, or null if insufficient data. */
-        val perRpmKfprg: PerRpmKfprgResult?
+        val perRpmKfprg: PerRpmKfprgResult?,
+        /** RMSE at the baseline/current KFPRG before optimization. */
+        val baselineRmse: Double = rmse
     )
 
     /**

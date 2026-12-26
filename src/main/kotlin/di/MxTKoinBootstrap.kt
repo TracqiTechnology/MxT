@@ -50,6 +50,7 @@ import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
+import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
@@ -213,6 +214,10 @@ fun rememberDualInjectionViewModel(): DualInjectionViewModel =
 @Composable
 fun rememberMe7ProtectionViewModel(): Me7ProtectionViewModel =
     rememberCarScopedViewModel("standalone-me7prot")
+
+@Composable
+fun rememberVeModelViewModel(): VeModelViewModel =
+    rememberCarScopedViewModel("standalone-vemodel")
 
 @Composable
 fun rememberWdkugdnViewModel(): WdkugdnViewModel =

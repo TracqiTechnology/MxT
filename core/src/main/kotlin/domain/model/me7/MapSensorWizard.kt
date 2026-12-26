@@ -43,6 +43,28 @@ data class MapSensorScalingResult(
  */
 object MapSensorWizard {
 
+    /**
+     * Top-bar preset pills for the ME7 MAP Sensor page.
+     *
+     * [STOCK] matches the OEM 8D0907551M factory raw words (`34624` / `-420` native, `17312` / `-210` in 5120 mode:
+     * `541.000 hPa/V`, `-16.40625 hPa`) so opening a stock BIN shows zero spurious diff. The bar presets use
+     * real Bosch datasheet calibration points from [PRESETS].
+     */
+    enum class MapSensorPill(
+        val label: String,
+        val tagSuffix: String,
+        val v1: Double,
+        val p1Hpa: Double,
+        val v2: Double,
+        val p2Hpa: Double,
+        val partNumber: String
+    ) {
+        STOCK("Stock", "stock", 0.40, 199.99, 4.65, 2499.24, "Bosch 0 261 230 013 (OEM 551M)"),
+        BAR_2_5("2.5 bar", "2_5", 0.40, 200.0, 4.65, 2500.0, "Bosch 0 261 230 013"),
+        BAR_3_0("3.0 bar", "3_0", 0.40, 200.0, 4.65, 3000.0, "Bosch 0 281 002 401"),
+        BAR_4_0("4.0 bar", "4_0", 0.40, 200.0, 4.65, 4000.0, "Bosch 0 281 002 456")
+    }
+
     val PRESETS: List<MapSensorPreset> = listOf(
         MapSensorPreset(
             name = "Stock 2.5 bar (Bosch 0 261 230 013 / 551M)",
@@ -156,6 +178,42 @@ object MapSensorWizard {
     /** The BIN's `DSLOFS` in the ECU's own hPa, whichever scale the definition shows it in. */
     fun ecuDslofs(offset: Pair<TableDefinition, Map3d>): Double =
         offset.second.zAxis[0][0] * (if (is5120ScaledDslofs(offset.first)) 0.5 else 1.0)
+
+    /**
+     * Physical sensor transfer line `(slopeHpaPerV, offsetHpa)` for the open BIN's `DSLGRAD`/`DSLOFS`.
+     *
+     * In 5120 mode, the ECU stores half-pressure slope and offset in its own units, so physical pressure is `2×`
+     * the ECU values.
+     */
+    fun physicalCurveFromBin(
+        gradPair: Pair<TableDefinition, Map3d>,
+        ofsPair: Pair<TableDefinition, Map3d>,
+        hack5120: Boolean
+    ): Pair<Double, Double> {
+        val factor = if (hack5120) 2.0 else 1.0
+        return (ecuDslgrad(gradPair) * factor) to (ecuDslofs(ofsPair) * factor)
+    }
+
+    /**
+     * Returns the [MapSensorPill] whose ECU `DSLGRAD`/`DSLOFS` matches the open BIN within ~1 raw 16-bit count
+     * (native resolution: `0.015625` hPa/V for `DSLGRAD`, `0.0390625` hPa for `DSLOFS`), or `null` if the BIN
+     * holds a custom sensor (e.g., 5.0 bar or hand-tuned datasheet values).
+     */
+    fun matchingPill(
+        gradPair: Pair<TableDefinition, Map3d>,
+        ofsPair: Pair<TableDefinition, Map3d>,
+        hack5120: Boolean
+    ): MapSensorPill? {
+        val curGrad = ecuDslgrad(gradPair)
+        val curOfs = ecuDslofs(ofsPair)
+        val gradTol = 0.015625 * 1.5
+        val ofsTol = 0.0390625 * 1.5
+        return MapSensorPill.entries.firstOrNull { pill ->
+            val calc = calculate(pill.v1, pill.p1Hpa, pill.v2, pill.p2Hpa, hack5120)
+            abs(calc.ecuDslgradHpaPerV - curGrad) <= gradTol &&
+                abs(calc.ecuDslofsHpa - curOfs) <= ofsTol
+        }
+    }
 
     /**
      * Computes the exact engineering values to write through [gradDef] and [ofsDef] so the

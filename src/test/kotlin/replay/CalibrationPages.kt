@@ -1,5 +1,7 @@
 package replay
 
+import ui.navigation.ToolsTab
+import ui.navigation.CarRailItem
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
@@ -41,7 +43,7 @@ internal fun groupOfStep(step: CalibrationStepId): CalibrationGroupId = when (st
 
 /**
  * Opens calibration [step] through the real rail and step tabs, and optionally selects [view] inside it.
- * Keeps the Optimizer wait (#365) for [CalibrationStepId.SIGNAL_CHAIN] and [CalibrationStepId.VE_MODEL],
+ * Keeps the Optimizer wait (#365) for [CalibrationStepId.SIGNAL_CHAIN],
  * and returns after the rail click when "Setup Required" is showing.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -70,7 +72,7 @@ internal fun ComposeUiTest.openStep(step: CalibrationStepId, view: String? = nul
         }
     }
 
-    if (step == CalibrationStepId.SIGNAL_CHAIN || step == CalibrationStepId.VE_MODEL) {
+    if (step == CalibrationStepId.SIGNAL_CHAIN) {
         waitUntil(timeoutMillis = STEP_WAIT_MS) {
             (onAllNodesWithTag("opt-title").fetchSemanticsNodes().isNotEmpty() ||
                 onAllNodes(hasText("Setup Required")).fetchSemanticsNodes().isNotEmpty()) &&
@@ -83,6 +85,21 @@ internal fun ComposeUiTest.openStep(step: CalibrationStepId, view: String? = nul
     if (view != null) {
         openView(view)
     }
+}
+
+/** Opens Tools -> Limit Maps through the rail and the tool tabs. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.openLimitMaps() {
+    val rail = onNodeWithTag("rail-sub-${CarRailItem.TOOLS.label}")
+    runCatching { rail.performScrollTo() }
+    rail.performClick()
+    waitForIdle()
+    val tab = hasText(ToolsTab.LIMIT_MAPS.label) and hasClickAction()
+    waitUntil(timeoutMillis = STEP_WAIT_MS) { onAllNodes(tab).fetchSemanticsNodes().isNotEmpty() }
+    val node = onAllNodes(tab)[0]
+    runCatching { node.performScrollTo() }
+    node.performClick()
+    waitForIdle()
 }
 
 /**
