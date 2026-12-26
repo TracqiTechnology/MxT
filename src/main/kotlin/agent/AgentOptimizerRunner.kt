@@ -145,6 +145,7 @@ internal object AgentOptimizerRunner {
                     },
                     boostControlMode = boostMode,
                     kfldimxFromSteadyDuty = args.bool("kfldimx_from_steady_duty"),
+                    invertThroughKfldrl = args.bool("invert_through_kfldrl"),
                     boost = boost,
                     boostUnreadable = boostUnreadable,
                     directInjectorFlowCcMin = engine.activeCar()?.setup?.settings?.dualInjection?.directInjectorFlowRateCcMin,

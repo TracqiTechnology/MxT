@@ -103,6 +103,10 @@ class BoostControlOneProposalTest {
         assertOneProposal(stage4, tmp, steady = true)
 
     @Test
+    fun `the tick on the page and invert_through_kfldrl give the same KFLDIMX`(@TempDir tmp: File) =
+        assertOneProposal(s4, tmp, invert = true)
+
+    @Test
     fun `logs that linearize no rpm row get a warning naming kfldimx_from_steady_duty`(@TempDir tmp: File) {
         val files = copies(stage4, tmp)
         val store = File(tmp, "store")
@@ -184,7 +188,9 @@ class BoostControlOneProposalTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun assertOneProposal(car: Car, tmp: File, steady: Boolean = false) {
+    private fun assertOneProposal(car: Car, tmp: File, steady: Boolean = false, invert: Boolean = false) {
+        // Either tick keeps the file's KFLDRL and works out KFLDIMX alone.
+        val kfldimxAlone = steady || invert
         val files = copies(car, tmp)
         val (xdf, bin, logFiles) = files
 
@@ -192,10 +198,12 @@ class BoostControlOneProposalTest {
         val store = File(tmp, "store")
         createStore(store, car, files)
         val results: Map<String, JsonObject> = mapOf(
-            "mxt_optimize" to MxTAgentEngine(store).use { it.optimize(files, null, steady) },
+            "mxt_optimize" to MxTAgentEngine(store).use { it.optimize(files, null, steady, invert) },
             "optimize" to MxTAgentEngine(store).use { engine ->
                 engine.open(files)
-                val asked = listOf("--kfldimx-from-steady-duty").takeIf { steady }.orEmpty()
+                val asked = listOfNotNull(
+                    "--kfldimx-from-steady-duty".takeIf { steady }, "--invert-through-kfldrl".takeIf { invert }
+                )
                 val printed = capture(engine, *(listOf("optimize", "--dry-run", "--json") + asked).toTypedArray())
                 Json.parseToJsonElement(printed).jsonObject.also {
                     assertTrue(it["ok"]!!.jsonPrimitive.boolean, printed)
@@ -258,12 +266,13 @@ class BoostControlOneProposalTest {
             val (scope, _) = MxTKoin.openCarScope(app.koin, context, "one-boost-proposal-${car.partNumber}")
             val page = scope.get<LdrpidViewModel> { parametersOf(context) }
             page.setKfldimxFromSteadyDuty(steady)
+            page.setInvertThroughKfldrl(invert)
             page.onToolLogsChanged("rev0:pull", logFiles, label, hasLogs = true)
             val shown = page.uiState.value
             val pageDrl = assertNotNull(shown.kfldrlMap, "Boost Control proposes no KFLDRL")
             val pageImx = assertNotNull(shown.kfldimxMap, "Boost Control proposes no KFLDIMX")
-            assertEquals(car.linearizes && !steady, pageDrl.zAxis.differsFrom(drl.second), "whether these logs move KFLDRL")
-            if (steady) assertTrue(pageImx.zAxis.differsFrom(imx.second), "the steady duty must move KFLDIMX")
+            assertEquals(car.linearizes && !kfldimxAlone, pageDrl.zAxis.differsFrom(drl.second), "whether these logs move KFLDRL")
+            if (kfldimxAlone) assertTrue(pageImx.zAxis.differsFrom(imx.second), "the steady duty must move KFLDIMX")
 
             assertEquals(BoostControlMode.BOSCH_LINEARIZED_PID, shown.proposal?.strategy)
 
@@ -276,7 +285,7 @@ class BoostControlOneProposalTest {
                     }
                 }
                 val offered = when {
-                    steady -> listOf("KFLDIMX")
+                    kfldimxAlone -> listOf("KFLDIMX")
                     car.linearizes -> listOf("KFLDRL", "KFLDIMX")
                     else -> emptyList()
                 }
@@ -320,12 +329,15 @@ class BoostControlOneProposalTest {
         })
     }
 
-    private fun MxTAgentEngine.optimize(files: Files, boostControlMode: String?, steady: Boolean = false): JsonObject {
+    private fun MxTAgentEngine.optimize(
+        files: Files, boostControlMode: String?, steady: Boolean = false, invert: Boolean = false
+    ): JsonObject {
         open(files)
         return ok("mxt_optimize", buildJsonObject {
             put("dry_run", true)
             boostControlMode?.let { put("boost_control_mode", it) }
             if (steady) put("kfldimx_from_steady_duty", true)
+            if (invert) put("invert_through_kfldrl", true)
         })
     }
 
