@@ -7,6 +7,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
@@ -23,6 +25,7 @@ import replay.LdrpidW4Interactions.exists
 import replay.LdrpidW4Interactions.loadLogs
 import replay.LdrpidW4Interactions.openLdrpid
 import replay.LdrpidW4Interactions.refusedWrite
+import replay.LdrpidW4Interactions.writeStatus
 import replay.LdrpidW4Interactions.showApp
 import replay.LdrpidW4Interactions.textUnder
 import replay.LdrpidW4Interactions.texts
@@ -77,19 +80,17 @@ class LdrpidW4ReplayTest {
                 loadLogs(chooser, directory, pair.platform.loadButton)
                 refusedWrite("KFLDRL")
                 refusedWrite("KFLDIMX")
-                for (map in listOf("kfldrl", "kfldimx")) {
-                    val tag = "ldrpid-$map-write-status"
-                    assertEquals(LdrpidW4.NOTHING_TO_WRITE, textUnder(tag), "$map status")
-                    val bounds = onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
-                    assertTrue(
-                        bounds.right - bounds.left >= 300.dp && bounds.bottom - bounds.top <= 80.dp &&
-                            bounds.bottom <= APP_WINDOW.height.dp,
-                        "the $map reason must be readable in a ${APP_WINDOW.width} x ${APP_WINDOW.height} window, " +
-                            "it is drawn at $bounds"
-                    )
-                }
+                assertEquals(LdrpidW4.NOTHING_TO_WRITE, writeStatus(), "the band's status")
+                val bounds = onNodeWithText(LdrpidW4.NOTHING_TO_WRITE, useUnmergedTree = true).getUnclippedBoundsInRoot()
+                assertTrue(
+                    bounds.right - bounds.left >= 300.dp && bounds.bottom - bounds.top <= 80.dp &&
+                        bounds.bottom <= APP_WINDOW.height.dp,
+                    "the reason must be readable in a ${APP_WINDOW.width} x ${APP_WINDOW.height} window, " +
+                        "it is drawn at $bounds"
+                )
                 val lastRow = "ldrpid-nonlinear-cell-${ROWS - 1}-0"
-                assertTrue(exists(lastRow), "the boost tables must stay on screen under the two reasons")
+                assertTrue(exists(lastRow), "the boost tables must stay on the page under the reason")
+                onNodeWithTag("ldrpid-nonlinear-root").performScrollTo()
                 onNodeWithTag(lastRow, useUnmergedTree = true).assertIsDisplayed()
             }
         } finally {
@@ -152,13 +153,10 @@ class LdrpidW4ReplayTest {
 
                 // ── 2. Fix the outlier ──
                 applyEdits(pair)
-                for (map in listOf("kfldrl", "kfldimx")) {
-                    assertTrue(
-                        expected.computed.isNotEmpty() || !exists("ldrpid-$map-write-status"),
-                        "the $map refusal must go once the fix makes a row writable, " +
-                            "it still reads: ${textUnder("ldrpid-$map-write-status")}"
-                    )
-                }
+                assertTrue(
+                    expected.computed.isNotEmpty() || writeStatus() == null,
+                    "the refusal must go once the fix makes a row writable, it still reads: ${writeStatus()}"
+                )
                 val computed = expected.computedAfterEdit
                 val boost = assertBoostTables("after the edit", pair, computed, edited = true)
                 assertKeptNotes("after the edit", pair, computed)
@@ -179,7 +177,7 @@ class LdrpidW4ReplayTest {
                 assertSameOrFromBin(
                     "KFLDRL reloaded", kfldrlCells(), drlShown, expected.computed, wordsAt(afterDrl, pair.platform.drlZ, DRL_COLS)
                 )
-                openView("Boost tables")
+                openView("Measured")
                 applyEdits(pair)
                 openView("KFLDRL")
                 assertGrid("KFLDRL reloaded and fixed again", drlShown, kfldrlCells())
@@ -264,7 +262,7 @@ class LdrpidW4ReplayTest {
     }
 
     private fun ComposeUiTest.applyEdits(pair: LdrpidW4.Pair) {
-        openView("Boost tables")
+        openView("Measured")
         for (edit in pair.expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
     }
 
@@ -340,7 +338,7 @@ class LdrpidW4ReplayTest {
 
     // ── KFLDRL ────────────────────────────────────────────────────────────
 
-    private fun ComposeUiTest.kfldrlCells() = cells("ldrpid-kfldrl", ROWS, DRL_COLS)
+    private fun ComposeUiTest.kfldrlCells() = cells("ldrpid-kfldrl-calculated", ROWS, DRL_COLS)
 
     /**
      * The duty range (%) in which KFLDRL[row][col] must lie: between the two points of the
@@ -422,7 +420,7 @@ class LdrpidW4ReplayTest {
 
     // ── KFLDIMX ───────────────────────────────────────────────────────────
 
-    private fun ComposeUiTest.kfldimxCells() = cells("ldrpid-kfldimx", ROWS, IMX_COLS)
+    private fun ComposeUiTest.kfldimxCells() = cells("ldrpid-kfldimx-calculated", ROWS, IMX_COLS)
 
     private fun ComposeUiTest.kfldimxAxis() = texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS)
 
@@ -439,8 +437,8 @@ class LdrpidW4ReplayTest {
         val expected = pair.expected
         val x = expected.newImxX.map { it * pair.platform.imxXFactor }
         assertEquals(imxAxisTexts(pair), kfldimxAxis(), "$what: load axis (hPa)")
-        assertEquals(x.map(::cell), texts("ldrpid-kfldimx-x-", IMX_COLS), "$what: table load axis")
-        assertEquals(expected.rpm.map { it.toString() }, texts("ldrpid-kfldimx-y-", ROWS), "$what: rpm axis")
+        assertEquals(x.map(::cell), texts("ldrpid-kfldimx-calculated-x-", IMX_COLS), "$what: table load axis")
+        assertEquals(expected.rpm.map { it.toString() }, texts("ldrpid-kfldimx-calculated-y-", ROWS), "$what: rpm axis")
         val shown = kfldimxCells()
         val lastDuty = tvAxis(pair).last()
         var onLine = 0

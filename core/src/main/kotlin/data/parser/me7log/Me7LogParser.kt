@@ -301,6 +301,12 @@ class Me7LogParser(
                                         parseLogDouble(record.get(setpointIndex), currentDelimiter) ?: Double.NaN
                                     else Double.NaN
 
+                                    // Optional, row-aligned like the setpoint: a log without them stays readable.
+                                    fun optional(index: Int) = if (index != -1 && index < record.size())
+                                        parseLogDouble(record.get(index), currentDelimiter) ?: Double.NaN
+                                    else Double.NaN
+                                    map[Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER]!!.add(optional(intakeTemperatureIndex))
+                                    map[Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER]!!.add(optional(relativeRequestedPressureIndex))
                                     map[Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER]!!.add(setpoint)
                                     map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.add(time)
                                     map[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!.add(rpm)
@@ -603,6 +609,8 @@ class Me7LogParser(
                 map[Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.SELECTED_GEAR_HEADER] = mutableListOf()
+                map[Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER] = mutableListOf()
+                map[Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER] = mutableListOf()
             }
             LogType.KFVPDKSD -> {
                 map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER] = mutableListOf()

@@ -12,7 +12,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -110,12 +113,14 @@ object LdrpidW4Interactions {
     }
 
     /**
-     * The Boost Tables tab with the logs of [directory] in the car's revision: imported through "Import logs
+     * The Measured view with the logs of [directory] in the car's revision: imported through "Import logs
      * into R0…" the first time, "Reload" afterwards; returns once the tables of that load are on screen. The old
      * load button is gone: the file dialog only imports.
      */
     fun ComposeUiTest.loadLogs(chooser: FakeFileChooser, directory: File, buttonText: String) {
-        openView("Boost tables")
+        openView("Measured")
+        // The expected tables are the means of the logged rows, so they are read as recorded, not at 20 °C.
+        readBoostAsLogged()
         assertTrue(!exists("ldrpid-load-logs"), "a car's LDRPID reads its revision's logs and has no \"$buttonText\" button")
         with(RevisionLogsInteractions) {
             provideLogs(chooser, directory.listFiles()!!.filter { it.isFile }.toList())
@@ -132,36 +137,86 @@ object LdrpidW4Interactions {
         assertTrue(Regex("$files $noun from Rev\\. 0 · [0-9,]+ WOT rows").matches(line ?: ""), "the tool's log-source line: $line")
     }
 
+    /** Turns the "At 20 °C" option off, when it is on. */
+    fun ComposeUiTest.readBoostAsLogged() {
+        val toggle = hasTestTag("ldrpid-at-20c")
+        val opened = onAllNodes(toggle).fetchSemanticsNodes().isEmpty()
+        if (opened) {
+            onNodeWithTag("ldrpid-options-toggle").performClick()
+            waitForIdle()
+        }
+        if (onNode(toggle).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On) {
+            onNode(toggle).performClick()
+            waitForIdle()
+        }
+        if (opened) {
+            onNodeWithTag("ldrpid-options-toggle").performClick()
+            waitForIdle()
+        }
+    }
+
+    /** The one write button of KFLDRL and KFLDIMX. */
+    private val writeButton = hasClickAction() and hasText("Write", substring = true) and
+        hasAnyAncestor(hasTestTag("ldrpid-write-band"))
+
+    fun ComposeUiTest.ldrpidWriteOffered(): Boolean =
+        onAllNodes(writeButton and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+
+    /** Ticks [map] in the write band and unticks the other one, so the button writes [map] alone. */
+    fun ComposeUiTest.tickOnly(map: String) {
+        for (other in listOf("KFLDRL", "KFLDIMX")) {
+            val tick = hasTestTag("ldrpid-write-${other.lowercase()}-tick")
+            val node = onAllNodes(tick).fetchSemanticsNodes().firstOrNull() ?: continue
+            val ticked = node.config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On
+            if (ticked != (other == map)) {
+                onNode(tick).performClick()
+                waitForIdle()
+            }
+        }
+    }
+
+    /** Ticks [map] alone and presses the write button. */
+    fun ComposeUiTest.pressWrite(map: String) {
+        tickOnly(map)
+        onNode(writeButton).assertIsEnabled().performClick()
+        waitForIdle()
+    }
+
+    /** What the write band says about the last write: "Written", the failure it names, or null. */
+    fun ComposeUiTest.writeStatus(): String? {
+        val text = onAllNodes(hasAnyAncestor(hasTestTag("ldrpid-write-band")), useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
+            .map { it.text }
+        return if ("Written successfully" in text) "Written" else text.firstOrNull { it.startsWith("Write failed") }
+    }
+
     /**
-     * Presses "Write [map]", confirms with "Yes" and returns the status line it then shows. The
-     * clock is held so the success line cannot time out before it is read.
+     * Writes [map] alone, confirms with "Yes" and returns what the band then says. The clock is held so the success
+     * line cannot time out before it is read.
      */
     fun ComposeUiTest.write(map: String): String {
-        val tag = map.lowercase()
-        onNodeWithTag("ldrpid-write-$tag").assertIsEnabled().performClick()
-        waitForIdle()
+        pressWrite(map)
         onNodeWithText("Are you sure you want to write $map to the binary?").assertExists()
         mainClock.autoAdvance = false
         try {
             onNodeWithText("Yes").performClick()
             mainClock.advanceTimeBy(500)
-            return textUnder("ldrpid-$tag-write-status") ?: "no status line after confirming Write $map"
+            return writeStatus() ?: "no status line after confirming Write $map"
         } finally {
             mainClock.autoAdvance = true
             waitForIdle()
         }
     }
 
-    /** Presses "Write [map]" when no row can be written: the reason shows and nothing asks to confirm. */
+    /** Presses the write button when no row can be written: the reason shows and nothing asks to confirm. */
     fun ComposeUiTest.refusedWrite(map: String): String {
-        val tag = map.lowercase()
-        onNodeWithTag("ldrpid-write-$tag").assertIsEnabled().performClick()
-        waitForIdle()
+        pressWrite(map)
         assertTrue(
-            onAllNodes(hasText("Are you sure you want to write $map", substring = true)).fetchSemanticsNodes().isEmpty(),
+            onAllNodes(hasText("Are you sure you want to write", substring = true)).fetchSemanticsNodes().isEmpty(),
             "Write $map asks to confirm although no row of these logs can be linearized"
         )
-        return textUnder("ldrpid-$tag-write-status") ?: "no status line after Write $map"
+        return writeStatus() ?: "no status line after Write $map"
     }
 
     /** After its own write the screen drops the tables it built from the old BIN. */

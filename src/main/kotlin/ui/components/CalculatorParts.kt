@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import ui.theme.TqColors
+import ui.theme.TqTheme
 
 /** Shades a [MapTable] made of logs by how much there is behind a cell: lime from 5 samples, faint from one, none without. */
 internal fun sampleCountColorProvider(counts: Array<IntArray>?, tq: TqColors): ((Int, Int) -> Color?)? {
@@ -39,14 +40,22 @@ internal fun sampleCountColorProvider(counts: Array<IntArray>?, tq: TqColors): (
 
 /** A checkbox whose text belongs to it: it can be clicked, and a screen reader reads it. */
 @Composable
-internal fun LabelledCheckbox(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) =
-    Row(
-        modifier.toggleable(checked, role = Role.Checkbox, onValueChange = onChange).heightIn(min = 44.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
-    ) {
-        Checkbox(checked, onCheckedChange = null)
-        Text(label, style = MaterialTheme.typography.bodySmall)
-    }
+internal fun LabelledCheckbox(
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) = Row(
+    modifier.toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange).heightIn(min = 44.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+) {
+    Checkbox(checked, onCheckedChange = null, enabled = enabled)
+    Text(
+        label, style = MaterialTheme.typography.bodySmall,
+        color = if (enabled) Color.Unspecified else TqTheme.colors.text3
+    )
+}
 
 /** One thing a calculator needs, and whether it is there. */
 @Composable

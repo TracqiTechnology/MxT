@@ -388,7 +388,7 @@ object IntakeTempCalibrator {
     }
 
     /** How much more boost the same duty makes at [iatC] than at [referenceC]: as in TurboPlantModel. */
-    private fun turboResponse(iatC: Double, referenceC: Double): Double = sqrt((referenceC + 273.15) / (iatC + 273.15))
+    internal fun turboResponse(iatC: Double, referenceC: Double): Double = sqrt((referenceC + 273.15) / (iatC + 273.15))
 
     /**
      * Theoretical constant-air-mass turbo density curve `B(T) = B_ref * sqrt((T_ref + 273.15) / (T + 273.15))`
