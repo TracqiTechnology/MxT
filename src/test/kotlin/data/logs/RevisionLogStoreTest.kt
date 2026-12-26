@@ -302,7 +302,7 @@ class RevisionLogStoreTest {
         val analyzer = RevisionLogAnalyzer(
             fileAnalyzer = { file, kind, headers, hack ->
                 parseCount.incrementAndGet()
-                BoostAgreement.extractBoostCells(file, kind, headers, hack)
+                BoostAgreement.extractLogBoost(file, kind, headers, hack)
             },
         )
         val repo = StoreCarLogLibraryRepository(controller, dispatchers = testDispatchers, analyzer = analyzer)
@@ -351,7 +351,7 @@ class RevisionLogStoreTest {
             fileAnalyzer = { file, kind, headers, hack ->
                 parses.incrementAndGet()
                 if (file.name.startsWith("broken")) throw java.io.IOException("cannot read")
-                BoostAgreement.extractBoostCells(file, kind, headers, hack)
+                BoostAgreement.extractLogBoost(file, kind, headers, hack)
             },
         )
         val repo = StoreCarLogLibraryRepository(controller, dispatchers = immediate, analyzer = analyzer)

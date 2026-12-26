@@ -21,6 +21,8 @@ data class CarLogAnalysisSnapshot(
     val fuelAgreeingRevisions: Set<Int>? = null,
     /** The open car's definitions are still being read, so nothing is known about fuel changes yet. */
     val definitionsPending: Boolean = false,
+    /** Whether a log's pressures are halved 5120 signals, by log id; absent for a log that does not tell. */
+    val halfScale: Map<String, Boolean> = emptyMap(),
 ) {
     companion object {
         val EMPTY = CarLogAnalysisSnapshot(ready = false)
@@ -34,7 +36,7 @@ data class CarLogAnalysisSnapshot(
  * [peekSnapshot] performs zero disk I/O; [computeMissing] runs on a background dispatcher and fills caches.
  */
 class RevisionLogAnalyzer(
-    private val fileAnalyzer: (File, LogKind, LogHeaderConfig, Boolean) -> Map<Int, DoubleArray> = BoostAgreement::extractBoostCells,
+    private val fileAnalyzer: (File, LogKind, LogHeaderConfig, Boolean) -> BoostAgreement.LogBoost = BoostAgreement::extractLogBoost,
     private val binFingerprinter: (File, List<TableDefinition>) -> String? = FuelChangeBoundary::fingerprintBin,
 ) {
     data class LogFileKey(
@@ -53,7 +55,7 @@ class RevisionLogAnalyzer(
         val defsSignature: String,
     )
 
-    private val logCache = ConcurrentHashMap<LogFileKey, Map<Int, DoubleArray>>()
+    private val logCache = ConcurrentHashMap<LogFileKey, BoostAgreement.LogBoost>()
     private val binCache = ConcurrentHashMap<BinSliceKey, String>()
     private val inFlightLogLocks = ConcurrentHashMap<LogFileKey, Any>()
     private val inFlightBinLocks = ConcurrentHashMap<BinSliceKey, Any>()
@@ -93,6 +95,7 @@ class RevisionLogAnalyzer(
     fun peekSnapshot(req: AnalysisRequest): CarLogAnalysisSnapshot {
         var allLogsCached = true
         val cells = LinkedHashMap<String, Map<Int, DoubleArray>>()
+        val halfScale = HashMap<String, Boolean>()
         for ((_, logs) in req.logsByRevision) {
             for (log in logs) {
                 if (log.facts.kind == LogKind.WIDEBAND_CSV || log.facts.kind == LogKind.UNKNOWN) {
@@ -101,7 +104,8 @@ class RevisionLogAnalyzer(
                 }
                 val cached = logCache[logKey(log, req)]
                 if (cached != null) {
-                    cells[log.id] = cached
+                    cells[log.id] = cached.cells
+                    cached.halfScale?.let { halfScale[log.id] = it }
                 } else {
                     allLogsCached = false
                 }
@@ -139,6 +143,7 @@ class RevisionLogAnalyzer(
             boostCells = cells,
             boostDiffersRevisions = boostDiffers,
             fuelAgreeingRevisions = fuelAgreeing,
+            halfScale = halfScale,
         )
     }
 
@@ -159,7 +164,7 @@ class RevisionLogAnalyzer(
                         if (!logCache.containsKey(key)) {
                             val result = runCatching {
                                 fileAnalyzer(log.file, log.facts.kind, req.headerConfig, key.hack5120Fallback)
-                            }.getOrDefault(emptyMap())
+                            }.getOrDefault(BoostAgreement.LogBoost.EMPTY)
                             logCache[key] = result
                             updated = true
                         }

@@ -86,6 +86,16 @@ object BoostAgreement {
         }
     }
 
+    /**
+     * What one pass over a log says: its WOT boost cells, and whether its pressures are a 5120 sensor's halved
+     * signals ([halfScale] null when the file logs no barometric pressure to tell by).
+     */
+    class LogBoost(val cells: Map<Int, DoubleArray>, val halfScale: Boolean?) {
+        companion object {
+            val EMPTY = LogBoost(emptyMap(), null)
+        }
+    }
+
     data class BoostComparison(
         val sharedCells: Int,
         val outsideCells: Int,
@@ -136,30 +146,38 @@ object BoostAgreement {
         kind: LogKind,
         headers: LogHeaderConfig = LogHeaderConfig.DEFAULT,
         hack5120Fallback: Boolean = false,
-    ): Map<Int, DoubleArray> {
-        if (!file.isFile) return emptyMap()
+    ): Map<Int, DoubleArray> = extractLogBoost(file, kind, headers, hack5120Fallback).cells
+
+    /** [extractBoostCells] with the pressure scale the same pass detected. */
+    fun extractLogBoost(
+        file: File,
+        kind: LogKind,
+        headers: LogHeaderConfig = LogHeaderConfig.DEFAULT,
+        hack5120Fallback: Boolean = false,
+    ): LogBoost {
+        if (!file.isFile) return LogBoost.EMPTY
         return when (kind) {
             LogKind.ME7LOGGER_CSV, LogKind.MXT_LOGGER_CSV ->
-                extractMe7StyleBoostCells(file, headers.me7, hack5120Fallback)
-            LogKind.DS1_CSV ->
-                extractDs1BoostCells(file, headers.med17)
-            LogKind.WIDEBAND_CSV, LogKind.UNKNOWN -> emptyMap()
+                extractMe7StyleBoost(file, headers.me7, hack5120Fallback)
+            // No 5120 sensor writes a DS1 log.
+            LogKind.DS1_CSV -> LogBoost(extractDs1BoostCells(file, headers.med17), halfScale = false)
+            LogKind.WIDEBAND_CSV, LogKind.UNKNOWN -> LogBoost.EMPTY
         }
     }
 
     internal fun stripBomAndQuotes(raw: String): String =
         raw.removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").trim().removeSurrounding("\"").trim()
 
-    private fun extractMe7StyleBoostCells(
+    private fun extractMe7StyleBoost(
         file: File,
         me7Headers: Map<Me7LogFileContract.Header, String>,
         hack5120Fallback: Boolean,
-    ): Map<Int, DoubleArray> {
+    ): LogBoost {
         val preview = readPreviewLines(file, 80)
-        if (preview.isEmpty()) return emptyMap()
+        if (preview.isEmpty()) return LogBoost.EMPTY
         val delim = detectCsvDelimiter(preview)
         val namesIdx = findMe7NamesRow(preview, delim)
-        if (namesIdx < 0) return emptyMap()
+        if (namesIdx < 0) return LogBoost.EMPTY
         val cols = splitHeaderColumns(preview[namesIdx], delim)
         val colByLower = buildColumnIndex(cols)
 
@@ -182,7 +200,9 @@ object BoostAgreement {
             colByLower,
             me7Headers[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER] ?: Me7LogFileContract.BAROMETRIC_PRESSURE_LABEL,
         )
-        if (rpmCol < 0 || tpsCol < 0 || dutyCol < 0 || boostCol < 0) return emptyMap()
+        // A log without the duty or throttle column has no cells, but its barometric pressure still tells its scale.
+        val hasCells = rpmCol >= 0 && tpsCol >= 0 && dutyCol >= 0 && boostCol >= 0
+        if (!hasCells && baroCol < 0) return LogBoost.EMPTY
 
         val maxNeededCol = maxOf(rpmCol, tpsCol, dutyCol, boostCol, baroCol)
         val cellBuffers = HashMap<Int, DoubleGrowable>()
@@ -191,7 +211,7 @@ object BoostAgreement {
         file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
             var lineNo = 0
             while (lineNo <= namesIdx) {
-                reader.readLine() ?: return emptyMap()
+                reader.readLine() ?: return LogBoost.EMPTY
                 lineNo++
             }
             var line = reader.readLine()
@@ -204,6 +224,10 @@ object BoostAgreement {
                             val baro = if (baroCol >= 0) parseLogDouble(fields[baroCol], delim) else null
                             if (baro != null && baro > 0.0) {
                                 baroSamples.add(baro)
+                            }
+                            if (!hasCells) {
+                                line = reader.readLine()
+                                continue
                             }
                             val rpm = parseLogDouble(fields[rpmCol], delim)
                             val tps = parseLogDouble(fields[tpsCol], delim)
@@ -226,15 +250,10 @@ object BoostAgreement {
             }
         }
 
-        val scale = if (baroSamples.isNotEmpty()) {
-            if (Hack5120Mode.detectHintFromBaro(baroSamples) != null) 2.0 else 1.0
-        } else if (hack5120Fallback) {
-            2.0
-        } else {
-            1.0
-        }
+        val halfScale = baroSamples.takeIf { it.isNotEmpty() }?.let { Hack5120Mode.detectHintFromBaro(it) != null }
+        val scale = if (halfScale ?: hack5120Fallback) 2.0 else 1.0
 
-        return cellBuffers.mapValues { (_, buf) -> buf.toScaledArray(scale) }
+        return LogBoost(cellBuffers.mapValues { (_, buf) -> buf.toScaledArray(scale) }, halfScale)
     }
 
     private fun extractDs1BoostCells(

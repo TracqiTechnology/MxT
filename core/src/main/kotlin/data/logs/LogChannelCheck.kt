@@ -82,6 +82,27 @@ object LogChannelCheck {
         return requirements.filterNot { it.presentIn(signals) }.map { it.displayName }
     }
 
+    /**
+     * VE Model reads a log with the Optimizer's parser and, where that gives nothing, with the Alpha-N reader, so it
+     * lacks a column only when neither can take the file; the Alpha-N reader's are named then, the shorter list.
+     */
+    fun missingVeModelChannels(car: Car, log: StoredLog): List<String> {
+        val optimizer = missingChannels(car, LogConsumer.OPTIMIZER, log)
+        if (optimizer.none { it != "tans" }) return optimizer
+        val names = headerConfigFor(car).me7
+        val signals = normalizedSignals(log.facts.signals)
+        return listOf(
+            Me7LogFileContract.Header.RPM_COLUMN_HEADER,
+            Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER,
+            Me7LogFileContract.Header.THROTTLE_MODEL_AIRFLOW_HEADER,
+            Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER,
+            Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER,
+            Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER,
+        ).map { channel(names[it] ?: it.defaultHeader) }
+            .filterNot { it.presentIn(signals) }
+            .map { it.displayName }
+    }
+
     /** A column under one of [names]; the first is what the screen calls it. */
     private fun channel(vararg names: String) = ChannelRequirement(names.first(), names.toList())
 

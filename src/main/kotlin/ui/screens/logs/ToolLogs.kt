@@ -94,6 +94,8 @@ import java.io.File
 enum class ExclusionReason {
     BOOST_DIFFERS,
     FUEL_DIFFERS,
+    /** Logged at the other pressure scale: a 5120 sensor's halved signals against full ones. */
+    SCALE_DIFFERS,
     LEFT_OUT,
 }
 
@@ -132,7 +134,7 @@ class ToolLogs internal constructor(
     val scope: LogScope = LogScope.THIS_REVISION,
     /** Revisions with eligible logs left out of [logs] on multi-revision scopes. */
     val excludedRevisions: List<ExcludedRevision> = emptyList(),
-    /** Auto-exclusion reasons (`BOOST_DIFFERS` / `FUEL_DIFFERS`) keyed by revision number for dialog badges. */
+    /** Auto-exclusion reasons (`BOOST_DIFFERS` / `FUEL_DIFFERS` / `SCALE_DIFFERS`) keyed by revision number for dialog badges. */
     internal val revisionExclusionReasons: Map<Int, ExclusionReason> = emptyMap(),
     /** Missing channels per selected log, aggregated as `(channelName, missingLogCount)`. */
     val missingChannelCounts: List<Pair<String, Int>> = emptyList(),
@@ -221,10 +223,12 @@ enum class LogTool(
     val single: Boolean = false,
     /** The revisions the tool reads from until the user picks; see [scope] with a family for the one that differs. */
     val scope: LogScope = LogScope.THIS_REVISION,
+    /** The tool's reader merges its files and takes one pressure scale for them all, so it pools one scale only. */
+    val oneScale: Boolean = false,
 ) {
-    LDRPID("ldrpid", "LDRPID", LogConsumer.LDRPID, scope = LogScope.AGREEING_REVISIONS),
+    LDRPID("ldrpid", "LDRPID", LogConsumer.LDRPID, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
     OPTIMIZER("optimizer", "Optimizer", LogConsumer.OPTIMIZER),
-    VE_MODEL("ve-model", "VE Model", LogConsumer.OPTIMIZER, scope = LogScope.AGREEING_REVISIONS),
+    VE_MODEL("ve-model", "VE Model", LogConsumer.OPTIMIZER, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
     // FuelTrimBase refuses logs of more than one revision: Fuel trim stays on this one until it accepts
     // the revisions in [ToolLogs.sameFuelRevisions].
     FUEL_TRIM("fuel-trim", "Fuel trim", LogConsumer.FUEL_TRIM),
@@ -233,7 +237,7 @@ enum class LogTool(
     OPEN_LOOP("open-loop", "Open loop", LogConsumer.OPEN_LOOP),
     // A wideband log says nothing about the BIN it was recorded on.
     OPEN_LOOP_AFR("open-loop-afr", "Open loop (Zeitronix)", LogConsumer.OPEN_LOOP_AFR, scope = LogScope.EVERY_REVISION),
-    KFVPDKSD("kfvpdksd", "KFVPDKSD/E", LogConsumer.KFVPDKSD, scope = LogScope.AGREEING_REVISIONS),
+    KFVPDKSD("kfvpdksd", "KFVPDKSD/E", LogConsumer.KFVPDKSD, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
     WDKUGDN("wdkugdn", "WDKUGDN", LogConsumer.WDKUGDN),
     DUAL_INJECTION("dual-injection", "Dual injection", LogConsumer.DUAL_INJECTION, single = true, scope = LogScope.SINCE_FUEL_CHANGE),
     FKKVS("fkkvs", "FKKVS Linearization", LogConsumer.FKKVS),
@@ -333,8 +337,13 @@ fun resolveToolLogs(
                         autoExclusionReasons[rev] = ExclusionReason.BOOST_DIFFERS
                     }
                 }
+                val otherScale =
+                    if (tool.oneScale) otherScaleRevisions(car, default, sameEcuByRev, snapshot.halfScale) else emptySet()
+                for (rev in otherScale) autoExclusionReasons.putIfAbsent(rev, ExclusionReason.SCALE_DIFFERS)
                 // Logs filed before the car had a BIN belong to no revision: nothing says they agree.
-                sameEcuByRev.keys.filter { it != RevisionLogStore.UNASSIGNED_REVISION && it !in differs }.toSet()
+                sameEcuByRev.keys
+                    .filter { it != RevisionLogStore.UNASSIGNED_REVISION && it !in differs && it !in otherScale }
+                    .toSet()
             }
         }
         LogScope.SINCE_FUEL_CHANGE -> {
@@ -383,7 +392,11 @@ fun resolveToolLogs(
     val missingByLogId = LinkedHashMap<String, List<String>>()
     for ((_, revLogs) in all) {
         for (log in revLogs) {
-            val missing = LogChannelCheck.missingChannels(car, tool.consumer, log)
+            val missing = if (tool == LogTool.VE_MODEL) {
+                LogChannelCheck.missingVeModelChannels(car, log)
+            } else {
+                LogChannelCheck.missingChannels(car, tool.consumer, log)
+            }
             if (missing.isNotEmpty()) missingByLogId[log.id] = missing
         }
     }
@@ -438,6 +451,24 @@ fun resolveToolLogs(
         readingFiles = listing.unread.isNotEmpty(),
         ownEligibleCount = own.size,
     )
+}
+
+/**
+ * The revisions with a log at another pressure scale than [default]'s. A scale is what the files themselves tell
+ * ([halfScale]); a revision whose files do not tell has its 5120 setting's.
+ */
+private fun otherScaleRevisions(
+    car: Car,
+    default: Int?,
+    logsByRevision: Map<Int, List<StoredLog>>,
+    halfScale: Map<String, Boolean>,
+): Set<Int> {
+    val own = default?.let { logsByRevision[it] }.orEmpty().mapNotNull { halfScale[it.id] }
+    val half = if (own.isEmpty()) car.hack5120For(default) else own.count { it } * 2 > own.size
+    return logsByRevision.filter { (revision, logs) ->
+        revision != default && logs.isNotEmpty() &&
+            logs.mapNotNull { halfScale[it.id] }.ifEmpty { listOf(car.hack5120For(revision)) }.any { it != half }
+    }.keys
 }
 
 /** [rememberToolLogs] for [tool] with the kinds it reads for the open car's family. */
@@ -823,21 +854,19 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                     Text("On the car", style = typo.bodySmall, color = colors.text2)
                                 }
                             }
-                            if (exclReason == ExclusionReason.BOOST_DIFFERS) {
+                            val why = when (exclReason) {
+                                ExclusionReason.BOOST_DIFFERS -> "Boost differs"
+                                ExclusionReason.FUEL_DIFFERS -> "Fuel differs"
+                                ExclusionReason.SCALE_DIFFERS -> "5120 differs"
+                                ExclusionReason.LEFT_OUT, null -> null
+                            }
+                            if (why != null) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     StatusDot(StatusKind.Warn, size = 7.dp)
-                                    Text("Boost differs", style = typo.bodySmall, color = colors.text2)
-                                }
-                            } else if (exclReason == ExclusionReason.FUEL_DIFFERS) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    StatusDot(StatusKind.Warn, size = 7.dp)
-                                    Text("Fuel differs", style = typo.bodySmall, color = colors.text2)
+                                    Text(why, style = typo.bodySmall, color = colors.text2)
                                 }
                             }
                         }

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import data.logs.CarLogAnalysisSnapshot
 import data.logs.CarLogListing
 import data.logs.ImportResult
+import data.logs.halved5120
 import data.logs.withoutColumn
 import data.logs.LogFacts
 import data.logs.LogKind
@@ -122,6 +123,7 @@ class ToolLogsScopeAndDialogTest {
     fun `every LogTool resolves the required LogScope across all four ECU families`() {
         for (family in EcuPlatform.entries) {
             assertEquals(LogScope.AGREEING_REVISIONS, LogTool.LDRPID.scope(family))
+            assertEquals(LogScope.AGREEING_REVISIONS, LogTool.VE_MODEL.scope(family))
             assertEquals(LogScope.AGREEING_REVISIONS, LogTool.KFVPDKSD.scope(family))
             assertEquals(LogScope.AGREEING_REVISIONS, LogTool.INTAKE_TEMP.scope(family))
             assertEquals(LogScope.THIS_REVISION, LogTool.OPTIMIZER.scope(family))
@@ -691,6 +693,92 @@ class ToolLogsScopeAndDialogTest {
             lib.close()
             controller.close()
         }
+    }
+
+    @Test
+    fun `tools that merge their logs before picking a pressure scale pool one scale only`(@TempDir dir: File) {
+        val store = ProjectStore(File(dir, "store"))
+        val customer = store.addCustomer("You")
+        val bin = File("example/me7/bin/8D0907551M-0002.bin")
+        val car0 = store.createCar(customer.id, "S4", EcuPlatform.ME7, bin, CarDefinitions(), null, null)
+        store.importRevision(car0.id, bin, "5120", null, onTheCar = true)
+        store.updateCar(car0.id) { car ->
+            car.copy(activeRevision = 1, revisions = car.revisions.map { it.copy(hack5120 = it.number == 1) })
+        }
+        // One pull, logged on the stock sensor and as the 5120 sensor's halved signals: the boost agrees exactly.
+        val pull = File("example/me7/logs/me7/log_typical_20200825_141742.csv")
+        val halved = File(dir, "halved.csv").apply { writeBytes(halved5120(pull)) }
+        val immediate = object : DispatcherProvider {
+            override val main: CoroutineDispatcher = Dispatchers.Unconfined
+            override val io: CoroutineDispatcher = Dispatchers.Unconfined
+            override val default: CoroutineDispatcher = Dispatchers.Unconfined
+        }
+        val controller = AppProjectController(store, dispatchers = immediate)
+        controller.openCar(car0.id)
+        val lib = StoreCarLogLibraryRepository(controller, dispatchers = immediate)
+        val car = controller.openCar.value!!
+        assertIs<ImportResult.Imported>(lib.import(car, 0, listOf(pull)).single())
+        assertIs<ImportResult.Imported>(lib.import(car, 1, listOf(halved)).single())
+        fun ids(tool: LogTool): List<String> {
+            resolveToolLogs(car, tool, lib) // the first call schedules the analysis
+            return resolveToolLogs(car, tool, lib).logs.map { it.id }
+        }
+        val koinApp = koinApplication { modules(fakeMxTModule(dispatchers = immediate, projects = controller, logLibrary = lib)) }
+        try {
+            for (tool in listOf(LogTool.LDRPID, LogTool.VE_MODEL, LogTool.KFVPDKSD)) {
+                assertEquals(listOf("R1/halved.csv"), ids(tool), "${tool.label} reads the default revision's scale only")
+                assertEquals(listOf("Rev. 0 left out"), resolveToolLogs(car, tool, lib).leftOutBadges, tool.label)
+            }
+            // These two take the scale file by file.
+            for (tool in listOf(LogTool.PLSOL, LogTool.INTAKE_TEMP)) {
+                assertEquals(listOf("R0/${pull.name}", "R1/halved.csv"), ids(tool), tool.label)
+            }
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        MxTTheme(darkTheme = true) {
+                            val changes by lib.changes.collectAsState()
+                            val resolved = remember(changes) { resolveToolLogs(car, LogTool.LDRPID, lib) }
+                            ToolLogsBar(resolved)
+                        }
+                    }
+                }
+                waitForIdle()
+                onNodeWithTag("tool-logs-change").performClick()
+                waitForIdle()
+                onNode(hasText("5120 differs") and hasAnyAncestor(hasTestTag("change-logs-rev-0"))).assertExists()
+                onNodeWithTag("change-logs-rev-check-0").assertIsOff()
+                onNodeWithTag("change-logs-rev-check-1").assertIsOn()
+                onNodeWithTag("change-logs-count").assertTextEquals("1 of 2 logs")
+            }
+        } finally {
+            koinApp.close()
+            lib.close()
+            controller.close()
+        }
+    }
+
+    @Test
+    fun `VE Model flags a log only when neither of its two readers can take it`() {
+        val car = twoRevisionCar("ve-channels")
+        fun log(name: String, vararg signals: String) = me7Log(car.id, 2, name).let {
+            it.copy(facts = it.facts.copy(signals = listOf("TIME", "nmot", "pvdks_w", "pus_w", "rl_w", "tans") + signals))
+        }
+        // The Alpha-N reader's columns, the Optimizer's, and too few for either.
+        val alphaN = log("alpha_n.csv", "mshfm_w", "msdk_w")
+        val optimizer = log("optimizer.csv", "wdkba", "ldtvm", "pssol_w", "rlsol_w")
+        val neither = log("neither.csv", "mshfm_w")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 2, listOf(alphaN, optimizer, neither))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+        }
+
+        val veModel = resolveToolLogs(car, LogTool.VE_MODEL, lib)
+
+        assertEquals(mapOf("R2/neither.csv" to listOf("msdk_w")), veModel.missingChannelsByLogId)
+        assertEquals(listOf("1 without msdk_w"), veModel.leftOutBadges)
+        // The Optimizer has one reader only.
+        assertTrue("pssol_w" in resolveToolLogs(car, LogTool.OPTIMIZER, lib).missingChannelsByLogId.getValue("R2/alpha_n.csv"))
     }
 
     @Test
