@@ -91,7 +91,17 @@ data class FuelTrimCellDiagnostic(
      * `InjSys_facPrtnPfiTar` was logged, or null if absent. Helps diagnose
      * whether a trim error lives on PFI, GDI, or a blended region.
      */
-    val avgPfiSharePercent: Double? = null
+    val avgPfiSharePercent: Double? = null,
+    /**
+     * Pre-filter visit count (#252): log rows on the active map switch whose bilinear
+     * `(rpm, load)` weights touched this cell before learning-condition filters ran.
+     */
+    val rawSampleCount: Int = sampleCount,
+    /**
+     * Per-filter rejection counts for rows touching this cell (#252), keyed by concise
+     * human-readable filter label (e.g. `"below 65 °C"`, `"overrun fuel cut"`).
+     */
+    val filteredBy: Map<String, Int> = emptyMap(),
 )
 
 /**

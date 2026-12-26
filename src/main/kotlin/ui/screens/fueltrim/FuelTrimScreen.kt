@@ -1,44 +1,50 @@
 package ui.screens.fueltrim
 
-import androidx.compose.animation.AnimatedVisibility
+import ui.screens.dualinjection.shownRevisionLabel
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.*
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import data.project.draft.WriteTarget
+import data.contract.Med17LogFileContract
 import di.rememberFuelTrimViewModel
-import domain.model.fueltrim.FuelTrimBulkApply
-import domain.model.fueltrim.RkwTableMetadata
+import domain.model.fueltrim.CellReason
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
+import ui.components.MapSwitchPicker
 import ui.components.MapTable
-import ui.components.WriteStatusLine
-import ui.components.WriteTargetNote
-import ui.components.isWritable
+import ui.components.PageWithWriteBand
+import ui.components.WriteBand
 import ui.components.rememberWriteTarget
+import ui.components.tq.TqPicker
 import ui.components.tq.Plate
-import ui.components.tq.TqPrimaryButton
-import ui.components.tq.TqSegmented
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqViewPills
+import ui.screens.dualinjection.DialogField
+import ui.screens.dualinjection.MissingDefinitionPlate
+import ui.screens.dualinjection.ToolDialog
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 
 private const val WAITING_FOR_REREAD = "Waiting for the BIN to re-read"
-
-/** The question a write asks, naming the draft it goes to. */
-internal fun writeQuestionText(draftLabel: String): String =
-    "Are you sure you want to write these rk_w cells to the $draftLabel draft?"
 
 private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
@@ -47,19 +53,21 @@ private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
 }
 
 /**
- * MED17 fuel trim analysis screen.
+ * MED17 Fuel Trim: the proposed rk_w map, what the draft holds, the change and the samples behind each cell,
+ * above the write band.
  *
  * Pure declarative Compose view backed by [FuelTrimViewModel] (injected via Koin `CarScope`
- * or supplied explicitly in fake-backed tests). Contains zero direct calls to `BinParser`,
- * `BinWriter`, `Drafts`, `Med17LogParser`, `FuelTrimPreferences`, or `CurrentProject`.
+ * or supplied explicitly in fake-backed tests).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FuelTrimScreen(
-    viewModel: FuelTrimViewModel? = null
+    viewModel: FuelTrimViewModel? = null,
+    onOpenSetup: (() -> Unit)? = null,
 ) {
     val vm = viewModel ?: rememberFuelTrimViewModel()
     val state by vm.uiState.collectAsState()
-    val tq = TqTheme.colors
+    val colors = TqTheme.colors
     val scrollState = rememberScrollState()
 
     val toolLogs = rememberToolLogs(LogTool.FUEL_TRIM)
@@ -78,10 +86,6 @@ fun FuelTrimScreen(
             writeTarget = writeTarget
         )
     }
-
-    var showFilterSettings by remember { mutableStateOf(false) }
-    var showBulkApply by remember { mutableStateOf(false) }
-    val writeStatus = state.writeOutcome.toWriteStatus()
     LaunchedEffect(state.writeOutcome) {
         if (state.writeOutcome is BinWriteOutcome.Success) {
             delay(3000)
@@ -89,686 +93,413 @@ fun FuelTrimScreen(
         }
     }
 
-    // ── Write confirmation dialog ──
-    state.pendingWrite?.let { pending ->
-        AlertDialog(
-            onDismissRequest = { vm.dismissSingleWrite() },
-            title = { Text("${pending.label}?") },
-            text = { Text(writeQuestionText(pending.draftLabel)) },
-            confirmButton = {
-                TextButton(onClick = { vm.confirmSingleWrite() }) { Text("Yes") }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.dismissSingleWrite() }) { Text("No") }
-            }
-        )
+    var filterOpen by remember { mutableStateOf(false) }
+    if (filterOpen) {
+        FuelTrimFilterDialog(state = state, vm = vm, onDismiss = { filterOpen = false })
     }
 
-    // ── UI ──
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .testTag("fuel-trim-page")
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // Header: title, what it is computed from, the write button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    "Fuel trim",
-                    style = TqTheme.typography.headlineLarge, color = tq.text,
-                    modifier = Modifier.testTag("fuel-trim-title")
-                )
-                val logCount = toolLogs?.logs?.size ?: 0
-                Text(
-                    "Relative fuel mass map (RKW), " + when (logCount) {
-                        0 -> "no DS1 logs loaded"
-                        1 -> "corrected from 1 DS1 log"
-                        else -> "corrected from $logCount DS1 logs"
-                    },
-                    style = TqTheme.typography.bodyMedium, color = tq.text2,
-                    modifier = Modifier.testTag("fuel-trim-subtitle")
-                )
-            }
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                TqPrimaryButton(
-                    text = state.writeLabelText,
-                    onClick = { vm.requestSingleWrite() },
-                    enabled = state.canWrite && writeTarget.isWritable && state.changedCellCount != 0,
-                    modifier = Modifier.testTag("fuel-trim-write")
-                )
-                // The line is always laid out: it applies only with a finished analysis, and one that came and
-                // went with each log read moved the grid (#251). Empty, it still takes its line.
-                val nothingToWrite = state.canWrite && state.changedCellCount == 0
-                Text(
-                    if (nothingToWrite) "Nothing to write" else "",
-                    style = TqTheme.typography.bodySmall, color = tq.text3,
-                    modifier = if (nothingToWrite) Modifier.testTag("fuel-trim-no-cells") else Modifier
-                )
-                WriteTargetNote(writeTarget)
-                if (state.binReading) {
-                    Text(
-                        "Reading ${state.binFileName}; write waits until its maps are read",
-                        style = TqTheme.typography.bodySmall, color = tq.text3,
-                        modifier = Modifier.testTag("fuel-trim-bin-reading")
-                    )
-                }
-                if (state.binLoaded && state.rereadPending) {
-                    Text(WAITING_FOR_REREAD, style = TqTheme.typography.bodySmall, color = tq.text3)
-                }
-                WriteStatusLine(status = writeStatus, modifier = Modifier.testTag("fuel-trim-write-status"))
-            }
-        }
-
-        // Map-switch warning banner
-        AnimatedVisibility(visible = state.mapSwitchWarning != null) {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier.fillMaxWidth()
+    PageWithWriteBand(
+        modifier = Modifier.testTag("fuel-trim-page"),
+        scrollState = scrollState,
+        band = {
+            Box(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).testTag("fuel-trim-write-status"),
             ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Icon(
-                        Icons.Default.Warning,
-                        contentDescription = "Warning",
-                        tint = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                    Text(
-                        state.mapSwitchWarning ?: "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                }
+                val tables = state.writeTableCount
+                WriteBand(
+                    title = "rk_w",
+                    what = if (tables == 1) "1 table" else "$tables tables",
+                    target = writeTarget,
+                    onWrite = { vm.executeBulkApply() },
+                    enabled = state.canWrite && state.hasChangeToWrite && tables > 0,
+                    reason = WAITING_FOR_REREAD.takeIf { state.binLoaded && state.rereadPending }
+                        ?: "The selected tables are erased flash".takeIf { tables == 0 && state.selectedTables.isNotEmpty() && state.baseProblem == null && state.trimResult != null },
+                    status = state.writeOutcome.toWriteStatus(),
+                    modifier = Modifier.testTag("fuel-trim-write-band"),
+                    options = {
+                        ChangedCells(state)
+                        if (state.bulkApplyRunning) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                        MapSwitchPicker(
+                            switches = state.switches,
+                            selected = state.selectedSwitch,
+                            all = !state.selectActiveSwitchOnly,
+                            onSelect = vm::selectMapSwitch,
+                            onAll = { vm.setSelectActiveSwitchOnly(!it) },
+                            allLabel = "All ${state.availableRkwTables.size} tables",
+                        )
+                    },
+                )
             }
-        }
-
-        // The correction is computed against one revision: a refusal says which and why.
-        val baseProblem = state.baseProblem
-        val baseLabel = state.baseLabel
-        if (baseProblem != null) {
-            Text(
-                baseProblem,
-                style = TqTheme.typography.bodyMedium, color = tq.coral,
-                modifier = Modifier.fillMaxWidth().testTag("fuel-trim-base-refused")
-            )
-        } else if (baseLabel != null) {
-            // Shown before the read too: a line that appeared when the read ended pushed the grid down.
-            Text(
-                "Corrections are computed on $baseLabel, the map the car ran when these logs were taken.",
-                style = TqTheme.typography.bodySmall, color = tq.text3,
-                modifier = Modifier.testTag("fuel-trim-base")
-            )
-        }
-
-        // The grid: R<n> | Draft | Change, with the inspector for the selected cell
-        val gridData = state.gridData
-        if (gridData != null && baseLabel != null) {
-            Row(
+        },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            val baseLabel = state.baseLabel
+            val currentLabel = shownRevisionLabel(writeTarget)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                TqSegmented(
-                    options = FuelTrimView.entries,
+                TqViewPills(
+                    views = FuelTrimView.entries,
                     selected = state.gridView,
-                    onSelect = { vm.selectGridView(it) },
+                    onSelect = vm::selectGridView,
                     label = { view ->
                         when (view) {
-                            FuelTrimView.PARENT -> baseLabel
-                            FuelTrimView.DRAFT -> "Draft"
+                            FuelTrimView.PROPOSED -> "Proposed"
+                            FuelTrimView.CURRENT -> "In $currentLabel"
                             FuelTrimView.CHANGE -> "Change"
+                            FuelTrimView.SAMPLES -> "Samples"
                         }
                     },
-                    optionTag = { "fuel-trim-view-${it.name.lowercase()}" },
-                    modifier = Modifier.testTag("fuel-trim-views")
+                    optionTag = { "fuel-trim-view-${it.tag}" },
+                    modifier = Modifier.testTag("fuel-trim-views"),
                 )
-                FuelTrimLegend(gridData, state.gridView)
-            }
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val gridContent: @Composable () -> Unit = {
-                    FuelTrimGrid(
-                        data = gridData,
-                        view = state.gridView,
-                        selected = state.selectedCell,
-                        onSelect = { r, c -> vm.selectCell(r, c) }
-                    )
-                }
-                val inspectorContent: @Composable (Modifier) -> Unit = { mod ->
-                    Plate(modifier = mod.testTag("fuel-trim-inspector"), contentPadding = PaddingValues(16.dp)) {
-                        FuelTrimInspectorBody(
-                            cell = state.inspection,
-                            parentLabel = baseLabel,
-                            draftLabel = (writeTarget as? WriteTarget.ToDraft)?.label,
-                            onKeep = { vm.keepSelectedCell() },
-                            onUndoKeep = { vm.undoKeepSelectedCell() }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    state.settings.targetMapSwitch?.let { only ->
+                        Text(
+                            "Map switch $only rows only",
+                            style = TqTheme.typography.bodySmall, color = colors.warn,
+                            modifier = Modifier.testTag("fuel-trim-log-switch-only"),
                         )
                     }
-                }
-                if (maxWidth >= 1260.dp) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
-                        Box(modifier = Modifier.weight(1f)) { gridContent() }
-                        inspectorContent(Modifier.width(300.dp))
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        gridContent()
-                        inspectorContent(Modifier.fillMaxWidth())
-                    }
+                    // Always laid out: it went with each log read, and the grid moved with it (#251).
+                    TqOutlineButton(
+                        text = "Clear",
+                        onClick = { vm.clearLogs() },
+                        enabled = state.trimResult != null,
+                        size = TqButtonSize.SMALL,
+                    )
+                    toolLogs?.let { ToolLogsBar(it, facts = null) }
                 }
             }
-        } else if (state.inputRkw == null && !state.binReading) {
+
+            val logNotice = when {
+                toolLogs == null || state.showProgress -> null
+                toolLogs.sameEcuAvailable.values.flatten().isEmpty() -> "No logs yet"
+                toolLogs.files.isEmpty() -> "No logs selected"
+                else -> null
+            }
+            if (logNotice != null) {
+                Text(
+                    logNotice,
+                    style = TqTheme.typography.bodyMedium, color = colors.text2,
+                    modifier = Modifier.testTag("fuel-trim-no-logs"),
+                )
+            }
+
+            state.baseProblem?.let {
+                Text(
+                    it,
+                    style = TqTheme.typography.bodyMedium, color = colors.coral,
+                    modifier = Modifier.fillMaxWidth().testTag("fuel-trim-base-refused"),
+                )
+            }
+
+            // The grid stays above every line that comes and goes with a log read, so it does not move (#251).
+            val gridData = state.gridData
+            if (gridData != null && baseLabel != null) {
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val gridContent: @Composable () -> Unit = {
+                        Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (state.gridView == FuelTrimView.SAMPLES) {
+                                        SamplesLegend(gridData, state.settings.trimThresholdPercent)
+                                        TqOutlineButton(
+                                            text = "Filter…",
+                                            onClick = { filterOpen = true },
+                                            size = TqButtonSize.SMALL,
+                                            modifier = Modifier.testTag("fuel-trim-filter-open"),
+                                        )
+                                    } else {
+                                        Text("rk_w", style = TqTheme.typography.titleMedium, color = colors.text)
+                                        FuelTrimLegend(gridData, state.gridView)
+                                    }
+                                }
+                                FuelTrimGrid(
+                                    data = gridData,
+                                    view = state.gridView,
+                                    selected = state.selectedCell,
+                                    onSelect = { r, c -> vm.selectCell(r, c) },
+                                )
+                            }
+                        }
+                    }
+                    val inspectorContent: @Composable (Modifier) -> Unit = { mod ->
+                        Plate(modifier = mod.testTag("fuel-trim-inspector"), contentPadding = PaddingValues(16.dp)) {
+                            FuelTrimInspectorBody(
+                                cell = state.inspection,
+                                parentLabel = baseLabel,
+                                draftLabel = (writeTarget as? data.project.draft.WriteTarget.ToDraft)?.label,
+                                onKeep = { vm.keepSelectedCell() },
+                                onUndoKeep = { vm.undoKeepSelectedCell() },
+                            )
+                        }
+                    }
+                    if (maxWidth >= 1260.dp) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
+                            Box(modifier = Modifier.weight(1f)) { gridContent() }
+                            inspectorContent(Modifier.width(300.dp))
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            gridContent()
+                            inspectorContent(Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            } else if (state.inputRkw == null && !state.binReading) {
+                MissingDefinitionPlate(mapName = "rk_w", onOpenSetup = onOpenSetup)
+            }
+
+            FuelTrimLogNotes(state, vm)
+
+            if (state.gridView == FuelTrimView.SAMPLES) {
+                FuelTrimAnalysisDetails(state)
+            }
+        }
+    }
+}
+
+/** How many cells of the shown table the write changes. */
+@Composable
+private fun ChangedCells(state: FuelTrimUiState) {
+    if (!state.canWrite) return
+    val cells = state.changedCellCount
+    val (text, tag) = when {
+        !state.hasChangeToWrite -> "Nothing to write" to "fuel-trim-no-cells"
+        cells == null || cells == 0 -> return
+        cells == 1 -> "1 cell changes" to "fuel-trim-changed-cells"
+        else -> "$cells cells change" to "fuel-trim-changed-cells"
+    }
+    Text(text, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2, modifier = Modifier.testTag(tag))
+}
+
+/** What the last read and write said. */
+@Composable
+private fun FuelTrimLogNotes(state: FuelTrimUiState, vm: FuelTrimViewModel) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.binReading) {
             Text(
-                "Not configured — select rk_w map in Setup",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                "Reading ${state.binFileName}; write waits until its maps are read",
+                style = type.bodySmall, color = colors.text3,
+                modifier = Modifier.testTag("fuel-trim-bin-reading"),
             )
         }
-
-        // Log Loading
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
+        if (state.showProgress) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        state.logStatus?.let {
+            Text(it, style = type.bodySmall, color = colors.text2, modifier = Modifier.testTag("fuel-trim-status"))
+        }
+        state.bulkApplyProgress?.let {
+            SelectionContainer {
+                Text(
+                    it,
+                    style = type.bodySmall,
+                    color = if (it.startsWith("⚠")) colors.warn else colors.text2,
+                    modifier = Modifier.testTag("fuel-trim-bulk-status"),
+                )
+            }
+        }
+        val lambda = state.loadedLogData?.get(Med17LogFileContract.Header.WIDE_BAND_O2_HEADER)
+        if (state.settings.includeWotWideband && state.loadedLogData != null && lambda.orEmpty().none { it.isFinite() }) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatusDot(StatusKind.Warn, size = 8.dp)
+                Text("No wideband lambda in these logs", style = type.bodySmall, color = colors.text2)
+            }
+        }
+        if (!state.settings.includeWotWideband && state.displayedWotExcludedCount > 0 &&
+            (state.loadedLogData != null || state.showProgress)
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("Load Log Files", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Reaction: ±${state.settings.trimThresholdPercent}% · " +
-                            "min ${state.settings.minimumSamples} samples · " +
-                            "outlier tolerance ±${state.settings.outlierTolerancePercent}%",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { showFilterSettings = !showFilterSettings }) {
-                        Text(if (showFilterSettings) "Hide Settings" else "Analysis Settings")
-                    }
-                }
-                if (!state.settings.includeWotWideband && state.displayedWotExcludedCount > 0 &&
-                    (state.loadedLogData != null || state.showProgress)
-                ) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().testTag("fuel-trim-wot-excluded-banner")
-                    ) {
-                        Text(
-                            "${state.displayedWotExcludedCount} enriched / WOT sample(s) excluded (stoich closed-loop mode).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedButton(
-                            enabled = state.loadedLogData != null,
-                            modifier = Modifier.testTag("fuel-trim-enable-wot-quick"),
-                            onClick = { vm.enableWotWidebandQuick() }
-                        ) {
-                            Text("Include WOT Wideband")
-                        }
-                    }
-                }
-                AnimatedVisibility(showFilterSettings) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                state.trimThresholdText,
-                                { vm.updateTrimThresholdText(it) },
-                                label = { Text("Reaction threshold (%)") },
-                                modifier = Modifier.weight(1f).testTag("fuel-trim-threshold"),
-                                singleLine = true
-                            )
-                            OutlinedTextField(
-                                state.minimumSamplesText,
-                                { vm.updateMinimumSamplesText(it) },
-                                label = { Text("Minimum samples") },
-                                modifier = Modifier.weight(1f).testTag("fuel-trim-minimum-samples"),
-                                singleLine = true
-                            )
-                            OutlinedTextField(
-                                state.outlierToleranceText,
-                                { vm.updateOutlierToleranceText(it) },
-                                label = { Text("Outlier tolerance (±%, not a cap)") },
-                                modifier = Modifier.weight(1f).testTag("fuel-trim-max-stddev"),
-                                singleLine = true
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                state.maximumRpmChangeText,
-                                { vm.updateMaximumRpmChangeText(it) },
-                                label = { Text("Max RPM rate (RPM/s)") },
-                                modifier = Modifier.weight(1f).testTag("fuel-trim-max-rpm-change"),
-                                singleLine = true
-                            )
-                            OutlinedTextField(
-                                state.lambdaDeviationText,
-                                { vm.updateLambdaDeviationText(it) },
-                                label = { Text("Max λ deviation") },
-                                modifier = Modifier.weight(1f).testTag("fuel-trim-max-lambda-deviation"),
-                                singleLine = true
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Checkbox(
-                                    checked = state.settings.requireClosedLoopWhenAvailable,
-                                    onCheckedChange = { vm.setRequireClosedLoopWhenAvailable(it) }
-                                )
-                                Text("Require closed loop when logged", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Checkbox(
-                                checked = state.settings.includeWotWideband,
-                                modifier = Modifier.testTag("fuel-trim-include-wot-wideband"),
-                                onCheckedChange = { vm.setIncludeWotWideband(it) }
-                            )
-                            Text(
-                                "Include WOT wideband (lamsoni_w / lamsbg_w residual during full-load enrichment)",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        Button(
-                            modifier = Modifier.testTag("fuel-trim-apply-settings"),
-                            onClick = { vm.applySettingsFromInputs() }
-                        ) {
-                            Text("Apply Settings")
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    toolLogs?.let { ToolLogsBar(it, facts = null, modifier = Modifier.weight(1f)) }
-
-                    if (state.trimResult != null) {
-                        OutlinedButton(onClick = { vm.clearLogs() }) {
-                            Text("Clear")
-                        }
-                    }
-                }
-                if (state.showProgress) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-                val detectedSwitches = state.diagnosticResult?.detectedMapSwitches.orEmpty()
-                if (detectedSwitches.size > 1 || state.settings.targetMapSwitch != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Filter DS1 map switch:",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FilterChip(
-                            selected = state.settings.targetMapSwitch == null,
-                            modifier = Modifier.testTag("fuel-trim-switch-filter-all"),
-                            onClick = { vm.selectMapSwitchFilter(null) },
-                            label = { Text("All (${detectedSwitches.joinToString(",")})", style = MaterialTheme.typography.labelSmall) }
-                        )
-                        for (sw in detectedSwitches) {
-                            FilterChip(
-                                selected = state.settings.targetMapSwitch == sw,
-                                modifier = Modifier.testTag("fuel-trim-switch-filter-$sw"),
-                                onClick = { vm.selectMapSwitchFilter(sw) },
-                                label = { Text("Map $sw", style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-                }
-                state.logStatus?.let {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        it,
-                        modifier = Modifier.testTag("fuel-trim-status"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().testTag("fuel-trim-wot-excluded-banner"),
+            ) {
+                Text(
+                    "${state.displayedWotExcludedCount} enriched / WOT sample(s) excluded (stoich closed-loop mode).",
+                    style = type.bodySmall, color = colors.text2,
+                    modifier = Modifier.weight(1f),
+                )
+                TqOutlineButton(
+                    text = "Include WOT Wideband",
+                    onClick = { vm.enableWotWidebandQuick() },
+                    enabled = state.loadedLogData != null,
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("fuel-trim-enable-wot-quick"),
+                )
             }
         }
+    }
+}
 
-        // Results
-        state.trimResult?.let { fuelTrimResult ->
-            state.diagnosticResult?.let { diag ->
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            "Processed %,d samples (%,d filtered) | %d bins with data, %d rejected (insufficient effective samples)"
-                                .format(java.util.Locale.ROOT, diag.totalSamplesProcessed, diag.samplesFilteredOut, diag.binsWithData, diag.binsRejected),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Column(modifier = Modifier.testTag("fuel-trim-filter-stats")) {
-                            for (stat in diag.filterStats) {
-                                val line = if (stat.channelPresent) {
-                                    "${stat.label}: removed ${stat.samplesRemoved} samples" +
-                                        (stat.channelUsed?.let { " ($it)" } ?: "")
-                                } else {
-                                    "${stat.label}: channel not logged — filter not applied"
-                                }
-                                Text(
-                                    line,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
-                        }
-                        if (diag.missingChannels.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                "Add to DS1 log config for full filtering: " +
-                                    diag.missingChannels.joinToString(", "),
-                                modifier = Modifier.testTag("fuel-trim-missing-channels"),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                        val suspectCells = diag.diagnostics.sumOf { row ->
-                            row.count { it.additiveAdaptationSuspect }
-                        }
-                        if (suspectCells > 0) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                "⚠ $suspectCells idle/low-load cell(s): additive adaptation not " +
-                                    "logged — idle correction suspect",
-                                modifier = Modifier.testTag("fuel-trim-ora-marks"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                }
-            }
+@Composable
+private fun SamplesLegend(data: FuelTrimGridData, thresholdPercent: Double) {
+    val colors = TqTheme.colors
 
-            // Average Trims Grid
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
+    @Composable
+    fun Entry(label: String, category: SampleCategory) {
+        val swatch = when (category) {
+            SampleCategory.CORRECTED -> Modifier.background(colors.violet.copy(alpha = 0.6f))
+            SampleCategory.WITHIN -> Modifier.background(colors.violetFill)
+            SampleCategory.TOO_FEW -> Modifier.border(1.dp, colors.controlEdgeHover)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(12.dp).then(swatch))
+            Text(
+                "$label ${data.count(category)}",
+                style = TqTheme.typography.bodySmall, color = colors.text2,
+                modifier = Modifier.testTag("fuel-trim-samples-${category.name.lowercase()}"),
+            )
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Entry("Corrected", SampleCategory.CORRECTED)
+        Entry("Within ${CellReason.plain(thresholdPercent)} %", SampleCategory.WITHIN)
+        Entry("Too few", SampleCategory.TOO_FEW)
+    }
+}
+
+/** The settings that decide which log rows count and which cells are corrected. */
+@Composable
+private fun FuelTrimFilterDialog(state: FuelTrimUiState, vm: FuelTrimViewModel, onDismiss: () -> Unit) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+    // Done keeps what was typed: a value left in a field would otherwise be dropped without a word.
+    ToolDialog(title = "Filter", onDismiss = {
+        vm.applySettingsFromInputs(onlyIfChanged = true) // one that cannot be read is named on the page
+        onDismiss()
+    }, tag = "fuel-trim-filter-dialog", maxWidth = 640.dp) {
+        DialogField(
+            "Fewest samples in a cell", state.minimumSamplesText, vm::updateMinimumSamplesText,
+            Modifier.fillMaxWidth(), "fuel-trim-minimum-samples",
+        )
+        DialogField(
+            "Leave cells within (%)", state.trimThresholdText, vm::updateTrimThresholdText,
+            Modifier.fillMaxWidth(), "fuel-trim-threshold",
+        )
+        DialogField(
+            "Outlier tolerance (±%, not a cap)", state.outlierToleranceText, vm::updateOutlierToleranceText,
+            Modifier.fillMaxWidth(), "fuel-trim-max-stddev",
+        )
+        DialogField(
+            "Max RPM rate (RPM/s)", state.maximumRpmChangeText, vm::updateMaximumRpmChangeText,
+            Modifier.fillMaxWidth(), "fuel-trim-max-rpm-change",
+        )
+        DialogField(
+            "Max λ deviation", state.lambdaDeviationText, vm::updateLambdaDeviationText,
+            Modifier.fillMaxWidth(), "fuel-trim-max-lambda-deviation",
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.toggleable(state.settings.requireClosedLoopWhenAvailable, role = Role.Checkbox) { vm.setRequireClosedLoopWhenAvailable(it) },
+        ) {
+            Checkbox(checked = state.settings.requireClosedLoopWhenAvailable, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+            Text("Require closed loop when logged", style = type.bodySmall, color = colors.text)
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.toggleable(state.settings.includeWotWideband, role = Role.Checkbox) { vm.setIncludeWotWideband(it) }
+                .testTag("fuel-trim-include-wot-wideband"),
+        ) {
+            Checkbox(checked = state.settings.includeWotWideband, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+            Text("Include WOT wideband", style = type.bodySmall, color = colors.text)
+        }
+        val detected = state.diagnosticResult?.detectedMapSwitches.orEmpty()
+        if (detected.size > 1 || state.settings.targetMapSwitch != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        "Average Combined Fuel Trim (%)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val avgMap = fuelTrimResult.toAvgTrimsMap3d()
-                    val avgHeight = ((avgMap.yAxis.size + 1) * 24 + 4).dp
-                    Box(modifier = Modifier.fillMaxWidth().height(avgHeight)) {
-                        MapTable(
-                            map = avgMap,
-                            editable = false,
-                            testTagPrefix = "fuel-trim-average"
-                        )
-                    }
-                }
-            }
-
-            // Diagnostics
-            if (fuelTrimResult.warnings.isNotEmpty()) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Diagnostics", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        for (warning in fuelTrimResult.warnings.take(20)) {
-                            Text(
-                                "• $warning",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (fuelTrimResult.warnings.size > 20) {
-                            Text(
-                                "... and ${fuelTrimResult.warnings.size - 20} more",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+                Text("Log rows from", style = type.bodySmall, color = colors.text2)
+                TqPicker(
+                    options = listOf<Int?>(null) + detected,
+                    selected = state.settings.targetMapSwitch,
+                    onSelect = vm::selectMapSwitchFilter,
+                    label = { sw -> sw?.let { "Map $it" } ?: "All (${detected.joinToString(",")})" },
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("fuel-trim-switch-filter"),
+                    optionTag = { "fuel-trim-switch-filter-${it ?: "all"}" },
+                )
             }
         }
+        state.settingsError?.let { Text(it, style = type.bodySmall, color = colors.coral) }
+        TqOutlineButton(
+            text = "Apply Settings",
+            onClick = { vm.applySettingsFromInputs() },
+            size = TqButtonSize.SMALL,
+            modifier = Modifier.testTag("fuel-trim-apply-settings"),
+        )
+    }
+}
 
-        // ── Bulk Apply section ──
-        if (state.availableRkwTables.size > 1 && state.diagnosticResult != null) {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            "Bulk Apply to Multiple rk_w Tables",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        TextButton(onClick = { showBulkApply = !showBulkApply }) {
-                            Text(if (showBulkApply) "Hide" else "Show (${state.availableRkwTables.size} tables)")
-                        }
+/** What the analysis did with the log rows. */
+@Composable
+private fun FuelTrimAnalysisDetails(state: FuelTrimUiState) {
+    val result = state.trimResult ?: return
+    val diag = state.diagnosticResult ?: return
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+    Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Processed %,d samples (%,d filtered) | %d bins with data, %d rejected (insufficient effective samples)"
+                    .format(java.util.Locale.ROOT, diag.totalSamplesProcessed, diag.samplesFilteredOut, diag.binsWithData, diag.binsRejected),
+                style = type.bodySmall, color = colors.text2,
+            )
+            Column(modifier = Modifier.testTag("fuel-trim-filter-stats")) {
+                for (stat in diag.filterStats) {
+                    val line = if (stat.channelPresent) {
+                        "${stat.label}: removed ${stat.samplesRemoved} samples" +
+                            (stat.channelUsed?.let { " ($it)" } ?: "")
+                    } else {
+                        "${stat.label}: channel not logged — filter not applied"
                     }
-
-                    AnimatedVisibility(visible = showBulkApply) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-
-                            Spacer(modifier = Modifier.height(4.dp))
-                            val hasSwitchSlots = state.availableRkwTables.any { it.metadata.isMapSwitch && it.metadata.mapSwitchIndex >= 0 }
-                            Text("Selection Mode:", style = MaterialTheme.typography.labelMedium)
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                FilterChip(
-                                    selected = !state.selectActiveSwitchOnly,
-                                    onClick = { vm.setSelectActiveSwitchOnly(false) },
-                                    label = { Text("All rk_w tables", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.testTag("fuel-trim-select-mode-all")
-                                )
-                                if (hasSwitchSlots) {
-                                    FilterChip(
-                                        selected = state.selectActiveSwitchOnly,
-                                        onClick = { vm.setSelectActiveSwitchOnly(true) },
-                                        label = { Text("Active map switch only", style = MaterialTheme.typography.labelSmall) },
-                                        modifier = Modifier.testTag("fuel-trim-select-mode-active-switch")
-                                    )
-                                }
-                            }
-                            if (hasSwitchSlots && state.selectActiveSwitchOnly) {
-                                val detection = state.mapSwitchDetection
-                                if (detection != null) {
-                                    Text(
-                                        "Active map switch: switch ${detection.index} (from log)" +
-                                            if (detection.distinctIndices.size > 1) {
-                                                " — ⚠ log contains switches " +
-                                                    detection.distinctIndices.sorted().joinToString(", ")
-                                            } else "",
-                                        modifier = Modifier.testTag("fuel-trim-active-switch-source"),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                } else {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        OutlinedTextField(
-                                            state.activeSwitchIndexText,
-                                            { vm.updateActiveSwitchIndexText(it) },
-                                            label = { Text("Map switch index") },
-                                            modifier = Modifier.width(180.dp)
-                                                .testTag("fuel-trim-active-switch-index"),
-                                            singleLine = true
-                                        )
-                                        Text(
-                                            "mapswitch not logged — enter the index manually",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("Quick Select:", style = MaterialTheme.typography.labelMedium)
-
-                            @Composable
-                            fun QuickSelectButton(label: String, tableNames: Set<String>) {
-                                FilterChip(
-                                    selected = tableNames.isNotEmpty() && tableNames.all { it in state.selectedTables },
-                                    onClick = { vm.toggleQuickSelect(tableNames) },
-                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                                )
-                            }
-
-                            val allTables = FuelTrimBulkApply.selectAll(state.availableRkwTables)
-                            val gasTables = FuelTrimBulkApply.selectByFuelType(state.availableRkwTables, RkwTableMetadata.FuelType.GASOLINE)
-                            val ethTables = FuelTrimBulkApply.selectByFuelType(state.availableRkwTables, RkwTableMetadata.FuelType.ETHANOL)
-                            val switchTables = FuelTrimBulkApply.selectByMapSwitch(state.availableRkwTables, isMapSwitch = true)
-                            val nativeTables = FuelTrimBulkApply.selectByMapSwitch(state.availableRkwTables, isMapSwitch = false)
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                QuickSelectButton("Select All", allTables)
-                                if (gasTables.isNotEmpty()) {
-                                    QuickSelectButton("All Gasoline", gasTables)
-                                }
-                                if (ethTables.isNotEmpty()) {
-                                    QuickSelectButton("All Ethanol", ethTables)
-                                }
-                            }
-                            if (switchTables.isNotEmpty() || nativeTables.isNotEmpty()) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    if (switchTables.isNotEmpty()) {
-                                        QuickSelectButton("All MAP Switch", switchTables)
-                                    }
-                                    if (nativeTables.isNotEmpty()) {
-                                        QuickSelectButton("All Native", nativeTables)
-                                    }
-                                }
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                for (ho in 1..3) {
-                                    val hoTables = FuelTrimBulkApply.selectByHoVariant(state.availableRkwTables, ho)
-                                    if (hoTables.isNotEmpty()) {
-                                        QuickSelectButton("All HO$ho", hoTables)
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(4.dp))
-                            val grouped = FuelTrimBulkApply.groupByFuelType(state.availableRkwTables)
-                            for ((fuelType, tables) in grouped) {
-                                val fuelLabel = when (fuelType) {
-                                    RkwTableMetadata.FuelType.GASOLINE -> "Gasoline"
-                                    RkwTableMetadata.FuelType.ETHANOL -> "Ethanol"
-                                    RkwTableMetadata.FuelType.UNKNOWN -> "Unknown"
-                                }
-                                Text(fuelLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                for (table in tables.sortedBy { it.metadata.mapSwitchIndex }) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(
-                                            checked = table.metadata.tableName in state.selectedTables,
-                                            onCheckedChange = { checked ->
-                                                vm.toggleBulkTable(table.metadata.tableName, checked)
-                                            },
-                                            modifier = Modifier.testTag(
-                                                "fuel-trim-bulk-select-${table.metadata.tableName}"
-                                            )
-                                        )
-                                        Text(
-                                            table.metadata.displayLabel,
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = { vm.executeBulkApply() },
-                                    enabled = state.selectedTables.isNotEmpty() && state.binLoaded && !state.bulkApplyRunning &&
-                                        writeTarget.isWritable && state.baseProblem == null && state.baseBin != null,
-                                    modifier = Modifier.testTag("fuel-trim-bulk-apply")
-                                ) {
-                                    Text(
-                                        "Apply to Selected (${state.selectedTables.size})" +
-                                            ((writeTarget as? WriteTarget.ToDraft)?.let { " to ${it.label} draft" } ?: "")
-                                    )
-                                }
-                                if (state.bulkApplyRunning) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                }
-                            }
-                            state.bulkApplyProgress?.let {
-                                SelectionContainer {
-                                    Text(
-                                        it,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (it.startsWith("✓")) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.testTag("fuel-trim-bulk-status")
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    Text(line, style = type.bodySmall, color = colors.text2)
                 }
+            }
+            if (diag.missingChannels.isNotEmpty()) {
+                Text(
+                    "Add to DS1 log config for full filtering: " + diag.missingChannels.joinToString(", "),
+                    style = type.bodySmall, color = colors.text,
+                    modifier = Modifier.testTag("fuel-trim-missing-channels"),
+                )
+            }
+            val suspectCells = diag.diagnostics.sumOf { row -> row.count { it.additiveAdaptationSuspect } }
+            if (suspectCells > 0) {
+                Text(
+                    "⚠ $suspectCells idle/low-load cell(s): additive adaptation not logged — idle correction suspect",
+                    style = type.bodySmall, color = colors.coral,
+                    modifier = Modifier.testTag("fuel-trim-ora-marks"),
+                )
+            }
+            for (warning in result.warnings.take(20)) {
+                Text("• $warning", style = type.bodySmall, color = colors.text2)
+            }
+            if (result.warnings.size > 20) {
+                Text("... and ${result.warnings.size - 20} more", style = type.bodySmall, color = colors.text2)
+            }
+            Text("Average Combined Fuel Trim (%)", style = type.titleMedium, color = colors.text)
+            val averages = result.toAvgTrimsMap3d()
+            Box(modifier = Modifier.fillMaxWidth().height(((averages.yAxis.size + 1) * 24 + 4).dp)) {
+                MapTable(map = averages, editable = false, testTagPrefix = "fuel-trim-average")
             }
         }
     }

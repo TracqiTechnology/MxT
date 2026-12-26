@@ -12,7 +12,6 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import data.parser.xdf.TableDefinition
@@ -101,72 +100,75 @@ class FuelTrimW3ReplayTest {
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 3 file(s)") || it.startsWith("Error") }
                 assertEquals("3 logs from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() }, "Rev. 0's logs")
                 assertInputShows(stockRaws())
+                pickMapSwitch(0) // ASSERTED_Z are map switch 0's tables; the regression log ran on switch 2
 
                 // ── 1. Load logs; the shown corrections against the hand oracle ──
                 loadLog(FuelTrimW3.file(FuelTrimW3.COLD_LOG))
                 assertOutputCells("cold log", FuelTrimW3.COLD_CELLS)
                 // rka_w is logged: the rows before the first tmot sample are not learned,
                 // so no cell may claim the additive adaptation is missing.
+                showView("samples")
+                onNodeWithTag("fuel-trim-filter-stats").assertExists()
                 onNodeWithTag("fuel-trim-ora-marks").assertDoesNotExist()
+                showView("draft")
                 loadLog(FuelTrimW3.file(FuelTrimW3.WARM_LOG))
                 assertOutputCells("2024-05-19", FuelTrimW3.WARM_CELLS)
                 loadLog(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG))
                 assertOutputCells("2024-10-25", FuelTrimW3.REGRESSION_CELLS)
 
-                // ── 2. Apply to all, then apply again while the first re-read is still pending ──
+                // ── 2. Write all tables, then press write again while the first re-read is still pending ──
                 // Hold BinParser's parse lock (like FuelTrimW3WriteDuringRereadTest) so "still
                 // re-reading" does not depend on parser speed.
-                onNodeWithText("Show (", substring = true).performScrollTo().performClick()
-                onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to Rev. 1 draft")
+                onNodeWithTag("map-switch-all").performClick()
+                waitForIdle()
+                awaitFuelTrimWrite()
+                onNode(fuelTrimWriteButton("Write ${FuelTrimW3.RKW_TABLES} tables to Rev. 1")).assertExists()
                 val parseMutex = checkNotNull(ReplayHarness.parseMutex()) { "StoreCalibrationRepository.parseMutex not found" }
                 val first: ByteArray
                 val second: ByteArray
                 runBlocking { parseMutex.lock() }
                 try {
-                    onNodeWithTag("fuel-trim-bulk-apply").performClick()
+                    onNode(fuelTrimWriteButton()).performClick()
                     awaitBulkDone()
                     first = open.bytes()
                     assertRawCells("first apply", first) { it.afterApply }
                     // Is the app still behind the disk? Taken before anything waits.
                     val behind = behindDisk(open, tables.last(), first)
-                    // ── 3. Apply again at once, while that re-read is still running ──
-                    onNodeWithTag("fuel-trim-bulk-apply").performClick()
-                    assertTrue(behind, "the second apply must start before the app has shown the first one")
-                    println("W3: $binPath: second apply clicked while '${tables.last().tableName}' on screen was behind the BIN")
-                    awaitBulkDone()
+                    // ── 3. Press write again at once, while that re-read is still running ──
+                    onNode(fuelTrimWriteButton()).performClick()
+                    waitForIdle()
+                    assertTrue(behind, "the second press must come before the app has shown the first write")
+                    onNode(fuelTrimWriteButton()).assertIsNotEnabled()
                     second = open.bytes()
                 } finally {
                     parseMutex.unlock()
                 }
 
                 assertOnlyRkwData("first apply", stock, first, tables)
-                // Ruling: the same logs applied again land on the same words (stock * f), not on f².
+                // The write waits for the re-read, so the second press writes nothing.
                 assertRawCells("second apply", second) { it.afterApply }
                 assertOnlyRkwData("second apply", stock, second, tables)
                 assertTrue(
                     first.contentEquals(second),
-                    "applying the same logs again must change no byte beyond the first apply's"
+                    "the second press must change no byte beyond the first write's"
                 )
 
                 open.awaitShownMatchesDisk(tables)
                 assertInputShows(inputRaws(second))
 
-                // ── 4. Keep (5,5) at R0 in the grid and write rk_w (the selected table only) ──
-                // After the apply the draft already holds every correction, so nothing is left to write
-                // until a cell changes: the kept cell is the one write.
-                onNodeWithTag("fuel-trim-write").performScrollTo()
+                // ── 4. Keep (5,5) at R0 in the grid and write rk_w (map switch 0 only) ──
+                // Ruling: the same logs applied again land on the same words (stock * f), not on f²: after the write
+                // no cell of any of the tables differs, so there is nothing to write until a cell changes.
                 awaitTag("fuel-trim-no-cells", 120_000) { it == "Nothing to write" }
-                onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
+                onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+                onNodeWithTag("map-switch-all").performClick()
+                waitForIdle()
                 selectGridCell(5, 5)
                 onNodeWithTag("fuel-trim-keep").performScrollTo().assertTextEquals("Keep Rev. 0")
                 onNodeWithTag("fuel-trim-keep").performClick()
                 waitForIdle()
-                assertEquals("Write 1 cell to Rev. 1 draft", textOfTag("fuel-trim-write"), "one kept cell differs from the draft")
-                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-                onNodeWithText(FuelTrimW3.WRITE_QUESTION).assertExists()
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
+                assertEquals(1, writeButtonCount(), "one kept cell differs from the draft")
+                writeFuelTrim(6)
                 onNode(
                     hasText("Written successfully") and hasAnyAncestor(hasTestTag("fuel-trim-write-status")),
                     useUnmergedTree = true
@@ -181,11 +183,7 @@ class FuelTrimW3ReplayTest {
                 assertRawCells("write rk_w", third, listOf(FuelTrimW3.INPUT_Z)) { it.afterWrite }
                 val input = tables.single { it.tableName == FuelTrimW3.INPUT_TABLE }
                 assertEquals(FuelTrimW3.INPUT_Z, input.zAxis.address)
-                assertOnlyRkwData("write rk_w", second, third, listOf(input))
-                assertTrue(
-                    third.indices.all { third[it] == second[it] || it in (FuelTrimW3.INPUT_Z + 2 * (5 * 16 + 5))..(FuelTrimW3.INPUT_Z + 2 * (5 * 16 + 5) + 1) },
-                    "the write changed bytes beyond the kept cell's word"
-                )
+                assertSwitch0Write(second, third)
 
                 open.awaitShownMatchesDisk(tables)
                 assertInputShows(inputRaws(third))
@@ -196,6 +194,7 @@ class FuelTrimW3ReplayTest {
                 activeFixture.value = open.fixture
                 generation.value++
                 waitForIdle()
+                pickMapSwitch(0) // a new session offers the log's switch again
                 assertInputShows(inputRaws(third))
                 assertTrue(third.contentEquals(open.bytes()), "reopening the car must not change its draft")
 

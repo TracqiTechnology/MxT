@@ -56,9 +56,29 @@ class FuelTrimCellReasonTest {
     }
 
     @Test
-    fun `a cell no usable row reached says so`() {
-        val none = FuelTrimCellDiagnostic(750.0, 19.99, 0, 0.0, 0.0, 0.0, true, "no samples")
-        assertEquals(CellReason.NoSamples, CellReason.of(none, FuelTrimSettings()))
-        assertEquals("No usable samples reached this cell, so it stays.", CellReason.NoSamples.text)
+    fun `a cell the log never visited says never reached while filtered-out visits name the filter`() {
+        val unvisited = FuelTrimCellDiagnostic(750.0, 19.99, 0, 0.0, 0.0, 0.0, true, "no samples", rawSampleCount = 0)
+        assertEquals(CellReason.NeverReached, CellReason.of(unvisited, FuelTrimSettings()))
+        assertEquals("The log never got here", CellReason.NeverReached.text)
+
+        val coldOnly = FuelTrimCellDiagnostic(
+            750.0, 19.99, 0, 0.0, 0.0, 0.0, true, "no samples",
+            rawSampleCount = 647,
+            filteredBy = mapOf("below 65 °C" to 647),
+        )
+        assertEquals(
+            "647 samples here, all below 65 °C",
+            CellReason.of(coldOnly, FuelTrimSettings()).text,
+        )
+
+        val mixed = FuelTrimCellDiagnostic(
+            3000.0, 30.0, 0, 0.0, 0.0, 0.0, true, "no samples",
+            rawSampleCount = 8,
+            filteredBy = mapOf("overrun fuel cut" to 3, "below 65 °C" to 5),
+        )
+        assertEquals(
+            "8 samples here, all filtered (5 below 65 °C, 3 overrun fuel cut)",
+            CellReason.of(mixed, FuelTrimSettings()).text,
+        )
     }
 }

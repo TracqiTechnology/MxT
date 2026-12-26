@@ -260,11 +260,8 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             createCar(chooser, bin, "Split Calc RS3", chooseProfileOption = 0)
             openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null }
-            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
-            waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodes(hasText("Split Calculator")).fetchSemanticsNodes().isNotEmpty()
-            }
-            onNodeWithText("Split Calculator").performClick()
+            openStep(CalibrationStepId.PFI_SHARE)
+            click("pfi-on-time-open")
             waitForTag("pfi-pressure-compensated")
 
             // 3A. Clicking Calculate with blank KRKTE fields must NOT show raw JVM "empty String"!
@@ -428,7 +425,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             assertTrue(exists("fuel-trim-grid"), "Fuel Trim grid must still compute from the valid DS1 log")
 
             // Enter invalid settings (NaN, -5, 0) and click Apply Settings
-            onNodeWithText("Analysis Settings").performScrollTo().performClick()
+            openFuelTrimFilters()
             waitForTag("fuel-trim-threshold")
             onNodeWithTag("fuel-trim-threshold").performScrollTo().performTextReplacement("NaN")
             onNodeWithTag("fuel-trim-max-stddev").performScrollTo().performTextReplacement("-5")
@@ -446,6 +443,9 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             assertTrue(saved.minimumSamples >= 1)
 
             // Finish R1 (now active revision R1 has 0 logs!) -> stale R0 analysis must clear!
+            // The dialog closes onto the Samples view, which holds the "Processed" line.
+            click("fuel-trim-filter-dialog-done")
+            assertTrue(onAllNodes(hasText("Processed ", substring = true)).fetchSemanticsNodes().isNotEmpty())
             finishDraftAndWait("R1 No Logs")
             waitUntil(timeoutMillis = WAIT_MS) {
                 !exists("fuel-trim-status") || !textUnder("fuel-trim-status").contains("Loaded", ignoreCase = true)

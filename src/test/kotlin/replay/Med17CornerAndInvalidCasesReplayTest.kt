@@ -11,7 +11,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -316,24 +315,20 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
             // Bug 3 on MED17: KRKATE zero / negative / blank inputs must disable Write and NEVER write 0x0000!
-            openStep(CalibrationStepId.INJECTORS, "Fueling")
-            waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") && text("krkte-bin-value") == "In BIN: 0.238396 ms/%" }
-            val krkWriteBtn = hasText("Write KRKATE to Rev. 1") and hasClickAction()
+            openStep(CalibrationStepId.INJECTORS)
+            waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").firstOrNull() == "0.238396" }
+            val krkWriteBtn = hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()
 
-            InjectionW7.run { fieldHolding("145.0") }.performScrollTo().performTextReplacement("0")
-            waitForIdle()
-            assertFalse("∞" in text("krkte-result") || "NaN" in text("krkte-result"), "MED17 KRKATE must not show ∞/NaN")
+            typeInjectorField("med17-injector-flow", "0")
+            assertTrue(writeBandAfter("med17-port-write-band").none { "∞" in it || "NaN" in it }, "MED17 KRKATE must not show ∞/NaN")
             onNode(krkWriteBtn).assertIsNotEnabled()
 
-            InjectionW7.run { fieldHolding("0") }.performScrollTo().performTextReplacement("-440")
-            waitForIdle()
+            typeInjectorField("med17-injector-flow", "-440")
             onNode(krkWriteBtn).assertIsNotEnabled()
 
-            InjectionW7.run { fieldHolding("-440") }.performScrollTo().performTextReplacement("440")
-            waitForIdle()
+            typeInjectorField("med17-injector-flow", "440")
             assertTrue(onAllNodes(krkWriteBtn and isEnabled()).fetchSemanticsNodes().isNotEmpty())
-            InjectionW7.run { fieldHolding("2.48") }.performScrollTo().performTextReplacement("0")
-            waitForIdle()
+            typeInjectorField("med17-displacement", "0")
             onNode(krkWriteBtn).assertIsNotEnabled()
 
             // Bug 4 on MED17: KFLMIOP invalid / sub-pirg target pressures (0, -100, 50 mbar) must disable Write!
@@ -362,7 +357,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
     // ── 4. MED17 Dual Injection corner & invalid cases (UI + domain FR checks) ──
 
     @Test
-    fun `MED17 Dual Injection refuses zero or negative flow, 16-bit KRKTE overflow, boost exceeding PFI rail, invalid manual share, and logs without PFI signal`() {
+    fun `MED17 injector pages refuse zero or negative flow, 16-bit KRKTE overflow, boost exceeding PFI rail, invalid manual share, and logs without PFI signal`() {
         val stockBin = prepare404eCarFiles()
         val stockBytes = stockBin.readBytes()
         val synthDir = tempDir("mxt-med17-di-logs")
@@ -395,41 +390,38 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             val r1 = draftBin(store, car.id, 1)
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
-            waitUntil(timeoutMillis = WAIT_MS) { exists("dual-injection-pfi-current") }
+            openStep(CalibrationStepId.INJECTORS)
+            val portWrite = hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()
+            waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").isNotEmpty() }
 
-            // A. Port Injector zero/negative flow -> calculation refused, Write disabled
-            InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("0")
-            onNodeWithText("Calculate Port KRKATE Scale Factor").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("Write KRKATE_PFI to Rev. 1").assertIsNotEnabled()
+            // A. Port Injector zero flow -> calculation refused, Write disabled
+            typeInjectorField("med17-injector-flow", "0")
+            onNode(portWrite).assertIsNotEnabled()
 
-            // B. Port Injector 16-bit overflow scaling: 145 -> 30 cc/min (4.83x * 0.238396 = 1.152 ms/% > 65535/96000 = 0.682656 ms/%)
-            InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("30")
-            onNodeWithText("Calculate Port KRKATE Scale Factor").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("Write KRKATE_PFI to Rev. 1").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("Yes").performClick()
-            waitForIdle()
-            val overflowStatus = tagText("dual-injection-write-status")
+            // B. Port Injector 16-bit overflow: a 30 cc/min injector asks for about 1.16 ms/% > 65535/96000 = 0.682656 ms/%
+            typeInjectorField("med17-injector-flow", "30")
+            onNode(portWrite).performClick()
+            waitUntil(timeoutMillis = WAIT_MS) {
+                writeBandTexts("med17-port-write-band").any { "Write failed" in it }
+            }
+            val overflowStatus = writeBandTexts("med17-port-write-band").joinToString(" ")
             assertTrue(
-                "Write failed" in overflowStatus && "16-bit unsigned range" in overflowStatus,
+                "16-bit unsigned range" in overflowStatus,
                 "16-bit KRKATE_PFI overflow must be refused by BinWriter: '$overflowStatus'"
             )
             assertContentEquals(stockBytes, r1.readBytes(), "Overflow refusal must leave R1.bin byte-identical")
 
             // C. Direct Injector negative flow -> calculation refused, Write disabled
-            openView("Direct Injector")
-            InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("-100")
-            onNodeWithText("Calculate DI KRKATE Scale Factor").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("Write KRKATE_GDI to Rev. 1").assertIsNotEnabled()
+            showInjectorsView("direct")
+            typeInjectorField("med17-injector-flow", "-100")
+            onNode(hasText("Write KRKATE_GDI to Rev. 1") and hasClickAction()).assertIsNotEnabled()
 
-            // D. Split Calculator invalid inputs:
-            openView("Split Calculator")
+            // D. On-time calculator invalid inputs:
+            openStep(CalibrationStepId.PFI_SHARE)
             // D1. DS1 log without InjSys_facPrtnPfiTar -> reports missing PFI split header / no PFI split data
             importOnTool(chooser, listOf(noPfiLog))
+            onNodeWithTag("pfi-on-time-open").performScrollTo().performClick()
+            waitForIdle()
             waitUntil(timeoutMillis = WAIT_MS) {
                 exists("pfi-log-status") && (
                     "InjSys_facPrtnPfiTar" in tagText("pfi-log-status") ||

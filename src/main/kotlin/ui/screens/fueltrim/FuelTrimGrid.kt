@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import domain.model.fueltrim.CellReason
+import domain.model.fueltrim.FuelTrimCellDiagnostic
 import domain.model.fueltrim.FuelTrimProposal
 import ui.theme.TqColors
 import ui.theme.TqTheme
@@ -38,8 +39,26 @@ import java.text.DecimalFormatSymbols
 import java.util.Locale
 import kotlin.math.abs
 
-/** What the grid shows: the revision the logs were taken on, the draft after the pass, or the change between them. */
-enum class FuelTrimView { PARENT, DRAFT, CHANGE }
+/**
+ * What the grid shows: the draft after the pass, what the draft holds now, the change the pass makes to the
+ * logs' revision, or the log samples behind each cell.
+ */
+enum class FuelTrimView(val tag: String) { PROPOSED("draft"), CURRENT("parent"), CHANGE("change"), SAMPLES("samples") }
+
+/** What the analysis made of a cell the log reached. */
+enum class SampleCategory {
+    CORRECTED, WITHIN, TOO_FEW;
+
+    companion object {
+        /** Null for a cell no sample counted for. */
+        fun of(cell: FuelTrimCellDiagnostic): SampleCategory? = when {
+            cell.sampleCount == 0 -> null
+            cell.rejected -> TOO_FEW
+            cell.correctionApplied != 0.0 -> CORRECTED
+            else -> WITHIN
+        }
+    }
+}
 
 private val axisFormat = DecimalFormat("#.#", DecimalFormatSymbols(Locale.ROOT))
 private val inspectorFormat = DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.ROOT))
@@ -63,18 +82,27 @@ class FuelTrimGridData(
     val parent: Array<Array<Double>>,
     /** The draft's cells after the pass (what "Write" puts there). */
     val proposed: Array<Array<Double>>,
+    /** What the draft holds now. */
+    val current: Array<Array<Double>> = parent,
+    /** The analysis of each cell, once logs are read. */
+    val samples: Array<Array<FuelTrimCellDiagnostic>>? = null,
 ) {
+    fun sampleCount(r: Int, c: Int): Int = samples?.getOrNull(r)?.getOrNull(c)?.sampleCount ?: 0
+    fun category(r: Int, c: Int): SampleCategory? = samples?.getOrNull(r)?.getOrNull(c)?.let(SampleCategory::of)
+    fun count(category: SampleCategory): Int =
+        rpm.indices.sumOf { r -> load.indices.count { c -> category(r, c) == category } }
+
     fun change(r: Int, c: Int): Double? = FuelTrimProposal.changePercent(parent[r][c], proposed[r][c])
     fun changed(r: Int, c: Int): Boolean = proposed[r][c] != parent[r][c]
 
     private val values: Map<FuelTrimView, List<Double>> = mapOf(
-        FuelTrimView.PARENT to parent.flatMap { it.toList() },
-        FuelTrimView.DRAFT to proposed.flatMap { it.toList() },
+        FuelTrimView.CURRENT to current.flatMap { it.toList() },
+        FuelTrimView.PROPOSED to proposed.flatMap { it.toList() },
         FuelTrimView.CHANGE to parent.indices.flatMap { r -> parent[r].indices.map { c -> change(r, c) ?: 0.0 } },
     )
 
-    fun min(view: FuelTrimView): Double = values.getValue(view).minOrNull() ?: 0.0
-    fun max(view: FuelTrimView): Double = values.getValue(view).maxOrNull() ?: 0.0
+    fun min(view: FuelTrimView): Double = values[view]?.minOrNull() ?: 0.0
+    fun max(view: FuelTrimView): Double = values[view]?.maxOrNull() ?: 0.0
     fun maxAbsChange(): Double = values.getValue(FuelTrimView.CHANGE).maxOfOrNull { abs(it) } ?: 0.0
 }
 
@@ -88,8 +116,13 @@ internal fun cellFill(data: FuelTrimGridData, view: FuelTrimView, r: Int, c: Int
             else (if (change < 0) colors.blue else colors.amber)
                 .copy(alpha = (0.14 + abs(change) / top * 0.36).toFloat())
         }
+        FuelTrimView.SAMPLES -> when (data.category(r, c)) {
+            SampleCategory.CORRECTED -> colors.violet.copy(alpha = 0.6f)
+            SampleCategory.WITHIN -> colors.violetFill
+            SampleCategory.TOO_FEW, null -> Color.Transparent
+        }
         else -> {
-            val value = if (view == FuelTrimView.PARENT) data.parent[r][c] else data.proposed[r][c]
+            val value = if (view == FuelTrimView.CURRENT) data.current[r][c] else data.proposed[r][c]
             val lo = data.min(view)
             val hi = data.max(view)
             val normalised = if (hi > lo) (value - lo) / (hi - lo) else 0.0
@@ -120,7 +153,7 @@ fun FuelTrimGrid(
             add("-25.0%")
             add("+25.0%")
             for (r in data.rpm.indices) for (c in data.load.indices) {
-                add(valueText(data.parent[r][c]))
+                add(valueText(data.current[r][c]))
                 add(valueText(data.proposed[r][c]))
                 add(changeText(data.change(r, c)))
             }
@@ -178,13 +211,18 @@ fun FuelTrimGrid(
                         val isSelected = selected == (r to c)
                         val ring = when {
                             isSelected -> Modifier.border(2.dp, selectedRing)
-                            view == FuelTrimView.DRAFT && data.changed(r, c) -> Modifier.border(1.5.dp, colors.amber)
+                            view == FuelTrimView.PROPOSED && data.changed(r, c) -> Modifier.border(1.5.dp, colors.amber)
+                            view == FuelTrimView.SAMPLES && data.category(r, c) != SampleCategory.CORRECTED &&
+                                data.category(r, c) != SampleCategory.WITHIN -> Modifier.border(
+                                1.dp, if (data.category(r, c) == null) colors.line else colors.controlEdgeHover
+                            )
                             else -> Modifier
                         }
                         val text = when (view) {
-                            FuelTrimView.PARENT -> valueText(data.parent[r][c])
-                            FuelTrimView.DRAFT -> valueText(data.proposed[r][c])
+                            FuelTrimView.CURRENT -> valueText(data.current[r][c])
+                            FuelTrimView.PROPOSED -> valueText(data.proposed[r][c])
                             FuelTrimView.CHANGE -> changeText(data.change(r, c))
+                            FuelTrimView.SAMPLES -> data.sampleCount(r, c).let { if (it == 0) "" else it.toString() }
                         }
                         Box(
                             modifier = Modifier

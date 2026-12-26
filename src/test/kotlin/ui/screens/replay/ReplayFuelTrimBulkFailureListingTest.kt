@@ -1,12 +1,9 @@
 package ui.screens.replay
 
-import androidx.compose.ui.test.ComposeUiTest
+import replay.awaitFuelTrimWrite
+import replay.fuelTrimWriteButton
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import domain.model.fueltrim.FuelTrimBulkApply
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
@@ -15,6 +12,7 @@ import support.onAllNodesWithTagExists
 import java.io.File
 import java.io.RandomAccessFile
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import support.runReplayUiTest
 
@@ -36,33 +34,21 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
     @Test
     fun bulkApplyListsEveryFailedTableWithItsReason() {
         val rkwTables = FuelTrimBulkApply.enumerateRkwTables(fixture.tables)
-        assertTrue(rkwTables.size >= 4, "need >= 4 rk_w tables, got ${rkwTables.size}")
-        val selected = rkwTables.take(4)
+        // The log ran on map switch 2: the picker opens on it, and a write covers its tables.
+        val selected = rkwTables.filter { it.metadata.mapSwitchIndex == 2 }
+        assertEquals(6, selected.size, "404E map switch 2 rk_w tables")
 
         replay.CarLogs.open(listOf(logFile), fixture = fixture)
         runReplayUiTest {
             setFixtureContent { ui.screens.fueltrim.FuelTrimScreen() }
-            // Log parsing + diagnostics run on Dispatchers.IO; the bulk list
-            // is behind the "Show (N tables)" toggle.
-            waitUntil(timeoutMillis = 45_000) {
-                onAllNodesWithText("Show (", substring = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            onAllNodesWithText("Show (", substring = true)[0].performScrollTo().performClick()
-            waitUntil(timeoutMillis = 45_000) {
-                onAllNodesWithTagExists("fuel-trim-bulk-select-${selected[0].metadata.tableName}")
-            }
-
-            clearDefaultSelection(rkwTables.size)
-            selected.forEach {
-                onNodeWithTag("fuel-trim-bulk-select-${it.metadata.tableName}").performScrollTo().performClick()
-            }
-            waitForIdle()
+            // Log parsing + diagnostics run on Dispatchers.IO.
+            awaitFuelTrimWrite()
 
             // Make every write a genuine BinWriter refusal: truncate the BIN
             // so the rk_w z regions fall outside the file.
             RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
 
-            onNodeWithText("Apply to Selected (4) to Rev. 1 draft").performScrollTo().performClick()
+            onNode(fuelTrimWriteButton("Write 6 tables to Rev. 1")).performClick()
             waitUntil(timeoutMillis = 45_000) {
                 runCatching { nodeText("fuel-trim-bulk-status").contains("failed") }.getOrDefault(false)
             }
@@ -87,47 +73,20 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
 
     @Test
     fun bulkApplySuccessControlStillReportsAllSuccessAndChangesDisk() {
-        val rkwTables = FuelTrimBulkApply.enumerateRkwTables(fixture.tables)
-        val selected = rkwTables.take(4)
         val preHash = sha256(tempBinFile)
 
         replay.CarLogs.open(listOf(logFile), fixture = fixture)
         runReplayUiTest {
             setFixtureContent { ui.screens.fueltrim.FuelTrimScreen() }
-            waitUntil(timeoutMillis = 45_000) {
-                onAllNodesWithText("Show (", substring = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            onAllNodesWithText("Show (", substring = true)[0].performScrollTo().performClick()
-            waitUntil(timeoutMillis = 45_000) {
-                onAllNodesWithTagExists("fuel-trim-bulk-select-${selected[0].metadata.tableName}")
-            }
-            clearDefaultSelection(rkwTables.size)
-            selected.forEach {
-                onNodeWithTag("fuel-trim-bulk-select-${it.metadata.tableName}").performScrollTo().performClick()
-            }
-            waitForIdle()
-            onNodeWithText("Apply to Selected (4) to Rev. 1 draft").performScrollTo().performClick()
+            awaitFuelTrimWrite()
+            onNode(fuelTrimWriteButton("Write 6 tables to Rev. 1")).performClick()
             waitUntil(timeoutMillis = 45_000) {
                 runCatching { nodeText("fuel-trim-bulk-status").contains("Applied corrections") }
                     .getOrDefault(false)
             }
-            assertTrue(nodeText("fuel-trim-bulk-status").contains("✓ Applied corrections to 4 table(s)"))
+            assertTrue(nodeText("fuel-trim-bulk-status").contains("✓ Applied corrections to 6 table(s)"))
         }
 
         assertTrue(sha256(tempBinFile) != preHash, "successful bulk apply must change the BIN on disk")
-    }
-
-    /**
-     * Bug #6 made every rk_w table the default bulk selection, so ticking the
-     * four tables would deselect them. Clear the default with the "Select All"
-     * chip first so exactly the four ticked tables are applied.
-     */
-    private fun ComposeUiTest.clearDefaultSelection(total: Int) {
-        waitUntil(timeoutMillis = 45_000) {
-            onAllNodesWithText("Apply to Selected ($total) to Rev. 1 draft").fetchSemanticsNodes().isNotEmpty()
-        }
-        onNodeWithText("Select All").performScrollTo().performClick()
-        waitForIdle()
-        onNodeWithText("Apply to Selected (0) to Rev. 1 draft").assertExists()
     }
 }

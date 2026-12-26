@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.model.StabilityLevel
 import di.rememberCalibrationRepository
-import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ui.components.StabilityBadge
@@ -29,7 +28,9 @@ import ui.components.tq.TqTab
 import ui.components.tq.TqTabStrip
 import ui.theme.TqTheme
 import ui.screens.closedloop.ClosedLoopScreen
-import ui.screens.dualinjection.DualInjectionScreen
+import ui.screens.dualinjection.Med17InjectorsScreen
+import ui.screens.dualinjection.Med17InjectorsView
+import ui.screens.dualinjection.Med17PfiShareScreen
 import ui.screens.fueling.FuelingScreen
 import ui.screens.fueltrim.FuelTrimScreen
 import ui.screens.intaketemp.IntakeTempScreen
@@ -97,13 +98,25 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
         Box(modifier = Modifier.fillMaxSize().weight(1f).testTag("step-content")) {
             key(selectedStep) {
                 when (selectedStep) {
-                    CalibrationStepId.INJECTORS -> InjectorsStep(navState, workflow)
-                    CalibrationStepId.PFI_SHARE -> DualInjectionScreen(
-                        initialTab = 2,
+                    CalibrationStepId.INJECTORS -> if (workflow.capabilities.hasDualInjection) {
+                        Med17InjectorsScreen(
+                            initialView = when (navState.dualInjectionTab) {
+                                1 -> Med17InjectorsView.DIRECT_INJECTOR
+                                else -> Med17InjectorsView.PORT_INJECTOR
+                            },
+                            onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                        )
+                    } else {
+                        FuelingScreen()
+                    }
+                    CalibrationStepId.PFI_SHARE -> Med17PfiShareScreen(
                         initialKrktePfi = navState.dualInjectionKrktePfi,
                         initialKrkteGdi = navState.dualInjectionKrkteGdi,
+                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                     )
-                    CalibrationStepId.FUEL_TRIM -> FuelTrimScreen()
+                    CalibrationStepId.FUEL_TRIM -> FuelTrimScreen(
+                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                    )
                     CalibrationStepId.CLOSED_LOOP -> ClosedLoopScreen(
                         initialTab = navState.closedLoopTab,
                         initialCorrectionSubTab = navState.closedLoopCorrectionSubTab,
@@ -134,37 +147,6 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                     CalibrationStepId.INTAKE_TEMP -> IntakeTempScreen()
                     CalibrationStepId.RANGE, CalibrationStepId.PRESSURE_SENSORS -> Unit
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun InjectorsStep(navState: NavigationState, workflow: EcuWorkflowDescriptor) {
-    if (!workflow.capabilities.hasDualInjection) {
-        FuelingScreen()
-        return
-    }
-    val pills = listOf(FUELING_VIEW, DUAL_INJECTION_VIEW)
-    val selected = navState.shownView(CalibrationStepId.INJECTORS) ?: FUELING_VIEW
-    Column(modifier = Modifier.fillMaxSize()) {
-        TqSegmented(
-            options = pills,
-            selected = selected,
-            onSelect = { navState.selectStepView(CalibrationStepId.INJECTORS, it) },
-            label = { it },
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-            optionTag = { "injectors-view-${it.lowercase().replace(' ', '-')}" },
-        )
-        Box(modifier = Modifier.fillMaxSize().weight(1f)) {
-            if (selected == DUAL_INJECTION_VIEW) {
-                DualInjectionScreen(
-                    initialTab = navState.dualInjectionTab,
-                    initialKrktePfi = navState.dualInjectionKrktePfi,
-                    initialKrkteGdi = navState.dualInjectionKrkteGdi,
-                )
-            } else {
-                FuelingScreen()
             }
         }
     }
