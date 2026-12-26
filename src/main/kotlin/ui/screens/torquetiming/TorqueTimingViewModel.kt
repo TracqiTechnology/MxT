@@ -646,6 +646,8 @@ class TorqueTimingViewModel(
     // ── Unified write confirmation & single atomic batch commit ───────────
 
     fun requestWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
+        // The last write's notice goes: its clearing time must not run out on this write's notice.
+        clearOutcomesOnEdit()
         if (activePill == TorqueTimingPill.KNOCK) {
             requestKnockWrite(writeTarget)
             return

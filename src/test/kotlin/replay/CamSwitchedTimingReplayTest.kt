@@ -147,6 +147,21 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         }
     }
 
+    /** The notice clears itself after three seconds: an earlier write's three seconds must not take a later write's notice. */
+    @Test
+    fun `a second write's notice is not cleared by the first write's time`() = onDraft { draft, _ ->
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
+        type("kfzw", 6, 5, table("KFZW").z.values(draft.readBytes())[6][5] - 2.25)
+        writePage("Write KFZW to Rev. 1")
+        mainClock.advanceTimeBy(2_000)
+        type("kfzw", 7, 5, table("KFZW").z.values(draft.readBytes())[7][5] - 2.25)
+        writePage("Write KFZW to Rev. 1")
+        mainClock.advanceTimeBy(2_000)
+        waitForIdle()
+
+        assertEquals("Written successfully", pageStatus())
+    }
+
     @Test
     fun `unified band batches KFZWOP and KFZW together when both are edited`() = onDraft { draft, _ ->
         val before = draft.readBytes()

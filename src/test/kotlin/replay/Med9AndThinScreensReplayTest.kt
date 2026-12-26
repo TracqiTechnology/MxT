@@ -70,6 +70,15 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
     private fun draftBin(store: ProjectStore, carId: String, n: Int): File =
         File(File(store.carDir(carId), "draft"), "R$n.bin")
 
+    /** The timing maps take the new load axis, which MED9 shares with more maps: the question warns and lists them. */
+    private fun SkikoComposeUiTest.confirmSharedAxisWrite() {
+        assertTrue(
+            onAllNodes(hasText("(KFZWOP2)", substring = true)).fetchSemanticsNodes().isNotEmpty(),
+            "the question lists KFZWOP2 among the maps on the moved axis"
+        )
+        confirm("Write anyway")
+    }
+
     private fun SkikoComposeUiTest.awaitMapParsed(predicate: () -> Boolean) {
         waitUntil(timeoutMillis = WAIT_MS) { predicate() }
         waitForIdle()
@@ -127,13 +136,16 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
                 assertEquals(expectedLoad, shownLastX, 0.3, "MED9 KFMIOP max load for $mapStr/$boostStr")
 
                 clickPageWrite()
-                confirm("Yes")
+                confirmSharedAxisWrite()
                 assertTrue(pageStatus().contains("Written successfully"), "MED9 KFMIOP write $mapStr/$boostStr")
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
                     // Stored yAxis holds load on MED9
                     iop != null && abs(iop.yAxis.last() - expectedLoad) < 0.3
                 }
+                val zwop = projectFixture!!.findMap(CalibrationMapSlot.KFZWOP)!!.second
+                val zwopLoad = listOf(zwop.xAxis, zwop.yAxis).single { it.last() < 500.0 }
+                assertEquals(expectedLoad, zwopLoad.last(), 1.0, "MED9 KFZWOP's load axis follows $mapStr/$boostStr")
 
                 assertKfmirlFollows()
             }
@@ -155,7 +167,7 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2100")
             waitForIdle()
             clickPageWrite()
-            confirm("Yes")
+            confirmSharedAxisWrite()
             assertTrue(pageStatus().contains("Written successfully"), "MED9 R2 downscale KFMIOP")
             val expectedDown = Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, 2100.0, 0.0, 96.0, 0.106, 2100.0)
             awaitMapParsed {
