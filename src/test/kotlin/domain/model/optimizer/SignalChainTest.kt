@@ -418,4 +418,25 @@ class SignalChainTest {
         assertNull(chain.headline?.target)
         assertEquals("Target", chain.nodes.first().signal)
     }
+
+    @Test
+    fun `a MED17 row below a target another limit sets is counted apart, named, and blamed on no one`() {
+        fun row(rlsol: Double, lowerLimit: String?) =
+            row(rlsol = rlsol).copy(fileTarget = OptimizerCalculator.FileTarget(200.0, lowerLimit))
+        // Held by torque, below a lower limit (apart), and on target under a lower limit (OK).
+        val rows = listOf(row(180.0, null), row(180.0, "KFRLXTSRN"), row(195.0, "KFRLXTSRN"))
+        val torque = chain(result(rows), EcuPlatform.MED17).link(SignalChain.LinkId.TORQUE)
+
+        assertEquals(2 to 1, torque.totalRows to torque.okRows)
+        assertEquals("1 of 3 WOT rows ask for less than KFRLXTSRN allows", torque.besides)
+        assertEquals(
+            "1 of the other 2 WOT rows at or above 3500 rpm have rlsol below 95 % of the target load (200 %).",
+            torque.finding
+        )
+
+        val none = chain(result(listOf(row(180.0, "KFRLXTSRN"))), EcuPlatform.MED17).link(SignalChain.LinkId.TORQUE)
+        assertEquals(0 to 0, none.totalRows to none.okRows)
+        assertNull(none.kicker)
+        assertEquals("1 of 1 WOT rows ask for less than KFRLXTSRN allows", none.finding)
+    }
 }

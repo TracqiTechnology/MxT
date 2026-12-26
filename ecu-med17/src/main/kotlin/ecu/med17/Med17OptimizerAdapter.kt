@@ -21,6 +21,7 @@ import domain.model.simulator.PidSimulator
 import domain.model.simulator.SafetyModeDetector
 import domain.model.simulator.ThrottleBodyChecker
 import domain.model.simulator.TransientDetector
+import domain.model.simulator.plant.EcuCalibrationSnapshot
 import ecu.api.EcuOptimizerAdapter
 import ecu.shared.OptimizerBoostMaps
 import java.util.Locale
@@ -39,6 +40,18 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
         SignalChain.LinkId.TORQUE,
         SignalChain.LinkId.BOOST
     )
+
+    /**
+     * Simulate's line between MED17's two limits ([Med17SimulatorAdapter.computeTargetLoadCeiling]): torque holds a row
+     * back only where the torque limit is below 96 % of KFRLXTSRN, or the file has no KFRLXTSRN.
+     */
+    override fun limitBelowTorque(calibration: EcuCalibrationSnapshot, rpm: Double, iatC: Double, gear: Int): String? {
+        val temperature = calibration.kfrlxtsrnAt(rpm, iatC) ?: return null
+        val torque = calibration.med17MaxTorquePctAt(rpm, gear)?.let { calibration.kfmirlAt(rpm, it) }
+        return if (torque != null && torque < temperature * TORQUE_HOLDS_BACK_BELOW) null else "KFRLXTSRN"
+    }
+
+    private const val TORQUE_HOLDS_BACK_BELOW = 0.96
 
     override fun analyze(request: EcuOptimizerAdapter.AnalysisRequest): OptimizerResult {
         val values = request.values

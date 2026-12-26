@@ -77,8 +77,11 @@ object OptimizerCalculator {
         BOSCH_LINEARIZED_PID
     }
 
-    /** A row's target load as the file has it; [pct] is null where the file names none for the row. */
-    data class FileTarget(val pct: Double?)
+    /**
+     * A row's target load as the file has it; [pct] is null where the file names none for the row. [lowerLimit] names
+     * the map that allows the row less than its torque limit does: a row below such a target is not held back by torque.
+     */
+    data class FileTarget(val pct: Double?, val lowerLimit: String? = null)
 
     /** Single row of relevant WOT data extracted from a log. */
     data class WotLogEntry(
@@ -107,6 +110,9 @@ object OptimizerCalculator {
     ) {
         /** The load (%) this row should reach: the file's own where it was read, else [typed]. Null when the file names none. */
         fun targetLoad(typed: Double): Double? = if (fileTarget == null) typed else fileTarget.pct
+
+        /** See [FileTarget.lowerLimit]. */
+        val lowerLimit: String? get() = fileTarget?.lowerLimit
 
         /** plsolr_w, the relative boost setpoint (hPa): the logged value, else pssol_w - pus_w. */
         val relativeRequestedMbar: Double get() = loggedRelativeRequest ?: (requestedMap - barometricPressure)

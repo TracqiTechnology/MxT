@@ -37,7 +37,7 @@ internal object OptimizerDiagnostics {
         val warnings = mutableListOf<String>()
         if (wotEntries.isEmpty()) return warnings
 
-        val capped = wotEntries.filter { e -> e.targetLoad(ldrxnTarget)?.let { e.requestedLoad < it * 0.95 } == true }
+        val capped = wotEntries.filter { e -> e.lowerLimit == null && e.targetLoad(ldrxnTarget)?.let { e.requestedLoad < it * 0.95 } == true }
         if (capped.isNotEmpty()) {
             val target = capped.mapNotNull { it.targetLoad(ldrxnTarget) }.average()
             val pct = capped.size.toDouble() / wotEntries.size * 100
@@ -355,7 +355,7 @@ internal object OptimizerDiagnostics {
             predictedLoad.add(Pair(entry.rpm, entry.actualLoad))
 
             val target = entry.targetLoad(ldrxnTarget)
-            val isCapped = entry.rpm >= 3500.0 && target != null && entry.requestedLoad < target * 0.95
+            val isCapped = entry.rpm >= 3500.0 && entry.lowerLimit == null && target != null && entry.requestedLoad < target * 0.95
             predictedSimResults.add(sim.copy(
                 actualPvdks = predictedPvdks,
                 boostError = correctedBoostError,
@@ -523,9 +523,9 @@ internal object OptimizerDiagnostics {
         )
     }
 
-    /** MED17 torque check: rlsol is below 95 % of LDRXN at 3500 rpm or above. */
+    /** MED17 torque check: rlsol is below 95 % of the target at 3500 rpm or above, and no lower limit explains it. */
     fun isMed17TorqueCapped(entry: WotLogEntry, ldrxnTarget: Double): Boolean =
-        entry.rpm >= Me7Simulator.TORQUE_RAMP_RPM_THRESHOLD &&
+        entry.rpm >= Me7Simulator.TORQUE_RAMP_RPM_THRESHOLD && entry.lowerLimit == null &&
             entry.targetLoad(ldrxnTarget)?.let { entry.requestedLoad < it * Me7Simulator.TORQUE_CAP_THRESHOLD } == true
 
     /** MED17 boost check: the measured pressure is further than [toleranceMbar] from pvds_w, either way. */
@@ -581,9 +581,7 @@ internal object OptimizerDiagnostics {
         }
 
         if (torquePct > 20) {
-            val torqueLimitedEntries = wotEntries.filter {
-                it.rpm >= 3500.0 && it.targetLoad(ldrxnTarget)?.let { t -> it.requestedLoad < t * 0.95 } == true
-            }
+            val torqueLimitedEntries = wotEntries.filter { isMed17TorqueCapped(it, ldrxnTarget) }
             val avgHeadroom = if (torqueLimitedEntries.isNotEmpty()) {
                 torqueLimitedEntries.mapNotNull { it.targetLoad(ldrxnTarget)?.minus(it.requestedLoad) }.average()
             } else 0.0

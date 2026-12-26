@@ -62,7 +62,7 @@ class SignalChainFileTargetTest {
     private data class Columns(val rpm: Int, val throttle: Int, val rlsol: Int, val rl: Int)
 
     private fun analyse(
-        targetAt: ((OptimizerCalculator.WotLogEntry) -> Double?)?,
+        targetAt: ((OptimizerCalculator.WotLogEntry) -> OptimizerCalculator.FileTarget)?,
         typed: Double = 191.0,
     ): OptimizerCalculator.OptimizerResult {
         val parsed = module.logs.parseOptimizerLogs(files = logs, label = "two logs", minThrottleAngle = 80.0)

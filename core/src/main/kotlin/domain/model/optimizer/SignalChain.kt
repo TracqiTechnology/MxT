@@ -84,7 +84,9 @@ object SignalChain {
         /** What to read instead of a fix: a refusal, or advice for a link without a writable map. */
         val fixNote: String?,
         /** Why the link is not judged at all (KFURL defined twice); null when it is. */
-        val unavailable: String? = null
+        val unavailable: String? = null,
+        /** The rows left out of [totalRows] because neither passing nor this link explains them, named. */
+        val besides: String? = null
     ) {
         val okPercent: Double get() = if (totalRows == 0) 0.0 else 100.0 * okRows / totalRows
         val needsFix: Boolean get() = totalRows > 0 && okPercent < NEEDS_FIX_BELOW_PERCENT
@@ -307,7 +309,16 @@ object SignalChain {
         val rampRpm = Me7Simulator.TORQUE_RAMP_RPM_THRESHOLD
         // A row whose target the file does not name is not judged.
         val judged = entries.filter { it.targetLoad(typed) != null }
-        val total = if (med17) judged.count { it.rpm >= rampRpm }
+        val highRpm = judged.filter { it.rpm >= rampRpm }
+        // MED17: a row below a target that another limit than torque's sets is neither OK nor held back by torque.
+        val apart = if (!med17) emptyList() else highRpm.filter {
+            it.lowerLimit != null && it.requestedLoad < it.targetLoad(typed)!! * Me7Simulator.TORQUE_CAP_THRESHOLD
+        }
+        val besides = apart.takeIf { it.isNotEmpty() }?.let { rows ->
+            "${rows.size} of ${highRpm.size} WOT rows ask for less than " +
+                "${rows.mapNotNull { it.lowerLimit }.distinct().joinToString(" and ")} allows"
+        }
+        val total = if (med17) highRpm.size - apart.size
         else result.simulationResults.count { it.rpm >= rampRpm && !it.ldrxnTarget.isNaN() }
         val capped = if (med17) judged.count { OptimizerCalculator.isMed17TorqueCapped(it, typed) }
         else result.simulationResults.count { it.torqueLimited }
@@ -318,10 +329,14 @@ object SignalChain {
         val fromFile = entries.any { it.fileTarget != null }
         val targetName = if (fromFile && med17) "the target load" else "LDRXN"
         val ramp = rampRpm.toInt()
+        // Where rows are counted apart, the sentences speak of the others.
         val finding = when {
-            total == 0 -> "No WOT row is at or above $ramp rpm, so there is no rlsol to check against $targetName."
-            capped == 0 -> "No WOT row at or above $ramp rpm has rlsol below 95 % of $targetName$targetText."
-            else -> "$capped of $total WOT rows at or above $ramp rpm have rlsol below 95 % of $targetName$targetText."
+            total == 0 -> besides
+                ?: "No WOT row is at or above $ramp rpm, so there is no rlsol to check against $targetName."
+            capped == 0 -> "No ${if (besides == null) "" else "other "}WOT row at or above $ramp rpm has rlsol below " +
+                "95 % of $targetName$targetText."
+            else -> "$capped of ${if (besides == null) "" else "the other "}$total WOT rows at or above $ramp rpm have " +
+                "rlsol below 95 % of $targetName$targetText."
         }
         val targetSeries = if (fromFile) {
             judged.sortedBy { it.rpm }.map { it.rpm to it.targetLoad(typed)!! }
@@ -341,7 +356,8 @@ object SignalChain {
                 Series("rlsol", entries.map { it.rpm to it.requestedLoad }, reference = false)
             ),
             fixes = fixes(result, label, MapKey.KFMIOP, MapKey.KFMIRL),
-            fixNote = null
+            fixNote = null,
+            besides = besides
         )
     }
 

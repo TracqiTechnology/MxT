@@ -310,6 +310,12 @@ private fun LinkCard(
                         modifier = Modifier.testTag("sc-ok-${link.id.name}"),
                     )
                 }
+                link.besides?.let {
+                    Text(
+                        it, style = TqTheme.typography.labelSmall, color = colors.text2,
+                        modifier = Modifier.testTag("sc-besides-${link.id.name}"),
+                    )
+                }
             }
         }
         if (loaded && link.unavailable == null && link.totalRows > 0) {

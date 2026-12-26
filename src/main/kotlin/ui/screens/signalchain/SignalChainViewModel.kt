@@ -9,10 +9,13 @@ import domain.model.optimizer.KfurlSolver
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.SignalChain
 import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.model.simulator.plant.PlantLogLoader
+import domain.model.simulator.plant.detectDs1MapSwitchLabel
 import domain.port.CalibrationMapSlot
 import domain.port.OptimizerSettings
 import domain.session.CarSession
 import data.project.draft.WriteTarget
+import ecu.api.EcuModule
 import ecu.api.EcuOptimizerAdapter
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
@@ -291,6 +294,7 @@ class SignalChainViewModel(
         val kfmiop = find(CalibrationMapSlot.KFMIOP)
         val kfmirl = find(CalibrationMapSlot.KFMIRL)
         val targets = FileTargetLookup.of(inputs.platform, inputs.tables) { tables ->
+            val mapSwitch = mapSwitchOf(module, inputs.platform, inputs.logs.files, tables, hack5120)
             val profiles = session.workspace.state.value.let { it.defaultProfiles + it.userProfiles }
             EcuCalibrationSnapshot.fromMapList(
                 mapList = tables,
@@ -300,6 +304,7 @@ class SignalChainViewModel(
                     ?: EcuCalibrationSnapshot.defaultProfileFor(inputs.platform),
                 hack5120 = hack5120,
                 selectedMaps = session.calibration.selectedMapAssignments(),
+                ds1MapSwitchLabel = mapSwitch,
             )
         }
         return module.optimizer.analyze(
@@ -327,6 +332,25 @@ class SignalChainViewModel(
             )
         )?.copy(boostChannel = parsed.boostChannel)
     }
+}
+
+/**
+ * The DS1 slot the selected logs ran, as Simulate finds it and under its conditions; its own start, Gasoline 0, where
+ * the file has no switched maps or the logs name no slot.
+ */
+private fun mapSwitchOf(
+    module: EcuModule,
+    platform: EcuPlatform,
+    files: List<File>,
+    tables: List<Pair<TableDefinition, Map3d>>,
+    hack5120: Boolean,
+): String {
+    val start = "Gasoline 0"
+    if (!module.writeTargetPolicy.supportsMapSwitching || !module.mapCatalog.hasActiveMapSwitchCalibration(tables)) {
+        return start
+    }
+    val samples = files.map { PlantLogLoader.loadFiles(listOf(it), platform, hack5120Fallback = hack5120) }
+    return if (samples.all { it.isEmpty() }) start else detectDs1MapSwitchLabel(samples, start)
 }
 
 /** The map names a family uses: MED17's KFMIOP and KFMIRL are KFLMIOP and KFLMIRL. */

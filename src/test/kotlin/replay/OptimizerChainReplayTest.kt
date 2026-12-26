@@ -13,6 +13,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import data.model.EcuPlatform
 import domain.model.optimizer.OptimizerCalculator
 import domain.port.CalibrationMapSlot
@@ -97,6 +99,52 @@ class OptimizerChainReplayTest {
                     val problems = mutableListOf<String>()
                     chainProblems(OptimizerChain.MED17_PSRG, problems)
                     assertTrue(problems.isEmpty(), problems.joinToString("\n"))
+                }
+            }
+        } finally {
+            try {
+                session?.close()
+            } finally {
+                logs?.deleteRecursively()
+            }
+        }
+    }
+
+    /**
+     * The log ran Ethanol 1, so its rows' targets are read from that slot's KFRLXTSRN, the slot Simulate runs. Ten of
+     * the 189 rows from 3500 rpm ask for less than that map allows while the torque limit is far above it: they are
+     * counted apart, no row is held back by torque and no KFMIOP is asked for. 213.3 %, 189 and 10 were worked out from
+     * the XDF's equations, the BIN's words and the CSV.
+     */
+    @Test
+    @RequiresPrivateTestData
+    fun `404E Stage 1 reads the map slot its log ran and blames torque for no row below the temperature limit`() {
+        val pair = OptimizerW9.med17Pairs.first()
+        var logs: File? = null
+        var session: ReplaySession? = null
+        try {
+            OptimizerW9Interactions.withDefaultParameters {
+                val open = DraftSessions.open(PrivateTestData.file(pair.xdf), PrivateTestData.file(pair.bin), family = pair.platform)
+                    .also { session = it }
+                applyProfile(pair)
+                val log = PrivateTestData.file(pair.logs.single { it.endsWith(OptimizerW9.PVDG1_LOG) })
+                val directory = OptimizerW9Interactions.logDirectory(listOf(log)).also { logs = it }
+                OptimizerW9Interactions.openCarWithLogs(directory)
+                runReplayUiTest(testTimeout = 5.minutes) {
+                    setContent { App(open.fixture, pair.platform) }
+                    showSignalChain()
+                    awaitAnalysis(OptimizerW9.PVDG1_LOG_WOT_ROWS)
+                    assertEquals("Average load reached 220.8 % of the 213.3 % target", textOfTag("sc-headline"))
+                    assertEquals("100 % of 179 rows OK", cardText("sc-ok-TORQUE"))
+                    assertEquals("10 of 189 WOT rows ask for less than KFRLXTSRN allows", cardText("sc-besides-TORQUE"))
+                    assertEquals(null, kicker("TORQUE"))
+                    val offered = offeredExports()
+                    assertTrue("kfmiop" !in offered, "no row is held back by torque, but the band offers $offered")
+
+                    onNodeWithTag("rail-sub-Simulate").performClick()
+                    waitUntil("Simulate reads the log's slot", timeoutMillis = 120_000) {
+                        selected("sim-ds1-bank-ethanol") && selected("sim-ds1-slot-1")
+                    }
                 }
             }
         } finally {
@@ -645,6 +693,9 @@ class OptimizerChainReplayTest {
 
     private fun ComposeUiTest.count(tag: String): Int =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
+
+    private fun ComposeUiTest.selected(tag: String): Boolean =
+        onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().singleOrNull()?.config?.getOrNull(SemanticsProperties.Selected) == true
 
     private fun ComposeUiTest.assertExists(tag: String) {
         assertTrue(count(tag) >= 1, "no node tagged $tag")

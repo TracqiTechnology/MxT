@@ -16,7 +16,7 @@ import ecu.registry.EcuModules
 fun withFileTargets(
     wotEntries: List<OptimizerCalculator.WotLogEntry>,
     typed: Double,
-    targetAt: ((OptimizerCalculator.WotLogEntry) -> Double?)?
+    targetAt: ((OptimizerCalculator.WotLogEntry) -> OptimizerCalculator.FileTarget)?
 ): Pair<List<OptimizerCalculator.WotLogEntry>, Double> {
     if (targetAt == null) return wotEntries to typed
     val temps = wotEntries.mapNotNull { it.loggedIntakeTemp }.sorted()
@@ -25,7 +25,7 @@ fun withFileTargets(
         ?.coerceIn(2, 5) ?: FileTargetLookup.DEFAULT_GEAR
     val entries = wotEntries.map { entry ->
         val asked = entry.copy(loggedIntakeTemp = entry.loggedIntakeTemp ?: temp, gear = entry.gear?.takeIf { it in 1..7 } ?: gear)
-        entry.copy(fileTarget = OptimizerCalculator.FileTarget(targetAt(asked)))
+        entry.copy(fileTarget = targetAt(asked))
     }
     val targets = entries.mapNotNull { it.fileTarget?.pct }
     return entries to (if (targets.isEmpty()) typed else targets.average())
@@ -37,19 +37,24 @@ object FileTargetLookup {
 
     /**
      * The load (%) the open file's torque structure allows a row: what Simulate takes as the stock ceiling (LDRXN on
-     * ME7 and MED9, the lowest of MED17's limits), else LDRXN. Null where the file names none.
+     * ME7 and MED9, the lowest of MED17's limits), else LDRXN. Null where the file names none. With it, the map that
+     * holds the row below its torque limit, where one does.
      */
     fun of(
         platform: EcuPlatform,
         tables: List<Pair<TableDefinition, Map3d>>,
         snapshot: (List<Pair<TableDefinition, Map3d>>) -> EcuCalibrationSnapshot
-    ): (OptimizerCalculator.WotLogEntry) -> Double? {
+    ): (OptimizerCalculator.WotLogEntry) -> OptimizerCalculator.FileTarget {
         // LDRXN shown in pressure units is the same curve under another scale, never a load target.
         val read = snapshot(tables.filterNot { (definition, _) -> isPressureView(definition) })
-        val simulator = EcuModules.forPlatform(platform).simulator
+        val module = EcuModules.forPlatform(platform)
         return { entry ->
             val temp = entry.loggedIntakeTemp ?: DEFAULT_INTAKE_C
-            simulator.baseLoadCeilingPct(read, entry.rpm, temp, entry.gear ?: DEFAULT_GEAR) ?: read.ldrxnAt(entry.rpm)
+            val gear = entry.gear ?: DEFAULT_GEAR
+            OptimizerCalculator.FileTarget(
+                pct = module.simulator.baseLoadCeilingPct(read, entry.rpm, temp, gear) ?: read.ldrxnAt(entry.rpm),
+                lowerLimit = module.optimizer.limitBelowTorque(read, entry.rpm, temp, gear),
+            )
         }
     }
 
