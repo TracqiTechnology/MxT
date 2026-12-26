@@ -247,6 +247,9 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                     waitUntil(timeoutMillis = 60_000) {
                         runCatching { onNode(correctionTab).assertIsEnabled(); true }.getOrDefault(false)
                     }
+                    // The per-log lines are in the Logs view; MLHFM is the view the step opens on.
+                    onNodeWithTag("ol-tab-2").performClick()
+                    waitForIdle()
                     assertTrue(
                         "${me7OpenLoopLog.name}: 5 of 5 open-loop pulls measured by ${zeitCsv.name}" in screenText(),
                         "the log of the drive: ${screenText()}"
