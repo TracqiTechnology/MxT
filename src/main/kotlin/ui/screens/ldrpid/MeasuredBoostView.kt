@@ -154,22 +154,26 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, mo
     val nonLinear = state.nonLinearMap ?: return
     val linear = state.linearMap ?: return
     val counts = state.nonLinearSampleCounts ?: return
+    val ambients = state.proposal?.measured?.nonLinearAmbient?.get(row) ?: return
     val tracked = state.tracking.firstOrNull { it.rpm == nonLinear.yAxis[row] }
-    val ambient = tracked?.ambient ?: state.tracking.mapNotNull { it.ambient }.average()
-        .takeIf { it.isFinite() } ?: 1013.0
-    fun curve(map: Map3d) = map.xAxis.indices.map { c -> map.xAxis[c] to display.fromRelativePsi(map.zAxis[row][c], ambient) }
 
     // The duties the logs hold: the table also fills the ones between and around them, which nothing measured.
     val logged = counts[row].indices.filter { counts[row][it] > 0 }
     val series = buildList {
         if (logged.isNotEmpty()) {
-            val measured = curve(nonLinear).filterIndexed { c, _ -> c in logged }
+            val measured = logged.map { c -> nonLinear.xAxis[c] to display.fromRelativePsi(nonLinear.zAxis[row][c], ambients[c]) }
             add(ChartSeries("Measured", measured, colors.violet, showPoints = true))
             // A row that could not be linearized is all zeros there, which is no line to compare with.
-            if (linear.zAxis[row].any { it > 0.0 }) add(ChartSeries("Linear", curve(linear), colors.text2, dashed = true))
+            if (linear.zAxis[row].any { it > 0.0 }) {
+                // The line spans every duty, so it is drawn over the ambient of all the rows pooled at this rpm.
+                val ambient = logged.sumOf { ambients[it] * counts[row][it] } / logged.sumOf { counts[row][it] }
+                val line = linear.xAxis.indices.map { c -> linear.xAxis[c] to display.fromRelativePsi(linear.zAxis[row][c], ambient) }
+                add(ChartSeries("Linear", line, colors.text2, dashed = true))
+            }
         }
         val requested = tracked?.requested
-        if (requested != null) {
+        val ambient = tracked?.ambient
+        if (requested != null && ambient != null) {
             val value = display.fromRelativeMbar(requested, ambient)
             add(ChartSeries("Request", nonLinear.xAxis.map { it to value }, colors.amber))
         }

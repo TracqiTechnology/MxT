@@ -5,6 +5,7 @@ import androidx.compose.ui.test.*
 import data.logs.ImportResult
 import domain.port.CalibrationMapSlot
 import support.RequiresPrivateTestData
+import ui.components.ChartSeriesKey
 import ui.screens.med17.Med17ScreenTestBase
 import ui.theme.MxTTheme
 import java.io.File
@@ -109,6 +110,51 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
 
         assertEquals(2, count("Measured"), "the view's pill, and the legend of what was measured")
         assertEquals(0, count("Linear"))
+    }
+
+    /**
+     * Two full-throttle duty cells at one rpm that no other row uses, logged without a requested pressure, at
+     * different ambient pressures: [low] % duty holds 1500 mbar at 900 mbar ambient, [high] % holds 1700 at 950.
+     * The duty between them is logged by nothing.
+     */
+    private fun ComposeUiTest.openThinRow(): Pair<Double, Double> {
+        val kfldrl = selectedMap(CalibrationMapSlot.KFLDRL)!!.second
+        val thin = row + 3
+        val duties = kfldrl.xAxis.filter { it > 0.0 && it <= 95.0 }
+        val (low, high) = duties[1] to duties[3]
+        val speed = kfldrl.yAxis[thin].toInt()
+        importLog(
+            "thin.csv",
+            List(6) { "${it / 10.0},$speed,95,900,$low,1500," } + List(6) { "${(it + 6) / 10.0},$speed,95,950,$high,1700," }
+        )
+        open()
+        pick("ldrpid-heatmap-row-$thin")
+        onNodeWithTag("ldrpid-picked-rpm").assertTextEquals("$speed rpm")
+        return low to high
+    }
+
+    private fun ComposeUiTest.plotted(series: String): List<Pair<Double, Double>> =
+        onNode(SemanticsMatcher.keyIsDefined(ChartSeriesKey) and hasTestTag("ldrpid-chart"), useUnmergedTree = true)
+            .fetchSemanticsNode().config[ChartSeriesKey].single { it.name == series }.points
+
+    @Test
+    fun `measured boost is drawn over the ambient of its own rows, with or without a request`() = runComposeUiTest {
+        val (low, high) = openThinRow()
+
+        val drawn = plotted("Measured").toMap()
+
+        assertEquals(1500.0, drawn.getValue(low), 0.01, "$low % duty")
+        assertEquals(1700.0, drawn.getValue(high), 0.01, "$high % duty")
+    }
+
+    @Test
+    fun `only the duties the logs hold are plotted as measured`() = runComposeUiTest {
+        val (low, high) = openThinRow()
+
+        assertEquals(listOf(low, high), plotted("Measured").map { it.first })
+        // The table still fills the duty between them from the two.
+        val between = selectedMap(CalibrationMapSlot.KFLDRL)!!.second.xAxis.indexOf(low) + 1
+        onNodeWithTag("ldrpid-nonlinear-cell-${row + 3}-$between").assertTextContains(".", substring = true)
     }
 
     @Test

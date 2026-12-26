@@ -113,7 +113,10 @@ object BoostControlProposal {
             wastegateSpringPsi = options.wastegateSpringPsi,
             allowExpandPastNative = options.allowExpandPastNative,
             maxEncodableX = options.maxEncodableX
-        ).copy(logDiagnostics = previous.measured.logDiagnostics)
+        ).copy(
+            logDiagnostics = previous.measured.logDiagnostics,
+            nonLinearAmbient = previous.measured.nonLinearAmbient
+        )
         if (previous.strategy == BoostControlMode.FEED_FORWARD_PRECONTROL ||
             options.invertThroughKfldrl || options.kfldimxFromSteadyDuty
         ) {
