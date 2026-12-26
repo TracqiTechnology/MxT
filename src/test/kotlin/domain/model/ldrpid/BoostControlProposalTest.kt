@@ -85,14 +85,19 @@ class BoostControlProposalTest {
 
     @Test
     fun `inverted through KFLDRL keeps it and solves KFLDIMX as the Optimizer does`() {
+        // A KFLDRL that does change the duty, so taking the steady duty back through it shows.
+        val bent = Map3d(duty, rpm, Array(rpm.size) { arrayOf(10.0, 30.0, 50.0, 70.0, 95.0) })
+
         val proposal = BoostControlProposal.propose(
-            log(rising), kfldrl, pidKfldimx, BoostControlProposal.Options(invertThroughKfldrl = true)
+            log(rising), bent, pidKfldimx, BoostControlProposal.Options(invertThroughKfldrl = true)
         )
 
         val expected = OptimizerCalculator.suggestKfldimxDelta(
-            entries(rising), null, pidKfldimx, 8.0, currentKfldrl = kfldrl, invertThroughKfldrl = true
+            entries(rising), null, pidKfldimx, 8.0, currentKfldrl = bent, invertThroughKfldrl = true
         )
-        assertSameMap(kfldrl, proposal.kfldrl)
+        assertSameMap(bent, proposal.kfldrl)
+        // 80 % held 1000 mbar on its request; KFLDRL makes 80 % out of 80 + 15 * 10 / 25 = 86 %, and 8 % goes on top.
+        assertEquals(92.88, proposal.kfldimx.zAxis[0][4], 1e-9)
         assertSameMap(expected.suggested, proposal.kfldimx)
         assertFalse(proposal.proposesKfldrl)
         assertEquals(OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL, proposal.kfldrlNote)
