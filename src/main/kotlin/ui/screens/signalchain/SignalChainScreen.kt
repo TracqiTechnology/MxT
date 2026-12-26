@@ -1,6 +1,22 @@
 package ui.screens.signalchain
 
 import androidx.compose.foundation.Canvas
+import ui.components.rememberWriteTarget
+import ui.components.writeQuestion
+import ui.screens.logs.ToolLogs
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqButtonSize
+import ui.components.WriteBand
+import ui.components.PageWithWriteBand
+import ui.components.BinWriteStatus
+import kotlinx.coroutines.delay
+import domain.port.BinWriteOutcome
+import data.project.draft.WriteTarget
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +53,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import di.rememberCalibrationRepository
 import di.rememberSignalChainViewModel
-import di.rememberTorqueTimingViewModel
 import domain.model.optimizer.SignalChain
 import ui.components.ChartSeries
 import ui.components.LineChart
@@ -58,18 +73,18 @@ import ui.navigation.currentEcuModule
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
-import ui.screens.torquetiming.TorqueTimingViewModel
 
 import ui.theme.TqTheme
 import java.util.Locale
+
+private const val SUCCESS_SHOWN_MS = 3000L
 
 /**
  * `Boost -> Signal Chain`: the load reached of the target, the steps between them with the share of rows each gets
  * right, what to fix first, and the limits the logs hit.
  */
 @Composable
-fun SignalChainScreen(viewModel: SignalChainViewModel? = null, torqueViewModel: TorqueTimingViewModel? = null) {
-    val torque = torqueViewModel ?: rememberTorqueTimingViewModel()
+fun SignalChainScreen(viewModel: SignalChainViewModel? = null) {
     val vm = viewModel ?: rememberSignalChainViewModel()
     val state by vm.uiState.collectAsState()
     val toolLogs = rememberToolLogs(LogTool.OPTIMIZER)
@@ -77,14 +92,39 @@ fun SignalChainScreen(viewModel: SignalChainViewModel? = null, torqueViewModel: 
         vm.onLogsChanged(toolLogs?.let { SignalChainLogs(it.signature, it.selection, it.files, it.label) })
     }
 
+    // Each page's own log choice, so that what is written here is what that page would write.
+    val veLogs = rememberToolLogs(LogTool.VE_MODEL)
+    val ldrpidLogs = rememberToolLogs(LogTool.LDRPID)
+    LaunchedEffect(veLogs?.signature, ldrpidLogs?.signature) {
+        vm.onStepLogs(stepLogs(veLogs), stepLogs(ldrpidLogs))
+    }
+    val band by vm.band.collectAsState()
+    val writeTarget = rememberWriteTarget()
+    DisposableEffect(vm) { onDispose { vm.dismissWrite() } }
+    LaunchedEffect(band.outcome) {
+        if (band.outcome is BinWriteOutcome.Success) {
+            delay(SUCCESS_SHOWN_MS)
+            vm.clearOutcome()
+        }
+    }
+    // A step whose page reads other logs than the chain says which.
+    val otherLogs = buildMap {
+        veLogs?.let { if (it.selection != toolLogs?.selection) put(ChainStep.VE, it.label) }
+        ldrpidLogs?.let { if (it.selection != toolLogs?.selection) put(ChainStep.BOOST, it.label) }
+    }
+
     val chain = (state.outcome as? SignalChain.Outcome.Ready)?.chain
     var shownRows by remember(chain) { mutableStateOf<SignalChain.LinkId?>(null) }
 
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 16.dp).testTag("signalchain-screen"),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    PageWithWriteBand(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp).testTag("signalchain-screen"),
+        band = {
+            if (band.steps.isNotEmpty()) {
+                ChainWriteBand(band, writeTarget, otherLogs, onTick = vm::tick, onWrite = { vm.requestWrite(writeTarget) })
+            }
+        },
     ) {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         toolLogs?.let {
             ToolLogsBar(it, facts = chain?.let { c -> "${grouped(c.wotRows)} WOT rows" })
         }
@@ -116,11 +156,13 @@ fun SignalChainScreen(viewModel: SignalChainViewModel? = null, torqueViewModel: 
             ChainPlate(
                 shape, state, empty, shownRows, onShowRows = { shownRows = if (shownRows == it) null else it }, vm,
                 // Following the torque link takes its calculated KFMIOP along.
-                onOpenStep = { if (it == SignalChain.LinkId.TORQUE) state.kfmiop?.let(torque::takeSignalChainKfmiop) },
+                onOpenStep = { if (it == SignalChain.LinkId.TORQUE) vm.handOverKfmiop() },
             )
         }
         chain?.links?.firstOrNull { it.id == shownRows }?.let { RowsPlate(it) }
     }
+    }
+    band.pending?.let { ChainWriteQuestion(it, writeTarget, onYes = vm::confirmWrite, onNo = vm::dismissWrite) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -364,6 +406,109 @@ private fun Setup(state: SignalChainUiState, vm: SignalChainViewModel) {
             TqPillField(value = text, onValueChange = vm::onKfurlChanged, modifier = Modifier.width(120.dp).testTag("sc-kfurl"))
         }
     }
+}
+
+private fun stepLogs(logs: ToolLogs?) = StepLogs(
+    signature = logs?.signature,
+    files = logs?.files.orEmpty(),
+    label = logs?.label,
+    hasLogs = logs != null && logs.logs.isNotEmpty(),
+)
+
+/** The ticked steps and the one write of what their pages hold. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChainWriteBand(
+    band: ChainBandState,
+    target: WriteTarget,
+    otherLogs: Map<ChainStep, String>,
+    onTick: (ChainStep, Boolean) -> Unit,
+    onWrite: () -> Unit,
+) {
+    val colors = TqTheme.colors
+    val names = band.names
+    val status = when (val outcome = band.outcome) {
+        null -> band.refusal?.let { BinWriteStatus.Blocked(it) } ?: BinWriteStatus.Idle
+        is BinWriteOutcome.Success -> BinWriteStatus.Success
+        is BinWriteOutcome.Error -> BinWriteStatus.Error(outcome.message)
+    }
+    WriteBand(
+        title = "Write",
+        what = names.singleOrNull() ?: "${names.size} maps",
+        target = target,
+        onWrite = onWrite,
+        enabled = names.isNotEmpty(),
+        status = status,
+        modifier = Modifier.testTag("sc-write-band"),
+        controls = {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                band.steps.forEach { step ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = step.ticked && step.writable,
+                            enabled = step.writable,
+                            onCheckedChange = { onTick(step.step, it) },
+                            colors = CheckboxDefaults.colors(checkedColor = colors.violet),
+                            modifier = Modifier.testTag("sc-tick-${step.step.name}"),
+                        )
+                        Column {
+                            Text(step.label, style = TqTheme.typography.labelLarge, color = colors.text)
+                            Text(step.maps.joinToString(" · "), style = TqTheme.typography.labelSmall, color = colors.text2,
+                                modifier = Modifier.testTag("sc-maps-${step.step.name}"))
+                            otherLogs[step.step]?.let {
+                                Text(it, style = TqTheme.typography.labelSmall, color = colors.text2,
+                                    modifier = Modifier.testTag("sc-logs-${step.step.name}"))
+                            }
+                            step.reason?.let {
+                                Text(it, style = TqTheme.typography.labelSmall, color = colors.amber)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+private val BandStep.label: String
+    get() = when (step) {
+        ChainStep.TORQUE -> CalibrationStepId.TORQUE_TIMING.label
+        ChainStep.VE -> CalibrationStepId.VE_MODEL.label
+        ChainStep.BOOST -> CalibrationStepId.BOOST_CONTROL.label
+    }
+
+@Composable
+private fun ChainWriteQuestion(pending: PendingChainWrite, target: WriteTarget, onYes: () -> Unit, onNo: () -> Unit) {
+    val colors = TqTheme.colors
+    val names = pending.names
+    val list = if (names.size < 2) names.joinToString() else "${names.dropLast(1).joinToString(", ")} and ${names.last()}"
+    AlertDialog(
+        onDismissRequest = onNo,
+        shape = TqShapes.Plate,
+        containerColor = colors.plate1,
+        title = { Text(target.writeQuestion(list), style = TqTheme.typography.titleMedium, color = colors.text) },
+        text = if (pending.warnings.isEmpty()) null else {
+            {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()).testTag("sc-write-warnings"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pending.warnings.forEach {
+                        Text(it, style = TqTheme.typography.bodyMedium, color = colors.text2)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TqPrimaryButton("Yes", onClick = onYes, size = TqButtonSize.MEDIUM, modifier = Modifier.testTag("write-confirm-yes"))
+        },
+        dismissButton = {
+            TqOutlineButton("No", onClick = onNo, size = TqButtonSize.MEDIUM, modifier = Modifier.testTag("write-confirm-no"))
+        },
+    )
 }
 
 private fun grouped(count: Int): String = String.format(Locale.ROOT, "%,d", count)

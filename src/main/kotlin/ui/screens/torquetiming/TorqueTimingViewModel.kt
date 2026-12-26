@@ -31,6 +31,8 @@ import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 import ui.screens.kfmiop.KfmiopAxisConvention
 import ui.screens.kfmiop.KfmiopHandoff
+import ui.screens.signalchain.StepWrite
+import ui.screens.signalchain.sharedAxisWarning
 import ui.screens.kfmiop.KfmiopUiMapper
 import ui.screens.kfmiop.KfmiopUiState
 import ui.screens.kfmiop.KfmiopViewModel
@@ -771,6 +773,32 @@ class TorqueTimingViewModel(
         _uiState.update { it.copy(pendingWrite = null) }
     }
 
+    /**
+     * The KFMIOP part of this page's write, with what has to go with it, for Signal Chain. Timing maps typed here stay
+     * on the page.
+     */
+    fun kfmiopStepWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()): StepWrite {
+        val assembled = assembleBatch(includeKfmiop = true, includeKfzwop = false, includeKfzw = false)
+        assembled.refusal?.let { return StepWrite.Refused(it) }
+        if (!assembled.hasChanges) return StepWrite.Nothing()
+        val pending = buildPendingWrite(assembled, writeTarget, isKnock = false)
+        val batch = try {
+            pending.plan.buildBatch()
+        } catch (e: Exception) {
+            return StepWrite.Refused(e.message ?: e.javaClass.simpleName)
+        }
+        if (batch.isEmpty()) return StepWrite.Nothing()
+        val warnings = listOfNotNull(
+            pending.baseText.substringAfter("to the binary?").trim().takeIf { it.isNotEmpty() },
+            pending.atMaximumNotice,
+            pending.otherAxisWarningText,
+            pending.upwardExtrapolationWarning,
+            pending.untouchedNote,
+            sharedAxisWarning(pending.plan.listEntries),
+        )
+        return StepWrite.Ready(assembled.logicalLabels, batch, warnings) { outcome -> recordWrite(pending, outcome) }
+    }
+
     fun confirmWrite(): BinWriteOutcome? {
         dropStaleQuestion()
         val pending = _uiState.value.pendingWrite ?: lastPending ?: return null
@@ -785,6 +813,11 @@ class TorqueTimingViewModel(
             BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
         }
 
+        recordWrite(pending, outcome)
+        return outcome
+    }
+
+    private fun recordWrite(pending: TorqueTimingPendingWrite, outcome: BinWriteOutcome) {
         writeOutcome = outcome
         if (outcome is BinWriteOutcome.Success) {
             forgetPropagatedTarget()
@@ -802,7 +835,6 @@ class TorqueTimingViewModel(
             }
         }
         rebuild()
-        return outcome
     }
 
     /** Standalone single-map write for the Torque Monitor pill (inspect/fix skew BINs). */

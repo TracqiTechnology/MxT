@@ -91,6 +91,9 @@ fun VeModelScreen(viewModel: VeModelViewModel? = null) {
     val toolLogs = rememberToolLogs(LogTool.VE_MODEL)
     val nav = LocalNavigationState.current
 
+    // The view model stays with the car; a question left open does not.
+    DisposableEffect(vm) { onDispose { vm.dismissWrite() } }
+
     LaunchedEffect(toolLogs?.signature) {
         val logs = toolLogs
         vm.onToolLogsChanged(

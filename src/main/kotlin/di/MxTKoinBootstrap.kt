@@ -228,7 +228,7 @@ fun rememberMe7ProtectionViewModel(): Me7ProtectionViewModel =
 
 @Composable
 fun rememberVeModelViewModel(): VeModelViewModel =
-    rememberCarScopedViewModel("standalone-vemodel")
+    rememberCarScopedViewModel("standalone-vemodel", closeOnDispose = false)
 
 @Composable
 fun rememberWdkugdnViewModel(): WdkugdnViewModel =
@@ -236,7 +236,7 @@ fun rememberWdkugdnViewModel(): WdkugdnViewModel =
 
 @Composable
 fun rememberLdrpidViewModel(): LdrpidViewModel =
-    rememberCarScopedViewModel("standalone-ldrpid")
+    rememberCarScopedViewModel("standalone-ldrpid", closeOnDispose = false)
 
 @Composable
 fun rememberPidGainsViewModel(): PidGainsViewModel =

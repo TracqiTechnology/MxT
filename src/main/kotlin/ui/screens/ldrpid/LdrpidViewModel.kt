@@ -37,6 +37,8 @@ import kotlinx.coroutines.withContext
 import ui.components.writeQuestion
 import java.io.Closeable
 import java.io.File
+import ui.screens.signalchain.StepWrite
+import ui.screens.signalchain.sharedAxisWarning
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
@@ -469,6 +471,26 @@ class LdrpidViewModel(
                     kfldimx = kfldimx
                 )
             )
+        }
+    }
+
+    /** What [requestWrite] would ask about and [confirmWrite] would write, for Signal Chain. */
+    fun stepWrite(): StepWrite {
+        val state = _uiState.value
+        if (state.nothingToWrite) return StepWrite.Nothing(state.nothingToWriteReason)
+        state.writeBlockReason?.let { return StepWrite.Refused(it) }
+        val kfldrl = if (state.writesKfldrl) kfldrlWrite(state) else null
+        val kfldimx = if (state.writesKfldimx) kfldimxPlan(state) else null
+        val names = listOfNotNull(kfldrl?.let { "KFLDRL" }, kfldimx?.let { "KFLDIMX" })
+        if (names.isEmpty()) return StepWrite.Nothing()
+        val batch = try {
+            listOfNotNull(kfldrl) + kfldimx?.buildBatch().orEmpty()
+        } catch (e: Exception) {
+            return StepWrite.Refused(e.message ?: e.javaClass.simpleName)
+        }
+        val warnings = if (kfldimx == null) emptyList() else axisWarnings(state) + listOfNotNull(sharedAxisWarning(kfldimx.listEntries))
+        return StepWrite.Ready(names, batch, warnings) { outcome ->
+            _uiState.update { it.copy(writeOutcome = outcome) }
         }
     }
 

@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
@@ -13,7 +14,21 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import di.ProvideCarScope
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import di.rememberLdrpidViewModel
+import di.rememberSignalChainViewModel
 import di.rememberTorqueTimingViewModel
+import di.rememberVeModelViewModel
+import domain.port.BinWriteOutcome
+import ui.screens.ldrpid.BoostControlView
+import ui.screens.ldrpid.LdrpidScreen
+import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.signalchain.SignalChainViewModel
+import ui.screens.vemodel.VeModelScreen
+import ui.screens.vemodel.VeModelViewModel
+import data.project.CarContext
 import domain.port.CalibrationMapSlot
 import domain.model.me7.Me7Checksum
 import domain.port.CarLogLibraryRepository.ToolLogChoice
@@ -35,7 +50,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * The KFMIOP Signal Chain hands to Torque & Timing, over the public 551M files, every write judged over the whole file.
+ * What Signal Chain writes, and the KFMIOP it hands to Torque & Timing, over the public 551M files: every write is
+ * judged over the whole file.
  *
  * The expected words come from the BIN's bytes and the CSV columns alone. A KFMIOP row (0x16186, 16 rows x 11, u16
  * LSB first) is scaled where a WOT row within 250 rpm, at 3500 rpm or more, has rlsol_w under 95 % of LDRXN at
@@ -45,7 +61,7 @@ import kotlin.time.Duration.Companion.minutes
  */
 @Tag("replay")
 @OptIn(ExperimentalTestApi::class)
-class SignalChainKfmiopReplayTest {
+class SignalChainWriteReplayTest {
 
     private val pair = OptimizerW9.me7Pairs.single { it.label == "551M stock" }
     private val logs get() = pair.logs.map { ReplayFixtures.file(it) }
@@ -191,10 +207,98 @@ class SignalChainKfmiopReplayTest {
         assertContentEquals(stock, open.bytes())
     }
 
-    /** The two pages in one window, sharing the car's Torque & Timing as the app does. */
+    /** What the three pages' own write buttons store after the chain's torque link, one after the other. */
+    private fun throughThePages(tick: Set<String>, typed: (App) -> Unit = {}): ByteArray {
+        lateinit var bytes: ByteArray
+        session { open, app ->
+            if ("TORQUE" in tick) {
+                app.followTorqueLink()
+                app.write()
+            }
+            if ("VE" in tick) app.writeOnPage(Page.VE)
+            if ("BOOST" in tick) {
+                app.open(Page.BOOST)
+                typed(app)
+                app.writeOnPage(Page.BOOST)
+            }
+            bytes = open.bytes()
+        }
+        return bytes
+    }
+
+    @Test
+    fun `one write from the chain stores what the three pages store`() {
+        val pages = throughThePages(setOf("TORQUE", "VE", "BOOST"))
+        session { open, app ->
+            val stock = open.bytes()
+            app.awaitBand()
+            app.writeBand()
+            val written = open.bytes()
+            assertEquals("Write KFMIOP, KFMIRL, KFURL, KFPBRK, KFLDRL and KFLDIMX to Rev. 1?", app.question)
+            assertTrue(!written.contentEquals(stock), "the band writes")
+            assertContentEquals(pages, written, "one write from the chain and the pages' own writes")
+        }
+    }
+
+    @Test
+    fun `an unticked step is not written`() {
+        val pages = throughThePages(setOf("TORQUE", "BOOST"))
+        session { open, app ->
+            app.awaitBand()
+            app.ui.onNodeWithTag("sc-tick-VE").performClick()
+            app.ui.waitForIdle()
+            app.writeBand()
+            assertContentEquals(pages, open.bytes())
+        }
+    }
+
+    @Test
+    fun `saying no writes nothing and takes the KFMIOP back`() = session { open, app ->
+        val stock = open.bytes()
+        app.awaitBand()
+        app.pressBand()
+        app.ui.onNodeWithTag("write-confirm-no").performClick()
+        app.ui.waitForIdle()
+
+        assertContentEquals(stock, open.bytes())
+        assertEquals(null, app.torque.uiState.value.kfmiopState.handoff)
+    }
+
+    @Test
+    fun `a cell typed on Boost Control is what the chain writes`() {
+        val cell = "ldrpid-kfldrl-calculated-cell-12-5"
+        val type: (App) -> Unit = { app ->
+            app.boost.selectView(BoostControlView.KFLDRL)
+            app.ui.waitUntil(timeoutMillis = 60_000) {
+                app.ui.onAllNodes(hasTestTag(cell)).fetchSemanticsNodes().isNotEmpty()
+            }
+            with(ComposeInteractions) { app.ui.editCell(cell, "60.00") }
+        }
+        val asMeasured = throughThePages(setOf("BOOST"))
+        val typedOnThePage = throughThePages(setOf("BOOST"), type)
+        assertTrue(!asMeasured.contentEquals(typedOnThePage), "the typed cell must change what is written")
+        session { open, app ->
+            app.awaitBand()
+            app.open(Page.BOOST)
+            type(app)
+            app.open(Page.CHAIN)
+            app.ui.onNodeWithTag("sc-tick-TORQUE").performClick()
+            app.ui.onNodeWithTag("sc-tick-VE").performClick()
+            app.ui.waitForIdle()
+            app.writeBand()
+            assertContentEquals(typedOnThePage, open.bytes())
+        }
+    }
+
+    private enum class Page { CHAIN, TORQUE, VE, BOOST }
+
+    /** The pages in one window, sharing the car's view models as the app does. */
     private class App(val ui: ComposeUiTest, private val navigation: NavigationState) {
-        var onTorque by mutableStateOf(false)
+        var page by mutableStateOf(Page.CHAIN)
+        lateinit var chain: SignalChainViewModel
         lateinit var torque: TorqueTimingViewModel
+        lateinit var veModel: VeModelViewModel
+        lateinit var boost: LdrpidViewModel
         lateinit var question: String
 
         fun awaitChain() {
@@ -210,8 +314,53 @@ class SignalChainKfmiopReplayTest {
             openTorqueDirectly()
         }
 
-        fun openTorqueDirectly() {
-            onTorque = true
+        fun openTorqueDirectly() = open(Page.TORQUE)
+
+        fun open(target: Page) {
+            page = target
+            ui.waitForIdle()
+        }
+
+        /** Every page has read its logs: the band offers the three steps. */
+        fun awaitBand() {
+            awaitChain()
+            ui.waitUntil(timeoutMillis = 60_000) {
+                !veModel.uiState.value.logsLoading &&
+                    chain.band.value.steps.map { it.step.name } == listOf("TORQUE", "VE", "BOOST")
+            }
+            ui.waitForIdle()
+        }
+
+        fun pressBand() {
+            ui.onNode(ComposeInteractions.bandWriteButton("sc-write-band")).performClick()
+            ui.waitUntil(timeoutMillis = 60_000) {
+                ui.onAllNodes(hasTestTag("write-confirm-yes")).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+
+        fun writeBand() {
+            pressBand()
+            question = with(TunerSession404e) { ui.allTexts() }.single { "Write " in it && it.endsWith("?") }
+            ui.onNodeWithTag("write-confirm-yes").performClick()
+            ui.waitUntil(timeoutMillis = 60_000) { chain.band.value.pending == null }
+            ui.waitForIdle()
+            assertTrue(
+                chain.band.value.outcome is BinWriteOutcome.Success || chain.band.value.outcome == null,
+                "the band's write: ${chain.band.value.outcome}"
+            )
+        }
+
+        /** VE Model's or Boost Control's own write button and question. */
+        fun writeOnPage(target: Page) {
+            open(target)
+            val band = if (target == Page.VE) "vemodel-write-band" else "ldrpid-write-band"
+            val button = ComposeInteractions.bandWriteButton(band)
+            ui.waitUntil(timeoutMillis = 60_000) {
+                ui.onAllNodes(button and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNode(button).performClick()
+            ui.waitForIdle()
+            ui.onNode(hasText("Yes") or hasText("Write anyway")).performClick()
             ui.waitForIdle()
         }
 
@@ -248,16 +397,24 @@ class SignalChainKfmiopReplayTest {
                 OptimizerW9Interactions.openCarWithLogs(directory!!)
                 assertTrue(open.fixture.findMap(CalibrationMapSlot.KFMIOP) != null, "KFMIOP is assigned")
                 val navigation = NavigationState(initialEcuPlatform = pair.platform, initialCarOpen = true)
-                runReplayUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(size = Size(1600f, 1600f), testTimeout = 10.minutes) {
                     val app = App(this, navigation)
                     setContent {
                         open.fixture.ProvideKoin {
-                            CompositionLocalProvider(LocalNavigationState provides navigation) {
-                                app.torque = rememberTorqueTimingViewModel()
-                                if (app.onTorque) {
-                                    TorqueTimingScreen(navState = null, viewModel = app.torque, initialPill = TorqueTimingPill.KFMIOP)
-                                } else {
-                                    SignalChainScreen(torqueViewModel = app.torque)
+                            ProvideCarScope(CarContext.forCar(open.fixture.openCar!!), "signal-chain-test") {
+                                CompositionLocalProvider(LocalNavigationState provides navigation) {
+                                    app.chain = rememberSignalChainViewModel()
+                                    app.torque = rememberTorqueTimingViewModel()
+                                    app.veModel = rememberVeModelViewModel()
+                                    app.boost = rememberLdrpidViewModel()
+                                    when (app.page) {
+                                        Page.CHAIN -> SignalChainScreen(app.chain)
+                                        Page.TORQUE -> TorqueTimingScreen(
+                                            navState = null, viewModel = app.torque, initialPill = TorqueTimingPill.KFMIOP
+                                        )
+                                        Page.VE -> VeModelScreen(app.veModel)
+                                        Page.BOOST -> LdrpidScreen(app.boost)
+                                    }
                                 }
                             }
                         }

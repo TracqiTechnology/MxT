@@ -56,6 +56,9 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
     val nav = LocalNavigationState.current
     val openSetup: (() -> Unit)? = nav?.let { { it.openCarSection(CarSection.Setup) } }
 
+    // The view model stays with the car; a question left open does not.
+    DisposableEffect(vm) { onDispose { vm.dismissWrite() } }
+
     LaunchedEffect(toolLogs?.signature) {
         vm.onToolLogsChanged(
             signature = toolLogs?.signature,

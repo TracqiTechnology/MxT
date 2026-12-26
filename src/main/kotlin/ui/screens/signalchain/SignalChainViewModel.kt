@@ -12,7 +12,9 @@ import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.CalibrationMapSlot
 import domain.port.OptimizerSettings
 import domain.session.CarSession
+import data.project.draft.WriteTarget
 import ecu.api.EcuOptimizerAdapter
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -28,11 +30,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.screens.kfmiop.KfmiopHandoff
+import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.torquetiming.TorqueTimingViewModel
+import ui.screens.vemodel.VeModelViewModel
 import java.io.Closeable
 import java.io.File
 
 /** The logs Signal Chain's own selection reads. */
 data class SignalChainLogs(val signature: String, val selection: String, val files: List<File>, val label: String)
+
+/** What a step's own page reads, as that page passes it to its view model. */
+data class StepLogs(val signature: String?, val files: List<File>, val label: String?, val hasLogs: Boolean)
 
 data class SignalChainUiState(
     val platform: EcuPlatform = EcuPlatform.ME7,
@@ -55,7 +63,15 @@ data class SignalChainUiState(
  * Judges the chain from the target load to the load reached for the open car: the file's tables and target loads, and
  * the rows of the selected logs. It writes nothing.
  */
-class SignalChainViewModel(private val session: CarSession) : Closeable {
+class SignalChainViewModel(
+    private val session: CarSession,
+    private val torque: TorqueTimingViewModel,
+    private val veModel: VeModelViewModel,
+    private val boost: LdrpidViewModel,
+) : Closeable {
+
+    private val writes = SignalChainBand(session, torque, veModel, boost)
+    val band: StateFlow<ChainBandState> = writes.state
 
     private data class Inputs(
         val platform: EcuPlatform,
@@ -93,6 +109,36 @@ class SignalChainViewModel(private val session: CarSession) : Closeable {
                 source.collect { refresh() }
             }
         }
+        listOf(torque.uiState, veModel.uiState, boost.uiState, _uiState).forEach { source ->
+            viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                source.collect { offer() }
+            }
+        }
+    }
+
+    private fun offer() {
+        val workflow = EcuModules.forPlatform(platform()).workflow
+        val tables = session.calibration.state.value.tables
+        val veOffered = workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps } &&
+            workflow.offersStep(CalibrationStepId.VE_MODEL, tables)
+        writes.offer(_uiState.value.kfmiop, veOffered)
+    }
+
+    /** The pages Signal Chain writes read their own logs; they are passed the ones each page would pass. */
+    fun onStepLogs(ve: StepLogs, ldrpid: StepLogs) {
+        veModel.onToolLogsChanged(ve.signature, ve.files, ve.label, ve.hasLogs)
+        boost.onToolLogsChanged(ldrpid.signature, ldrpid.files, ldrpid.label, ldrpid.hasLogs)
+    }
+
+    fun tick(step: ChainStep, ticked: Boolean) = writes.tick(step, ticked)
+    fun requestWrite(target: WriteTarget) = writes.requestWrite(target)
+    fun dismissWrite() = writes.dismissWrite()
+    fun confirmWrite() = writes.confirmWrite()
+    fun clearOutcome() = writes.clearOutcome()
+
+    /** Following the torque link takes the KFMIOP the logs ask for along. */
+    fun handOverKfmiop() {
+        _uiState.value.kfmiop?.let(torque::takeSignalChainKfmiop)
     }
 
     fun onLogsChanged(input: SignalChainLogs?) {

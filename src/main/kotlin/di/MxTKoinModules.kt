@@ -137,15 +137,16 @@ private fun ScopeDSL.registerCarViewModels() {
     }
     // What VE Model has written stays with the open car: leaving the page must not offer it again.
     scoped { (_: CarContext) -> VeModelWrites() }
-    factory { (carContext: CarContext) ->
+    // Scoped like Torque & Timing: Signal Chain writes what these two pages hold, typed cells included.
+    scoped { (carContext: CarContext) ->
         VeModelViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
-    }
+    } onClose { it?.close() }
     factory { (carContext: CarContext) ->
         WdkugdnViewModel(session = get { parametersOf(carContext) })
     }
-    factory { (carContext: CarContext) ->
+    scoped { (carContext: CarContext) ->
         LdrpidViewModel(session = get { parametersOf(carContext) })
-    }
+    } onClose { it?.close() }
     factory { (carContext: CarContext) ->
         PidGainsViewModel(session = get { parametersOf(carContext) })
     }
@@ -162,7 +163,12 @@ private fun ScopeDSL.registerCarViewModels() {
         OptimizerViewModel(session = get { parametersOf(carContext) })
     }
     factory { (carContext: CarContext) ->
-        SignalChainViewModel(session = get { parametersOf(carContext) })
+        SignalChainViewModel(
+            session = get { parametersOf(carContext) },
+            torque = get { parametersOf(carContext) },
+            veModel = get { parametersOf(carContext) },
+            boost = get { parametersOf(carContext) },
+        )
     }
     factory { (carContext: CarContext) ->
         LogPlotterViewModel(session = get { parametersOf(carContext) })

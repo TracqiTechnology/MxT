@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.components.writeQuestion
 import java.io.Closeable
+import ui.screens.signalchain.StepWrite
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -298,16 +299,31 @@ class VeModelViewModel(
         val pending = _uiState.value.pendingWrite ?: return null
         _uiState.update { it.copy(pendingWrite = null) }
         val outcome = session.binWriter.writeBatchToDraft(pending.batch)
-        synchronized(stateLock) {
-            if (outcome is BinWriteOutcome.Success) {
-                writes.add(
-                    parsedKey, session.calibration.state.value.binFile,
-                    pending.mapNames.zip(pending.batch.map { it.second }).toMap()
-                )
-            }
-            _uiState.update { projectStateLocked(it.copy(writeOutcome = outcome)) }
-        }
+        recordWrite(outcome, synchronized(stateLock) { parsedKey }, pending.mapNames, pending.batch)
         return outcome
+    }
+
+    private fun recordWrite(
+        outcome: BinWriteOutcome,
+        logs: String?,
+        names: List<String>,
+        batch: List<Pair<TableDefinition, Map3d>>,
+    ) = synchronized(stateLock) {
+        if (outcome is BinWriteOutcome.Success) {
+            writes.add(logs, session.calibration.state.value.binFile, names.zip(batch.map { it.second }).toMap())
+        }
+        _uiState.update { projectStateLocked(it.copy(writeOutcome = outcome)) }
+    }
+
+    /** What [requestWrite] would ask about and [confirmWrite] would write, for Signal Chain. */
+    fun stepWrite(): StepWrite {
+        val state = _uiState.value
+        if (state.writeBatch.isEmpty()) return StepWrite.Nothing(state.writeBandReason)
+        state.writeBandReason?.let { return StepWrite.Refused(it) }
+        val names = state.writeBatch.map { it.first }
+        val batch = state.writeBatch.map { it.second }
+        val key = synchronized(stateLock) { parsedKey }
+        return StepWrite.Ready(names, batch) { outcome -> recordWrite(outcome, key, names, batch) }
     }
 
     fun clearSuccessOutcome() {
