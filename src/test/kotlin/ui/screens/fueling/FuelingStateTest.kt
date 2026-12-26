@@ -81,8 +81,9 @@ class FuelingStateTest : Me7TestBase() {
     fun `open loop explains missing map and keeps logs accessible`() = runComposeUiTest {
         clearMap(CalibrationMapSlot.MLHFM)
         setFixtureContent { ui.screens.openloop.OpenLoopScreen() }
-        onNodeWithText("ME7 Logs").assertIsEnabled()
-        onNodeWithText("Load a BIN and select its MLHFM map in Setup → Map Definitions.").assertExists()
+        onNodeWithText("Logs").assertIsEnabled()
+        assertEquals(2, onAllNodesWithText("MLHFM is not in this definition").fetchSemanticsNodes().size)
+        onNodeWithText("Open Setup").assertExists()
     }
 
     @ParameterizedTest
