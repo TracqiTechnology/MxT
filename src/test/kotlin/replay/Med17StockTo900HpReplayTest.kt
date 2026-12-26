@@ -502,7 +502,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_15", "7800")
                 clickPageWrite()
-                confirm("Yes")
+                confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r1.readBytes() }
                 assertTrue(pageStatus().contains("Written successfully"), "R1 KFLMIOP write status")
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
@@ -701,8 +701,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 editCell("kfmiop-output-y_cell_0_14", "8200")
                 assertFalse(exists("kfmiop-output-y_error"), "Valid monotonic 8200 -> 8800 RPM edit clears validation error")
                 clickPageWrite()
-                assertTrue(textUnder("shared-axis-affected-list").isEmpty(), "404E KFLMIOP has dedicated axes")
-                confirm("Yes")
+                confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r2.readBytes() }
                 assertTrue(pageStatus().contains("Written successfully"), "R2 5200/5200 KFLMIOP status")
                 r2KflmiopWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFMIOP, "KFLMIOP R2")
                 assertEquals(8200.0, r2KflmiopWritten.yAxis[14], 1.0, "R2 KFLMIOP RPM[14]=8200 on disk")
@@ -741,7 +740,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 val zwopShape = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZWOP)?.second)
                 val zwopLastRow = zwopShape.yAxis.size - 1
                 val zwopLastCol = zwopShape.xAxis.size - 1
-                editCell("kfzwop-output-x_cell_0_$zwopLastCol", "340.0")
+                // The 5200 mbar target has taken SRLOPUW to KFLMIOP's 505.18 % ceiling: the stretch goes beyond it.
+                editCell("kfzwop-output-x_cell_0_$zwopLastCol", "510.0")
                 val origZwopCell = grid("kfzwop-calculated", zwopShape.yAxis.size, zwopShape.xAxis.size)[zwopLastRow][zwopLastCol].toDouble()
                 val editedZwopCell = (origZwopCell - 2.25).coerceAtLeast(10.0)
                 editCell("kfzwop-calculated-cell-$zwopLastRow-$zwopLastCol", String.format(java.util.Locale.ROOT, "%.2f", editedZwopCell))
@@ -751,7 +751,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 assertEquals("Written successfully", pageStatus(), "R2 KFZWOP write status")
                 r2KfzwopWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFZWOP, "KFZWOP R2")
-                assertEquals(340.0, r2KfzwopWritten.xAxis[zwopLastCol], 0.5, "R2 KFZWOP SRLOPUW[$zwopLastCol]=340% on disk")
+                assertEquals(510.0, r2KfzwopWritten.xAxis[zwopLastCol], 0.5, "R2 KFZWOP SRLOPUW[$zwopLastCol]=510% on disk")
 
                 // ── R2 Step 12: KFZW 490% Load + 8800 RPM + Safe E85 High-Load Slope + 6 Shared Siblings ─
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")

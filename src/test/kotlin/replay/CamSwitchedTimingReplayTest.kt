@@ -173,8 +173,17 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             assertEquals(z[7][2], text("$page-original-cell-7-2").toDouble(), 0.006, "$map: the file's own cell")
 
             type(page, 9, 2, z[9][2] - 4.5)
-            println("DBG $map " + pageBandText())
-            writePage()
+            // The moved load breakpoints are other maps' too: the question lists them, and warns.
+            val axis = table(map).otherAxis(before).address
+            val others = xdf.tables.filter { (it.x?.address == axis || it.y?.address == axis) && it.name != map }.distinctBy { it.z.address }
+            writePage(answer = if (others.isEmpty()) "Yes" else "Write anyway") {
+                if (others.isNotEmpty()) {
+                    val listed = with(TunerSession404e) { listedSharers() }.map { it.substringBefore(" (z 0x") }
+                    assertEquals(others.map { it.name }.sorted(), listed.sorted(), "$map: the maps resampled with it")
+                    val warning = with(TunerSession404e) { textUnder("shared-axis-warning") }
+                    assertTrue("shared by ${others.map { it.name }.distinct().size} other map(s)" in warning, "$map: $warning")
+                }
+            }
             val after = draft.readBytes()
             val written = table(map).z.values(after)
             assertEquals(listOf(z[5][8] - 3.0, z[9][2] - 4.5), listOf(written[5][8], written[9][2]), "$map: as typed")

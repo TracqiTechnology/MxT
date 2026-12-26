@@ -1,5 +1,9 @@
 package ui.screens.replay
 
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextReplacement
+import replay.clickPageWrite
+import replay.pageBandText
 import replay.pageStatus
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +61,9 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
                     )
                 }
             }
-            typeKfmiopTargetBoost("5200")
+            // KFMIOP is in the same write: the sensor target scales the torque reference so that KFMIOP can be encoded.
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
+            typeKfmiopTargetBoost("2550")
 
             screen = 1
             waitForIdle()
@@ -71,8 +77,9 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
             applies[offered - 1].performClick()
             waitForIdle()
 
-            onNode(hasText("Write KFZW to Rev. 1") and hasClickAction()).performClick()
-            waitForIdle()
+            // The target puts KFMIOP in the page's one write, so KFZW goes into the same batch.
+            assertTrue("KFZW" in pageBandText(), "the band names KFZW: ${pageBandText()}")
+                clickPageWrite()
             val warned = onAllNodesWithTag("shared-axis-warning").fetchSemanticsNodes().size
             val listed = if (warned == 0) emptyList() else
                 nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }
