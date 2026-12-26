@@ -120,7 +120,8 @@ fun SignalChainScreen(viewModel: SignalChainViewModel? = null) {
     PageWithWriteBand(
         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp).testTag("signalchain-screen"),
         band = {
-            if (band.steps.isNotEmpty()) {
+            // After a write the pages read their logs again and offer no step for a while: what it said stays.
+            if (band.steps.isNotEmpty() || band.outcome != null || band.refusal != null) {
                 ChainWriteBand(band, writeTarget, otherLogs, onTick = vm::tick, onWrite = { vm.requestWrite(writeTarget) })
             }
         },
@@ -442,7 +443,7 @@ private fun ChainWriteBand(
     }
     WriteBand(
         title = "Write",
-        what = names.singleOrNull() ?: "${names.size} maps",
+        what = names.singleOrNull() ?: if (names.isEmpty()) "maps" else "${names.size} maps",
         target = target,
         onWrite = onWrite,
         enabled = names.isNotEmpty(),
