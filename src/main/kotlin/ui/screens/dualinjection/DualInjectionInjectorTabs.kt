@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -53,6 +52,7 @@ import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPicker
 import ui.components.tq.TqPillField
 import ui.components.tq.TqViewPills
 import ui.screens.logs.LogTool
@@ -289,13 +289,13 @@ private fun EngineInputsPlate(
             ) {
                 Text("Engine", style = TqTheme.typography.titleMedium, color = colors.text)
                 Box {
-                    TqOutlineButton(
-                        text = "Apply engine preset",
-                        onClick = { presetsOpen = true },
+                    TqPicker(
+                        value = "Apply engine preset",
+                        expanded = presetsOpen,
+                        onExpandedChange = { presetsOpen = it },
                         size = TqButtonSize.SMALL,
                         modifier = Modifier.testTag("med17-engine-preset"),
-                    )
-                    DropdownMenu(expanded = presetsOpen, onDismissRequest = { presetsOpen = false }) {
+                    ) {
                         EnginePresets.all.forEach { preset ->
                             DropdownMenuItem(
                                 text = { Text("${preset.name} (${preset.displacementCc / 1000.0} L · ${preset.cylinderCount} cyl)") },
@@ -372,13 +372,13 @@ private fun FuelInputsPlate(
             ) {
                 Text("Fuel", style = TqTheme.typography.titleMedium, color = colors.text)
                 Box {
-                    TqOutlineButton(
-                        text = "Presets",
-                        onClick = { presetsOpen = true },
+                    TqPicker(
+                        value = "Presets",
+                        expanded = presetsOpen,
+                        onExpandedChange = { presetsOpen = it },
                         size = TqButtonSize.SMALL,
                         modifier = Modifier.testTag("med17-fuel-preset"),
-                    )
-                    DropdownMenu(expanded = presetsOpen, onDismissRequest = { presetsOpen = false }) {
+                    ) {
                         if (nativeOnly) {
                             FuelPresets.all.forEach { preset ->
                                 DropdownMenuItem(
@@ -524,13 +524,13 @@ private fun InjectorSpecsPlate(
                     modifier = Modifier.testTag("med17-injector-adjustments"),
                 )
                 Box {
-                    TqOutlineButton(
-                        text = "Presets",
-                        onClick = { presetsOpen = true },
+                    TqPicker(
+                        value = "Presets",
+                        expanded = presetsOpen,
+                        onExpandedChange = { presetsOpen = it },
                         size = TqButtonSize.SMALL,
                         modifier = Modifier.testTag("med17-injector-preset"),
-                    )
-                    DropdownMenu(expanded = presetsOpen, onDismissRequest = { presetsOpen = false }) {
+                    ) {
                         presets.forEach { preset ->
                             // A direct injector's flow is its flow at the pressure KRKATE_GDI is calibrated at.
                             val pressure = if (isPort) preset.fuelPressureBar else Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR

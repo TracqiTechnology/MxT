@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -93,18 +92,26 @@ private fun PointInputs(split: SplitCalculatorTabState, vm: DualInjectionViewMod
         DialogField("DI Window (° CA, blank = 6 ms)", split.diWindowCrankDegText, vm::updateSplitDiWindowCrankDeg, Modifier.weight(1f), "pfi-di-crank-deg")
     }
     Kicker("PFI SHARE SOURCE")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Choice("Manual", split.pfiShareSource == PfiShareSource.MANUAL) { vm.setSplitPfiShareSource(PfiShareSource.MANUAL) }
-        Choice("Default RPM", split.pfiShareSource == PfiShareSource.DEFAULT_CURVE) {
-            vm.setSplitPfiShareSource(PfiShareSource.DEFAULT_CURVE)
-        }
-        Choice("Logged RPM", split.pfiShareSource == PfiShareSource.LOGGED_CURVE, enabled = split.pfiResult.loggedRpmAxis != null) {
-            vm.setSplitPfiShareSource(PfiShareSource.LOGGED_CURVE)
-        }
-        Choice("Logged RPM × load", split.pfiShareSource == PfiShareSource.LOGGED_SURFACE, enabled = split.hasMeasured2dSurface) {
-            vm.setSplitPfiShareSource(PfiShareSource.LOGGED_SURFACE)
-        }
-    }
+    TqSegmented(
+        // A logged source is offered once a log holds it.
+        options = PfiShareSource.entries.filter {
+            when (it) {
+                PfiShareSource.LOGGED_CURVE -> split.pfiResult.loggedRpmAxis != null
+                PfiShareSource.LOGGED_SURFACE -> split.hasMeasured2dSurface
+                else -> true
+            }
+        },
+        selected = split.pfiShareSource,
+        onSelect = vm::setSplitPfiShareSource,
+        label = {
+            when (it) {
+                PfiShareSource.MANUAL -> "Manual"
+                PfiShareSource.DEFAULT_CURVE -> "Default RPM"
+                PfiShareSource.LOGGED_CURVE -> "Logged RPM"
+                PfiShareSource.LOGGED_SURFACE -> "Logged RPM × load"
+            }
+        },
+    )
     if (split.pfiShareSource == PfiShareSource.MANUAL) {
         DialogField("Manual PFI share (%)", split.manualPfiShare, vm::updateSplitManualPfiShare, Modifier.width(240.dp), "pfi-manual-share")
     }
@@ -227,31 +234,38 @@ private fun ReverseCalculation(split: SplitCalculatorTabState, vm: DualInjection
     val colors = TqTheme.colors
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Kicker("REVERSE PFI SHARE")
-        FilterChip(
-            selected = split.showReverseCalc,
+        TqOutlineButton(
+            text = if (split.showReverseCalc) "Hide" else "Show",
             onClick = vm::toggleReverseCalc,
-            label = { Text(if (split.showReverseCalc) "Hide" else "Show") },
+            size = TqButtonSize.SMALL,
             modifier = Modifier.testTag("pfi-reverse-toggle"),
         )
     }
     if (!split.showReverseCalc) return
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Choice("DAZA (6.0 ms)", split.targetDiOnTimeMs == "6.0", tag = "pfi-reverse-preset-daza") { vm.updateTargetDiOnTime("6.0") }
-        Choice("DNWA (5.0 ms)", split.targetDiOnTimeMs == "5.0", tag = "pfi-reverse-preset-dnwa") { vm.updateTargetDiOnTime("5.0") }
-        Choice(
-            "From Log (DI On-Time)",
-            split.reverseCalcMode == ReverseCalcMode.LOG_DRIVEN && split.hasLogDiTime,
-            enabled = split.hasLogDiTime,
-            tag = "pfi-reverse-mode-log",
-        ) { vm.setReverseCalcMode(ReverseCalcMode.LOG_DRIVEN) }
-        Choice(
-            "Analytical (KRKATE)",
-            split.reverseCalcMode == ReverseCalcMode.ANALYTICAL || !split.hasLogDiTime,
-            tag = "pfi-reverse-mode-analytical",
-        ) { vm.setReverseCalcMode(ReverseCalcMode.ANALYTICAL) }
-        Choice("20–200% Load", !split.useExtendedLoadBins, tag = "pfi-reverse-bins-standard") { vm.setUseExtendedLoadBins(false) }
-        Choice("20–360% High-Boost", split.useExtendedLoadBins, tag = "pfi-reverse-bins-extended") { vm.setUseExtendedLoadBins(true) }
+        TqSegmented(
+            options = listOf("6.0", "5.0"),
+            selected = split.targetDiOnTimeMs,
+            onSelect = vm::updateTargetDiOnTime,
+            label = { if (it == "6.0") "DAZA (6.0 ms)" else "DNWA (5.0 ms)" },
+            optionTag = { if (it == "6.0") "pfi-reverse-preset-daza" else "pfi-reverse-preset-dnwa" },
+        )
+        TqSegmented(
+            // Without logged on-times there is nothing to work from but KRKATE.
+            options = listOfNotNull(ReverseCalcMode.LOG_DRIVEN.takeIf { split.hasLogDiTime }, ReverseCalcMode.ANALYTICAL),
+            selected = if (split.hasLogDiTime) split.reverseCalcMode else ReverseCalcMode.ANALYTICAL,
+            onSelect = vm::setReverseCalcMode,
+            label = { if (it == ReverseCalcMode.LOG_DRIVEN) "From Log (DI On-Time)" else "Analytical (KRKATE)" },
+            optionTag = { if (it == ReverseCalcMode.LOG_DRIVEN) "pfi-reverse-mode-log" else "pfi-reverse-mode-analytical" },
+        )
+        TqSegmented(
+            options = listOf(false, true),
+            selected = split.useExtendedLoadBins,
+            onSelect = vm::setUseExtendedLoadBins,
+            label = { if (it) "20–360% High-Boost" else "20–200% Load" },
+            optionTag = { if (it) "pfi-reverse-bins-extended" else "pfi-reverse-bins-standard" },
+        )
     }
     TqOutlineButton(text = "Calculate", onClick = vm::calculateReversePfi, modifier = Modifier.testTag("pfi-reverse-calculate"))
 
@@ -370,17 +384,6 @@ private fun CurveRows(title: String, rpm: DoubleArray, share: DoubleArray, forma
             share.forEach { MonoText(format.format(Locale.ROOT, it), modifier = Modifier.weight(1f)) }
         }
     }
-}
-
-@Composable
-private fun Choice(label: String, selected: Boolean, enabled: Boolean = true, tag: String? = null, onClick: () -> Unit) {
-    FilterChip(
-        selected = selected,
-        enabled = enabled,
-        onClick = onClick,
-        label = { Text(label) },
-        modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
-    )
 }
 
 @Composable

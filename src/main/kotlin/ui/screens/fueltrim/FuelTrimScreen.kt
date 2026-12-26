@@ -11,7 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -30,6 +29,7 @@ import ui.components.MapTable
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
 import ui.components.rememberWriteTarget
+import ui.components.tq.TqPicker
 import ui.components.tq.Plate
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
@@ -429,20 +429,15 @@ private fun FuelTrimFilterDialog(state: FuelTrimUiState, vm: FuelTrimViewModel, 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Log rows from", style = type.bodySmall, color = colors.text2)
-                FilterChip(
-                    selected = state.settings.targetMapSwitch == null,
-                    modifier = Modifier.testTag("fuel-trim-switch-filter-all"),
-                    onClick = { vm.selectMapSwitchFilter(null) },
-                    label = { Text("All (${detected.joinToString(",")})") },
+                TqPicker(
+                    options = listOf<Int?>(null) + detected,
+                    selected = state.settings.targetMapSwitch,
+                    onSelect = vm::selectMapSwitchFilter,
+                    label = { sw -> sw?.let { "Map $it" } ?: "All (${detected.joinToString(",")})" },
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("fuel-trim-switch-filter"),
+                    optionTag = { "fuel-trim-switch-filter-${it ?: "all"}" },
                 )
-                for (sw in detected) {
-                    FilterChip(
-                        selected = state.settings.targetMapSwitch == sw,
-                        modifier = Modifier.testTag("fuel-trim-switch-filter-$sw"),
-                        onClick = { vm.selectMapSwitchFilter(sw) },
-                        label = { Text("Map $sw") },
-                    )
-                }
             }
         }
         state.settingsError?.let { Text(it, style = type.bodySmall, color = colors.coral) }
