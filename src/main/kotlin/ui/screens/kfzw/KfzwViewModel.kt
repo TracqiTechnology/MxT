@@ -271,6 +271,12 @@ internal fun kfzwUpwardExtrapolationWarning(source: Map3d, output: Map3d, map: S
 class KfzwViewModel(
     private val session: CarSession
 ) : Closeable {
+    /**
+     * One lock for the Torque & Timing view models of a car. Each rebuild emits while it holds the lock, and the page's
+     * collectors then call into the other view model on the same thread: with a lock each, two threads can hang.
+     */
+    private val pageLock: Any = session.sharedAxes
+
     private val viewModelScope = CoroutineScope(
         SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default
     )
@@ -476,25 +482,27 @@ class KfzwViewModel(
         return null
     }
 
-    @Synchronized
     fun applySyncYAxisToSingle(syncAxis: Array<Double>) {
-        val native = _uiState.value.originalKfzw?.yAxis
-        rescaleOrCopySyncAxis(native, syncAxis)?.let {
-            rpmAxisFromKfmiop = true
-            editedYAxis = arrayOf(it)
-            rebuildState()
+        synchronized(pageLock) {
+            val native = _uiState.value.originalKfzw?.yAxis
+            rescaleOrCopySyncAxis(native, syncAxis)?.let {
+                rpmAxisFromKfmiop = true
+                editedYAxis = arrayOf(it)
+                rebuildState()
+            }
         }
     }
 
-    @Synchronized
     fun applySyncXAxisToSingle(syncAxis: Array<Double>) {
-        val native = _uiState.value.originalKfzw?.xAxis
-        rescaleOrCopySyncAxis(native, syncAxis, allowLengthRescale = !isDs1MapSwitch)?.let {
-            // Ticking Keep or resetting the target takes it back, as it does an axis that followed by itself.
-            propagatedFromKfmiop = true
-            editedXAxis = arrayOf(it)
-            _uiState.update { state -> state.copy(loadAxisNote = null) }
-            rebuildState()
+        synchronized(pageLock) {
+            val native = _uiState.value.originalKfzw?.xAxis
+            rescaleOrCopySyncAxis(native, syncAxis, allowLengthRescale = !isDs1MapSwitch)?.let {
+                // Ticking Keep or resetting the target takes it back, as it does an axis that followed by itself.
+                propagatedFromKfmiop = true
+                editedXAxis = arrayOf(it)
+                _uiState.update { state -> state.copy(loadAxisNote = null) }
+                rebuildState()
+            }
         }
     }
 
@@ -568,27 +576,29 @@ class KfzwViewModel(
         rebuildState()
     }
 
-    @Synchronized
     fun applySyncXAxisToSwitch(syncAxis: Array<Double>) {
-        val native = lastFirstSwitchMap?.xAxis
-        rescaleOrCopySyncAxis(native, syncAxis)?.let {
-            propagatedFromKfmiop = true
-            editedSwitchXAxis = arrayOf(it)
-            useCustomSwitchAxes = true
-            switchTargetMaxLoad = it.last().toString()
-            switchTargetGiven = true
-            _uiState.update { state -> state.copy(loadAxisNote = null) }
-            rebuildState()
+        synchronized(pageLock) {
+            val native = lastFirstSwitchMap?.xAxis
+            rescaleOrCopySyncAxis(native, syncAxis)?.let {
+                propagatedFromKfmiop = true
+                editedSwitchXAxis = arrayOf(it)
+                useCustomSwitchAxes = true
+                switchTargetMaxLoad = it.last().toString()
+                switchTargetGiven = true
+                _uiState.update { state -> state.copy(loadAxisNote = null) }
+                rebuildState()
+            }
         }
     }
 
-    @Synchronized
     fun applySyncYAxisToSwitch(syncAxis: Array<Double>) {
-        val native = lastFirstSwitchMap?.yAxis
-        rescaleOrCopySyncAxis(native, syncAxis)?.let {
-            rpmAxisFromKfmiop = true
-            editedSwitchYAxis = arrayOf(it)
-            rebuildState()
+        synchronized(pageLock) {
+            val native = lastFirstSwitchMap?.yAxis
+            rescaleOrCopySyncAxis(native, syncAxis)?.let {
+                rpmAxisFromKfmiop = true
+                editedSwitchYAxis = arrayOf(it)
+                rebuildState()
+            }
         }
     }
 
@@ -658,7 +668,7 @@ class KfzwViewModel(
         if (!loadMoved && !rpmMoved) return
         passedLoad = newLoad
         passedRpm = newRpm
-        synchronized(this) {
+        synchronized(pageLock) {
             val file = (if (multi) lastFirstSwitchMap else _uiState.value.originalKfzw) ?: return
             val x = if (loadMoved) newLoad ?: file.xAxis.takeIf { followsLoad } else null
             val y = if (rpmMoved) newRpm ?: file.yAxis.takeIf { followsRpm } else null
@@ -691,7 +701,7 @@ class KfzwViewModel(
         val isScalar = inputKfmiop != null && inputKfmiop.xAxis.isEmpty() && inputKfmiop.yAxis.isEmpty()
         // A write puts the new file here from its own thread. The file's axis is read and used under the rebuild's lock,
         // or the old file's goes back over it and the next write carries this map on it.
-        synchronized(this) {
+        synchronized(pageLock) {
             val native = _uiState.value.originalKfzw?.xAxis
             val firstSwitch = lastFirstSwitchMap
             if (targetMaxLoad == null || !targetMaxLoad.isFinite() || targetMaxLoad <= 0.0 || leftOut != null) {
@@ -988,8 +998,11 @@ class KfzwViewModel(
 
     // ── State Projection ──────────────────────────────────────────────────
 
-    @Synchronized
     private fun rebuildState() {
+        synchronized(pageLock) { rebuildStateLocked() }
+    }
+
+    private fun rebuildStateLocked() {
         val cal = session.calibration.state.value
         val kfzwPair = session.calibration.findMap(CalibrationMapSlot.KFZW)
         val kfmiopPair = session.calibration.findMap(CalibrationMapSlot.KFMIOP)

@@ -187,6 +187,12 @@ object KfzwopUiMapper {
 class KfzwopViewModel(
     private val session: CarSession
 ) : Closeable {
+    /**
+     * One lock for the Torque & Timing view models of a car. Each rebuild emits while it holds the lock, and the page's
+     * collectors then call into the other view model on the same thread: with a lock each, two threads can hang.
+     */
+    private val pageLock: Any = session.sharedAxes
+
     private val viewModelScope = CoroutineScope(
         SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default
     )
@@ -257,7 +263,7 @@ class KfzwopViewModel(
         val nextTarget = asked.takeIf { leftOut == null }
         // A write puts the new file here from its own thread. The file's axis is read and used under the rebuild's lock,
         // or the old file's goes back over it and the next write carries this map on it.
-        synchronized(this) {
+        synchronized(pageLock) {
             val native = _uiState.value.originalKfzwop?.xAxis
             if (nextTarget == null) {
                 val nativeRpm = _uiState.value.originalKfzwop?.yAxis
@@ -305,7 +311,7 @@ class KfzwopViewModel(
         if (!loadMoved && !rpmMoved) return
         passedLoad = newLoad
         passedRpm = newRpm
-        synchronized(this) {
+        synchronized(pageLock) {
             val file = _uiState.value.originalKfzwop ?: return
             val x = if (loadMoved) newLoad ?: file.xAxis.takeIf { followsLoad } else null
             val y = if (rpmMoved) newRpm ?: file.yAxis.takeIf { followsRpm } else null
@@ -376,20 +382,21 @@ class KfzwopViewModel(
         rebuildState { it.copy(editedYAxis = arrayOf(syncAxis.copyOf())) }
     }
 
-    @Synchronized
     fun applySyncXAxis(syncAxis: Array<Double>) {
-        val native = _uiState.value.originalKfzwop?.xAxis
-        val nextAxis: Array<Double>? = when {
-            native == null || syncAxis.size == native.size -> syncAxis.copyOf()
-            !hasDualInjectionVariants && syncAxis.isNotEmpty() && native.size >= 2 &&
-                native.last() > native.first() && syncAxis.last().isFinite() && syncAxis.last() > native.first() ->
-                RescaleAxis.rescaleAxis(native, syncAxis.last())
-            else -> null
-        }
-        if (nextAxis != null) {
-            // Ticking Keep or resetting the target takes it back, as it does an axis that followed by itself.
-            propagatedFromKfmiopX = true
-            rebuildState { it.copy(editedXAxis = arrayOf(nextAxis)) }
+        synchronized(pageLock) {
+            val native = _uiState.value.originalKfzwop?.xAxis
+            val nextAxis: Array<Double>? = when {
+                native == null || syncAxis.size == native.size -> syncAxis.copyOf()
+                !hasDualInjectionVariants && syncAxis.isNotEmpty() && native.size >= 2 &&
+                    native.last() > native.first() && syncAxis.last().isFinite() && syncAxis.last() > native.first() ->
+                    RescaleAxis.rescaleAxis(native, syncAxis.last())
+                else -> null
+            }
+            if (nextAxis != null) {
+                // Ticking Keep or resetting the target takes it back, as it does an axis that followed by itself.
+                propagatedFromKfmiopX = true
+                rebuildState { it.copy(editedXAxis = arrayOf(nextAxis)) }
+            }
         }
     }
 
@@ -437,8 +444,11 @@ class KfzwopViewModel(
         _uiState.update { if (it.monitorOutcomes[map] is BinWriteOutcome.Success) it.copy(monitorOutcomes = it.monitorOutcomes - map) else it }
     }
 
-    @Synchronized
     private fun rebuildState(mutate: (KfzwopUiState) -> KfzwopUiState = { it }) {
+        synchronized(pageLock) { rebuildStateLocked(mutate) }
+    }
+
+    private fun rebuildStateLocked(mutate: (KfzwopUiState) -> KfzwopUiState) {
         val cal: CalibrationState = session.calibration.state.value
         val kfzwopPair = session.calibration.findMap(CalibrationMapSlot.KFZWOP)
         val kfmiopPair = session.calibration.findMap(CalibrationMapSlot.KFMIOP)

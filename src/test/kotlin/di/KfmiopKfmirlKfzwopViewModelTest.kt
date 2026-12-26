@@ -11,6 +11,7 @@ import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.port.KfmiopSettings
+import domain.session.CarSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -659,12 +660,12 @@ class KfmiopKfmirlKfzwopViewModelTest {
 
     /**
      * A write publishes the new file on the thread that wrote it, while the coordinator takes the target back on the UI
-     * thread. [rebuilding] stands for the first: it holds [viewModel] as its rebuild does, lets [takeBack] run into it, and
+     * thread. [rebuilding] stands for the first: it holds [pageLock] as a rebuild does, lets [takeBack] run into it, and
      * publishes the file.
      */
-    private fun duringRebuild(viewModel: Any, takeBack: () -> Unit, rebuilding: () -> Unit) {
+    private fun duringRebuild(pageLock: Any, takeBack: () -> Unit, rebuilding: () -> Unit) {
         val other = thread(start = false, block = takeBack)
-        synchronized(viewModel) {
+        synchronized(pageLock) {
             other.start()
             val end = System.nanoTime() + 10_000_000_000L
             while (other.state != Thread.State.BLOCKED) {
@@ -690,7 +691,7 @@ class KfmiopKfmirlKfzwopViewModelTest {
             val written = kfzwop.first to Map3d(assertNotNull(vm.uiState.value.outputKfzwop))
             assertEquals(95.0, written.second.xAxis.last(), 1e-9)
 
-            duringRebuild(vm, takeBack = { vm.applyTargetLoad(null) }) { cal.assignSlot(CalibrationMapSlot.KFZWOP, written) }
+            duringRebuild(scope.get<CarSession> { parametersOf(ctx) }.sharedAxes, takeBack = { vm.applyTargetLoad(null) }) { cal.assignSlot(CalibrationMapSlot.KFZWOP, written) }
 
             assertContentEquals(written.second.xAxis, assertNotNull(vm.uiState.value.outputKfzwop).xAxis)
             scope.close()
