@@ -159,10 +159,12 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, mo
         .takeIf { it.isFinite() } ?: 1013.0
     fun curve(map: Map3d) = map.xAxis.indices.map { c -> map.xAxis[c] to display.fromRelativePsi(map.zAxis[row][c], ambient) }
 
-    val hasData = counts[row].any { it > 0 }
+    // The duties the logs hold: the table also fills the ones between and around them, which nothing measured.
+    val logged = counts[row].indices.filter { counts[row][it] > 0 }
     val series = buildList {
-        if (hasData) {
-            add(ChartSeries("Measured", curve(nonLinear), colors.violet, showPoints = true))
+        if (logged.isNotEmpty()) {
+            val measured = curve(nonLinear).filterIndexed { c, _ -> c in logged }
+            add(ChartSeries("Measured", measured, colors.violet, showPoints = true))
             // A row that could not be linearized is all zeros there, which is no line to compare with.
             if (linear.zAxis[row].any { it > 0.0 }) add(ChartSeries("Linear", curve(linear), colors.text2, dashed = true))
         }
