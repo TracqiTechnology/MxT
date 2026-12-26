@@ -168,7 +168,7 @@ class NavigationContractTest {
         assertEquals(AppScreen.Car(CarSection.Simulate), with.screen)
         with.openTool(LogTool.KFZW, portInjection)
         assertEquals(AppScreen.Car(CarSection.Calibration(CalibrationGroupId.TORQUE_TIMING)), with.screen)
-        assertEquals("KFZW", with.viewOf(CalibrationStepId.TORQUE_TIMING), "a KFZW link shows KFZW")
+        assertEquals("Knock", with.viewOf(CalibrationStepId.TORQUE_TIMING), "a knock overlay link shows the knock retard")
     }
 
     @Test
@@ -281,7 +281,7 @@ class NavigationContractTest {
         for (tool in LogTool.entries) {
             assertEquals(expected[tool], tool.step(), "LogTool.${tool.name}.step()")
         }
-        assertEquals("KFZW", LogTool.KFZW.stepView())
+        assertEquals("Knock", LogTool.KFZW.stepView())
         for (tool in LogTool.entries.filter { it != LogTool.KFZW }) {
             assertNull(tool.stepView(), "LogTool.${tool.name}.stepView() must be null")
         }

@@ -171,7 +171,7 @@ enum class LogTool(
 
     /** The view inside [step] that this tool opens on, when the step holds more than one. */
     fun stepView(): String? = when (this) {
-        KFZW -> "KFZW"
+        KFZW -> "Knock"
         else -> null
     }
 }
