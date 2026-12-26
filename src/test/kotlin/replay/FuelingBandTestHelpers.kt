@@ -11,6 +11,9 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performClick
+import replay.TunerSession404e.textUnder
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Helpers for reading values, status notices, and write buttons rendered inside a pinned
@@ -78,17 +81,18 @@ internal object FuelingBandTestHelpers {
             bandAfter("krkte-write-band") ?: ""
         }
 
-    fun ComposeUiTest.krkteHasWritten(): Boolean =
-        onAllNodes(hasTestTag("krkte-write-status") and hasText("Written successfully"), useUnmergedTree = true)
-            .fetchSemanticsNodes().isNotEmpty() ||
-            bandHasText("krkte-write-band", "Written successfully")
-
-    fun ComposeUiTest.krkteWriteStatusText(): String =
-        when {
-            onAllNodes(hasTestTag("krkte-write-status"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() ->
-                onNode(hasTestTag("krkte-write-status"), useUnmergedTree = true)
-                    .fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: ""
-            bandHasText("krkte-write-band", "Written successfully") -> "Written successfully"
-            else -> ""
+    /**
+     * True once the KRKTE write reports success, under `krkte-write-status` (MED17 page) or in the write band.
+     * Fails at once, printing the text, when the status reports anything else.
+     */
+    fun ComposeUiTest.krkteHasWritten(): Boolean {
+        val status = textUnder("krkte-write-status")
+        if (status.isNotBlank()) {
+            assertTrue("Written successfully" in status, "krkte-write-status reads '$status'")
+            return true
         }
+        val failure = textsInside("krkte-write-band").firstOrNull { it.startsWith("Write failed") }
+        assertNull(failure, "krkte-write-band reads '$failure'")
+        return bandHasText("krkte-write-band", "Written successfully")
+    }
 }
