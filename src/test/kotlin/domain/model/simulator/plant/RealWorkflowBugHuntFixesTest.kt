@@ -1553,7 +1553,10 @@ class RealWorkflowBugHuntFixesTest {
         //     while preserving native KFLDIMX X-axis bytes (0x12B26) and native pendingProposals["KFLDIMX"].
         // (2) Overshooting 5120 pull triggers real PidGainOptimizer KFLDRQ2 edits: verifies log-triggered switch to 0.025*X,
         //     single-view 0.05*X Z-halving + 2x write-back denormalization + physical maxEncodable scaling, AND transposed KFLDRQ2!
-        fun write5120Log(file: File, pressureScale: Double, overshootMbar: Double = 0.0, wgdcPct: Double = 55.0) {
+        fun write5120Log(
+            file: File, pressureScale: Double, overshootMbar: Double = 0.0, wgdcPct: Double = 55.0,
+            boostOverBaroMbar: Double? = null
+        ) {
             val sb = StringBuilder()
             sb.appendLine("TimeStamp, nmot, wdkba, rl_w, rlsol_w, rlmax_w, pvdks_w, pssol_w, plsol, pus_w, ldtvm, tans, tmot, gangi, mshfm_w")
             sb.appendLine("sec, rpm, %, %, %, %, mbar, mbar, mbar, mbar, %, C, C, gear, g/s")
@@ -1568,8 +1571,9 @@ class RealWorkflowBugHuntFixesTest {
             for ((rpmBase, load, physP) in points) {
                 for (k in 0 until 8) {
                     val rpm = rpmBase + k * 25.0
-                    val actualPhys = if (idx >= 2) physP + overshootMbar else physP
-                    val loggedReq = physP * pressureScale
+                    val requestedPhys = boostOverBaroMbar?.let { 1013.0 + it } ?: physP
+                    val actualPhys = if (idx >= 2) requestedPhys + overshootMbar else requestedPhys
+                    val loggedReq = requestedPhys * pressureScale
                     val loggedAct = actualPhys * pressureScale
                     val loggedBaro = 1013.0 * pressureScale
                     val maf = 120.0 + t * 40.0
@@ -1588,6 +1592,19 @@ class RealWorkflowBugHuntFixesTest {
         val phys5120Log = File(dir, "phys_5120_pull.csv").also { write5120Log(it, 1.0) }
         val bin5120Copy = bin5120.copyTo(File(dir, "bin5120_opt_copy.bin"), overwrite = true)
 
+        // Boost Control linearizes a row only from pulls at several duties: the same three engine speeds at five of
+        // them, boost rising with the duty, each on its own request. In ECU half scale, like the raw 5120 pull.
+        fun write5120Sweep(file: File, pressureScale: Double) {
+            val pulls = listOf(0.0 to 300.0, 30.0 to 520.0, 55.0 to 750.0, 80.0 to 960.0, 95.0 to 1050.0).map { (duty, boost) ->
+                File(dir, "sweep_$duty.csv").also { pull ->
+                    write5120Log(pull, pressureScale, wgdcPct = duty, boostOverBaroMbar = boost)
+                }.readLines()
+            }
+            file.writeText((pulls.first() + pulls.drop(1).flatMap { it.drop(3) }).joinToString("\n"))
+        }
+        val raw5120SweepLog = File(dir, "raw_5120_sweep.csv").also { write5120Sweep(it, 0.5) }
+        val phys5120SweepLog = File(dir, "phys_5120_sweep.csv").also { write5120Sweep(it, 1.0) }
+
         // Literal public 8D0907551M-20190711.xdf KFLDIMX offsets:
         // X-axis: 0x12B26, 8 x u16 LE = 16 bytes (0.039063 * X hPa)
         // Z-axis: 0x1D65C, 16x8 x u16 LE (0.005 * X %, col 5 at 0x1D65C + (r*8 + 5)*2)
@@ -1601,14 +1618,13 @@ class RealWorkflowBugHuntFixesTest {
             eng.callTool("mxt_project", buildJsonObject { put("action", "create_draft") })
             val draftBin = assertNotNull(eng.writableDraftBin())
             val bytesBefore = draftBin.readBytes()
-            val imxXBytesBefore = bytesBefore.copyOfRange(imxXAddr, imxXAddr + imxXLen)
             val col5CountsBefore = IntArray(16) { r ->
                 val off = imxZAddr + (r * 8 + 5) * 2
                 (bytesBefore[off].toInt() and 0xFF) or ((bytesBefore[off + 1].toInt() and 0xFF) shl 8)
             }
 
             eng.callTool("mxt_logs", buildJsonObject {
-                put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120Log.absolutePath)) })
+                put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120SweepLog.absolutePath)) })
             })
             val res = eng.callTool("mxt_optimize", buildJsonObject {
                 put("boost_control_mode", "BOSCH")
@@ -1618,9 +1634,14 @@ class RealWorkflowBugHuntFixesTest {
             assertTrue(res["ok"]!!.jsonPrimitive.boolean, "Raw 5120 optimize failed: $res")
             assertTrue(res["write_result"]!!.jsonObject["written"]!!.jsonPrimitive.boolean)
             val bytesAfter = draftBin.readBytes()
+            // The proposal writes its load axis too, and it must be on disk in ECU half scale, never doubled.
+            val axisHpa = (0 until imxXLen / 2).map { k ->
+                val at = imxXAddr + k * 2
+                ((bytesAfter[at].toInt() and 0xFF) or ((bytesAfter[at + 1].toInt() and 0xFF) shl 8)) * 0.039063
+            }
             assertTrue(
-                imxXBytesBefore.contentEquals(bytesAfter.copyOfRange(imxXAddr, imxXAddr + imxXLen)),
-                "5120 KFLDIMX write-back must preserve native ECU X-axis bytes at 0x12B26 (not double breakpoints on disk)"
+                axisHpa.last() <= 550.0 && axisHpa.zipWithNext().all { (low, high) -> high >= low },
+                "5120 KFLDIMX x axis at 0x12B26 must stay in ECU scale (<= 550 hPa), got $axisHpa"
             )
             // Verify raw disk bytes in col 5 (350 hPa ECU = 700 mbar physical) changed (delta > 100 counts = 0.5%)
             val col5Changed = (0 until 16).any { r ->
@@ -1910,60 +1931,21 @@ class RealWorkflowBugHuntFixesTest {
                 yAxis = origImx.second.yAxis.copyOf(),
                 zAxis = Array(origImx.second.zAxis.size) { Array(8) { 60.0 } }
             )
-            val interior1000Mbar5120Log = File(dir, "interior_1000mbar_5120.csv").apply {
-                // 1000 mbar physical boost deviation (pssol = 2013 phys = 1006.5 raw, baro = 1013 phys = 506.5 raw)
-                val sb = StringBuilder()
-                sb.appendLine("TimeStamp, nmot, wdkba, rl_w, rlsol_w, rlmax_w, pvdks_w, pssol_w, plsol, pus_w, ldtvm, tans, tmot, gangi, mshfm_w")
-                sb.appendLine("sec, rpm, %, %, %, %, mbar, mbar, mbar, mbar, %, C, C, gear, g/s")
-                sb.appendLine("\"TIME\",\"EngineSpeed\",\"ThrottlePlateAngle\",\"EngineLoad\",\"EngineLoadRequested\",\"EngineLoadCorrected\",\"BoostPressureActual\",\"BoostPressureDesired\",\"BoostPressureDesired\",\"BaroPressure\",\"WastegateDutyCycle\",\"IntakeAirTemperature\",\"CoolantTemperature\",\"SelectedGear\",\"MassAirFlow\"")
-                for (i in 0..30) {
-                    val t = i * 0.1
-                    val rpm = 2800.0 + i * 100.0
-                    val pssol = 2013.0
-                    sb.appendLine(
-                        "%.2f, %.1f, 100.0, 185.0, 185.0, 185.0, %.2f, %.2f, %.2f, 506.50, 82.0, 20.0, 90.0, 3, 210.0"
-                            .format(java.util.Locale.ROOT, t, rpm, pssol * 0.5, pssol * 0.5, pssol * 0.5)
-                    )
-                }
-                writeText(sb.toString())
-            }
-            eng.mapList = eng.mapList.filterNot { (d, _) -> d.tableName.equals("KFLDIMX", ignoreCase = true) } +
-                (highNativeImxDef to highNativeImxMap)
-            eng.callTool("mxt_logs", buildJsonObject {
-                put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(interior1000Mbar5120Log.absolutePath)) })
-            })
-            val highNatRes = eng.callTool("mxt_optimize", buildJsonObject { put("boost_control_mode", "BOSCH") })
-            assertTrue(highNatRes["ok"]!!.jsonPrimitive.boolean)
-            val highNatImxProp = assertNotNull(eng.pendingProposals["KFLDIMX"])
-            assertEquals(900.0, highNatImxProp.second.xAxis.last(), 1e-4, "Native 0.039063*X 900 hPa 5120 KFLDIMX must denormalize X-axis back to 900 hPa")
-            assertTrue(
-                highNatImxProp.second.zAxis.any { row -> row[3] > 75.0 },
-                "1000 mbar physical tracking samples must bin into interior col 3 (500 hPa ECU = 1000 mbar phys) when 900 hPa KFLDIMX is doubled"
-            )
-            assertTrue(
-                highNatImxProp.second.zAxis.all { row -> abs(row[7] - 60.0) < 1e-6 },
-                "Native 900 hPa KFLDIMX doubled to 1800 hPa must leave col 7 untouched at 60.0 for 1000 mbar samples"
-            )
-
-            // Already-physical 0.078125*X KFLDIMX (xMax = 900 hPa physical) must NOT double: 1000 mbar clamps into col 7 and leaves col 3 at 60.0!
+            // Headless KFLDRL and KFLDIMX are Boost Control's proposal, which takes its own load axis from the logs, so
+            // the doubling of a native 5120 axis (and only of a native one) is read off the normalization itself.
+            fun normalized5120(def: TableDefinition) = EcuModules.forPlatform(EcuPlatform.ME7).mapCatalog
+                .normalizeOptimizerMaps(
+                    mapList = eng.mapList, kfldimxPair = def to highNativeImxMap, kfurlPair = null,
+                    hack5120 = true, preferExplicitPairs = true,
+                )
+            val native = normalized5120(highNativeImxDef)
+            assertEquals(1800.0, assertNotNull(native.kfldimxForAnalysis).xAxis.last(), 1e-4, "Native 0.039063*X 900 hPa 5120 KFLDIMX is analysed at 1800 hPa physical")
+            assertEquals(900.0, native.kfldimxWriteDenormalize(assertNotNull(native.kfldimxForAnalysis)).xAxis.last(), 1e-4, "and is written back at its native 900 hPa")
             val alreadyPhysImxDef = origImx.first.copy(
                 xAxis = origImx.first.xAxis!!.copy(equation = "0.078125 * X")
             )
-            eng.mapList = eng.mapList.filterNot { (d, _) -> d.tableName.equals("KFLDIMX", ignoreCase = true) } +
-                (alreadyPhysImxDef to highNativeImxMap)
-            eng.pendingProposals.clear()
-            val alreadyPhysRes = eng.callTool("mxt_optimize", buildJsonObject { put("boost_control_mode", "BOSCH") })
-            assertTrue(alreadyPhysRes["ok"]!!.jsonPrimitive.boolean)
-            val alreadyPhysProp = assertNotNull(eng.pendingProposals["KFLDIMX"])
-            assertEquals(900.0, alreadyPhysProp.second.xAxis.last(), 1e-4)
-            assertTrue(
-                alreadyPhysProp.second.zAxis.any { row -> row[7] > 75.0 },
-                "Already-physical 0.078125*X KFLDIMX (max 900 hPa) must bin 1000 mbar into col 7 (not double axis to 1800 hPa)"
-            )
-            assertTrue(
-                alreadyPhysProp.second.zAxis.all { row -> abs(row[3] - 60.0) < 1e-6 },
-                "Already-physical 0.078125*X KFLDIMX must leave col 3 (500 hPa) untouched at 60.0 for 1000 mbar samples"
-            )
+            val physical = normalized5120(alreadyPhysImxDef)
+            assertEquals(900.0, assertNotNull(physical.kfldimxForAnalysis).xAxis.last(), 1e-4, "Already-physical 0.078125*X KFLDIMX (max 900 hPa) must not be doubled")
 
             // Setup slot overrides (selectedMaps) for KFLDIMX, KFURL, KFLDRQ0, KFLDRQ1, KFLDRQ2 in BOTH 5120 AND stock modes!
             val slotCust = eng.store.addCustomer("SlotTest")
@@ -2023,13 +2005,18 @@ class RealWorkflowBugHuntFixesTest {
             val slotTrackRes = eng.callTool("mxt_optimize", buildJsonObject {
                 put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0)
             })
-            assertEquals("ALT_SLOT_KFLDIMX", eng.pendingProposals["KFLDIMX"]?.first?.tableName, "5120 Setup slot KFLDIMX override must take precedence")
             val slotTrackRecs = slotTrackRes["recommendations"]!!.jsonArray.joinToString("\n") { it.jsonPrimitive.content }
             val slotPlsolErr = assertNotNull(parseAvgPlsolErrorMbar(slotTrackRecs), "Expected PLSOL avg mbar error in: $slotTrackRecs")
             assertTrue(
                 slotPlsolErr < -500.0,
                 "5120 Setup slot KFURL=0.40 (halved 0.20) must shift PLSOL error below -500 mbar (baseline was $basePlsolErr), got $slotPlsolErr ($slotTrackRecs)"
             )
+            eng.callTool("mxt_logs", buildJsonObject {
+                put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120SweepLog.absolutePath)) })
+            })
+            eng.pendingProposals.clear()
+            eng.callTool("mxt_optimize", buildJsonObject { put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0) })
+            assertEquals("ALT_SLOT_KFLDIMX", eng.pendingProposals["KFLDIMX"]?.first?.tableName, "5120 Setup slot KFLDIMX override must take precedence")
             // Check KFLDRQ0/1/2 slot overrides on overshoot log (5120 mode)
             eng.callTool("mxt_logs", buildJsonObject {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120OvershootLog.absolutePath)) })
@@ -2080,8 +2067,13 @@ class RealWorkflowBugHuntFixesTest {
                 val stockSlotRes = stockSlotEng.callTool("mxt_optimize", buildJsonObject {
                     put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0)
                 })
-                assertEquals("ALT_SLOT_KFLDIMX", stockSlotEng.pendingProposals["KFLDIMX"]?.first?.tableName, "Stock Setup slot KFLDIMX override must take precedence")
                 val stockSlotRecs = stockSlotRes["recommendations"]!!.jsonArray.joinToString("\n") { it.jsonPrimitive.content }
+                stockSlotEng.callTool("mxt_logs", buildJsonObject {
+                    put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(phys5120SweepLog.absolutePath)) })
+                })
+                stockSlotEng.pendingProposals.clear()
+                stockSlotEng.callTool("mxt_optimize", buildJsonObject { put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0) })
+                assertEquals("ALT_SLOT_KFLDIMX", stockSlotEng.pendingProposals["KFLDIMX"]?.first?.tableName, "Stock Setup slot KFLDIMX override must take precedence")
                 val stockSlotPlsolErr = assertNotNull(parseAvgPlsolErrorMbar(stockSlotRecs), "Expected stock PLSOL avg mbar error in: $stockSlotRecs")
                 assertTrue(
                     stockSlotPlsolErr < -900.0,
@@ -2138,7 +2130,7 @@ class RealWorkflowBugHuntFixesTest {
                 listOf(stockImx, phys5120ImxDef to phys5120ImxMap, highLdeQ2Def to highLdeQ2Map)
             // First load tracking raw5120Log -> produces KFLDIMX suggestion (pins resolveKfldimx selecting [KFLDIMX] (5120) on log-triggered 5120!)
             optDualEng.callTool("mxt_logs", buildJsonObject {
-                put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120Log.absolutePath)) })
+                put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120SweepLog.absolutePath)) })
             })
             val optDualTrackRes = optDualEng.callTool("mxt_optimize", buildJsonObject {
                 put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0)
@@ -2223,16 +2215,29 @@ class RealWorkflowBugHuntFixesTest {
             val medQ2Def = TableDefinition("KFLDRQ2", "MED17 Q2", null, null, AxisDefinition("z", 0x02, 0x40, 4, 16, 2, 2, "-", "0.05 * X", "X", emptyList()))
             val medImxMap = Map3d(arrayOf(400.0, 1400.0), arrayOf(2500.0, 5500.0), arrayOf(arrayOf(40.0, 70.0), arrayOf(45.0, 75.0)))
             val medPidMap = Map3d(arrayOf(80.0, 400.0), arrayOf(2500.0, 5500.0), arrayOf(arrayOf(5.0, 5.0), arrayOf(5.0, 5.0)))
-            medEng.mapList = listOf(medImxDef to medImxMap, medQ0Def to medPidMap, medQ1Def to medPidMap, medQ2Def to medPidMap)
+            val medDrlDef = TableDefinition(
+                "KFLDRL", "MED17 DRL", null, null,
+                AxisDefinition("z", 0x02, 0x50, 4, 16, 2, 2, "%", "0.005 * X", "X", emptyList())
+            )
+            val medDrlMap = Map3d(arrayOf(0.0, 95.0), arrayOf(2500.0, 5500.0), arrayOf(arrayOf(0.0, 95.0), arrayOf(0.0, 95.0)))
+            medEng.mapList = listOf(medDrlDef to medDrlMap, medImxDef to medImxMap, medQ0Def to medPidMap, medQ1Def to medPidMap, medQ2Def to medPidMap)
             medEng.tableDefs = medEng.mapList.map { it.first }
             val medLog = File(dir, "med17_opt_log.csv").apply {
                 val sb = StringBuilder()
                 sb.appendLine("TIME,nmot_w,wdkba,pu_w,pvdg1_w,pvds_w,rl_w,tvldste_w,rlsol_w")
-                for (i in 0..25) {
-                    val t = i * 0.1
-                    val rpm = 2800.0 + i * 100.0
-                    val actualP = if (i in 3..15) 2360.0 else 2200.0
-                    sb.appendLine("%.2f,%.1f,100.0,1000.0,%.1f,2200.0,180.0,72.0,180.0".format(java.util.Locale.ROOT, t, rpm, actualP))
+                // One overshooting pull for the PID gains, then four at other duties for Boost Control to linearize.
+                var t = 0.0
+                for ((duty, boost) in listOf(72.0 to 1200.0, 20.0 to 300.0, 40.0 to 600.0, 55.0 to 850.0, 90.0 to 1350.0)) {
+                    for (i in 0..25) {
+                        val rpm = 2800.0 + i * 100.0
+                        val requested = 1000.0 + boost
+                        val actualP = if (duty == 72.0 && i in 3..15) requested + 160.0 else requested
+                        sb.appendLine(
+                            "%.2f,%.1f,100.0,1000.0,%.1f,%.1f,180.0,%.1f,180.0"
+                                .format(java.util.Locale.ROOT, t, rpm, actualP, requested, duty)
+                        )
+                        t += 0.1
+                    }
                 }
                 writeText(sb.toString())
             }
