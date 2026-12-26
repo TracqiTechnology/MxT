@@ -146,7 +146,9 @@ object RealCars {
         val fitted = "Distance from the boost target (mbar)"
         val simulator = peaks + listOf("Simulated boost over the pull (mbar)", "Simulated load over the pull (%)", "Simulated power over the pull (hp)")
         // The map switch's copies, and the fuel trims: 404H and 404L have three rk_w tables, the others 63.
-        val switched = listOf("KRKATEPFI x 20", "KRKATE x 20", "KRKTE_PFI x 10", "KRKTE_GDI x 10", "KFZW load axis x 20", "KFZW x 20")
+        val switched = listOf("KFZW load axis x 20", "KFZW x 20")
+        // Each injector's constant with its ten gasoline and ten ethanol slots; the big definitions have the constant alone.
+        val injectors = (if (isBig(pair)) 1 else 21).let { listOf("KRKATEPFI x $it", "KRKATE x $it") }
         val trims = if (pair.label.startsWith("404H") || pair.label.startsWith("404L")) "rk_w x 3" else "rk_w x 63"
         return when (pair.platform) {
             // The small S4 files hold a handful of maps, the boost sensor's at best. The KPs' MLHFM is one WinOLS computes the
@@ -161,7 +163,7 @@ object RealCars {
                     (if (Regex("(20190711|0002|5120-16bit-kfzw)\\.xdf$").containsMatchIn(pair.xdfPath)) setOf("KFTARX", "LDIATA | no duty in mild air for LDIATA to take out") else emptySet()) - (if (pair.isKp) setOf("MLHFM", "MLHFM (open loop)", "KFLDRQ") else emptySet())
             }
             // The big definitions leave out Dyno Spectrum's ignition maps, and KFLDRL, without which LDRPID cannot work.
-            "MED17" -> listOf("KRKTE", "TVUB", "TVUB (Dual Injection)", "KRKTE_PFI", "KRKTE_GDI", "KFLDRQ") + switched + trims + optimizer + boost + simulator + fitted -
+            "MED17" -> listOf("TVUB", "KFLDRQ") + injectors + switched + trims + optimizer + boost + simulator + fitted -
                 (if (!isBig(pair)) emptySet() else setOf("KFZW", "KFLDRQ") + switched + trims + torque +
                     if ("KFLDRL" in picks(pair)) emptySet() else setOf("KFLDRL", "KFLDRL (Optimizer)", "KFLDIMX", "KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", fitted))
             "MED9" -> listOf("KRKTE") + boost - setOf("KFLDRL", "KFLDIMX") + simulator - // its logs hold too little boost data for LDRPID

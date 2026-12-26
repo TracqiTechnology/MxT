@@ -12,7 +12,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import data.model.EcuPlatform
@@ -77,6 +76,7 @@ class FuelTrimGridReplayTest {
                 }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
                 assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() })
+                pickMapSwitch(0) // the offsets below are map switch 0's; the log ran on switch 2
 
                 // ── R0 | Draft | Change ──
                 for (view in listOf("parent", "draft", "change")) onNodeWithTag("fuel-trim-view-$view").assertExists()
@@ -120,7 +120,11 @@ class FuelTrimGridReplayTest {
                 // A cell no row qualified for: it stays, and says why.
                 selectGridCell(9, 7)
                 assertEquals("No change", textOfTag("fuel-trim-inspector-change"))
-                assertEquals("No usable samples reached this cell, so it stays.", textOfTag("fuel-trim-inspector-reason"))
+                // #252: the 146 raw rows that reach (9,7) all ask a lambda target of 1.02 or more (counted from the CSV).
+                assertEquals(
+                    "146 samples here, all lambda target outside stoichiometric",
+                    textOfTag("fuel-trim-inspector-reason")
+                )
                 onNodeWithTag("fuel-trim-keep").assertIsNotEnabled()
 
                 // Cells the rows reach with too little weight (min 3): the reason names the rows and the weight. By
@@ -141,7 +145,7 @@ class FuelTrimGridReplayTest {
                 selectGridCell(5, 5)
 
                 // ── The write button counts the cells that differ from the draft ──
-                val n = writeButtonCount() ?: error("no write count: ${textOfTag("fuel-trim-write")}")
+                val n = writeButtonCount() ?: error("no write count: ${textOfTag("fuel-trim-changed-cells")}")
                 assertTrue(n >= 2, "(5,5) and (6,3) at least: $n")
 
                 // Keep (5,5) at R0: the count drops by one and the cell shows R0's value in the Draft view.
@@ -156,10 +160,7 @@ class FuelTrimGridReplayTest {
                 onNodeWithTag("fuel-trim-unkeep").assertExists()
 
                 // ── Write (the kept cell excluded): status, bytes, the app's re-read ──
-                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-                onNodeWithText(FuelTrimW3.WRITE_QUESTION).assertExists()
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
+                writeFuelTrim(6)
                 onNode(
                     hasText("Written successfully") and hasAnyAncestor(hasTestTag("fuel-trim-write-status")),
                     useUnmergedTree = true
@@ -171,27 +172,25 @@ class FuelTrimGridReplayTest {
                 assertEquals(31945, FuelTrimW3.u16(written, at(5, 5)), "kept (5,5) is R0's word")
                 assertEquals(32919, FuelTrimW3.u16(written, at(9, 7)))
                 assertEquals(31957, FuelTrimW3.u16(written, at(10, 7)))
-                assertNothingChangedOutsideTheTable(stock, written)
+                assertSwitch0Write(stock, written)
                 open.awaitShownMatchesDisk()
                 assertInputShows(mapOf((5 to 5) to 31945, (6 to 3) to FuelTrimW3.u16(written, at(6, 3))))
 
                 // ── Nothing is left to write; "Undo keep" brings (5,5) back, once, at stock * f ──
                 awaitTag("fuel-trim-no-cells", 120_000) { it == "Nothing to write" }
-                onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
+                onNode(fuelTrimWriteButton()).assertIsNotEnabled()
                 selectGridCell(5, 5)
                 onNodeWithTag("fuel-trim-unkeep").performScrollTo().performClick()
                 waitForIdle()
                 assertEquals(1, writeButtonCount(), "one cell differs from the draft now")
-                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
+                writeFuelTrim(6)
                 val again = open.bytes()
                 assertTrue(FuelTrimW3.u16(again, at(5, 5)) in 26802..27057, "(5,5) = stock * f, not f squared: ${FuelTrimW3.u16(again, at(5, 5))}")
                 assertEquals(
                     listOf(5 to 5), changedCells(written, again, emptySet()),
                     "the second write moves the one cell and no other"
                 )
-                assertNothingChangedOutsideTheTable(written, again)
+                assertSwitch0Write(written, again)
                 open.awaitShownMatchesDisk()
                 awaitTag("fuel-trim-no-cells", 120_000) { it == "Nothing to write" }
                 // The same logs, written once more, change no byte.
@@ -202,6 +201,7 @@ class FuelTrimGridReplayTest {
                 FuelTrimW3.applyProfile()
                 activeFixture.value = open.fixture
                 waitForIdle()
+                pickMapSwitch(0) // a new session offers the log's switch again
                 assertInputShows(mapOf((5 to 5) to FuelTrimW3.u16(again, at(5, 5)), (6 to 3) to FuelTrimW3.u16(again, at(6, 3))))
                 assertTrue(again.contentEquals(open.bytes()), "reopening must not change the draft")
             }
@@ -239,7 +239,7 @@ class FuelTrimGridReplayTest {
                     assertEquals("No change", textOfTag("fuel-trim-inspector-change"))
                     // Nothing to write: the draft is R0's map and no cell is to change.
                     awaitTag("fuel-trim-no-cells", 60_000) { it == "Nothing to write" }
-                    onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
+                    onNode(fuelTrimWriteButton()).assertIsNotEnabled()
                 }
                 assertTrue(stock.contentEquals(open.bytes()), "no write was made")
             }
@@ -281,7 +281,7 @@ class FuelTrimGridReplayTest {
                     said.startsWith("These logs were taken on Rev. 1, but the draft Rev. 2 starts from Rev. 0."),
                     "the screen says: $said"
                 )
-                onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
+                onNode(fuelTrimWriteButton()).assertIsNotEnabled()
             }
             assertTrue(stock.contentEquals(open.bytes()), "nothing was written")
         } finally {
@@ -311,10 +311,9 @@ class FuelTrimGridReplayTest {
             runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
-                written = writeButtonCount() ?: error("no write count: ${textOfTag("fuel-trim-write")}")
-                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
+                pickMapSwitch(0)
+                written = writeButtonCount() ?: error("no write count: ${textOfTag("fuel-trim-changed-cells")}")
+                writeFuelTrim(6)
                 open.awaitShownMatchesDisk()
             }
             val first = open.bytes()
@@ -327,6 +326,7 @@ class FuelTrimGridReplayTest {
             runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") || it.startsWith("Reanalyzed") }
+                pickMapSwitch(0)
                 showView("draft")
                 assertEquals(FuelTrimW3.shownText(31945), gridCellText(5, 5), "the Draft view shows R0's (5,5)")
                 showView("change")
@@ -338,9 +338,7 @@ class FuelTrimGridReplayTest {
                     "reason: ${textOfTag("fuel-trim-inspector-reason")}"
                 )
                 assertEquals(written, writeButtonCount(), "every corrected cell of the draft is to be restored")
-                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
+                writeFuelTrim(6)
                 open.awaitShownMatchesDisk()
                 awaitTag("fuel-trim-no-cells", 120_000) { it == "Nothing to write" }
             }
@@ -365,10 +363,9 @@ class FuelTrimGridReplayTest {
             fun applyToAll() = runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") || it.startsWith("Reanalyzed") }
-                onNodeWithText("Show (", substring = true).performScrollTo().performClick()
-                onNodeWithTag("fuel-trim-select-mode-all").performScrollTo().performClick()
-                onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertIsEnabled().performClick()
-                awaitTag("fuel-trim-bulk-status", 300_000) { it.startsWith("✓ Applied corrections to") || it.startsWith("⚠") }
+                onNodeWithTag("map-switch-all").performClick()
+                waitForIdle()
+                writeFuelTrim(FuelTrimW3.RKW_TABLES)
                 assertEquals(FuelTrimW3.BULK_DONE, textOfTag("fuel-trim-bulk-status"))
                 open.awaitShownMatchesDisk()
             }
@@ -418,9 +415,9 @@ class FuelTrimGridReplayTest {
                 // The tool opens on the revision the car shows (R1, whose log is not the draft's parent's): tick the
                 // regression log of R0 first, a single revision the draft starts from.
                 with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name) }
-                awaitTag("fuel-trim-write", 120_000) { Regex("Write \\d+ cells? to Rev\\. \\d+ draft").matches(it) }
+                awaitFuelTrimWrite()
                 assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() })
-                assertTrue(writeButtonCount()!! >= 2, "the R0 log gives a write: ${textOfTag("fuel-trim-write")}")
+                assertTrue(writeButtonCount()!! >= 2, "the R0 log gives a write: ${textOfTag("fuel-trim-changed-cells")}")
 
                 // Tick both revisions' logs in Change logs.
                 with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name, File(FuelTrimW3.WARM_LOG).name) }
@@ -433,16 +430,17 @@ class FuelTrimGridReplayTest {
                 )
                 // Both logs are read (the numbers exist), and still no write is offered.
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 2 file(s)") || it.startsWith("Error") }
-                onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
-                onNodeWithText("Show (", substring = true).performScrollTo().performClick()
-                onNodeWithTag("fuel-trim-select-mode-all").performScrollTo().performClick()
-                onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertIsNotEnabled()
+                onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+                // Every table, not only the switch's, is refused too.
+                onNodeWithTag("map-switch-all").performClick()
+                waitForIdle()
+                onNode(fuelTrimWriteButton()).assertIsNotEnabled()
 
                 // Back to one revision's logs: the refusal goes and the write is offered again.
                 with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name) }
                 waitForIdle()
                 assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() })
-                awaitTag("fuel-trim-write", 120_000) { Regex("Write \\d+ cells? to Rev\\. \\d+ draft").matches(it) }
+                awaitFuelTrimWrite()
                 assertTrue(onAllNodesWithTag("fuel-trim-base-refused").fetchSemanticsNodes().isEmpty(), "the refusal is gone")
             }
             assertTrue(stock.contentEquals(open.bytes()), "nothing was written")
@@ -456,8 +454,4 @@ class FuelTrimGridReplayTest {
         (0 until 16).flatMap { r -> (0 until 16).map { c -> r to c } }
             .filter { (r, c) -> (r to c) !in except && FuelTrimW3.u16(before, at(r, c)) != FuelTrimW3.u16(after, at(r, c)) }
 
-    private fun assertNothingChangedOutsideTheTable(before: ByteArray, after: ByteArray) {
-        val outside = before.indices.filter { before[it] != after[it] && it !in z until z + 16 * 16 * 2 }
-        assertTrue(outside.isEmpty(), "bytes outside the table changed, first at ${outside.take(5).map { it.toString(16) }}")
-    }
 }

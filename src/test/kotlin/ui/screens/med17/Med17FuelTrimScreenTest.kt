@@ -46,8 +46,8 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
             ui.screens.fueltrim.FuelTrimScreen()
         }
 
-        // Main title
-        onNodeWithTag("fuel-trim-title").assertTextEquals("Fuel trim")
+        // The page's views; the tab above names the page
+        onNodeWithTag("fuel-trim-views").assertExists()
 
         // The open car has no log yet: the screen says so and offers the import
         assertEquals("No logs yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
@@ -58,7 +58,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         onNodeWithTag("fuel-trim-inspector-empty").assertExists()
 
         // Write button present but disabled (no logs loaded yet)
-        onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
+        onNode(writeButton).assertIsNotEnabled()
     }
 
     @Test
@@ -67,8 +67,8 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
             ui.screens.fueltrim.FuelTrimScreen()
         }
 
-        // rk_w is configured via profile, so "Not configured" should NOT appear
-        onAllNodesWithText("Not configured").assertCountEquals(0)
+        // rk_w is configured via profile, so the missing-definition notice should NOT appear
+        onAllNodesWithText("rk_w is not in this definition").assertCountEquals(0)
     }
 
     @Test
@@ -79,8 +79,8 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
             ui.screens.fueltrim.FuelTrimScreen()
         }
 
-        onNodeWithText("Not configured", substring = true).assertExists()
-        onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
+        onNodeWithText("rk_w is not in this definition").assertExists()
+        onNode(writeButton).assertIsNotEnabled()
     }
 
     @Test
@@ -132,6 +132,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
 
                 // Admiral ruling 1c (bug #6): the filter summary shows the active
                 // operational-constant values and the FR symbol each stands in for.
+                showView("samples")
                 onNodeWithTag("fuel-trim-filter-stats").performScrollTo()
                 onNodeWithText("Fuel cut settle 2.0 s (stands for IMLSALR)", substring = true)
                     .assertExists()
@@ -144,7 +145,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
                 assertEquals(expected, gridCellText(row, col))
                 selectGridCell(row, col)
                 onNodeWithTag("fuel-trim-inspector-change").assertTextEquals("+20.0 %")
-                onNodeWithTag("fuel-trim-write").assertIsEnabled()
+                onNode(writeButton).assertIsEnabled()
             }
         } finally {
             logFile.delete()
@@ -186,11 +187,13 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
                         .fetchSemanticsNodes().isNotEmpty()
                 }
 
-                onNodeWithText("Analysis Settings").performScrollTo().performClick()
+                showView("samples")
+                onNodeWithTag("fuel-trim-filter-open").performScrollTo().performClick()
                 onNodeWithTag("fuel-trim-threshold").performTextReplacement("25")
                 onNodeWithTag("fuel-trim-apply-settings")
                     .performScrollTo()
                     .performClick()
+                onNodeWithTag("fuel-trim-filter-dialog-done").performClick()
                 waitUntil(timeoutMillis = 5_000) {
                     runCatching {
                         onNodeWithTag("fuel-trim-status").assertTextEquals(
@@ -210,4 +213,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
             logFile.delete()
         }
     }
+
+    private val writeButton = hasClickAction() and hasAnyAncestor(hasTestTag("fuel-trim-write-band")) and
+        hasText("Write", substring = true)
 }

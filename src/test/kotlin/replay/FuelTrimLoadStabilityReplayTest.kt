@@ -100,10 +100,9 @@ class FuelTrimLoadStabilityReplayTest {
     fun `the grid does not move when the logs are reloaded after a write left nothing to write`() = onStockCar {
         setContent { ReplayHarness.currentFixture().ProvideKoin { FuelTrimScreen() } }
         awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") }
+        pickMapSwitch(0)
         waitUntil(timeoutMillis = 120_000) { writeEnabled() }
-        onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-        onNodeWithText("Yes").performClick()
-        waitForIdle()
+        writeFuelTrim(6)
         waitUntil(timeoutMillis = 120_000) {
             onAllNodesWithText("Written successfully", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
@@ -129,8 +128,7 @@ class FuelTrimLoadStabilityReplayTest {
     }
 
     private fun ComposeUiTest.writeEnabled(): Boolean =
-        onAllNodesWithTag("fuel-trim-write").fetchSemanticsNodes().singleOrNull()
-            ?.config?.contains(SemanticsProperties.Disabled) == false
+        isFuelTrimWriteEnabled()
 
     private fun ComposeUiTest.assertInspectorOnCell55() {
         assertEquals(TITLE, textOfTag("fuel-trim-inspector-title"), "the inspector must still name the picked cell")

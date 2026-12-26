@@ -1,5 +1,11 @@
 package replay
 
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -162,7 +168,6 @@ object FuelTrimW3 {
     )
 
     const val BULK_DONE = "✓ Applied corrections to $RKW_TABLES table(s)"
-    const val WRITE_QUESTION = "Are you sure you want to write these rk_w cells to the Rev. 1 draft?"
 
     const val LSB = 0.000030517578125
 
@@ -261,10 +266,106 @@ fun ComposeUiTest.selectGridCell(row: Int, col: Int) {
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.gridCellText(row: Int, col: Int): String? = textOfTag("fuel-trim-grid-cell-$row-$col")
 
-/** Number of cells the primary button says it writes ("Write 3 cells to Rev. 1 draft"), or null. */
+/** Number of cells the write band says the shown table changes ("3 cells change"), or null. */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.writeButtonCount(): Int? =
-    Regex("Write (\\d+) cells? to Rev\\. \\d+ draft").matchEntire(textOfTag("fuel-trim-write").orEmpty())?.groupValues?.get(1)?.toInt()
+    Regex("(\\d+) cells? changes?").matchEntire(textOfTag("fuel-trim-changed-cells").orEmpty())?.groupValues?.get(1)?.toInt()
+
+/** The write band's button; [text] null for whatever it says. */
+fun fuelTrimWriteButton(text: String? = null): SemanticsMatcher =
+    hasClickAction() and hasAnyAncestor(hasTestTag("fuel-trim-write-band")) and
+        (text?.let { hasText(it) } ?: hasText("Write ", substring = true))
+
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.isFuelTrimWriteEnabled(): Boolean =
+    onAllNodes(fuelTrimWriteButton()).fetchSemanticsNodes().singleOrNull()
+        ?.config?.contains(SemanticsProperties.Disabled) == false
+
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.awaitFuelTrimWrite() = waitUntil(timeoutMillis = 120_000) { isFuelTrimWriteEnabled() }
+
+/** Presses the write button and waits for the write it starts to report [tables] tables written. */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.writeFuelTrim(tables: Int, revision: String = "Rev. 1") {
+    awaitFuelTrimWrite()
+    onNode(fuelTrimWriteButton("Write $tables tables to $revision")).performClick()
+    waitForIdle()
+    awaitTag("fuel-trim-bulk-status", 300_000) { it.startsWith("✓") || it.startsWith("⚠") }
+    kotlin.test.assertEquals("✓ Applied corrections to $tables table(s)", textOfTag("fuel-trim-bulk-status"))
+}
+
+/**
+ * Picks map switch [switch] in the write band. Without a pick the screen offers the switch the log ran on, so a
+ * test that checks one switch's bytes picks that switch.
+ */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.pickMapSwitch(switch: Int) {
+    waitUntil(timeoutMillis = 120_000) { onAllNodesWithTag("map-switch-picker").fetchSemanticsNodes().isNotEmpty() }
+    onNodeWithTag("map-switch-picker").performClick()
+    waitForIdle()
+    onNodeWithTag("map-switch-option-$switch").performClick()
+    waitForIdle()
+}
+
+/** Ticks "All N tables" where the BIN has map switch copies; does nothing where it has none. */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.tickAllFuelTrimTables() {
+    // The band shows a reason instead of its controls while the BIN is re-read.
+    waitUntil(timeoutMillis = 120_000) { onAllNodesWithTag("write-target-reason").fetchSemanticsNodes().isEmpty() }
+    val all = onAllNodesWithTag("map-switch-all").fetchSemanticsNodes().singleOrNull() ?: return
+    if (all.config.getOrNull(SemanticsProperties.ToggleableState) != ToggleableState.On) {
+        onNodeWithTag("map-switch-all").performClick()
+        waitForIdle()
+    }
+}
+
+/** The filter settings are a dialog of the Samples view. */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.openFuelTrimFilters() {
+    showView("samples")
+    onNodeWithTag("fuel-trim-filter-open").performScrollTo().performClick()
+    waitForIdle()
+}
+
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.closeFuelTrimFilters() {
+    onNodeWithTag("fuel-trim-filter-dialog-done").performClick()
+    waitForIdle()
+    showView("draft")
+}
+
+/** Writes every rk_w table of the draft and returns what the screen then says. */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.writeAllFuelTrimTables(): String {
+    tickAllFuelTrimTables()
+    awaitFuelTrimWrite()
+    onNode(fuelTrimWriteButton()).performClick()
+    waitForIdle()
+    awaitTag("fuel-trim-bulk-status", 300_000) { it.startsWith("✓") || it.startsWith("⚠") }
+    return textOfTag("fuel-trim-bulk-status")!!
+}
+
+/** HO1..HO3, gasoline and ethanol, of map switch 0: what a write covers when the log names no switch. */
+val SWITCH0_Z = listOf(FuelTrimW3.INPUT_Z, 0x67b80, 0x6a180, 0x6a380, 0x6c980, 0x6cb80)
+
+/**
+ * One write of map switch 0 from [before] to [after]: each of its six tables takes the configured table's new
+ * word wherever that one moved (from the same base word) and no other byte of the BIN changes.
+ */
+fun assertSwitch0Write(before: ByteArray, after: ByteArray) {
+    val input = FuelTrimW3.INPUT_Z
+    val moved = (0 until 256).filter { FuelTrimW3.u16(before, input + 2 * it) != FuelTrimW3.u16(after, input + 2 * it) }
+    val expected = before.copyOf()
+    for (z in SWITCH0_Z) for (i in moved) {
+        kotlin.test.assertEquals(
+            FuelTrimW3.u16(before, input + 2 * i), FuelTrimW3.u16(before, z + 2 * i),
+            "cell $i of the table at 0x${z.toString(16)} starts from another word than the configured table's"
+        )
+        expected[z + 2 * i] = after[input + 2 * i]
+        expected[z + 2 * i + 1] = after[input + 2 * i + 1]
+    }
+    kotlin.test.assertContentEquals(expected, after, "the six tables of map switch 0 and no other byte change")
+}
 
 /** The Draft view's cells against the oracle's windows. */
 @OptIn(ExperimentalTestApi::class)

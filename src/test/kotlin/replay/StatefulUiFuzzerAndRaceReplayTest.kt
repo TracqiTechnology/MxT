@@ -341,8 +341,8 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
         val rng = Random(0x404E_0002L)
 
         val calSteps: List<Pair<CalibrationStepId, String?>> = listOf(
-            CalibrationStepId.INJECTORS to "Fueling",
-            CalibrationStepId.INJECTORS to "Dual Injection",
+            CalibrationStepId.INJECTORS to null,
+            CalibrationStepId.PFI_SHARE to null,
             CalibrationStepId.FUEL_TRIM to null,
             CalibrationStepId.BOOST_REQUEST to null,
             CalibrationStepId.TORQUE_TIMING to "KFLMIOP",
@@ -384,10 +384,11 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                                 val probe = listOf("3100", "NaN", "-1", "3400", "Infinity")[rng.nextInt(5)]
                                 typeInto("kfmiop-target-boost-pressure", probe)
                             }
-                            view == "Dual Injection" -> {
-                                if (onAllNodes(hasText("Split Calculator") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
-                                    openView("Split Calculator")
+                            calStep == CalibrationStepId.PFI_SHARE -> {
+                                if (exists("pfi-on-time-open")) {
+                                    click("pfi-on-time-open")
                                     if (exists("pfi-calculate")) click("pfi-calculate")
+                                    click("pfi-on-time-dialog-done")
                                 }
                             }
                         }
@@ -482,6 +483,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             importOnTool(chooser, listOf(ds1Log1, ds1Log2, ds1Log3), revision = 0)
             // Wait for initial load so Reload link is present
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
+            showView("samples") // holds the "Processed" line the check below looks for
             // Finish R1 while the parse that Reload started is unfinished; then let it end and try to overwrite state!
             reloadHeldUntil(gate) { finishDraftAndWait("R1 MidParse FT") }
             assertFalse(

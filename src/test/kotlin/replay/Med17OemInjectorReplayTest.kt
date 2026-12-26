@@ -4,12 +4,11 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -17,8 +16,6 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import java.io.File
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /**
  * A MED17 car whose definition holds no Dyno Spectrum map switch opens with the OEM strategy. It still has a port and a
@@ -62,36 +59,28 @@ class Med17OemInjectorReplayTest : ProjectReplayTest() {
             val draft = File(store.carDir(car.id), "draft/R1.bin")
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
 
-            openStep(CalibrationStepId.INJECTORS, "Fueling")
-            openView("KRKATE")
-            waitUntil("the KRKATE tab reads the port injector's map", timeoutMillis = 5_000) { exists("krkte-bin-value") }
-            assertEquals("In BIN: 0.238396 ms/%", text("krkte-bin-value"))
-            assertFalse(exists("krkte-dual-fuel-toggle"), "E0 and E100 values belong to the DS1 map switch")
-            // No profile fits an OEM car, so the fields start on the 2.7T's values: the tuner enters the 2.5's engine, fuel and injector.
-            for ((held, entered) in listOf("2.6976" to "2.48", "6" to "5", "0.7" to "0.755", "349.0" to "440"))
-                onNode(hasSetTextAction() and hasText(held)).performScrollTo().performTextReplacement(entered)
-            waitForIdle()
-            write()
+            openStep(CalibrationStepId.INJECTORS)
+            waitUntil("the page reads the port injector's map", timeoutMillis = 5_000) {
+                writeBandBefore("med17-port-write-band").firstOrNull() == "0.238396"
+            }
+            onAllNodesWithTag("map-switch-picker").assertCountEquals(0)
+            assertEquals(1, writeBandAfter("med17-port-write-band").size, "E0 and E100 values belong to the DS1 map switch")
+            // No profile fits an OEM car, so the fields start on other values: the tuner enters the 2.5's engine, fuel and injector.
+            typeInjectorField("med17-displacement", "2.48")
+            typeInjectorField("med17-cylinders", "5")
+            typeInjectorField("med17-fuel-density", "0.755")
+            typeInjectorField("med17-injector-flow", "440")
+            writeInjectorBand("KRKATE_PFI")
             assertEquals(InjectionW7.PFI_440, InjectionW7.bytes(draft.readBytes(), InjectionW7.KRKTE_PFI, 2), "the port injector's constant")
             assertEquals(InjectionW7.GDI_STOCK, InjectionW7.bytes(draft.readBytes(), InjectionW7.KRKTE_GDI, 2), "the direct injector's constant")
 
-            click("krkte-target-gdi")
-            waitUntil(timeoutMillis = 5_000) { text("krkte-bin-value") == "In BIN: 0.032156 ms/%" }
-            write()
+            showInjectorsView("direct")
+            waitUntil(timeoutMillis = 5_000) { writeBandBefore("med17-direct-write-band").firstOrNull() == "0.032156" }
+            typeInjectorField("med17-injector-flow", "440")
+            writeInjectorBand("KRKATE_GDI")
             assertEquals(InjectionW7.PFI_440, InjectionW7.bytes(draft.readBytes(), InjectionW7.KRKTE_PFI, 2), "the port injector's constant")
             assertEquals(InjectionW7.PFI_440, InjectionW7.bytes(draft.readBytes(), InjectionW7.KRKTE_GDI, 2), "the direct injector's constant")
         }
-    }
-
-    private fun SkikoComposeUiTest.write() {
-        onNodeWithText("Write KRKATE", substring = true).performScrollTo().performClick()
-        waitForIdle()
-        onNodeWithText("Yes").performClick()
-        waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-write-status") }
-        assertTrue("ritten" in text("krkte-write-status"), text("krkte-write-status"))
-        waitForIdle()
-        mainClock.advanceTimeBy(3_500) // the status line goes away
-        waitForIdle()
     }
 
     private fun SkikoComposeUiTest.pick(row: String, map: String) {

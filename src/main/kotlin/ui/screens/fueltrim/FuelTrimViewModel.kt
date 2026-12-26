@@ -34,23 +34,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.components.resolveDefaultMapSwitch
 import ui.components.parseDecimalOrNull
-import ui.components.writeLabel
 import java.io.Closeable
 import java.io.File
 
 private const val FUEL_TRIM_WAITING_FOR_REREAD = "Waiting for the BIN to re-read"
-
-/** Snapshot of a pending single-table write dialog confirmation. */
-data class FuelTrimPendingWrite(
-    val version: Int,
-    val baseRevision: Int?,
-    val draftNumber: Int,
-    val draftLabel: String,
-    val label: String,
-    val def: TableDefinition,
-    val z: Array<Array<Double>>
-)
 
 /**
  * Immutable presentation state rendered by [FuelTrimScreen].
@@ -68,7 +57,6 @@ data class FuelTrimUiState(
     val rereadPending: Boolean = false,
     val rkwPair: Pair<TableDefinition, Map3d>? = null,
     val rkwMetadata: RkwTableMetadata? = null,
-    val mapSwitchWarning: String? = null,
     val baseRevision: Int? = null,
     val baseLabel: String? = null,
     val baseBin: File? = null,
@@ -79,7 +67,7 @@ data class FuelTrimUiState(
     val inspection: CellInspection? = null,
     val keptCells: Set<FuelTrimCell> = emptySet(),
     val selectedCell: Pair<Int, Int>? = null,
-    val gridView: FuelTrimView = FuelTrimView.DRAFT,
+    val gridView: FuelTrimView = FuelTrimView.PROPOSED,
     val analysisVersion: Int = 0,
     val loadedLogData: Map<Med17LogFileContract.Header, List<Double>>? = null,
     val trimResult: FuelTrimResult? = null,
@@ -96,14 +84,19 @@ data class FuelTrimUiState(
     val settingsError: String? = null,
     val writeTarget: WriteTarget = WriteTarget.Refused("No car open"),
     val changedCellCount: Int? = null,
-    val writeLabelText: String = "Write rk_w",
     val canWrite: Boolean = false,
-    val pendingWrite: FuelTrimPendingWrite? = null,
     val writeOutcome: BinWriteOutcome? = null,
     val availableRkwTables: List<RkwTableWithData> = emptyList(),
     val selectedTables: Set<String> = emptySet(),
-    val selectActiveSwitchOnly: Boolean = false,
-    val activeSwitchIndexText: String = "",
+    /** The map switches the rk_w tables of this file come in; empty where there are no copies. */
+    val switches: List<Int> = emptyList(),
+    val selectedSwitch: Int = 0,
+    /** False writes every rk_w table, true only those of [selectedSwitch]. */
+    val selectActiveSwitchOnly: Boolean = true,
+    /** How many tables a write would change, without the erased slots. */
+    val writeTableCount: Int = 0,
+    /** Whether any table of the write differs from what the draft holds. */
+    val hasChangeToWrite: Boolean = false,
     val mapSwitchDetection: FuelTrimAnalyzer.MapSwitchDetection? = null,
     val bulkApplyRunning: Boolean = false,
     val bulkApplyProgress: String? = null
@@ -168,13 +161,6 @@ object FuelTrimUiMapper {
         diag?.filterStats
             ?.filter { it.label.contains("full-load", ignoreCase = true) || it.label.contains("lambda", ignoreCase = true) }
             ?.sumOf { it.samplesRemoved } ?: 0
-
-    fun formatWriteLabel(writeTarget: WriteTarget, cellCount: Int?): String = when {
-        writeTarget !is WriteTarget.ToDraft -> writeTarget.writeLabel("rk_w")
-        cellCount == null -> "Write rk_w to ${writeTarget.label} draft"
-        cellCount == 1 -> "Write 1 cell to ${writeTarget.label} draft"
-        else -> "Write $cellCount cells to ${writeTarget.label} draft"
-    }
 
     fun mapInspection(
         selectedCell: Pair<Int, Int>?,
@@ -248,12 +234,21 @@ class FuelTrimViewModel(
     private var latestCalibration: CalibrationState = session.calibration.state.value
     private var currentCarId: String? = session.context.car?.id
     private var currentLogRevisions: Set<Int> = emptySet()
+    private var currentSameFuelRevisions: Set<Int> = emptySet()
+    private var currentReferenceRevision: Int? = null
     private var analysedSignature: String? = null
     private var lastBaseDraftKey: Pair<Int?, Int?>? = null
-    private var cachedParentKey: Pair<File?, TableDefinition?>? = null
-    private var cachedParentRkw: Map3d? = null
+    private var cachedBaseKey: Pair<File?, List<TableDefinition>>? = null
+    private var cachedBaseTables: Map<TableDefinition, Map3d> = emptyMap()
     private var lastWotExcludedCount: Int = 0
-    private var lastBulkKey: Pair<String, Set<String>>? = null
+    private var lastTablesKey: Pair<String, Set<String>>? = null
+    private var lastTableNames: Set<String> = emptySet()
+    private var lastSelectionKey: List<Any?>? = null
+    private var cachedDraftDiffKey: List<Any?>? = null
+    private var cachedDraftDiff = false
+
+    /** The user chose a map switch for this file; until then the log's switch is offered. */
+    private var switchPicked = false
 
     private var loadJob: Job? = null
     private var bulkJob: Job? = null
@@ -276,12 +271,16 @@ class FuelTrimViewModel(
         logFiles: List<File>,
         logRevisions: Set<Int>,
         hasLogs: Boolean,
-        writeTarget: WriteTarget
+        writeTarget: WriteTarget,
+        sameFuelRevisions: Set<Int> = emptySet(),
+        referenceRevision: Int? = null,
     ) {
         currentCarId = carId
         currentLogRevisions = logRevisions
+        currentSameFuelRevisions = sameFuelRevisions
+        currentReferenceRevision = referenceRevision
         val draft = (writeTarget as? WriteTarget.ToDraft)?.draft
-        val base = FuelTrimBase.resolve(logRevisions, draft?.number, draft?.parent)
+        val base = resolveBase(draft?.number, draft?.parent)
         val baseRevision = (base as? FuelTrimBase.OfRevision)?.number
         val baseDraftKey = baseRevision to draft?.number
         val resetSelection = lastBaseDraftKey != null && lastBaseDraftKey != baseDraftKey
@@ -376,34 +375,38 @@ class FuelTrimViewModel(
                                 showProgress = false
                             )
                         }
-                        if (_uiState.value.selectActiveSwitchOnly) {
-                            applySelectionMode()
-                        }
                         rebuildDerivedState()
                     }
                     is FuelTrimLogOutcome.Failed -> {
                         ensureActive()
-                        lastWotExcludedCount = 0
-                        _uiState.update { state ->
-                            state.copy(
-                                loadedLogData = null,
-                                trimResult = null,
-                                diagnosticResult = null,
-                                displayedWotExcludedCount = 0,
-                                keptCells = emptySet(),
-                                mapSwitchDetection = null,
-                                analysisVersion = state.analysisVersion + 1,
-                                logStatus = "Error: ${outcome.message}",
-                                showProgress = false
-                            )
-                        }
-                        rebuildDerivedState()
+                        publishLoadFailure(outcome.message)
                     }
                 }
             } catch (_: CancellationException) {
                 // Superseded by newer load or car close.
+            } catch (e: Exception) {
+                publishLoadFailure(e.message ?: e.javaClass.simpleName)
             }
         }
+    }
+
+    /** A read that failed leaves nothing to write; the cell the user is looking at stays selected. */
+    private fun publishLoadFailure(message: String) {
+        lastWotExcludedCount = 0
+        _uiState.update { state ->
+            state.copy(
+                loadedLogData = null,
+                trimResult = null,
+                diagnosticResult = null,
+                displayedWotExcludedCount = 0,
+                keptCells = emptySet(),
+                mapSwitchDetection = null,
+                analysisVersion = state.analysisVersion + 1,
+                logStatus = "Error: $message",
+                showProgress = false
+            )
+        }
+        rebuildDerivedState()
     }
 
     fun clearLogs() {
@@ -469,12 +472,15 @@ class FuelTrimViewModel(
     }
 
     fun selectMapSwitchFilter(targetSwitch: Int?) {
+        // The rows analysed are now that switch's, so the write goes there unless another one is picked afterwards.
+        if (targetSwitch != null) switchPicked = false
         val updated = _uiState.value.settings.copy(targetMapSwitch = targetSwitch)
         val label = if (targetSwitch == null) "Reanalyzed (all switches)" else "Reanalyzed (switch $targetSwitch)"
         reanalyzeWithSettings(updated, label, clearSelection = true)
     }
 
-    fun applySettingsFromInputs(): Boolean {
+    /** Applies what the filter fields hold; with [onlyIfChanged], nothing is analysed again when it is what is in use. */
+    fun applySettingsFromInputs(onlyIfChanged: Boolean = false): Boolean {
         val state = _uiState.value
         val updated = try {
             FuelTrimSettings(
@@ -496,6 +502,7 @@ class FuelTrimViewModel(
             }
             return false
         }
+        if (onlyIfChanged && updated == state.settings) return true
         session.settings.saveFuelTrimSettings(updated)
         _uiState.update { it.copy(settings = updated, settingsError = null) }
         reanalyzeWithSettings(updated, "Reanalyzed", clearSelection = true)
@@ -532,74 +539,20 @@ class FuelTrimViewModel(
         rebuildDerivedState()
     }
 
-    fun requestSingleWrite() {
-        val state = _uiState.value
-        val def = state.rkwDef ?: return
-        val z = state.proposedZ ?: return
-        val toDraft = state.writeTarget as? WriteTarget.ToDraft ?: return
-        _uiState.update {
-            it.copy(
-                pendingWrite = FuelTrimPendingWrite(
-                    version = state.analysisVersion,
-                    baseRevision = state.baseRevision,
-                    draftNumber = toDraft.draft.number,
-                    draftLabel = toDraft.label,
-                    label = state.writeLabelText,
-                    def = def,
-                    z = z
-                )
-            )
-        }
-    }
-
-    fun dismissSingleWrite() {
-        _uiState.update { it.copy(pendingWrite = null) }
-    }
-
-    fun confirmSingleWrite(): BinWriteOutcome? {
-        val state = _uiState.value
-        val pending = state.pendingWrite ?: return null
-        _uiState.update { it.copy(pendingWrite = null) }
-
-        val cal = session.calibration.state.value
-        val currentDraftNumber = (state.writeTarget as? WriteTarget.ToDraft)?.draft?.number
-        val outcome: BinWriteOutcome = when {
-            cal.isRereadPending -> BinWriteOutcome.Error(
-                "$FUEL_TRIM_WAITING_FOR_REREAD. Nothing was written; press the write button again " +
-                    "once the table has refreshed."
-            )
-            pending.version != state.analysisVersion ||
-                pending.baseRevision != state.baseRevision ||
-                pending.draftNumber != currentDraftNumber -> BinWriteOutcome.Error(
-                "The analysis changed while the question was open. Nothing was written."
-            )
-            else -> {
-                // Trims only change z — write z ONLY, never rewrite x/y axes.
-                session.binWriter.writeToDraft(pending.def, Map3d(emptyArray(), emptyArray(), pending.z))
-            }
-        }
-        publishWriteOutcome(outcome)
-        return outcome
-    }
-
     fun clearSuccessWriteOutcome() {
         _uiState.update { if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it }
     }
 
-    private fun publishWriteOutcome(outcome: BinWriteOutcome) {
-        rebuildDerivedState { it.copy(writeOutcome = outcome) }
+    fun selectMapSwitch(index: Int) {
+        switchPicked = true
+        _uiState.update { it.copy(selectedSwitch = index) }
+        rebuildDerivedState()
     }
 
+    /** True writes the selected map switch's tables, false every rk_w table. */
     fun setSelectActiveSwitchOnly(activeOnly: Boolean) {
         _uiState.update { it.copy(selectActiveSwitchOnly = activeOnly) }
-        applySelectionMode()
-    }
-
-    fun updateActiveSwitchIndexText(value: String) {
-        _uiState.update { it.copy(activeSwitchIndexText = value) }
-        if (_uiState.value.selectActiveSwitchOnly) {
-            applySelectionMode()
-        }
+        rebuildDerivedState()
     }
 
     fun toggleBulkTable(tableName: String, checked: Boolean) {
@@ -607,6 +560,7 @@ class FuelTrimViewModel(
             val next = if (checked) state.selectedTables + tableName else state.selectedTables - tableName
             state.copy(selectedTables = next)
         }
+        rebuildDerivedState()
     }
 
     fun toggleQuickSelect(tableNames: Set<String>) {
@@ -618,102 +572,78 @@ class FuelTrimViewModel(
             }
             state.copy(selectedTables = next)
         }
+        rebuildDerivedState()
     }
 
-    private fun applySelectionMode() {
-        _uiState.update { state ->
-            val next = if (!state.selectActiveSwitchOnly) {
-                FuelTrimBulkApply.selectAll(state.availableRkwTables)
-            } else {
-                val index = state.mapSwitchDetection?.index ?: state.activeSwitchIndexText.toIntOrNull()
-                if (index != null) {
-                    FuelTrimBulkApply.selectByMapSwitchIndex(state.availableRkwTables, index)
-                } else {
-                    emptySet()
-                }
-            }
-            state.copy(selectedTables = next)
-        }
-    }
-
+    /**
+     * Writes the correction into every selected rk_w table of the draft as one batch: each table is its own
+     * copy in the base revision plus the correction. Refused at once when the BIN or its definitions are no
+     * longer the ones on screen (#288).
+     */
     fun executeBulkApply() {
         val state = _uiState.value
         val diag = state.diagnosticResult ?: return
-        val selected = state.availableRkwTables.filter { it.metadata.tableName in state.selectedTables }
+        val selected = writeTargets(state)
         if (selected.isEmpty()) return
 
         val target = session.binWriter.resolveWriteTarget()
-        if (target !is WriteTarget.ToDraft) {
-            _uiState.update { it.copy(bulkApplyProgress = "⚠ ${(target as WriteTarget.Refused).reason}") }
+        val sourceBin = state.baseBin
+        val sourceLabel = state.baseLabel
+        val refusal = liveRefusal(state, target, selected)
+            ?: state.baseProblem
+            ?: if (sourceBin == null || sourceLabel == null) "No revision to correct from." else null
+        if (refusal != null || target !is WriteTarget.ToDraft || sourceBin == null || sourceLabel == null) {
+            _uiState.update { it.copy(bulkApplyProgress = null) }
+            publishWriteOutcome(BinWriteOutcome.Error(refusal ?: "No draft to write to."))
             return
         }
         val draftBin = target.draft.binFile
-        val sourceBin = state.baseBin
-        val sourceLabel = state.baseLabel
-        if (state.baseProblem != null || sourceBin == null || sourceLabel == null) {
-            _uiState.update { it.copy(bulkApplyProgress = "⚠ ${state.baseProblem ?: "No revision to correct from."}") }
-            return
-        }
-
         val kept = state.keptCells
         _uiState.update {
             it.copy(
                 bulkApplyRunning = true,
+                writeOutcome = null,
                 bulkApplyProgress = "Applying to ${selected.size} table(s)..."
             )
         }
+        rebuildDerivedState()
 
         bulkJob?.cancel()
         bulkJob = viewModelScope.launch {
             val (successCount, failures, skippedUninitialized) = withContext(session.dispatchers.io) {
                 val failures = mutableListOf<String>()
                 val skipped = mutableListOf<String>()
-                val prepared = mutableListOf<Pair<RkwTableWithData, Map3d>>()
-                val definitions = selected.map { it.tableDefinition }
-                val onBase = session.calibration.readTablesFromBin(sourceBin, definitions)
+                val prepared = mutableListOf<Pair<RkwTarget, Map3d>>()
+                val onBase = session.calibration.readTablesFromBin(sourceBin, selected.map { it.definition })
 
                 for ((index, table) in selected.withIndex()) {
                     try {
                         val baseMap = onBase.getOrThrow()[index].second
                             .takeIf { it.zAxis.isNotEmpty() }
                             ?: error("$sourceLabel's BIN does not hold this table")
-                        if (FuelTrimBulkApply.isUninitializedErasedFlash(table.tableDefinition, baseMap)) {
-                            skipped.add(table.metadata.displayLabel)
+                        if (FuelTrimBulkApply.isUninitializedErasedFlash(table.definition, baseMap)) {
+                            skipped.add(table.label)
                             continue
                         }
-                        val corrected = FuelTrimBulkApply.applyCorrections(
-                            baseMap,
-                            diag.corrections,
-                            diag.rpmBins,
-                            diag.loadBins
-                        )
-                        val z = Array(baseMap.zAxis.size) { r ->
-                            Array(baseMap.zAxis[r].size) { c ->
-                                when {
-                                    (r to c) in kept -> baseMap.zAxis[r][c]
-                                    corrected.zAxis[r][c] != baseMap.zAxis[r][c] -> corrected.zAxis[r][c]
-                                    else -> baseMap.zAxis[r][c]
-                                }
-                            }
-                        }
+                        val z = correctedZ(baseMap, diag, kept)
                         prepared.add(table to Map3d(emptyArray(), emptyArray(), z))
                     } catch (e: Exception) {
-                        failures.add("${table.metadata.displayLabel}: ${e.message ?: e.javaClass.simpleName}")
+                        failures.add("${table.label}: ${e.message ?: e.javaClass.simpleName}")
                     }
                 }
 
                 var ok = 0
                 if (failures.isEmpty() && prepared.isNotEmpty()) {
-                    val batch = prepared.map { (table, zOnly) -> table.tableDefinition to zOnly }
+                    val batch = prepared.map { (table, zOnly) -> table.definition to zOnly }
                     try {
                         session.binWriter.writeBatchToFile(draftBin, batch)
                         ok = prepared.size
                     } catch (batchErr: Exception) {
                         for ((table, zOnly) in prepared) {
                             try {
-                                session.binWriter.checkBatch(draftBin, listOf(table.tableDefinition to zOnly))
+                                session.binWriter.checkBatch(draftBin, listOf(table.definition to zOnly))
                             } catch (e: Exception) {
-                                failures.add("${table.metadata.displayLabel}: ${e.message ?: e.javaClass.simpleName}")
+                                failures.add("${table.label}: ${e.message ?: e.javaClass.simpleName}")
                             }
                         }
                         if (failures.isEmpty()) {
@@ -742,9 +672,58 @@ class FuelTrimViewModel(
             rebuildDerivedState {
                 it.copy(
                     bulkApplyProgress = progressText,
-                    bulkApplyRunning = false
+                    bulkApplyRunning = false,
+                    writeOutcome = BinWriteOutcome.Success.takeIf { failures.isEmpty() && successCount > 0 }
                 )
             }
+        }
+    }
+
+    private fun publishWriteOutcome(outcome: BinWriteOutcome) {
+        rebuildDerivedState { it.copy(writeOutcome = outcome) }
+    }
+
+    /** Why a write computed from [state] must not run on what is loaded now, or null. */
+    private fun liveRefusal(state: FuelTrimUiState, target: WriteTarget, writes: List<RkwTarget>): String? {
+        val cal = session.calibration.state.value
+        if (target !is WriteTarget.ToDraft) return (target as WriteTarget.Refused).reason
+        if (cal.isReading || cal.isRereadPending) {
+            return "$FUEL_TRIM_WAITING_FOR_REREAD. Nothing was written; press the write button again " +
+                "once the table has refreshed."
+        }
+        val shownDraft = (state.writeTarget as? WriteTarget.ToDraft)?.draft?.number
+        val liveDefinitions = cal.tables.mapTo(HashSet()) { it.first }
+        val changed = (cal.binFile?.absolutePath ?: "") != state.binFilePath ||
+            target.draft.number != shownDraft ||
+            writes.any { it.definition !in liveDefinitions }
+        return if (changed) "The open BIN changed before this write ran. Nothing was written." else null
+    }
+
+    /** A table a write goes into, and how the screen names it. */
+    private data class RkwTarget(val definition: TableDefinition, val label: String)
+
+    /** The selected rk_w tables; a configured map that is not one of a named set is written on its own. */
+    private fun writeTargets(state: FuelTrimUiState): List<RkwTarget> {
+        if (state.availableRkwTables.isEmpty()) {
+            val configured = state.rkwDef ?: return emptyList()
+            return listOf(RkwTarget(configured, configured.tableName))
+        }
+        return state.availableRkwTables
+            .filter { it.metadata.tableName in state.selectedTables }
+            .map { RkwTarget(it.tableDefinition, it.metadata.displayLabel) }
+    }
+
+    /** [base] with the correction, kept cells left as they were: what is shown and what is written. */
+    private fun correctedZ(
+        base: Map3d,
+        diag: FuelTrimDiagnosticResult?,
+        kept: Set<FuelTrimCell>
+    ): Array<Array<Double>> {
+        val corrected = if (diag == null) base else {
+            FuelTrimBulkApply.applyCorrections(base, diag.corrections, diag.rpmBins, diag.loadBins)
+        }
+        return Array(base.zAxis.size) { r ->
+            Array(base.zAxis[r].size) { c -> if ((r to c) in kept) base.zAxis[r][c] else corrected.zAxis[r][c] }
         }
     }
 
@@ -765,17 +744,23 @@ class FuelTrimViewModel(
         )
     }
 
-    private fun readParentRkw(baseBin: File?, rkwDef: TableDefinition?): Map3d? {
-        val key = baseBin to rkwDef
-        if (key == cachedParentKey) return cachedParentRkw
-        cachedParentKey = key
-        cachedParentRkw = if (baseBin == null || rkwDef == null || !baseBin.isFile) {
-            null
+    private fun resolveBase(draftNumber: Int?, draftParent: Int?): FuelTrimBase = FuelTrimBase.resolve(
+        currentLogRevisions, draftNumber, draftParent, currentSameFuelRevisions, currentReferenceRevision
+    )
+
+    /** [definitions] as [baseBin] holds them, read once for each BIN and set of definitions. */
+    private fun readBaseTables(baseBin: File?, definitions: List<TableDefinition>): Map<TableDefinition, Map3d> {
+        val key = baseBin to definitions
+        if (key == cachedBaseKey) return cachedBaseTables
+        cachedBaseKey = key
+        cachedBaseTables = if (baseBin == null || definitions.isEmpty() || !baseBin.isFile) {
+            emptyMap()
         } else {
-            session.calibration.readTablesFromBin(baseBin, listOf(rkwDef))
-                .getOrNull()?.firstOrNull()?.second?.takeIf { it.zAxis.isNotEmpty() }
+            session.calibration.readTablesFromBin(baseBin, definitions).getOrNull().orEmpty()
+                .filter { it.second.zAxis.isNotEmpty() }
+                .toMap()
         }
-        return cachedParentRkw
+        return cachedBaseTables
     }
 
     private fun rebuildDerivedState(
@@ -787,72 +772,118 @@ class FuelTrimViewModel(
         val inputRkw = rkwPair?.second
         val rkwDef = rkwPair?.first
         val rkwMetadata = rkwDef?.let { RkwTableMetadata.parse(it.tableName, it.tableDescription) }
-        val mapSwitchWarning = FuelTrimUiMapper.mapSwitchWarning(cal.tables, rkwPair)
         val availableRkwTables = FuelTrimBulkApply.enumerateRkwTables(cal.tables)
         val availableNames = availableRkwTables.map { it.tableDefinition.tableName }.toSet()
+        val switches = availableRkwTables
+            .filter { it.metadata.isMapSwitch && it.metadata.mapSwitchIndex >= 0 }
+            .map { it.metadata.mapSwitchIndex }
+            .distinct()
+            .sorted()
         val binPath = cal.binFile?.absolutePath ?: ""
         val binName = cal.binFile?.name ?: ""
-        val bulkKey = binPath to availableNames
+        val tablesKey = binPath to availableNames
 
         _uiState.update { prev ->
-            val state = mutate(prev)
+            val mutated = mutate(prev)
+            // A picked switch outlives a re-read and a new draft; other tables mean another definition.
+            if (availableNames.isNotEmpty()) {
+                if (lastTableNames != availableNames) switchPicked = false
+                lastTableNames = availableNames
+            }
+            // With no tables (a BIN being read again) the switch stays.
+            val selectedSwitch = when {
+                switches.isEmpty() || (switchPicked && mutated.selectedSwitch in switches) -> mutated.selectedSwitch
+                else -> resolveDefaultMapSwitch(switches, mutated.settings.targetMapSwitch ?: mutated.mapSwitchDetection?.index)
+            }
+            val tablesChanged = lastTablesKey != tablesKey
+            lastTablesKey = tablesKey
+            val selectionKey = listOf(tablesKey, mutated.selectActiveSwitchOnly, selectedSwitch, rkwDef)
+            val selectionChanged = lastSelectionKey != selectionKey
+            lastSelectionKey = selectionKey
+            val selectedTables = when {
+                !selectionChanged -> mutated.selectedTables
+                availableRkwTables.isEmpty() -> emptySet()
+                switches.isNotEmpty() && mutated.selectActiveSwitchOnly ->
+                    FuelTrimBulkApply.selectByMapSwitchIndex(availableRkwTables, selectedSwitch)
+                else -> FuelTrimBulkApply.selectAll(availableRkwTables)
+            }
+            val state = mutated.copy(
+                rkwPair = rkwPair,
+                availableRkwTables = availableRkwTables,
+                selectedTables = selectedTables,
+                switches = switches,
+                selectedSwitch = selectedSwitch,
+                bulkApplyProgress = if (tablesChanged) null else mutated.bulkApplyProgress
+            )
+
             val draft = (state.writeTarget as? WriteTarget.ToDraft)?.draft
-            val base = FuelTrimBase.resolve(currentLogRevisions, draft?.number, draft?.parent)
+            val base = resolveBase(draft?.number, draft?.parent)
             val baseRevision = (base as? FuelTrimBase.OfRevision)?.number
             val baseLabel = (base as? FuelTrimBase.OfRevision)?.label
             val baseBin = baseRevision?.let { rev -> currentCarId?.let { cid -> session.calibration.findRevisionBin(cid, rev) } }
-            val parentRkw = readParentRkw(baseBin, rkwDef)
+            val targets = writeTargets(state)
+            val definitions = (listOfNotNull(rkwDef) + targets.map { it.definition }).distinct()
+            val onBase = readBaseTables(baseBin, definitions)
+            val erased = targets.filter { t ->
+                onBase[t.definition]?.let { FuelTrimBulkApply.isUninitializedErasedFlash(t.definition, it) } == true
+            }.map { it.definition }.toSet()
+            val writable = targets.map { it.definition }.filter { it !in erased }
+
+            // The grid shows the configured map while the write covers it, else the first table that is written.
+            val shownDef = if (rkwDef == null || targets.isEmpty() || targets.any { it.definition == rkwDef }) {
+                rkwDef
+            } else {
+                availableRkwTables
+                    .filter { it.tableDefinition in writable }
+                    .minWithOrNull(compareBy({ it.metadata.hoVariant }, { it.metadata.fuelType }, { it.metadata.tableName }))
+                    ?.tableDefinition ?: rkwDef
+            }
+            val shownCurrent = shownDef?.let { def -> cal.tables.firstOrNull { it.first == def }?.second } ?: inputRkw
+            val parentRkw = shownDef?.let { onBase[it] }
             val baseProblem = when {
                 base is FuelTrimBase.Refused -> base.reason
-                baseLabel != null && rkwDef != null && inputRkw != null && parentRkw == null ->
-                    "$baseLabel's BIN does not hold ${rkwDef.tableName}."
-                parentRkw != null && inputRkw != null && !FuelTrimUiMapper.sameShape(parentRkw, inputRkw) ->
+                baseLabel != null && shownDef != null && shownCurrent != null && parentRkw == null ->
+                    "$baseLabel's BIN does not hold ${shownDef.tableName}."
+                parentRkw != null && shownCurrent != null && !FuelTrimUiMapper.sameShape(parentRkw, shownCurrent) ->
                     "The draft's rk_w axes differ from $baseLabel's, so a correction cannot be carried across."
                 else -> null
             }
             val gridParent = if (baseProblem == null) parentRkw else null
-            val proposedZ = if (gridParent == null || inputRkw == null) null else {
-                FuelTrimProposal.proposed(
-                    base = gridParent.zAxis,
-                    corrections = state.trimResult?.corrections ?: emptyArray(),
-                    kept = state.keptCells
-                )
-            }
+            val proposedZ = gridParent?.let { correctedZ(it, state.diagnosticResult, state.keptCells) }
             val gridData = if (gridParent == null || proposedZ == null) null else {
-                FuelTrimGridData(gridParent.yAxis, gridParent.xAxis, gridParent.zAxis, proposedZ)
+                FuelTrimGridData(
+                    rpm = gridParent.yAxis,
+                    load = gridParent.xAxis,
+                    parent = gridParent.zAxis,
+                    proposed = proposedZ,
+                    current = shownCurrent?.zAxis ?: gridParent.zAxis,
+                    samples = state.diagnosticResult?.diagnostics,
+                )
             }
             val inspection = FuelTrimUiMapper.mapInspection(
                 selectedCell = state.selectedCell,
                 gridData = gridData,
                 diagnosticResult = state.diagnosticResult,
-                inputRkw = inputRkw,
+                inputRkw = shownCurrent,
                 settings = state.settings,
                 keptCells = state.keptCells
             )
 
-            val changedCells: Int? = if (rkwDef == null || proposedZ == null || draft == null || state.trimResult == null) {
+            val draftBin = draft?.binFile
+            val changedCells: Int? = if (shownDef == null || proposedZ == null || draftBin == null || state.trimResult == null) {
                 null
             } else {
-                session.binWriter.changedCellCount(draft.binFile, rkwDef, Map3d(emptyArray(), emptyArray(), proposedZ))
+                session.binWriter.changedCellCount(draftBin, shownDef, Map3d(emptyArray(), emptyArray(), proposedZ))
                     .getOrNull()
             }
-            val writeLabelText = FuelTrimUiMapper.formatWriteLabel(state.writeTarget, changedCells)
-            val canWrite = cal.binLoaded && !cal.isReading && rkwPair != null &&
-                proposedZ != null && state.trimResult != null && baseProblem == null && !cal.isRereadPending
-
-            val bulkChanged = lastBulkKey != bulkKey
-            lastBulkKey = bulkKey
-            val nextSelectedTables = when {
-                bulkChanged && state.selectActiveSwitchOnly -> {
-                    val idx = state.mapSwitchDetection?.index ?: state.activeSwitchIndexText.toIntOrNull()
-                    if (idx != null) FuelTrimBulkApply.selectByMapSwitchIndex(availableRkwTables, idx) else emptySet()
-                }
-                bulkChanged -> if (availableRkwTables.size > 1) FuelTrimBulkApply.selectAll(availableRkwTables) else emptySet()
-                state.selectedTables.isEmpty() && availableRkwTables.size > 1 && !state.selectActiveSwitchOnly ->
-                    FuelTrimBulkApply.selectAll(availableRkwTables)
-                else -> state.selectedTables
+            val others = writable.filter { it != shownDef }
+            val hasChange = when {
+                draftBin == null || state.trimResult == null -> false
+                changedCells != 0 && shownDef in writable -> true
+                else -> differsFromDraft(draftBin, others, onBase, state)
             }
-            val nextBulkProgress = if (bulkChanged) null else state.bulkApplyProgress
+            val canWrite = cal.binLoaded && !cal.isReading && rkwPair != null && !state.bulkApplyRunning &&
+                proposedZ != null && state.trimResult != null && baseProblem == null && !cal.isRereadPending
 
             state.copy(
                 binLoaded = cal.binLoaded,
@@ -860,9 +891,7 @@ class FuelTrimViewModel(
                 binFilePath = binPath,
                 binReading = cal.isReading,
                 rereadPending = cal.isRereadPending,
-                rkwPair = rkwPair,
                 rkwMetadata = rkwMetadata,
-                mapSwitchWarning = mapSwitchWarning,
                 baseRevision = baseRevision,
                 baseLabel = baseLabel,
                 baseBin = baseBin,
@@ -872,13 +901,34 @@ class FuelTrimViewModel(
                 gridData = gridData,
                 inspection = inspection,
                 changedCellCount = changedCells,
-                writeLabelText = writeLabelText,
-                canWrite = canWrite,
-                availableRkwTables = availableRkwTables,
-                selectedTables = nextSelectedTables,
-                bulkApplyProgress = nextBulkProgress
+                hasChangeToWrite = hasChange,
+                writeTableCount = writable.size,
+                canWrite = canWrite
             )
         }
+    }
+
+    private fun differsFromDraft(
+        draftBin: File,
+        definitions: List<TableDefinition>,
+        onBase: Map<TableDefinition, Map3d>,
+        state: FuelTrimUiState
+    ): Boolean {
+        if (definitions.isEmpty()) return false
+        // Each table is read from the draft; only a change of the draft or of the correction asks again.
+        val key = listOf(
+            draftBin.path, draftBin.lastModified(), draftBin.length(), session.binWriter.commitCount.value,
+            state.analysisVersion, state.keptCells, definitions, cachedBaseKey
+        )
+        if (key == cachedDraftDiffKey) return cachedDraftDiff
+        cachedDraftDiffKey = key
+        cachedDraftDiff = definitions.any { def ->
+            val base = onBase[def] ?: return@any true
+            val z = correctedZ(base, state.diagnosticResult, state.keptCells)
+            session.binWriter.changedCellCount(draftBin, def, Map3d(emptyArray(), emptyArray(), z))
+                .getOrNull() != 0
+        }
+        return cachedDraftDiff
     }
 
     override fun close() {

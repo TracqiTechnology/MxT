@@ -20,7 +20,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
-import ui.screens.dualinjection.DualInjectionPendingWrite
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.dualinjection.PfiShareSource
 import ui.screens.fueling.FuelingPendingWrite
@@ -313,27 +312,21 @@ class Wave3BViewModelTest {
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "dualinj-med17")
             val vm = scope.get<DualInjectionViewModel> { parametersOf(ctx) }
 
-            // 1. PFI scaling + single write clears scalingResult on success
-            vm.updatePortOldFlowRate("145")
-            vm.updatePortNewFlowRate("980")
-            vm.calculatePortScaling()
+            // 1. PFI reactive E0/E100 calculation + direct atomic write from WriteBand
+            vm.updatePortFlowRate("980")
+            assertNotNull(vm.uiState.value.port.result)
             assertTrue(vm.uiState.value.canWritePortKrkte)
-            vm.requestPortKrkteWrite()
-            assertIs<DualInjectionPendingWrite.PortKrkte>(vm.uiState.value.pendingWrite)
-            assertIs<BinWriteOutcome.Success>(vm.confirmWrite())
-            assertNull(vm.uiState.value.port.scalingResult)
+            assertIs<BinWriteOutcome.Success>(vm.writePortInjector())
+            assertEquals(1, binWriter.writtenBatches.size)
 
-            // 2. GDI scaling + single write
-            vm.updateDirectOldFlowRate("1077")
-            vm.updateDirectNewFlowRate("1300")
-            vm.calculateDirectScaling()
+            // 2. GDI reactive E0/E100 calculation + direct atomic write
+            vm.updateDirectFlowRate("1300")
+            assertNotNull(vm.uiState.value.direct.result)
             assertTrue(vm.uiState.value.canWriteDirectKrkte)
-            vm.requestDirectKrkteWrite()
-            assertIs<DualInjectionPendingWrite.DirectKrkte>(vm.uiState.value.pendingWrite)
-            assertIs<BinWriteOutcome.Success>(vm.confirmWrite())
-            assertNull(vm.uiState.value.direct.scalingResult)
+            assertIs<BinWriteOutcome.Success>(vm.writeDirectInjector())
+            assertEquals(2, binWriter.writtenBatches.size)
 
-            // 3. Split calculator: load PFI log + calculate on-time + reverse calc + Z-only write
+            // 3. PFI Share: load log + auto-tune + Z-only atomic write
             vm.loadPfiLog(File("ds1_pull.csv"))
             advanceUntilIdle()
             assertEquals(PfiShareSource.LOGGED_SURFACE, vm.uiState.value.split.pfiShareSource)
@@ -349,14 +342,20 @@ class Wave3BViewModelTest {
 
             vm.calculateReversePfi()
             assertNotNull(vm.uiState.value.split.reverseResult)
-            vm.requestSplitWrite()
-            assertIs<DualInjectionPendingWrite.SplitShareBatch>(vm.uiState.value.pendingWrite)
-            assertIs<BinWriteOutcome.Success>(vm.confirmWrite())
+            assertNotNull(vm.uiState.value.split.suggestedTableMap)
+            assertIs<BinWriteOutcome.Success>(vm.writePfiShare())
+            assertEquals(3, binWriter.writtenBatches.size)
 
-            // 4. In-flight PFI log load cancelled cleanly when CarScope closes
+            // 4. #288 live BIN guard refuses write if BIN changes underneath
+            val otherBin = tempDir.resolve("other.bin").toFile().apply { writeBytes(ByteArray(256)) }
+            cal.updateState { it.copy(binFile = otherBin, mapSource = otherBin) }
+            assertIs<BinWriteOutcome.Error>(vm.writePortInjector())
+            assertEquals(3, binWriter.writtenBatches.size, "stale BIN write must not reach BinWriteGateway")
+
+            // 5. In-flight PFI log load cancelled cleanly when CarScope closes
             val gate = CompletableDeferred<Unit>()
             logs.suspendGate = gate
-            vm.loadPfiLog(File("slow.csv"))
+            vm.loadPfiLogs(listOf(File("slow1.csv"), File("slow2.csv")))
             testScheduler.runCurrent()
             assertTrue(vm.uiState.value.split.showProgress)
 
@@ -364,6 +363,8 @@ class Wave3BViewModelTest {
             gate.complete(Unit)
             advanceUntilIdle()
             assertNull(vm.uiState.value.split.pfi2dResult)
+            assertEquals(1, vm.uiState.value.split.loggedFileCount, "cancelled 2-file load must not overwrite prior 1-file result")
+            assertEquals(false, vm.uiState.value.split.showProgress)
             vm.close()
         } finally {
             koinApp.close()
