@@ -151,7 +151,7 @@ On ME7, the draft bar shows the BIN's checksums: **Checksums OK**, or for exampl
 
 **Boost → Signal Chain** reads the revision's wide-open-throttle pulls and finds where the chain from torque request to boost breaks. It shows each link, marks the one to **Fix first**, and names what the logs reached: sensor, injector and turbo limits.
 
-<img src="/documentation/images/workflow/me7-optimizer.png" alt="Signal Chain: the four links with PLSOL marked Fix first">
+<img src="/documentation/images/workflow/me7-optimizer.png" alt="Signal Chain: the four links with VE Model (KFURL) marked Fix first">
 
 Each link's card opens its step: **Torque & Timing**, **VE Model** or **Boost Control**. In Signal Chain's write band, tick the steps to write their maps into the draft together; each map is the one its own page calculates.
 

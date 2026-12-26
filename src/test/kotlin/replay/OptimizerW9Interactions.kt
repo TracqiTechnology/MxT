@@ -251,7 +251,7 @@ object OptimizerW9Interactions {
      * returns what the band then says.
      */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.exportSelected(maps: Int, draftNumber: Int = 1): String {
+    fun ComposeUiTest.exportSelected(maps: Int, draftNumber: Int = 1, asked: (String) -> Unit = {}): String {
         val ticked = bandSteps().filterKeys {
             onNodeWithTag("sc-tick-$it").fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) ==
                 ToggleableState.On
@@ -260,6 +260,7 @@ object OptimizerW9Interactions {
         askWrite()
         val question = with(TunerSession404e) { allTexts() }.single { "Write " in it && it.endsWith("?") }
         assertTrue("Rev. $draftNumber" in question && ticked.all { it in question }, "the question: $question")
+        asked(question)
         return confirmWrite()
     }
 

@@ -237,7 +237,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             assertContentEquals(stock, store.revisionBin(carId, 0).readBytes(), "$name: R0 is untouched")
             assertContentEquals(stock, userBin.readBytes(), "$name: the user's own BIN is untouched")
             proof.assertOnlyWrittenMapsDiffer(stock, finished)
-            proof.assertDid(*RealCars.required(pair).toTypedArray())
+            proof.assertDid(*RealCars.required(pair, tune).toTypedArray())
             proof.save()
             reopen(storeRoot, finished)
         }
@@ -1149,6 +1149,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             chainJudged()
             // The steady-duty KFLDIMX is the tuner's option on Boost Control; Bosch PID alone linearizes.
             openStep(CalibrationStepId.BOOST_CONTROL)
+            openView("KFLDIMX") // the gains, left open by an earlier step, have no such option
             useLogs()
             with(OptimizerW9Interactions) { steadyDutyOnBoostControl() }
             if (tune == Tune.MORE) { // the option for a car whose KFLDRL is linearized, as this one's is now
@@ -1161,12 +1162,12 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val offered = offeredExports()
             assertTrue(offered.isNotEmpty(), "$name: Signal Chain has nothing to write from ${logs.size} real logs: ${allTexts()}")
             val throughKfldrl = tune == Tune.MORE
-            val overlap = offered.map { table(CalibrationMapSlot.valueOf(it.uppercase())) }.let { t -> t.indices.any { i -> t.indices.any { j -> i < j && t[i].z.bytes!!.intersect(t[j].z.bytes!!).isNotEmpty() } } }
+            val overlap = offered.map { offeredTable(it) }.let { t -> t.indices.any { i -> t.indices.any { j -> i < j && t[i].z.bytes!!.intersect(t[j].z.bytes!!).isNotEmpty() } } }
             if (overlap) { // a definition that lists two maps in one place: writing both would leave one of them wrong
                 val before = bin()
                 onNode(bandWriteButton("sc-write-band")).performClick()
                 waitForIdle()
-                val starts = offered.map { table(CalibrationMapSlot.valueOf(it.uppercase())).z.bytes!!.first() }
+                val starts = offered.map { offeredTable(it).z.bytes!!.first() }
                 // Two maps at one address are named by the band; a partial overlap is the writer's refusal.
                 val expected = if (starts.distinct().size < starts.size) "would write different values at" else "conflicting bytes"
                 val status = textUnder("sc-write-band")
@@ -1195,34 +1196,51 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val before = bin()
             val together = offeredExports() - alone.toSet()
             assertEquals(offered - alone.toSet(), together, "$name: writing $alone alone changed what else Signal Chain offers")
-            if (together.isEmpty()) return torqueAtItsCeiling(before)
-            val status = exportSelected(together.size, draftNumber = 1)
+            if (together.isEmpty()) {
+                torqueJudged(emptyMap(), before, before)
+                return torqueAtItsCeiling(before)
+            }
+            var question = ""
+            val status = exportSelected(together.size, draftNumber = 1) { question = it }
             assertTrue(status.startsWith("Written") || status.startsWith("✓") || "written" in status.lowercase(), "$name: Signal Chain's write: $status")
             val after = bin()
-            val tables = together.map { table(CalibrationMapSlot.valueOf(it.uppercase())) }
+            val tables = together.map { offeredTable(it) }
             val changed = together.zip(tables).filter { (_, t) -> t.z.values(before) != t.z.values(after) }
             assertEquals(together, changed.map { it.first }, "$name: Signal Chain said '$status', but not every map it offered changed in the BIN")
+            // The torque monitor's copy goes with KFMIOP, as on Torque & Timing, and the question names it.
+            val monitor = if ("kfmiop" in together) monitorCopies("KFMI_UM") else emptyList()
+            for (copy in monitor) {
+                copy.assertFollows(table(CalibrationMapSlot.KFMIOP), before, after, "$name: Signal Chain", mustMove = false)
+                if (copy.z.values(before) != copy.z.values(after)) assertTrue(copy.name in question, "$name: Signal Chain wrote ${copy.name} and asked '$question'")
+            }
             for ((key, t) in changed) {
-                proof.wrote("Signal Chain", "${key.uppercase()} (Optimizer)", t, before, after, direction = 0, shares = tables)
-                awaitApp(CalibrationMapSlot.valueOf(key.uppercase()))
+                proof.wrote("Signal Chain", "${key.uppercase()} (Optimizer)", t, before, after, direction = 0, shares = tables + monitor)
+                if (projectFixture!!.findMap(CalibrationMapSlot.valueOf(key.uppercase())) != null) awaitApp(CalibrationMapSlot.valueOf(key.uppercase()))
             }
             val maps = changed.associate { (key, t) -> key.uppercase() to t }
-            val target = Regex("of the (\\d+(?:\\.\\d+)?) % target").let { r -> allTexts().firstNotNullOfOrNull { r.find(it) } }?.groupValues?.get(1) ?: fail("$name: Signal Chain names no target load")
-            if (pair.platform == "MED9") maps["KFMIOP"]?.let { proof.assertRowsScaled("Signal Chain", it, before, after) } // its logs name the requested load differently
-            else if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
-                val irl = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.let { table(CalibrationMapSlot.KFMIRL) }
-                oracle.raisedTorque(table(CalibrationMapSlot.KFMIOP), irl, before, after, target)
-            }
+            torqueJudged(maps, before, after)
             fromLogs(maps, before, after, throughKfldrl)
             maps["KFMIOP"]?.let { proof.assertRowsScaled("Signal Chain", it, before, after) } ?: torqueAtItsCeiling(before)
             maps["KFMIRL"]?.let { proof.inverse("Signal Chain", it, table(CalibrationMapSlot.KFMIOP), after, before) }
         }
 
+        /** Signal Chain raised the rows of KFMIOP that torque holds back in the logs, and no other: none where it offers no KFMIOP. */
+        private fun SkikoComposeUiTest.torqueJudged(maps: Map<String, RawXdf.Table>, before: ByteArray, after: ByteArray) {
+            val target = Regex("of the (\\d+(?:\\.\\d+)?) % target").let { r -> allTexts().firstNotNullOfOrNull { r.find(it) } }?.groupValues?.get(1) ?: fail("$name: Signal Chain names no target load")
+            if (pair.platform == "MED9") maps["KFMIOP"]?.let { proof.assertRowsScaled("Signal Chain", it, before, after) } // its logs name the requested load differently
+            else if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
+                val irl = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.let { table(CalibrationMapSlot.KFMIRL) }
+                val (held, judged) = oracle.raisedTorque(table(CalibrationMapSlot.KFMIOP), irl, before, after, target)
+                println("    TORQUE $name: $held of $judged rows from 3500 rpm held back by torque")
+                if (irl != null && "KFMIOP" in maps && "KFMIRL" !in maps)
+                    proof.saw("Signal Chain", "KFMIOP rows no KFMIRL speed reads", 0.0, oracle.leavesRequests(maps.getValue("KFMIOP"), irl, before, after).toDouble())
+                if (held == 0) proof.saw("Signal Chain", "no row held back by torque", 0.0, judged.toDouble())
+            }
+        }
+
         /** What Signal Chain wrote into the boost and filling [maps] is what the logs say. */
         private fun fromLogs(maps: Map<String, RawXdf.Table>, before: ByteArray, after: ByteArray, throughKfldrl: Boolean) {
-            // Not picked in Setup: the listing in the ECU's own scale, not the smaller one for a doubled sensor.
-            val slope = if (projectFixture!!.findMap(CalibrationMapSlot.KFURL) != null) table(CalibrationMapSlot.KFURL) else proof.xdf.tables.filter { it.name == "KFURL" }.maxByOrNull { it.z.oneCount(before) }
-            maps["KFPBRK"]?.let { oracle.filling(it, slope ?: fail("$name: KFPBRK is corrected without a KFURL"), before, after) }
+            maps["KFPBRK"]?.let { oracle.filling(it, offeredTable("kfurl"), if (proof.defines("KFPRG")) offeredTable("kfprg") else null, before, after) }
             maps["KFLDIMX"]?.let { proof.saw("Signal Chain", "KFLDIMX cells the logs reach", 0.0, oracle.steadyDuty(it, table(CalibrationMapSlot.KFLDRL), before, after, throughKfldrl).toDouble()) }
         }
 
@@ -1237,10 +1255,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.feedForward() {
             if (pair.platform != "ME7" && !med17 || !offersSignalChain() || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
             openStep(CalibrationStepId.BOOST_CONTROL)
+            openView("KFLDRL") // the gains, left open by an earlier step, have no strategy to choose
             useLogs()
             val before = bin()
             with(OptimizerW9Interactions) { selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL) }
-            openView("KFLDRL")
             waitUntil("$name: Boost Control's feed-forward proposal", timeoutMillis = LOGS_MS) {
                 idle() && (exists("ldrpid-write-kfldrl-tick") || "more than 100 % duty" in textUnder("ldrpid-kfldrl-note"))
             }
@@ -1273,8 +1291,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.torqueAtItsCeiling(bin: ByteArray) {
             openStep(CalibrationStepId.SIGNAL_CHAIN)
             chainJudged()
+            val named = listOf("sc-note-TORQUE", "sc-reason-TORQUE").firstOrNull { exists(it) }?.let { textUnder(it) }
             press("sc-link-TORQUE")
             waitUntil("$name: Torque & Timing opens from the chain", timeoutMillis = WAIT_MS) { exists("torque-timing-page") && idle() }
+            assertEquals(named, if (exists("torque-timing-kept-rows")) textUnder("torque-timing-kept-rows") else null, "$name: the KFMIOP rows past the maximum, on Signal Chain and on Torque & Timing")
             if (!exists("torque-timing-kept-rows")) return // RealCars.required decides whether this car may do without
             val said = textUnder("torque-timing-kept-rows")
             val torque = table(CalibrationMapSlot.KFMIOP)
@@ -1356,6 +1376,17 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         }
 
         // ── reading and pressing ──────────────────────────────────────────
+
+        /**
+         * The table of a map Signal Chain names. KFURL and KFPRG can be offered without a pick in Setup: then the
+         * listing in the ECU's own scale, not the one for a doubled sensor, whose counts are smaller for KFURL and larger for KFPRG.
+         */
+        private fun offeredTable(key: String): RawXdf.Table {
+            val slot = CalibrationMapSlot.valueOf(key.uppercase())
+            if (projectFixture!!.findMap(slot) != null || slot.name !in setOf("KFURL", "KFPRG")) return table(slot)
+            val listed = proof.xdf.tables.filter { it.name == slot.name }
+            return (if (slot.name == "KFURL") listed.maxByOrNull { it.z.oneCount(stock) } else listed.minByOrNull { it.z.oneCount(stock) }) ?: fail("$name: Signal Chain names a ${slot.name} the definition does not have")
+        }
 
         /** The table of the definition's own text at the address the app reads for [slot]. */
         private fun table(slot: CalibrationMapSlot): RawXdf.Table {
