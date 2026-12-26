@@ -10,7 +10,8 @@ import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.session.CarSession
 import ui.components.writeQuestion
-import domain.model.me7.Hack5120Mode
+import domain.model.ldrpid.kfldimxAxisConflicts
+import domain.model.ldrpid.scaledKfldimx
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -90,7 +91,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     private var logLabel: String = ""
     private var logSignature: String? = null
     private var identity: BoostCalibrationIdentity? = null
-    private var loadedKey: Pair<String?, BoostCalibrationIdentity?>? = null
+    private var kfldimxAxisChoice = 0
+    private var loadedKey: Triple<String?, BoostCalibrationIdentity?, Int>? = null
 
     private val _uiState = MutableStateFlow(PidGainsUiState())
     val uiState: StateFlow<PidGainsUiState> = _uiState.asStateFlow()
@@ -103,6 +105,12 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 loadIfStale()
             }
         }
+    }
+
+    /** Which definition of KFLDIMX's load axis the page reads it with; 0 is KFLDIMX's own. */
+    fun onKfldimxAxisChoice(choice: Int) {
+        synchronized(stateLock) { kfldimxAxisChoice = choice }
+        loadIfStale()
     }
 
     fun chooseGain(gain: PidGain) {
@@ -184,8 +192,13 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         val kfldrl = session.calibration.findMap(CalibrationMapSlot.KFLDRL)
         val kfldimx = session.calibration.findMap(CalibrationMapSlot.KFLDIMX)
         val next = BoostCalibrationIdentity.of(cal, listOf(kfldrl, kfldimx) + PidGain.entries.map { maps[it] })
-        if (next == identity) return
+        val previous = identity
+        if (next == previous) return
         identity = next
+        // The choice was made about these maps of this file; KFLDRL and KFLDIMX lead the list.
+        if (previous != null && (previous.maps.take(2) != next.maps.take(2) || !previous.sameSources(next))) {
+            kfldimxAxisChoice = 0
+        }
         // What was calculated belongs to the maps and BIN that are gone.
         loadRun.incrementAndGet()
         loadJob?.cancel()
@@ -208,17 +221,23 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
 
     private fun loadIfStale() {
         synchronized(stateLock) {
-            val key = logSignature to identity
+            val key = Triple(logSignature, identity, kfldimxAxisChoice)
             if (key == loadedKey) return
             loadedKey = key
             val runId = loadRun.incrementAndGet()
             loadJob?.cancel()
             _uiState.update {
-                it.copy(optimization = null, edited = emptyMap(), tracking = emptyList(), showProgress = false, loadError = null)
+                it.copy(
+                    optimization = null, edited = emptyMap(), tracking = emptyList(), showProgress = false,
+                    loadError = null, pendingWrite = null
+                )
             }
             val state = _uiState.value
             val kfldrl = session.calibration.findMap(CalibrationMapSlot.KFLDRL)
-            val kfldimx = session.calibration.findMap(CalibrationMapSlot.KFLDIMX)
+            val kfldimx = session.calibration.findMap(CalibrationMapSlot.KFLDIMX)?.let { own ->
+                val conflicts = kfldimxAxisConflicts(session.calibration.state.value.tables, own)
+                scaledKfldimx(own, conflicts.getOrNull(kfldimxAxisChoice - 1))
+            }
             if (logSignature == null || kfldrl == null || kfldimx == null || state.writeBlockReason != null) return
             _uiState.update { it.copy(showProgress = true) }
             loadJob = load(runId, logFiles.toList(), logLabel, state.maps, kfldrl, kfldimx)
@@ -237,14 +256,12 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             fun rowsByRpm(map: Map3d) = if (EcuCalibrationSnapshot.isRpmOnXAxis(map)) Map3d.transpose(map) else map
             val drl = rowsByRpm(kfldrl.second)
             val imx = rowsByRpm(kfldimx.second)
-            val pressureAxis =
-                if (EcuCalibrationSnapshot.isRpmOnXAxis(kfldimx.second)) kfldimx.first.yAxis else kfldimx.first.xAxis
             val logs = session.logs.parseLdrpidLogs(
                 ecuModule = session.ecuModule,
                 files = files,
                 label = label,
                 emptyMessage = null,
-                kfldimxXSlope = Hack5120Mode.linearSlope(pressureAxis),
+                kfldimxXSlope = loadAxisSlope(kfldimx),
                 carIs5120 = session.settings.hack5120.value
             )
             ensureActive()

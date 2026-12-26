@@ -12,7 +12,6 @@ import domain.model.ldrpid.kfldimxAxisConflicts
 import domain.model.ldrpid.scaledKfldimx
 import domain.model.sharedaxis.SharedAxisWritePlan
 import domain.model.sharedaxis.SharedAxisWritePlanner
-import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import domain.model.optimizer.PidGainOptimizer
@@ -115,6 +114,8 @@ data class LdrpidUiState(
     val kfldrq2Pair: Pair<TableDefinition, Map3d>? = null,
     val kfldimxConflicts: List<KfldimxAxisConflict> = emptyList(),
     val kfldimxAxisChoice: Int = 0,
+    /** Another definition of KFLDIMX's load axis would read these logs differently (a 5120 car). */
+    val logReadingFollowsAxis: Boolean = false,
     val writeBlockReason: String? = null,
     // Options
     val allowExpandKfldimxAxis: Boolean = false,
@@ -397,7 +398,9 @@ class LdrpidViewModel(
             val current = state.nonLinearMap ?: return
             val pair = state.kfldimxPair ?: return
             val chosen = state.kfldimxConflicts.getOrNull(choice - 1)
-            if (state.linearizes) {
+            if (state.linearizes && !state.logReadingFollowsAxis) {
+                // The gains were read off the old axis.
+                _uiState.update { it.copy(pidOptimization = null) }
                 recomputeFromNonLinearLocked(current, scaledKfldimx(pair, chosen))
             } else {
                 // The other strategies bin the log rows on KFLDIMX's load axis, so the logs are read again.
@@ -757,6 +760,8 @@ class LdrpidViewModel(
                 derivedChoice = derivedChoice,
                 kfldrlPair = kfldrlPair,
                 kfldimxScaled = kfldimxDef,
+                otherKfldimxDefs = (0..state.kfldimxConflicts.size).filter { it != derivedChoice }
+                    .map { scaledKfldimx(kfldimxPair, state.kfldimxConflicts.getOrNull(it - 1)) },
                 q0Map = state.kfldrq0Pair?.second,
                 q1Map = state.kfldrq1Pair?.second,
                 q2Map = state.kfldrq2Pair?.second,
@@ -783,6 +788,8 @@ class LdrpidViewModel(
         val derivedChoice: Int,
         val kfldrlPair: Pair<TableDefinition, Map3d>,
         val kfldimxScaled: Pair<TableDefinition, Map3d>,
+        /** KFLDIMX as the file's other definitions of its load axis read it. */
+        val otherKfldimxDefs: List<Pair<TableDefinition, Map3d>>,
         val q0Map: Map3d?,
         val q1Map: Map3d?,
         val q2Map: Map3d?,
@@ -804,19 +811,24 @@ class LdrpidViewModel(
                 val imxRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(req.kfldimxScaled.second)
                 val drlRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(req.kfldrlPair.second)
                 val imxPressureAxis = if (imxRpmOnX) req.kfldimxScaled.first.yAxis else req.kfldimxScaled.first.xAxis
-                val kfldimxSlope = Hack5120Mode.linearSlope(imxPressureAxis)
-                val parsedLogs = session.logs.parseLdrpidLogs(
+                val kfldimxSlope = loadAxisSlope(req.kfldimxScaled)
+                suspend fun read(slope: Double?, onProgress: (Int, Int) -> Unit) = session.logs.parseLdrpidLogs(
                     ecuModule = session.ecuModule,
                     files = req.files,
                     label = req.label,
                     emptyMessage = null,
-                    kfldimxXSlope = kfldimxSlope,
-                    carIs5120 = req.carIs5120
-                ) { value, max ->
+                    kfldimxXSlope = slope,
+                    carIs5120 = req.carIs5120,
+                    onProgress = onProgress
+                )
+                val parsedLogs = read(kfldimxSlope) { value, max ->
                     if (req.runId == loadRun.get()) {
                         _uiState.update { it.copy(progressValue = value, progressMax = max) }
                     }
                 }
+                val readingFollowsAxis = req.otherKfldimxDefs.map(::loadAxisSlope).distinct()
+                    .filter { it != kfldimxSlope }
+                    .any { read(it) { _, _ -> }.me7FormatValues != parsedLogs.me7FormatValues }
                 ensureActive()
 
                 if (req.runId != loadRun.get()) return@launch
@@ -869,22 +881,33 @@ class LdrpidViewModel(
                 }
                 ensureActive()
 
+                var readAgain = false
                 synchronized(stateLock) {
                     if (req.runId != loadRun.get()) return@synchronized
                     val (result, pidOpt, tracking) = computed
+                    val choiceChanged = _uiState.value.kfldimxAxisChoice != req.derivedChoice
+                    val linearized = result.strategy == BoostControlMode.BOSCH_LINEARIZED_PID &&
+                        !req.invertThroughKfldrl && !req.kfldimxFromSteadyDuty
+                    if (choiceChanged && (!linearized || readingFollowsAxis)) {
+                        // Made on the scale that is no longer chosen: it is never shown.
+                        lastLoadTriggerKey = null
+                        readAgain = true
+                        return@synchronized
+                    }
                     _uiState.update { prev ->
                         val updated = prev.copy(
                             logDirName = parsedLogs.skippedNote ?: prev.logDirName,
                             proposal = result,
                             tracking = tracking,
                             logDiagnostics = result.measured.logDiagnostics,
-                            pidOptimization = pidOpt,
+                            pidOptimization = pidOpt.takeUnless { choiceChanged },
+                            logReadingFollowsAxis = readingFollowsAxis,
                             showProgress = false
                         )
                         clearStaleNothingToWriteRefusal(updated)
                     }
                     val now = _uiState.value
-                    if (now.kfldimxAxisChoice != req.derivedChoice) {
+                    if (choiceChanged) {
                         val current = now.nonLinearMap
                         val pair = now.kfldimxPair
                         if (current != null && pair != null) {
@@ -893,6 +916,7 @@ class LdrpidViewModel(
                         }
                     }
                 }
+                if (readAgain) maybeTriggerLogLoad()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -953,6 +977,7 @@ class LdrpidViewModel(
         tracking = emptyList(),
         logDiagnostics = emptyList(),
         pidOptimization = null,
+        logReadingFollowsAxis = false,
         consistencyWarning = null,
         setpointLine = null,
         showProgress = false

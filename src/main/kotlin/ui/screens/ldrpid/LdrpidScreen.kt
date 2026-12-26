@@ -87,6 +87,7 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
         BoostControlView.PID_GAINS -> {
             val gains = pidGainsViewModel ?: rememberPidGainsViewModel()
             val gainsState by gains.uiState.collectAsState()
+            LaunchedEffect(gains, state.kfldimxAxisChoice) { gains.onKfldimxAxisChoice(state.kfldimxAxisChoice) }
             LaunchedEffect(gains, toolLogs?.signature) {
                 gains.onToolLogsChanged(
                     toolLogs?.signature, toolLogs?.files.orEmpty(), toolLogs?.label,

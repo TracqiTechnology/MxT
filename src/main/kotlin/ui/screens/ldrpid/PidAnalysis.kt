@@ -2,12 +2,19 @@ package ui.screens.ldrpid
 
 import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.PidGainOptimizer
 import domain.model.optimizer.PullSegmenter
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import ecu.api.EcuMapCatalog
+
+/** How the definition scales KFLDIMX's load axis, which decides how a 5120 car's logs are read. */
+internal fun loadAxisSlope(kfldimx: Pair<TableDefinition, Map3d>): Double? = Hack5120Mode.linearSlope(
+    if (EcuCalibrationSnapshot.isRpmOnXAxis(kfldimx.second)) kfldimx.first.yAxis else kfldimx.first.xAxis
+)
 
 /** One of the three gain maps, as the file stores it, with the largest value its cells can hold. */
 internal data class PidGainMap(val map: Map3d, val maxEncodable: Double?)
