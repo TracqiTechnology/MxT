@@ -56,7 +56,7 @@ import data.model.EcuPlatform
  * WOT: wdkba >= 80 and every channel the analysis needs present. Tracking:
  * |requested - actual| <= 50 hPa and actual > barometric. Row = nearest rpm
  * breakpoint, column = nearest x breakpoint of plsolr_w. The steady-state duty of
- * a cell is its largest tracking-row duty (ldtvm / tvldste_w). Only cells whose
+ * a cell is its largest tracking-row duty (ldtvm / ldtvm_w). Only cells whose
  * maximum, mean and median agree within 1.5 % duty are asserted.
  * raw word = duty * (1 + overhead) / 0.005 with the fraction dropped (the app
  * truncates a value the scale cannot hold); duty is capped at 100 % (word 20000).
@@ -285,40 +285,40 @@ object OptimizerW9 {
     )
 
     /*
-     * 404E log rows (file line of the CSV; nmot_w, pvds_w - pu_w, tvldste_w), all from
+     * 404E log rows (file line of the CSV; nmot_w, pvds_w - pu_w, ldtvm_w), all from
      * 2023-05-19_21.31.12, and tracking under both psrg_w and pvdg1_w:
-     *   A line 381   3884 rpm  1581.7 hPa  53.490
-     *   B line 390   4019      1612.9      52.080
-     *     line 3720  4106      1627.5      50.359   (and, under psrg_w, 3712  3937  1592.5  50.719)
-     *   C line 399   4254      1637.8      53.165
-     *     line 3729  4333      1640.6      50.859
-     *   D line 407   4434      1632.3      53.609
-     *     line 3739  4569      1644.3      51.624
+     *   A line 381   3884 rpm  1581.7 hPa  40.135   (tvldste_w, one sample later: 53.490)
+     *   B line 390   4019      1612.9      53.490   (52.080)
+     *     line 3720  4106      1627.5      50.720   (and, under psrg_w, 3712  3937  1592.5)
+     *   C line 399   4254      1637.8      52.080   (53.165)
+     *     line 3729  4333      1640.6      49.835
+     *   D line 407   4434      1632.3      53.165   (53.609)
+     *     line 3739  4569      1644.3      51.305
      *
      * Row E tracks only under pvdg1_w: line 417, 4649.5 rpm, pvds_w 2666.17,
-     * pu_w 1007.30 (setpoint 1658.9 hPa), tvldste_w 56.279, pvdg1_w 2623.91
+     * pu_w 1007.30 (setpoint 1658.9 hPa), ldtvm_w 53.610 (tvldste_w 56.279), pvdg1_w 2623.91
      * (42.3 below the setpoint), psrg_w 2598.44 (67.7 below, over the 50 hPa
      * limit). On the Stage 1..3 axes it is the only tracking row of 4500 rpm /
      * 1800 hPa; under psrg_w that cell has none and keeps its word 12600.
      */
     private val STOCK_404E_CELLS = listOf(
-        Cell(7, 7, 53.49, 17043, 10698, 11553),  // A, 3800 rpm / 1600 hPa
-        Cell(8, 7, 52.08, 15105, 10416, 11249),  // B, 4000 / 1600
-        Cell(9, 7, 53.165, 17058, 10633, 11483), // C, 4300 / 1600
+        Cell(7, 7, 40.135, 17043, 8027, 8669),   // A, 3800 rpm / 1600 hPa
+        Cell(8, 7, 53.49, 15105, 10698, 11553),  // B, 4000 / 1600
+        Cell(9, 7, 52.08, 17058, 10416, 11249),  // C, 4300 / 1600
         unlogged(3, 3, 9304)                     // 2000 / 600
     )
     private val STAGE1_CELLS = listOf(
-        Cell(7, 5, 53.49, 10800, 10698, 11553),  // A, 3800 / 1500
-        Cell(8, 5, 52.08, 10000, 10416, 11249),  // B, 4000 / 1500
-        Cell(9, 5, 53.165, 10400, 10633, 11483), // C, 4300 / 1500
-        Cell(10, 5, 53.609, 10400, 10721, 11579), // D, 4500 / 1500
-        Cell(10, 6, 56.279, 12600, 11255, 12156), // E, 4500 / 1800: pvdg1_w only
+        Cell(7, 5, 40.135, 10800, 8027, 8669),   // A, 3800 / 1500
+        Cell(8, 5, 53.49, 10000, 10698, 11553),  // B, 4000 / 1500
+        Cell(9, 5, 52.08, 10400, 10416, 11249),  // C, 4300 / 1500
+        Cell(10, 5, 53.165, 10400, 10633, 11483), // D, 4500 / 1500
+        Cell(10, 6, 53.61, 12600, 10722, 11579), // E, 4500 / 1800: pvdg1_w only
         unlogged(3, 3, 9600)                      // 2000 / 900
     )
     private val STAGE4_CELLS = listOf(
-        Cell(7, 2, 53.49, 3000, 10698, 11553),   // A, 3800 / 1600
-        Cell(8, 2, 52.08, 3000, 10416, 11249),   // B, 4000 / 1600
-        Cell(9, 2, 53.165, 3000, 10633, 11483),  // C, 4300 / 1600
+        Cell(7, 2, 40.135, 3000, 8027, 8669),    // A, 3800 / 1600
+        Cell(8, 2, 53.49, 3000, 10698, 11553),   // B, 4000 / 1600
+        Cell(9, 2, 52.08, 3000, 10416, 11249),   // C, 4300 / 1600
         unlogged(3, 3, 4000)                     // 2000 / 1800
     )
 

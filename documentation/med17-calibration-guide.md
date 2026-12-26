@@ -429,7 +429,7 @@ The algorithm fits a one-dimensional polynomial to the duty cycle vs. boost rela
 | `psrg_w` (or `pvdg1_w` / `pvdkds_w`) | Actual manifold / pre-throttle pressure (mbar) |
 | `pu_w` | Barometric pressure (mbar) |
 | `wdkba` | Throttle plate angle (%) |
-| `tvldste_w` (or `ldtvm_w`) | Final wastegate duty cycle (%) |
+| `ldtvm_w` (or `tvldste_w` in a log without it) | Wastegate duty cycle (%) |
 | `gangi` | Selected gear |
 | `tans` | Intake air temperature (°C), optional, for **At 20 °C** |
 | `plsolr_w` | Relative boost request (mbar), optional |
@@ -496,7 +496,7 @@ Before load can be accurate, the turbo must hit the pressure the ECU is requesti
 
 1. Filter WOT data (throttle angle >= minimum threshold, default 80 degrees)
 2. For each RPM breakpoint in KFLDRL, find log rows where the PID successfully matched actual boost to requested boost (within the MAP tolerance, default +/-30 mbar)
-3. At those stable-boost data points, capture the average WGDC (`tvldste_w`) the ECU was actually outputting
+3. At those stable-boost data points, capture the average WGDC (`ldtvm_w`, or `tvldste_w` in a log without it) the ECU was actually outputting
 4. Suggest replacing each KFLDRL cell with that observed WGDC
 5. Derive KFLDIMX by multiplying the suggested KFLDRL values by (1 + overhead%), default 108%, giving the PID room to operate
 
@@ -529,7 +529,7 @@ Sometimes the maximum load target won't be reached because a torque monitor or i
 |--------|-------------|
 | `nmot_w` | Engine speed (RPM) |
 | `wdkba` | Throttle plate angle (%) |
-| `tvldste_w` (or `ldtvm_w`) | Final wastegate duty cycle (%) |
+| `ldtvm_w` (or `tvldste_w` in a log without it) | Wastegate duty cycle (%) |
 | `pu_w` | Barometric pressure (mbar) |
 | `psrg_w` (or `pvdg1_w` / `pvdkds_w`) | Actual manifold / pre-throttle pressure (mbar) |
 | `pvds_w` | Requested pressure before throttle (mbar) |

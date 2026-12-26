@@ -340,6 +340,48 @@ class Med17LogParserTest {
         }
     }
 
+    // #440: tvldste_w is ldtvm_w one sample later, so a log with both must be read by both pages from ldtvm_w.
+    @Test
+    fun `OPTIMIZER takes ldtvm_w as the duty of a log with both channels`() {
+        val result = parseOptimizer(
+            "LDR duty cycle(ldtvm_w) (%),WGDC(tvldste_w) (%)",
+            "53.610,56.279"
+        )
+
+        assertEquals(listOf(53.610), result[H.WASTEGATE_DUTY_CYCLE_HEADER]!!.toList(), "duty")
+    }
+
+    @Test
+    fun `OPTIMIZER takes tvldste_w only from a log without ldtvm_w`() {
+        val result = parseOptimizer("WGDC(tvldste_w) (%)", "56.279")
+
+        assertEquals(listOf(56.279), result[H.WASTEGATE_DUTY_CYCLE_HEADER]!!.toList(), "duty")
+    }
+
+    @Test
+    fun `OPTIMIZER drops a row with a blank ldtvm_w and does not borrow tvldste_w for it`() {
+        val result = parseOptimizer(
+            "LDR duty cycle(ldtvm_w) (%),WGDC(tvldste_w) (%)",
+            "53.610,56.279", ",61.000"
+        )
+
+        assertEquals(listOf(53.610), result[H.WASTEGATE_DUTY_CYCLE_HEADER]!!.toList(), "duty")
+    }
+
+    private fun parseOptimizer(dutyColumns: String, vararg duties: String): Map<H, List<Double>> {
+        val file = File.createTempFile("mxt-duty-", ".csv")
+        return try {
+            file.writeText(
+                "DS1 firmware:test,MED17_1_62\n" +
+                    "Time(s),Eng spd(nmot_w) (1/min),Throttle(wdkba) (%),$dutyColumns,Baro(pu_w) (hPa),Pres pre throt(pvdg1_w) (hPa),Tgt pres(pvds_w) (hPa),Tgt load(rlsol_w) (%),Load rel(rl_w) (%)\n" +
+                    duties.joinToString("") { "1003.944,4649.5,98.8,$it,1007.30,2623.91,2666.17,230.86,229.22\n" }
+            )
+            parser.parseLogFile(Med17LogParser.LogType.OPTIMIZER, file)
+        } finally {
+            file.delete()
+        }
+    }
+
     // ── parseLogDirectory ───────────────────────────────────────────
 
     @Test

@@ -35,12 +35,15 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             .map { column(lines[header].split(','), it) }
         val more = listOf("rl", "rl_w", "rlsol_w", if (med17) "pvds_w" else "pssol_w", "tans").map { column(lines[header].split(','), it) }
         val direct = if (med17) -1 else column(lines[header].split(','), "plsolr_w")
+        // MED17 logs ldtvm_w and, one sample later, tvldste_w: the duty of both pages is ldtvm_w, and tvldste_w
+        // only for a log without the column. A row with a blank ldtvm_w has no duty.
+        val duties = if (at[4] < 0) listOf(5, 5) else listOf(4, 4)
         lines.drop(header + 1).mapNotNull { line ->
             val cells = line.split(',')
             fun value(i: Int) = if (i < 0) null else cells.getOrNull(i)?.trim()?.toDoubleOrNull()
             val v = at.map(::value)
             if ((v[0] ?: 0.0) < 80 || v[1] == null || v[2] == null || v[3] == null) null
-            else Row(v[1]!!, v[2]!! * pressureUnit, v[3]!! * pressureUnit, v[4], v[5], (value(direct) ?: v[6]?.let { it - v[3]!! })?.let { it * pressureUnit },
+            else Row(v[1]!!, v[2]!! * pressureUnit, v[3]!! * pressureUnit, v[duties[0]], v[duties[1]], (value(direct) ?: v[6]?.let { it - v[3]!! })?.let { it * pressureUnit },
                 value(more[0]) ?: value(more[1]), value(more[2]), value(more[3])?.let { it * pressureUnit }, value(more[4]))
         }
     }
