@@ -18,7 +18,7 @@ import kotlin.math.abs
  * MxT departs from the text in two places, where the ME7 551M's XDFs are wrong, and so does this: [ECU_AXES], and KFURL's
  * factor, which is 0.3 / 65536 or half of that and not the rounded 0.000005, 0.000003 or 0.0000025.
  */
-class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecimals: Boolean = false) {
+class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecimals: Boolean = false, oneByteKfzwLoad: Boolean = false) {
 
     data class Axis(
         val address: Int?, val bits: Int, val rows: Int, val cols: Int, val signed: Boolean, val lowFirst: Boolean,
@@ -117,7 +117,8 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
         fun follow(a: Axis?): Axis? = a?.link?.let { byId[it]?.z }?.copy(rows = 1, cols = a.cols) ?: a
         tables = read.map { it.copy(x = follow(it.x), y = follow(it.y)) }.map { t ->
             fun ecu(a: Axis?): Axis? = ECU_AXES.firstOrNull { it.map == t.z.address && it.wrong == a?.address }?.let { a?.copy(address = it.right) } ?: a
-            t.copy(x = ecu(t.x), y = ecu(t.y), z = if (t.name == "KFURL") t.z.copy(equation = kfurl(t.z.equation)) else t.z)
+            fun load(a: Axis?): Axis? = if (oneByteKfzwLoad && a?.address == KFZW_LOAD_16_BIT) a.copy(address = KFZW_LOAD_8_BIT, bits = 8, equation = "0.750000 * X") else a
+            t.copy(x = load(ecu(t.x)), y = ecu(t.y), z = if (t.name == "KFURL") t.z.copy(equation = kfurl(t.z.equation)) else t.z)
         } + constants + extra
     }
 
@@ -130,6 +131,13 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
     class EcuAxis(val name: String, val map: Int, val wrong: Int, val right: Int)
 
     companion object {
+        /**
+         * The 551M's two KFZW load axes: the 16-bit one of a patched BIN, where the 2017 and 2019 definitions put
+         * "KFZW (16-bit load)", and the one-byte timing load axis of the stock code ("Axis: Load (timing)").
+         */
+        private const val KFZW_LOAD_16_BIT = 0x10032
+        private const val KFZW_LOAD_8_BIT = 0x100FF
+
         /**
          * The axes some 551M definitions take from another place than the ECU: the map and where its values are, the place in
          * those definitions, and the ECU's, from the DAMOS (DamosW2) and the 2019 XDF. The BIN has the count in front of each.

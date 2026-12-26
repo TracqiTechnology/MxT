@@ -121,6 +121,9 @@ object RealCars {
         // 0.007813, "[0;<2]". The BIN holds 0x80 there, which is 1.0: no correction.
         extra = if (pair.platform == "Motronic" && pair.isKp) listOf(RawXdf.Table("FGAT0", "", null, null, null, RawXdf.Axis(0x6A37, 8, 1, 1, false, false, false, "0.007813 * X", null, emptyList()))) else emptyList(),
         sixDecimals = pair.isKp,
+        // A 551M without the 16-bit KFZW patch has nothing where that load axis's count word would be, and its KFZW
+        // stands on the one-byte axis, with the other maps that share it (KFZWMS).
+        oneByteKfzwLoad = pair.platform == "ME7" && pair.bin.readBytes().let { it[0x10030] == 0xFF.toByte() && it[0x10031] == 0xFF.toByte() },
     )
 
     fun isBig(pair: BinPair): Boolean = pair.label.endsWith("big XDF")
