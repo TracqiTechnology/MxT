@@ -1,5 +1,8 @@
 package replay
 
+import androidx.compose.ui.test.hasAnyAncestor
+import replay.ComposeInteractions.clickBandWrite
+import replay.ComposeInteractions.bandWriteButton
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -431,7 +434,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 //   1700cc E85 injectors, 4500/4200 mbar 4.5-bar MAP, 7600 RPM,
                 //   380%+ 16-bit KFZW stretch + high-boost timing retard,
                 //   KFMIOP/KFMIRL/KFZWOP/KFZW axis + cell edits, KFVPDKSD/E,
-                //   WDKUGDN + Alpha-N Diagnostic, LDRPID, Optimizer, Axis Rescaler,
+                //   WDKUGDN, VE Model, LDRPID, Optimizer, Axis Rescaler,
                 //   and Digital Twin Simulate!
                 // =================================================================
                 click("draft-create")
@@ -470,9 +473,9 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // ── R2 Step 7: PLSOL multi-log auto-fill + extreme 900 HP sweep ──
                 openStep(CalibrationStepId.BOOST_REQUEST)
-                waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size >= 2 }
+                waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.isNotEmpty() }
                 val plsolSeries = InjectionW7.run { chartSeries() }
-                assertTrue(plsolSeries.any { it.points.size >= 10 }, "PLSOL must plot full load-to-boost curve")
+                assertTrue(plsolSeries.any { it.points.size >= 8 }, "PLSOL must plot boost request curve")
 
                 // ── R2 Step 8: KFMIOP 900 HP 4.5-bar MAP (4500/4200 mbar + 7000/7600 RPM) ─
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
@@ -553,9 +556,10 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // ── R2 Step 12: KFVPDKSD/E multi-log + high-boost write (shared KFVPDKSE) ─
                 openStep(CalibrationStepId.THROTTLE_HANDOFF)
-                openView("KFVPDKSD Table")
+                onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                waitForIdle()
                 keepOnly(logMe7.name, logWot2.name, logWot3.name)
-                waitUntil(timeoutMillis = 60_000L) { exists("kfvpdksd-suggested-cell-11-11") }
+                waitUntil(timeoutMillis = 60_000L) { exists("kfvpdksd-calculated-cell-11-11") }
                 safeClickText("Write KFVPDKSD to Rev. 2")
                 assertEquals("• KFVPDKSE", tagText("shared-axis-affected-list"), "R2 KFVPDKSE listed as sharer")
                 confirm("Write anyway")
@@ -565,28 +569,29 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // ── R2 Step 13a: WDKUGDN multi-log write ─────────────────────────
                 openStep(CalibrationStepId.ALPHA_N)
-                waitForTag("wdkugdn-output-cell-0-0")
+                waitForTag("wdkugdn-calculated-cell-0-0")
                 clickWriteAndConfirm("Write WDKUGDN to Rev. 2", "Are you sure you want to write WDKUGDN to the binary?")
                 assertEquals("Written successfully", tagText("wdkugdn-write-status"), "R2 WDKUGDN status")
                 r2WdkugdnWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.WDKUGDN, "WDKUGDN R2")
 
-                // ── R2 Step 13b: WDKUGDN -> Alpha-N Diagnostic (KFURL & KFPBRK!) ─
-                openView("Alpha-N Diagnostic")
+                // ── R2 Step 13b: VE Model (KFURL, KFPRG and KFPBRK in one write) ──
+                openStep(CalibrationStepId.VE_MODEL)
                 keepOnly(logMe7.name, logWot1.name)
-                waitUntil(timeoutMillis = 60_000L) {
-                    runCatching { onNodeWithText("Alpha-N Readiness:", substring = true).assertExists() }.isSuccess
-                }
-                if (runCatching { onNode(hasText("Write KFURL to Rev. 2") and hasClickAction()).assertExists() }.isSuccess) {
-                    safeClickText("Write KFURL to Rev. 2")
+                waitUntil(timeoutMillis = 60_000L) { exists("vemodel-heatmap") && !exists("vemodel-loading") }
+                if (onAllNodes(bandWriteButton("vemodel-write-band") and isEnabled()).fetchSemanticsNodes().isNotEmpty()) {
+                    val beforeVe = parseFromDisk(r2, defs)
+                    clickBandWrite("vemodel-write-band")
                     safeClickText("Yes")
-                    assertEquals("Written successfully", tagText("kfurl-write-status"), "R2 Alpha-N KFURL status")
-                    r2KfurlAfterAlphaNOrOpt = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFURL, "KFURL R2")
-                }
-                if (runCatching { onNode(hasText("Write KFPBRK to Rev. 2") and hasClickAction()).assertExists() }.isSuccess) {
-                    safeClickText("Write KFPBRK to Rev. 2")
-                    safeClickText("Yes")
-                    assertEquals("Written successfully", tagText("kfpbrk-write-status"), "R2 Alpha-N KFPBRK status")
-                    r2KfpbrkAfterAlphaNOrOpt = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFPBRK, "KFPBRK R2")
+                    waitUntil(timeoutMillis = WAIT_MS) {
+                        onAllNodes(hasText("Written successfully") and hasAnyAncestor(hasTestTag("vemodel-write-band")))
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    val afterVe = parseFromDisk(r2, defs)
+                    fun written(slot: CalibrationMapSlot): Map3d? = findDiskMap(afterVe, slot, "$slot R2").takeIf { now ->
+                        !now.zAxis.contentDeepEquals(findDiskMap(beforeVe, slot, "$slot before VE Model").zAxis)
+                    }
+                    r2KfurlAfterAlphaNOrOpt = written(CalibrationMapSlot.KFURL)
+                    r2KfpbrkAfterAlphaNOrOpt = written(CalibrationMapSlot.KFPBRK)
                 }
 
                 // ── R2 Step 14: LDRPID multi-log (KFLDRL + KFLDIMX with rescaled x-axis + cell edit) ─

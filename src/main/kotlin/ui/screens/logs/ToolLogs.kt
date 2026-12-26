@@ -224,6 +224,7 @@ enum class LogTool(
 ) {
     LDRPID("ldrpid", "LDRPID", LogConsumer.LDRPID, scope = LogScope.AGREEING_REVISIONS),
     OPTIMIZER("optimizer", "Optimizer", LogConsumer.OPTIMIZER),
+    VE_MODEL("ve-model", "VE Model", LogConsumer.OPTIMIZER, scope = LogScope.AGREEING_REVISIONS),
     // FuelTrimBase refuses logs of more than one revision: Fuel trim stays on this one until it accepts
     // the revisions in [ToolLogs.sameFuelRevisions].
     FUEL_TRIM("fuel-trim", "Fuel trim", LogConsumer.FUEL_TRIM),
@@ -243,8 +244,12 @@ enum class LogTool(
     /** The tool reads the logs of every revision unless the user picked some. */
     val everyRevision: Boolean get() = scope == LogScope.EVERY_REVISION
 
-    fun appliesTo(family: EcuPlatform): Boolean =
-        EcuModules.forPlatform(family).logs.supportsConsumer(consumer)
+    fun appliesTo(family: EcuPlatform): Boolean {
+        val module = EcuModules.forPlatform(family)
+        // VE Model reads the Optimizer's kind of log, and only a family with the step has the tool.
+        return module.logs.supportsConsumer(consumer) &&
+            (this != VE_MODEL || module.workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps })
+    }
 
     /** The kinds this tool's parser reads for a car of [family]: delegated to the family's [ecu.api.EcuLogAdapter]. */
     fun kinds(family: EcuPlatform): Set<LogKind> =
@@ -262,6 +267,7 @@ enum class LogTool(
     fun step(): CalibrationStepId? = when (this) {
         LDRPID -> CalibrationStepId.BOOST_CONTROL
         OPTIMIZER -> CalibrationStepId.SIGNAL_CHAIN
+        VE_MODEL -> CalibrationStepId.VE_MODEL
         FUEL_TRIM -> CalibrationStepId.FUEL_TRIM
         PLSOL -> CalibrationStepId.BOOST_REQUEST
         CLOSED_LOOP -> CalibrationStepId.CLOSED_LOOP

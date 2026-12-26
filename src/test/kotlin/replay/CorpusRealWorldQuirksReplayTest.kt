@@ -220,7 +220,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.showsSuggestion(): Boolean =
-        onAllNodesWithTag("kfvpdksd-suggested-root").fetchSemanticsNodes().isNotEmpty()
+        onAllNodesWithTag("kfvpdksd-calculated-root").fetchSemanticsNodes().isNotEmpty()
 
     @Test
     fun `KfvpdksdScreen finishing draft mid-parse into a revision without logs reads R0 and never overwrites R1`() {
@@ -254,11 +254,16 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                     awaitTag("draft-banner")
 
                     waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
+                    // The log holds no base-boost run: its table is behind "Use these logs".
+                    awaitTag("kfvpdksd-use-these-logs")
+                    onNodeWithTag("kfvpdksd-use-these-logs").performClick()
+                    waitForIdle()
                     waitUntil(timeoutMillis = 60_000) {
                         runCatching { onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false)
                     }
 
-                    onNode(hasText("KFVPDKSD Table") and hasClickAction()).performClick()
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
                     assertTrue(showsSuggestion(), "R0's logs give a suggestion")
 
                     // Trigger Reload on R0 and finish draft R1 (which has 0 logs) while that load is unfinished.
