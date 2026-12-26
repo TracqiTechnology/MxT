@@ -293,13 +293,13 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         xdf.tables.filter { Regex("$native $fuel \\d+ .*").matches(it.description.trim()) }.distinctBy { it.z.address }
 
     /** The constant [table] and every map-switch slot of [native]: the constant and the gasoline slots hold [e0], the ethanol slots [e100]. */
-    fun injectorWrite(step: String, native: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, e0: Double, e100: Double, direction: Int) {
-        assertTrue(e100 / e0 in 1.3..1.8, "$pair ${tune.word}: $step: ethanol needs about 1.5 times the fuel, not ${e100 / e0}")
+    fun injectorWrite(step: String, native: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, e0: Double, e100: Double?, direction: Int) {
+        if (e100 != null) assertTrue(e100 / e0 in 1.3..1.8, "$pair ${tune.word}: $step: ethanol needs about 1.5 times the fuel, not ${e100 / e0}")
         val copies = listOf("Gasoline" to e0, "Ethanol" to e100).flatMap { (fuel, value) ->
             val tables = slots(native, fuel)
             // The big definitions leave out Dyno Spectrum's slots: the constant is all there is to write.
             assertEquals(if (RealCars.isBig(pair)) 0 else 10, tables.size, "$pair ${tune.word}: $step: $fuel slots of $native in the definition")
-            for (t in tables) assertEquals(value, t.z.values(after)[0][0], t.z.oneCount(after) * 0.51 + 5.1e-5, "$pair ${tune.word}: $step: ${t.name}")
+            for (t in tables) assertEquals(value!!, t.z.values(after)[0][0], t.z.oneCount(after) * 0.51 + 5.1e-5, "$pair ${tune.word}: $step: ${t.name}")
             tables
         }
         wrote(step, "$native x ${copies.size + 1}", table, before, after, direction = direction, shares = copies)

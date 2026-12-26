@@ -51,6 +51,7 @@ import kotlin.math.sign
 import kotlin.math.sqrt
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -354,7 +355,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             typeInjectorField("med17-injector-flow", "%.1f".format(Locale.ROOT, oldSize * (1 + tune.by(0.25))))
             val offset = tune.by(5.0)
             setInjectorOffset(offset.toFloat())
-            val (e0, e100) = writeBandAfter("med17-port-write-band").map(::number)
+            val (e0, e100) = offered("med17-port-write-band")
             val sizeShown = number(valueOf(onNodeWithTag("med17-injector-flow")))
             assertEquals(oldResult * oldSize / sizeShown * (1 + offset / 100), e0, oldResult * 0.002, "$name: open time is inverse to injector size, plus the fuel offset")
 
@@ -363,6 +364,16 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             assertEquals(e0, table.z.values(after)[0][0], table.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${table.name} in the BIN against the screen's result")
             proof.injectorWrite("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %, fuel ${"%+.0f".format(Locale.ROOT, offset)} %", "KRKATEPFI", table, before, after, e0, e100, direction = (table.z.values(after)[0][0] - held).sign.toInt())
             awaitApp(CalibrationMapSlot.KRKTE_PFI)
+        }
+
+        /**
+         * What the band would write: E0 and E100 for the gasoline and ethanol slots. The big definitions have no
+         * slots, so the page offers the one native constant, for the fuel the car runs on (E0 here).
+         */
+        private fun SkikoComposeUiTest.offered(band: String): Pair<Double, Double?> {
+            val values = writeBandAfter(band).map(::number)
+            assertEquals(if (RealCars.isBig(pair)) 1 else 2, values.size, "$name: the page offers E0, and E100 where there are ethanol slots")
+            return values[0] to values.getOrNull(1)
         }
 
         /**
@@ -375,9 +386,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val cylinder = field("med17-displacement") / field("med17-cylinders")
             val flow = field("med17-injector-flow")
             val rated = field("med17-injector-rated-pressure")
-            val offered = writeBandAfter(band).map(::number)
-            assertEquals(2, offered.size, "$name: the page offers E0 and E100")
-            for ((value, fuel) in offered.zip(listOf(Triple("E0", 0.755, 14.7), Triple("E100", 0.789, 9.0)))) {
+            val (e0, e100) = offered(band)
+            for ((value, fuel) in listOfNotNull(e0, e100).zip(listOf(Triple("E0", 0.755, 14.7), Triple("E100", 0.789, 9.0)))) {
                 val (label, density, afr) = fuel
                 val formula = 1.2929 * cylinder / (100 * (1.0 / 60000) * afr * flow * density) * sqrt(rated / referenceBar) * (1 + offset / 100)
                 assertEquals(formula, value, formula * 1e-4 + 5e-7, "$name: $label KRKATE for $flow cc/min rated at $rated bar")
@@ -715,13 +725,13 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 // The offset typed for the port injector is one for both.
                 assertFormula(band, referenceBar = if (port) 3.0 else 100.0, offset = tune.by(5.0))
                 // The constant comes from the injector size, so the change is measured on what the page offers for the one entered.
-                val (baseE0, baseE100) = writeBandAfter(band).map(::number)
+                val (baseE0, baseE100) = offered(band)
                 val size = number(valueOf(onNodeWithTag("med17-injector-flow")))
                 val rated = number(valueOf(onNodeWithTag("med17-injector-rated-pressure")))
                 typeInjector("%.2f".format(Locale.ROOT, size * flow), "%.2f".format(Locale.ROOT, rated * pressure))
-                val (e0, e100) = writeBandAfter(band).map(::number)
+                val (e0, e100) = offered(band)
                 assertEquals(baseE0 * factor, e0, baseE0 * 1e-4 + 1e-6, "$name: ${table.name} for ${"%.0f".format(size * flow)} cc at ${rated * pressure} bar")
-                assertEquals(baseE100 * factor, e100, baseE100 * 1e-4 + 1e-6, "$name: ${table.name} on ethanol")
+                if (baseE100 != null) assertEquals(baseE100 * factor, assertNotNull(e100), baseE100 * 1e-4 + 1e-6, "$name: ${table.name} on ethanol")
                 writeInjectorBand("KRKATE_${if (port) "PFI" else "GDI"}")
                 val after = bin()
                 proof.injectorWrite("Port and direct injectors", native, table, before, after, e0, e100, direction = (table.z.values(after)[0][0] - held).sign.toInt())
