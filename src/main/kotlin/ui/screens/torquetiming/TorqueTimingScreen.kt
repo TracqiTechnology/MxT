@@ -688,7 +688,7 @@ private fun activeLoadAxisSpec(state: TorqueTimingUiState): Triple<String, Array
     when (state.activePill) {
         TorqueTimingPill.KFMIRL -> {
             val axis = state.kfmiopState.kfmirl.output?.xAxis ?: emptyArray()
-            Triple("Torque Axis (Editable)", axis, axis.isNotEmpty())
+            Triple("Torque Axis", axis, false)
         }
         TorqueTimingPill.KFZWOP, TorqueTimingPill.KFZWOP2 -> {
             val axis = state.kfzwopState.editedXAxis.firstOrNull() ?: emptyArray()

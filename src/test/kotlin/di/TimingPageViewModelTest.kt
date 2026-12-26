@@ -159,6 +159,32 @@ class TimingPageViewModelTest {
         }
 
     @Test
+    fun `cells typed for a MED17 mode do not go into another file's map`(@TempDir tmp: File) {
+        val native = table("Opt model ref ignition", atRest, 0x120, axes = 0x100)
+        val gdi = table("Opt model ref ignition BDE op", switched, 0x180, axes = 0x160)
+        page(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.MED17, native, gdi, kfmiop) { ttVm ->
+            val vm = ttVm.kfzwop!!
+            fun output(mode: String) = vm.uiState.value.med17ModeOutputs.getValue(mode).second.zAxis[0][0]
+            fun openFile(vararg maps: Table) {
+                val file = File(tmp, "r${cal.state.value.binFile!!.name.filter(Char::isDigit).toInt() + 1}.bin").apply { writeBytes(ByteArray(64)) }
+                cal.updateState { it.copy(tables = maps.toList() + kfmiop, binFile = file, mapSource = file) }
+                cal.assignSlot(CalibrationMapSlot.KFZWOP, maps.single { it.first == vm.uiState.value.kfzwopPair!!.first })
+            }
+            vm.updateCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
+            vm.selectMed17Mode("GDI", gdi.first)
+            vm.updateCalculated(vm.uiState.value.calculated!!.typed(0, 0, 31.0))
+            openFile(native, gdi)
+            assertEquals(listOf(30.0, 31.0), listOf("Native", "GDI").map(::output), "a draft of the same revision")
+
+            openFile(native.first to flat(10.0), gdi)
+            assertEquals(listOf(10.0, 31.0), listOf("Native", "GDI").map(::output), "Native is another map now")
+            openFile(native.first to flat(10.0), gdi.first to flat(11.0))
+            assertEquals(listOf(10.0, 11.0), listOf("Native", "GDI").map(::output))
+            nothingToWrite(ttVm)
+        }
+    }
+
+    @Test
     fun `the file's rpm axis typed back after a paste is the axis that is written`(@TempDir tmp: File) =
         page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { ttVm ->
             val vm = ttVm.kfzw!!

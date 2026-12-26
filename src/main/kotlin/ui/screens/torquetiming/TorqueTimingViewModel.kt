@@ -548,7 +548,8 @@ class TorqueTimingViewModel(
         clearOutcomesOnEdit()
         val row = axis.firstOrNull() ?: return
         when (activePill) {
-            TorqueTimingPill.KFMIRL -> kfmiop?.updateKfmirlTargetMaxLoad(row.lastOrNull()?.toString() ?: "")
+            // KFMIRL's torque axis comes from KFMIOP: there is nothing to type.
+            TorqueTimingPill.KFMIRL -> Unit
             TorqueTimingPill.KFZWOP, TorqueTimingPill.KFZWOP2 -> {
                 kfzwop?.updateXAxis(axis)
                 val opXAddr = kfzwop?.uiState?.value?.kfzwopPair?.first?.xAxis?.address

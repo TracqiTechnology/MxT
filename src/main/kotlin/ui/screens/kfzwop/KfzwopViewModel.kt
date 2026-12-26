@@ -224,6 +224,8 @@ class KfzwopViewModel(
     private var rpmAxisFromKfmiop: Boolean = false
     private var activeMed17Mode: String = "Native"
     private var med17ModeEdits: Map<String, CellEdits> = emptyMap()
+    /** Each mode's map as the file held it when it was last read: what was typed belongs to that one. */
+    private var med17ModeFileMaps: Map<String, Pair<TableDefinition, Map3d>> = emptyMap()
 
     init {
         rebuildState()
@@ -517,6 +519,13 @@ class KfzwopViewModel(
                 }
             }
         } else emptyMap()
+        // A file that is still being read has no maps yet, and takes nothing away.
+        med17ModeEdits = med17ModeEdits.filterKeys { mode ->
+            val now = med17ModeOriginals[mode]
+            val typedFor = med17ModeFileMaps[mode]
+            now == null || typedFor == null || now == typedFor
+        }
+        med17ModeFileMaps = med17ModeFileMaps + med17ModeOriginals
 
         val sourceAxesUnusable = inputKfzwop != null && !KfzwopUiMapper.canResampleFrom(inputKfzwop)
         val syncRefusal = if (kfmiopPair?.first?.kpAddressNote == true) {

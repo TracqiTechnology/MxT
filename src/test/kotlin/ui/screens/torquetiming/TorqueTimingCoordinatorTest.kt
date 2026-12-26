@@ -286,6 +286,69 @@ class TorqueTimingCoordinatorTest {
     }
 
     @Test
+    fun `KFMIRL's torque axis takes no input, so a typed load request stays and nothing else is offered`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, _, _, _ ->
+            val page = assertNotNull(ttVm.kfmiop)
+            ttVm.selectPill(TorqueTimingPill.KFMIRL)
+            val torque = assertNotNull(page.uiState.value.kfmirl.output).xAxis
+            fun typeTorqueAxis() = ttVm.updateActiveLoadAxis(arrayOf(torque.copyOf().also { it[1] += 2.0 }))
+
+            typeTorqueAxis()
+            ttVm.requestWrite()
+            assertNull(ttVm.uiState.value.pendingWrite, "nobody changed a load request")
+
+            page.updateKfmirlLoads(Map3d(page.uiState.value.kfmirl.output!!).also { it.zAxis[1][2] = 77.0 })
+            typeTorqueAxis()
+            assertEquals(77.0, page.uiState.value.kfmirl.output!!.zAxis[1][2])
+        }
+
+    @Test
+    fun `emptying a pressure field leaves the other typed target`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, writer, _, _ ->
+            val page = assertNotNull(ttVm.kfmiop)
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            ttVm.updateDesiredMaxMapPressure("")
+            assertEquals("" to "2800", page.uiState.value.run { desiredMaxMapPressure to desiredMaxBoostPressure })
+            ttVm.requestWrite()
+            assertNull(ttVm.uiState.value.pendingWrite)
+            assertEquals("Target MAP Sensor Max must be a positive pressure (mbar).", ttVm.uiState.value.batchSummary.refusal)
+
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("")
+            assertEquals("3500" to "", page.uiState.value.run { desiredMaxMapPressure to desiredMaxBoostPressure })
+
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            assertTrue(writer.writtenBatches.single().second.any { it.first.tableName == "KFMIOP" })
+        }
+
+    @Test
+    fun `a target typed before Keep is written once Keep is taken off, also after a write without KFMIOP`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, writer, cal, _ ->
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            val target = assertNotNull(ttVm.kfmiop!!.uiState.value.writableKfmiop).xAxis.last()
+            ttVm.setKeepKfmiop(true)
+            val zw = assertNotNull(ttVm.kfzw)
+            zw.updateSingleCalculated(Map3d(zw.uiState.value.outputKfzw!!).also { it.zAxis[1][2] -= 1.5 })
+            fun write(): List<String> {
+                ttVm.requestWrite()
+                assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+                cal.reread(writer)
+                return writer.writtenBatches.last().second.map { it.first.tableName }
+            }
+            assertFalse("KFMIOP" in write())
+            ttVm.requestWrite()
+            assertNull(ttVm.uiState.value.pendingWrite, "after the write nothing is left to write")
+
+            ttVm.setKeepKfmiop(false)
+            assertEquals("3500" to "2800", ttVm.kfmiop!!.uiState.value.run { desiredMaxMapPressure to desiredMaxBoostPressure })
+            assertTrue("KFMIOP" in write(), "the page shows the target, so the write holds it")
+            assertEquals(target, writer.writtenBatches.last().second.single { it.first.tableName == "KFMIOP" }.second.xAxis.last(), 1e-6)
+        }
+
+    @Test
     fun `a question asked before the file changed writes nothing`(@TempDir tmp: File) =
         me7Setup(tmp = tmp) { ttVm, writer, cal, _ ->
             ttVm.updateDesiredMaxMapPressure("3500")

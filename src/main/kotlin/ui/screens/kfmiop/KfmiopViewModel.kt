@@ -354,11 +354,6 @@ class KfmiopViewModel(
 
     fun updateDesiredMaxMapPressure(value: String) {
         writtenCalculatedMap = null
-        val trimmed = value.trim()
-        if (trimmed.isEmpty()) {
-            rebuildState { it.copy(desiredMaxMapPressure = value, userEditedTarget = false, userActedOnKfmiop = false, writeOutcome = null) }
-            return
-        }
         value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { parsed ->
             val current = session.settings.loadKfmiopSettings()
             session.settings.saveKfmiopSettings(current.copy(maxMapPressure = parsed))
@@ -368,11 +363,6 @@ class KfmiopViewModel(
 
     fun updateDesiredMaxBoostPressure(value: String) {
         writtenCalculatedMap = null
-        val trimmed = value.trim()
-        if (trimmed.isEmpty()) {
-            rebuildState { it.copy(desiredMaxBoostPressure = value, userEditedTarget = false, userActedOnKfmiop = false, writeOutcome = null) }
-            return
-        }
         value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { parsed ->
             val current = session.settings.loadKfmiopSettings()
             session.settings.saveKfmiopSettings(current.copy(maxBoostPressure = parsed))
@@ -494,8 +484,9 @@ class KfmiopViewModel(
         }
         rebuildState { prev ->
             if (outcome is BinWriteOutcome.Success) {
-                // The typed target stays on the page; only acting on it again puts KFMIOP back in a write.
-                prev.copy(writeOutcome = outcome, userActedOnKfmiop = false)
+                // The typed target stays on the page; only acting on it again puts KFMIOP back in a write. One that Keep
+                // held back is still to be written.
+                prev.copy(writeOutcome = outcome, userActedOnKfmiop = prev.userActedOnKfmiop && prev.keepKfmiop)
             } else {
                 prev.copy(writeOutcome = outcome)
             }
