@@ -1246,6 +1246,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     allTexts().any { "No feed-forward KFLDRL: the logs need more than 100 % duty at " in it && " rpm (" in it }
                 }
                 assertContentEquals(before, bin(), "$name: a refused feed-forward must not change the BIN")
+                proof.saw("Optimizer, feed-forward", "feed-forward refused", 0.0, 0.0)
                 return
             }
             val table = table(CalibrationMapSlot.KFLDRL)

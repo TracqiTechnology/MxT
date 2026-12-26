@@ -144,7 +144,9 @@ object RealCars {
         val boost = listOf("KFMIOP", "KFMIOP load axis", "KFMIRL", "KFZWOP", "KFZW", "KFLDRL", "KFLDIMX")
         // A staged tune can have its torque rows so high that KFMIOP cannot hold more; the Optimizer then says so instead.
         val torque = listOf("KFMIOP (Optimizer) | KFMIOP rows at their ceiling", "KFMIRL (Optimizer) | KFMIOP rows at their ceiling")
-        val optimizer = torque + listOf("KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", "KFLDRL (Optimizer)")
+        // Feed-forward is refused whole where the logs need more than 100 % duty, and then says at which speeds and cells.
+        val feedForwardKfldrl = "KFLDRL (Optimizer) | feed-forward refused"
+        val optimizer = torque + listOf("KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", feedForwardKfldrl)
         val peaks = listOf("Simulated peak boost (mbar)", "Simulated peak load (%)", "Simulated power (hp)")
         val fitted = "Distance from the boost target (mbar)"
         val simulator = peaks + listOf("Simulated boost over the pull (mbar)", "Simulated load over the pull (%)", "Simulated power over the pull (hp)")
@@ -168,7 +170,7 @@ object RealCars {
             // The big definitions leave out Dyno Spectrum's ignition maps, and KFLDRL, without which LDRPID cannot work.
             "MED17" -> listOf("TVUB", "KFLDRQ") + injectors + switched + trims + optimizer + boost + simulator + fitted -
                 (if (!isBig(pair)) emptySet() else setOf("KFZW", "KFLDRQ") + switched + trims + torque +
-                    if ("KFLDRL" in picks(pair)) emptySet() else setOf("KFLDRL", "KFLDRL (Optimizer)", "KFLDIMX", "KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", fitted))
+                    if ("KFLDRL" in picks(pair)) emptySet() else setOf("KFLDRL", feedForwardKfldrl, "KFLDIMX", "KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", fitted))
             "MED9" -> listOf("KRKTE") + boost - setOf("KFLDRL", "KFLDIMX") + simulator - // its logs hold too little boost data for LDRPID
                 (if ("first definition" in pair.label) setOf("KFZWOP") else emptySet())
             "Motronic" -> listOf(if (pair.isKp) "FGAT0 factor (not writable)" else "MLHFM") // each 06A906018CG definition has one of the two
