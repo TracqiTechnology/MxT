@@ -321,12 +321,15 @@ class OpenIssuesBatchTddTest {
                 }
                 waitForIdle()
 
-                onNodeWithText("Load a BIN and select its MLHFM map in Setup → Map Definitions.").assertExists()
-                onNodeWithText("Configure the MLHFM map definition in Setup to load logs.").assertExists()
+                onNodeWithText("MLHFM is not in this definition").assertExists()
+                onNodeWithText("Open Setup").assertExists()
+                onNodeWithText("Configuration", substring = true).assertDoesNotExist()
 
                 screenIndex = 1
                 waitForIdle()
-                onNodeWithText("Load a BIN and select its MLHFM map in Setup → Map Definitions.").assertExists()
+                onNodeWithText("MLHFM is not in this definition").assertExists()
+                onNodeWithText("Open Setup").assertExists()
+                onNodeWithText("Configuration", substring = true).assertDoesNotExist()
 
                 screenIndex = 2
                 waitForIdle()

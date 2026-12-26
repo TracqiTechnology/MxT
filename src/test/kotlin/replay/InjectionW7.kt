@@ -271,7 +271,11 @@ object InjectionW7 {
 
     /** The [index]th text field labelled [label], in screen order. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.field(label: String, index: Int) = onAllNodes(hasSetTextAction() and hasText(label))[index]
+    fun ComposeUiTest.field(label: String, index: Int): androidx.compose.ui.test.SemanticsNodeInteraction {
+        val labeled = onAllNodes(hasSetTextAction() and hasText(label)).fetchSemanticsNodes()
+        if (labeled.size > index) return onAllNodes(hasSetTextAction() and hasText(label))[index]
+        return onAllNodes(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(label))[index]
+    }
 
     /** The one text field that holds [value] (these screens' fields carry no tag; their values differ). */
     @OptIn(ExperimentalTestApi::class)

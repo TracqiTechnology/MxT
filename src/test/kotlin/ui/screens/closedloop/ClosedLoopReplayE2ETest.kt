@@ -201,15 +201,14 @@ class ClosedLoopReplayE2ETest {
         replay.CarLogs.open(logDir.listFiles()!!.toList(), fixture = session.fixture)
         setContent { session.fixture.ProvideKoin { ClosedLoopScreen() } }
 
-        // 12 MB log parse + correction run on IO/Default dispatchers; the MLHFM tab
-        // enables once the correction lands.
+        // 12 MB log parse + correction run on IO/Default dispatchers; MLHFM is view 0 (default).
         val mlhfmTab = hasText("MLHFM") and hasClickAction()
         waitUntil(timeoutMillis = AWAIT_MS) {
             onAllNodes(mlhfmTab and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         onNode(mlhfmTab).performClick()
         waitUntil(timeoutMillis = AWAIT_MS) {
-            onAllNodesWithTag("map-cell-0-0").fetchSemanticsNodes().isNotEmpty()
+            onAllNodesWithTag("mlhfm-calculated-cell-0-0").fetchSemanticsNodes().isNotEmpty()
         }
 
         // 1) The shown output: corrected airflow at low/mid/high bins equals the
@@ -223,13 +222,11 @@ class ClosedLoopReplayE2ETest {
                 EQUATION_KGH -> expected.displayKgh
                 else -> fail("Unexpected MLHFM equation: $resolvedEquation")
             }
-            onNodeWithTag("map-cell-$bin-0").assertTextEquals(display)
+            onNodeWithTag("mlhfm-calculated-cell-$bin-0").assertTextEquals(display)
         }
 
-        // 2) Write through the screen and confirm (by test tag). Write success is
-        // asserted from the bytes on disk and the app's own re-parse below — the
-        // write-status text belongs to the write-failure-reasons task (#15).
-        onNodeWithTag("cl-mlhfm-write").performClick()
+        // 2) Write through the WriteBand button and confirm (by test tag).
+        onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).performClick()
         waitForIdle()
         onNodeWithTag("cl-write-confirm-yes").performClick()
         waitForIdle()
@@ -268,7 +265,7 @@ class ClosedLoopReplayE2ETest {
         }
 
         // The Logs tab keeps the action bar clean without inline "Sample-quality filters" clutter.
-        onNodeWithTag("cl-tab-0").performClick()
+        onNodeWithTag("cl-tab-2").performClick()
         waitForIdle()
         for (channel in listOf("B_te", "B_vl", "B_kh", "rkukg_w", "B_sa")) {
             assertTrue(

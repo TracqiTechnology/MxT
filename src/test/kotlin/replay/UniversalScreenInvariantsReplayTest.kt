@@ -32,6 +32,8 @@ import support.RequiresPrivateTestData
 import support.TestCarFixture
 import java.io.File
 import java.util.Locale
+import replay.FuelingBandTestHelpers.bandBefore
+import replay.FuelingBandTestHelpers.krkteResultString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -271,15 +273,15 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
 
             // KRKTE write twice -> identical bytes
             openStep(CalibrationStepId.INJECTORS)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") }
+            waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") != null }
             InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("550")
             waitForIdle()
-            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
+            onNodeWithText("Write KRKTE to Rev. 1").performClick() // pinned band, nothing to scroll
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
             val afterKrkte1 = r1.readBytes()
-            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
+            onNodeWithText("Write KRKTE to Rev. 1").performClick() // pinned band, nothing to scroll
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -340,11 +342,11 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
                 val r1 = draftBin(store, car.id, 1)
 
                 openStep(CalibrationStepId.INJECTORS)
-                waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") }
-                val binText = text("krkte-bin-value")
-                assertTrue("." in binText && "," !in binText, "krkte-bin-value must use dot decimal in sv_SE: '$binText'")
-                val resultText = text("krkte-result")
-                assertTrue(resultText.toDoubleOrNull() != null && "," !in resultText, "krkte-result must parse as dot-decimal in sv_SE: '$resultText'")
+                waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") != null }
+                val binText = bandBefore("krkte-write-band")!!
+                assertTrue("." in binText && "," !in binText, "krkte before value must use dot decimal in sv_SE: '$binText'")
+                val resultText = krkteResultString()
+                assertTrue(resultText.toDoubleOrNull() != null && "," !in resultText, "krkte result must parse as dot-decimal in sv_SE: '$resultText'")
 
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")

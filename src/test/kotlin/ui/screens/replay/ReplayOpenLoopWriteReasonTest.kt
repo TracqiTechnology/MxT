@@ -83,7 +83,8 @@ class ReplayOpenLoopWriteReasonTest : Me7RealWiringTestBase() {
             }
             onNode(tabMatcher).performClick()
             val write = hasText("Write MLHFM to Rev. 1") and hasClickAction()
-            waitUntil(timeoutMillis = 300_000) { onAllNodes(write).fetchSemanticsNodes().isNotEmpty() }
+            // The band is on screen from the start; its button enables once there is a correction to write.
+            waitUntil(timeoutMillis = 300_000) { onAllNodes(write and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             prepare()
 
             RandomAccessFile(tempBinFile, "rw").use { it.setLength(82616) }

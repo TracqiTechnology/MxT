@@ -27,6 +27,8 @@ import replay.TunerSession404e.textUnder
 import java.io.File
 import java.io.FileInputStream
 import kotlin.math.abs
+import replay.FuelingBandTestHelpers.bandHasText
+import replay.FuelingBandTestHelpers.krkteResultString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -116,10 +118,10 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("1700,5")
             waitForIdle()
             val expectedKrkte = frKrkte(injCc = 1700.5, afr = 9.8, fuelDensity = 0.785)
-            assertEquals(expectedKrkte, text("krkte-result").toDouble(), 0.0003, "Comma-decimal KRKTE vs FR")
+            assertEquals(expectedKrkte, krkteResultString().toDouble(), 0.0003, "Comma-decimal KRKTE vs FR")
             safeClickText("Write KRKTE to Rev. 1")
             safeClickText("Yes")
-            assertEquals("Written successfully", tagText("krkte-write-status"))
+            assertTrue(bandHasText("krkte-write-band", "Written successfully"))
             val diskKrkte = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KRKTE, "KRKTE").zAxis[0][0]
             assertEquals(expectedKrkte, diskKrkte, 0.0002, "Comma-decimal KRKTE persisted on disk")
 
