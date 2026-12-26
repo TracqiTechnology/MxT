@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 import ui.screens.kfmiop.KfmiopAxisConvention
+import ui.screens.kfmiop.KfmiopUiMapper
 import ui.screens.kfmiop.KfmiopUiState
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfzw.KfzwUiState
@@ -764,6 +765,10 @@ class TorqueTimingViewModel(
         return false
     }
 
+    /** [write]'s map as the file will hold it once written: what the monitor's copies are compared with. */
+    private fun asStored(write: Pair<TableDefinition, Map3d>): Map3d =
+        KfmiopUiMapper.asStored(write.second, write.first, session.binWriter::storedValue)
+
     private fun findTableInBin(tables: List<Pair<TableDefinition, Map3d>>, def: TableDefinition): Map3d? =
         tables.firstOrNull { (d, _) -> d == def }?.second
             ?: tables.firstOrNull { (d, _) -> d.zAxis.address == def.zAxis.address && d.tableName == def.tableName }?.second
@@ -885,10 +890,8 @@ class TorqueTimingViewModel(
 
                 // ME7 KFMI_UM follows post-write KFMIOP (non-optional).
                 if (caps.hasTorqueMonitor && !iopState.isScalar) {
-                    val postWriteNorm = KfmiopAxisConvention.normalize(
-                        iopCandidate.second,
-                        iopState.storedRpmOnX,
-                    )
+                    // The monitor's copy is compared with KFMIOP as the file will hold it, not before rounding.
+                    val postWriteNorm = KfmiopAxisConvention.normalize(asStored(iopCandidate), iopState.storedRpmOnX)
                     val checked = TorqueMonitor.check(postWriteNorm, cal.tables) { session.binWriter.encodableRange(it.zAxis)?.endInclusive }
                     kfmiUmTable = checked.firstOrNull { it.map == MonitorMap.KFMI_UM && it.changedCells > 0 }
                 }
@@ -971,7 +974,7 @@ class TorqueTimingViewModel(
                     val written = primaryDef to primaryOut
                     if (planWrites(written, primaryCur)) followingKfzwopWrites += written else addExplicit(written)
                     kfzwopChangedLabels += workflow.nomenclature.kfzwopLabel
-                    postWriteOptimalMaps += written.second
+                    postWriteOptimalMaps += asStored(written)
                 } else {
                     postWriteOptimalMaps += primaryCur
                 }
@@ -983,7 +986,7 @@ class TorqueTimingViewModel(
                     if (switchedKfzwopChanged) {
                         if (!planWrites(switchedKfzwopWrite, switched.original)) addExplicit(switchedKfzwopWrite)
                         kfzwopChangedLabels += "KFZWOP2"
-                        postWriteOptimalMaps += switchedKfzwopWrite.second
+                        postWriteOptimalMaps += asStored(switchedKfzwopWrite)
                     } else {
                         postWriteOptimalMaps += switched.original
                     }
@@ -1102,7 +1105,7 @@ class TorqueTimingViewModel(
                     val iopAddr = iopState.kfmiopPair.first.zAxis.address
                     val resampledIop = plannedBatch.firstOrNull { (d, _) -> d.zAxis.address == iopAddr }
                     if (resampledIop != null && differsFromBin(resampledIop.first, resampledIop.second, iopState.kfmiopPair.second)) {
-                        val postWriteNorm = KfmiopAxisConvention.normalize(resampledIop.second, iopState.storedRpmOnX)
+                        val postWriteNorm = KfmiopAxisConvention.normalize(asStored(resampledIop), iopState.storedRpmOnX)
                         val checked = TorqueMonitor.check(postWriteNorm, cal.tables) { session.binWriter.encodableRange(it.zAxis)?.endInclusive }
                         kfmiUmTable = checked.firstOrNull { it.map == MonitorMap.KFMI_UM && it.changedCells > 0 }
                     }
@@ -1119,8 +1122,8 @@ class TorqueTimingViewModel(
                         (resampledSwOp != null && opState.switched != null && differsFromBin(resampledSwOp.first, resampledSwOp.second, opState.switched.original))
                     if (opAffected) {
                         val effectiveMaps = buildList {
-                            add(resampledOp?.second ?: opState.kfzwopPair.second)
-                            opState.switched?.let { sw -> add(resampledSwOp?.second ?: sw.original) }
+                            add(resampledOp?.let(::asStored) ?: opState.kfzwopPair.second)
+                            opState.switched?.let { sw -> add(resampledSwOp?.let(::asStored) ?: sw.original) }
                         }
                         val tm = TorqueMonitor.timing(effectiveMaps, cal.tables)
                         if (tm != null && tm.changedCells > 0) kfzwUmTable = tm

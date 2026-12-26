@@ -305,6 +305,8 @@ class KfzwViewModel(
     private var editedSwitchYAxis: Array<Array<Double>> = arrayOf(emptyArray())
     private var useCustomSwitchAxes: Boolean = false
     private var switchSources: Map<Int, Map3d> = emptyMap()
+    /** Each switch map as the file held it when its source was taken: the page outlives a write, the copy must not. */
+    private var switchFileMaps: Map<Int, Map3d> = emptyMap()
     private var switchEdits: Map<Int, CellEdits> = emptyMap()
     private var switchDefs: Map<Int, TableDefinition> = emptyMap()
     private var switchFile: File? = null
@@ -1067,8 +1069,11 @@ class KfzwViewModel(
         val before = if (sourceChanged) emptyMap() else shownDefs.mapNotNull { (idx, definition) ->
             (idx.takeIf { switchDefs[it] == definition } ?: switchDefs.entries.firstOrNull { it.value == definition }?.key)?.let { idx to it }
         }.toMap()
-        switchSources = switchMaps.mapNotNull { (idx, pair) -> pair?.let { idx to (before[idx]?.let(switchSources::get) ?: Map3d(it.second)) } }.toMap()
-        switchEdits = before.mapNotNull { (idx, old) -> switchEdits[old]?.let { idx to it } }.toMap()
+        // A map the file has since changed is read anew, without what was typed over the old one.
+        val unchanged = before.filter { (idx, old) -> switchMaps.any { it.first == idx && it.second?.second == switchFileMaps[old] } }
+        switchSources = switchMaps.mapNotNull { (idx, pair) -> pair?.let { idx to (unchanged[idx]?.let(switchSources::get) ?: Map3d(it.second)) } }.toMap()
+        switchFileMaps = switchMaps.mapNotNull { (idx, pair) -> pair?.let { idx to Map3d(it.second) } }.toMap()
+        switchEdits = unchanged.mapNotNull { (idx, old) -> switchEdits[old]?.let { idx to it } }.toMap()
         switchDefs = shownDefs
 
         val newSwitchMax = switchTargetMaxLoad.parseDecimalOrNull()
