@@ -84,6 +84,11 @@ class RecordingCoordinator(
             pendingTarget = freeze(car)
         }
 
+        /** Forgets the last save's outcome, for the next log. Does nothing while a recording runs or is written. */
+        fun dismissSaved() {
+            if (_phase.value == Phase.IDLE) _save.value = RecordingSaveStatus.None
+        }
+
         /** Saves the last recording again after a failed save, into the same revision. */
         fun retry() {
             val recording = lastRecording ?: return

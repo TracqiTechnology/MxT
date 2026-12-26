@@ -114,6 +114,7 @@ import kotlinx.coroutines.flow.update
 import org.koin.core.module.Module
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
+import org.koin.dsl.onClose
 import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
@@ -126,12 +127,15 @@ import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
 import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.logger.LoggerConnections
+import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
+import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
@@ -300,6 +304,7 @@ class FakeBinWriteGateway(
     }
 
     override fun checkBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
+        failBatchWith?.let { throw it }
         val bad = writes.firstOrNull { it.first.tableName in failingTableNames }
         if (bad != null) throw IllegalArgumentException("Out of range on ${bad.first.tableName}")
     }
@@ -961,8 +966,15 @@ class FakeLoggerManager : LoggerManager {
     var stopCount = 0
     var disconnectCount = 0
 
+    /** Makes the next Connect fail, as an ECU that does not answer does. */
+    var refuseConnect = false
+
     override suspend fun connect(config: LoggerConfig) {
         connectConfigs += config
+        if (refuseConnect) {
+            _status.value = LoggerStatus.ERROR
+            return
+        }
         _status.value = LoggerStatus.CONNECTED
         _statusMessage.value = "Connected (${config.loggerMode.name})"
     }
@@ -1260,6 +1272,7 @@ fun fakeMxTModule(
     single<SimulationGateway> { simulator }
     single<LogPlotterRepository> { plotter }
     single<LoggerGateway> { loggerGateway }
+    single { LoggerConnections() }
 
     scope<CarScopeOwner> {
         scoped<LogSessionRepository> { logsFactory() }
@@ -1297,8 +1310,12 @@ fun fakeMxTModule(
         factory { (carContext: CarContext) ->
             MlhfmViewModel(session = get { parametersOf(carContext) })
         }
+        scoped { PlsolSessionState() }
         factory { (carContext: CarContext) ->
-            PlsolViewModel(session = get { parametersOf(carContext) })
+            PlsolViewModel(
+                session = get { parametersOf(carContext) },
+                sessionState = get()
+            )
         }
         factory { (carContext: CarContext) ->
             KfvpdksdViewModel(session = get { parametersOf(carContext) })
@@ -1342,9 +1359,16 @@ fun fakeMxTModule(
         factory { (carContext: CarContext) ->
             LoggerViewModel(
                 session = get { parametersOf(carContext) },
-                recordingCoordinator = get()
+                recordingCoordinator = get(),
+                desk = get { parametersOf(carContext) },
             )
         }
+        scoped { (carContext: CarContext) ->
+            LoggerDesk(
+                session = get { parametersOf(carContext) },
+                sniffer = get(), a2lTools = get(), projects = get(), connections = get(),
+            )
+        } onClose { it?.close() }
     }
 }
 
