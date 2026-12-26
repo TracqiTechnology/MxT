@@ -35,7 +35,7 @@ In order, each platform loading its own example XDF and BIN:
 1. **ME7**: `example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf` with
    `example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin`. It auto-selects the maps, then captures the banner, the customer,
    car and revision screens, the ME7 calibration screens, the log-driven screens (Closed Loop, Open Loop,
-   PLSOL), Signal Chain, dialogs and status lines, the narrow window, the tools, the logs and logger
+   PLSOL), the Optimizer, dialogs and status lines, the narrow window, the tools, the logs and logger
    screens, and the draft workflow. Output: `documentation/images/`, plus `dialogs/`, `narrow/`, `tools/`,
    `components/` (the component gallery), `logs/` and `draft/`.
 2. **MED9** and **Motronic** (public example files): `captureOtherPlatform` captures the configuration
