@@ -37,6 +37,7 @@ import replay.ComposeInteractions.editCell
 import replay.FuelingBandTestHelpers.bandHasText
 import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import replay.FuelingBandTestHelpers.isBandWriteEnabled
+import replay.FuelingBandTestHelpers.fgat0Shown
 import replay.FuelingBandTestHelpers.krkteBinNumber
 import replay.FuelingBandTestHelpers.krkteHasWritten
 import replay.FuelingBandTestHelpers.krkteResultString
@@ -438,6 +439,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             assertTrue(allTexts().any { "FGAT0" in it }, "$name: the page for KRKTE must point to Injector Scaling")
             click("fueling-tab-injector-scaling")
             val before = bin()
+            assertFgat0Shown(before)
             val fitted = "%.0f".format(Locale.ROOT, 550 * (1 + tune.by(0.25)))
             with(InjectionW7) { for ((index, flow) in listOf("550", fitted).withIndex()) field("Flow Rate (cc/min)", index).performScrollTo().performTextReplacement(flow) }
             clickText("Calculate", startsWith = false)
@@ -445,6 +447,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             assertEquals(550 / fitted.toDouble(), factor, 5.1e-5, "$name: a $fitted cc injector for a 550 cc one")
             assertContentEquals(before, bin(), "$name: nothing was written")
             proof.saw("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %", "FGAT0 factor (not writable)", 1.0, factor)
+        }
+
+        /** Injector Scaling shows FGAT0 as [bytes] hold it, decoded here without the app. */
+        private fun SkikoComposeUiTest.assertFgat0Shown(bytes: ByteArray) {
+            val table = table(CalibrationMapSlot.KRKTE)
+            assertEquals("FGAT0", table.name, "$name: Motronic's table in the KRKTE slot")
+            assertTrue(allTexts().any { it == "FGAT0" }, "$name: Injector Scaling must name FGAT0")
+            assertEquals(table.z.values(bytes)[0][0], assertNotNull(fgat0Shown(), "$name: Injector Scaling shows no FGAT0"), 5.1e-7, "$name: FGAT0 on screen against the BIN")
         }
 
         /** The BIN before and after the torque page's one write, and the load requests the page showed for it. */
@@ -1322,6 +1332,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     if (med17) {
                         showInjectorsView("port")
                         assertBandBefore("med17-port-write-band", table(slot), finished)
+                    } else if (pair.platform == "Motronic") {
+                        click("fueling-tab-injector-scaling")
+                        assertFgat0Shown(finished)
                     } else {
                         assertEquals(table(slot).z.values(finished)[0][0], krkteBinNumber()!!, 5.1e-7, "$name: ${table(slot).name} after a restart")
                     }

@@ -709,6 +709,17 @@ private fun TqInjectorScalingView(
             .padding(horizontal = 24.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        state.currentBinFgat0?.let { fgat0 ->
+            Plate(modifier = Modifier.fillMaxWidth()) {
+                TqStatColumn(
+                    label = state.primaryTabLabel,
+                    value = String.format(Locale.ROOT, "%.6f", fgat0),
+                    large = true,
+                    valueModifier = Modifier.testTag("fgat0-bin-value"),
+                )
+            }
+        }
+
         Plate(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Stock Injector", style = TqTheme.typography.titleMedium, color = tq.text)
@@ -1025,13 +1036,14 @@ private fun TqScalingField(
 }
 
 @Composable
-private fun TqStatColumn(label: String, value: String, large: Boolean = false) {
+private fun TqStatColumn(label: String, value: String, large: Boolean = false, valueModifier: Modifier = Modifier) {
     val tq = TqTheme.colors
     Column(horizontalAlignment = Alignment.Start) {
         Text(
             text = value,
             style = if (large) TqTheme.typography.headlineLarge else TqTheme.typography.titleMedium,
             color = tq.text,
+            modifier = valueModifier,
         )
         Text(text = label, style = TqTheme.typography.bodySmall, color = tq.text3)
     }
