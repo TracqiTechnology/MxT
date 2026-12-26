@@ -119,17 +119,15 @@ internal object DualInjectionHelpers {
         val splitSwitches = extractPfiSplitSwitches(pfiSplitCatalog)
         val loggedSwitch = loadedLogData?.let { PfiShareCalculator.extractLoggedMapSwitch(it) }
 
-        val selectedPortSwitch = if (state.port.selectedSwitch in pfiSwitches) {
-            state.port.selectedSwitch
-        } else {
-            resolveDefaultMapSwitch(pfiSwitches, loggedSwitch)
+        // With no maps (a BIN being read again) the switch stays. A pick outlives that; until then it follows the logs.
+        fun switchFor(switches: List<Int>, current: Int, picked: Boolean): Int = when {
+            switches.isEmpty() || (picked && current in switches) -> current
+            else -> resolveDefaultMapSwitch(switches, loggedSwitch)
         }
-        val selectedDirectSwitch = if (state.direct.selectedSwitch in gdiSwitches) {
-            state.direct.selectedSwitch
-        } else {
-            resolveDefaultMapSwitch(gdiSwitches, loggedSwitch)
-        }
+        val selectedPortSwitch = switchFor(pfiSwitches, state.port.selectedSwitch, state.port.userPickedSwitch)
+        val selectedDirectSwitch = switchFor(gdiSwitches, state.direct.selectedSwitch, state.direct.userPickedSwitch)
         val selectedSplitSwitch = when {
+            splitSwitches.isEmpty() -> state.split.selectedSwitch
             !state.split.userOverrodeSwitch && loggedSwitch != null && loggedSwitch in splitSwitches -> loggedSwitch
             state.split.selectedSwitch in splitSwitches -> state.split.selectedSwitch
             else -> resolveDefaultMapSwitch(splitSwitches, loggedSwitch)
@@ -138,7 +136,11 @@ internal object DualInjectionHelpers {
         val (portBeforeE0, portBeforeE100) = resolveSlotBeforeValues(pfiCatalog, pfiMap, selectedPortSwitch)
         val (directBeforeE0, directBeforeE100) = resolveSlotBeforeValues(gdiCatalog, gdiMap, selectedDirectSwitch)
 
-        val binKrkateContext = PfiShareCalculator.resolveBinKrkateContext(tables, loadedLogData)
+        val binKrkateContext = PfiShareCalculator.resolveBinKrkateContext(
+            tables,
+            loadedLogData,
+            selectedSwitch = selectedSplitSwitch.takeIf { splitSwitches.isNotEmpty() },
+        )
         val prevAutoPort = state.split.lastAutoPortKrkte
             ?: state.split.binKrkateContext?.blendedPfiKrkate?.let { format6(it) }
         val prevAutoDi = state.split.lastAutoDiKrkte
@@ -436,9 +438,10 @@ internal object DualInjectionHelpers {
         result: Med17InjectorResult,
     ): List<Pair<TableDefinition, Map3d>> {
         val writes = mutableListOf<Pair<TableDefinition, Map3d>>()
-        val seen = HashSet<Int>()
+        val seen = HashSet<TableDefinition>()
         fun addScalar(def: TableDefinition?, value: Double) {
-            if (def != null && seen.add(def.zAxis.address)) {
+            // Once per table; two tables on the same bytes both stay, for [sharedBytesRefusal].
+            if (def != null && seen.add(def)) {
                 writes += def to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(value)))
             }
         }
@@ -446,7 +449,9 @@ internal object DualInjectionHelpers {
             if (allSwitches) {
                 catalog.gasolineSlots.forEach { addScalar(it.definition, result.krkteE0MsPerPct) }
                 catalog.ethanolSlots.forEach { addScalar(it.definition, result.krkteE100MsPerPct) }
-                addScalar(nativeMap?.first ?: catalog.nativeTables.firstOrNull()?.first, result.krkteE0MsPerPct)
+                // The native word, also where Setup names one of the switch copies as KRKATE.
+                val copies = (catalog.gasolineSlots + catalog.ethanolSlots).map { it.definition }
+                addScalar(nativeMap?.first?.takeUnless { it in copies } ?: catalog.nativeTables.firstOrNull()?.first, result.krkteE0MsPerPct)
             } else {
                 val gas = catalog.gasolineSlots.firstOrNull { it.mapSwitchIndex == selectedSwitch }
                 val eth = catalog.ethanolSlots.firstOrNull { it.mapSwitchIndex == selectedSwitch }
@@ -457,6 +462,18 @@ internal object DualInjectionHelpers {
             addScalar(nativeMap?.first ?: catalog.nativeTables.firstOrNull()?.first, result.krkteE0MsPerPct)
         }
         return writes
+    }
+
+    /** Why [writes] cannot go in as one batch: two of its constants sit on the same bytes. Null when none do. */
+    fun sharedBytesRefusal(writes: List<Pair<TableDefinition, Map3d>>): String? {
+        fun bytes(def: TableDefinition) = def.zAxis.address until def.zAxis.address + def.zAxis.sizeBits / 8
+        for ((i, write) in writes.withIndex()) {
+            val mine = bytes(write.first)
+            val other = writes.drop(i + 1).firstOrNull { bytes(it.first).let { b -> b.first <= mine.last && mine.first <= b.last } }
+                ?: continue
+            return "'${write.first.tableName}' and '${other.first.tableName}' share bytes"
+        }
+        return null
     }
 
     fun resolvePfiShareWriteBatch(split: SplitCalculatorTabState): List<Pair<TableDefinition, Map3d>> {
@@ -638,9 +655,9 @@ internal object DualInjectionHelpers {
         val outZ = Array(rows) { r ->
             Array(cols) { c ->
                 val pct = if (sameShape) {
-                    editedPctMap.zAxis[r][c].coerceIn(0.0, 100.0)
+                    editedPctMap.zAxis[r][c]
                 } else {
-                    editedPctMap.lookup(targetBinMap.xAxis[c], targetBinMap.yAxis[r]).coerceIn(0.0, 100.0)
+                    editedPctMap.lookup(targetBinMap.xAxis[c], targetBinMap.yAxis[r])
                 }
                 if (targetIsPercent) pct else (pct / 100.0).coerceAtMost(maxFraction8Bit)
             }

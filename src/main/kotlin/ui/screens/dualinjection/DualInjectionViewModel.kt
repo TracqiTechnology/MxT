@@ -88,7 +88,6 @@ class DualInjectionViewModel(
                             split = current.split.copy(
                                 splitWriteOutcome = null,
                                 suggestedEdited = false,
-                                targetDiUserEdited = false,
                             ),
                         )
                     } else {
@@ -243,7 +242,7 @@ class DualInjectionViewModel(
     }
 
     fun selectPortMapSwitch(index: Int) {
-        _uiState.update { projectCalibration(it.copy(port = it.port.copy(selectedSwitch = index))) }
+        _uiState.update { projectCalibration(it.copy(port = it.port.copy(selectedSwitch = index, userPickedSwitch = true))) }
     }
 
     fun setAllPortMapSwitches(all: Boolean) {
@@ -264,6 +263,7 @@ class DualInjectionViewModel(
             return recordPortWrite(BinWriteOutcome.Error("KRKATE_PFI is not in this definition"))
         }
         verifyLiveWriteDefinitions(batch)?.let { return recordPortWrite(it) }
+        DualInjectionHelpers.sharedBytesRefusal(batch)?.let { return recordPortWrite(BinWriteOutcome.Error(it)) }
         val outcome = session.binWriter.writeBatchToDraft(batch)
         return recordPortWrite(outcome)
     }
@@ -351,7 +351,7 @@ class DualInjectionViewModel(
     }
 
     fun selectDirectMapSwitch(index: Int) {
-        _uiState.update { projectCalibration(it.copy(direct = it.direct.copy(selectedSwitch = index))) }
+        _uiState.update { projectCalibration(it.copy(direct = it.direct.copy(selectedSwitch = index, userPickedSwitch = true))) }
     }
 
     fun setAllDirectMapSwitches(all: Boolean) {
@@ -372,6 +372,7 @@ class DualInjectionViewModel(
             return recordDirectWrite(BinWriteOutcome.Error("KRKATE_GDI is not in this definition"))
         }
         verifyLiveWriteDefinitions(batch)?.let { return recordDirectWrite(it) }
+        DualInjectionHelpers.sharedBytesRefusal(batch)?.let { return recordDirectWrite(BinWriteOutcome.Error(it)) }
         val outcome = session.binWriter.writeBatchToDraft(batch)
         return recordDirectWrite(outcome)
     }
@@ -453,12 +454,8 @@ class DualInjectionViewModel(
     fun editPfiSuggestedMap(edited: Map3d) {
         _uiState.update { current ->
             val curMap = current.split.currentTableMap
-            val clampedZ = Array(edited.zAxis.size) { r ->
-                Array(edited.zAxis[r].size) { c ->
-                    edited.zAxis[r][c].coerceIn(0.0, 100.0)
-                }
-            }
-            val nextSuggested = Map3d(edited.xAxis.copyOf(), edited.yAxis.copyOf(), clampedZ)
+            val typedZ = Array(edited.zAxis.size) { r -> edited.zAxis[r].copyOf() }
+            val nextSuggested = Map3d(edited.xAxis.copyOf(), edited.yAxis.copyOf(), typedZ)
             val nextChange = curMap?.let { DualInjectionHelpers.computeDeltaMap(nextSuggested, it) }
             current.copy(
                 split = current.split.copy(
@@ -626,6 +623,12 @@ class DualInjectionViewModel(
 
     fun writePfiShare(): BinWriteOutcome {
         val split = _uiState.value.split
+        val typed = split.suggestedTableMap?.takeIf { split.suggestedEdited }
+        if (typed != null && typed.zAxis.any { row -> row.any { it !in 0.0..100.0 } }) {
+            val refused = BinWriteOutcome.Error("PFI share must be between 0 and 100 %")
+            _uiState.update { it.copy(split = it.split.copy(splitWriteOutcome = refused)) }
+            return refused
+        }
         val batch = DualInjectionHelpers.resolvePfiShareWriteBatch(split)
         if (batch.isEmpty()) {
             return recordSplitWrite(BinWriteOutcome.Error("PFI share is not in this definition"))

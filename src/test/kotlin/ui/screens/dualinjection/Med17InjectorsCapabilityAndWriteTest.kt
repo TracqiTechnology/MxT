@@ -1,5 +1,7 @@
 package ui.screens.dualinjection
 
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -263,6 +265,76 @@ class Med17InjectorsCapabilityAndWriteTest {
         }
     }
 
+    @Test
+    fun `the port view and the picked map switch stay while the maps are read again`(
+        @TempDir tempDir: Path,
+    ) = runDesktopComposeUiTest(width = 1100, height = 800) {
+        val binFile = tempDir.resolve("reread.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        val gas0 = fakeTableDef("KRKATEPFI Gasoline 0", "Port KRKATEPFI Gasoline 0", "ms/%", 1, 1, zAddress = 0x110)
+        val eth0 = fakeTableDef("KRKATEPFI Ethanol 0", "Port KRKATEPFI Ethanol 0", "ms/%", 1, 1, zAddress = 0x120)
+        val gas1 = fakeTableDef("KRKATEPFI Gasoline 1", "Port KRKATEPFI Gasoline 1", "ms/%", 1, 1, zAddress = 0x130)
+        val eth1 = fakeTableDef("KRKATEPFI Ethanol 1", "Port KRKATEPFI Ethanol 1", "ms/%", 1, 1, zAddress = 0x140)
+        val tables = listOf(gas0 to scalar(0.2384), eth0 to scalar(0.3720), gas1 to scalar(0.2384), eth1 to scalar(0.3720))
+        lateinit var calibration: FakeCalibrationRepository
+        withPage(binFile, tables, DualInjectionSettings(portInjectorFlowRateCcMin = 440.0), { calibration = it }) { binWriter, _ ->
+            onNodeWithTag("map-switch-picker").performClick()
+            onNodeWithTag("map-switch-option-1").performClick()
+            waitForIdle()
+
+            // Between a new BIN and its maps the app holds no tables.
+            calibration.updateState { it.copy(tables = emptyList()) }
+            waitForIdle()
+            calibration.updateState { it.copy(tables = tables) }
+            waitForIdle()
+
+            onNodeWithTag("med17-port-write-band").assertExists()
+            onAllNodesWithTag("med17-direct-write-band").assertCountEquals(0)
+            onNode(hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()).performClick()
+            waitForIdle()
+            assertEquals(
+                listOf("KRKATEPFI Gasoline 1", "KRKATEPFI Ethanol 1"),
+                binWriter.writtenBatches.single().second.map { it.first.tableName },
+            )
+        }
+    }
+
+    @Test
+    fun `an injector preset fills the size on either injector`(
+        @TempDir tempDir: Path,
+    ) = runDesktopComposeUiTest(width = 1100, height = 800) {
+        val binFile = tempDir.resolve("preset.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        val port = fakeTableDef("KRKATEPFI Gasoline 0", "Port KRKATEPFI Gasoline 0", "ms/%", 1, 1, zAddress = 0x110)
+        val direct = fakeTableDef("KRKATE Gasoline 0", "KRKATE Gasoline 0", "ms/%", 1, 1, zAddress = 0x120)
+        withPage(binFile, listOf(port to scalar(0.2384), direct to scalar(0.0322)), DualInjectionSettings()) { _, _ ->
+            fun size() = onNodeWithTag("med17-injector-flow").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+            fun pick(preset: String) {
+                onNodeWithTag("med17-injector-preset").performScrollTo().performClick()
+                waitForIdle()
+                onNode(hasText(preset, substring = true) and hasClickAction()).performClick()
+                waitForIdle()
+            }
+            pick("Bosch EV14 980")
+            assertEquals("980", size().removeSuffix(".0"))
+            onNodeWithTag("med17-injectors-view-direct").performClick()
+            waitForIdle()
+            pick("DNWA GDI")
+            assertEquals("1333", size().removeSuffix(".0"))
+        }
+    }
+
+    @Test
+    fun `a definition without the injector constant says which map is missing`(
+        @TempDir tempDir: Path,
+    ) = runDesktopComposeUiTest(width = 1100, height = 800) {
+        val binFile = tempDir.resolve("empty.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        val other = fakeTableDef("Some other map", "Some other map", "-", 1, 1, zAddress = 0x110)
+        withPage(binFile, listOf(other to scalar(1.0)), DualInjectionSettings()) { _, _ ->
+            onNodeWithTag("med17-missing-definition").assertExists()
+            // Once on the page and once beside the write button.
+            onAllNodes(hasText("KRKATE_GDI is not in this definition")).assertCountEquals(2)
+        }
+    }
+
     private fun scalar(value: Double) = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(value)))
 
     /** Med17 Injectors over [tables], with an open Rev. 1 draft. */
@@ -270,6 +342,7 @@ class Med17InjectorsCapabilityAndWriteTest {
         binFile: File,
         tables: List<Pair<TableDefinition, Map3d>>,
         dual: DualInjectionSettings,
+        calibration: (FakeCalibrationRepository) -> Unit = {},
         block: ComposeUiTest.(FakeBinWriteGateway, FakeCarSettingsRepository) -> Unit,
     ) {
         val cal = FakeCalibrationRepository(
@@ -280,6 +353,7 @@ class Med17InjectorsCapabilityAndWriteTest {
                 mapSource = binFile,
             ),
         )
+        calibration(cal)
         val draft = Draft(carId = "c-page", number = 1, parent = 0, binFile = binFile, createdAt = Instant.EPOCH)
         val binWriter = FakeBinWriteGateway(WriteTarget.ToDraft(draft))
         val settings = FakeCarSettingsRepository(

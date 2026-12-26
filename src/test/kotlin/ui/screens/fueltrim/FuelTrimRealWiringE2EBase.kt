@@ -1,5 +1,7 @@
 package ui.screens.fueltrim
 
+import replay.pickMapSwitch
+import replay.writeFuelTrim
 import replay.gridCellText
 import replay.selectGridCell
 import replay.showView
@@ -10,7 +12,6 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
@@ -282,6 +283,9 @@ abstract class FuelTrimRealWiringE2EBase {
                 )
             }
 
+            // The filter breakdown is under the Samples view.
+            showView("samples")
+
             // Per-filter breakdown: these contamination filter channels are absent
             // from this log — that exact wording is the assertion.
             onNodeWithTag("fuel-trim-filter-stats").performScrollTo()
@@ -301,19 +305,11 @@ abstract class FuelTrimRealWiringE2EBase {
                 "no additive-adaptation marks when rka_w is logged"
             )
 
-            // Bulk apply: default selection is every rk_w table.
-            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (${rkwTables.size}) to Rev. 1 draft")
-            onNodeWithTag("fuel-trim-bulk-apply").performClick()
-            waitUntil(timeoutMillis = 300_000) {
-                onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->
-                    node.config.getOrNull(SemanticsProperties.Text)
-                        ?.any { it.text.startsWith("✓ Applied corrections to") } == true
-                }
-            }
-            onNodeWithTag("fuel-trim-bulk-status")
-                .assertTextEquals("✓ Applied corrections to ${rkwTables.size} table(s)")
+            // Write every rk_w table: "All N tables", then the band's button.
+            showView("draft")
+            onNodeWithTag("map-switch-all").performClick()
+            waitForIdle()
+            writeFuelTrim(rkwTables.size)
 
             // Bytes on disk: every rk_w table corrected per the oracle grid.
             verifyBinAgainstOracle(CORR_2023, appliedTables = rkwTables, untouchedTables = emptyList())
@@ -321,6 +317,9 @@ abstract class FuelTrimRealWiringE2EBase {
             // The app's own re-parse (BinParser.init()'s write-event collector)
             // must refresh the Input table with the corrected value.
             val correctedInput = String.format(java.util.Locale.ROOT, "%.3f", input.zAxis[0][3] * (1.0 + CORR_2023.getValue(0 to 3) / 100.0))
+            onNodeWithTag("map-switch-all").performClick()
+            waitForIdle()
+            pickMapSwitch(0) // the input table is map switch 0's
             selectGridCell(0, 3)
             waitUntil(timeoutMillis = 120_000) {
                 onAllNodesWithTag("fuel-trim-inspector-in-draft").fetchSemanticsNodes().any { node ->

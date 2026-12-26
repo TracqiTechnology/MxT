@@ -1,5 +1,7 @@
 package ui.screens.dualinjection
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,8 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import data.project.draft.WriteTarget
-import data.project.revLabel
 import di.rememberDualInjectionViewModel
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
@@ -72,7 +72,7 @@ fun Med17PfiShareScreen(
     val vm = viewModel ?: rememberDualInjectionViewModel()
     val state by vm.uiState.collectAsState()
     val writeTarget = rememberWriteTarget()
-    val currentRevLabel = (writeTarget as? WriteTarget.ToDraft)?.label ?: revLabel(0)
+    val currentRevLabel = shownRevisionLabel(writeTarget)
     val split = state.split
     val colors = TqTheme.colors
     val toolLogs = rememberToolLogs(LogTool.DUAL_INJECTION)
@@ -117,7 +117,6 @@ fun Med17PfiShareScreen(
         state.binReading || state.rereadPending -> "Waiting for the BIN to re-read"
         !split.hasDefinition -> "PFI share is not in this definition"
         split.hasLogError -> split.logStatus
-        split.errorMessage != null -> "No suggested table: ${split.errorMessage}"
         else -> null
     }
 
@@ -144,8 +143,15 @@ fun Med17PfiShareScreen(
                                 value = split.targetDiOnTimeMs,
                                 onValueChange = vm::updateTargetDiOnTime,
                                 trailing = { Text("ms", style = TqTheme.typography.bodySmall, color = colors.text3) },
-                                modifier = Modifier.width(104.dp).testTag("pfi-target-di-ms"),
+                                modifier = Modifier.width(104.dp).testTag("pfi-target-di-ms").semantics { contentDescription = "Target DI on-time" },
                             )
+                        }
+                        // Here and not as the band's reason, which would take the field that holds the typo with it.
+                        split.errorMessage?.let { error ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StatusDot(StatusKind.Warn, size = 8.dp)
+                                Text("No suggested table: $error", style = TqTheme.typography.bodySmall, color = colors.text2)
+                            }
                         }
                         MapSwitchPicker(
                             switches = split.switches,

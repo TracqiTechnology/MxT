@@ -117,7 +117,8 @@ internal object PfiLogRefiner {
     fun resolveBinKrkateContext(
         maps: List<Pair<TableDefinition, Map3d>>,
         logData: Map<Header, List<Double>>? = null,
-        minThrottlePercent: Double = 80.0
+        minThrottlePercent: Double = 80.0,
+        selectedSwitch: Int? = null
     ): BinKrkateContext? {
         if (maps.isEmpty()) return null
 
@@ -158,10 +159,11 @@ internal object PfiLogRefiner {
             return found?.second?.zAxis?.firstOrNull()?.firstOrNull()
         }
 
-        val pfiGas = readScalar(pickSlot(pfiSlots.gasolineSlots, mapSw)) ?: findNativeScalar(isGdi = false)
-        val pfiEth = readScalar(pickSlot(pfiSlots.ethanolSlots, mapSw))
-        val gdiGas = readScalar(pickSlot(gdiSlots.gasolineSlots, mapSw)) ?: findNativeScalar(isGdi = true)
-        val gdiEth = readScalar(pickSlot(gdiSlots.ethanolSlots, mapSw))
+        val slot = selectedSwitch ?: mapSw
+        val pfiGas = readScalar(pickSlot(pfiSlots.gasolineSlots, slot)) ?: findNativeScalar(isGdi = false)
+        val pfiEth = readScalar(pickSlot(pfiSlots.ethanolSlots, slot))
+        val gdiGas = readScalar(pickSlot(gdiSlots.gasolineSlots, slot)) ?: findNativeScalar(isGdi = true)
+        val gdiEth = readScalar(pickSlot(gdiSlots.ethanolSlots, slot))
 
         if (pfiGas == null && pfiEth == null && gdiGas == null && gdiEth == null) return null
 
@@ -176,7 +178,7 @@ internal object PfiLogRefiner {
         val hasDs1Slots = pfiSlots.hasSlots || gdiSlots.hasSlots
         val desc = buildString {
             if (hasDs1Slots) {
-                append("DS1 Map Switch ${mapSw ?: 0}")
+                append("DS1 Map Switch ${slot ?: 0}")
                 if (ethPct != null && (pfiEth != null || gdiEth != null)) {
                     append(String.format(java.util.Locale.ROOT, " (E%.1f%% blend)", ethPct))
                 } else if (pfiEth != null || gdiEth != null) {
@@ -191,7 +193,7 @@ internal object PfiLogRefiner {
         }
 
         return BinKrkateContext(
-            mapSwitchIndex = mapSw,
+            mapSwitchIndex = slot,
             ethanolPercent = ethPct,
             pfiGasKrkate = pfiGas,
             pfiEthKrkate = pfiEth,

@@ -288,29 +288,20 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         return mean
     }
 
-    /** The map-switch copies of [native]: exactly [count] of them, each scaled by [factor], and nothing else. */
-    fun scaledCopies(step: String, map: String, native: RawXdf.Table, before: ByteArray, after: ByteArray, count: Int, factor: Double, fuel: String) {
-        val copies = Regex("KRKATE${if (map.endsWith("PFI")) "PFI" else ""} $fuel \\d+ .*")
-        val changed = xdf.tables.filter { it.z.address != null && it.z.address != native.z.address && it.z.values(before) != it.z.values(after) }.distinctBy { it.z.address }
-        assertEquals(count, changed.size, "$pair ${tune.word}: $step: the chip says $count copies, the BIN has ${changed.size} changed: ${changed.map { it.name }}")
-        for (t in changed) {
-            val old = t.z.values(before)[0][0]; val new = t.z.values(after)[0][0]
-            assertTrue(copies.matches(t.description.trim()), "$pair ${tune.word}: $step changed ${t.name} (${t.description}), which is no $map copy for $fuel")
-            assertEquals(old * factor, new, t.z.oneCount(before) * 1.01 + 1e-6, "$pair ${tune.word}: $step: ${t.name}")
-        }
-        wrote(step, "$map x $count", changed.first(), before, after, direction = -tune.sign, shares = changed)
-    }
+    /** The [fuel] map-switch slots of the injector constant [native], by their descriptions. */
+    fun slots(native: String, fuel: String): List<RawXdf.Table> =
+        xdf.tables.filter { Regex("$native $fuel \\d+ .*").matches(it.description.trim()) }.distinctBy { it.z.address }
 
-    /** The map-switch slots of the injector constant [native]: every gasoline slot holds [e0], every ethanol slot [e100], and nothing else moved. */
-    fun filledSlots(step: String, native: String, before: ByteArray, after: ByteArray, gasoline: Int, e0: Double, ethanol: Int, e100: Double) {
+    /** The constant [table] and every map-switch slot of [native]: the constant and the gasoline slots hold [e0], the ethanol slots [e100]. */
+    fun injectorWrite(step: String, native: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, e0: Double, e100: Double, direction: Int) {
         assertTrue(e100 / e0 in 1.3..1.8, "$pair ${tune.word}: $step: ethanol needs about 1.5 times the fuel, not ${e100 / e0}")
-        val slots = listOf(Triple("Gasoline", gasoline, e0), Triple("Ethanol", ethanol, e100)).flatMap { (fuel, count, value) ->
-            val tables = xdf.tables.filter { Regex("$native $fuel \\d+ .*").matches(it.description.trim()) }.distinctBy { it.z.address }
-            assertEquals(count, tables.size, "$pair ${tune.word}: $step: $fuel slots of $native on screen and in the definition")
+        val copies = listOf("Gasoline" to e0, "Ethanol" to e100).flatMap { (fuel, value) ->
+            val tables = slots(native, fuel)
+            assertEquals(10, tables.size, "$pair ${tune.word}: $step: $fuel slots of $native in the definition")
             for (t in tables) assertEquals(value, t.z.values(after)[0][0], t.z.oneCount(after) * 0.51 + 5.1e-5, "$pair ${tune.word}: $step: ${t.name}")
             tables
         }
-        wrote(step, "$native x ${slots.size}", slots.first { it.z.values(before) != it.z.values(after) }, before, after, direction = 0, shares = slots)
+        wrote(step, "$native x ${copies.size + 1}", table, before, after, direction = direction, shares = copies)
     }
 
     /**

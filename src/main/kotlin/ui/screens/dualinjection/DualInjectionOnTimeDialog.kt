@@ -1,5 +1,7 @@
 package ui.screens.dualinjection
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +29,6 @@ import ui.components.MapTable
 import ui.components.tq.Kicker
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
-import ui.components.tq.TqPrimaryButton
 import ui.components.tq.TqSegmented
 import ui.theme.TqTheme
 import java.util.Locale
@@ -111,12 +112,12 @@ private fun PointInputs(split: SplitCalculatorTabState, vm: DualInjectionViewMod
 
 @Composable
 private fun PressureInputs(split: SplitCalculatorTabState, vm: DualInjectionViewModel) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(
-            checked = split.pressureAlreadyCompensated,
-            onCheckedChange = vm::setPressureAlreadyCompensated,
-            modifier = Modifier.testTag("pfi-pressure-compensated"),
-        )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.toggleable(split.pressureAlreadyCompensated, role = Role.Checkbox, onValueChange = vm::setPressureAlreadyCompensated)
+            .testTag("pfi-pressure-compensated"),
+    ) {
+        Checkbox(checked = split.pressureAlreadyCompensated, onCheckedChange = null, modifier = Modifier.padding(12.dp))
         Text("KRKATE already pressure-compensated", style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text)
     }
     if (split.pressureAlreadyCompensated) return
@@ -149,10 +150,11 @@ private fun PressureInputs(split: SplitCalculatorTabState, vm: DualInjectionView
 @Composable
 private fun CalculateAtPoint(split: SplitCalculatorTabState, vm: DualInjectionViewModel) {
     val colors = TqTheme.colors
-    TqPrimaryButton(
+    // Outline: the dialog's one primary button is Done.
+    TqOutlineButton(
         text = "Calculate at RPM",
         onClick = vm::calculateAtRpm,
-        small = true,
+        size = TqButtonSize.SMALL,
         modifier = Modifier.testTag("pfi-calculate"),
     )
     (split.calculatorError ?: split.errorMessage)?.let {
@@ -184,7 +186,7 @@ private fun RpmSweep(split: SplitCalculatorTabState, vm: DualInjectionViewModel)
                 MonoText(header, color = colors.text2, modifier = Modifier.weight(weights[i]))
             }
         }
-        HorizontalDivider(color = colors.grid)
+        HorizontalDivider(color = colors.rowLine)
         for (row in split.sweepRows) {
             val statusColor = statusColor(row.status)
             val pfiColor = if (row.status == InjectorStatus.PFI_NEAR_LIMIT) statusColor else colors.text

@@ -1,5 +1,7 @@
 package ui.screens.dualinjection
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,9 +29,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import data.project.draft.WriteTarget
-import data.project.revLabel
 import di.rememberDualInjectionViewModel
+import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.presets.EnginePresets
 import domain.model.presets.FuelPresets
@@ -84,7 +85,7 @@ fun Med17InjectorsScreen(
     val vm = viewModel ?: rememberDualInjectionViewModel()
     val state by vm.uiState.collectAsState()
     val writeTarget = rememberWriteTarget()
-    val currentRevLabel = (writeTarget as? WriteTarget.ToDraft)?.label ?: revLabel(0)
+    val currentRevLabel = shownRevisionLabel(writeTarget)
     val revLabelUpper = currentRevLabel.uppercase(Locale.ROOT)
 
     val availableViews = remember(state.hasPortInjection) {
@@ -99,10 +100,8 @@ fun Med17InjectorsScreen(
         }
     }
     var selectedView by remember(initialView) { mutableStateOf(initialView) }
+    // The picked view stays: while a BIN is read again there are no maps, and so no port views.
     val activeView = if (selectedView in availableViews) selectedView else availableViews.first()
-    LaunchedEffect(availableViews) {
-        if (selectedView !in availableViews) selectedView = availableViews.first()
-    }
 
     LaunchedEffect(state.port.writeOutcome) {
         if (state.port.writeOutcome is BinWriteOutcome.Success) {
@@ -462,11 +461,12 @@ private fun FuelRow(label: String, unit: String, fields: List<FuelField>) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, style = TqTheme.typography.bodyMedium, color = colors.text2, modifier = Modifier.weight(1.1f))
-        fields.forEach { field ->
+        fields.forEachIndexed { index, field ->
             TqPillField(
                 value = field.value,
                 onValueChange = field.onValueChange,
-                modifier = Modifier.weight(1f).testTag(field.tag),
+                // The column head names the fuel on screen; a screen reader needs it on the field.
+                modifier = Modifier.weight(1f).testTag(field.tag).semantics { contentDescription = "$label ${if (index == 0) "E0" else "E100"}" },
             )
         }
         Text(unit, style = TqTheme.typography.bodySmall, color = colors.text3, modifier = Modifier.width(36.dp))
@@ -497,7 +497,6 @@ private fun InjectorSpecsPlate(
 
     Plate(
         modifier = Modifier.fillMaxWidth(),
-        variant = PlateVariant.Highlighted,
         contentPadding = PaddingValues(20.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -622,7 +621,7 @@ private fun AdjustmentsDialog(
             onValueChange = vm::setInjectorOffset,
             valueRange = -25f..25f,
             steps = 49,
-            modifier = Modifier.testTag("med17-offset-slider"),
+            modifier = Modifier.testTag("med17-offset-slider").semantics { contentDescription = "Injector offset" },
         )
         if (nativeOnly) {
             Text("Ethanol E${fuel.blendPercent}", style = TqTheme.typography.bodyMedium, color = colors.text)
@@ -631,7 +630,7 @@ private fun AdjustmentsDialog(
                 onValueChange = { vm.applyFuelBlend((it / 5f).roundToInt() * 5) },
                 valueRange = 0f..100f,
                 steps = 19,
-                modifier = Modifier.testTag("med17-blend-slider"),
+                modifier = Modifier.testTag("med17-blend-slider").semantics { contentDescription = "Ethanol blend" },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DialogField("E0 density (g/cc)", fuel.e0Density, vm::updateE0Density, Modifier.weight(1f), "med17-e0-density")
@@ -668,7 +667,7 @@ private fun LabeledPillRow(
         TqPillField(
             value = value,
             onValueChange = onValueChange,
-            modifier = Modifier.weight(1f).testTag(fieldTag),
+            modifier = Modifier.weight(1f).testTag(fieldTag).semantics { contentDescription = label },
         )
         Text(
             text = unit,
@@ -710,7 +709,7 @@ private fun DeadTimeContent(
                         value = port.tvubPairs,
                         onValueChange = vm::updatePortTvubPairs,
                         placeholder = "10:1.45, 12:1.12, 14:0.88, 16:0.74",
-                        modifier = Modifier.fillMaxWidth().testTag("med17-tvub-pairs"),
+                        modifier = Modifier.fillMaxWidth().testTag("med17-tvub-pairs").semantics { contentDescription = "Voltage and dead time pairs" },
                     )
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -720,7 +719,7 @@ private fun DeadTimeContent(
                         onValueChange = vm::updatePortTvub14v,
                         placeholder = "0.88",
                         trailing = { Text("ms", style = TqTheme.typography.bodySmall, color = colors.text3) },
-                        modifier = Modifier.fillMaxWidth().testTag("med17-tvub-14v"),
+                        modifier = Modifier.fillMaxWidth().testTag("med17-tvub-14v").semantics { contentDescription = "Dead time at 14 V" },
                     )
                 }
             }

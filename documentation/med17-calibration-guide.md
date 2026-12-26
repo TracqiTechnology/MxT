@@ -113,6 +113,8 @@ flow at reference = rated flow × sqrt(reference pressure / rated pressure)
 The reference pressure belongs to the ECU and is not an input. The stock direct injectors flow 1077 cc/min
 (DAZA) and 1333 cc/min (DNWA) at 100 bar, which gives the `KRKATE_GDI` the stock files hold.
 
+The DNWA port constant in the stock file is about 4 % above what 145 cc/min gives, so a port injector swap calculated from the injector size starts about 4 % leaner than scaling the stock value would, and Fuel Trim or the offset corrects it.
+
 ### Two fuels
 
 The band holds two values, for E0 and for E100. On a DS1 file **Map switch** picks the gasoline and ethanol slot
@@ -194,6 +196,8 @@ The FuelTrimAnalyzer works as follows:
 4. **Apply:** The corrected `rk_w` value adds the learned percentage delta onto the base `rk_w` (or DS1 `rkw` trim) cell — positive correction adds fuel, negative removes it, with optional **Smooth Neighbors** blending for sparse adjacent cells
 5. **Flag warnings:** Cells where the trim correction exceeds +/-3% (and cells hitting binary encoding limits or unlogged neighbors) are flagged with diagnostic warnings and sample counts
 
+Every written table is corrected from its own words in the base revision, not from the configured table's. The base is the revision the draft starts from. The logs must come from that revision.
+
 ### What to Log (DS1)
 
 | Signal | Purpose |
@@ -210,9 +214,11 @@ Log at a variety of RPM and load conditions — idle, cruise, part-throttle, lig
 1. Select the `rk_w` map definition in **Setup** under Map Definitions
 2. Open the **Fuel Trim** tab (shown on MED17 cars)
 3. The tab reads the revision's DS1 logs; use **Import logs into Rev. 0…** or **Change logs** in the logs bar to choose them
-4. Review the per-bin average trims — look for systematic patterns (e.g., consistently rich at high RPM, lean at low load)
-5. Review the corrected `rk_w` output map
-6. Write the corrected cells into the draft with the **Write … cells to Rev. 1 draft** button. **Bulk Apply to Multiple rk_w Tables** applies the same correction to the other DS1 map-switch tables
+4. Look through the views. **Proposed** is the corrected map, **In Rev. n** is what the draft holds now, **Change** is the proposal against the base revision. **Samples** shows the sample count of each cell and whether it was corrected, stayed within the threshold (3% by default) or had too few samples
+5. Select a cell to see its old and new value and the reason. **Keep Rev. n** leaves that cell at the base value in every table that is written
+6. Set the filters with **Filter…** in the Samples view
+7. In the write band pick the map switch (its HO1 to HO3 gasoline and ethanol tables are written together; the picker starts on the switch the log ran on), or tick **All n tables**. A BIN without switch copies has no picker and all its `rk_w` tables are written
+8. Press **Write n tables to Rev. n**. The write goes into the draft at once, as one batch: if any table cannot take its values, nothing is written. Erased tables (0xFFFF) are skipped and named
 
 <img src="/documentation/images/med17/fuel_trim_med17.png" alt="Fuel Trim: corrections from DS1 logs on the rk_w grid, ready to write to the draft" width="800">
 

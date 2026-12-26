@@ -951,22 +951,11 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
     captureScreen("workflow/med17-calibration.png") { AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFLMIOP") }
     captureScreen("med17/fueling_med17.png") { AppBehindDialog(CalibrationStepId.INJECTORS) }
 
-    // Dual Injection: Port Injector tab (scaled constant computed)
-    captureInteractive(
-        filename = "med17/dual_injection_port.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            // Stock Port Injector has 3 fields (already populated from preset/defaults); New Port Injector has fields 3, 4, 5
-            scene.setEditableField(3, "980", frame)
-            scene.setEditableField(4, "4.0", frame)
-            scene.setEditableField(5, "0.85", frame)
-            scene.clickText("Calculate Port KRKATE Scale Factor", frame)
-            renderFor(scene, 500) { frame[0]++ }
-        },
-    ) {
+    // Injectors: the direct injector view with the stock injector picked
+    captureScreen("med17/dual_injection_port.png") {
         val navState = carNavState()
-        navState.dualInjectionTab = 0
-        navState.openStep(CalibrationStepId.INJECTORS, "Dual Injection")
+        navState.dualInjectionTab = 1
+        navState.openStep(CalibrationStepId.INJECTORS)
         MxTApp(navState)
     }
 
@@ -1002,7 +991,7 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
         AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFZW")
     }
 
-    // WOT DS1 logs: Dual Injection Split Calculator + PLSOL (Load, Airflow, Power) + Optimizer (Signal chain & Boost Control)
+    // WOT DS1 logs: PFI Share + PLSOL (Load, Airflow, Power) + Optimizer (Signal chain & Boost Control)
     val med17LogDir = File("example/med17/logs/aggressive-tune")
     val med17WotLogs = logFiles(med17LogDir.path)
     useLogs(med17WotLogs)
@@ -1279,16 +1268,16 @@ private fun captureInteractive(
     println(" done")
 }
 
-private fun captureAfterTaps(
+private fun captureAfterClicks(
     filename: String,
     width: Int,
     height: Int,
-    taps: List<Pair<Float, Float>>,
-    fontScale: Float = 1f,
+    fontScale: Float,
     loadData: () -> Unit,
+    interact: (ImageComposeScene, IntArray) -> Unit,
     content: @Composable () -> Unit
 ) {
-    print("Capturing $filename (${taps.size} taps)...")
+    print("Capturing $filename...")
     loadData()
     val scene = ImageComposeScene(width, height, density = Density(1f, fontScale)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
@@ -1297,7 +1286,7 @@ private fun captureAfterTaps(
     }
     val frame = intArrayOf(0)
     renderFor(scene, 6000) { frame[0]++ }
-    for ((x, y) in taps) tap(scene, x, y, frame)
+    interact(scene, frame)
     repeat(30) { scene.render((frame[0]++) * 16_000_000L) }
     val image = scene.render(800_000_000L + frame[0] * 16_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename to PNG")
@@ -1310,20 +1299,28 @@ private fun captureAfterTaps(
 private fun captureFuelTrimGrid() {
     println("\n--- Fuel trim grid (narrow/ test captures) ---")
     val log = File("example/med17/logs/2024-10-25_17.50.39_log.csv")
-    fun scene(name: String, width: Int, height: Int, fontScale: Float, vararg taps: Pair<Float, Float>) =
-        captureAfterTaps("narrow/med17_fuel_trim_$name.png", width, height, taps.toList(), fontScale, loadData = { useLogs(listOf(log)) }) {
+    fun scene(name: String, width: Int, height: Int, fontScale: Float, view: String, cell: Pair<Int, Int>? = null) =
+        captureAfterClicks(
+            filename = "narrow/med17_fuel_trim_$name.png",
+            width = width,
+            height = height,
+            fontScale = fontScale,
+            loadData = { useLogs(listOf(log)) },
+            interact = { scene, frame ->
+                scene.clickTextInTag("fuel-trim-views", view, frame, exact = false)
+                cell?.let { (row, col) -> scene.clickTag("fuel-trim-grid-cell-$row-$col", frame) }
+            },
+        ) {
             val navState = carNavState()
             navState.openStep(CalibrationStepId.FUEL_TRIM)
             MxTApp(navState)
         }
-    with(FuelTrimTaps) {
-        for ((view, tapView) in listOf("r0" to normal.r0, "draft" to normal.draft, "change" to normal.change)) {
-            scene("grid_${view}_corrected", 1440, 1000, 1f, tapView, normal.cell(5, 5))
-        }
-        scene("grid_change_too_few", 1440, 1000, 1f, normal.change, normal.cell(5, 6))
-        scene("grid_1280x800", 1280, 800, 1f, normal.change)
-        scene("inspector_1280_font1.5", 1280, 1250, 1.5f, font15.change, font15.cell(5, 6))
+    for ((name, view) in listOf("r0" to "In Rev", "draft" to "Proposed", "change" to "Change")) {
+        scene("grid_${name}_corrected", 1440, 1000, 1f, view, 5 to 5)
     }
+    scene("grid_change_too_few", 1440, 1000, 1f, "Change", 5 to 6)
+    scene("grid_1280x800", 1280, 800, 1f, "Change")
+    scene("inspector_1280_font1.5", 1280, 1250, 1.5f, "Change", 5 to 6)
 }
 
 private object Ldrpid {
@@ -1335,15 +1332,6 @@ private object Ldrpid {
         File("example/med17/logs/2023-05-19_21.31.12_log.csv"),
         File("example/med17/logs/2024-10-25_17.50.39_log.csv"),
     )
-}
-
-private object FuelTrimTaps {
-    class Layout(val r0: Pair<Float, Float>, val draft: Pair<Float, Float>, val change: Pair<Float, Float>, val firstCell: Pair<Float, Float>)
-
-    val normal = Layout(272f to 222f, 334f to 222f, 409f to 222f, 340f to 312f)
-    val font15 = Layout(276f to 264f, 350f to 264f, 446f to 264f, 338f to 369f)
-
-    fun Layout.cell(row: Int, col: Int): Pair<Float, Float> = (firstCell.first + 56f * col) to (firstCell.second + 32f * row)
 }
 
 /** LDRPID on the open car's draft with [logs]: clicks "PID analysis". */

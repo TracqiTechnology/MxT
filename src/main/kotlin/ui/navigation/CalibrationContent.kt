@@ -113,7 +113,9 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         initialKrkteGdi = navState.dualInjectionKrkteGdi,
                         onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                     )
-                    CalibrationStepId.FUEL_TRIM -> FuelTrimScreen()
+                    CalibrationStepId.FUEL_TRIM -> FuelTrimScreen(
+                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                    )
                     CalibrationStepId.CLOSED_LOOP -> ClosedLoopScreen(
                         initialTab = navState.closedLoopTab,
                         initialCorrectionSubTab = navState.closedLoopCorrectionSubTab,

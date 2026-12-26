@@ -158,16 +158,21 @@ object Med17InjectorCalculator {
         directInjectorFlowCcMin: Double? = null,
         gdiKrkateMsPerPct: Double? = null,
     ): Double {
+        // The definition says which engine it is. A project names its BIN R1.bin, and an upgraded injector changes
+        // the flow and KRKATE, so those count only when the definition has neither marker.
+        fun hasMain(marker: String) = tables.any { (def, _) ->
+            def.tableName.contains(marker, ignoreCase = true) && def.tableName.contains("(MAIN)", ignoreCase = true)
+        }
+        if (hasMain("Ignition GDI+-PFI") || tables.any { (def, _) -> def.tableName.contains("DNWA", ignoreCase = true) }) {
+            return DNWA_TARGET_DI_ON_TIME_MS
+        }
+        if (hasMain("Ignition GDI ex cam control")) return DAZA_TARGET_DI_ON_TIME_MS
+
         val nameHint = binFileName?.uppercase().orEmpty()
         val isDnwaByName = "DNWA" in nameHint || "404H" in nameHint || "404L" in nameHint
         val isDazaByName = "DAZA" in nameHint || "404E" in nameHint || "404A" in nameHint || "404G" in nameHint || "404J" in nameHint
-        val hasDnwaTables = tables.any { (def, _) ->
-            val combined = "${def.tableName} ${def.tableDescription}"
-            combined.contains("GDI+-PFI MAIN", ignoreCase = true) ||
-                combined.contains("DNWA", ignoreCase = true)
-        }
         return when {
-            isDnwaByName || hasDnwaTables -> DNWA_TARGET_DI_ON_TIME_MS
+            isDnwaByName -> DNWA_TARGET_DI_ON_TIME_MS
             isDazaByName -> DAZA_TARGET_DI_ON_TIME_MS
             directInjectorFlowCcMin != null && directInjectorFlowCcMin >= 1200.0 -> DNWA_TARGET_DI_ON_TIME_MS
             gdiKrkateMsPerPct != null && gdiKrkateMsPerPct in 0.005..0.029 -> DNWA_TARGET_DI_ON_TIME_MS

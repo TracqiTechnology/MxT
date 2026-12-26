@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -258,7 +259,6 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             val imported = importOnTool(chooser, listOf(log))
             assertTrue(imported.any { it.startsWith("Imported ") }, imported.toString())
             awaitTag("fuel-trim-status", 60_000L) { it.startsWith("✓ Loaded 1 file(s)") }
-            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
             waitForIdle()
             assertTrue(original.contentEquals(draft.readBytes()), "Initial draft differs from input")
             checkDraft(draft, tables)
@@ -269,11 +269,13 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
     @Test
     fun quickSelectMapSwitchChangesOnlyTheSixtySwitchedTables() = withBulkDraft { draft, tables ->
         val before = draft.readBytes()
-        onNodeWithText("Select All").performScrollTo().performClick()
-        onNodeWithTag("fuel-trim-bulk-apply").assertTextEquals("Apply to Selected (0) to Rev. 1 draft")
-        onNodeWithText("All MAP Switch").performScrollTo().performClick()
-        onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().performClick()
-        awaitTag("fuel-trim-bulk-status", 120_000L) { it.startsWith("✓") || it.startsWith("⚠") }
+        // Map switch 0 to 9 in turn: the sixty switched tables, never a native one.
+        for (switch in 0..9) {
+            onNodeWithTag("map-switch-picker").performClick()
+            onNodeWithTag("map-switch-option-$switch").performClick()
+            waitForIdle()
+            writeFuelTrim(6)
+        }
         val after = draft.readBytes()
         val switched = (0..9).flatMap(::switchNames).toSet()
         val selected = tables.filter { it.tableDefinition.tableName in switched }
@@ -285,25 +287,26 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             before.copyInto(after, start, start, start + 512)
         }
         assertTrue(before.contentEquals(after), "A native table or unrelated byte changed")
-        assertEquals("✓ Applied corrections to 60 table(s)", tagText("fuel-trim-bulk-status"))
     }
 
     @Test
     fun nativeOnlyDraftDoesNotOfferMapSwitchTargets() {
         val (xdf, bin) = ALL_MED17_CORPUS.first { it.first.contains("/404H/") }
         withBulkDraft(xdf, bin) { _, _ ->
-            onNodeWithText("All MAP Switch").assertDoesNotExist()
-            onNodeWithTag("fuel-trim-select-mode-active-switch").assertDoesNotExist()
-            onNodeWithText("All Native").performScrollTo().performClick()
-            onNodeWithTag("fuel-trim-bulk-apply").assertTextEquals("Apply to Selected (0) to Rev. 1 draft")
+            onNodeWithTag("map-switch-picker").assertDoesNotExist()
+            onNodeWithTag("map-switch-all").assertDoesNotExist()
+            awaitFuelTrimWrite()
+            onNode(fuelTrimWriteButton("Write 3 tables to Rev. 1")).assertExists()
         }
     }
 
     @Test
     fun rejectedBulkApplyLeavesAllSixtyThreeTablesUntouched() = withBulkDraft(seedOverflow = true) { draft, tables ->
         val before = draft.readBytes()
-        onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-            .assertTextEquals("Apply to Selected (63) to Rev. 1 draft").performClick()
+        onNodeWithTag("map-switch-all").performClick()
+        waitForIdle()
+        awaitFuelTrimWrite()
+        onNode(fuelTrimWriteButton("Write 63 tables to Rev. 1")).performClick()
         awaitTag("fuel-trim-bulk-status", 120_000L) { it.startsWith("✓") || it.startsWith("⚠") }
         val status = tagText("fuel-trim-bulk-status")
         assertTrue(status.startsWith("⚠ 0 succeeded, 1 failed"), status)
@@ -341,12 +344,14 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             assertTrue("bins with corrections" in statusAt5, "Default 5% outlier tolerance must produce corrections: '$statusAt5'")
 
             // Open Analysis Settings -> verify explicit non-cap hint is visible and test 5% vs 25%
-            onNodeWithText("Analysis Settings").performScrollTo().performClick()
+            click("fuel-trim-view-samples")
+            onNodeWithTag("fuel-trim-filter-open").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Outlier tolerance (±%, not a cap)").assertExists("the field must say that the tolerance is no correction cap")
 
             // Read corrections from the displayed Change grid at default 5%: must see full ~-20% pull & ~+13.5% add
             // (UI renders Unicode minus '−' U+2212; NEVER capped at 5% and NEVER dropped to 0%!)
+            click("fuel-trim-filter-dialog-done")
             click("fuel-trim-view-change")
             waitForIdle()
             val textsAt5 = allTexts()
@@ -364,6 +369,9 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             )
 
             // Raise Outlier tolerance to 25% and Apply Settings -> must succeed cleanly too
+            click("fuel-trim-view-samples")
+            onNodeWithTag("fuel-trim-filter-open").performScrollTo().performClick()
+            waitForIdle()
             onNodeWithTag("fuel-trim-max-stddev").performScrollTo().performTextReplacement("25.0")
             onNodeWithTag("fuel-trim-apply-settings").performScrollTo().performClick()
             waitForIdle()
@@ -378,17 +386,11 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             val rkwTables = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables)
             assertEquals(63, rkwTables.size, "404E Stage 2 must enumerate all 63 rk_w tables")
 
-            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
+            click("fuel-trim-filter-dialog-done")
+            onNodeWithTag("map-switch-all").performClick()
             waitForIdle()
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (63) to Rev. 1 draft")
-            onNodeWithTag("fuel-trim-bulk-apply").performClick()
-            awaitTag("fuel-trim-bulk-status", 120_000L) { it.startsWith("✓") || it.startsWith("⚠") }
-            assertEquals(
-                "✓ Applied corrections to 63 table(s)",
-                tagText("fuel-trim-bulk-status"),
-                "ALL 63 rk_w tables must succeed with ZERO round-trip failures!"
-            )
+            // "✓ Applied corrections to 63 table(s)": ALL 63 rk_w tables must succeed with ZERO round-trip failures!
+            writeFuelTrim(63)
 
             val afterFirst = r1.readBytes()
             val rkwZRanges = rkwTables.map { it.tableDefinition.zAxis.address until it.tableDefinition.zAxis.address + 512 }
@@ -404,10 +406,9 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             }
             assertEquals(63, changedTables, "All 63 rk_w tables on disk must be updated")
 
-            // Idempotency: applying the exact same logs a second time must produce byte-identical output!
-            onNodeWithTag("fuel-trim-bulk-apply").performClick()
-            awaitTag("fuel-trim-bulk-status", 120_000L) { it.startsWith("✓") || it.startsWith("⚠") }
-            assertEquals("✓ Applied corrections to 63 table(s)", tagText("fuel-trim-bulk-status"))
+            // Idempotency: after the write nothing differs, so there is nothing to write a second time (no compounding)
+            awaitTag("fuel-trim-no-cells", 120_000L) { it == "Nothing to write" }
+            onNode(fuelTrimWriteButton()).assertIsNotEnabled()
             assertContentEquals(afterFirst, r1.readBytes(), "Second bulk apply must be byte-identical (no compounding)")
             assertContentEquals(stockBytes, r0.readBytes(), "R0.bin must stay completely untouched")
         }

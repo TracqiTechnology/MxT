@@ -1,6 +1,10 @@
 package domain.model.pfi
 
+import data.parser.bin.BinParser
+import data.parser.xdf.XdfParser
 import domain.math.map.Map3d
+import support.PrivateTestData
+import support.RequiresPrivateTestData
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -167,5 +171,35 @@ class Med17InjectorCalculatorTest {
         assertEquals(6.0, Med17InjectorCalculator.defaultTargetDiOnTimeMs(directInjectorFlowCcMin = 1077.0))
         assertEquals(5.0, Med17InjectorCalculator.defaultTargetDiOnTimeMs(gdiKrkateMsPerPct = 0.0260))
         assertTrue(abs(Med17InjectorCalculator.defaultTargetDiOnTimeMs(gdiKrkateMsPerPct = 0.0322) - 6.0) < 1e-9)
+    }
+
+    /** The stock tables of [family]; a project names its BIN R1.bin, so the name says nothing. */
+    private fun stockTables(family: String, bin: String) = BinParser.parseToList(
+        PrivateTestData.file("example/med17/$family/$bin").inputStream(),
+        XdfParser.parseToList(PrivateTestData.file("example/med17/$family/${family}_normal.xdf").inputStream()).second,
+    )
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a 404E definition keeps the 6 ms limit with a bigger direct injector`() {
+        val limit = Med17InjectorCalculator.defaultTargetDiOnTimeMs(
+            binFileName = "R1.bin",
+            tables = stockTables("404E", "MED17_1_62_STOCK.bin"),
+            directInjectorFlowCcMin = 1700.0,
+            gdiKrkateMsPerPct = 0.0204,
+        )
+        assertEquals(6.0, limit)
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a 404H definition gives the 5 ms limit whatever the direct injector`() {
+        val limit = Med17InjectorCalculator.defaultTargetDiOnTimeMs(
+            binFileName = "R1.bin",
+            tables = stockTables("404H", "MED17_1_62_STOCK.bin"),
+            directInjectorFlowCcMin = 1077.0,
+            gdiKrkateMsPerPct = 0.0322,
+        )
+        assertEquals(5.0, limit)
     }
 }

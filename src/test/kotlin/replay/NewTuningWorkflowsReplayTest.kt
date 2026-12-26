@@ -6,9 +6,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -335,12 +333,12 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
                 ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile
             }
 
-            // 1) Dual Injection -> Split Calculator -> Reverse PFI Share -> Write PFI_SPLIT_WARM to R1
-            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
-            safeClickText("Split Calculator")
+            // 1) PFI Share -> On-time dialog -> Reverse PFI Share -> write the warm split to R1
+            openStep(CalibrationStepId.PFI_SHARE)
             importOnTool(chooser, listOf(log1))
+            safeClick("pfi-on-time-open")
             // Wait for background DS1 parse to finish (pfi-log-status first shows "Loading...",
-            // then inserts the rail diagnostics & logged-curve cards above the reverse calculator).
+            // then inserts the rail diagnostics & logged-curve cards).
             waitUntil(timeoutMillis = 60_000L) {
                 onAllNodesWithTag("pfi-log-status", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
                     tagText("pfi-log-status").contains("Loaded")
@@ -351,18 +349,13 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             safeClick("pfi-reverse-toggle")
             safeClick("pfi-reverse-bins-extended")
             safeClick("pfi-reverse-calculate")
-            waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodes(hasTestTag("pfi-write-split-warm") and isEnabled(), useUnmergedTree = true)
-                    .fetchSemanticsNodes().isNotEmpty()
-            }
+            safeClick("pfi-on-time-dialog-done")
             val pfiWarmBefore = parseFromDisk(r1, defs).firstOrNull { (d, _) ->
                 d.tableName.equals("PFI_SPLIT_WARM", ignoreCase = true) ||
                     d.tableDescription.contains("InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true)
             }?.second ?: fail("PFI_SPLIT_WARM not found in 404E XDF")
 
-            safeClick("pfi-write-split-warm")
-            confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("pfi-write-split-status") == "Written successfully" }
+            writeInjectorBand("PFI share")
 
             val pfiWarmAfter = parseFromDisk(r1, defs).first { (d, _) ->
                 d.tableName.equals("PFI_SPLIT_WARM", ignoreCase = true) ||
@@ -381,11 +374,10 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = 60_000L) {
                 onAllNodesWithTag("fuel-trim-status", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-            if (onAllNodesWithTag("fuel-trim-include-wot-wideband", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
-                safeClickText("Analysis Settings")
-            }
+            openFuelTrimFilters()
             safeClick("fuel-trim-include-wot-wideband")
             safeClick("fuel-trim-apply-settings")
+            closeFuelTrimFilters()
             waitUntil(timeoutMillis = 60_000L) {
                 onAllNodesWithTag("fuel-trim-status", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }

@@ -74,9 +74,9 @@ import kotlin.test.fail
  *  2. Every write modifies ONLY its exact target regions in `R1.bin` (zero cross-map clobbering
  *     across all 10 sequential writes, and `R0.bin` stays 100% byte-identical to stock/OTS).
  *  3. Real forward dependencies hold:
- *     - Dual Injection Port tab picks up Step 1's newly written `KRKATE_PFI` (`0.078781 ms/%`) and
- *       scales 440 -> 880 cc/min on top of it;
- *     - Split Calculator loads real DS1 `InjSys_facPrtnPfiTar` data and computes FRLFSDP `√ΔP`
+ *     - the second port injector change starts from Step 1's written `KRKATE_PFI` (`0.078781 ms/%`) and
+ *       goes 440 -> 880 cc/min;
+ *     - PFI Share's On-time dialog loads real DS1 `InjSys_facPrtnPfiTar` data and computes FRLFSDP `√ΔP`
  *       on-times using Step 2's written `KRKTE_PFI` and `KRKTE_GDI`;
  *     - Fuel Trim applies FR-filtered `rk_w` corrections to all 63 tables (z-only) and reverts one
  *       kept cell `(5,5)` back to `R0`;
@@ -110,7 +110,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         // Step 2b: Dual Injection Direct 380 -> 570 cc/min (x2/3) on stock 3087 -> raw 2058 = 0x080A -> 0.021437 ms/%
         val PFI_440_BYTES = listOf(0x8B, 0x1D)
         val PFI_880_BYTES = listOf(0xC5, 0x0E)
-        val GDI_570_BYTES = listOf(0x0A, 0x08)
+        val GDI_1615_BYTES = listOf(0x0C, 0x08)
 
         // Step 4: PLSOL FR curve at log WOT means 1002.4 / 30.2 / 0.1045 / 336.1
         val PLSOL_MEANS_HPA = listOf(814.569, 1293.038, 1771.507)
@@ -248,8 +248,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 // Verify R0 read-only guard before draft creation
                 openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                openStep(CalibrationStepId.INJECTORS, "Fueling")
-                onNode(hasText("Write KRKATE") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
                 assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
 
                 // Create draft R1
@@ -260,71 +259,59 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 assertTrue(r1.isFile && r1.canWrite(), "$pairLabel: R1 draft BIN must be writable")
                 assertContentEquals(stockBytes, r1.readBytes())
 
-                // ── STEP 1: Fueling (KRKATE_PFI 440 cc/min) ───────────────
-                waitForText("krkte-bin-value", "In BIN: 0.238396 ms/%")
-                assertEquals("0.496", text("krkte-cylinder-displacement"), "2.48L / 5 cyl = 0.496 dm^3")
-                InjectionW7.run { fieldHolding("145.0") }.performScrollTo().performTextReplacement("440")
-                waitForIdle()
-                val shownKrkate = text("krkte-result")
-                assertEquals("0.0788", shownKrkate)
+                // ── STEP 1: Injectors (KRKATE_PFI 440 cc/min, all ten map switches) ─
+                val port = "med17-port-write-band"
+                val direct = "med17-direct-write-band"
+                fun awaitBefore(band: String, shown: String) =
+                    waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore(band).firstOrNull() == shown }
+                awaitBefore(port, switch0Shown(stockBytes, Med17Injectors.PORT))
+                assertEquals("0.496", text("med17-cylinder-displacement"), "2.48L / 5 cyl = 0.496 dm^3")
+                tickAllMapSwitches()
+                // At 0.789 the ethanol words sit on a rounding edge, so the ethanol density is typed.
+                typeInjectorField("med17-e100-density", "0.785")
+                typeInjectorField("med17-injector-flow", "440")
+                val shownKrkate = writeBandAfter(port).first()
                 assertTrue(
                     abs(shownKrkate.toDouble() - InjectionW7.FR_KRKATE_440) <= InjectionW7.FR_KRKATE_440 * InjectionW7.FR_TOLERANCE,
                     "KRKATE $shownKrkate must match MED17 FR Formel 158 ${InjectionW7.FR_KRKATE_440}"
                 )
                 val beforeStep1 = r1.readBytes()
-                onNodeWithText("Write KRKATE to Rev. 1").performScrollTo().performClick()
-                waitForIdle()
-                onNodeWithText("Are you sure you want to write KRKATE to the binary?").assertExists()
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
-                assertEquals("Written successfully", tagText("krkte-write-status"), "Step 1 KRKATE status")
+                writeInjectorBand("KRKATE_PFI")
+                // KRKATE = 1.2929 x 0.496 / (100 x 1.6667e-5 x AFR x cc/min x density) x 96000, whole part stored,
+                // as InjectionW7 derives the words: gasoline 440 = 7563.86 -> 7563, ethanol (9.0 / 0.785) 11882.
                 val afterStep1 = r1.readBytes()
                 assertEquals(PFI_440_BYTES, InjectionW7.bytes(afterStep1, InjectionW7.KRKTE_PFI, 2), "Step 1 KRKTE_PFI bytes")
-                assertChangedOnly("Step 1 KRKATE", beforeStep1, afterStep1, InjectionW7.KRKTE_PFI..InjectionW7.KRKTE_PFI + 1)
-                waitForText("krkte-bin-value", "In BIN: 0.078781 ms/%")
+                Med17Injectors.assertAllSwitchesWritten(beforeStep1, afterStep1, Med17Injectors.PORT, 7563, 11882)
+                awaitBefore(port, "0.078781")
 
-                // ── STEP 2: Dual Injection (Port chained on Step 1 + Direct + Split Calc) ──
-                openStep(CalibrationStepId.INJECTORS, "Dual Injection")
-                // Step 2a: Port injector scaling chained ON TOP OF Step 1's written 0.078781 ms/%!
-                waitForText("dual-injection-pfi-current", "KRKATE_PFI in BIN: 0.078781 ms/%")
-                InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("440")
-                InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("880")
-                onNodeWithText("Calculate Port KRKATE Scale Factor").performScrollTo().performClick()
-                waitForIdle()
-                assertTrue(allTexts().any { it.contains("KRKATE_PFI scale factor: 0.500000") }, "Step 2a port scale factor")
-                assertTrue(allTexts().any { it.contains("Current KRKATE_PFI: 0.078781  →  New: 0.039391") }, "Step 2a chained port KRKATE")
+                // ── STEP 2: a bigger port injector, a bigger direct injector, then PFI Share's on-time ──
+                // Step 2a: 440 -> 880 cc/min: half of step 1's gasoline value, 3781.93 -> 3781; ethanol 5941.
+                typeInjectorField("med17-injector-flow", "880")
+                assertEquals(0.039395, writeBandAfter(port).first().toDouble(), 2e-6, "Step 2a port KRKATE")
                 val beforeStep2a = r1.readBytes()
-                onNodeWithText("Write KRKATE_PFI to Rev. 1").performScrollTo().performClick()
-                waitForIdle()
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
-                assertEquals("Written successfully", tagText("dual-injection-write-status"), "Step 2a PFI status")
+                writeInjectorBand("KRKATE_PFI")
                 val afterStep2a = r1.readBytes()
                 assertEquals(PFI_880_BYTES, InjectionW7.bytes(afterStep2a, InjectionW7.KRKTE_PFI, 2), "Step 2a KRKATE_PFI 880cc bytes")
-                assertChangedOnly("Step 2a KRKATE_PFI", beforeStep2a, afterStep2a, InjectionW7.KRKTE_PFI..InjectionW7.KRKTE_PFI + 1)
-                waitForText("dual-injection-pfi-current", "KRKATE_PFI in BIN: 0.039385 ms/%")
+                Med17Injectors.assertAllSwitchesWritten(beforeStep2a, afterStep2a, Med17Injectors.PORT, 3781, 5941)
+                awaitBefore(port, "0.039385")
 
-                // Step 2b: Direct injector scaling 1077 -> 1615.5 cc/min (0.666667x factor)
-                openView("Direct Injector")
-                waitForText("dual-injection-gdi-current", "KRKATE_GDI in BIN: 0.032156 ms/%")
-                InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("1615.5")
-                onNodeWithText("Calculate DI KRKATE Scale Factor").performScrollTo().performClick()
-                waitForIdle()
-                assertTrue(allTexts().any { it.contains("KRKATE_GDI scale factor: 0.666667") }, "Step 2b DI scale factor")
+                // Step 2b: 1615.5 cc/min direct injectors at 100 bar: gasoline 2060.05 -> 2060, ethanol 3236.
+                showInjectorsView("direct")
+                awaitBefore(direct, switch0Shown(stockBytes, Med17Injectors.DIRECT))
+                tickAllMapSwitches()
+                typeInjectorField("med17-injector-flow", "1615.5")
                 val beforeStep2b = r1.readBytes()
-                onNodeWithText("Write KRKATE_GDI to Rev. 1").performScrollTo().performClick()
-                waitForIdle()
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
-                assertEquals("Written successfully", tagText("dual-injection-write-status"), "Step 2b GDI status")
+                writeInjectorBand("KRKATE_GDI")
                 val afterStep2b = r1.readBytes()
-                assertEquals(GDI_570_BYTES, InjectionW7.bytes(afterStep2b, InjectionW7.KRKTE_GDI, 2), "Step 2b KRKATE_GDI 1.5x flow bytes")
-                assertChangedOnly("Step 2b KRKATE_GDI", beforeStep2b, afterStep2b, InjectionW7.KRKTE_GDI..InjectionW7.KRKTE_GDI + 1)
-                waitForText("dual-injection-gdi-current", "KRKATE_GDI in BIN: 0.021437 ms/%")
+                assertEquals(GDI_1615_BYTES, InjectionW7.bytes(afterStep2b, InjectionW7.KRKTE_GDI, 2), "Step 2b KRKATE_GDI 1.5x flow bytes")
+                Med17Injectors.assertAllSwitchesWritten(beforeStep2b, afterStep2b, Med17Injectors.DIRECT, 2060, 3236)
+                awaitBefore(direct, "0.021458")
 
                 // Step 2c: Split Calculator with real DS1 InjSys_facPrtnPfiTar log (WOT-filtered) + FRLFSDP sqrt(dP) math
-                openView("Split Calculator")
+                openStep(CalibrationStepId.PFI_SHARE)
                 importOnTool(chooser, listOf(wotLog1))
+                onNodeWithTag("pfi-on-time-open").performScrollTo().performClick()
+                waitForIdle()
                 waitUntil(timeoutMillis = WAIT_MS) {
                     exists("pfi-log-status") && tagText("pfi-log-status").startsWith("✓ Loaded 11 RPM points from ${wotLog1.name}")
                 }
@@ -347,7 +334,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 onNodeWithTag("pfi-calculate").performScrollTo().performClick()
                 waitForIdle()
-                val calcText = tagText("pfi-log-status")
+                val calcText = tagText("pfi-calculation-result")
                 for (expectedLine in listOf(
                     "Available window: 24.00 ms",
                     "Effective KRKATE: PFI 0.04982, GDI 0.02144",
@@ -367,7 +354,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 InjectionW7.run { field("Manifold abs (bar)", 0) }.performScrollTo().performTextReplacement("3.01")
                 onNodeWithTag("pfi-calculate").performScrollTo().performClick()
                 waitForIdle()
-                val absolute = tagText("pfi-log-status")
+                val absolute = tagText("pfi-calculation-result")
                 assertTrue("Effective KRKATE: PFI 0.04824, GDI 0.02144" in absolute, absolute)
                 assertTrue("Port (PFI) on-time:   3.6177 ms" in absolute, absolute)
                 onNodeWithTag("pfi-pressure-mode-gauge").performScrollTo().performClick()
@@ -375,6 +362,8 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 InjectionW7.run { field("PFI rail gauge (bar)", 0) }.assertTextContains("4.00")
                 InjectionW7.run { field("Manifold gauge (bar)", 0) }.assertTextContains("2.00")
                 assertContentEquals(afterStep2b, r1.readBytes(), "Step 2c Split Calculator is read-only")
+                onNodeWithTag("pfi-on-time-dialog-done").performClick()
+                waitForIdle()
 
                 // ── STEP 3: Fuel Trim (rk_w, 63 tables bulk apply + keep (5,5) at R0) ──
                 openStep(CalibrationStepId.FUEL_TRIM)
@@ -399,12 +388,9 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 assertEquals(FuelTrimW3.RKW_TABLES, rkwTables.size, "Step 3 must find all 63 rk_w tables")
                 val beforeStep3 = r1.readBytes()
 
-                onNodeWithText("Show (", substring = true).performScrollTo().performClick()
+                onNodeWithTag("map-switch-all").performClick()
                 waitForIdle()
-                onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to Rev. 1 draft")
-                onNodeWithTag("fuel-trim-bulk-apply").performClick()
-                awaitTag("fuel-trim-bulk-status", 300_000L) { it.startsWith("✓") || it.startsWith("⚠") }
+                writeFuelTrim(FuelTrimW3.RKW_TABLES)
                 onNodeWithTag("fuel-trim-bulk-status").assertTextEquals(FuelTrimW3.BULK_DONE)
                 val afterBulk = r1.readBytes()
                 for (z in FuelTrimW3.ASSERTED_Z) {
@@ -420,22 +406,26 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                     primary != null && abs(primary.zAxis[5][5] - u16(afterBulk, FuelTrimW3.INPUT_Z + 2 * (5 * 16 + 5)) * 0.000030517578125) < 1e-6
                 }
 
-                // Keep (5,5) at R0 and write single rk_w table -> ONLY cell (5,5) of primary rk_w reverts to R0!
+                // Keep (5,5) at R0 and write map switch 0 -> ONLY cell (5,5) of its six rk_w tables reverts to R0!
+                awaitTag("fuel-trim-no-cells", 120_000L) { it == "Nothing to write" }
+                onNodeWithTag("map-switch-all").performClick()
+                waitForIdle()
+                pickMapSwitch(0)
                 selectGridCell(5, 5)
                 onNodeWithTag("fuel-trim-keep").performScrollTo().performClick()
                 waitForIdle()
-                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-                waitForIdle()
-                onNodeWithText(FuelTrimW3.WRITE_QUESTION).assertExists()
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
+                writeFuelTrim(6)
                 onNode(
                     hasText("Written successfully") and hasAnyAncestor(hasTestTag("fuel-trim-write-status")),
                     useUnmergedTree = true
                 ).assertExists()
                 val afterStep3 = r1.readBytes()
-                val keptOffset = FuelTrimW3.INPUT_Z + 2 * (5 * 16 + 5)
-                assertChangedOnly("Step 3 keep (5,5) write", afterBulk, afterStep3, keptOffset..keptOffset + 1)
+                assertSwitch0Write(afterBulk, afterStep3)
+                assertEquals(
+                    listOf(5 * 16 + 5),
+                    (0 until 16 * 16).filter { i -> u16(afterBulk, FuelTrimW3.INPUT_Z + 2 * i) != u16(afterStep3, FuelTrimW3.INPUT_Z + 2 * i) },
+                    "Step 3: the write changes the kept cell and nothing else",
+                )
                 for (cell in FuelTrimW3.RAW_CELLS) {
                     val raw = u16(afterStep3, FuelTrimW3.INPUT_Z + cell.offsetInTable)
                     assertTrue(raw in cell.afterWrite, "Step 3 after keep (5,5): (${cell.row},${cell.col})=$raw not in ${cell.afterWrite}")
@@ -670,13 +660,13 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         if (daza) PackagedReplay.checkpoint("DAZA", stockBytes, finalR1Bytes)
         app(FakeFileChooser(), window = E2E_WINDOW) {
             awaitMapParsed { list -> list.any { it.first.zAxis.address == InjectionW7.KRKTE_PFI } }
-            openStep(CalibrationStepId.INJECTORS, "Fueling")
-            waitForText("krkte-bin-value", "In BIN: 0.039385 ms/%")
-            onNode(hasText("Write KRKATE") and hasClickAction()).assertIsNotEnabled()
-            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
-            waitForText("dual-injection-pfi-current", "KRKATE_PFI in BIN: 0.039385 ms/%")
-            openView("Direct Injector")
-            waitForText("dual-injection-gdi-current", "KRKATE_GDI in BIN: 0.021437 ms/%")
+            openStep(CalibrationStepId.INJECTORS)
+            waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").firstOrNull() == "0.039385" }
+            onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
+            assertTrue("E0 IN REV. 1" in writeBandTexts("med17-port-write-band"), "the values shown are Rev. 1's, without a draft too")
+            showInjectorsView("direct")
+            waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-direct-write-band").firstOrNull() == "0.021458" }
+            onNode(hasText("Write KRKATE_GDI") and hasClickAction()).assertIsNotEnabled()
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             assertEquals(listOf("5200", "5200"), analyzedPressures(), "$pairLabel: KFLMIOP analyzed pressures survive restart")
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
@@ -696,7 +686,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         expectedImxZ: ByteArray,
     ) {
         assertEquals(PFI_880_BYTES, InjectionW7.bytes(r1, InjectionW7.KRKTE_PFI, 2), "$label global: Step 1+2a KRKTE_PFI intact")
-        assertEquals(GDI_570_BYTES, InjectionW7.bytes(r1, InjectionW7.KRKTE_GDI, 2), "$label global: Step 2b KRKTE_GDI intact")
+        assertEquals(GDI_1615_BYTES, InjectionW7.bytes(r1, InjectionW7.KRKTE_GDI, 2), "$label global: Step 2b KRKTE_GDI intact")
         for ((z, bytes) in rkwSnapshot) {
             assertContentEquals(bytes, r1.copyOfRange(z, z + 512), "$label global: Step 3 rk_w @ 0x${z.toString(16)} intact")
         }

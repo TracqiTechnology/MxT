@@ -183,6 +183,7 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
         runReplayUiTest(testTimeout = 5.minutes) {
             setContent { fx.ProvideKoin { FuelTrimScreen() } }
             awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded ${expected.size} file(s)") || it.startsWith("Error") }
+            showView("samples") // the "Processed N samples" line is under the Samples view
             for ((path, samples) in expected) {
                 loadLog(PrivateTestData.file(path))   // fails on "Error ...": no missing-header error
                 waitUntil(timeoutMillis = 120_000) { hasTextOnScreen("Processed $samples samples") }
