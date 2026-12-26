@@ -70,6 +70,7 @@ import ui.navigation.groupOf
 import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
 import ui.navigation.currentEcuModule
+import ui.screens.ldrpid.BoostStrategyChoice
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
@@ -207,6 +208,7 @@ private fun ChainPlate(
                 }
             }
             Limits(chain.limits.filterNot { it.ok })
+            state.feedForward?.let { BoostStrategyChoice(it, vm::setFeedForward, "sc") }
             Setup(state, vm)
         }
     }

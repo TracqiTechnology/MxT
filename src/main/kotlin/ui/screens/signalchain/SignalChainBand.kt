@@ -62,7 +62,8 @@ class SignalChainBand(
     private val _state = MutableStateFlow(ChainBandState())
     val state: StateFlow<ChainBandState> = _state.asStateFlow()
 
-    private val unticked = mutableSetOf<ChainStep>()
+    /** Each boost control strategy keeps its own boost tick, as Boost Control keeps its maps' ticks. */
+    private val unticked = mutableSetOf<Pair<ChainStep, Boolean>>()
     private var kfmiop: KfmiopHandoff? = null
     private var offersVeModel = false
     private var writesNothing = false
@@ -101,11 +102,13 @@ class SignalChainBand(
             }
         }
         val offered = if (writesNothing) emptyList() else steps
-        _state.update { state -> state.copy(steps = offered.map { it.copy(ticked = it.step !in unticked) }) }
+        _state.update { state -> state.copy(steps = offered.map { it.copy(ticked = tickKey(it.step) !in unticked) }) }
     }
 
+    private fun tickKey(step: ChainStep) = step to (step == ChainStep.BOOST && boost.uiState.value.feedForward)
+
     fun tick(step: ChainStep, ticked: Boolean) {
-        if (ticked) unticked -= step else unticked += step
+        if (ticked) unticked -= tickKey(step) else unticked += tickKey(step)
         _state.update { it.copy(outcome = null, refusal = null) }
         refresh()
     }

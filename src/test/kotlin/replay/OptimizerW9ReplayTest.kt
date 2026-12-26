@@ -30,7 +30,7 @@ import replay.OptimizerW9Interactions.selectBoostControlMode
 import replay.OptimizerW9Interactions.suggestedDuty
 import replay.OptimizerW9Interactions.uncheckExport
 import replay.OptimizerW9Interactions.writeKfldimx
-import replay.OptimizerW9Interactions.writeKfldrl
+import replay.OptimizerW9Interactions.writeFeedForwardKfldrlCheckedAgainstLogs
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
@@ -209,7 +209,9 @@ class OptimizerW9ReplayTest {
                     assertFeedForwardOffers()
 
                     // Write suggested KFLDRL to the draft and verify strictly KFLDRL Z bytes changed (KFLDIMX untouched).
-                    writeKfldrl()
+                    writeFeedForwardKfldrlCheckedAgainstLogs(
+                        open, "MED17", pair.label, xdf, file(pair.bin), pair.logs.map(file)
+                    )
                     val written = open.bytes()
                     val changed = SweepOracles.nonChecksumChangedOffsets(stock, written)
                     assertTrue(changed.isNotEmpty(), "Write KFLDRL in Feed-Forward mode changed no bytes")

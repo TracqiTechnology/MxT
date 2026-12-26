@@ -242,6 +242,87 @@ class OptimizerChainReplayTest {
 
     /** MED9 has the code's four links and the MAF check before any log is loaded; Motronic has no chain. */
     @Test
+    fun `551M takes Feed-forward on a KFLDIMX that differs by rpm and gives Bosch PID back as it was`() {
+        val pair = OptimizerW9.me7Pairs.single { it.label == "551M stock" }
+        var logs: File? = null
+        var session: ReplaySession? = null
+        try {
+            OptimizerW9Interactions.withDefaultParameters {
+                val xdf = ReplayFixtures.file(pair.xdf)
+                val open = DraftSessions.open(xdf, ReplayFixtures.file(pair.bin), family = pair.platform).also { session = it }
+                assertTrue(open.xdfLoaded, "the app must load ${xdf.name}")
+                applyProfile(pair)
+                val files = pair.logs.map(ReplayFixtures::file)
+                val directory = OptimizerW9Interactions.logDirectory(files).also { logs = it }
+                OptimizerW9Interactions.openCarWithLogs(directory)
+
+                runReplayUiTest(testTimeout = 10.minutes) {
+                    setContent { App(open.fixture, pair.platform) }
+                    showSignalChain()
+                    awaitAnalysis(pair.wotRows)
+                    fun boostMaps(expected: String) = waitUntil("the band offers $expected for boost", timeoutMillis = 120_000) {
+                        textUnder("sc-maps-BOOST") == expected
+                    }
+                    fun press(tag: String) = with(OptimizerW9Interactions) {
+                        onNodeWithTag(tag).scrolledToIfScrollable().performClick()
+                    }
+                    fun cells(map: String): List<List<String>> {
+                        openBoost(map)
+                        waitUntil("Boost Control shows $map", timeoutMillis = 120_000) {
+                            textUnder("ldrpid-${map.lowercase()}-calculated-cell-0-0") != null
+                        }
+                        val size = checkNotNull(open.fixture.findMap(CalibrationMapSlot.valueOf(map))).second
+                        return LdrpidW4Interactions.run {
+                            cells("ldrpid-${map.lowercase()}-calculated", size.yAxis.size, size.xAxis.size)
+                        }
+                    }
+
+                    // Under Bosch PID: a typed cell, and KFLDIMX left out of the write.
+                    cells("KFLDRL")
+                    ComposeInteractions.run { editCell("ldrpid-kfldrl-calculated-cell-0-1", "12.5") }
+                    cells("KFLDIMX")
+                    press("ldrpid-write-kfldimx-tick")
+                    val boschDrl = cells("KFLDRL")
+                    val boschImx = cells("KFLDIMX")
+                    showSignalChain()
+                    boostMaps("KFLDRL")
+
+                    press("sc-strategy-feed-forward")
+                    waitUntil("Signal Chain takes Feed-forward") { selected("sc-strategy-feed-forward") }
+                    openStep(CalibrationStepId.BOOST_CONTROL)
+                    assertFeedForwardOffers()
+                    assertTrue(selected("ldrpid-strategy-feed-forward"), "one choice for both pages")
+                    assertTrue(cells("KFLDRL") != boschDrl, "Feed-forward reads the logs its own way")
+
+                    showSignalChain()
+                    press("sc-strategy-bosch-pid")
+                    boostMaps("KFLDRL")
+                    assertEquals(boschDrl, cells("KFLDRL"), "KFLDRL, typed cell and all")
+                    assertEquals(boschImx, cells("KFLDIMX"), "KFLDIMX")
+                    assertTrue(selected("ldrpid-strategy-bosch-pid"))
+                    showSignalChain()
+                    boostMaps("KFLDRL")
+
+                    // The same choice made on Boost Control, and its KFLDRL written.
+                    openStep(CalibrationStepId.BOOST_CONTROL)
+                    selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL)
+                    cells("KFLDRL")
+                    showSignalChain()
+                    assertTrue(selected("sc-strategy-feed-forward"), "changed on one page, changed on the other")
+                    openBoost("KFLDRL")
+                    with(OptimizerW9Interactions) { writeKfldrl() }
+                }
+            }
+        } finally {
+            try {
+                session?.close()
+            } finally {
+                logs?.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
     fun `MED9 shows its chain without logs and Motronic says it has none`() {
         try {
             ReplayHarness.setActiveFixture(null)

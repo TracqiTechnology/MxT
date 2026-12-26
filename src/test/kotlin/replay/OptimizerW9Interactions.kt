@@ -426,7 +426,8 @@ object OptimizerW9Interactions {
         waitUntil("Boost Control offers its strategy", timeoutMillis = TIMEOUT_MS) {
             onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag(tag).performScrollTo().performClick()
+        // In the write band the choice has nothing to scroll in.
+        onNodeWithTag(tag).scrolledToIfScrollable().performClick()
         waitForIdle()
         onNodeWithTag(tag).assertIsSelected()
     }
@@ -458,6 +459,7 @@ object OptimizerW9Interactions {
     fun ComposeUiTest.assertFeedForwardOffers() {
         waitUntil("Boost Control offers KFLDRL", timeoutMillis = TIMEOUT_MS) { enabledTick("kfldrl") }
         assertTrue(!enabledTick("kfldimx"), "Feed-forward must keep KFLDIMX unchanged")
+        openView("KFLDIMX")
         assertEquals(
             OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE,
             textUnder("ldrpid-kfldimx-note"),
@@ -471,6 +473,37 @@ object OptimizerW9Interactions {
 
     private val ldrpidWrite get() = hasClickAction() and hasText("Write", substring = true) and
         hasAnyAncestor(hasTestTag("ldrpid-write-band"))
+
+    /**
+     * Writes Boost Control's feed-forward KFLDRL of a car whose KFLDIMX differs by rpm, and has [LogOracle] check the
+     * written bytes against the logs' CSV text: no code of MxT's says what they should be.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.writeFeedForwardKfldrlCheckedAgainstLogs(
+        open: ReplaySession, platform: String, label: String, definition: File, bin: File, logs: List<File>
+    ) {
+        val xdf = RawXdf(definition)
+        fun table(slot: CalibrationMapSlot): RawXdf.Table {
+            val address = checkNotNull(open.fixture.findMap(slot)) { "$label: no $slot" }.first.zAxis.address
+            return xdf.tables.first { it.z.address == address }
+        }
+        val drl = table(CalibrationMapSlot.KFLDRL)
+        val imx = table(CalibrationMapSlot.KFLDIMX)
+        val before = open.bytes()
+        val rows = imx.z.values(before).let { v -> if (imx.speedAxis(before) === imx.x) v.first().indices.map { c -> v.map { it[c] } } else v }
+        assertTrue(rows.distinct().size > 1, "$label: KFLDIMX must differ by engine speed for this check")
+        // The note that names speeds is on KFLDRL's own view.
+        openView("KFLDRL")
+        val note = if (onAllNodes(hasTestTag("ldrpid-kfldrl-note")).fetchSemanticsNodes().isNotEmpty()) {
+            textUnder("ldrpid-kfldrl-note").orEmpty()
+        } else ""
+        // The speeds the screen names as ones the table does not serve as the logs ask.
+        val named = Regex("(\\d+) rpm").findAll(note.substringAfter("KFLDRL misses", "").substringBefore("KFLDRL cells kept"))
+            .map { it.groupValues[1].toDouble() }.toSet()
+        writeKfldrl()
+        val proof = TuneProof(BinPair(platform, label, definition.path, bin.path), Tune.MORE, xdf)
+        LogOracle(proof, logs, 1.0).feedForward(drl, imx, before, open.bytes(), named)
+    }
 
     /** Writes KFLDRL alone from Boost Control and fails with the page's own reason when the write is refused. */
     @OptIn(ExperimentalTestApi::class)

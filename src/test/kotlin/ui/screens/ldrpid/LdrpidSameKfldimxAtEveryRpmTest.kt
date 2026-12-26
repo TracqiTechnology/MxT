@@ -132,24 +132,63 @@ class LdrpidSameKfldimxAtEveryRpmTest {
     }
 
     @Test
-    fun `a saved Feed-forward on a KFLDIMX that differs by rpm writes nothing until Bosch PID is chosen`(
+    fun `a saved Feed-forward on a KFLDIMX that differs by rpm proposes KFLDRL alone, on any car's choice`(
         @TempDir tmp: File
     ) = runTest {
         val differs = arrayOf(arrayOf(20.0, 40.0, 60.0, 80.0), arrayOf(30.0, 50.0, 70.0, 90.0))
-        page(tmp, held(listOf(400.0, 800.0, 1000.0, 1100.0, 1200.0)), differs, feedForward = true) { vm, writer ->
+        page(tmp, held(listOf(400.0, 800.0, 1000.0, 1100.0, 1200.0)), differs, feedForward = true) { vm, _ ->
             val state = vm.uiState.value
-            assertEquals(LDRPID_FEED_FORWARD_INAPPLICABLE, state.writeBlockReason)
+            assertNull(state.writeBlockReason)
             assertTrue(state.showsBoostStrategy, "the choice stays reachable")
-            assertNull(state.proposal)
-            vm.requestWrite()
-            assertNull(vm.uiState.value.pendingWrite)
-            assertTrue(writer.writtenBatches.isEmpty())
+            assertEquals(BoostControlMode.FEED_FORWARD_PRECONTROL, assertNotNull(state.proposal).strategy)
+            assertTrue(state.proposes(BoostMap.KFLDRL))
+            assertFalse(state.proposes(BoostMap.KFLDIMX))
+            assertEquals(differs.map { it.toList() }, state.kfldimxMap!!.zAxis.map { it.toList() })
 
             vm.setFeedForward(false)
             advanceUntilIdle()
             assertNull(vm.uiState.value.writeBlockReason)
             assertEquals(BoostControlMode.BOSCH_LINEARIZED_PID, vm.uiState.value.proposal?.strategy)
-            assertFalse(vm.uiState.value.showsBoostStrategy)
+            assertTrue(vm.uiState.value.showsBoostStrategy, "every car with both maps offers the choice")
+        }
+    }
+
+    @Test
+    fun `going back to a strategy brings back its cells, ticks and typed values`(@TempDir tmp: File) = runTest {
+        page(tmp, held(listOf(400.0, 800.0, 1000.0, 1100.0, 1200.0))) { vm, _ ->
+            fun cells(map: Map3d?) = map?.zAxis?.map { it.toList() }
+            fun typed(map: Map3d, value: Double) = Map3d(
+                map.xAxis, map.yAxis, map.zAxis.mapIndexed { r, row ->
+                    Array(row.size) { c -> if (r == 0 && c == 0) value else row[c] }
+                }.toTypedArray()
+            )
+            vm.editKfldrl(typed(assertNotNull(vm.uiState.value.kfldrlMap), 21.0))
+            vm.editKfldimx(typed(assertNotNull(vm.uiState.value.kfldimxMap), 22.0))
+            vm.tick(BoostMap.KFLDIMX, false)
+            val drl = cells(vm.uiState.value.kfldrlMap)
+            val imx = cells(vm.uiState.value.kfldimxMap)
+
+            vm.setFeedForward(true)
+            advanceUntilIdle()
+            val feedForwardDrl = assertNotNull(vm.uiState.value.kfldrlMap)
+            assertEquals(null, vm.uiState.value.editedKfldrl, "the other strategy's table is not the one typed over")
+            vm.editKfldrl(typed(feedForwardDrl, 23.0))
+            vm.tick(BoostMap.KFLDRL, false)
+            val forward = cells(vm.uiState.value.kfldrlMap)
+
+            vm.setFeedForward(false)
+            advanceUntilIdle()
+            val back = vm.uiState.value
+            assertEquals(BoostControlMode.BOSCH_LINEARIZED_PID, back.proposal?.strategy)
+            assertEquals(drl, cells(back.kfldrlMap))
+            assertEquals(imx, cells(back.kfldimxMap))
+            assertTrue(back.writeKfldrlTicked, "KFLDRL was ticked under Bosch PID")
+            assertFalse(back.writeKfldimxTicked, "KFLDIMX was not")
+
+            vm.setFeedForward(true)
+            advanceUntilIdle()
+            assertEquals(forward, cells(vm.uiState.value.kfldrlMap))
+            assertFalse(vm.uiState.value.writeKfldrlTicked)
         }
     }
 

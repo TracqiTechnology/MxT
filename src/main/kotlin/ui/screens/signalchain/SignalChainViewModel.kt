@@ -60,6 +60,8 @@ data class SignalChainUiState(
     val kfmiop: KfmiopHandoff? = null,
     /** The typed KFURL, asked for only where the definition has none; null where the file's is read. */
     val typedKfurl: String? = null,
+    /** The car's boost control strategy, offered where the file has both boost maps; null hides the choice. */
+    val feedForward: Boolean? = null,
     /** Why this family has no chain. */
     val unsupported: String? = null,
 )
@@ -142,6 +144,15 @@ class SignalChainViewModel(
     fun confirmWrite() = writes.confirmWrite()
     fun clearOutcome() = writes.clearOutcome()
 
+    /** The same choice as on Boost Control, saved with the car. */
+    fun setFeedForward(enabled: Boolean) {
+        try {
+            session.settings.setFeedForward(enabled)
+        } catch (e: Exception) {
+            _uiState.update { it.copy(problem = "The boost control choice was not saved: ${e.message}") }
+        }
+    }
+
     /** Following the torque link takes the KFMIOP the logs ask for along. */
     fun handOverKfmiop() {
         _uiState.value.kfmiop?.let(torque::takeSignalChainKfmiop)
@@ -192,6 +203,10 @@ class SignalChainViewModel(
                     missingMaps = missing,
                     kfurlDefinedTwice = staticVe && kfurl.definedTwice,
                     typedKfurl = if (noKfurl) it.typedKfurl ?: settings.kfurl.toString() else null,
+                    feedForward = session.settings.feedForward.value.takeIf {
+                        module.optimizer.supported && find(CalibrationMapSlot.KFLDRL) != null &&
+                            find(CalibrationMapSlot.KFLDIMX) != null
+                    },
                 )
             }
 
