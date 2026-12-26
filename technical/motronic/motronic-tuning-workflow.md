@@ -100,14 +100,14 @@ The Closed and Open Loop tabs do **not** correct KFLF. They correct MLHFM only.
 
 <img src="/documentation/images/motronic/kfmiop_motronic.png" alt="KFMDOPT on a Motronic car" width="800">
 
-The KFMIOP tab is labelled **KFMDOPT** on Motronic, for the table that holds engine torque in Nm at the optimum ignition angle. It has no Motronic-specific code beyond the label. It runs the same calculation as on ME7: you enter the MAP sensor limit and the boost limit in **mbar**, and it converts them to load with the ME7 pressure-to-load relation (1030 mbar ambient, KFURL 0.106) and rescales the load axis. Motronic's load axis is in ms/rev and there is no MAP sensor, so those pressures have no meaning for the map. Treat the result as **unvalidated**; MxT does not stop you writing it.
+On Motronic, the unified **Torque & Timing** page offers **KFMDOPT**, **KFZWOPT**, **KFZW**, and **Knock** (no `KFMIRL` or `Torque Monitor`) with one pinned write band.
 
-The screen normalizes the stored axis orientation from the axis metadata and refuses a torque above what the map can encode.
+Motronic's load axis is in **ms/rev** and there is no MAP sensor, so mbar pressure-to-load rescaling is **blocked** (`supportsPressureBasedKfmiop = false`) to protect your BIN: entering a new target MAP/boost pressure surfaces a refusal message and disables writing `KFMDOPT` (0 bytes written). Tick **Keep KFMDOPT as it is** (or leave Target untouched) to edit and write **KFZWOPT** and **KFZW** directly in one atomic batch.
 
 ## KFZWOPT and KFZW (ignition)
 
-- **KFZWOPT** (the KFZWOP tab) resamples the map onto the rescaled axes of KFMIOP. It does not compute an optimum angle. The write goes through the shared-axis confirmation and is refused while KFMIOP's recalculated axes are unwritten.
-- **KFZW** runs in single-map mode and needs both KFZW and KFMIOP selected. With the example XDF, KFZW is not defined, so the tab says "Select both KFZW and KFMIOP map definitions above." and the write button is disabled. The multi-map mode used for MED9 and MED17 does not apply to Motronic.
+- **KFZWOPT** and **KFZW** share the unified **Torque & Timing** page with **Tables** / **Charts** toggles and one pinned write band.
+- With **Keep KFMDOPT as it is** ticked (or Target untouched), editing **KFZWOPT** and/or **KFZW** writes only the changed timing map(s) atomically while leaving **KFMDOPT** untouched.
 
 ## KFTLWS (WDKUGDN)
 

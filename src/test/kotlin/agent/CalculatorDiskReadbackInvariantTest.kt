@@ -324,12 +324,12 @@ class CalculatorDiskReadbackInvariantTest {
         try {
             val ctx = data.project.CarContext.forPlatform(data.model.EcuPlatform.MED17)
             val (scope, _) = di.MxTKoin.openCarScope(koinApp.koin, ctx, "med17-kfmiop-ui")
-            val vm = scope.get<ui.screens.kfmiop.KfmiopViewModel> { org.koin.core.parameter.parametersOf(ctx) }
-            vm.updateDesiredMaxMapPressure("3300")
-            vm.updateDesiredMaxBoostPressure("3100")
-            vm.updateTargetMdnormText("800")
-            vm.requestWrite()
-            assertEquals(domain.port.BinWriteOutcome.Success, vm.confirmWrite())
+            val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { org.koin.core.parameter.parametersOf(ctx) }
+            ttVm.updateDesiredMaxMapPressure("3300")
+            ttVm.updateDesiredMaxBoostPressure("3100")
+            ttVm.updateTargetMdnormText("800")
+            ttVm.requestWrite()
+            assertEquals(domain.port.BinWriteOutcome.Success, ttVm.confirmWrite())
             val uiDiskScalars = FileInputStream(uiDraftBin).use { BinParser.parseToList(it, matDefs) }
                 .filter { it.first.tableName == "Max indexed eng tq for tq normalization" }
             assertEquals(3, uiDiskScalars.size)

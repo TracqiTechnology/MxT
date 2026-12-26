@@ -1,5 +1,7 @@
 package replay
 
+import androidx.compose.ui.test.assertIsNotEnabled
+import java.io.File
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -215,7 +217,7 @@ class Me7SessionW5ReplayTest {
             Me7SessionW5.assertStockBytes("$pair", stock, sixteenBit)
             app {
                 openStep(CalibrationStepId.INJECTORS)
-                val afterIop = kfmiopStep(pair, s)
+                val afterIop = kfmiopStep(pair, s, sixteenBit)
                 kfzwopStep(pair, afterIop)
                 kfmirlStep(pair, afterIop)
                 if (sixteenBit) kfzw16Step(pair, s, afterIop) else kfzw8Step(pair, s, afterIop)
@@ -243,9 +245,8 @@ class Me7SessionW5ReplayTest {
         }
     }
 
-    private fun ComposeUiTest.assertWritten(pair: BinPair, statusTag: String) {
-        val status = textUnder(statusTag)
-        assertEquals("Written successfully", status, "$pair: $statusTag")
+    private fun ComposeUiTest.assertWritten(pair: BinPair) {
+        assertEquals("Written successfully", pageStatus(), "$pair")
     }
 
     /** What a [Grid] of [image] looks like in the MapTable tagged [prefix]: cells and both headers. */
@@ -259,11 +260,13 @@ class Me7SessionW5ReplayTest {
 
     /** The peak of the Boost tab's [prefix] table in mbar absolute; returns to the KFMIOP view. */
     private fun ComposeUiTest.peakBoost(prefix: String, label: String): Double {
-        openView("Boost")
+        openView("Charts")
         onNode(hasText("mbar abs") and hasClickAction()).performClick()
         waitForIdle()
         assertTrue(allTexts().any { it == label }, "'$label' table is not shown")
         val peak = grid(prefix, 16, 11).flatten().maxOf { it.toDouble() }
+        onNodeWithTag("torque-timing-mode-tables").performClick()
+        waitForIdle()
         openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         return peak
     }
@@ -275,7 +278,28 @@ class Me7SessionW5ReplayTest {
         assertTrue(abs(peak - 2500) <= 1, "$what: Boost (Current) peaks at $peak mbar")
     }
 
-    private fun ComposeUiTest.kfmiopStep(pair: BinPair, s: ReplaySession): ByteArray {
+    /**
+     * The question of the one write after a new target: every map it changes, in the page's order, the torque scale,
+     * and each monitor copy with the number of its cells, counted here from the two files.
+     */
+    private fun kfmiopQuestion(pair: BinPair, sixteenBit: Boolean, reference: String, pre: ByteArray, after: ByteArray): String {
+        val xdf = RawXdf(File(pair.xdfPath))
+        fun changed(name: String): Int {
+            val z = xdf.tables.first { it.name == name }.z
+            return z.values(pre).flatten().zip(z.values(after).flatten()).count { (was, now) -> was != now }
+        }
+        val titles = Me7SessionW5.titlesOf(pair)
+        val iopFollower = changed("KFMI_UM")
+        val zwFollower = changed("KFZW_UM")
+        val names = listOf("KFMIOP", "KFMIRL") + listOfNotNull("KFMDS".takeIf { titles.damosOnlyMaps }) +
+            listOf("KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP", "MDNORM", "KFMI_UM", "KFZWOP", "KFZWOP2") +
+            listOfNotNull("KFZW_UM".takeIf { zwFollower > 0 }) + if (sixteenBit) listOf("KFZW", "KFZW2") else emptyList()
+        return "Are you sure you want to write ${names.dropLast(1).joinToString(", ")} and ${names.last()} to the binary? " +
+            "$reference KFMI_UM ($iopFollower cell(s)) updates with KFMIOP." +
+            if (zwFollower > 0) " KFZW_UM ($zwFollower cell(s)) updates with KFZWOP." else ""
+    }
+
+    private fun ComposeUiTest.kfmiopStep(pair: BinPair, s: ReplaySession, sixteenBit: Boolean): ByteArray {
         val iop = Me7SessionW5.IOP
         val pre = s.bytes()
         openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
@@ -293,22 +317,36 @@ class Me7SessionW5ReplayTest {
         val shownZ = grid("kfmiop-output", 16, 11)
         val shownX = axisTexts("kfmiop-shared-x", 11)
 
-        clickWrite("kfmiop-write-button")
+        // A 16-bit KFZW goes into the same write: its load axis has followed the target, and KFMIOP's rpm axis is applied
+        // to its own. An 8-bit one ends below the target and is left as it is.
+        if (sixteenBit) {
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
+            assertKfzwNotice(KFZW_PAST_LOAD)
+            applyKfzwLoadBanner(pair, Me7SessionW5.ZW_X16_STRETCHED)
+            applyKfzwRpmBanner(pair)
+            assertKfzwNotice(KFZW_PAST_BOTH)
+            assertCalculatedKfzw(pair, true, Me7SessionW5.kfzw16Written(pre))
+        }
+
+        clickPageWrite()
         // 100 % torque at 212.97 % load before and 288.53 % (rl of 3000 mbar) after: x 0.738, and 600 Nm / 0.738 = 813.
         val reference = if (Me7SessionW5.titlesOf(pair).damosOnlyMaps) "Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.738, MDNORM 600 → 810 Nm."
             else "Written with it: KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.738, MDNORM 600 → 810 Nm. Not in this definition: KFMDS × 0.738."
-        assertTrue(
-            allTexts().any { it == "Are you sure you want to write KFMIOP and KFMIRL to the binary? $reference" },
-            "$pair: KFMIOP confirmation text: ${allTexts().filter { "KFMIOP to" in it }}"
-        )
-        assertEquals(Me7SessionW5.titlesOf(pair).kfmiopSharers, listedSharers().sorted(), "$pair: maps that share KFMIOP's axes")
+        val question = allTexts().single { it.startsWith("Are you sure you want to write ") }
+        // A 16-bit KFZW adds the maps that share its axes.
+        val sharers = Me7SessionW5.titlesOf(pair).kfmiopSharers +
+            if (sixteenBit) Me7SessionW5.titlesOf(pair).kfzwSharers else emptyList()
+        assertEquals(sharers.distinct().sorted(), listedSharers().sorted(), "$pair: maps that share the moved axes")
         val warning = textUnder("shared-axis-warning")
         assertTrue("resampled onto the new breakpoints" in warning, "$pair: the dialog says what it does: $warning")
         confirm("Write anyway")
-        assertWritten(pair, "kfmiop-write-status")
+        assertWritten(pair)
 
         val after = s.bytes()
-        assertImage("$pair after the write", Me7SessionW5.torqueWritten("$pair", pre, after, Me7SessionW5.titlesOf(pair).damosOnlyMaps), after)
+        val torque = Me7SessionW5.torqueWritten("$pair", pre, after, Me7SessionW5.titlesOf(pair).damosOnlyMaps)
+        val want = if (sixteenBit) Me7SessionW5.kfzw16Written(torque) else torque
+        assertImage("$pair after the write", Me7SessionW5.withMonitors(want, File(pair.xdfPath), pre, after), after)
+        assertEquals(kfmiopQuestion(pair, sixteenBit, reference, pre, after), question, "$pair: the whole question")
         // What was shown before Write is what the BIN now holds, to one torque / load count and 2 decimals.
         val disk = iop.rows(after)
         for (r in 0 until 16) assertClose("$pair: KFMIOP (Rescaled) row $r", disk[r], shownZ[r], 0.001526 + 0.005)
@@ -317,6 +355,7 @@ class Me7SessionW5ReplayTest {
         val resampled = listOf("KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2") + if (Me7SessionW5.titlesOf(pair).damosOnlyMaps) listOf("KFMDS") else emptyList()
         s.awaitShownMatchesDisk(resampled.map { name -> s.shownAt(name, after).first })
         waitForIdle()
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         assertEquals("2500", fieldText("kfmiop-target-boost-pressure").removeSuffix(".0"), "$pair: target boost")
         assertCurrentKfmiop("$pair after re-parse", after)
         return after
@@ -395,14 +434,14 @@ class Me7SessionW5ReplayTest {
 
     /** Clicks Write KFZW, checks the dialog's shared-axis list and confirms it. */
     private fun ComposeUiTest.writeKfzw(pair: BinPair) {
-        clickWrite("kfzw-write-button")
+        clickPageWrite()
         assertEquals(Me7SessionW5.titlesOf(pair).kfzwSharers, listedSharers().sorted(), "$pair: maps that share KFZW's axes")
         confirm("Write anyway")
     }
 
     /** After a KFZW write: status, the whole image, and the re-parsed input. */
     private fun ComposeUiTest.assertKfzwWritten(pair: BinPair, sixteenBit: Boolean, s: ReplaySession, want: ByteArray) {
-        assertWritten(pair, "kfzw-write-status")
+        assertWritten(pair)
         assertImage("$pair after the KFZW write", want, s.bytes())
         val kfzw = s.fixture.findMap(CalibrationMapSlot.KFZW)!!.first
         s.awaitShownMatchesDisk(listOf(kfzw))
@@ -417,21 +456,13 @@ class Me7SessionW5ReplayTest {
         for (r in 0 until 16) assertClose("$pair: calculated KFZW row $r", disk[r], calculated[r], 0.755)
     }
 
-    private fun ComposeUiTest.kfzw16Step(pair: BinPair, s: ReplaySession, pre: ByteArray) {
-        openKfzw(pair, true, pre, "$pair before the KFZW rescale")
-        assertKfzwNotice(null)
-        applyKfzwLoadBanner(pair, Me7SessionW5.ZW_X16_STRETCHED)
-        assertKfzwNotice(KFZW_PAST_LOAD)
-        applyKfzwRpmBanner(pair)
-        assertKfzwNotice(KFZW_PAST_BOTH)
-        val want = Me7SessionW5.kfzw16Written(pre)
-        assertCalculatedKfzw(pair, true, want)
-
-        writeKfzw(pair)
-        assertKfzwWritten(pair, true, s, want)
+    /** The 16-bit KFZW went into the file with KFMIOP: the page shows it, and nothing is left to do. */
+    private fun ComposeUiTest.kfzw16Step(pair: BinPair, s: ReplaySession, written: ByteArray) {
+        openKfzw(pair, true, written, "$pair after the write")
+        pageWriteButton().assertIsNotEnabled()
         if (Me7SessionW5.hasHexView(pair)) {
             s.awaitShownMatchesDisk(listOf(s.shown(Me7SessionW5.HEX_VIEW).first))
-            assertHexView("$pair after the KFZW write", s)
+            assertHexView("$pair after the write", s)
         }
     }
 
@@ -459,7 +490,7 @@ class Me7SessionW5ReplayTest {
 
         writeKfzw(pair)
         // The 8-bit axis ends at 255 * 0.75 = 191.25 %; the first breakpoint past it is [10] = 209.8761254 %.
-        val status = textUnder("kfzw-write-status")
+        val status = pageStatus()
         val title = Me7SessionW5.titlesOf(pair).kfzw
         assertTrue(status.startsWith("Write failed: Refusing to write '$title': Value 209.8761254"), "$pair: '$status'")
         assertTrue(
@@ -468,7 +499,12 @@ class Me7SessionW5ReplayTest {
         )
         assertImage("$pair after the refused KFZW write", pre, s.bytes())
 
-        // Leaving the tab disposes the screen: the native axes are back and the rpm banner is offered again.
+        // The page keeps what was applied while the car is open. Ticking Keep KFMIOP takes back the axes taken from it:
+        // the native axes are back and the rpm banner is offered again.
+        onNodeWithTag("kfmiop-keep").performClick()
+        waitForIdle()
+        onNodeWithTag("kfmiop-keep").performClick()
+        waitForIdle()
         openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
         openKfzw(pair, false, pre, "$pair back on KFZW")
         assertKfzwNotice(null)

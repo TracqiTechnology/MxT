@@ -82,15 +82,6 @@ fun EcuWorkflowDescriptor.offersGroup(
 internal const val FUELING_VIEW = "Fueling"
 internal const val DUAL_INJECTION_VIEW = "Dual Injection"
 
-/** Interim torque pill label on [CalibrationStepId.TORQUE_TIMING]. */
-fun EcuWorkflowDescriptor.torquePillLabel(): String =
-    listOfNotNull(nomenclature.kfmiopLabel, nomenclature.kfmirlLabel.takeIf { capabilities.hasKfmirl })
-        .joinToString(" / ")
-
-/** Interim timing pill label on [CalibrationStepId.TORQUE_TIMING]. */
-fun EcuWorkflowDescriptor.timingPillLabel(): String =
-    "${nomenclature.kfzwopLabel} / KFZW"
-
 /** True when [view] equals [pillLabel] or one of its `" / "`-separated parts. */
 internal fun matchesPillLabel(pillLabel: String, view: String): Boolean {
     val trimmed = view.trim()

@@ -1,5 +1,6 @@
 package replay
 
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -23,8 +24,6 @@ import support.RequiresPrivateTestData
 import support.runReplayUiTest
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
-import ui.navigation.timingPillLabel
-import ui.navigation.torquePillLabel
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -78,7 +77,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.MAP_SENSOR -> inStepContent(hasTestTag("map-wizard-v1"))
                 CalibrationStepId.VE_MODEL -> inStepContent(hasTestTag("vemodel-write-band"))
                 CalibrationStepId.ALPHA_N -> inStepContent(hasTestTag("alphan-write-band"))
-                CalibrationStepId.TORQUE_TIMING -> inStepContent(hasTestTag("kfzwop-map-at-rest"))
+                CalibrationStepId.TORQUE_TIMING -> inStepContent(hasTestTag("torque-timing-page"))
                 CalibrationStepId.SIGNAL_CHAIN -> inStepContent(hasTestTag("opt-title"))
                 CalibrationStepId.BOOST_REQUEST -> inStepContent(hasTestTag("plsol-view-pills") or hasText("Request"))
                 CalibrationStepId.THROTTLE_HANDOFF -> inStepContent(hasText("Boost Chart"))
@@ -87,19 +86,19 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.RANGE, CalibrationStepId.PRESSURE_SENSORS -> false
             }
         }
-        // Check both pills of TORQUE_TIMING (and KFZW vs KFZWOP)
+        // Check pills of TORQUE_TIMING
         if (step == CalibrationStepId.TORQUE_TIMING) {
-            openStep(step, workflow.torquePillLabel())
+            openStep(step, workflow.nomenclature.kfmiopLabel)
             waitUntil("$family torque pill", timeoutMillis = 30_000) {
-                inStepContent(hasTestTag("kfmiop-write-button") or hasTestTag("kfmiop-platform-unsupported"))
+                inStepContent(hasTestTag("torque-timing-write-band") or hasTestTag("kfmiop-platform-unsupported"))
             }
             openStep(step, "KFZW")
             waitUntil("$family KFZW view", timeoutMillis = 30_000) {
-                inStepContent(hasTestTag("kfzw-tab-knock-overlay"))
+                inStepContent(hasTestTag("torque-timing-pill-kfzw") and isSelected()) && inStepContent(hasTestTag("torque-timing-map-plate"))
             }
             openStep(step, workflow.nomenclature.kfzwopLabel)
             waitUntil("$family KFZWOP view", timeoutMillis = 30_000) {
-                inStepContent(hasTestTag("kfzwop-map-at-rest"))
+                inStepContent(hasTestTag("torque-timing-pill-kfzwop") and isSelected()) && inStepContent(hasTestTag("torque-timing-map-plate"))
             }
         }
         // Check the port and direct views of INJECTORS where port injection is supported (MED17)

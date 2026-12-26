@@ -2,9 +2,11 @@ package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import data.model.EcuPlatform
-import replay.ComposeInteractions.clickWriteAndConfirm
 import replay.ComposeInteractions.editCell
 import org.junit.jupiter.api.Tag
 import java.io.File
@@ -83,7 +85,7 @@ class Med17KfmiopReplayTest : ReplayTestBase() {
         )
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
 
             // 1. Shown output comes from the real parse.
             onNodeWithTag(CELL_TAG).assertTextEquals("5500.00")
@@ -93,10 +95,10 @@ class Med17KfmiopReplayTest : ReplayTestBase() {
             onNodeWithTag(CELL_TAG).assertTextEquals("5000.00")
 
             // 3. Write through the production dialog.
-            clickWriteAndConfirm(
-                "Write KFLMIOP + KFLMIRL to Rev. 1",
-                "Are you sure you want to write KFLMIOP and KFLMIRL to the binary?"
-            )
+            writePage(label = "Write 2 maps to Rev. 1") {
+                onNodeWithText("Are you sure you want to write KFLMIOP and KFLMIRL to the binary?").assertExists()
+                onNode(hasTestTag("write-confirm-yes") and hasText("Yes")).assertExists()
+            }
 
             // 4. Exact hand-derived bytes on disk.
             assertContentEquals(

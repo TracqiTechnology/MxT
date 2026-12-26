@@ -10,6 +10,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import domain.port.CalibrationMapSlot
+import replay.clickPageWrite
+import replay.pageStatus
+import replay.pageWriteLabel
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
 import support.nodeText
@@ -64,9 +67,10 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
     }
 
     private fun ComposeUiTest.requestSwitchWrite(targetMaxLoad: String) {
-        onNode(hasSetTextAction() and hasText("%")).performTextReplacement(targetMaxLoad)
+        onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement(targetMaxLoad)
         waitForIdle()
-        onNode(hasText("Write All Switch Maps to Rev. 1") and hasClickAction()).performClick()
+        assertEquals("Write 2 maps to Rev. 1", pageWriteLabel(), "the two switch maps are what is written")
+        clickPageWrite()
         waitForIdle()
     }
 
@@ -81,7 +85,7 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         val preWriteHash = sha256(tempBinFile)
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
             waitForIdle()
             requestSwitchWrite("300")
 
@@ -112,12 +116,12 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         assertEquals(preWriteHash, sha256(tempBinFile), "cancelling the shared-axis prompt must not write")
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
             waitForIdle()
             requestSwitchWrite("300")
             onNodeWithText("Write anyway").performClick()
             waitForIdle()
-            val status = nodeText("kfzw-switch-write-status")
+            val status = pageStatus()
             assertTrue(status.contains("Written successfully"), "confirmed switch-map write must succeed, got: $status")
         }
 

@@ -91,7 +91,7 @@ class KfzwopUnusableAxisReplayTest : ReplayTestBase() {
                     waitForIdle()
                     openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                     onNodeWithText("axes are not strictly increasing", substring = true).assertExists()
-                    onNodeWithTag("kfzwop-write-button").assertIsNotEnabled()
+                    onNodeWithText("Write", substring = true).assertIsNotEnabled()
                 }
                 assertContentEquals(bin(), s.bytes())
             }

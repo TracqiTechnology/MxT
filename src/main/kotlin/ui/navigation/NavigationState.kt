@@ -184,9 +184,6 @@ class NavigationState(
     var openLoopLogSubTab by mutableStateOf(0)
     var openLoopCorrectionSubTab by mutableStateOf(0)
     var plsolTab by mutableStateOf(0)
-
-    /** The timing page shows KFZWOP, not KFZW. */
-    var optimalTimingShown by mutableStateOf(true)
     var dualInjectionTab by mutableStateOf(0)
     var dualInjectionKrktePfi: String? = null
     var dualInjectionKrkteGdi: String? = null
@@ -221,12 +218,9 @@ class NavigationState(
     /**
      * The pill showing on [step] for the open car: the last one picked, else the one the step opens on. Null for a
      * step with a single page.
-     *
-     * Torque & Timing opens on timing: the torque page publishes its recalculated KFMIOP axis as soon as it
-     * opens, and KFZWOP then refuses shared-axis writes until KFMIOP is written.
      */
     fun shownView(step: CalibrationStepId): String? = viewOf(step) ?: when (step) {
-        CalibrationStepId.TORQUE_TIMING -> currentWorkflow().timingPillLabel()
+        CalibrationStepId.TORQUE_TIMING -> currentWorkflow().nomenclature.kfmiopLabel
         CalibrationStepId.INJECTORS -> FUELING_VIEW.takeIf { currentWorkflow().capabilities.hasDualInjection }
         else -> null
     }
@@ -312,19 +306,19 @@ class NavigationState(
                 }
             }
             CalibrationStepId.TORQUE_TIMING -> {
-                val torqueLabel = workflow.torquePillLabel()
-                val timingLabel = workflow.timingPillLabel()
-                when {
-                    matchesPillLabel(torqueLabel, view) -> rememberedViews[openCarId to step] = torqueLabel
-                    matchesPillLabel(timingLabel, view) -> {
-                        rememberedViews[openCarId to step] = timingLabel
-                        val trimmed = view.trim()
-                        if (trimmed.equals("KFZW", ignoreCase = true)) {
-                            optimalTimingShown = false
-                        } else if (trimmed.equals(workflow.nomenclature.kfzwopLabel, ignoreCase = true)) {
-                            optimalTimingShown = true
-                        }
-                    }
+                val allowed = buildList {
+                    add(workflow.nomenclature.kfmiopLabel)
+                    if (workflow.capabilities.hasKfmirl) add(workflow.nomenclature.kfmirlLabel)
+                    add(workflow.nomenclature.kfzwopLabel)
+                    if (workflow.capabilities.hasCamSwitchedTiming) add("KFZWOP2")
+                    add("KFZW")
+                    if (workflow.capabilities.hasCamSwitchedTiming) add("KFZW2")
+                    add("Knock")
+                    if (workflow.capabilities.hasTorqueMonitor) add("Torque Monitor")
+                }
+                val match = allowed.firstOrNull { it.equals(view.trim(), ignoreCase = true) }
+                if (match != null) {
+                    rememberedViews[openCarId to step] = match
                 }
             }
             else -> Unit

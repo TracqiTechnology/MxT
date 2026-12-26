@@ -34,14 +34,13 @@ import ui.screens.dualinjection.Med17PfiShareScreen
 import ui.screens.fueling.FuelingScreen
 import ui.screens.fueltrim.FuelTrimScreen
 import ui.screens.intaketemp.IntakeTempScreen
-import ui.screens.kfmiop.KfmiopScreen
 import ui.screens.kfvpdksd.KfvpdksdScreen
-import ui.screens.kfzw.TimingScreen
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.me7maps.Me7ProtectionScreen
 import ui.screens.openloop.OpenLoopScreen
 import ui.screens.optimizer.OptimizerScreen
 import ui.screens.plsol.PlsolScreen
+import ui.screens.torquetiming.TorqueTimingScreen
 import ui.screens.vemodel.VeModelScreen
 import ui.screens.wdkugdn.WdkugdnScreen
 
@@ -55,10 +54,6 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
     val selectedStep = navState.stepOf(group, calState.tables)
 
     val lineColor = TqTheme.colors.line
-    val torqueLabel = workflow.torquePillLabel()
-    val timingLabel = workflow.timingPillLabel()
-    val torqueTimingSelected =
-        if (navState.shownView(CalibrationStepId.TORQUE_TIMING) == torqueLabel) torqueLabel else timingLabel
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -79,17 +74,6 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         trailing = if (step.stability != StabilityLevel.STABLE) {
                             { StabilityBadge(step.stability, compact = true) }
                         } else null,
-                    )
-                }
-            }
-            if (selectedStep == CalibrationStepId.TORQUE_TIMING) {
-                Box(modifier = Modifier.padding(end = 12.dp).testTag("step-views")) {
-                    TqSegmented(
-                        options = listOf(torqueLabel, timingLabel),
-                        selected = torqueTimingSelected,
-                        onSelect = { navState.selectStepView(CalibrationStepId.TORQUE_TIMING, it) },
-                        label = { it },
-                        optionTag = { if (it == torqueLabel) "torque-timing-view-torque" else "torque-timing-view-timing" },
                     )
                 }
             }
@@ -131,15 +115,7 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                     CalibrationStepId.MAP_SENSOR -> Me7ProtectionScreen()
                     CalibrationStepId.VE_MODEL -> VeModelScreen()
                     CalibrationStepId.ALPHA_N -> WdkugdnScreen()
-                    CalibrationStepId.TORQUE_TIMING -> if (torqueTimingSelected == timingLabel) {
-                        TimingScreen(
-                            kfzwopLabel = workflow.nomenclature.kfzwopLabel,
-                            optimalShown = navState.optimalTimingShown,
-                            onShow = { navState.optimalTimingShown = it },
-                        )
-                    } else {
-                        KfmiopScreen()
-                    }
+                    CalibrationStepId.TORQUE_TIMING -> TorqueTimingScreen(navState = navState)
                     CalibrationStepId.SIGNAL_CHAIN -> OptimizerScreen(initialTab = "Signal chain")
                     CalibrationStepId.BOOST_REQUEST -> PlsolScreen(initialTab = navState.plsolTab)
                     CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()

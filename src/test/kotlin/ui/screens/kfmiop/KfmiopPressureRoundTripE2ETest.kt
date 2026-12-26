@@ -6,8 +6,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -41,20 +41,16 @@ internal object KfmiopScreenRoundTrip {
 
     private const val OUTPUT_CELL_TAG = "kfmiop-output-cell-"
 
-    /** The two editable "mbar" fields are the Target (Desired) column; MAP Sensor Max is above Boost Pressure Max. */
+    /** The page's two Target pressures: MAP Sensor Max and Boost Pressure Max. */
     fun ComposeUiTest.typeTargetPressures(mbar: String) {
-        val fields = onAllNodes(hasText("mbar") and hasSetTextAction()).fetchSemanticsNodes()
-            .sortedBy { it.boundsInRoot.top }
-        assertEquals(2, fields.size, "Expected exactly two editable mbar fields (Target MAP Sensor Max, Target Boost Pressure Max)")
-        val (mapField, boostField) = fields
-        onNode(SemanticsMatcher("node ${mapField.id}") { it.id == mapField.id }).performTextReplacement(mbar)
-        onNode(SemanticsMatcher("node ${boostField.id}") { it.id == boostField.id }).performTextReplacement(mbar)
+        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(mbar)
+        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(mbar)
         waitForIdle()
     }
 
-    /** Switch to Boost tab, mbar abs, and read every rendered cell of "Boost (Rescaled)". */
+    /** Switch to the Charts view, mbar abs, and read every rendered cell of "Boost (Rescaled)". */
     fun ComposeUiTest.readBoostRescaledMbar(): Map<Pair<Int, Int>, Double> {
-        onNodeWithText("Boost").performClick()
+        onNodeWithTag("torque-timing-mode-charts").performClick()
         waitForIdle()
         onNodeWithText("mbar abs").performClick()
         waitForIdle()
@@ -105,7 +101,7 @@ class Med17KfmiopPressureRoundTripE2ETest : Med17ScreenTestBase() {
         // zero height and the "mbar abs" chip cannot be clicked; a taller surface
         // keeps every control on screen.
         runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
-            setFixtureContent { KfmiopScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
             typeTargetPressures("5200")
             assertTypedEqualsShown(readBoostRescaledMbar(), "MED17 404E")
@@ -120,7 +116,7 @@ class Me7KfmiopPressureRoundTripE2ETest : Me7TestBase() {
     @Test
     fun `typing 5200 mbar on ME7 551M shows 5200 mbar in Boost Rescaled`() = with(KfmiopScreenRoundTrip) {
         runComposeUiTest {
-            setFixtureContent { KfmiopScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
             typeTargetPressures("5200")
             assertTypedEqualsShown(readBoostRescaledMbar(), "ME7 551M")

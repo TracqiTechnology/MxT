@@ -94,7 +94,8 @@ internal fun ComposeUiTest.openLimitMaps() {
     runCatching { rail.performScrollTo() }
     rail.performClick()
     waitForIdle()
-    val tab = hasText(ToolsTab.LIMIT_MAPS.label) and hasClickAction()
+    // Not the rail: on this page its "How to use" footer carries the same name, and a click on it opens a browser.
+    val tab = hasText(ToolsTab.LIMIT_MAPS.label) and hasClickAction() and !hasAnyAncestor(hasTestTag("project-rail"))
     waitUntil(timeoutMillis = STEP_WAIT_MS) { onAllNodes(tab).fetchSemanticsNodes().isNotEmpty() }
     val node = onAllNodes(tab)[0]
     runCatching { node.performScrollTo() }

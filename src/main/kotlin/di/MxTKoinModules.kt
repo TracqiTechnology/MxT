@@ -70,6 +70,7 @@ import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
+import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.vemodel.VeModelWrites
 import ui.screens.wdkugdn.WdkugdnViewModel
@@ -110,6 +111,17 @@ private fun ScopeDSL.registerCarViewModels() {
     factory { (carContext: CarContext) ->
         KfzwViewModel(session = get { parametersOf(carContext) })
     }
+    // Scoped, not a factory: what the tuner typed on Torque & Timing lives as long as the car is open.
+    scoped { (carContext: CarContext) ->
+        val session = get<CarSession> { parametersOf(carContext) }
+        TorqueTimingViewModel(
+            session = session,
+            kfmiop = KfmiopViewModel(session = session),
+            kfzwop = KfzwopViewModel(session = session),
+            kfzw = KfzwViewModel(session = session),
+            ownsChildren = true,
+        )
+    } onClose { it?.close() }
     factory { (carContext: CarContext) ->
         KrkteViewModel(session = get { parametersOf(carContext) })
     }

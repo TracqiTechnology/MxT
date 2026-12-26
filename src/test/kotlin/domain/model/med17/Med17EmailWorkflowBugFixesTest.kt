@@ -1144,28 +1144,29 @@ class Med17EmailWorkflowBugFixesTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.MED17)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfmiop-clear")
-            val vm = scope.get<KfmiopViewModel> { parametersOf(ctx) }
+            val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { parametersOf(ctx) }
+            val vm = assertNotNull(ttVm.kfmiop)
             vm.syncMed17Logs("sig1", listOf(File(tmp, "dummy.csv")))
             advanceUntilIdle()
 
             fun performSuccessfulWrite() {
-                vm.updateDesiredMaxMapPressure("3000")
-                vm.updateDesiredMaxBoostPressure("2500")
-                vm.updateTargetMdnormText("700")
-                vm.requestWrite()
-                assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+                ttVm.updateDesiredMaxMapPressure("3000")
+                ttVm.updateDesiredMaxBoostPressure("2500")
+                ttVm.updateTargetMdnormText("700")
+                ttVm.requestWrite()
+                assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
                 assertTrue(vm.uiState.value.writeOutcome is BinWriteOutcome.Success)
             }
 
             // Every user edit path must immediately clear writeOutcome == null
-            performSuccessfulWrite(); vm.updateDesiredMaxMapPressure("2000")
+            performSuccessfulWrite(); ttVm.updateDesiredMaxMapPressure("2000")
             assertNull(vm.uiState.value.writeOutcome, "updateDesiredMaxMapPressure must clear writeOutcome")
             assertNotNull(vm.uiState.value.writeRefusal, "Invalid 2000 MAP / 2500 Boost must surface writeRefusal")
 
-            performSuccessfulWrite(); vm.updateDesiredMaxBoostPressure("3500")
+            performSuccessfulWrite(); ttVm.updateDesiredMaxBoostPressure("3500")
             assertNull(vm.uiState.value.writeOutcome, "updateDesiredMaxBoostPressure must clear writeOutcome")
 
-            performSuccessfulWrite(); vm.updateTargetMdnormText("800")
+            performSuccessfulWrite(); ttVm.updateTargetMdnormText("800")
             assertNull(vm.uiState.value.writeOutcome, "updateTargetMdnormText must clear writeOutcome")
 
             performSuccessfulWrite(); vm.updateEditedYAxis(arrayOf(arrayOf(1000.0, 2600.0, 4600.0, 6800.0)))
@@ -1174,22 +1175,22 @@ class Med17EmailWorkflowBugFixesTest {
             performSuccessfulWrite(); vm.applySyncYAxis(arrayOf(1000.0, 2500.0, 4500.0, 7000.0))
             assertNull(vm.uiState.value.writeOutcome, "applySyncYAxis must clear writeOutcome")
 
-            performSuccessfulWrite(); vm.setUseMed17PlsolModel(true)
+            performSuccessfulWrite(); ttVm.setUseMed17PlsolModel(true)
             assertNull(vm.uiState.value.writeOutcome, "setUseMed17PlsolModel must clear writeOutcome")
 
-            performSuccessfulWrite(); vm.applyLogPlsolModel()
+            performSuccessfulWrite(); ttVm.applyLogPlsolModel()
             assertNull(vm.uiState.value.writeOutcome, "applyLogPlsolModel must clear writeOutcome")
 
             // autoFitMdnorm clears writeOutcome DIRECTLY from a Success state when recommendedMdnormNm > currentMdnormNm
             // (raw peak torque ~97.8% is <= 99.998% so write succeeds, while recommendMdnorm targets 95% -> 730 Nm > 700 Nm!)
-            vm.updateDesiredMaxMapPressure("3000")
-            vm.updateDesiredMaxBoostPressure("2940")
-            vm.updateTargetMdnormText("700")
-            vm.requestWrite()
-            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            ttVm.updateDesiredMaxMapPressure("3000")
+            ttVm.updateDesiredMaxBoostPressure("2940")
+            ttVm.updateTargetMdnormText("700")
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             assertTrue(vm.uiState.value.writeOutcome is BinWriteOutcome.Success)
             assertTrue(vm.uiState.value.recommendedMdnormNm > 700.5, "Precondition: recommendedMdnormNm (${vm.uiState.value.recommendedMdnormNm}) must exceed 700")
-            vm.autoFitMdnorm()
+            ttVm.autoFitMdnorm()
             assertNull(vm.uiState.value.writeOutcome, "autoFitMdnorm must directly clear writeOutcome from Success state")
 
             // Switch BIN (pinKey change) must ALSO clear writeOutcome immediately
@@ -1213,14 +1214,15 @@ class Med17EmailWorkflowBugFixesTest {
             cal.updateState { it.copy(tables = listOf(scalarDef to scalarMap), tableDefinitions = listOf(scalarDef)) }
             cal.assignSlot(CalibrationMapSlot.KFMIOP, scalarDef to scalarMap)
             advanceUntilIdle()
-            vm.requestWrite()
-            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
-            vm.updateEditedScalarValue("260.0")
+            ttVm.updateEditedScalarValue("255.0")
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            ttVm.updateEditedScalarValue("260.0")
             assertNull(vm.uiState.value.writeOutcome, "updateEditedScalarValue must clear writeOutcome")
-            vm.requestWrite()
-            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             vm.updateScalarBoostPressureInput("2800")
-            vm.applySuggestedScalarLoad()
+            ttVm.applySuggestedScalarLoad()
             assertNull(vm.uiState.value.writeOutcome, "applySuggestedScalarLoad must clear writeOutcome")
         } finally {
             koinApp.close()

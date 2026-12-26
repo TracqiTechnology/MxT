@@ -251,8 +251,8 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             assertTableUncollapsed("kfzw-calculated-root", "me7_12_kfzw")
             captureAndAudit("me7_12_kfzw")
-            onNodeWithTag("kfzw-tab-knock-overlay").performScrollTo()
-            click("kfzw-tab-knock-overlay")
+            onNodeWithTag("torque-timing-pill-knock").performScrollTo()
+            click("torque-timing-pill-knock")
             waitUntil(timeoutMillis = WAIT_MS) {
                 exists("kfzw-knock-summary") || exists("kfzw-knock-empty")
             }
@@ -382,8 +382,8 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
 
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             captureAndAudit("med17_11_kfzw")
-            onNodeWithTag("kfzw-tab-knock-overlay").performScrollTo()
-            click("kfzw-tab-knock-overlay")
+            onNodeWithTag("torque-timing-pill-knock").performScrollTo()
+            click("torque-timing-pill-knock")
             waitUntil(timeoutMillis = WAIT_MS) {
                 exists("kfzw-knock-summary") || exists("kfzw-knock-empty")
             }

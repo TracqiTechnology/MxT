@@ -3,6 +3,7 @@ package ui.screens.kfmirl
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
+import replay.pageWriteButton
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
@@ -90,7 +91,7 @@ class KfmirlScalarAxisRefusalTest {
 
     @Test
     fun scalarPathRefusesUnencodableTorqueAxisWithReason() = runComposeUiTest {
-        setContent { fixture.ProvideKoin { ui.screens.kfmiop.KfmiopScreen() } }
+        setContent { fixture.ProvideKoin { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIRL) } }
         waitForIdle()
 
         // Untouched, KFMIRL stays out of the write. The target typed is the KFMIOP scalar (400 %): stretching the torque
@@ -108,11 +109,11 @@ class KfmirlScalarAxisRefusalTest {
         assertTrue("MDNORM" in reason && "torque scale" in reason, "reason must point at MDNORM: $reason")
         assertTrue("check MDNORM or reduce the target max load" in reason, reason)
 
-        val status = nodeText("kfmiop-write-status")
+        val status = nodeText("write-target-reason")
         assertTrue(
             status.contains("exceeds the maximum encodable"),
             "scalar path must refuse with the encodable-max reason, got: $status"
         )
-        onNodeWithTag("kfmiop-write-button").assertIsNotEnabled()
+        pageWriteButton().assertIsNotEnabled()
     }
 }

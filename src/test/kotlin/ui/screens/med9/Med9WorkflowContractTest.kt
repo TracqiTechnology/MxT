@@ -5,7 +5,6 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
-import ui.navigation.torquePillLabel
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -50,14 +49,16 @@ class Med9WorkflowContractTest : Med9ScreenTestBase() {
 
     @Test
     fun `the torque pill shows KFMIOP and KFMIRL for MED9 (same as ME7)`() {
-        val label = EcuModules.forPlatform(EcuPlatform.MED9).workflow.torquePillLabel()
-        assertEquals("KFMIOP / KFMIRL", label, "KFMIOP and KFMIRL should keep their names on MED9")
+        val nom = EcuModules.forPlatform(EcuPlatform.MED9).workflow.nomenclature
+        assertEquals("KFMIOP", nom.kfmiopLabel, "KFMIOP should keep its name on MED9")
+        assertEquals("KFMIRL", nom.kfmirlLabel, "KFMIRL should keep its name on MED9")
     }
 
     @Test
     fun `the torque pill shows KFLMIOP and KFLMIRL for MED17`() {
-        val label = EcuModules.forPlatform(EcuPlatform.MED17).workflow.torquePillLabel()
-        assertEquals("KFLMIOP / KFLMIRL", label, "KFMIOP and KFMIRL should display as KFLMIOP and KFLMIRL on MED17")
+        val nom = EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature
+        assertEquals("KFLMIOP", nom.kfmiopLabel, "KFMIOP should display as KFLMIOP on MED17")
+        assertEquals("KFLMIRL", nom.kfmirlLabel, "KFMIRL should display as KFLMIRL on MED17")
     }
 
     // ── Profile engine parameters ───────────────────────────────────────

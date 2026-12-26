@@ -19,7 +19,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +30,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import ui.components.tq.PickerOption
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqPicker
 import ui.components.tq.tqFocusRing
@@ -53,13 +56,9 @@ fun MapSwitchPicker(
 ) {
     if (switches.isEmpty()) return
 
-    val colors = TqTheme.colors
     val effectiveSelected = if (selected in switches) selected else switches.first()
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    MapSwitchRow(all, onAll, allLabel) {
         TqPicker(
             options = switches,
             selected = effectiveSelected,
@@ -70,6 +69,65 @@ fun MapSwitchPicker(
             modifier = Modifier.testTag("map-switch-picker"),
             optionTag = { "map-switch-option-$it" },
         )
+    }
+}
+
+/**
+ * The same selector where several switches can be ticked at once. The menu stays open for the next tick, and [onSelect]
+ * gets what is ticked after it, never an empty set: the last ticked switch cannot be unticked.
+ */
+@Composable
+fun MapSwitchPicker(
+    switches: List<Int>,
+    selected: Set<Int>,
+    all: Boolean,
+    onSelect: (Set<Int>) -> Unit,
+    onAll: (Boolean) -> Unit,
+    allLabel: String,
+) {
+    if (switches.isEmpty()) return
+
+    var expanded by remember { mutableStateOf(false) }
+    val ticked = switches.filter { it in selected }.toSet()
+
+    MapSwitchRow(all, onAll, allLabel) {
+        TqPicker(
+            value = when (ticked.size) {
+                0 -> "Map switch"
+                1 -> "Map switch ${ticked.single()}"
+                else -> "Map switches ${ticked.sorted().joinToString(", ")}"
+            },
+            expanded = expanded,
+            onExpandedChange = { expanded = it },
+            enabled = !all,
+            size = TqButtonSize.MEDIUM,
+            modifier = Modifier.testTag("map-switch-picker"),
+        ) {
+            switches.forEach { switch ->
+                PickerOption(
+                    text = "Map switch $switch",
+                    selected = switch in ticked,
+                    onClick = {
+                        val next = if (switch in ticked) ticked - switch else ticked + switch
+                        if (next.isNotEmpty()) onSelect(next)
+                    },
+                    modifier = Modifier.testTag("map-switch-option-$switch"),
+                )
+            }
+        }
+    }
+}
+
+/** [picker] beside the "All" checkbox. */
+@Composable
+private fun MapSwitchRow(all: Boolean, onAll: (Boolean) -> Unit, allLabel: String, picker: @Composable () -> Unit) {
+    val colors = TqTheme.colors
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        picker()
 
         val interactionSource = remember { MutableInteractionSource() }
         val isHovered by interactionSource.collectIsHoveredAsState()

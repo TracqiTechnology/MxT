@@ -653,10 +653,9 @@ object TunerSession404e {
 
     /** The read-only "Current (Analyzed)" fields of the KFLMIOP screen: MAP sensor max, then boost max. */
     fun ComposeUiTest.analyzedPressures(): List<String> =
-        onAllNodes(hasText("mbar") and !hasSetTextAction()).fetchSemanticsNodes()
-            .filter { SemanticsProperties.EditableText in it.config }
-            .sortedBy { it.boundsInRoot.top }
-            .map { it.config[SemanticsProperties.EditableText].text }
+        listOf("kfmiop-current-map-pressure", "kfmiop-current-boost-pressure").map { tag ->
+            onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }
+        }
 
     /** The editable text of a pressure field. */
     fun ComposeUiTest.fieldText(tag: String): String =
@@ -690,7 +689,8 @@ object TunerSession404e {
 
     private fun ComposeUiTest.confirmLabel(): String {
         val text = StringBuilder()
-        onNodeWithTag("write-confirm-yes", useUnmergedTree = true).fetchSemanticsNode().walk { text.append(it.ownText()) }
+        // The label, once: the design system's button draws it in capitals beside the text a screen reader gets.
+        onNodeWithTag("write-confirm-yes", useUnmergedTree = true).fetchSemanticsNode().walk { if (text.isEmpty()) text.append(it.ownText()) }
         return text.toString()
     }
 

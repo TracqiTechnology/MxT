@@ -7,6 +7,7 @@ import replay.TunerSession404e.Region
 import java.io.File
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
@@ -406,6 +407,35 @@ object Me7SessionW5 {
                 fail("$what: KFMIRL row $r falls between torque columns ${j - 1} and $j")
         }
         return TunerSession404e.withRegions(kfmiopWritten(pre, damosOnlyMaps), actual, IRL.z)
+    }
+
+    /**
+     * The one write also takes the torque monitor's maps along where they do not fit: KFMI_UM follows KFMIOP, KFZW_UM
+     * the optimal timing. Their bytes are taken from [actual] into [expected] after the test's own reader of [xdf] has
+     * checked them: KFMI_UM holds KFMIOP wherever it was more than 1 % off, and every cell of KFZW_UM that changed holds
+     * the larger of KFZWOP and KFZWOP2 there, rounded up by less than a count.
+     */
+    fun withMonitors(expected: ByteArray, xdf: File, pre: ByteArray, actual: ByteArray): ByteArray {
+        val raw = RawXdf(xdf)
+        fun table(name: String) = raw.tables.first { it.name == name }
+        val out = expected.copyOf()
+        val um = table("KFMI_UM")
+        um.assertFollows(table("KFMIOP"), pre, actual, "KFMI_UM")
+        um.z.bytes!!.let { actual.copyInto(out, it.first, it.first, it.last + 1) }
+        val zwUm = table("KFZW_UM")
+        val speeds = zwUm.speedAxis(actual).values(actual).flatten()
+        val loads = zwUm.otherAxis(actual).values(actual).flatten()
+        val onX = zwUm.speedAxis(actual) === zwUm.x
+        val before = zwUm.z.values(pre)
+        val after = zwUm.z.values(actual)
+        for (s in speeds.indices) for (l in loads.indices) {
+            val (r, c) = if (onX) l to s else s to l
+            if (after[r][c] == before[r][c]) continue
+            val optimal = maxOf(table("KFZWOP").at(actual, loads[l], speeds[s]), table("KFZWOP2").at(actual, loads[l], speeds[s]))
+            assertTrue(after[r][c] - optimal in -0.1..0.75, "KFZW_UM at ${loads[l]} % and ${speeds[s]} rpm holds ${after[r][c]}, optimal $optimal")
+        }
+        zwUm.z.bytes!!.let { actual.copyInto(out, it.first, it.first, it.last + 1) }
+        return out
     }
 
     /**

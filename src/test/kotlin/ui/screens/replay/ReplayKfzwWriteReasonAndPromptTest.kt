@@ -1,14 +1,17 @@
 package ui.screens.replay
 
+import replay.pageStatus
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -110,18 +113,20 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         val preWriteHash = sha256(tempBinFile)
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
             waitForIdle()
 
             // Edit one KFZW ignition cell to a value the 8-bit signed storage
             // (eq X*0.75, hand max = 127 * 0.75 = 95.25) cannot encode.
+            onNodeWithTag("torque-timing-map-plate").performScrollTo()
             val cell = onNodeWithTag("kfzw-calculated-cell-0-0")
+            cell.performScrollTo()
             cell.performClick()
             waitForIdle()
             cell.performClick()
             waitForIdle()
-            onNode(hasSetTextAction()).performTextReplacement("500")
-            onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement("500")
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             mainClock.advanceTimeBy(300)
             waitForIdle()
@@ -136,7 +141,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
                 1, textsContaining("outside 8-bit signed range").size,
                 "the screen must show the writer's refusal reason, 'outside 8-bit signed range'"
             )
-            val text = nodeText("kfzw-write-status")
+            val text = pageStatus()
             assertTrue(
                 text.contains("outside 8-bit signed range") && text.contains("'$KFZW_TITLE'"),
                 "status must carry the writer's refusal reason naming the table, got: $text"
@@ -146,7 +151,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             mainClock.advanceTimeBy(4000)
             waitForIdle()
             assertTrue(
-                nodeText("kfzw-write-status").contains("outside 8-bit signed range"),
+                pageStatus().contains("outside 8-bit signed range"),
                 "error status must persist until the next write attempt"
             )
         }
@@ -182,7 +187,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         }
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
             waitForIdle()
 
             // Edit the last load breakpoint (16-point axis, native 10..260,
@@ -193,10 +198,11 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             // sibling's column 15 is re-interpolated between its old columns 14 and
             // 15 and the confirmed batch visibly writes it.
             val cell = onNodeWithTag("kfzw-input-x_cell_0_15")
+            cell.performScrollTo()
             cell.performClick(); waitForIdle()
             cell.performClick(); waitForIdle()
-            onNode(hasSetTextAction()).performTextReplacement("255")
-            onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement("255")
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             mainClock.advanceTimeBy(300)
             waitForIdle()
@@ -244,13 +250,14 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         assertEquals(preWriteHash, sha256(tempBinFile), "cancelling the shared-axis prompt must not write")
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
             waitForIdle()
             val cell = onNodeWithTag("kfzw-input-x_cell_0_15")
+            cell.performScrollTo()
             cell.performClick(); waitForIdle()
             cell.performClick(); waitForIdle()
-            onNode(hasSetTextAction()).performTextReplacement("255")
-            onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement("255")
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             mainClock.advanceTimeBy(300)
             waitForIdle()
@@ -259,7 +266,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             onNodeWithText("Write anyway").performClick()
             waitForIdle()
             assertTrue(
-                nodeText("kfzw-write-status").contains("Written successfully"),
+                pageStatus().contains("Written successfully"),
                 "confirming the prompt must write"
             )
         }
