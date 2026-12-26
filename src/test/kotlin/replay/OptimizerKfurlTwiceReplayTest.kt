@@ -96,7 +96,7 @@ class OptimizerKfurlTwiceReplayTest {
                     openRail("Setup")
                     onNodeWithTag("config-map-row-KFURL").performScrollTo()
                     assertTrue(
-                        "Until then VE Model and Signal Chain do not offer KFURL, KFPRG or KFPBRK." in screenText(),
+                        "Until then the Optimizer does not suggest KFPBRK." in screenText(),
                         "Setup says what waits for the choice"
                     )
                     onNodeWithTag("config-map-select-KFURL").performScrollTo().performClick()
