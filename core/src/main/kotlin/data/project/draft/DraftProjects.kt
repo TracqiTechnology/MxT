@@ -8,7 +8,10 @@ import java.time.Instant
 import java.time.LocalDate
 
 /** The current car as the draft workflow sees it: an id and the folder that holds its files. */
-data class DraftCar(val id: String, val dir: File)
+data class DraftCar(val id: String, val dir: File) {
+    /** Whether [bin] is where this car's draft keeps its BIN, also once that file is gone. */
+    fun isDraftBin(bin: File): Boolean = bin.absoluteFile.parentFile == File(dir, DraftService.DRAFT_DIR).absoluteFile
+}
 
 /** One registered revision of a car (R0 is the stock BIN). */
 data class DraftRevision(val number: Int, val name: String?, val parent: Int?, val binFile: File)

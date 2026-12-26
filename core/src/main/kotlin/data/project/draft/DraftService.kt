@@ -174,7 +174,7 @@ class DraftService(
 ) : Closeable {
 
     companion object {
-        private const val DRAFT_DIR = "draft"
+        internal const val DRAFT_DIR = "draft"
         private const val DRAFT_JSON = "draft.json"
         private const val DELETE_BUDGET_MS = 1_000L
         private const val DELETE_RETRY_MS = 25L
