@@ -368,7 +368,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
 
         /**
          * What the band would write: E0 and E100 for the gasoline and ethanol slots. The big definitions have no
-         * slots, so the page offers the one native constant, for the fuel the car runs on (E0 here).
+         * slots, so the page offers the one native constant, for the fuel its own density and AFR fields hold.
          */
         private fun SkikoComposeUiTest.offered(band: String): Pair<Double, Double?> {
             val values = writeBandAfter(band).map(::number)
@@ -387,7 +387,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val flow = field("med17-injector-flow")
             val rated = field("med17-injector-rated-pressure")
             val (e0, e100) = offered(band)
-            for ((value, fuel) in listOfNotNull(e0, e100).zip(listOf(Triple("E0", 0.755, 14.7), Triple("E100", 0.789, 9.0)))) {
+            val fuels = if (RealCars.isBig(pair)) {
+                // Without switch slots it is the project's own fuel, which a new project holds as 0.7 g/cc and 14.7.
+                assertEquals(0.7 to 14.7, field("med17-fuel-density") to field("med17-fuel-afr"), "$name: the project's fuel")
+                listOf(Triple("fuel", 0.7, 14.7))
+            } else {
+                listOf(Triple("E0", 0.755, 14.7), Triple("E100", 0.789, 9.0))
+            }
+            for ((value, fuel) in listOfNotNull(e0, e100).zip(fuels)) {
                 val (label, density, afr) = fuel
                 val formula = 1.2929 * cylinder / (100 * (1.0 / 60000) * afr * flow * density) * sqrt(rated / referenceBar) * (1 + offset / 100)
                 assertEquals(formula, value, formula * 1e-4 + 5e-7, "$name: $label KRKATE for $flow cc/min rated at $rated bar")
