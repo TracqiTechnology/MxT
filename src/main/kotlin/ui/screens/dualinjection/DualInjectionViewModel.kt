@@ -518,6 +518,7 @@ class DualInjectionViewModel(
         loggedFileCount = 0,
         railDiagnostics = null,
         loggedSwitch = null,
+        logError = null,
         suggestedEdited = false,
         errorMessage = null,
         calculatorError = null,
@@ -606,12 +607,8 @@ class DualInjectionViewModel(
                 throw e
             } catch (e: Exception) {
                 if (runId == pfiLogGeneration.get()) {
-                    updateSplit {
-                        it.copy(
-                            logStatus = "Could not read log: ${e.message ?: e::class.simpleName}",
-                            showProgress = false,
-                        )
-                    }
+                    val error = "Could not read log: ${e.message ?: e::class.simpleName}"
+                    updateSplit { it.copy(logStatus = error, logError = error, showProgress = false) }
                 }
             } finally {
                 if (runId == pfiLogGeneration.get()) {

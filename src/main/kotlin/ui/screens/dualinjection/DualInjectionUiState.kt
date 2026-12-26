@@ -199,6 +199,8 @@ data class SplitCalculatorTabState(
     val suggestedDiPoints: List<Pair<Double, Double>> = emptyList(),
     val errorMessage: String? = null,
     val logStatus: String? = null,
+    /** Why the picked logs could not be read; an on-time calculation replaces [logStatus], not this. */
+    val logError: String? = null,
     val showProgress: Boolean = false,
     val splitWriteOutcome: BinWriteOutcome? = null,
     val reverseCalcMode: ReverseCalcMode = ReverseCalcMode.LOG_DRIVEN,
@@ -222,7 +224,7 @@ data class SplitCalculatorTabState(
     val calculatorError: String? = null,
 ) {
     val hasDefinition: Boolean get() = pfiSplitCatalog.hasDs1Slots || pfiSplitCatalog.nativeWarm != null || pfiSplitWarmMap != null
-    val hasLogError: Boolean get() = logStatus?.startsWith("Could not read log") == true
+    val hasLogError: Boolean get() = logError != null
     val logHasNoSplit: Boolean get() = logStatus?.startsWith("⚠ No PFI split data") == true
     val hasMeasured2dSurface: Boolean
         get() = pfi2dResult?.provenance?.any { row -> row.any { it == GridValueProvenance.MEASURED } } == true

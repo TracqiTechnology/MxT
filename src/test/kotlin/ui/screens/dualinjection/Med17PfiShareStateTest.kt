@@ -14,6 +14,7 @@ import data.project.draft.WriteTarget
 import di.FakeBinWriteGateway
 import di.FakeCalibrationRepository
 import di.FakeCarSettingsRepository
+import di.FakeLogSessionRepository
 import di.LocalMxTKoin
 import di.MxTKoin
 import di.TestDispatcherProvider
@@ -26,16 +27,19 @@ import domain.port.DualInjectionSettings
 import domain.port.PrimaryFuelingSettings
 import data.project.CarContext
 import data.model.EcuPlatform
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import ui.theme.MxTTheme
 import java.io.File
+import java.io.IOException
 import java.nio.file.Path
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import ui.components.ChartSeriesKey
@@ -102,6 +106,27 @@ class Med17PfiShareStateTest {
         }
     }
 
+    @Test
+    fun `an on-time calculation does not forget a log that could not be read`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
+        logRead.completeExceptionally(IOException("the disk went away"))
+        vm.loadPfiLogs(listOf(tmp.resolve("pull.csv").toFile()))
+        waitUntil(timeoutMillis = 10_000) {
+            dispatcher.scheduler.advanceUntilIdle()
+            vm.uiState.value.split.hasLogError
+        }
+
+        vm.calculateAtRpm()
+        waitForIdle()
+
+        assertTrue(vm.uiState.value.split.hasLogError, "${vm.uiState.value.split.logStatus}")
+        assertFalse(vm.uiState.value.canWritePfiShare, "the share on the page is the default curve, not the log's")
+    }
+
+    private val dispatcher = StandardTestDispatcher()
+
+    /** Holds log reads back until completed; only the unreadable-log test ever reads one. */
+    private val logRead = CompletableDeferred<Unit>()
+
     private fun scalar(value: Double) = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(value)))
 
     private fun shareMap() = Map3d(
@@ -142,10 +167,11 @@ class Med17PfiShareStateTest {
             val koinApp = MxTKoin.createApplication(
                 listOf(
                     fakeMxTModule(
-                        dispatchers = TestDispatcherProvider(StandardTestDispatcher()),
+                        dispatchers = TestDispatcherProvider(dispatcher),
                         calibration = cal,
                         binWriter = writer,
                         settings = settings,
+                        logsFactory = { FakeLogSessionRepository().apply { suspendGate = logRead } },
                     ),
                 ),
             )

@@ -117,7 +117,7 @@ fun Med17PfiShareScreen(
     val writeReason = when {
         state.binReading || state.rereadPending -> "Waiting for the BIN to re-read"
         !split.hasDefinition -> "PFI share is not in this definition"
-        split.hasLogError -> split.logStatus
+        split.hasLogError -> split.logError
         else -> null
     }
 
@@ -222,7 +222,7 @@ fun Med17PfiShareScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         StatusDot(StatusKind.Bad, size = 8.dp)
-                        Text(split.logStatus.orEmpty(), style = TqTheme.typography.bodySmall, color = colors.bad)
+                        Text((split.logError ?: split.logStatus).orEmpty(), style = TqTheme.typography.bodySmall, color = colors.bad)
                     }
                 }
             }
