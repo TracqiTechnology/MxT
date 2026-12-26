@@ -360,6 +360,9 @@ class KfzwViewModel(
     /** A load axis typed or pasted since the target: taking the target back leaves it. */
     private var typedLoad = false
     private var typedSwitchLoad = false
+    /** The load axis was typed, pasted or taken from KFMIOP by hand: see [dropLeftoverLoadAxis]. */
+    private var singleAxisAsked = false
+    private var switchAxisAsked = false
     /** What a knock write left in each map, and the logs it came from. */
     private val knockPulled = mutableMapOf<Int, Pair<List<File>, Map3d>>()
     /** The load axis here is one the map only shares: it is filled as the write fills a sharer, not extrapolated. */
@@ -415,6 +418,7 @@ class KfzwViewModel(
     // ── Single-Map Edits ──────────────────────────────────────────────────
 
     fun updateSingleTargetMaxLoad(value: String) {
+        singleAxisAsked = true
         singleTargetMaxLoad = value
         singleTargetGiven = true
         rebuildState()
@@ -423,6 +427,7 @@ class KfzwViewModel(
     /** [sharedOnly]: the breakpoints were typed on another map of the same storage. */
     fun updateSingleXAxis(newData: Array<Array<Double>>, sharedOnly: Boolean = false) {
         typedLoad = true
+        singleAxisAsked = true
         followsLoad = false
         loadHeld = sharedOnly
         editedXAxis = newData
@@ -499,6 +504,7 @@ class KfzwViewModel(
             rescaleOrCopySyncAxis(native, syncAxis, allowLengthRescale = !isDs1MapSwitch)?.let {
                 // Ticking Keep or resetting the target takes it back, as it does an axis that followed by itself.
                 propagatedFromKfmiop = true
+                singleAxisAsked = true
                 editedXAxis = arrayOf(it)
                 _uiState.update { state -> state.copy(loadAxisNote = null) }
                 rebuildState()
@@ -516,6 +522,7 @@ class KfzwViewModel(
             else -> {
                 val snapped = pasted.snappedTo(base)
                 setShown(snapped)
+                singleAxisAsked = true
                 editedXAxis = arrayOf(snapped.xAxis.copyOf())
                 editedYAxis = arrayOf(snapped.yAxis.copyOf())
                 rebuildState()
@@ -548,6 +555,7 @@ class KfzwViewModel(
 
     fun updateSwitchTargetMaxLoad(value: String) {
         useCustomSwitchAxes = false
+        switchAxisAsked = true
         switchTargetMaxLoad = value
         switchTargetGiven = true
         val newMax = value.parseDecimalOrNull()
@@ -560,6 +568,7 @@ class KfzwViewModel(
 
     fun updateSwitchXAxis(newX: Array<Array<Double>>, sharedOnly: Boolean = false) {
         typedSwitchLoad = true
+        switchAxisAsked = true
         followsLoad = false
         loadHeld = sharedOnly
         editedSwitchXAxis = newX
@@ -581,6 +590,7 @@ class KfzwViewModel(
             val native = lastFirstSwitchMap?.xAxis
             rescaleOrCopySyncAxis(native, syncAxis)?.let {
                 propagatedFromKfmiop = true
+                switchAxisAsked = true
                 editedSwitchXAxis = arrayOf(it)
                 useCustomSwitchAxes = true
                 switchTargetMaxLoad = it.last().toString()
@@ -638,6 +648,7 @@ class KfzwViewModel(
                 val snapped = pasted.snappedTo(base)
                 setSwitch(idx, snapped)
                 typedSwitchLoad = true
+                switchAxisAsked = true
                 editedSwitchXAxis = arrayOf(snapped.xAxis.copyOf())
                 editedSwitchYAxis = arrayOf(snapped.yAxis.copyOf())
                 useCustomSwitchAxes = true
@@ -650,6 +661,37 @@ class KfzwViewModel(
     }
 
     // ── Knock Retard Overlay ──────────────────────────────────────────────
+
+    /**
+     * A load axis that nobody typed here, while KFMIOP brings none into the write, is left over from a target since taken
+     * back: the maps stand on the file's again, and nothing of the axis is written.
+     */
+    internal fun dropLeftoverLoadAxis() {
+        synchronized(pageLock) {
+            fun left(edited: Array<Array<Double>>, file: Array<Double>) =
+                edited.firstOrNull()?.let { it.isNotEmpty() && !it.contentEquals(file) } == true
+            var dropped = false
+            val file = _uiState.value.originalKfzw?.xAxis
+            if (!singleAxisAsked && file != null && left(editedXAxis, file)) {
+                editedXAxis = arrayOf(file.copyOf())
+                dropped = true
+            }
+            val first = lastFirstSwitchMap
+            if (!switchAxisAsked && first != null && left(editedSwitchXAxis, first.xAxis)) {
+                editedSwitchXAxis = arrayOf(first.xAxis.copyOf())
+                useCustomSwitchAxes = false
+                switchTargetGiven = false
+                switchTargetMaxLoad = first.xAxis.lastOrNull()?.toString() ?: switchTargetMaxLoad
+                dropped = true
+            }
+            if (!dropped) return
+            propagatedFromKfmiop = false
+            followsLoad = false
+            loadHeld = false
+            passedLoad = null
+            rebuildState()
+        }
+    }
 
     /**
      * Takes KFMIOP's recalculated breakpoints where this map reads the same axis storage, and gives them up where [load] or
@@ -673,6 +715,10 @@ class KfzwViewModel(
             val x = if (loadMoved) newLoad ?: file.xAxis.takeIf { followsLoad } else null
             val y = if (rpmMoved) newRpm ?: file.yAxis.takeIf { followsRpm } else null
             if (loadMoved) {
+                if (newLoad != null) {
+                    singleAxisAsked = false
+                    switchAxisAsked = false
+                }
                 followsLoad = newLoad != null
                 loadHeld = followsLoad
             }
@@ -739,11 +785,13 @@ class KfzwViewModel(
                 singleTargetGiven = true
             } else if (!followsLoad && native != null && native.size >= 2 && native.last() > native.first() && targetMaxLoad > native.first()) {
                 loadHeld = false
+                singleAxisAsked = false
                 typedLoad = false
                 editedXAxis = arrayOf(RescaleAxis.rescaleAxis(native, targetMaxLoad))
             }
             if (!followsLoad && firstSwitch != null && firstSwitch.xAxis.size >= 2 && targetMaxLoad > firstSwitch.xAxis.first()) {
                 loadHeld = false
+                switchAxisAsked = false
                 typedSwitchLoad = false
                 useCustomSwitchAxes = false
                 switchTargetMaxLoad = formatted
@@ -1050,6 +1098,7 @@ class KfzwViewModel(
             passedLoad = null
             passedRpm = null
             typedLoad = false
+            singleAxisAsked = false
         }
         if (inputKfzwChanged) {
             editedYAxis = if (inputKfzw != null && inputKfzw.yAxis.isNotEmpty()) {
@@ -1162,6 +1211,7 @@ class KfzwViewModel(
 
         // #199: sync edited switch copies against current BIN mapSource
         val sourceChanged = cal.mapSource != switchFile
+        if (sourceChanged) switchAxisAsked = false
         switchFile = cal.mapSource
         val shownDefs = switchMaps.mapNotNull { (idx, pair) -> pair?.let { idx to it.first } }.toMap()
         // Where each map stood in the list before: it takes its edits along when the list changes.

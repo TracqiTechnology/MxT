@@ -212,6 +212,8 @@ class KfzwopViewModel(
     private var kfmiopSyncXAxis: Array<Double>? = null
     private var coordinatorTargetMaxLoad: Double? = null
     private var propagatedFromKfmiopX: Boolean = false
+    /** The load axis here was typed, pasted or taken from KFMIOP by hand: see [dropLeftoverLoadAxis]. */
+    private var loadAxisTyped = false
     private var followsLoad = false
     private var followsRpm = false
     /** What KFMIOP last passed: the same again leaves an axis typed here since as it is. */
@@ -285,6 +287,7 @@ class KfzwopViewModel(
             }
             coordinatorTargetMaxLoad = nextTarget
             propagatedFromKfmiopX = true
+            loadAxisTyped = false
             if (!followsLoad && native != null && native.size >= 2 && native.last() > native.first() && nextTarget > native.first()) {
                 val next = RescaleAxis.rescaleAxis(native, nextTarget)
                 loadHeld = false
@@ -316,6 +319,7 @@ class KfzwopViewModel(
             val x = if (loadMoved) newLoad ?: file.xAxis.takeIf { followsLoad } else null
             val y = if (rpmMoved) newRpm ?: file.yAxis.takeIf { followsRpm } else null
             if (loadMoved) {
+                if (newLoad != null) loadAxisTyped = false
                 followsLoad = newLoad != null
                 loadHeld = followsLoad
             }
@@ -330,9 +334,30 @@ class KfzwopViewModel(
         }
     }
 
+    /**
+     * A load axis that nobody typed here, while KFMIOP brings none into the write, is left over from a target since taken
+     * back: the map stands on the file's again, and nothing of the axis is written.
+     */
+    internal fun dropLeftoverLoadAxis() {
+        synchronized(pageLock) {
+            if (loadAxisTyped) return
+            val state = _uiState.value
+            val file = state.originalKfzwop?.xAxis ?: return
+            val edited = state.editedXAxis.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return
+            if (edited.contentEquals(file)) return
+            coordinatorTargetMaxLoad = null
+            propagatedFromKfmiopX = false
+            followsLoad = false
+            loadHeld = false
+            passedLoad = null
+            rebuildState { s -> s.originalKfzwop?.let { s.copy(editedXAxis = arrayOf(it.xAxis.copyOf())) } ?: s }
+        }
+    }
+
     /** [sharedOnly]: the breakpoints were typed on another map of the same storage. */
     fun updateXAxis(newData: Array<Array<Double>>, sharedOnly: Boolean = false) {
         propagatedFromKfmiopX = false
+        loadAxisTyped = true
         followsLoad = false
         loadHeld = sharedOnly
         rebuildState { it.copy(editedXAxis = newData, writeOutcome = null) }
@@ -395,6 +420,7 @@ class KfzwopViewModel(
             if (nextAxis != null) {
                 // Ticking Keep or resetting the target takes it back, as it does an axis that followed by itself.
                 propagatedFromKfmiopX = true
+                loadAxisTyped = true
                 rebuildState { it.copy(editedXAxis = arrayOf(nextAxis)) }
             }
         }
@@ -411,6 +437,7 @@ class KfzwopViewModel(
             else -> {
                 val snapped = pasted.snappedTo(base)
                 propagatedFromKfmiopX = false
+                loadAxisTyped = true
                 rpmAxisFromKfmiop = false
                 rebuildState {
                     it.withShown(snapped).copy(
@@ -465,6 +492,7 @@ class KfzwopViewModel(
         lastKfzwopPair = kfzwopPair
         // A map read anew is on its own axes until KFMIOP's are passed to it again.
         if (inputChanged) {
+            loadAxisTyped = false
             followsLoad = false
             followsRpm = false
             loadHeld = false

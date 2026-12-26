@@ -849,6 +849,12 @@ class TorqueTimingViewModel(
     ): AssembledBatch {
         val cal = session.calibration.state.value
         val iopState = kfmiop?.uiState?.value ?: KfmiopUiState()
+        // A timing map stands on another load axis than the file's only where the tuner typed it, or KFMIOP brings it
+        // into this write.
+        if (iopState.keepKfmiop || !iopState.userActedOnKfmiop || splitAxisNote != null) {
+            kfzwop?.dropLeftoverLoadAxis()
+            kfzw?.dropLeftoverLoadAxis()
+        }
         val opState = kfzwop?.uiState?.value ?: KfzwopUiState()
         val zwState = kfzw?.uiState?.value ?: KfzwUiState()
 

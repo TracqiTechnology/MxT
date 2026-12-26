@@ -365,6 +365,30 @@ class TimingPageViewModelTest {
     }
 
     @Test
+    fun `a load axis in a timing map that nobody typed and KFMIOP did not bring is not written`(@TempDir tmp: File) {
+        val kfzwop = table("KFZWOP", atRest, 0x120, axes = 0x300)
+        val kfzw = table("KFZW", atRest, 0x140)
+        page(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.ME7, kfzwop, kfzw, kfmiop) { ttVm ->
+            cal.assignSlot(CalibrationMapSlot.KFZW, kfzw)
+            scope.advanceUntilIdle()
+            // What a target taken back too late leaves behind: a stretched axis, with KFMIOP as the file has it.
+            ttVm.kfzwop!!.applyTargetLoad(180.0)
+            ttVm.kfzw!!.applyTargetLoad(180.0)
+            scope.advanceUntilIdle()
+            nothingToWrite(ttVm)
+
+            ttVm.kfzwop!!.applyTargetLoad(180.0)
+            ttVm.kfzwop!!.updateCalculated(Map3d(load, rpm, atRest).typed(0, 0, 30.0))
+            scope.advanceUntilIdle()
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            assertEquals(listOf("KFZWOP"), writer.writtenBatches.last().second.map { it.first.tableName })
+            assertEquals(load.toList(), written("KFZWOP").xAxis.toList())
+            assertEquals(30.0, written("KFZWOP").zAxis[0][0])
+        }
+    }
+
+    @Test
     fun `ds1 switch maps stand on the file's axis under a single-value KFMIOP, and knock moves none`(@TempDir tmp: File) =
         page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, ds1Gas, ds1Ethanol, torqueLimit) { ttVm ->
             val vm = ttVm.kfzw!!
