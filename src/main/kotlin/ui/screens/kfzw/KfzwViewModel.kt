@@ -464,6 +464,7 @@ class KfzwViewModel(
             // Ticking Keep or resetting the target takes it back, as it does an axis that followed by itself.
             propagatedFromKfmiop = true
             editedXAxis = arrayOf(it)
+            _uiState.update { state -> state.copy(loadAxisNote = null) }
             rebuildState()
         }
     }
@@ -543,6 +544,7 @@ class KfzwViewModel(
             editedSwitchXAxis = arrayOf(it)
             useCustomSwitchAxes = true
             switchTargetMaxLoad = it.last().toString()
+            _uiState.update { state -> state.copy(loadAxisNote = null) }
             rebuildState()
         }
     }

@@ -217,6 +217,33 @@ class TorqueTimingWriteProofTest {
     }
 
     @Test
+    fun `me7 KFZW given KFMIOP's load axis by hand is no longer said to keep its own`(@TempDir tmp: File) = runTest {
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        val draftBin = File(tmp, "me7_apply.bin").apply { File("example/me7/bin/8D0907551M-0002.bin").copyTo(this, overwrite = true) }
+
+        val (koinApp, pair) = openRealWriterApp(EcuPlatform.ME7, xdf, draftBin, StandardTestDispatcher(testScheduler))
+        val (ttVm, cal) = pair
+        try {
+            val tables = cal.state.value.tables
+            listOf(
+                CalibrationMapSlot.KFMIOP to "KFMIOP", CalibrationMapSlot.KFMIRL to "KFMIRL",
+                CalibrationMapSlot.KFZWOP to "KFZWOP", CalibrationMapSlot.KFZW to "KFZW",
+            ).forEach { (slot, name) -> cal.assignSlot(slot, tables.first { it.first.tableName.trim() == name }) }
+            advanceUntilIdle()
+
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2550")
+            val kfzw = assertNotNull(ttVm.kfzw)
+            assertTrue("KFZW keeps its load axis" in kfzw.uiState.value.loadAxisNote.orEmpty())
+
+            kfzw.applySyncXAxisToSingle(assertNotNull(kfzw.uiState.value.kfmiopSyncXAxis))
+            assertEquals(null, kfzw.uiState.value.loadAxisNote)
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
     fun `me7 target past KFZW's 8-bit load axis writes the rest and leaves KFZW as it is`(@TempDir tmp: File) = runTest {
         val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
         val draftBin = File(tmp, "me7_raise.bin").apply { File("example/me7/bin/8D0907551M-0002.bin").copyTo(this, overwrite = true) }
