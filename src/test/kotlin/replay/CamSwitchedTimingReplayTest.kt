@@ -4,6 +4,9 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import agent.MxTAgentEngine
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -37,13 +40,26 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
     private fun table(name: String) = xdf.tables.first { it.name == name }
 
     /** Full pedal at 150 % load: 3° of knock at 4000 rpm with the cam switched, 4.5° at 6000 rpm with it back at rest. */
-    private fun log(cam: Boolean) = File(tempDir("mxt-cam-log"), if (cam) "cam.csv" else "nocam.csv").apply {
+    private fun log(cam: Boolean, switchedThroughout: Boolean = false) = File(tempDir("mxt-cam-log"), if (cam) "cam.csv" else "nocam.csv").apply {
         val head = listOf("TimeStamp", "nmot", "nmot_w", "wdkba", "rl_w", "rlsol_w", "pus_w", "pvdks_w", "dwkrz_0", "zwout") + if (cam) listOf("fnwue") else emptyList()
         writeText((listOf(head.joinToString(","), head.joinToString(",") { if (it == "TimeStamp") "s" else "-" }) + (0 until 20).map { i ->
             val late = i >= 10
             val rpm = if (late) 6000 else 4000
-            (listOf(i * 0.05, rpm, rpm, 100, 150, 155, 1013, 2000, if (late) -4.5 else -3.0, 10) + if (cam) listOf(if (late) 0 else 1) else emptyList()).joinToString(",")
+            (listOf(i * 0.05, rpm, rpm, 100, 150, 155, 1013, 2000, if (late) -4.5 else -3.0, 10) + if (cam) listOf(if (late && !switchedThroughout) 0 else 1) else emptyList()).joinToString(",")
         }).joinToString("\n", postfix = "\n"))
+    }
+
+    /** The largest knock in each row of the grid under [tag], rows without any left out. */
+    private fun SkikoComposeUiTest.knockRows(tag: String): Map<Int, Double> {
+        val cell = Regex("$tag-cell-(\\d+)-(\\d+)")
+        return onAllNodes(SemanticsMatcher("a $tag cell") { it.config.getOrNull(SemanticsProperties.TestTag)?.matches(cell) == true })
+            .fetchSemanticsNodes()
+            .groupBy(
+                { cell.matchEntire(it.config[SemanticsProperties.TestTag])!!.groupValues[1].toInt() },
+                { it.config[SemanticsProperties.Text].joinToString("") { text -> text.text }.toDouble() },
+            )
+            .mapValues { it.value.max() }
+            .filter { it.value > 0 }
     }
 
     private fun row(bin: ByteArray, rpm: Double) = table("KFZW").speedAxis(bin).values(bin).flatten().let { speeds -> speeds.indices.minBy { kotlin.math.abs(speeds[it] - rpm) } }
@@ -63,6 +79,9 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         waitForTag("kfzw-knock-summary")
         assertTrue(!exists("kfzw-knock-no-cam"))
         assertTrue("-4.50" in pageBandText(), "the largest pull: ${pageBandText()}")
+        assertEquals(mapOf(row(before, 6000.0) to 4.5), knockRows("kfzw-knock-grid"), "the grid of KFZW")
+        assertEquals(mapOf(row(before, 4000.0) to 3.0), knockRows("kfzw2-knock-grid"), "the grid of KFZW2")
+        assertEquals("KFZW2", text("kfzw2-knock-maps"))
         writePage("Write 2 maps to Rev. 1")
         val after = draft.readBytes()
         assertEquals(mapOf(row(before, 6000.0) to 4.5), lowered("KFZW", before, after), "KFZW, read at 6000 rpm")
@@ -77,11 +96,30 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         importOnTool(chooser, listOf(log(cam = false)))
         waitForTag("kfzw-knock-no-cam")
         assertEquals("No fnwue in the logs: their knock counts for KFZW and KFZW2.", text("kfzw-knock-no-cam"))
+        // One grid where both maps have the same knock in the same cells, under both names.
+        assertEquals("KFZW · KFZW2", text("kfzw-knock-maps"))
+        assertEquals(mapOf(row(before, 4000.0) to 3.0, row(before, 6000.0) to 4.5), knockRows("kfzw-knock-grid"))
         writePage("Write 2 maps to Rev. 1")
         val after = draft.readBytes()
         val both = mapOf(row(before, 4000.0) to 3.0, row(before, 6000.0) to 4.5)
         for (map in listOf("KFZW", "KFZW2")) assertEquals(both, lowered(map, before, after), map)
         assertOnly(before, after, "KFZW", "KFZW2")
+    }
+
+    @Test
+    fun `knock logged only with the cam switched is shown and written for KFZW2`() = onDraft { draft, chooser ->
+        val before = draft.readBytes()
+        openStep(CalibrationStepId.TORQUE_TIMING, "Knock")
+        importOnTool(chooser, listOf(log(cam = true, switchedThroughout = true)))
+        waitForTag("kfzw2-knock-grid-root")
+        assertTrue(!exists("kfzw-knock-empty"), "the logs hold knock")
+        assertTrue(!exists("kfzw-knock-grid-root"), "nothing was logged with the cam at rest")
+        val both = mapOf(row(before, 4000.0) to 3.0, row(before, 6000.0) to 4.5)
+        assertEquals(both, knockRows("kfzw2-knock-grid"))
+        writePage("Write KFZW2 to Rev. 1")
+        val after = draft.readBytes()
+        assertEquals(both, lowered("KFZW2", before, after))
+        assertOnly(before, after, "KFZW2")
     }
 
     @Test

@@ -3,7 +3,6 @@ package ui.screens.kfzwop
 import androidx.compose.runtime.Composable
 import ui.screens.kfzw.AxisSyncBanner
 import ui.screens.kfzw.PageNotice
-import ui.screens.kfzw.extrapolationText
 
 /** What KFZWOP's tables need said above them: cells past the file's axes, and KFMIOP's axes waiting to be taken over. */
 @Composable
@@ -14,12 +13,7 @@ internal fun KfzwopNotices(
     onApplyYAxis: (Array<Double>) -> Unit,
 ) {
     state.loadAxisNote?.let { PageNotice(it, "kfzwop-load-axis-left") }
-    val extrapolated = state.loadExtrapolationNotice
-    if (extrapolated != null) {
-        PageNotice(extrapolated, "kfzwop-extrapolated")
-    } else if (state.extrapolatedCount > 0) {
-        PageNotice(extrapolationText(state.extrapolatedCount, state.totalCells), "kfzwop-extrapolated")
-    }
+    state.pastAxisNotice?.let { PageNotice(it, "kfzwop-extrapolated") }
     AxisSyncBanner(
         label = "KFMIOP RPM axis was edited.",
         mapLabel = mapLabel,

@@ -34,7 +34,7 @@ internal fun TorqueTimingKnockView(
 ) {
     val colors = TqTheme.colors
     val zw = state.kfzwState
-    val overlay = zw.knockOverlay ?: zw.ds1KnockOverlays.values.firstOrNull()
+    val grids = state.knockSummary.grids
 
     Column(
         modifier = Modifier.fillMaxWidth().testTag("torque-timing-knock-view"),
@@ -59,13 +59,13 @@ internal fun TorqueTimingKnockView(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Kicker("Knock retard in the logs · ° crank")
-                    if (overlay != null && overlay.totalSamples > 0) {
+                    if (grids.isNotEmpty()) {
                         Text(
                             text = String.format(
                                 Locale.ROOT,
                                 "%d cells · up to %.2f°",
-                                overlay.affectedCellCount,
-                                overlay.maxKrObservedDeg,
+                                state.knockSummary.loggedCells,
+                                grids.maxOf { it.overlay.maxKrObservedDeg },
                             ),
                             style = TqTheme.typography.monoNumbers,
                             color = colors.text2,
@@ -94,25 +94,42 @@ internal fun TorqueTimingKnockView(
                     toolLogs == null -> KnockEmptyState("No logs yet")
                     // Still being read: neither a grid nor a verdict on the logs yet.
                     !zw.knockIsRead -> Box(Modifier.heightIn(min = 220.dp))
-                    overlay == null || overlay.totalSamples == 0 -> KnockEmptyState("No knock retard in these logs")
-                    else -> Box(modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp)) {
-                        MapTable(
-                            map = overlay.toMaxKrMap3d(),
-                            editable = false,
-                            testTagPrefix = "kfzw-knock-grid",
-                            cellColorProvider = { r, c ->
-                                val cell = overlay.cells.getOrNull(r)?.getOrNull(c)
-                                when {
-                                    cell == null || cell.sampleCount == 0 -> null
-                                    cell.maxKrDeg >= 3.0 -> colors.bad.copy(alpha = 0.35f)
-                                    cell.maxKrDeg >= KfzwKnockOverlay.DEFAULT_KNOCK_THRESHOLD_DEG -> colors.warn.copy(alpha = 0.28f)
-                                    else -> colors.ok.copy(alpha = 0.14f)
-                                }
-                            },
-                        )
-                    }
+                    grids.isEmpty() -> KnockEmptyState("No knock retard in these logs")
+                    else -> grids.forEach { KnockMap(it) }
                 }
             }
+        }
+    }
+}
+
+/** The largest knock logged in each cell, under the names of the maps it is pulled from. */
+@Composable
+private fun KnockMap(grid: KnockGrid) {
+    val colors = TqTheme.colors
+    val overlay = grid.overlay
+    val tag = grid.maps.first().lowercase().replace(' ', '-')
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = grid.maps.joinToString(" · "),
+            style = TqTheme.typography.labelMedium,
+            color = colors.text2,
+            modifier = Modifier.testTag("$tag-knock-maps"),
+        )
+        Box(modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp)) {
+            MapTable(
+                map = overlay.toMaxKrMap3d(),
+                editable = false,
+                testTagPrefix = "$tag-knock-grid",
+                cellColorProvider = { r, c ->
+                    val cell = overlay.cells.getOrNull(r)?.getOrNull(c)
+                    when {
+                        cell == null || cell.sampleCount == 0 -> null
+                        cell.maxKrDeg >= 3.0 -> colors.bad.copy(alpha = 0.35f)
+                        cell.maxKrDeg >= KfzwKnockOverlay.DEFAULT_KNOCK_THRESHOLD_DEG -> colors.warn.copy(alpha = 0.28f)
+                        else -> colors.ok.copy(alpha = 0.14f)
+                    }
+                },
+            )
         }
     }
 }

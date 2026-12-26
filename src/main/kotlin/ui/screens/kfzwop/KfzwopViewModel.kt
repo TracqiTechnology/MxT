@@ -65,8 +65,8 @@ data class KfzwopUiState(
     val coordinatorTargetMaxLoad: Double? = null,
     /** An axis here is KFMIOP's recalculated one, in storage both read. */
     val followsKfmiopAxis: Boolean = false,
-    /** What to say where this map is extrapolated past the file's load axis; a map that holds its edge counts instead. */
-    val loadExtrapolationNotice: String? = null,
+    /** How many cells lie past the file's axes, and how each direction was filled. */
+    val pastAxisNotice: String? = null,
     val editedXAxis: Array<Array<Double>> = arrayOf(emptyArray()),
     val editedYAxis: Array<Array<Double>> = arrayOf(emptyArray()),
     /** The map that is put on the axes above: the file's, or one that was pasted. */
@@ -99,8 +99,6 @@ data class KfzwopUiState(
     }
     val kfzwopMapName: String? get() = kfzwopPair?.first?.tableName
     val originalKfzwop: Map3d? get() = kfzwopPair?.second
-    val extrapolatedCount: Int get() = rescaleResult?.extrapolatedCount ?: 0
-    val totalCells: Int get() = rescaleResult?.totalCells ?: 0
     val stretchLoadAxis: Boolean get() = !hasDualInjectionVariants
 
     // The page shows one of the two maps at a time.
@@ -514,10 +512,7 @@ class KfzwopViewModel(
             val calculated = rescaleResult?.rescaledMap
             val outputKfzwop = calculated?.with(edits)
             // Past the old load axis a calculated map is extrapolated and a sharer holds its edge: each says which.
-            val loadExtrapolation = if (loadHeld || source == null || outputKfzwop == null) null else {
-                val past = outputKfzwop.xAxis.any { it > (source.xAxis.lastOrNull() ?: it) + 1e-9 || it < (source.xAxis.firstOrNull() ?: it) - 1e-9 }
-                if (past) KfzwUiMapper.pastAxisNotice(source, outputKfzwop) else null
-            }
+            val pastAxisNotice = if (source == null || outputKfzwop == null) null else KfzwUiMapper.pastAxisNotice(source, outputKfzwop, loadHeld)
             val med17ModeOutputs = if (hasDualInjectionVariants) {
                 val activeX = editedXAxis.firstOrNull()?.takeIf { it.isNotEmpty() }
                 val activeY = editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() }
@@ -574,7 +569,7 @@ class KfzwopViewModel(
                 activeMed17Mode = resolvedModeLabel,
                 coordinatorTargetMaxLoad = coordinatorTargetMaxLoad,
                 followsKfmiopAxis = followsLoad || followsRpm,
-                loadExtrapolationNotice = loadExtrapolation,
+                pastAxisNotice = pastAxisNotice,
                 editedXAxis = editedXAxis,
                 editedYAxis = editedYAxis,
                 source = source,

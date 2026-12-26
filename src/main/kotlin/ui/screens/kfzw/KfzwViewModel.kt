@@ -319,6 +319,8 @@ class KfzwViewModel(
     private var loggedDs1Switches: List<Int> = emptyList()
     private var selectedKnockSwitches: Set<Int> = emptySet()
     private var knockAllSwitches: Boolean = false
+    /** The logs [selectedKnockSwitches] were ticked for. */
+    private var knockSwitchesPickedFor: List<File> = emptyList()
     private var knockHasCamFactor: Boolean = true
     private var knockMaps: List<TableDefinition> = emptyList()
     private var knockIsRead = false
@@ -737,6 +739,13 @@ class KfzwViewModel(
         lastKnockFiles = files
         val gen = knockGeneration.incrementAndGet()
         knockJob?.cancel()
+        // Switches ticked for one set of logs say nothing about the next, which is read for the switches it ran on.
+        // No files is the moment in which the page has not listed its logs yet.
+        if (files.isNotEmpty() && files != knockSwitchesPickedFor) {
+            knockSwitchesPickedFor = files
+            selectedKnockSwitches = emptySet()
+            loggedDs1Switches = emptyList()
+        }
         val state = _uiState.value
         val target = state.activeKnockTarget
         knockIsRead = false
@@ -795,9 +804,6 @@ class KfzwViewModel(
                     if (ds1Result != null) {
                         loggedDs1Switches = ds1Result.first
                         ds1KnockOverlays = ds1Result.second
-                        if (selectedKnockSwitches.isEmpty() && loggedDs1Switches.isNotEmpty() && !allSwitches) {
-                            selectedKnockSwitches = loggedDs1Switches.toSet()
-                        }
                     } else {
                         ds1KnockOverlays = emptyMap()
                         loggedDs1Switches = emptyList()

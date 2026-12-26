@@ -260,6 +260,58 @@ class TimingPageViewModelTest {
         assertEquals(before.zAxis[1][1], after.zAxis[1][1], 1e-9)
     }
 
+    private val ds1Gas2 = table("$ds1Name Gasoline 2", atRest, 0x520, axes = 0x500)
+
+    /** A pull at 5000 rpm and 100 % load with 3 degrees of knock, run on map switch position [switch]. */
+    private fun ds1Pull(tmp: File, switch: Int) = File(tmp, "switch$switch.csv").apply {
+        writeText(
+            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
+                (0 until 10).joinToString("") { "${it / 10.0},5000,100,-3,$switch,10\n" }
+        )
+    }
+
+    /** The switch positions the picker shows ticked. */
+    private fun KfzwViewModel.ticked() = uiState.value.run { selectedKnockSwitches.ifEmpty { loggedDs1Switches.toSet() } }
+
+    @Test
+    fun `ds1 knock from replaced logs goes to the switch they ran on, not the one the old logs ran on`(@TempDir tmp: File) =
+        switchTorquePage(tmp, ds1Gas, ds1Gas2, ds1Ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            vm.refreshKnockOverlay(listOf(ds1Pull(tmp, 0)))
+            scope.advanceUntilIdle()
+            assertEquals(setOf(0), vm.ticked())
+            vm.refreshKnockOverlay(listOf(ds1Pull(tmp, 2)))
+            scope.advanceUntilIdle()
+            assertEquals(setOf(2), vm.ticked())
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+
+            assertEquals(listOf("$ds1Name Gasoline 2"), writer.writtenBatches.last().second.map { it.first.tableName })
+            assertEquals(listOf(28.0, 17.0, 14.0), written("$ds1Name Gasoline 2").cells()[1])
+        }
+
+    @Test
+    fun `a switch ticked for one set of logs stays while they are read again and is dropped with them`(@TempDir tmp: File) =
+        switchTorquePage(tmp, ds1Gas, ds1Gas2, ds1Ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            val first = listOf(ds1Pull(tmp, 0))
+            vm.refreshKnockOverlay(first)
+            scope.advanceUntilIdle()
+            vm.toggleKnockSwitch(2)
+            scope.advanceUntilIdle()
+            assertEquals(setOf(0, 2), vm.ticked())
+            // A reread of the same logs, and the moment in which the page has none yet.
+            vm.refreshKnockOverlay(emptyList())
+            vm.refreshKnockOverlay(first)
+            scope.advanceUntilIdle()
+            assertEquals(setOf(0, 2), vm.ticked())
+
+            vm.refreshKnockOverlay(listOf(ds1Pull(tmp, 2)))
+            scope.advanceUntilIdle()
+            assertEquals(setOf(2), vm.ticked())
+        }
+
     @Test
     fun `knock on switch maps without a table per switch is pulled from the map being shown`(@TempDir tmp: File) =
         switchTorquePage(tmp, gas, ethanol) { ttVm ->

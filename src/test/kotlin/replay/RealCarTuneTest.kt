@@ -443,13 +443,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             assertTrue(!exists("kfzwop-monitor-warning"), "$name: ${textUnder("kfzwop-monitor-warning-text")}")
             val table = proof.xdf.tables.firstOrNull { it.name == "KFZW_UM" && it.x?.address != null && it.y?.address != null && proof.defines("KFZW_UM") } ?: return
             val optimal = listOfNotNull(table(CalibrationMapSlot.KFZWOP), secondOptimal())
+            val now = bin()
             /** By how much each cell is off what the monitor has to allow for. */
-            val distances = bin().let { bin ->
-                table.otherAxis(bin).values(bin).flatten().flatMap { load ->
-                    table.speedAxis(bin).values(bin).flatten().map { rpm -> table.at(bin, load, rpm) - optimal.maxOf { it.at(bin, load, rpm) } }
-                }
+            val distances = table.otherAxis(now).values(now).flatten().flatMap { load ->
+                table.speedAxis(now).values(now).flatten().map { rpm -> table.at(now, load, rpm) - optimal.maxOf { it.at(now, load, rpm) } }
             }
-            assertTrue(distances.all { it in -0.80..4.55 }, "$name: KFZW_UM is off optimal timing: $distances")
+            // A KFZW_UM the page wrote is held to the closer limits; one it left as the file had it only warns past the wider ones.
+            val allowed = if (table.z.values(now) != table.z.values(stock)) -0.76..4.51 else -0.80..4.55
+            assertTrue(distances.all { it in allowed }, "$name: KFZW_UM is off optimal timing ($allowed): $distances")
         }
 
         private fun SkikoComposeUiTest.secondOptimal(): RawXdf.Table? =

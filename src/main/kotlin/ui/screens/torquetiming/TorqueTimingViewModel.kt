@@ -5,6 +5,7 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.model.kfzw.KfzwKnockOverlayResult
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.KfzwKnockOverlay
 import domain.model.me7.MonitorMap
@@ -83,7 +84,13 @@ data class KnockWriteSummary(
     val affectedCells: Int = 0,
     val canWrite: Boolean = false,
     val note: String? = null,
+    val grids: List<KnockGrid> = emptyList(),
+    /** Knocking cells over all the maps the logs were read against. */
+    val loggedCells: Int = 0,
 )
+
+/** One grid of logged knock, and the maps it was read against: more than one where they read the same. */
+data class KnockGrid(val maps: List<String>, val overlay: KfzwKnockOverlayResult)
 
 /** Single merged confirmation payload combining all guards, warnings, and atomic batch build. */
 data class TorqueTimingPendingWrite(
@@ -452,7 +459,9 @@ class TorqueTimingViewModel(
         // The timing maps follow the breakpoints as the file will hold them, so that one write leaves what writing
         // KFMIOP first and then taking its axes would.
         val calculated = if (passes && !st.isScalar) st.writableKfmiop ?: st.kfmiopResult?.outputKfmiop else null
-        val out = calculated?.let { map -> st.kfmiopPair?.first?.let { kfmiop.asStored(map, it, st.storedRpmOnX) } ?: map }
+        val out = calculated?.let { map ->
+            st.kfmiopPair?.first?.let { kfmiop.asStored(KfmiopAxisConvention.denormalize(map, st.storedRpmOnX), it, st.storedRpmOnX) } ?: map
+        }
         passKfmiopAxes(st, out)
         if (!passes) {
             if (propagatedTarget) revertPropagatedTargetLoad()
@@ -1314,13 +1323,29 @@ class TorqueTimingViewModel(
     }
 
     private fun formatKnockTargetLabels(targets: List<Pair<TableDefinition, Map3d>>): List<String> =
-        targets.map { (def, _) ->
-            when {
-                def.tableName.contains("Gasoline", ignoreCase = true) ||
-                    def.tableName.contains("Ethanol", ignoreCase = true) -> shortKfzwSlotLabel(def.tableName)
-                else -> def.tableName.trim().substringBefore(" ")
+        targets.map { (def, _) -> knockLabel(def) }.distinct()
+
+    private fun knockLabel(definition: TableDefinition): String =
+        if (definition.tableName.contains("Gasoline", ignoreCase = true) || definition.tableName.contains("Ethanol", ignoreCase = true)) {
+            shortKfzwSlotLabel(definition.tableName)
+        } else {
+            definition.tableName.trim().substringBefore(" ")
+        }
+
+    /** Each map the logs' knock was read against, with what was read: what the Knock pill shows before it writes. */
+    private fun knockReadings(state: KfzwUiState): List<Pair<String, KfzwKnockOverlayResult>> = when {
+        state.isDs1MapSwitch && state.useMultiSwitchMode && state.ds1KnockOverlays.isNotEmpty() ->
+            state.switchOutputs.values.mapNotNull { (definition, map) ->
+                state.ds1KnockOverlays[definition.zAxis.address]?.takeIf { it.isOn(map) }?.let { knockLabel(definition) to it }
             }
-        }.distinct()
+        state.useMultiSwitchMode -> listOfNotNull(
+            state.knockOverlay?.let { overlay -> state.switchOutputs[state.activeSwitchIndex]?.let { knockLabel(it.first) to overlay } }
+        )
+        else -> listOfNotNull(
+            state.knockOverlay?.let { overlay -> state.kfzwPair?.let { knockLabel(it.first) to overlay } },
+            state.switched?.let { switched -> switched.knock?.let { knockLabel(switched.definition) to it } },
+        )
+    }.filter { it.second.totalSamples > 0 }
 
     /** A question worked out from a file that has changed since is taken back. */
     private fun dropStaleQuestion() {
@@ -1412,7 +1437,13 @@ class TorqueTimingViewModel(
         } else if (zwSt.switched != null && !zwSt.knockHasCamFactor && zwSt.knockIsRead) {
             "No fnwue in the logs: their knock counts for KFZW and KFZW2."
         } else null
+        val readings = knockReadings(zwSt)
+        val knockGrids = readings
+            .groupBy { (_, overlay) -> Triple(overlay.xAxis.toList(), overlay.yAxis.toList(), overlay.cells.map { it.toList() }) }
+            .values.map { alike -> KnockGrid(alike.map { it.first }.distinct(), alike.first().second) }
         val knockSummary = KnockWriteSummary(
+            grids = knockGrids,
+            loggedCells = readings.sumOf { it.second.affectedCellCount },
             labels = knockLabels,
             mapCount = knockCandidates.size,
             title = if (knockLabels.isNotEmpty()) knockLabels.joinToString(" · ") else "Ignition",
