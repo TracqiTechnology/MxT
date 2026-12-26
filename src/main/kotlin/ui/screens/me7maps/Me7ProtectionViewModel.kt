@@ -153,7 +153,7 @@ class Me7ProtectionViewModel(
 
     fun setInitialTab(tab: Int) {
         val clamped = tab.coerceIn(0, 2)
-        _uiState.update {
+        updateState {
             it.copy(
                 selectedTab = clamped,
                 selectedLimitGroup = if (clamped == 2) LimitMapsGroup.FUELING else LimitMapsGroup.PROTECTION
@@ -164,7 +164,7 @@ class Me7ProtectionViewModel(
     fun selectTab(tab: Int) = setInitialTab(tab)
 
     fun selectLimitGroup(group: LimitMapsGroup) {
-        _uiState.update {
+        updateState {
             it.copy(
                 selectedLimitGroup = group,
                 selectedTab = if (group == LimitMapsGroup.FUELING) 2 else 1
@@ -223,7 +223,7 @@ class Me7ProtectionViewModel(
         }
         val gradWrite = Map3d(gradMap.xAxis.copyOf(), gradMap.yAxis.copyOf(), arrayOf(arrayOf(gradWriteVal)))
         val ofsWrite = Map3d(ofsMap.xAxis.copyOf(), ofsMap.yAxis.copyOf(), arrayOf(arrayOf(ofsWriteVal)))
-        _uiState.update {
+        updateState {
             it.copy(
                 pendingWrite = Me7ProtectionPendingWrite.MapSensor(
                     title = writeTarget.writeQuestion("DSLGRAD + DSLOFS"),
@@ -346,7 +346,7 @@ class Me7ProtectionViewModel(
         } else {
             Map3d(origMap.xAxis.copyOf(), origMap.yAxis.copyOf(), edited.zAxis)
         }
-        _uiState.update {
+        updateState {
             it.copy(
                 pendingWrite = Me7ProtectionPendingWrite.TableMap(
                     title = writeTarget.writeQuestion(def.tableName),
@@ -362,16 +362,16 @@ class Me7ProtectionViewModel(
     // ── Write Dialog Confirmation & Toast Cleanup ─────────────────────────
 
     fun dismissWrite() {
-        _uiState.update { it.copy(pendingWrite = null) }
+        updateState { it.copy(pendingWrite = null) }
     }
 
     fun confirmWrite(): BinWriteOutcome? {
         val pending = _uiState.value.pendingWrite ?: return null
-        _uiState.update { it.copy(pendingWrite = null) }
+        updateState { it.copy(pendingWrite = null) }
         return when (pending) {
             is Me7ProtectionPendingWrite.MapSensor -> {
                 val outcome = session.binWriter.writeBatchToDraft(pending.batch)
-                _uiState.update { it.copy(mapSensorWriteOutcome = outcome) }
+                updateState { it.copy(mapSensorWriteOutcome = outcome) }
                 outcome
             }
             is Me7ProtectionPendingWrite.TableMap -> {
@@ -383,7 +383,7 @@ class Me7ProtectionViewModel(
     }
 
     fun clearMapSensorSuccessOutcome() {
-        _uiState.update {
+        updateState {
             if (it.mapSensorWriteOutcome is BinWriteOutcome.Success) it.copy(mapSensorWriteOutcome = null) else it
         }
     }
@@ -399,6 +399,11 @@ class Me7ProtectionViewModel(
     }
 
     // ── Internal Projection ───────────────────────────────────────────────
+
+    /** Waits for a rebuild under way: it would store the state it read before this change, and lose the change. */
+    private fun updateState(change: (Me7ProtectionUiState) -> Me7ProtectionUiState) {
+        synchronized(stateLock) { _uiState.update(change) }
+    }
 
     private fun updateEditorGroup(
         isFuelingGroup: Boolean,

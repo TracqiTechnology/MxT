@@ -101,9 +101,9 @@ class ProfileReasonAfterRestartReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.openCard(kind: String, file: File) {
-        onNodeWithTag("config-file-open-$kind").performScrollTo().performClick()
+        onNodeWithTag(setupOpenTag(kind)).performScrollTo().performClick()
         waitForIdle()
-        assertEquals(file.name, tagText("config-file-name-$kind"), "the $kind card after opening")
+        assertEquals(file.name, tagText(setupFileNameTag(kind)), "the $kind card after opening")
     }
 
     private fun ComposeUiTest.rowNames() = textsByTag(ROW_NAME)
@@ -158,8 +158,8 @@ class ProfileReasonAfterRestartReplayTest : ReplayTestBase() {
                 openCard("xdf", files.xdf)
                 openCard("bin", files.bin)
                 files.session.awaitShownMatchesDisk()
-                assertTrue(waitFor(60_000) { rowNames().values.any { it != "Undefined" } }, "the default profile never applied")
-                assertEquals("Undefined", tagText("${ROW_NAME}KFZW"))
+                assertTrue(waitFor(60_000) { rowNames().values.any { it != "Not found" } }, "the default profile never applied")
+                assertEquals("Not found", tagText("${ROW_NAME}KFZW"))
                 assertReasons(reason, plan.missingSwitchMaps)
                 configured = rowNames()
             }
@@ -169,7 +169,7 @@ class ProfileReasonAfterRestartReplayTest : ReplayTestBase() {
                 openRail("Setup")
                 assertTrue(waitFor(30_000) { rowNames() == configured }, "the map rows after the restart: ${rowNames()}")
                 // Every slot but KFZW was kept, so nothing re-applied the profile.
-                assertEquals("Undefined", tagText("${ROW_NAME}KFZW"))
+                assertEquals("Not found", tagText("${ROW_NAME}KFZW"))
                 assertReasons(reason, plan.missingSwitchMaps)
                 pickKfzw(checkNotNull(plan.pick))
                 assertReasons(null, plan.missingSwitchMaps)
@@ -193,14 +193,14 @@ class ProfileReasonAfterRestartReplayTest : ReplayTestBase() {
                 openCard("xdf", files.xdf)
                 openCard("bin", files.bin)
                 files.session.awaitShownMatchesDisk()
-                assertEquals("Undefined", tagText("${ROW_NAME}KFZW"))
+                assertEquals("Not found", tagText("${ROW_NAME}KFZW"))
             }
 
             restart(files)
             app {
                 openRail("Setup")
                 waitForIdle()
-                assertEquals("Undefined", tagText("${ROW_NAME}KFZW"))
+                assertEquals("Not found", tagText("${ROW_NAME}KFZW"))
                 assertReasons(null, emptyList())
             }
         }

@@ -341,17 +341,19 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             assertTrue(plsol.displacement.isFinite() && plsol.displacement > 0.0)
             assertTrue(plsol.rpm > 0)
 
-            openStep(CalibrationStepId.SIGNAL_CHAIN)
+            // MAP tolerance, KFLDIMX overhead and the throttle threshold are typed in Setup, LDRXN and KFURL in the Optimizer
+            setInSetup(
+                "setup-map-tolerance" to "NaN",
+                "setup-kfldimx-overhead" to "Infinity",
+                "setup-min-throttle" to "999",
+            )
             waitForTag("opt-settings")
             click("opt-settings")
             waitForIdle()
 
             val optInputs = onAllNodes(hasSetTextAction())
-            optInputs[0].performTextReplacement("NaN")
-            optInputs[1].performTextReplacement("-100")
-            optInputs[2].performTextReplacement("Infinity")
-            optInputs[3].performTextReplacement("999")
-            optInputs[4].performTextReplacement("0")
+            optInputs[0].performTextReplacement("-100")
+            optInputs[1].performTextReplacement("0")
             waitForIdle()
 
             val opt = projectFixture!!.settings.loadOptimizerSettings()

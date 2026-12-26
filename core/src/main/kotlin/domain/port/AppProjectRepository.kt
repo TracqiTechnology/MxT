@@ -51,6 +51,7 @@ interface AppProjectRepository {
         workingBin: File = stockBin,
         r0Name: String = "Stock",
         setup: CarSetup = CarSetup(),
+        profileSource: String? = null,
     ): Car
 
     fun createCarWithoutBin(
@@ -62,6 +63,7 @@ interface AppProjectRepository {
         profileName: String?,
         partNumber: String?,
         setup: CarSetup = CarSetup(),
+        profileSource: String? = null,
     ): Car
 
     fun openCar(id: String)
@@ -84,6 +86,12 @@ interface AppProjectRepository {
     fun selectRevisionDefinition(revisionNumber: Int, definitionId: String)
     fun selectActiveDefinition(definitionId: String)
 
+    /**
+     * The tuner's choice of definition: puts it in use and records it on what is open, the draft or the open
+     * revision, and on nothing else. Throws, with the definition in use unchanged, when it cannot be recorded.
+     */
+    fun useDefinition(definitionId: String)
+
     fun switchDefinitionFile(
         xdf: File? = null,
         kp: File? = null,
@@ -96,6 +104,7 @@ interface AppProjectRepository {
     fun clearWinOlsCsvFile()
     fun setWorkingBin(file: File)
 
+    fun setCarName(name: String)
     fun setVin(raw: String?)
     fun setHack5120(enabled: Boolean)
     fun setProfileName(name: String?)
@@ -129,6 +138,7 @@ interface AppProjectRepository {
         profileName: String?,
         partNumber: String?,
         setup: CarSetup = CarSetup(),
+        profileSource: String? = null,
     ): Car = throw UnsupportedOperationException("Unfiled is not available")
 
     /** What a log says about itself and the families it can belong to (none when it is not a log MxT reads). */

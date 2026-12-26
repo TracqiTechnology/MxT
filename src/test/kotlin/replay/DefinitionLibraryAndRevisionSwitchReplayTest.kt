@@ -94,7 +94,7 @@ class DefinitionLibraryAndRevisionSwitchReplayTest : ProjectReplayTest() {
             assertTrue(text("draft-context-def").contains(firstXdf.name))
             click("draft-create")
             waitForTag("draft-banner")
-            assertTrue(text("draft-banner-summary").startsWith("Rev. 2 DRAFT · From Rev. 0"))
+            assertTrue(text("draft-banner-summary").startsWith("Rev. 2 DRAFT from Rev. 0"))
             assertTrue(text("draft-context-def").contains(firstXdf.name))
         }
     }

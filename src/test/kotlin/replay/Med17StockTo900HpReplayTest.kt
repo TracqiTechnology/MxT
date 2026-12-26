@@ -149,9 +149,6 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
         waitForIdle()
     }
 
-    private fun SkikoComposeUiTest.fieldByLabel(label: String, occurrence: Int = 0) =
-        onAllNodes(hasSetTextAction() and hasText(label, substring = true))[occurrence]
-
     /** Brings cell ([row], [col]) of a 2D scrollable [MapTable] into view along both axes, then edits it. */
     private fun SkikoComposeUiTest.scrollAndEditTableCell(prefix: String, row: Int, col: Int, value: String) {
         runCatching { onNodeWithTag("$prefix-y-$row").performScrollTo() }
@@ -401,7 +398,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
 
                 click("draft-create")
                 waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT · From Rev. 0"))
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 val r1 = draftBin(store, carId, 1)
                 waitUntil(timeoutMillis = WAIT_MS) {
                     ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile &&
@@ -520,7 +517,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 // =================================================================
                 click("draft-create")
                 waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("Rev. 2 DRAFT · From Rev. 1"))
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 2 DRAFT from Rev. 1"))
                 val r2 = draftBin(store, carId, 2)
                 waitUntil(timeoutMillis = WAIT_MS) {
                     ReplayHarness.mapSource()?.value?.canonicalFile == r2.canonicalFile &&
@@ -784,10 +781,10 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 selectLink("BOOST")
 
                 // Sweep KFLDIMX overhead to 15% and export KFLDIMX to R2 draft!
-                click("opt-settings")
-                waitForIdle()
-                fieldByLabel("KFLDIMX Overhead (%)").performTextReplacement("15")
-                waitForIdle()
+                setInSetup("setup-kfldimx-overhead" to "15")
+                waitUntil(timeoutMillis = 60_000L) {
+                    exists("opt-analysis-summary") && "WOT" in tagText("opt-analysis-summary")
+                }
                 waitUntil(timeoutMillis = WAIT_MS) { "kfldimx" in offeredExports() }
                 for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
                 assertEquals(OptimizerW9.written(1), exportSelected(1, draftNumber = 2), "R2 Optimizer KFLDIMX export")

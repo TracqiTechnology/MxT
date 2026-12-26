@@ -1,37 +1,70 @@
 package ui.screens.configuration
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
+import data.preferences.PickerIds
 import data.profile.ConfigurationProfile
 import data.project.Car
+import data.project.Customer
+import data.project.DefinitionEntry
+import data.project.ProjectStore
+import data.project.isUnfiled
 import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import di.rememberConfigurationViewModel
 import di.rememberProjectWorkspace
+import di.rememberUiPreferences
 import ecu.api.CalibrationStrategy
 import ecu.registry.EcuModules
 import ui.components.CalibrationStrategyPicker
 import ui.components.InfoTooltip
 import ui.components.LocalFileChooser
 import ui.components.MapPickerDialog
+import ui.components.tq.Kicker
+import ui.components.tq.Plate
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqLink
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPicker
+import ui.components.tq.TqPillField
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqQuietLink
+import ui.components.tq.TqShapes
+import ui.components.tq.TqTableRowDivider
 import ui.navigation.NavigationState
+import ui.screens.projects.AddCustomerDialog
+import ui.screens.projects.ImportBinDialog
+import ui.screens.projects.TierChip
+import ui.screens.projects.definitionsFromFile
+import ui.theme.TqTheme
 import java.awt.KeyboardFocusManager
 import java.io.File
 import javax.swing.JOptionPane
@@ -47,12 +80,25 @@ internal fun assignedMapSlots(car: Car): Int =
         car.setup.maps[it.slot.storageKey]?.assigned == true
     }
 
+private fun isDefinitionFileName(name: String): Boolean =
+    name.endsWith(".xdf", ignoreCase = true) ||
+        name.endsWith(".kp", ignoreCase = true) ||
+        name.endsWith(".a2l", ignoreCase = true)
+
+private fun isOverlayFileName(name: String): Boolean =
+    name.endsWith(".kp", ignoreCase = true) ||
+        name.endsWith(".a2l", ignoreCase = true) ||
+        name.endsWith(".csv", ignoreCase = true)
+
 @Composable
 fun ConfigurationScreen(
-    navState: NavigationState
+    navState: NavigationState,
 ) {
     val vm = rememberConfigurationViewModel()
+    val projects = rememberAppProjectRepository()
     val context = ui.navigation.currentCarContext()
+    val openCar by projects.openCar.collectAsState()
+    val customers by projects.customers.collectAsState()
     val activeFamily = context.family
     val activeStrategy = context.car?.setup?.calibrationStrategy
     remember(activeFamily) { navState.syncEcuFamily(activeFamily) }
@@ -62,265 +108,653 @@ fun ConfigurationScreen(
     }
     val state by vm.uiState.collectAsState()
     val scrollState = rememberScrollState()
+    val fileChooser = LocalFileChooser.current
+    val uiPrefs = rememberUiPreferences()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-            .verticalScroll(scrollState)
-    ) {
-        if (state.hasOpenCar) {
-            OutlinedTextField(
-                value = state.vinText,
-                onValueChange = vm::onVinChanged,
-                label = { Text("VIN") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("setup-vin")
-            )
+    var importingBin by remember { mutableStateOf<File?>(null) }
+    var addingCustomer by remember { mutableStateOf(false) }
+    var setupError by remember { mutableStateOf<String?>(null) }
+
+    // A choice that the car or its draft could not keep is reported here, and the definition in use stays.
+    fun choose(what: String, change: () -> Unit) {
+        setupError = null
+        runCatching(change).onFailure { setupError = "Could not $what: ${it.message}" }
+    }
+
+    // The picked file becomes a definition of its own; only "Attach KP / A2L" merges it with the one in use.
+    fun openDefinitionFile() {
+        val car = openCar ?: return
+        val lastDir = vm.lastXdfDirectory().takeIf { it.isNotEmpty() }?.let(::File)
+        val picked = fileChooser.open("Add definition file", ::isDefinitionFileName, lastDir) ?: return
+        choose("add ${picked.name}") {
+            projects.useDefinition(projects.addDefinition(car.id, definitionsFromFile(picked)).id)
+            val pickerId = if (picked.name.endsWith(".kp", ignoreCase = true)) PickerIds.KP else PickerIds.XDF
+            picked.parent?.let { uiPrefs.setLastDirectory(pickerId, it) }
         }
+    }
 
-        val strategies = context.module.calibrationStrategies
-        val carId = context.carId
-        if (strategies != null && carId != null) {
-            val projects = rememberAppProjectRepository()
-            val cal by rememberCalibrationRepository().state.collectAsState()
-            val recommendation = remember(cal.tableDefinitions, cal.excludedDefinitions, strategies) {
-                strategies.recommend(cal.allTableDefinitions)
+    fun attachOverlayFile() {
+        val lastDir = (vm.lastKpDirectory().ifEmpty { vm.lastCsvDirectory() }).takeIf { it.isNotEmpty() }?.let(::File)
+        val picked = fileChooser.open("Attach KP / A2L / CSV overlay", ::isOverlayFileName, lastDir) ?: return
+        choose("attach ${picked.name}") {
+            when {
+                picked.name.endsWith(".kp", ignoreCase = true) -> vm.onKpSelected(picked)
+                picked.name.endsWith(".a2l", ignoreCase = true) -> vm.onA2lSelected(picked)
+                picked.name.endsWith(".csv", ignoreCase = true) -> vm.onCsvSelected(picked)
             }
-            var selection by remember(carId, activeStrategy, context.car?.definitions) { mutableStateOf(activeStrategy) }
-            var strategyError by remember(carId, activeStrategy) { mutableStateOf<String?>(null) }
-            CalibrationStrategyPicker(
-                selection, recommendation, onSelect = { selection = it }, active = activeStrategy,
-                onApply = { strategy ->
-                    try {
-                        projects.setCalibrationStrategy(carId, strategy)
-                    } catch (e: Exception) {
-                        strategyError = "Could not save calibration strategy. " + (e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    fun chooseWorkingBin() {
+        val lastDir = vm.lastBinDirectory().takeIf { it.isNotEmpty() }?.let(::File)
+        fileChooser.open("Open BIN file", { it.endsWith(".bin", ignoreCase = true) }, lastDir)?.let(vm::onBinSelected)
+    }
+
+    fun addLibraryDefinitionForImport(): DefinitionEntry? {
+        val car = openCar ?: return null
+        val lastDir = vm.lastXdfDirectory().takeIf { it.isNotEmpty() }?.let(::File)
+        val picked = fileChooser.open("Add definition file", ::isDefinitionFileName, lastDir) ?: return null
+        return runCatching {
+            projects.addDefinition(car.id, definitionsFromFile(picked))
+        }.onFailure {
+            setupError = "Could not add ${picked.name}: ${it.message}"
+        }.getOrNull()
+    }
+
+    Box(
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 1040.dp)
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // 1. Empty-BIN banner (only when the open car has no revisions yet)
+            val car = openCar
+            if (car != null && car.revisions.isEmpty()) {
+                NoBinSetupBanner(
+                    onImport = {
+                        fileChooser.open("Import BIN", { it.endsWith(".bin", ignoreCase = true) })?.let {
+                            importingBin = it
+                        }
+                    },
+                )
+            }
+
+            // 2. Car plate (Name, Customer, Workflow, VIN, Working BIN)
+            CarSetupPlate(
+                car = car,
+                platform = platform,
+                customers = customers,
+                state = state,
+                onRenameCar = { name ->
+                    if (name.isNotBlank()) projects.setCarName(name)
+                },
+                onSelectCustomer = { customer ->
+                    if (car != null && car.customerId != customer.id) {
+                        projects.fileCarUnderCustomer(car.id, customer.id)
+                        projects.openCustomer(customer.id)
                     }
                 },
+                onAddCustomer = { addingCustomer = true },
+                onVinChanged = vm::onVinChanged,
+                onChooseBin = ::chooseWorkingBin,
             )
-            strategyError?.let { ParseErrorBanner(it) }
-            Spacer(modifier = Modifier.height(16.dp))
-        }
 
-        if (state.showHack5120Card) {
-            Hack5120Card(
-                enabled = state.hack5120Enabled,
-                binLabel = state.hack5120Bin,
-                detectedHint = state.hack5120Hint,
-                onToggle = vm::onHack5120Changed
-            )
-        }
-
-        FileLoadSection(state = state, vm = vm)
-
-        state.xdfParseError?.let { error ->
-            Spacer(modifier = Modifier.height(8.dp))
-            ParseErrorBanner("⚠ XDF parse error: $error")
-        }
-
-        state.a2lParseError?.let { error ->
-            Spacer(modifier = Modifier.height(8.dp))
-            ParseErrorBanner("⚠ A2L parse error: $error")
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (!state.filesLoaded) {
-            FilesNotLoadedPlaceholder()
-        } else {
-            AutoApplyProfile(navState = navState)
-
-            if (activeStrategy != CalibrationStrategy.OEM) {
-                QuickSetupSection(state = state, vm = vm)
-                Spacer(modifier = Modifier.height(16.dp))
-                ManualConfigDivider()
-                Spacer(modifier = Modifier.height(16.dp))
+            // MED17 calibration strategy picker (already built from Plate + TqSegmented + TqPrimaryButton)
+            val strategies = context.module.calibrationStrategies
+            val carId = context.carId
+            if (strategies != null && carId != null) {
+                val cal by rememberCalibrationRepository().state.collectAsState()
+                val recommendation = remember(cal.tableDefinitions, cal.excludedDefinitions, strategies) {
+                    strategies.recommend(cal.allTableDefinitions)
+                }
+                var selection by remember(carId, activeStrategy, context.car?.definitions) { mutableStateOf(activeStrategy) }
+                var strategyError by remember(carId, activeStrategy) { mutableStateOf<String?>(null) }
+                CalibrationStrategyPicker(
+                    selection,
+                    recommendation,
+                    onSelect = { selection = it },
+                    active = activeStrategy,
+                    onApply = { strategy ->
+                        try {
+                            projects.setCalibrationStrategy(carId, strategy)
+                        } catch (e: Exception) {
+                            strategyError = "Could not save calibration strategy. " + (e.message ?: e.javaClass.simpleName)
+                        }
+                    },
+                )
+                strategyError?.let { SetupErrorBanner(it) }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                MapDefinitionsSection(
-                    state = state,
-                    vm = vm,
-                    modifier = Modifier.weight(1f)
-                )
-                LogHeadersSection(
-                    state = state,
-                    vm = vm,
-                    modifier = Modifier.weight(1f)
+            // ME7 5120 MAP mode plate
+            if (state.showHack5120Card) {
+                Hack5120Plate(
+                    enabled = state.hack5120Enabled,
+                    binLabel = state.hack5120Bin,
+                    detectedHint = state.hack5120Hint,
+                    onToggle = vm::onHack5120Changed,
                 )
             }
 
+            // 3. Definitions plate (registered library + Add definition + ADR-0003 overlay links)
+            DefinitionsPlate(
+                car = car,
+                state = state,
+                onAddDefinition = ::openDefinitionFile,
+                onUseDefinition = { entry -> choose("use ${entry.displayName}") { projects.useDefinition(entry.id) } },
+                onAttachOverlay = ::attachOverlayFile,
+                onClearKp = { choose("clear the KP", vm::onClearKp) },
+                onClearCsv = { choose("clear the CSV", vm::onClearCsv) },
+            )
+
+            setupError?.let { SetupErrorBanner(it) }
+            state.xdfParseError?.let { SetupErrorBanner("XDF parse error: $it") }
+            state.a2lParseError?.let { SetupErrorBanner("A2L parse error: $it") }
+
+            if (state.filesLoaded) {
+                AutoApplyProfile(navState = navState)
+
+                // 4. Profiles plate (hidden on OEM strategy)
+                if (activeStrategy != CalibrationStrategy.OEM) {
+                    ProfilesPlate(state = state, vm = vm)
+                }
+
+                // 5. Maps in the definition plate
+                MapsInDefinitionPlate(state = state, vm = vm)
+            }
+
+            // 6. Optimizer Parameters plate (3 moved settings live here; reactive with Optimizer)
+            if (EcuModules.forPlatform(state.platform).optimizer.supported) {
+                OptimizerParametersPlate(state = state, vm = vm)
+            }
+
+            // 7. Log Headers plate
+            if (state.filesLoaded || state.hasOpenCar) {
+                LogHeadersPlate(state = state, vm = vm)
+            }
+        }
+    }
+
+    val activeCar = openCar
+    importingBin?.let { file ->
+        if (activeCar != null) {
+            val library = remember(activeCar) { activeCar.effectiveLibrary() }
+            ImportBinDialog(
+                file = file,
+                library = library,
+                initialDefinitionId = library.firstOrNull {
+                    it.definitions.normalized() == activeCar.definitions.normalized()
+                }?.id,
+                onAddDefinition = ::addLibraryDefinitionForImport,
+                onDismiss = { importingBin = null },
+                onImport = { name, flashed, onTheCar, defId ->
+                    runCatching {
+                        projects.importRevision(activeCar.id, file, name, flashed, onTheCar, definitionId = defId)
+                    }.onFailure {
+                        setupError = "Could not import ${file.name}: ${it.message}"
+                    }
+                    importingBin = null
+                },
+            )
+        }
+    }
+
+    if (addingCustomer) {
+        AddCustomerDialog(onDismiss = { addingCustomer = false }) { name, email ->
+            val created = projects.addCustomer(name, email)
+            activeCar?.let { car ->
+                projects.fileCarUnderCustomer(car.id, created.id)
+                projects.openCustomer(created.id)
+            }
+            addingCustomer = false
         }
     }
 }
 
 @Composable
-private fun ParseErrorBanner(message: String) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.errorContainer,
-        modifier = Modifier.fillMaxWidth()
+private fun NoBinSetupBanner(onImport: () -> Unit) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+    Plate(
+        modifier = Modifier.fillMaxWidth().testTag("setup-no-bin-notice"),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = "This car has no BIN yet. Import a BIN to calibrate.",
+                style = type.bodyMedium,
+                color = colors.text,
+                modifier = Modifier.weight(1f),
+            )
+            TqPrimaryButton(
+                text = "Import BIN",
+                onClick = onImport,
+                size = TqButtonSize.MEDIUM,
+                modifier = Modifier.testTag("setup-import-bin"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CarSetupPlate(
+    car: Car?,
+    platform: EcuPlatform,
+    customers: List<Customer>,
+    state: ConfigurationUiState,
+    onRenameCar: (String) -> Unit,
+    onSelectCustomer: (Customer) -> Unit,
+    onAddCustomer: () -> Unit,
+    onVinChanged: (String) -> Unit,
+    onChooseBin: () -> Unit,
+) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+
+    var nameDraft by remember(car?.id) { mutableStateOf(car?.name.orEmpty()) }
+    // Erasing the field saves every shorter name on the way; an empty one puts this back.
+    val nameBeforeEdit = remember(car?.id) { car?.name.orEmpty() }
+    LaunchedEffect(car?.id, car?.name) {
+        val current = car?.name.orEmpty()
+        if (current != nameDraft && current.isNotEmpty() && nameDraft.isNotBlank() && nameDraft.trim() != current) {
+            nameDraft = current
+        }
+    }
+
+    Plate(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "Car",
+            style = type.titleMedium,
+            color = colors.text,
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+
+        if (car != null) {
+            SetupKeyValueRow(label = "Name") {
+                TqPillField(
+                    value = nameDraft,
+                    onValueChange = {
+                        nameDraft = it
+                        onRenameCar(it.ifBlank { nameBeforeEdit })
+                    },
+                    placeholder = "Car name",
+                    modifier = Modifier.fillMaxWidth().testTag("setup-car-name"),
+                )
+            }
+
+            TqTableRowDivider()
+
+            val nonUnfiled = remember(customers) { customers.filterNot { it.isUnfiled } }
+            val currentCustomerName = remember(car.customerId, customers) {
+                if (car.isUnfiled) ProjectStore.UNFILED_CUSTOMER_NAME
+                else customers.firstOrNull { it.id == car.customerId }?.name ?: ProjectStore.UNFILED_CUSTOMER_NAME
+            }
+            var customerMenuOpen by remember { mutableStateOf(false) }
+
+            SetupKeyValueRow(label = "Customer") {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    TqPicker(
+                        value = currentCustomerName,
+                        expanded = customerMenuOpen,
+                        onExpandedChange = { customerMenuOpen = it },
+                        modifier = Modifier.testTag("setup-customer-picker"),
+                    ) {
+                        nonUnfiled.forEach { customer ->
+                            CustomerMenuOption(
+                                text = customer.name,
+                                selected = customer.id == car.customerId,
+                                onClick = {
+                                    customerMenuOpen = false
+                                    onSelectCustomer(customer)
+                                },
+                                modifier = Modifier.testTag("setup-customer-option-${customer.id}"),
+                            )
+                        }
+                        if (nonUnfiled.isNotEmpty()) {
+                            TqTableRowDivider()
+                        }
+                        CustomerMenuOption(
+                            text = "+ Add customer\u2026",
+                            selected = false,
+                            onClick = {
+                                customerMenuOpen = false
+                                onAddCustomer()
+                            },
+                            modifier = Modifier.testTag("setup-customer-add"),
+                        )
+                    }
+                }
+            }
+
+            TqTableRowDivider()
+        }
+
+        SetupKeyValueRow(label = "Workflow") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = platform.displayName,
+                    style = type.monoNumbers,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TierChip(platform)
+            }
+        }
+
+        if (state.hasOpenCar) {
+            TqTableRowDivider()
+            SetupKeyValueRow(label = "VIN") {
+                TqPillField(
+                    value = state.vinText,
+                    onValueChange = onVinChanged,
+                    placeholder = "Optional",
+                    modifier = Modifier.fillMaxWidth().testTag("setup-vin"),
+                )
+            }
+        }
+
+        TqTableRowDivider()
+
+        SetupKeyValueRow(label = "BIN") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = if (state.binLoaded) state.binFile.name else "Not loaded",
+                    style = type.monoNumbers,
+                    color = if (state.binLoaded) colors.text else colors.text3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).testTag("setup-active-bin-name"),
+                )
+                if (state.binLoaded) {
+                    TqQuietLink(
+                        text = "Change",
+                        onClick = onChooseBin,
+                        modifier = Modifier.testTag("setup-choose-bin"),
+                    )
+                } else {
+                    TqLink(
+                        text = "Choose",
+                        onClick = onChooseBin,
+                        modifier = Modifier.testTag("setup-choose-bin"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomerMenuOption(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = TqTheme.colors
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 38.dp)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .clip(shape)
+            .background(if (selected) colors.violetFill else androidx.compose.ui.graphics.Color.Transparent)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            message,
-            modifier = Modifier.padding(12.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onErrorContainer
+            text = text,
+            style = TqTheme.typography.bodyMedium,
+            color = if (selected) colors.text else colors.text2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
-private fun FileLoadSection(
-    state: ConfigurationUiState,
-    vm: ConfigurationViewModel
-) {
-    val fileChooser = LocalFileChooser.current
-
-    fun pick(title: String, extension: String, lastDirectory: String): File? = fileChooser.open(
-        title,
-        { name -> name.endsWith(extension, ignoreCase = true) },
-        lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
-    )
-
-    Text(
-        text = "Load Files",
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.padding(bottom = 12.dp)
-    )
-
-    Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            FileCard(
-                kind = "xdf",
-                label = "XDF Definition File",
-                fileName = if (state.xdfLoaded) state.xdfFile.name else "Not loaded",
-                isLoaded = state.xdfLoaded,
-                onOpen = {
-                    pick("Select XDF File", ".xdf", vm.lastXdfDirectory())?.let(vm::onXdfSelected)
-                },
-                modifier = Modifier.weight(1f)
-            )
-
-            FileCard(
-                kind = "bin",
-                label = "BIN ECU File",
-                fileName = if (state.binLoaded) state.binFile.name else "Not loaded",
-                isLoaded = state.binLoaded,
-                onOpen = {
-                    pick("Open Bin File", ".bin", vm.lastBinDirectory())?.let(vm::onBinSelected)
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            FileCard(
-                kind = "a2l",
-                label = "A2L Calibration File (MED9)",
-                fileName = when {
-                    state.a2lLoaded && state.a2lCharCount > 0 -> "${state.a2lFile.name}  (${state.a2lCharCount} maps)"
-                    state.a2lLoaded -> state.a2lFile.name
-                    else -> "Optional \u2014 use without XDF"
-                },
-                isLoaded = state.a2lLoaded,
-                onOpen = {
-                    pick("Select A2L File", ".a2l", vm.lastXdfDirectory())?.let(vm::onA2lSelected)
-                },
-                modifier = Modifier.weight(1f)
-            )
-
-            FileCard(
-                kind = "kp",
-                label = "WinOLS KP File",
-                fileName = if (state.kpLoaded) state.kpFile.name else "Optional \u2014 use without XDF",
-                isLoaded = state.kpLoaded,
-                onOpen = {
-                    pick("Open WinOLS KP File", ".kp", vm.lastKpDirectory())?.let(vm::onKpSelected)
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun FileCard(
-    kind: String,
+private fun SetupKeyValueRow(
     label: String,
-    fileName: String,
-    isLoaded: Boolean,
-    onOpen: () -> Unit,
-    modifier: Modifier = Modifier
+    content: @Composable BoxScope.() -> Unit,
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        tonalElevation = 1.dp,
-        modifier = modifier.testTag("config-file-card-$kind")
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = if (isLoaded) Icons.Default.Check else Icons.Default.Warning,
-                contentDescription = if (isLoaded) "Loaded" else "Not loaded",
-                tint = if (isLoaded) MaterialTheme.colorScheme.tertiary
-                else MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(20.dp)
-            )
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    text = fileName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("config-file-name-$kind")
-                )
-            }
-
-            OutlinedButton(onClick = onOpen, modifier = Modifier.testTag("config-file-open-$kind")) {
-                Text(if (isLoaded) "Change\u2026" else "Open\u2026")
-            }
-        }
+        Text(
+            text = label,
+            style = type.bodyMedium,
+            color = colors.text2,
+            modifier = Modifier.width(120.dp),
+        )
+        Box(modifier = Modifier.weight(1f), content = content)
     }
 }
 
 @Composable
-private fun FilesNotLoadedPlaceholder() {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        tonalElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(32.dp).fillMaxWidth()
+private fun DefinitionsPlate(
+    car: Car?,
+    state: ConfigurationUiState,
+    onAddDefinition: () -> Unit,
+    onUseDefinition: (DefinitionEntry) -> Unit,
+    onAttachOverlay: () -> Unit,
+    onClearKp: () -> Unit,
+    onClearCsv: () -> Unit,
+) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+    val library = remember(car) { car?.effectiveLibrary().orEmpty() }
+    val activeNorm = remember(car) { car?.definitions?.normalized() }
+
+    Plate(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "Load a BIN file and a definition file (XDF, WinOLS KP or A2L) above to begin configuration.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "Definitions",
+                style = type.titleMedium,
+                color = colors.text,
+            )
+            TqOutlineButton(
+                text = "Add definition",
+                onClick = onAddDefinition,
+                size = TqButtonSize.MEDIUM,
+                modifier = Modifier.testTag("setup-add-definition"),
             )
         }
+
+        if (library.isNotEmpty()) {
+            library.forEachIndexed { idx, entry ->
+                if (idx > 0) TqTableRowDivider()
+                val isActive = entry.definitions.normalized() == activeNorm
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp)
+                        .testTag("setup-definition-row-$idx"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = entry.displayName,
+                            style = type.monoNumbers.copy(
+                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (isActive) colors.text else colors.text2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (isActive) Modifier.testTag("setup-active-definition-name") else Modifier,
+                        )
+                        // Entries sharing a primary file differ only by what is attached to it.
+                        val attached = with(entry.definitions) { listOfNotNull(xdf, kp, a2l, winOlsCsv) }.drop(1)
+                        if (attached.isNotEmpty()) {
+                            Text(
+                                text = "+ " + attached.joinToString(", ") { File(it).name },
+                                style = type.bodySmall,
+                                color = colors.text3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                        if (isActive && state.a2lLoaded && state.a2lCharCount > 0) {
+                            Text(
+                                text = "${state.a2lCharCount} maps",
+                                style = type.bodySmall,
+                                color = colors.text3,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (isActive) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.testTag("setup-definition-in-use-${entry.id}"),
+                        ) {
+                            StatusDot(StatusKind.Ok, size = 7.dp)
+                            Text("In use", style = type.monoNumbers, color = colors.text2)
+                        }
+                    } else {
+                        TqLink(
+                            text = "Use",
+                            onClick = { onUseDefinition(entry) },
+                            modifier = Modifier.testTag("setup-definition-use-${entry.id}"),
+                        )
+                    }
+                }
+            }
+        } else {
+            val fallbackName = when {
+                state.xdfLoaded -> state.xdfFile.name
+                state.kpLoaded -> state.kpFile.name
+                state.a2lLoaded -> state.a2lFile.name
+                else -> "Not loaded"
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = fallbackName,
+                    style = type.monoNumbers,
+                    color = if (fallbackName == "Not loaded") colors.text3 else colors.text,
+                    modifier = Modifier.weight(1f).testTag("setup-active-definition-name"),
+                )
+                if (state.a2lLoaded && state.a2lCharCount > 0) {
+                    Text(
+                        text = "${state.a2lCharCount} maps",
+                        style = type.bodySmall,
+                        color = colors.text3,
+                    )
+                }
+            }
+        }
+
+        // ADR-0003: WinOLS KP / A2L / CSV overlay attachment and clear controls
+        TqTableRowDivider()
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            TqQuietLink(
+                text = "Attach KP / A2L\u2026",
+                onClick = onAttachOverlay,
+                modifier = Modifier.testTag("setup-attach-overlay"),
+            )
+            if (state.kpLoaded && state.xdfLoaded) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "KP: ${state.kpFile.name}",
+                        style = type.monoNumbers,
+                        color = colors.text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TqQuietLink(
+                        text = "Clear",
+                        onClick = onClearKp,
+                        modifier = Modifier.testTag("setup-clear-kp"),
+                    )
+                }
+            }
+            if (state.csvLoaded) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "CSV: ${state.csvFile.name}",
+                        style = type.monoNumbers,
+                        color = colors.text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TqQuietLink(
+                        text = "Clear",
+                        onClick = onClearCsv,
+                        modifier = Modifier.testTag("setup-clear-csv"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupErrorBanner(message: String) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.badFill, TqShapes.Plate)
+            .border(1.dp, colors.bad.copy(alpha = 0.45f), TqShapes.Plate)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        StatusDot(StatusKind.Bad, size = 8.dp)
+        Text(
+            text = message,
+            style = type.bodySmall,
+            color = colors.bad,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -340,12 +774,13 @@ internal fun AutoApplyProfile(navState: NavigationState, onlyWhenRecorded: Boole
     if (ui.navigation.currentCarContext().car?.setup?.calibrationStrategy == CalibrationStrategy.OEM) return
     val profileName = wsState.openCarProfileName
 
-    val profileToApply = remember(wsState.defaultProfiles, wsState.userProfiles, platform, profileName, onlyWhenRecorded) {
+    val car = ui.navigation.currentCarContext().car
+    val profileToApply = remember(wsState.defaultProfiles, wsState.userProfiles, platform, profileName, car, onlyWhenRecorded) {
         when (profileName) {
             null -> if (onlyWhenRecorded) null else wsState.defaultProfiles.firstOrNull { it.ecuPlatform == platform.name }
             Car.NO_PROFILE -> null
-            else -> (wsState.defaultProfiles + wsState.userProfiles)
-                .firstOrNull { it.name == profileName && it.ecuPlatform == platform.name }
+            // The car says which of two profiles of one name it was given (#331).
+            else -> car?.profileFrom(wsState.defaultProfiles, wsState.userProfiles)?.takeIf { it.ecuPlatform == platform.name }
         }
     }
     LaunchedEffect(calState.tables, profileToApply) {
@@ -357,191 +792,182 @@ internal fun AutoApplyProfile(navState: NavigationState, onlyWhenRecorded: Boole
 }
 
 @Composable
-private fun QuickSetupSection(
+private fun ProfilesPlate(
     state: ConfigurationUiState,
-    vm: ConfigurationViewModel
+    vm: ConfigurationViewModel,
 ) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
     val fileChooser = LocalFileChooser.current
+    val allProfiles = state.defaultsForPlatform + state.usersForPlatform
 
-    Column {
+    Plate(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = "Quick Setup",
-            style = MaterialTheme.typography.titleMedium
+            text = "Profiles",
+            style = type.titleMedium,
+            color = colors.text,
+            modifier = Modifier.padding(bottom = 12.dp),
         )
 
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                for (profile in state.defaultsForPlatform) {
-                    ProfileRow(profile = profile, onApply = { vm.onApplyProfile(profile) })
-                }
-                for (profile in state.usersForPlatform) {
-                    ProfileRow(profile = profile, onApply = { vm.onApplyProfile(profile) })
-                }
-
-                if (state.defaultsForPlatform.isEmpty() && state.usersForPlatform.isEmpty()) {
-                    Text(
-                        text = "No bundled profiles for ${state.platform.name}. Load a custom profile below.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                } else {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        val picked = fileChooser.open("Load Profile") { name ->
-                            name.endsWith(".mxtprofile.json", ignoreCase = true)
-                        }
-                        if (picked != null) {
-                            vm.onLoadProfileFile(picked)
-                        }
-                    }) {
-                        Text("Load Profile\u2026")
-                    }
-
-                    OutlinedButton(onClick = {
-                        SwingUtilities.invokeLater {
-                            val activeWindow = KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
-                            val name = JOptionPane.showInputDialog(
-                                activeWindow,
-                                "Profile name:",
-                                "Save Profile",
-                                JOptionPane.PLAIN_MESSAGE
-                            )
-                            if (name != null && name.isNotBlank()) {
-                                val safeName = name.replace(Regex("[^a-zA-Z0-9_ -]"), "").trim().trimEnd('.').ifBlank { "profile" }
-                                val targetFile = fileChooser.save("Save Profile", "$safeName.mxtprofile.json")
-                                if (targetFile != null) {
-                                    vm.onSaveCurrentProfile(name, targetFile)
-                                }
-                            }
-                        }
-                    }) {
-                        Text("Save Current as Profile\u2026")
-                    }
-                }
-
-                state.profileStatusMessage?.let { statusMessage ->
-                    Text(
-                        text = statusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
+        if (allProfiles.isEmpty()) {
+            Text(
+                text = "No bundled profiles for ${state.platform.name}.",
+                style = type.bodySmall,
+                color = colors.text3,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        } else {
+            allProfiles.forEachIndexed { idx, profile ->
+                if (idx > 0) TqTableRowDivider()
+                ProfileRow(profile = profile, onApply = { vm.onApplyProfile(profile) })
             }
         }
-    }
-}
 
-@Composable
-private fun ManualConfigDivider() {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        HorizontalDivider(modifier = Modifier.weight(1f))
-        Text(
-            text = "or configure manually",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-        HorizontalDivider(modifier = Modifier.weight(1f))
+        TqTableRowDivider()
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TqOutlineButton(
+                text = "Load Profile\u2026",
+                size = TqButtonSize.MEDIUM,
+                onClick = {
+                    val picked = fileChooser.open("Load Profile") { name ->
+                        name.endsWith(".mxtprofile.json", ignoreCase = true)
+                    }
+                    if (picked != null) vm.onLoadProfileFile(picked)
+                },
+            )
+            TqOutlineButton(
+                text = "Save Current as Profile\u2026",
+                size = TqButtonSize.MEDIUM,
+                onClick = {
+                    SwingUtilities.invokeLater {
+                        val activeWindow = KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+                        val name = JOptionPane.showInputDialog(
+                            activeWindow,
+                            "Profile name:",
+                            "Save Profile",
+                            JOptionPane.PLAIN_MESSAGE,
+                        )
+                        if (name != null && name.isNotBlank()) {
+                            val safeName = name.replace(Regex("[^a-zA-Z0-9_ -]"), "").trim().trimEnd('.').ifBlank { "profile" }
+                            val targetFile = fileChooser.save("Save Profile", "$safeName.mxtprofile.json")
+                            if (targetFile != null) {
+                                vm.onSaveCurrentProfile(name, targetFile)
+                            }
+                        }
+                    }
+                },
+            )
+        }
+
+        state.profileStatusMessage?.let { statusMessage ->
+            Text(
+                text = statusMessage,
+                style = type.bodySmall,
+                color = colors.primaryText,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+        }
     }
 }
 
 @Composable
 private fun ProfileRow(profile: ConfigurationProfile, onApply: () -> Unit) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = profile.name.ifEmpty { "Unnamed Profile" },
-                style = MaterialTheme.typography.bodyMedium
+                style = type.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = colors.text,
             )
             if (profile.description.isNotBlank()) {
                 Text(
                     text = profile.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = type.bodySmall,
+                    color = colors.text2,
                 )
             }
             if (profile.ecuPartNumbers.isNotEmpty()) {
                 Text(
                     text = profile.ecuPartNumbers.joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = type.monoNumbers,
+                    color = colors.text3,
                 )
             }
         }
-        Button(
+        TqOutlineButton(
+            text = "Apply",
             onClick = onApply,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-        ) {
-            Text("Apply")
-        }
+            size = TqButtonSize.MEDIUM,
+        )
     }
 }
 
 @Composable
-private fun MapDefinitionsSection(
+private fun MapsInDefinitionPlate(
     state: ConfigurationUiState,
     vm: ConfigurationViewModel,
-    modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier) {
-        Text(
-            text = "Map Definitions (${state.configuredMapCount} of ${state.mapRows.size} configured)",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(bottom = 12.dp).testTag("config-map-count")
-        )
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
 
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
+    Plate(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                for (row in state.mapRows) {
-                    MapDefinitionRow(
-                        title = row.title,
-                        isConfigured = row.isConfigured,
-                        selectedName = row.selectedName,
-                        selectedUnit = row.selectedUnit,
-                        reason = row.missingReason,
-                        onSelect = { vm.openMapPicker(row.slotId) }
-                    )
-                    if (row.isKfzwPrimary && state.missingKfzwSwitchReason != null) {
-                        ReasonText(
-                            text = state.missingKfzwSwitchReason,
-                            modifier = Modifier.testTag("config-map-switch-reason")
-                        )
-                    }
-                }
+            Text(
+                text = "Maps in the definition",
+                style = type.titleMedium,
+                color = colors.text,
+            )
+            Text(
+                text = "${state.configuredMapCount} of ${state.mapRows.size} configured",
+                style = type.monoNumbers,
+                color = colors.text3,
+                modifier = Modifier.testTag("config-map-count"),
+            )
+        }
 
-                if (state.kfurlTables.size > 1) {
-                    MapDefinitionRow(
-                        title = "KFURL",
-                        isConfigured = state.kfurlSelectedDefinition != null,
-                        selectedName = state.kfurlSelectedDefinition?.tableName ?: "Undefined",
-                        selectedUnit = state.kfurlSelectedDefinition?.zAxis?.unit ?: "-",
-                        reason = state.kfurlMissingReason,
-                        onSelect = vm::openKfurlPicker
-                    )
-                }
+        state.mapRows.forEachIndexed { idx, row ->
+            if (idx > 0) TqTableRowDivider()
+            MapDefinitionRow(
+                title = row.title,
+                isConfigured = row.isConfigured,
+                selectedName = row.selectedName,
+                selectedUnit = row.selectedUnit,
+                reason = row.missingReason,
+                onSelect = { vm.openMapPicker(row.slotId) },
+            )
+            if (row.isKfzwPrimary && state.missingKfzwSwitchReason != null) {
+                ReasonText(
+                    text = state.missingKfzwSwitchReason,
+                    modifier = Modifier.testTag("config-map-switch-reason"),
+                )
             }
+        }
+
+        if (state.kfurlTables.size > 1) {
+            if (state.mapRows.isNotEmpty()) TqTableRowDivider()
+            MapDefinitionRow(
+                title = "KFURL",
+                isConfigured = state.kfurlSelectedDefinition != null,
+                selectedName = state.kfurlSelectedDefinition?.tableName ?: "Not found",
+                selectedUnit = state.kfurlSelectedDefinition?.zAxis?.unit ?: "-",
+                reason = state.kfurlMissingReason,
+                onSelect = vm::openKfurlPicker,
+            )
         }
     }
 
@@ -552,7 +978,7 @@ private fun MapDefinitionsSection(
             initialValue = state.kfurlSelectedDefinition,
             onSelected = vm::selectKfurlMap,
             onDismiss = vm::dismissKfurlPicker,
-            subtitleProvider = { "@ 0x${it.zAxis.address.toString(16).uppercase()} \u00B7 ${it.zAxis.equation}" }
+            subtitleProvider = { "@ 0x${it.zAxis.address.toString(16).uppercase()} \u00B7 ${it.zAxis.equation}" },
         )
     }
 
@@ -563,7 +989,7 @@ private fun MapDefinitionsSection(
             initialValue = row.selectedDefinition,
             onSelected = vm::selectMapForActivePicker,
             onDismiss = vm::dismissMapPicker,
-            recommendedPredicate = row.recommendedPredicate
+            recommendedPredicate = row.recommendedPredicate,
         )
     }
 }
@@ -575,50 +1001,69 @@ private fun MapDefinitionRow(
     selectedName: String,
     selectedUnit: String,
     reason: String?,
-    onSelect: () -> Unit
+    onSelect: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .testTag("config-map-row-$title"),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = if (isConfigured) Icons.Default.Check else Icons.Default.Close,
-            contentDescription = if (isConfigured) "Configured" else "Not configured",
-            tint = if (isConfigured) MaterialTheme.colorScheme.tertiary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp)
-        )
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Text(
-            text = "$title:",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.width(92.dp)
-        )
-        Text(
-            text = selectedName,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.weight(1f).testTag("config-map-row-name-$title")
-        )
-        Text(
-            text = selectedUnit,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.width(60.dp).testTag("config-map-row-unit-$title")
-        )
-        Button(
-            onClick = onSelect,
-            modifier = Modifier.padding(start = 8.dp).testTag("config-map-select-$title"),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp)
+                .testTag("config-map-row-$title"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Select Definition")
+            Text(
+                text = title,
+                style = type.labelMedium,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(136.dp),
+            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (!isConfigured) {
+                    StatusDot(StatusKind.Warn, size = 7.dp)
+                }
+                Text(
+                    text = selectedName,
+                    style = type.monoNumbers,
+                    color = if (isConfigured) colors.text2 else colors.warn,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("config-map-row-name-$title"),
+                )
+            }
+            Text(
+                text = selectedUnit,
+                style = type.monoNumbers,
+                color = colors.text3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(68.dp).testTag("config-map-row-unit-$title"),
+            )
+            if (isConfigured) {
+                TqQuietLink(
+                    text = "Change",
+                    onClick = onSelect,
+                    modifier = Modifier.testTag("config-map-select-$title"),
+                )
+            } else {
+                TqLink(
+                    text = "Choose",
+                    onClick = onSelect,
+                    modifier = Modifier.testTag("config-map-select-$title"),
+                )
+            }
         }
-    }
-    if (reason != null) {
-        ReasonText(reason, Modifier.testTag("config-map-row-reason-$title"))
+        if (reason != null) {
+            ReasonText(reason, Modifier.testTag("config-map-row-reason-$title"))
+        }
     }
 }
 
@@ -626,82 +1071,152 @@ private fun MapDefinitionRow(
 private fun ReasonText(text: String, modifier: Modifier) {
     Text(
         text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.error,
-        modifier = modifier.fillMaxWidth().padding(start = 24.dp, bottom = 4.dp)
+        style = TqTheme.typography.bodySmall,
+        color = TqTheme.colors.bad,
+        modifier = modifier.fillMaxWidth().padding(bottom = 8.dp),
     )
 }
 
 @Composable
-private fun LogHeadersSection(
+private fun OptimizerParametersPlate(
     state: ConfigurationUiState,
     vm: ConfigurationViewModel,
-    modifier: Modifier = Modifier
 ) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+
+    Plate(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "Optimizer Parameters",
+            style = type.titleMedium,
+            color = colors.text,
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            SetupParameterField(
+                label = "MAP Tolerance (mbar)",
+                tooltip = "Maximum allowed deviation between requested boost pressure (pssol) and actual boost pressure (pvdks_w). " +
+                    "Log entries within this tolerance are considered \"on-target\" and used for boost control and KFPBRK suggestions. " +
+                    "Typical values: 20\u201350 mbar. Lower = stricter matching, fewer data points.",
+                value = state.mapToleranceText,
+                onValueChange = vm::onMapToleranceChanged,
+                fieldTag = "setup-map-tolerance",
+                modifier = Modifier.weight(1f),
+            )
+            SetupParameterField(
+                label = "KFLDIMX Overhead (%)",
+                tooltip = "Percentage headroom added on top of the logged steady-state duty to derive KFLDIMX (the PID I-regulator limit). " +
+                    "This gives the PID controller room to make corrections without winding up. " +
+                    "Typical values: 5\u201310%. Higher = more PID authority, but risk of overshoot.",
+                value = state.kfldimxOverheadText,
+                onValueChange = vm::onKfldimxOverheadChanged,
+                fieldTag = "setup-kfldimx-overhead",
+                modifier = Modifier.weight(1f),
+            )
+            SetupParameterField(
+                label = "Min Throttle Angle",
+                tooltip = "Minimum throttle plate angle (wdkba) to qualify a log entry as Wide-Open Throttle (WOT). " +
+                    "Only log rows above this threshold are used for analysis. " +
+                    "Typical value: 80\u00B0. Lower values include partial-throttle data which may skew results.",
+                value = state.minThrottleText,
+                onValueChange = vm::onMinThrottleChanged,
+                fieldTag = "setup-min-throttle",
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetupParameterField(
+    label: String,
+    tooltip: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    fieldTag: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Kicker(label)
+            InfoTooltip(title = label, text = tooltip, iconSize = 14.dp)
+        }
+        TqPillField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth().testTag(fieldTag),
+        )
+    }
+}
+
+@Composable
+private fun LogHeadersPlate(
+    state: ConfigurationUiState,
+    vm: ConfigurationViewModel,
+) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
     val subtitle = if (state.customizedHeaderCount == 0) "(using defaults)"
     else "(${state.customizedHeaderCount} customized)"
 
-    Column(modifier = modifier) {
-        Text(
-            text = "Log Headers",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(bottom = 12.dp)
-        )
-
+    Plate(modifier = Modifier.fillMaxWidth()) {
         if (state.usesAutoDetectedLogs) {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                tonalElevation = 1.dp,
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                modifier = Modifier.fillMaxWidth()
+            Text(
+                text = "Log Headers",
+                style = type.titleMedium,
+                color = colors.text,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            Text(
+                text = "Read from the DS1 log's own headers.",
+                style = type.bodySmall,
+                color = colors.text2,
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(role = Role.Button, onClick = vm::toggleLogHeadersExpanded)
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    "Read from the DS1 log's own headers.",
-                    modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                    text = "Log Headers",
+                    style = type.titleMedium,
+                    color = colors.text,
+                )
+                Text(
+                    text = subtitle,
+                    style = type.monoNumbers,
+                    color = colors.text3,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = if (state.logHeadersExpanded) Icons.Default.KeyboardArrowUp
+                    else Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (state.logHeadersExpanded) "Collapse" else "Expand",
+                    tint = colors.text3,
+                    modifier = Modifier.size(20.dp),
                 )
             }
-        } else {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = vm::toggleLogHeadersExpanded)
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (state.logHeadersExpanded) Icons.Default.KeyboardArrowUp
-                            else Icons.Default.KeyboardArrowDown,
-                            contentDescription = if (state.logHeadersExpanded) "Collapse" else "Expand",
-                            modifier = Modifier.size(20.dp)
+
+            AnimatedVisibility(visible = state.logHeadersExpanded) {
+                Column(modifier = Modifier.padding(top = 12.dp)) {
+                    Me7LogFileContract.Header.entries.forEachIndexed { idx, header ->
+                        if (idx > 0) TqTableRowDivider()
+                        LogHeaderRow(
+                            header = header,
+                            value = state.logHeaders[header] ?: header.defaultHeader,
+                            onValueChange = { vm.onLogHeaderChanged(header, it) },
                         )
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    AnimatedVisibility(visible = state.logHeadersExpanded) {
-                        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-                            for (header in Me7LogFileContract.Header.entries) {
-                                LogHeaderRow(
-                                    header = header,
-                                    value = state.logHeaders[header] ?: header.defaultHeader,
-                                    onValueChange = { vm.onLogHeaderChanged(header, it) }
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -713,8 +1228,10 @@ private fun LogHeadersSection(
 private fun LogHeaderRow(
     header: Me7LogFileContract.Header,
     value: String,
-    onValueChange: (String) -> Unit
+    onValueChange: (String) -> Unit,
 ) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
     val headerTooltip = when (header) {
         Me7LogFileContract.Header.START_TIME_HEADER -> "The CSV column header for the log start timestamp. Must match the exact string in your ME7Logger CSV file."
         Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER -> "The CSV column header for the per-row timestamp (elapsed time). Used to compute derivatives and filter transients."
@@ -751,63 +1268,56 @@ private fun LogHeaderRow(
     }
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.width(180.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.width(210.dp),
         ) {
             Text(
-                text = "${header.title}:",
-                style = MaterialTheme.typography.bodyMedium
+                text = header.title,
+                style = type.bodyMedium,
+                color = colors.text2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.width(4.dp))
-            InfoTooltip(title = header.title, text = headerTooltip)
+            InfoTooltip(title = header.title, text = headerTooltip, iconSize = 14.dp)
         }
-        OutlinedTextField(
+        TqPillField(
             value = value,
             onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).testTag("setup-log-header-${header.name}"),
         )
     }
 }
 
 @Composable
-private fun Hack5120Card(
+private fun Hack5120Plate(
     enabled: Boolean,
     binLabel: String?,
     detectedHint: String?,
-    onToggle: (Boolean) -> Unit
+    onToggle: (Boolean) -> Unit,
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        tonalElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+    Plate(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("ME7 5120-Hack Mode", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "For 3–5 bar MAP sensors: the file stores half the pressure.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("5120 MAP mode", style = type.titleMedium, color = colors.text)
                     if (binLabel != null) {
                         Text(
-                            "This setting is for $binLabel. Each revision has its own.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("setup-5120-bin")
+                            text = "This setting is for $binLabel.",
+                            style = type.bodySmall,
+                            color = colors.text2,
+                            modifier = Modifier.testTag("setup-5120-bin"),
                         )
                     }
                 }
@@ -815,28 +1325,34 @@ private fun Hack5120Card(
                 Switch(
                     checked = enabled,
                     onCheckedChange = onToggle,
-                    modifier = Modifier.testTag("setup-5120-toggle")
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = colors.onAccent,
+                        checkedTrackColor = colors.amber,
+                        uncheckedThumbColor = colors.text3,
+                        uncheckedTrackColor = colors.quietFill,
+                        uncheckedBorderColor = colors.outlineBorder,
+                    ),
+                    modifier = Modifier.testTag("setup-5120-toggle"),
                 )
             }
             if (detectedHint != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
                         text = detectedHint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f).testTag("setup-5120-hint")
+                        style = type.bodySmall,
+                        color = colors.primaryText,
+                        modifier = Modifier.weight(1f).testTag("setup-5120-hint"),
                     )
                     if (!enabled) {
-                        TextButton(
+                        TqLink(
+                            text = "Enable 5120 Mode",
                             onClick = { onToggle(true) },
-                            modifier = Modifier.testTag("setup-5120-enable-hint")
-                        ) {
-                            Text("Enable 5120 Mode")
-                        }
+                            modifier = Modifier.testTag("setup-5120-enable-hint"),
+                        )
                     }
                 }
             }

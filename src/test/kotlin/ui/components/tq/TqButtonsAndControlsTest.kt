@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.runtime.getValue
@@ -404,6 +405,59 @@ class TqButtonsAndControlsTest {
         waitForIdle()
         assertEquals("Map switch 2", selected)
         onNodeWithTag("opt-Map switch 2").assertDoesNotExist()
+    }
+
+    @Test
+    fun `squeezed picker ellipsizes label while keeping chevron visible and leaves unconstrained picker unchanged`() = runDesktopComposeUiTest(
+        width = 520,
+        height = 160,
+    ) {
+        val longLabel = "8D0907551M-20170411-16bit-kfzw-extra-long-definition.xdf"
+        val shortLabel = "551M.xdf"
+        setContent {
+            MxTTheme(darkTheme = true) {
+                Column(Modifier.fillMaxSize().background(Color(0xFF0E0B18)).padding(16.dp)) {
+                    Box(Modifier.width(120.dp)) {
+                        TqPicker(
+                            options = listOf(longLabel),
+                            selected = longLabel,
+                            onSelect = {},
+                            size = TqButtonSize.SMALL,
+                            modifier = Modifier.testTag("picker-squeezed"),
+                        )
+                    }
+                    TqPicker(
+                        options = listOf(shortLabel),
+                        selected = shortLabel,
+                        onSelect = {},
+                        size = TqButtonSize.SMALL,
+                        modifier = Modifier.testTag("picker-roomy"),
+                    )
+                }
+            }
+        }
+        val squeezedBounds = onNodeWithTag("picker-squeezed").fetchSemanticsNode().boundsInRoot
+        assertTrue(squeezedBounds.width <= 120.5f, "squeezed picker must stay within 120 dp, got ${squeezedBounds.width}")
+        val labelRight = onNodeWithText(longLabel, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.right
+        assertTrue(
+            labelRight <= squeezedBounds.right - 12f - 14f + 0.5f,
+            "the label must leave the 14 dp chevron its room inside the 12 dp padding, ends at $labelRight of ${squeezedBounds.right}",
+        )
+        // Chevron occupies the rightmost ~14 dp inside the 12 dp right padding; verify non-background pixels appear there.
+        val pixels = onRoot().captureToImage().toPixelMap()
+        val chevronLeft = (squeezedBounds.right - 26f).roundToInt()
+        val chevronRight = (squeezedBounds.right - 12f).roundToInt()
+        val topY = (squeezedBounds.top + 6f).roundToInt()
+        val bottomY = (squeezedBounds.bottom - 6f).roundToInt()
+        var chevronInkPixels = 0
+        for (y in topY..bottomY) for (x in chevronLeft..chevronRight) {
+            val c = pixels[x, y]
+            if (c.red > 0.25f || c.green > 0.25f || c.blue > 0.25f) chevronInkPixels++
+        }
+        assertTrue(chevronInkPixels >= 8, "squeezed picker must keep its trailing chevron visible (ink=$chevronInkPixels)")
+
+        val roomyBounds = onNodeWithTag("picker-roomy").fetchSemanticsNode().boundsInRoot
+        assertTrue(roomyBounds.width in 70f..140f, "roomy picker should size to its label without stretching, got ${roomyBounds.width}")
     }
 
     @Test

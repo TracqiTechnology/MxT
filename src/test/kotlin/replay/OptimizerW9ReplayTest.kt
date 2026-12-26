@@ -220,17 +220,18 @@ class OptimizerW9ReplayTest {
                 open.fixture.settings.saveOptimizerSettings(
                     open.fixture.settings.optimizerSettings.value.copy(kfldimxOverheadPercent = 0.0)
                 )
+                val screen = OptimizerWithSetup()
                 runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
                         activeFixture.value?.let { f ->
-                            key(generation.value) { f.ProvideKoin { OptimizerScreen() } }
+                            key(generation.value) { f.ProvideKoin { screen.Content() } }
                         }
                     }
                     waitForIdle()
 
                     // ── 1. Overhead 0: the suggestion is the logged steady-state duty ──
                     openSettings()
-                    typeInto("KFLDIMX Overhead (%)", "0")
+                    with(screen) { typeInSetup("setup-kfldimx-overhead", "0") }
                     awaitAnalysis(pair.wotRows)
                     assertLogsBar(pair.logs.size, pair.wotRows)
                     openView("Boost Control")
@@ -268,7 +269,7 @@ class OptimizerW9ReplayTest {
 
                     // ── 3. Run again on the written BIN, with 8 % overhead ──
                     val before = kfldimxTexts("opt-kfldimx-suggested")
-                    typeInto("KFLDIMX Overhead (%)", "8")
+                    with(screen) { typeInSetup("setup-kfldimx-overhead", "8") }
                     reloadLogs()
                     waitUntil(timeoutMillis = 180_000) {
                         val now = kfldimxTexts("opt-kfldimx-suggested")
@@ -286,7 +287,7 @@ class OptimizerW9ReplayTest {
 
                     // ── 4. The suggestion at 0 % again, written from the Signal chain tab's Changes for draft ──
                     val at8 = kfldimxTexts("opt-kfldimx-suggested")
-                    typeInto("KFLDIMX Overhead (%)", "0")
+                    with(screen) { typeInSetup("setup-kfldimx-overhead", "0") }
                     reloadLogs()
                     waitUntil(timeoutMillis = 180_000) {
                         val now = kfldimxTexts("opt-kfldimx-suggested")

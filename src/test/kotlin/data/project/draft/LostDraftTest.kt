@@ -17,8 +17,10 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -86,8 +88,74 @@ class LostDraftTest {
         onNodeWithText("Create draft from Rev. 1").performClick()
 
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists("draft-banner") }
-        onNodeWithText("Rev. 2 DRAFT · From Rev. 1").assertExists()
+        onNodeWithTag("draft-banner-summary").assertExists()
+        onNodeWithText("Rev. 2").assertExists()
+        onNodeWithText("from Rev. 1").assertExists()
         assertContains(File(draftDir(), "draft.json").readText(), "\"number\": 2")
         assertContentEquals(r1Before, fixture.store.revisionBin(car.id, 1).readBytes(), "the imported R1 is untouched")
+    }
+
+    @Test
+    fun `unreadable draft offers Discard draft dialog - Cancel keeps folder, Confirm deletes it and restores R0`() = runComposeUiTest {
+        val draft = fixture.drafts.create(car)
+        assertTrue(draft.binFile.delete(), "missing draft BIN without explaining revision -> Unreadable")
+        assertIs<DraftState.Unreadable>(fixture.drafts.stateOf(car))
+
+        setContent { fixture.ProvideKoin { DraftBanner() } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists("draft-bar") }
+        assertFalse(onAllNodesWithTagExists("draft-create"), "#264: Create stays hidden on unreadable draft")
+        assertFalse(onAllNodesWithTagExists("draft-continue"), "#264: Continue stays hidden on unreadable draft")
+        assertTrue(onAllNodesWithTagExists("draft-discard-lost"), "#271: Discard draft recovery is offered")
+
+        // Cancel leaves draft/ untouched.
+        onNodeWithTag("draft-discard-lost").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists("draft-discard-lost-dialog") }
+        onNodeWithTag("draft-discard-lost-cancel").performClick()
+        waitUntil(timeoutMillis = 5_000) { !onAllNodesWithTagExists("draft-discard-lost-dialog") }
+        assertTrue(File(draftDir(), "draft.json").isFile, "Cancel must leave draft.json untouched")
+        assertIs<DraftState.Unreadable>(fixture.drafts.stateOf(car))
+
+        // Confirm deletes draft/ and returns the bar to normal DraftState.None with Create offered.
+        onNodeWithTag("draft-discard-lost").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists("draft-discard-lost-dialog") }
+        onNodeWithTag("draft-discard-lost-confirm").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists("draft-create") }
+        assertFalse(draftDir().exists(), "Confirm removes broken draft folder")
+        assertEquals(DraftState.None, fixture.drafts.stateOf(car))
+    }
+
+    @Test
+    fun `discardUnreadable removes missing-BIN draft folder, clears draftHack5120, and restores R0`() {
+        val draft = fixture.drafts.create(car)
+        fixture.store.setHack5120(car.id, true)
+        assertEquals(true, fixture.store.cars.value.first { it.id == car.id }.draftHack5120)
+        assertTrue(draft.binFile.delete(), "delete draft BIN outside app with no explaining revision")
+
+        assertIs<DraftState.Unreadable>(fixture.drafts.stateOf(car))
+        assertTrue(fixture.drafts.discardUnreadable(car.id))
+
+        assertEquals(DraftState.None, fixture.drafts.stateOf(car))
+        assertFalse(draftDir().exists(), "draft folder removed")
+        val updatedCar = fixture.store.cars.value.first { it.id == car.id }
+        assertNull(updatedCar.draftHack5120, "draftHack5120 cleared")
+        assertEquals(fixture.store.revisionBin(car.id, 0).absolutePath, updatedCar.workingBin)
+    }
+
+    @Test
+    fun `discardUnreadable removes corrupt read-only draft json and refuses to touch a live draft`() {
+        val live = fixture.drafts.create(car)
+        assertFalse(fixture.drafts.discardUnreadable(car.id), "live Open draft must not be discarded by discardUnreadable")
+        assertIs<DraftState.Open>(fixture.drafts.stateOf(car))
+        assertTrue(live.binFile.isFile)
+
+        val jsonFile = File(draftDir(), "draft.json")
+        jsonFile.writeText("{corrupt json")
+        jsonFile.setReadOnly()
+        live.binFile.setReadOnly()
+        assertIs<DraftState.Unreadable>(fixture.drafts.stateOf(car))
+
+        assertTrue(fixture.drafts.discardUnreadable(car.id))
+        assertEquals(DraftState.None, fixture.drafts.stateOf(car))
+        assertFalse(draftDir().exists(), "corrupt draft dir with read-only files removed cleanly")
     }
 }
