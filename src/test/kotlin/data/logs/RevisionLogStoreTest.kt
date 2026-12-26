@@ -16,9 +16,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import support.UnreadableFile
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
@@ -284,6 +287,115 @@ class RevisionLogStoreTest {
         assertEquals(emptyList(), store.list(car.id, 0))
         assertEquals(log.sha256, sha(moved.file))
         assertEquals(LogOrigin.IMPORTED, store.list(car.id, 1).single().origin)
+    }
+
+    /** A car whose move of [log] from Rev. 0 to Rev. 1 stopped after [copy] and its index entry were written. */
+    private class HalfMoved(val car: Car, val store: RevisionLogStore, val log: StoredLog, val copy: File)
+
+    private fun halfMoved(folder: String): HalfMoved {
+        val project = ProjectStore(File(root, folder))
+        val car0 = newCar(project)
+        project.importRevision(car0.id, bin, "Second", null, onTheCar = false)
+        val car = project.cars.value.single { it.id == car0.id }
+        val store = RevisionLogStore(project)
+        val log = assertIs<ImportResult.Imported>(store.importOne(car, 0, source)).log
+        val copy = log.file.copyTo(File(project.revisionLogDir(car.id, 1), log.name))
+        File(log.file.parentFile, RevisionLogStore.INDEX).copyTo(File(copy.parentFile, RevisionLogStore.INDEX))
+        return HalfMoved(car, store, log, copy)
+    }
+
+    private fun otherBytesOfTheSameLength(file: File): ByteArray {
+        val bytes = file.readBytes()
+        val last = bytes.indexOfLast { it.toInt().toChar().isDigit() }
+        bytes[last] = if (bytes[last] == '1'.code.toByte()) '2'.code.toByte() else '1'.code.toByte()
+        return bytes
+    }
+
+    private fun assertRetryKeepsTheOriginalBytes(half: HalfMoved, damaged: ByteArray) {
+        half.copy.writeBytes(damaged)
+
+        val moved = half.store.moveToRevision(half.car, half.log.id, 1)
+
+        assertEquals(half.log.sha256, sha(moved.file), "retry lost the only intact revision copy")
+        assertTrue(moved.file != half.copy, "the damaged file is not the moved log")
+        assertTrue(half.copy.readBytes().contentEquals(damaged), "the damaged file is left as it is")
+        assertEquals(
+            listOf(moved.name),
+            half.store.list(half.car.id, 1).filter { it.sha256 == half.log.sha256 }.map { it.name },
+        )
+        assertEquals(emptyList(), half.store.list(half.car.id, 0))
+    }
+
+    @Test
+    fun `retrying a move does not take a truncated copy for the log`() {
+        assertRetryKeepsTheOriginalBytes(halfMoved("p-truncated"), ByteArray(0))
+    }
+
+    @Test
+    fun `retrying a move does not take a copy of the same length with other bytes for the log`() {
+        val half = halfMoved("p-altered")
+        assertRetryKeepsTheOriginalBytes(half, otherBytesOfTheSameLength(half.log.file))
+    }
+
+    @Test
+    fun `after a retry past a damaged copy, importing the original again finds the good log`() {
+        val half = halfMoved("p-reimport")
+        half.copy.writeBytes(ByteArray(0))
+        half.store.moveToRevision(half.car, half.log.id, 1)
+
+        val again = assertIs<ImportResult.AlreadyIn>(half.store.importOne(half.car, 0, source))
+
+        assertEquals(1, again.revision)
+        assertEquals(sha(source), sha(again.log.file))
+    }
+
+    @Test
+    fun `retrying a move does not take a copy that cannot be read for the log`() {
+        val half = halfMoved("p-copy-unreadable")
+        UnreadableFile.make(half.copy).use { held ->
+            assumeFalse(held.skipped, "this user can read any file")
+
+            val moved = half.store.moveToRevision(half.car, half.log.id, 1)
+
+            assertTrue(moved.file != half.copy)
+            assertEquals(half.log.sha256, sha(moved.file))
+        }
+    }
+
+    @Test
+    fun `a move whose original cannot be read changes nothing`() {
+        val half = halfMoved("p-source-unreadable")
+        val indexes = listOf(half.log.file, half.copy).map { File(it.parentFile, RevisionLogStore.INDEX) }
+        val before = indexes.map { it.readText() }
+        UnreadableFile.make(half.log.file).use { held ->
+            assumeFalse(held.skipped, "this user can read any file")
+
+            assertFailsWith<IOException> { half.store.moveToRevision(half.car, half.log.id, 1) }
+
+            assertTrue(half.log.file.isFile)
+            assertEquals(before, indexes.map { it.readText() })
+        }
+        assertEquals(half.log.sha256, sha(half.log.file))
+    }
+
+    @Test
+    fun `a copy damaged while the move is being recorded leaves the original where it was`() {
+        val half = halfMoved("p-damaged-late")
+        val targetIndex = File(half.copy.parentFile, RevisionLogStore.INDEX)
+        val mover = ProjectStore.atomicMover
+        try {
+            ProjectStore.atomicMover = { from, to ->
+                mover(from, to)
+                if (to.toFile() == targetIndex) half.copy.writeBytes(ByteArray(0))
+            }
+
+            assertFailsWith<IOException> { half.store.moveToRevision(half.car, half.log.id, 1) }
+        } finally {
+            ProjectStore.atomicMover = mover
+        }
+        assertEquals(half.log.sha256, sha(half.log.file))
+        assertEquals(listOf(half.log.id), half.store.list(half.car.id, 0).map { it.id })
+        assertEquals(emptyList(), half.store.list(half.car.id, 1), "the damaged file is not listed as the log")
     }
 
     @Test

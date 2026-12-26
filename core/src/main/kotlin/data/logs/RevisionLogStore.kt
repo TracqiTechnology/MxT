@@ -233,7 +233,9 @@ class RevisionLogStore(private val project: ProjectStore) {
     /**
      * Crash-safely moves [logId] into [targetRevision]: copies and SHA-256-verifies into the target
      * revision's log folder and atomically writes the target `logs.json` BEFORE removing the entry
-     * from the source revision's `logs.json` and deleting the old file.
+     * from the source revision's `logs.json` and deleting the old file. The old file is deleted only
+     * after the file now in place has been read and has the bytes the old one has now; a checksum a
+     * `logs.json` recorded earlier proves neither.
      */
     fun moveToRevision(car: Car, logId: String, targetRevision: Int): StoredLog = synchronized(lock) {
         require(targetRevision == UNASSIGNED_REVISION || car.revisions.any { it.number == targetRevision }) {
@@ -246,10 +248,16 @@ class RevisionLogStore(private val project: ProjectStore) {
             ?: throw IllegalArgumentException("Log not found: $logId")
         if (existing.revision == targetRevision) return@synchronized existing
 
+        val sha = ProjectStore.sha256(existing.file)
         val destDir = dir(car.id, targetRevision)
         destDir.mkdirs()
         // A move that stopped after its copy left the same bytes there: finish it, without a second file.
-        val copied = listLocked(car.id, targetRevision).firstOrNull { it.sha256 == existing.sha256 }?.file
+        // A file that only claims to be this log (damaged since, or unreadable) is kept but loses its entry.
+        val (same, stale) = listLocked(car.id, targetRevision)
+            .filter { it.sha256 == existing.sha256 || it.sha256 == sha }
+            .partition { hasBytes(it.file, sha) }
+        val staleNames = stale.map { it.name }.toSet()
+        val copied = same.firstOrNull()?.file
         val destFile = copied ?: freeName(destDir, existing.name).also { ProjectStore.copyVerified(existing.file, it) }
         val addedAt = existing.addedAt ?: Instant.now().toString()
         val movedEntry = IndexEntry(
@@ -257,12 +265,12 @@ class RevisionLogStore(private val project: ProjectStore) {
             origin = existing.origin,
             originalName = existing.originalName,
             addedAt = addedAt,
-            sha256 = existing.sha256,
+            sha256 = sha,
             facts = existing.facts,
         )
+        val others = readIndex(destDir).entries.filter { it.fileName != destFile.name && it.fileName !in staleNames }
         try {
-            val destIndex = readIndex(destDir)
-            writeIndex(destDir, Index(entries = destIndex.entries.filter { it.fileName != destFile.name } + movedEntry))
+            writeIndex(destDir, Index(entries = others + movedEntry))
         } catch (e: Exception) {
             if (copied == null) destFile.delete()
             throw if (e is IOException) e else IOException(e.message, e)
@@ -270,6 +278,11 @@ class RevisionLogStore(private val project: ProjectStore) {
 
         // Copy companion ME7Logger .ecu definition if one sits beside the moved log.
         copyCompanionEcu(existing.facts, existing.file, destDir)
+
+        if (!hasBytes(destFile, sha)) {
+            runCatching { writeIndex(destDir, Index(entries = others)) }
+            throw IOException("The copy of ${existing.name} does not match the original (checksum differs)")
+        }
 
         // Destination is now safely committed; remove source entry and file.
         val srcDir = dir(car.id, sourceRevision)
@@ -287,12 +300,16 @@ class RevisionLogStore(private val project: ProjectStore) {
             origin = existing.origin,
             originalName = existing.originalName,
             addedAt = addedAt,
-            sha256 = existing.sha256,
+            sha256 = sha,
             facts = existing.facts,
         )
         _changes.value = _changes.value + 1
         moved
     }
+
+    /** Whether [file], read now, has the checksum [sha]; false when it cannot be read. */
+    private fun hasBytes(file: File, sha: String): Boolean =
+        runCatching { ProjectStore.sha256(file) == sha }.getOrDefault(false)
 
     /** Copies [source] into the folder under a name that is free, verifies it, records it. */
     private fun register(
