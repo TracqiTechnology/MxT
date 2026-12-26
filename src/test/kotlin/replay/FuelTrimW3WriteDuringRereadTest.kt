@@ -4,7 +4,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -33,7 +32,7 @@ import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
 
 /**
- * Workflow 3, the single "Write rk_w" while the app is still re-reading the BIN:
+ * Workflow 3, the write while the app is still re-reading the BIN:
  * the screen then shows the BIN as it was before the last write, and writing
  * what it shows would take that write back.
  *
@@ -59,71 +58,56 @@ class FuelTrimW3WriteDuringRereadTest {
 
     private class Cell(
         val row: Int, val col: Int, val offset: Int, val stock: Int,
-        val afterOne: IntRange, val afterTwo: IntRange, val afterThree: IntRange
+        val afterOne: IntRange, val afterThree: IntRange
     )
 
     private val cells = listOf(
-        Cell(5, 5, 0x67A2A, 31945, 26802..27057, 26802..27057, 31945..31945),
-        Cell(6, 3, 0x67A46, 31458, 24764..24984, 24764..24984, 24764..24984)
+        Cell(5, 5, 0x67A2A, 31945, 26802..27057, 31945..31945),
+        Cell(6, 3, 0x67A46, 31458, 24764..24984, 24764..24984)
     )
 
     @Test
-    fun `write rk_w waits for the app to re-read the BIN after a bulk apply`() =
+    fun `write rk_w waits for the app to re-read the BIN after a write of every table`() =
         onStockBin { open, input, tables, reread ->
-            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
-            onNodeWithTag("fuel-trim-write").performScrollTo().assertIsEnabled()
+            onNodeWithTag("map-switch-all").performClick()
+            waitForIdle()
+            awaitFuelTrimWrite()
 
             reread.hold()
-            bulkApply(tables.size)
-            // The screen still holds the BIN from before the apply: it says so
+            writeFuelTrim(tables.size)
+            // The screen still holds the BIN from before the write: it says so
             // and does not offer to write that back.
-            onNodeWithText(WAITING).performScrollTo().assertExists()
-            onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
-            assertWords("first bulk apply", open.bytes()) { it.afterOne }
+            onNodeWithText(WAITING).assertExists()
+            onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+            assertWords("first write", open.bytes()) { it.afterOne }
 
-            // A second apply lands on the BIN while the screen is still behind. It corrects R0 again, so it
-            // writes the words the first one did.
-            val afterFirst = open.bytes()
-            bulkApply(tables.size)
+            // The user clicks the write button anyway: nothing is written.
             val applied = open.bytes()
-            assertWords("second bulk apply", applied) { it.afterTwo }
-            assertContentEquals(afterFirst, applied, "the second apply of the same log must change no byte")
-
-            // The user clicks the write button, and confirms if still asked.
-            onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
+            onNode(fuelTrimWriteButton()).performClick()
             waitForIdle()
-            if (onAllNodesWithText("Yes").fetchSemanticsNodes().isNotEmpty()) {
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
-            }
-            assertWords("Write rk_w during the re-read", open.bytes()) { it.afterTwo }
-            assertContentEquals(applied, open.bytes(), "Write rk_w during the re-read must write nothing")
+            assertContentEquals(applied, open.bytes(), "a write during the re-read must write nothing")
             onNodeWithText(WAITING).assertExists()
 
-            // Once the app has re-read the BIN the button works on its contents.
+            // Once the app has re-read the BIN the screen works on its contents.
             reread.release()
             open.awaitShownMatchesDisk(tables)
             waitUntil(timeoutMillis = 120_000) { onAllNodesWithText(WAITING).fetchSemanticsNodes().isEmpty() }
             assertInputShows(applied)
             // The draft holds every correction now: there is nothing to write until the tuner keeps (5,5) at R0.
             waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-no-cells") == "Nothing to write" }
-            onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
+            onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+            onNodeWithTag("map-switch-all").performClick()
+            waitForIdle()
             selectGridCell(5, 5)
             onNodeWithTag("fuel-trim-keep").performScrollTo().performClick()
-            waitUntil(timeoutMillis = 120_000) { isWriteEnabled() }
-            assertEquals("Write 1 cell to Rev. 1 draft", textOf("fuel-trim-write"))
-            onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-            onNodeWithText("Yes").performClick()
-            waitForIdle()
+            awaitFuelTrimWrite()
+            assertEquals("1 cell changes", textOf("fuel-trim-changed-cells"))
+            writeFuelTrim(6)
             assertWriteStatus("Written successfully")
             val written = open.bytes()
-            assertWords("Write rk_w after the re-read", written) { it.afterThree }
+            assertWords("write rk_w after the re-read", written) { it.afterThree }
             assertEquals(31945, word(written, 0x67A2A), "(5,5) is back at its R0 word")
-            val data = input.zAxis.address until input.zAxis.address + 16 * 16 * 2
-            assertTrue(
-                written.indices.none { written[it] != applied[it] && it !in data },
-                "Write rk_w changed bytes outside its own rk_w data"
-            )
+            assertSwitch0Write(applied, written)
             open.awaitShownMatchesDisk(tables)
             assertInputShows(written)
 
@@ -142,13 +126,12 @@ class FuelTrimW3WriteDuringRereadTest {
             }
         }
 
-    // The question can already be on screen when the BIN changes underneath it:
-    // a write that started before the click commits while the user reads.
+    // The BIN can change between the screen working out the correction and the click:
+    // a write that started before it commits while the user reads the grid.
     @Test
-    fun `a Write rk_w confirmed after the BIN changed under the question is refused`() =
+    fun `a Write rk_w clicked after another write changed the BIN writes nothing`() =
         onStockBin { open, input, _, reread ->
-            onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-            onNodeWithText(QUESTION).assertExists()
+            awaitFuelTrimWrite()
 
             reread.hold()
             // (5,5) takes the word the BIN holds at (6,3), 31458.
@@ -160,12 +143,10 @@ class FuelTrimW3WriteDuringRereadTest {
             assertEquals(31458, word(committed, 0x67A2A))
             waitForIdle()
 
-            onNodeWithText("Yes").performClick()
+            onNode(fuelTrimWriteButton()).performClick()
             waitForIdle()
 
-            assertWriteStatus(
-                "Write failed: $WAITING. Nothing was written; press the write button again once the table has refreshed."
-            )
+            onNodeWithText(WAITING).assertExists()
             assertEquals(31458, word(open.bytes(), 0x67A2A), "the other write must stay on disk")
             assertContentEquals(committed, open.bytes(), "a refused write must write nothing")
         }
@@ -208,6 +189,7 @@ class FuelTrimW3WriteDuringRereadTest {
                 waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded") == true }
                 assertEquals("✓ Loaded 1 file(s)", textOf("fuel-trim-status")?.substringBefore(" —"), "the log R0 holds")
                 assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() }, "the logs the screen reads")
+                pickMapSwitch(0) // the offsets below are map switch 0's; the log ran on switch 2
                 steps(open, input, tables, held)
                 // Nothing may be left waiting on the lock when the screen goes away.
                 held.release()
@@ -218,21 +200,9 @@ class FuelTrimW3WriteDuringRereadTest {
         }
     }
 
-    private fun ComposeUiTest.bulkApply(tables: Int) {
-        onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 300_000) {
-            textOf("fuel-trim-bulk-status")?.let { it.startsWith("✓") || it.startsWith("⚠") } == true
-        }
-        assertEquals("✓ Applied corrections to $tables table(s)", textOf("fuel-trim-bulk-status"))
-    }
-
     private fun ComposeUiTest.textOf(tag: String): String? =
         onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()
             ?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
-
-    private fun ComposeUiTest.isWriteEnabled(): Boolean =
-        onAllNodesWithTag("fuel-trim-write").fetchSemanticsNodes().singleOrNull()
-            ?.config?.contains(SemanticsProperties.Disabled) == false
 
     private fun ComposeUiTest.assertWriteStatus(text: String) {
         onNode(
@@ -271,6 +241,5 @@ class FuelTrimW3WriteDuringRereadTest {
         const val LOG = "example/med17/logs/2024-10-25_17.50.39_log.csv"
         const val LSB = 0.000030517578125
         const val WAITING = "Waiting for the BIN to re-read"
-        const val QUESTION = "Are you sure you want to write these rk_w cells to the Rev. 1 draft?"
     }
 }

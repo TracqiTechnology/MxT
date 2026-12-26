@@ -515,15 +515,16 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             assertTableMatchesDisplayed("MED17 KFZW z", kfzwShown, kfzwDisk, tolerance = 0.76)
             assertTrue(kfzwDisk.zAxis[0][0] < 0.0, "Negative MED17 KFZW timing must survive write (got ${kfzwDisk.zAxis[0][0]})")
 
-            // ── D. MED17 Fuel Trim: load DS1 log, write single rk_w, verify no NaN and exact round-trip ──
+            // ── D. MED17 Fuel Trim: load DS1 log, write rk_w (map switch 0), verify no NaN and exact round-trip ──
             openStep(CalibrationStepId.FUEL_TRIM)
             importOnTool(chooser, listOf(ftLog), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) {
                 exists("fuel-trim-status") && text("fuel-trim-status").contains("Loaded", ignoreCase = true)
             }
             val rkwDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.RKW)).first
+            pickMapSwitch(0) // the configured rk_w table is map switch 0's
             val rkwBeforeDisk = parseMapFromDisk(r1Bin, xdf, rkwDef)
-            writeAndWaitForCommit("to Rev. 1 draft")
+            writeFuelTrim(6)
             val rkwAfterDisk = parseMapFromDisk(r1Bin, xdf, rkwDef)
             var changedCount = 0
             for (r in rkwAfterDisk.zAxis.indices) {

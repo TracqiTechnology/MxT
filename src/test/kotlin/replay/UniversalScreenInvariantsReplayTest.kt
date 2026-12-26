@@ -78,11 +78,11 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
         waitForIdle()
     }
 
-    // ── 1. Dual Injection post-write non-double-scaling invariant ─────────
+    // ── 1. Injector constant post-write non-double-scaling invariant ─────────
 
     @Test
     @RequiresPrivateTestData
-    fun `Dual Injection clears scaling result after Write so a second click cannot double-scale KRKTE_PFI or KRKTE_GDI`() {
+    fun `a second injector Write changes no byte so KRKTE_PFI and KRKTE_GDI cannot be scaled twice`() {
         val stockBin = prepare404eCarFiles("mxt-inv-dual")
         val storeRoot = tempDir("mxt-inv-dual-store")
         val store = firstStart(storeRoot)
@@ -101,38 +101,25 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             val r1 = draftBin(store, car.id, 1)
 
-            // Port injector: calculate & write once -> Write button must immediately disable!
-            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
-            InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("440")
-            onNodeWithText("Calculate Port KRKATE Scale Factor").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("Write KRKATE_PFI to Rev. 1").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("Yes").performClick()
-            waitForIdle()
+            // Port injector: the constant comes from the injector size, so a second write is the same write
+            openStep(CalibrationStepId.INJECTORS)
+            tickAllMapSwitches()
+            typeInjectorField("med17-injector-flow", "440")
+            writeInjectorBand("KRKATE_PFI")
             val afterPfiWrite = r1.readBytes()
-            onNodeWithText("Write KRKATE_PFI to Rev. 1").assertIsNotEnabled()
-            assertFalse(
-                onAllNodes(hasText("KRKATE_PFI scale factor:", substring = true)).fetchSemanticsNodes().isNotEmpty(),
-                "Port Result card must clear after Write instead of recomputing scaleFactor^2"
-            )
+            assertFalse(afterPfiWrite.contentEquals(stockBin.readBytes()), "PFI write must modify BIN")
+            writeInjectorBand("KRKATE_PFI")
+            assertContentEquals(afterPfiWrite, r1.readBytes(), "A second port write must not scale the written value again")
 
-            // Direct injector: calculate & write once -> Write button must immediately disable!
-            openView("Direct Injector")
-            InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("1615.5")
-            onNodeWithText("Calculate DI KRKATE Scale Factor").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("Write KRKATE_GDI to Rev. 1").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("Yes").performClick()
-            waitForIdle()
+            // Direct injector: the same
+            showInjectorsView("direct")
+            tickAllMapSwitches()
+            typeInjectorField("med17-injector-flow", "1615.5")
+            writeInjectorBand("KRKATE_GDI")
             val afterGdiWrite = r1.readBytes()
             assertFalse(afterGdiWrite.contentEquals(afterPfiWrite), "DI write must modify BIN")
-            onNodeWithText("Write KRKATE_GDI to Rev. 1").assertIsNotEnabled()
-            assertFalse(
-                onAllNodes(hasText("KRKATE_GDI scale factor:", substring = true)).fetchSemanticsNodes().isNotEmpty(),
-                "DI Result card must clear after Write instead of recomputing scaleFactor^2"
-            )
+            writeInjectorBand("KRKATE_GDI")
+            assertContentEquals(afterGdiWrite, r1.readBytes(), "A second direct write must not scale the written value again")
         }
     }
 
@@ -226,8 +213,8 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
                 assertTrue(med17Workspace.importLdrpidKfldrl() == null, "Bridge must clear on car switch")
 
                 openStep(CalibrationStepId.INJECTORS)
-                waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-cylinder-displacement") }
-                assertEquals("0.496", text("krkte-cylinder-displacement"), "MED17 2.5T per-cylinder displacement (no ME7 leak)")
+                waitUntil(timeoutMillis = WAIT_MS) { exists("med17-cylinder-displacement") }
+                assertEquals("0.496", text("med17-cylinder-displacement"), "MED17 2.5T per-cylinder displacement (no ME7 leak)")
 
                 // Switch directly back to the ME7 car from the rail and verify Fueling immediately reflects ME7 again
                 click("rail-car-${me7Car.id}")

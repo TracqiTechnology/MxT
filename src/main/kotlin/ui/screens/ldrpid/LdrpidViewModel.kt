@@ -849,6 +849,8 @@ class LdrpidViewModel(
                         kfldrl = drlWorking,
                         kfldimx = imxWorking,
                         options = BoostControlProposal.Options(
+                            // Not AUTO: the feed-forward KFLDRL can give the car less duty than the logs held (#439).
+                            mode = BoostControlMode.BOSCH_LINEARIZED_PID,
                             invertThroughKfldrl = req.invertThroughKfldrl,
                             kfldimxFromSteadyDuty = req.kfldimxFromSteadyDuty,
                             correctTo20C = req.correctAt20C,

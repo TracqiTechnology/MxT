@@ -420,8 +420,12 @@ object FuelTrimAnalyzer {
         val additiveKnown = Array(rpmBins.size) { BooleanArray(loadBins.size) }
         val pfiShareSums = Array(rpmBins.size) { DoubleArray(loadBins.size) }
         val pfiShareWeights = Array(rpmBins.size) { DoubleArray(loadBins.size) }
+        val rawCounts = Array(rpmBins.size) { IntArray(loadBins.size) }
+        val cellFilterCounts = Array(rpmBins.size) { Array(loadBins.size) { linkedMapOf<String, Int>() } }
         var filtered = 0
         var transientFiltered = 0
+
+        val warmReasonLabel = "below ${CellReason.plain(ADAPTATION_MIN_COOLANT_C)} °C"
 
         // Warm engine applies to each file that logs tmot (merged logs NaN-pad the others).
         fun fileOf(row: Int): Double = fileIndex?.getOrNull(row)?.takeIf { it.isFinite() } ?: 0.0
@@ -430,7 +434,7 @@ object FuelTrimAnalyzer {
             .mapTo(mutableSetOf()) { fileOf(it) }
 
         for (i in 0 until sampleCount) {
-            // Optional DS1 map-switch filter
+            // Optional DS1 map-switch filter: rows from other switches do not belong to this switch's run.
             if (settings.targetMapSwitch != null && mapSwitch != null) {
                 val sw = mapSwitch.getOrNull(i)?.takeIf { it.isFinite() }?.let { Math.round(it).toInt() }
                 if (sw != null && sw != settings.targetMapSwitch) {
@@ -439,12 +443,37 @@ object FuelTrimAnalyzer {
                     continue
                 }
             }
+
+            // Pre-filter cell visit accounting (#252): compute bilinear bin weights once when
+            // (rpm, load) are finite so cells that were visited but 100% filtered can report why.
+            val finiteCoords = rpm[i].isFinite() && load[i].isFinite()
+            val rpmWeights = if (finiteCoords) interpolatedBinWeights(rpm[i], rpmBins) else emptyList()
+            val loadWeights = if (finiteCoords) interpolatedBinWeights(load[i], loadBins) else emptyList()
+            if (finiteCoords) {
+                for ((rpmIdx, rpmW) in rpmWeights) {
+                    for ((loadIdx, loadW) in loadWeights) {
+                        if (rpmW * loadW > 0.0) rawCounts[rpmIdx][loadIdx]++
+                    }
+                }
+            }
+            fun recordCellRejection(reasonLabel: String) {
+                if (!finiteCoords) return
+                for ((rpmIdx, rpmW) in rpmWeights) {
+                    for ((loadIdx, loadW) in loadWeights) {
+                        if (rpmW * loadW > 0.0) {
+                            cellFilterCounts[rpmIdx][loadIdx].merge(reasonLabel, 1, Int::plus)
+                        }
+                    }
+                }
+            }
+
             // A row before its file's first tmot sample is not known warm.
             if (fileOf(i) in filesLoggingTmot &&
                 tmot?.getOrNull(i)?.let { it > ADAPTATION_MIN_COOLANT_C } != true
             ) {
                 warmEngineStat.removed++
                 filtered++
+                recordCellRejection(warmReasonLabel)
                 continue
             }
             // Closed-loop filter: bit must be 1.0 (active), unless WOT wideband mode has a valid
@@ -457,12 +486,14 @@ object FuelTrimAnalyzer {
             ) {
                 closedLoopStat.removed++
                 filtered++
+                recordCellRejection("open loop")
                 continue
             }
             // TVLRA qualifier: closed loop active for < LAMBDA_SETTLE_SECONDS
             if (settings.requireClosedLoopWhenAvailable && !hasValidWidebandPair && lambdaSettleExcluded[i]) {
                 lambdaSettleStat.removed++
                 filtered++
+                recordCellRejection("lambda control settling")
                 continue
             }
             // Lambda request filter: near stoichiometric unless WOT wideband mode allows enrichment
@@ -472,11 +503,13 @@ object FuelTrimAnalyzer {
                 ) {
                     lambdaRequestStat.removed++
                     filtered++
+                    recordCellRejection("lambda target outside stoichiometric")
                     continue
                 }
                 if (lambdaDelayExcluded[i]) {
                     lambdaDelayStat.removed++
                     filtered++
+                    recordCellRejection("post-enrichment delay")
                     continue
                 }
             } else {
@@ -486,6 +519,7 @@ object FuelTrimAnalyzer {
                 ) {
                     lambdaRequestStat.removed++
                     filtered++
+                    recordCellRejection("lambda target outside range")
                     continue
                 }
             }
@@ -493,12 +527,14 @@ object FuelTrimAnalyzer {
             if (bSa?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true) {
                 fuelCutStat.removed++
                 filtered++
+                recordCellRejection("overrun fuel cut")
                 continue
             }
             // Fuel-cut settle window after the B_sa falling edge
             if (saSettleExcluded[i]) {
                 fuelCutSettleStat.removed++
                 filtered++
+                recordCellRejection("fuel-cut settling")
                 continue
             }
             // Canister purge (B_te preferred, tateout_w, then ftead_w)
@@ -511,6 +547,7 @@ object FuelTrimAnalyzer {
             if (purgeActive) {
                 purgeStat.removed++
                 filtered++
+                recordCellRejection("canister purge")
                 continue
             }
             // Full-load enrichment (permitted when WOT wideband mode is enabled)
@@ -519,12 +556,14 @@ object FuelTrimAnalyzer {
             ) {
                 fullLoadStat.removed++
                 filtered++
+                recordCellRejection("full-load enrichment")
                 continue
             }
             // Catalyst heating
             if (bLamkh?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true) {
                 catHeatStat.removed++
                 filtered++
+                recordCellRejection("catalyst heating")
                 continue
             }
             // Strong transient compensation
@@ -537,6 +576,7 @@ object FuelTrimAnalyzer {
             if (transientCompActive) {
                 transientCompStat.removed++
                 filtered++
+                recordCellRejection("transient enrichment")
                 continue
             }
             // Controller held (component protection / strategy)
@@ -545,6 +585,7 @@ object FuelTrimAnalyzer {
             if (held) {
                 controllerHeldStat.removed++
                 filtered++
+                recordCellRejection("lambda controller held")
                 continue
             }
             // Transient filter: compare a physical RPM/second rate.
@@ -561,6 +602,7 @@ object FuelTrimAnalyzer {
                     if (rpmPerSecond > settings.maximumRpmChangePerSecond) {
                         rpmTransientStat.removed++
                         transientFiltered++
+                        recordCellRejection("RPM transient")
                         continue
                     }
                 }
@@ -571,6 +613,7 @@ object FuelTrimAnalyzer {
             if (stftValue == null && ltftValue == null) {
                 missingTrimStat.removed++
                 filtered++
+                recordCellRejection("missing trim signal")
                 continue
             }
 
@@ -621,14 +664,13 @@ object FuelTrimAnalyzer {
 
             val factor = rkaTerm * (stftValue ?: 1.0) * (ltftValue ?: 1.0) * widebandResidual
             val trimPct = (factor - 1.0) * 100.0
-            if (!rpm[i].isFinite() || !load[i].isFinite() || !trimPct.isFinite()) {
+            if (!finiteCoords || !trimPct.isFinite()) {
                 filtered++
+                recordCellRejection("missing trim signal")
                 continue
             }
 
             val pfiVal = pfiSplit?.getOrNull(i)?.takeIf { it.isFinite() && it in 0.0..1.0 }
-            val rpmWeights = interpolatedBinWeights(rpm[i], rpmBins)
-            val loadWeights = interpolatedBinWeights(load[i], loadBins)
 
             for ((rpmIdx, rpmW) in rpmWeights) {
                 for ((loadIdx, loadW) in loadWeights) {
@@ -663,7 +705,16 @@ object FuelTrimAnalyzer {
 
                 if (n == 0 || weight <= 0.0) {
                     return@Array FuelTrimCellDiagnostic(
-                        rpmBins[r], loadBins[l], 0, 0.0, 0.0, 0.0, true, "no samples"
+                        rpmBins[r],
+                        loadBins[l],
+                        0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        true,
+                        "no samples",
+                        rawSampleCount = rawCounts[r][l],
+                        filteredBy = cellFilterCounts[r][l].toMap(),
                     )
                 }
 
@@ -746,7 +797,9 @@ java.util.Locale.ROOT,                                 rpmBins[r],
                     effectiveSampleWeight = effectiveWeight,
                     outlierDownweightedCount = downweighted,
                     additiveAdaptationSuspect = suspect,
-                    avgPfiSharePercent = avgPfiPct
+                    avgPfiSharePercent = avgPfiPct,
+                    rawSampleCount = rawCounts[r][l],
+                    filteredBy = cellFilterCounts[r][l].toMap(),
                 )
             }
         }

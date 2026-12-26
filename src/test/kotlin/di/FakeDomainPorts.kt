@@ -492,6 +492,7 @@ class FakeLogSessionRepository : LogSessionRepository {
     var nextOpenLoopOutcome = OpenLoopLogsOutcome(emptyList(), listOf("No ME7 logs"))
     var nextWidebandOutcome = WidebandLogsOutcome(emptyList(), listOf("No AFR logs"))
     var nextFuelTrimOutcome: FuelTrimLogOutcome = FuelTrimLogOutcome.Failed("No logs")
+    var fuelTrimLoadError: Exception? = null
     var nextKfmiopEnvelope: Kfmiop.LoggedEnvelopeSummary? = null
     var nextPlsolLogs: EcuLogAdapter.ParsedPlsolLogs = EcuLogAdapter.ParsedPlsolLogs(
         loadValues = emptyList(),
@@ -596,6 +597,7 @@ class FakeLogSessionRepository : LogSessionRepository {
     override suspend fun loadFuelTrimFiles(files: List<File>): FuelTrimLogOutcome {
         fuelTrimLoadCalls++
         suspendGate?.await()
+        fuelTrimLoadError?.let { throw it }
         return nextFuelTrimOutcome
     }
 

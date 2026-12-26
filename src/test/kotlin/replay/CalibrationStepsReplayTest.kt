@@ -66,8 +66,11 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
         val workflow = EcuModules.forPlatform(family).workflow
         waitUntil("screen marker for $family $step", timeoutMillis = 30_000) {
             when (step) {
-                CalibrationStepId.INJECTORS -> inStepContent(hasTestTag("krkte-result") or hasTestTag("fueling-tab-injector-scaling"))
-                CalibrationStepId.PFI_SHARE -> inStepContent(hasText("Split Calculator"))
+                CalibrationStepId.INJECTORS -> inStepContent(
+                    if (family == EcuPlatform.MED17) hasTestTag("med17-injectors-page")
+                    else hasTestTag("krkte-result") or hasTestTag("fueling-tab-injector-scaling")
+                )
+                CalibrationStepId.PFI_SHARE -> inStepContent(hasTestTag("med17-pfi-share-page"))
                 CalibrationStepId.FUEL_TRIM -> inStepContent(hasTestTag("fuel-trim-page"))
                 CalibrationStepId.CLOSED_LOOP -> inStepContent(hasTestTag("cl-tab-0"))
                 CalibrationStepId.OPEN_LOOP -> inStepContent(hasTestTag("ol-tab-0"))
@@ -98,15 +101,15 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 inStepContent(hasTestTag("torque-timing-pill-kfzwop") and isSelected()) && inStepContent(hasTestTag("torque-timing-map-plate"))
             }
         }
-        // Check both pills of INJECTORS where Dual Injection is supported (MED17)
+        // Check the port and direct views of INJECTORS where port injection is supported (MED17)
         if (step == CalibrationStepId.INJECTORS && workflow.capabilities.hasDualInjection) {
-            openStep(step, "Dual Injection")
-            waitUntil("$family Dual Injection pill", timeoutMillis = 30_000) {
-                inStepContent(hasText("Port Injector")) && inStepContent(hasText("Split Calculator"))
+            showInjectorsView("direct")
+            waitUntil("$family direct injector view", timeoutMillis = 30_000) {
+                inStepContent(hasText("Port Injector")) && inStepContent(hasText("Direct Injector"))
             }
-            openStep(step, "Fueling")
-            waitUntil("$family Fueling pill", timeoutMillis = 30_000) {
-                inStepContent(hasTestTag("krkte-result") or hasTestTag("fueling-tab-injector-scaling"))
+            showInjectorsView("port")
+            waitUntil("$family port injector view", timeoutMillis = 30_000) {
+                inStepContent(hasTestTag("med17-port-write-band"))
             }
         }
     }

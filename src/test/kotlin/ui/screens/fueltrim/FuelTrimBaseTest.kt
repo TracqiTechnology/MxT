@@ -35,4 +35,34 @@ class FuelTrimBaseTest {
     fun `logs without a draft still name their revision`() {
         assertEquals(FuelTrimBase.OfRevision(1), FuelTrimBase.resolve(setOf(1), null, null))
     }
+
+    @Test
+    fun `logs of several revisions with the same fueling maps correct the draft's parent`() {
+        assertEquals(
+            FuelTrimBase.OfRevision(2),
+            FuelTrimBase.resolve(setOf(0, 1), draftNumber = 3, draftParent = 2, sameFuelRevisions = setOf(0, 1, 2)),
+        )
+        assertEquals(
+            FuelTrimBase.OfRevision(2),
+            FuelTrimBase.resolve(setOf(0), draftNumber = 3, draftParent = 2, sameFuelRevisions = setOf(0, 2)),
+        )
+    }
+
+    @Test
+    fun `without a draft the reference revision is corrected`() {
+        assertEquals(
+            FuelTrimBase.OfRevision(2),
+            FuelTrimBase.resolve(setOf(0, 1), null, null, sameFuelRevisions = setOf(0, 1, 2), referenceRevision = 2),
+        )
+    }
+
+    @Test
+    fun `a log revision or a base outside the same-fuel set is treated as before`() {
+        val oneOutside = FuelTrimBase.resolve(setOf(0, 1), 3, 2, sameFuelRevisions = setOf(0, 2))
+        assertIs<FuelTrimBase.Refused>(oneOutside)
+        val baseOutside = FuelTrimBase.resolve(setOf(0), 3, 2, sameFuelRevisions = setOf(0, 1))
+        assertIs<FuelTrimBase.Refused>(baseOutside)
+        val emptySet = FuelTrimBase.resolve(setOf(0), 3, 2, sameFuelRevisions = emptySet())
+        assertIs<FuelTrimBase.Refused>(emptySet)
+    }
 }

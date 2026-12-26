@@ -298,25 +298,14 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             createCar(chooser, bin, "DualInj RS3", chooseProfileOption = 0)
             openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null }
-            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
-            waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodes(hasText("Calculate Port KRKATE Scale Factor")).fetchSemanticsNodes().isNotEmpty()
-            }
+            waitUntil(timeoutMillis = WAIT_MS) { exists("med17-injector-flow") }
 
-            // Fill stock flow = 500, stock pressure = 0 (divide by zero!), new flow = 1000, new pressure = 4.0
-            val textFields = onAllNodes(hasSetTextAction())
-            textFields[0].performTextReplacement("500")
-            textFields[1].performTextReplacement("0")
-            textFields[3].performTextReplacement("1000")
-            textFields[4].performTextReplacement("4.0")
-            waitForIdle()
-
-            onNodeWithText("Calculate Port KRKATE Scale Factor").performClick()
-            waitForIdle()
+            // An injector of 1000 cc/min rated at 0 bar (divide by zero!)
+            typeInjector("1000", "0")
 
             val texts = allTexts().joinToString("\n")
-            assertFalse(texts.contains("Infinity"), "DualInjectionScreen displayed Infinity:\n$texts")
-            assertFalse(texts.contains("NaN"), "DualInjectionScreen displayed NaN:\n$texts")
+            assertFalse(texts.contains("Infinity"), "Injectors page displayed Infinity:\n$texts")
+            assertFalse(texts.contains("NaN"), "Injectors page displayed NaN:\n$texts")
             onNode(hasText("Write KRKATE_PFI", substring = true) and hasClickAction()).assertIsNotEnabled()
         }
     }

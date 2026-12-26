@@ -127,7 +127,8 @@ class FuelTrimViewModelTest {
             assertNotNull(loaded.trimResult)
             assertNotNull(loaded.gridData)
             assertTrue(loaded.canWrite)
-            assertEquals("Write 1 cell to Rev. 1 draft", loaded.writeLabelText)
+            assertEquals(1, loaded.changedCellCount)
+            assertEquals(2, loaded.writeTableCount, "both tables of map switch 0 are written")
             assertTrue(loaded.displayedWotExcludedCount > 0, "Expected WOT excluded count > 0")
 
             // Select cell (1,1) -> mapped CellInspection reflects +8% correction and Keep toggles cleanly
@@ -156,28 +157,34 @@ class FuelTrimViewModelTest {
             reloadGate.complete(Unit)
             advanceUntilIdle()
 
-            // Single-table Z-only write guard: refused when reread is pending
-            vm.requestSingleWrite()
-            assertNotNull(vm.uiState.value.pendingWrite)
+            // Write guard: refused when a re-read of the BIN is pending
             cal.updateState { it.copy(writeCommit = 2, readCommit = 1) }
-            val refused = vm.confirmSingleWrite()
+            vm.executeBulkApply()
+            advanceUntilIdle()
+            val refused = vm.uiState.value.writeOutcome
             assertTrue(refused is BinWriteOutcome.Error && refused.message.contains("Waiting for the BIN to re-read"))
-            assertEquals(0, writer.writtenSingles.size)
+            assertEquals(0, writer.writtenBatches.size)
 
-            // Once reread catches up, single-table Z-only write commits cleanly with empty axes
+            // The write target moved to another draft before the screen caught up (#288): refused
             cal.updateState { it.copy(writeCommit = 2, readCommit = 2) }
-            vm.requestSingleWrite()
-            val ok = vm.confirmSingleWrite()
-            assertEquals(BinWriteOutcome.Success, ok)
-            assertEquals(1, writer.writtenSingles.size)
-            assertTrue(writer.writtenSingles.single().second.xAxis.isEmpty(), "Fuel trim write must be Z-only")
-            assertTrue(writer.writtenSingles.single().second.yAxis.isEmpty(), "Fuel trim write must be Z-only")
+            writer.writeTarget = WriteTarget.ToDraft(draftTarget.draft.copy(number = 2))
+            vm.executeBulkApply()
+            advanceUntilIdle()
+            val stale = vm.uiState.value.writeOutcome
+            assertTrue(stale is BinWriteOutcome.Error && stale.message.contains("BIN changed"), "got $stale")
+            assertEquals(0, writer.writtenBatches.size)
+            writer.writeTarget = draftTarget
 
-            // Atomic bulk apply writes all selected rk_w tables in 1 batch
+            // Once reread catches up, all selected rk_w tables go in one Z-only batch
             vm.executeBulkApply()
             advanceUntilIdle()
             assertEquals(1, writer.writtenBatches.size)
             assertEquals(2, writer.writtenBatches.single().second.size)
+            assertEquals(BinWriteOutcome.Success, vm.uiState.value.writeOutcome)
+            for ((_, written) in writer.writtenBatches.single().second) {
+                assertTrue(written.xAxis.isEmpty(), "Fuel trim write must be Z-only")
+                assertTrue(written.yAxis.isEmpty(), "Fuel trim write must be Z-only")
+            }
             assertTrue(vm.uiState.value.bulkApplyProgress!!.startsWith("✓ Applied corrections to 2 table(s)"))
 
             // Per-table failure diagnostics when batch validation fails
@@ -188,6 +195,191 @@ class FuelTrimViewModelTest {
             assertTrue(errProgress.contains("0 succeeded, 1 failed"), "Expected atomic rollback report, got: $errProgress")
             assertTrue(errProgress.contains("Out of range on Rel fuel mass fac inj type corr HO1 Ethanol 0"))
 
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `the picked map switch stays through a BIN re-read and a new draft`(@TempDir tmp: File) = runTest {
+        val r0Bin = File(tmp, "r0.bin").apply { writeBytes(ByteArray(32)) }
+        val r1Bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(32)) }
+        val tables = listOf(
+            syntheticRkwTable("Rel fuel mass fac inj type corr HO1 Gasoline 0", "InjSys_RelMCorHom1_MAP Gasoline 0 rl_w(%) vs nmot_w(1/min) = --"),
+            syntheticRkwTable("Rel fuel mass fac inj type corr HO1 Gasoline 1", "InjSys_RelMCorHom1_MAP Gasoline 1 rl_w(%) vs nmot_w(1/min) = --"),
+        )
+        val cal = FakeCalibrationRepository(CalibrationState(tables = tables, binFile = r0Bin, mapSource = r0Bin))
+        cal.assignSlot(CalibrationMapSlot.RKW, tables.first())
+        cal.revisionBins["car-1" to 0] = r0Bin
+        cal.binTables[r0Bin] = tables
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("car-1", 1, 0, r1Bin, java.time.Instant.EPOCH)))
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, writer, FakeCarSettingsRepository()) { FakeLogSessionRepository() })
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ft-switch")
+            val vm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
+            advanceUntilIdle()
+            vm.selectMapSwitch(1)
+            advanceUntilIdle()
+            assertEquals(1, vm.uiState.value.selectedSwitch)
+
+            // While a BIN is read again there are no tables; a new draft is another file.
+            cal.updateState { it.copy(tables = emptyList()) }
+            advanceUntilIdle()
+            cal.updateState { it.copy(tables = tables, binFile = r1Bin, mapSource = r1Bin) }
+            advanceUntilIdle()
+
+            assertEquals(1, vm.uiState.value.selectedSwitch)
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `filtering the log rows to a map switch moves the write to that switch`(@TempDir tmp: File) = runTest {
+        val r1Bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(32)) }
+        val tables = listOf(
+            syntheticRkwTable("Rel fuel mass fac inj type corr HO1 Gasoline 0", "InjSys_RelMCorHom1_MAP Gasoline 0 rl_w(%) vs nmot_w(1/min) = --"),
+            syntheticRkwTable("Rel fuel mass fac inj type corr HO1 Gasoline 1", "InjSys_RelMCorHom1_MAP Gasoline 1 rl_w(%) vs nmot_w(1/min) = --"),
+        )
+        val cal = FakeCalibrationRepository(CalibrationState(tables = tables, binFile = r1Bin, mapSource = r1Bin))
+        cal.assignSlot(CalibrationMapSlot.RKW, tables.first())
+        cal.revisionBins["car-1" to 0] = r1Bin
+        cal.binTables[r1Bin] = tables
+        val target = WriteTarget.ToDraft(Draft("car-1", 1, 0, r1Bin, java.time.Instant.EPOCH))
+        // 20 of the 25 rows ran on switch 0, the last 5 on switch 1.
+        val logs = syntheticMed17Logs() + (Header.MAP_SWITCH_HEADER to List(25) { if (it < 20) 0.0 else 1.0 })
+        val logsRepo = FakeLogSessionRepository().apply {
+            nextFuelTrimOutcome = FuelTrimLogOutcome.Loaded(logs, loadedCount = 1, skipped = emptyList())
+        }
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, FakeBinWriteGateway(target), FakeCarSettingsRepository()) { logsRepo })
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ft-filter")
+            val vm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
+            vm.syncToolContext("car-1", "rev0:ds1", listOf(File(tmp, "ds1.csv")), setOf(0), hasLogs = true, writeTarget = target)
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.selectedSwitch, "it starts on the switch the log mostly ran on")
+            vm.selectMapSwitch(0)
+
+            vm.selectMapSwitchFilter(1)
+            advanceUntilIdle()
+
+            assertEquals(1, vm.uiState.value.selectedSwitch)
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `a log read that throws is shown, keeps the selected cell and offers no write`(@TempDir tmp: File) = runTest {
+        val r1Bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(32)) }
+        val rkw = syntheticRkwTable(
+            name = "Rel fuel mass fac inj type corr HO1",
+            description = "InjSys_RelMCorHom1_MAP rl_w(%) vs nmot_w(1/min) = --"
+        )
+        val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(rkw), binFile = r1Bin, mapSource = r1Bin))
+        cal.assignSlot(CalibrationMapSlot.RKW, rkw)
+        cal.revisionBins["car-1" to 0] = r1Bin
+        cal.binTables[r1Bin] = listOf(rkw)
+        val draftTarget = WriteTarget.ToDraft(
+            Draft(carId = "car-1", number = 1, parent = 0, binFile = r1Bin, createdAt = java.time.Instant.EPOCH)
+        )
+        val logsRepo = FakeLogSessionRepository().apply {
+            nextFuelTrimOutcome = FuelTrimLogOutcome.Loaded(syntheticMed17Logs(), loadedCount = 1, skipped = emptyList())
+        }
+        val koinApp = MxTKoin.createApplication(
+            listOf(
+                fakeMxTModule(
+                    TestDispatcherProvider(StandardTestDispatcher(testScheduler)),
+                    cal, FakeBinWriteGateway(draftTarget), FakeCarSettingsRepository()
+                ) { logsRepo }
+            )
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ft-failing-read")
+            val vm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
+            vm.syncToolContext("car-1", "a", listOf(File(tmp, "ds1.csv")), setOf(0), true, draftTarget)
+            advanceUntilIdle()
+            vm.selectCell(1, 1)
+
+            logsRepo.fuelTrimLoadError = java.io.IOException("ds1.csv is gone")
+            vm.loadFiles(listOf(File(tmp, "ds1.csv")))
+            advanceUntilIdle()
+
+            val failed = vm.uiState.value
+            assertEquals("Error: ds1.csv is gone", failed.logStatus)
+            assertFalse(failed.showProgress)
+            assertFalse(failed.canWrite)
+            assertEquals(1 to 1, failed.selectedCell)
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `logs of revisions with the same fueling maps correct the base revision's table`(@TempDir tmp: File) = runTest {
+        val r0Bin = File(tmp, "r0.bin").apply { writeBytes(ByteArray(32)) }
+        val r2Bin = File(tmp, "r2.bin").apply { writeBytes(ByteArray(32)) }
+        val r3Bin = File(tmp, "r3.bin").apply { writeBytes(ByteArray(32)) }
+        val (definition, inDraft) = syntheticRkwTable(
+            name = "Rel fuel mass fac inj type corr HO1",
+            description = "InjSys_RelMCorHom1_MAP rl_w(%) vs nmot_w(1/min) = --"
+        )
+        fun holding(value: Double) = definition to Map3d(inDraft.xAxis, inDraft.yAxis, Array(3) { Array(3) { value } })
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = listOf(definition to inDraft), binFile = r3Bin, mapSource = r3Bin)
+        )
+        cal.assignSlot(CalibrationMapSlot.RKW, definition to inDraft)
+        cal.revisionBins["car-1" to 0] = r0Bin
+        cal.revisionBins["car-1" to 2] = r2Bin
+        cal.binTables[r0Bin] = listOf(holding(0.5))
+        cal.binTables[r2Bin] = listOf(holding(0.9))
+        val draftTarget = WriteTarget.ToDraft(
+            Draft(carId = "car-1", number = 3, parent = 2, binFile = r3Bin, createdAt = java.time.Instant.EPOCH)
+        )
+        val writer = FakeBinWriteGateway(draftTarget)
+        val logsRepo = FakeLogSessionRepository().apply {
+            nextFuelTrimOutcome = FuelTrimLogOutcome.Loaded(syntheticMed17Logs(false), loadedCount = 1, skipped = emptyList())
+        }
+        val koinApp = MxTKoin.createApplication(
+            listOf(
+                fakeMxTModule(
+                    TestDispatcherProvider(StandardTestDispatcher(testScheduler)),
+                    cal, writer, FakeCarSettingsRepository()
+                ) { logsRepo }
+            )
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ft-same-fuel")
+            val vm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
+            vm.syncToolContext(
+                "car-1", "a", listOf(File(tmp, "ds1.csv")), setOf(0), true, draftTarget,
+                sameFuelRevisions = setOf(0, 2),
+            )
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.baseProblem)
+            assertEquals("Rev. 2", vm.uiState.value.baseLabel)
+            vm.executeBulkApply()
+            advanceUntilIdle()
+            // +8 % trim on Rev. 2's 0.9, not on Rev. 0's 0.5
+            val written = writer.writtenBatches.single().second.single().second
+            assertEquals(0.972, written.zAxis[1][1], 1e-9)
             vm.close()
             scope.close()
         } finally {

@@ -1,6 +1,7 @@
 package ui.screens.fueltrim
 
 import replay.gridCellText
+import replay.writeFuelTrim
 import replay.selectGridCell
 import replay.showView
 import androidx.compose.runtime.mutableStateOf
@@ -8,14 +9,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
@@ -86,28 +83,15 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
                 }
             }
 
-            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
-            onNodeWithTag("fuel-trim-select-mode-active-switch").performScrollTo().performClick()
-            // The log's mapswitch channel reads 2 — the UI names the source.
-            onNodeWithTag("fuel-trim-active-switch-source").performScrollTo()
-                .assertTextEquals("Active map switch: switch 2 (from log)")
+            // The picker opens on the switch the log ran on (its mapswitch channel reads 2).
+            onNodeWithTag("map-switch-picker").assertTextContains("Map switch 2")
 
             val switch2 = rkwTables.filter { it.metadata.mapSwitchIndex == 2 }
             val others = rkwTables.filter { it.metadata.mapSwitchIndex != 2 }
             assertTrue(switch2.isNotEmpty(), "404E must have switch-2 rk_w tables")
             assertTrue(others.isNotEmpty())
 
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (${switch2.size}) to Rev. 1 draft")
-            onNodeWithTag("fuel-trim-bulk-apply").performClick()
-            waitUntil(timeoutMillis = 300_000) {
-                onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->
-                    node.config.getOrNull(SemanticsProperties.Text)
-                        ?.any { it.text.startsWith("✓ Applied corrections to") } == true
-                }
-            }
-            onNodeWithTag("fuel-trim-bulk-status")
-                .assertTextEquals("✓ Applied corrections to ${switch2.size} table(s)")
+            writeFuelTrim(switch2.size)
         }
 
         // On disk: exactly the mapSwitchIndex == 2 tables changed; every other
@@ -167,18 +151,13 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             val shown142 = gridCellText(14, 2)?.toDoubleOrNull()
             assertTrue(shown142 != null && abs(shown142 - input.zAxis[14][2]) <= 0.0006, "draft (14,2) shows $shown142")
 
-            // Write through the screen's own "Write rk_w" (tag and dialog exist on
-            // master too) and read the bytes back. In (7,12) the product and the
+            // Write through the screen's own write band and read the bytes back. In (7,12) the product and the
             // sum of frm_w and longft1_w encode to different raw words
             // (BinWriter truncates a fractional raw value, BinWriter.kt:376-401):
             //   (7,12) product −4.175585 %: 31857 × 0.95824415 = 30526.78 → 30526
             //          sum     −4.063828 %: 31857 × 0.95936172 = 30562.38 → 30562
             // (sum = the oracle's rules with (frm−1)+(longft1−1).)
-            onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-            onNodeWithText("Yes").performClick()
-            waitUntil(timeoutMillis = 60_000) {
-                rawWord(tempBin.readBytes(), rkw.tableDefinition, 7, 12) != 31857
-            }
+            writeFuelTrim(6)
             val written = tempBin.readBytes()
             assertEquals(30526, rawWord(written, rkw.tableDefinition, 7, 12), "written raw (7,12): frm × longft1")
             assertEquals(31154, rawWord(written, rkw.tableDefinition, 14, 2), "(14,2) has no learnable row: stock")
@@ -189,6 +168,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             // FuelTrimBug6Test#`rka channel absent with longft1 LTFT makes no
             // mark` (the oralongft mutant fails it).
             // The missing-channel list is still shown and now includes rka_w.
+            showView("samples")
             onNodeWithTag("fuel-trim-missing-channels").performScrollTo().assertTextEquals(
                 "Add to DS1 log config for full filtering: B_lr, B_sa, B_te, B_vl, B_lamkh, B_ukg, B_lamsmn, rka_w"
             )
@@ -228,35 +208,19 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             assertEquals("1 log from Rev. 0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the log kept")
             waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded 1 file(s)") == true }
 
-            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
-            onNodeWithTag("fuel-trim-select-mode-active-switch").performScrollTo().performClick()
-            onNodeWithTag("fuel-trim-active-switch-source").performScrollTo()
-                .assertTextEquals("Active map switch: switch 2 (from log)")
-            assertEquals(switch2.names(), tickedTables(), "ticked tables for the switch-2 log")
+            onNodeWithTag("map-switch-picker").assertTextContains("Map switch 2")
 
             // Read the switch-1 log in the same screen session.
             with(replay.RevisionLogsInteractions) { keepOnly(switch1Log.name) }
             assertEquals("1 log from Rev. 0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the log kept")
             waitUntil(timeoutMillis = 120_000) {
-                onAllNodesWithTag("fuel-trim-active-switch-source").fetchSemanticsNodes().any { node ->
-                    node.config.getOrNull(SemanticsProperties.Text)
-                        ?.any { it.text == "Active map switch: switch 1 (from log)" } == true
+                onAllNodesWithTag("map-switch-picker").fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Map switch 1" } == true
                 }
             }
             waitForIdle()
-            assertEquals(switch1.names(), tickedTables(), "ticked tables after loading the switch-1 log")
 
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (${switch1.size}) to Rev. 1 draft")
-            onNodeWithTag("fuel-trim-bulk-apply").performClick()
-            waitUntil(timeoutMillis = 300_000) {
-                onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->
-                    node.config.getOrNull(SemanticsProperties.Text)
-                        ?.any { it.text.startsWith("✓ Applied corrections to") } == true
-                }
-            }
-            onNodeWithTag("fuel-trim-bulk-status")
-                .assertTextEquals("✓ Applied corrections to ${switch1.size} table(s)")
+            writeFuelTrim(switch1.size)
         }
 
         // The written BIN read back from disk: every switch-1 rk_w table holds
@@ -277,25 +241,22 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
     // ── E2E-6: active map switch only, nothing to target, table list changes ──
 
     /**
-     * Bug #6 review: with "Active map switch only" on and nothing to target (the
-     * log has no `mapswitch` channel and no index is typed) the selection is
-     * empty. When the app re-parses the BIN after a write and publishes a new
-     * rk_w table list, the selection must stay empty — ticking every rk_w table
-     * would make "Apply to Selected" write every map switch.
+     * Bug #6 review: when the app re-parses the BIN after a write and publishes a new rk_w table list, the
+     * selection must not widen: ticking every rk_w table would make the next write change every map switch.
+     * A log without a `mapswitch` channel leaves the picker on the first switch.
      *
-     * DERIVED input: a temp copy of the tuner's real 2025-01-21_16.24.32 log with
-     * its `mapswitch` column removed (header and every row); every other column
-     * is the tuner's data unchanged. The table list changes through the screen's own
-     * "Write rk_w" (the corrected HO1 Gasoline 0 table; this log corrects 11
-     * cells per the oracle), followed by the app's own re-parse.
+     * DERIVED input: a temp copy of the tuner's real 2025-01-21_16.24.32 log with its `mapswitch` column
+     * removed (header and every row); every other column is the tuner's data unchanged.
      */
     @Test
-    fun `E2E-6 DERIVED 2025-01-21 log without mapswitch - active map switch only stays empty after the app re-parses a written rk_w table`() {
+    fun `E2E-6 DERIVED 2025-01-21 log without mapswitch - the selection stays one switch after the app re-parses a write`() {
         wireApp(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"))
         val inputBin = tempBin.readBytes()
         val writtenName = "Rel fuel mass fac inj type corr HO1 Gasoline 0"
         val inputZ = rkwTables.first { it.metadata.tableName == writtenName }.map.zAxis
         val log = withoutColumn(logFile("2025-01-21_16.24.32_log(1).csv"), "mapswitch")
+        val switch0 = rkwTables.filter { it.metadata.mapSwitchIndex == 0 }
+        assertEquals(6, switch0.size, "404E map switch 0 rk_w tables")
 
         replay.CarLogs.open(listOf(log), fixture = session.fixture)
         runComposeUiTest {
@@ -305,46 +266,28 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
                     node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith("✓ Loaded") } == true
                 }
             }
+            onNodeWithTag("map-switch-picker").assertTextContains("Map switch 0")
 
-            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
-            onNodeWithTag("fuel-trim-select-mode-active-switch").performScrollTo().performClick()
-            waitForIdle()
-            assertTrue(
-                onAllNodesWithTag("fuel-trim-active-switch-source").fetchSemanticsNodes().isEmpty(),
-                "the DERIVED log has no mapswitch channel"
-            )
-            assertEquals(emptySet(), tickedTables(), "no switch detected, no index typed")
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0) to Rev. 1 draft")
-
-            // The screen's own "Write rk_w"; the app re-parses the BIN and
-            // publishes a new rk_w table list.
-            onNodeWithTag("fuel-trim-grid").assertExists()
-            onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-            onNodeWithText("Yes").performClick()
+            writeFuelTrim(switch0.size)
             waitUntil(timeoutMillis = 60_000) {
                 val reparsed = session.fixture.tables.firstOrNull { it.first.tableName == writtenName }?.second
                 reparsed != null && !reparsed.zAxis.contentDeepEquals(inputZ)
             }
-            // The new rk_w input also restarts the screen's log reload
-            // (LaunchedEffect(preloadedLogFiles, inputRkw): output hidden,
-            // progress bar, parse on Dispatchers.IO, which waitForIdle does not
-            // track). Read the selection once that reload has finished.
-            waitUntil(timeoutMillis = 120_000) {
-                onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
-                    .fetchSemanticsNodes().isEmpty() &&
-                    onAllNodesWithTag("fuel-trim-grid").fetchSemanticsNodes().isNotEmpty()
-            }
+            // The new rk_w input restarts the screen's log reload, which runs on Dispatchers.IO.
+            waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-no-cells") == "Nothing to write" }
             waitForIdle()
 
-            assertEquals(emptySet(), tickedTables(), "selection after the table list changed")
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0) to Rev. 1 draft")
-            onNodeWithTag("fuel-trim-bulk-apply").performClick()
-            waitForIdle()
+            onNodeWithTag("map-switch-picker").assertTextContains("Map switch 0")
+            assertEquals(
+                ToggleableState.Off,
+                onNodeWithTag("map-switch-all").fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState),
+                "All stays unticked after the table list changed"
+            )
         }
 
-        // Only "Write rk_w" wrote: every other rk_w table is byte-identical.
+        // Only map switch 0 was written: every other rk_w table is byte-identical.
         val written = tempBin.readBytes()
-        for (table in rkwTables.filter { it.metadata.tableName != writtenName }) {
+        for (table in rkwTables - switch0.toSet()) {
             val region = zRegion(table.tableDefinition)
             assertTrue(
                 inputBin.copyOfRange(region.first, region.last + 1)
@@ -353,8 +296,6 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             )
         }
     }
-
-    private fun List<RkwTableWithData>.names(): Set<String> = map { it.metadata.tableName }.toSet()
 
     /** Raw 16-bit z word of cell (r, c) of a packed table, as stored in [bin]. */
     private fun rawWord(bin: ByteArray, def: TableDefinition, r: Int, c: Int): Int {
@@ -372,32 +313,6 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
         val z = def.zAxis
         assertTrue(z.majorStrideBits == 0 && z.minorStrideBits == 0, "${def.tableName}: packed z data expected")
         return z.address until z.address + max(z.rowCount, 1) * max(z.columnCount, 1) * (z.sizeBits / 8)
-    }
-
-    /**
-     * Names of the rk_w tables ticked in the bulk-apply list. Each row is a
-     * checkbox immediately followed by the table's display label; in the
-     * unmerged semantics tree they are consecutive siblings. One snapshot, no
-     * layout positions, so a layout change during the read cannot mis-pair them.
-     */
-    private fun SemanticsNodeInteractionsProvider.tickedTables(): Set<String> {
-        val rows = onAllNodes(isToggleable(), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { box ->
-            val siblings = box.parent?.children ?: return@mapNotNull null
-            val next = siblings.getOrNull(siblings.indexOfFirst { it.id == box.id } + 1) ?: return@mapNotNull null
-            val label = next.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
-                ?: return@mapNotNull null
-            label to (box.config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On)
-        }
-        val ticked = mutableSetOf<String>()
-        for ((label, tables) in rkwTables.groupBy { it.metadata.displayLabel }) {
-            val on = rows.filter { it.first == label }.map { it.second }
-            assertEquals(tables.size, on.size, "bulk-apply rows labelled '$label'")
-            when {
-                on.all { it } -> ticked += tables.map { it.metadata.tableName }
-                on.any { it } -> ticked += "'$label': ${on.count { it }} of ${tables.size} rows ticked"
-            }
-        }
-        return ticked
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.textOf(tag: String): String? =

@@ -22,7 +22,6 @@ import data.parser.xdf.XdfParser
 import data.project.ProjectStore
 import domain.math.map.Map3d
 import domain.model.fueltrim.FuelTrimBulkApply
-import domain.model.krkte.KrkteCalculator
 import domain.model.pfi.PfiShareCalculator
 import domain.port.CalibrationMapSlot
 import ecu.api.CalibrationStrategy
@@ -169,89 +168,64 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val r0 = store.revisionBin(carId, 0)
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-            // 1. KRKATE Dual Fuel E0 + E100 -> write all 20 DS1 KRKATEPFI slots atomically & verify exact bytes on disk
-            openStep(CalibrationStepId.INJECTORS, "Fueling")
-            onNodeWithTag("krkte-dual-fuel-toggle").performScrollTo().performClick()
-            waitForIdle()
-            assertEquals(2, onAllNodesWithTag("krkte-result").fetchSemanticsNodes().size)
+            // 1. KRKATE: both fuels at the profile's 145 cc/min, written to all ten map switches and the native word
+            openStep(CalibrationStepId.INJECTORS)
+            tickAllMapSwitches()
+            typeInjectorField("med17-e100-density", "0.785")
+            assertEquals(2, writeBandAfter("med17-port-write-band").size, "the band shows E0 and E100")
+            fun shownE0() = writeBandAfter("med17-port-write-band").first().toDouble()
+            val shownAt145 = shownE0()
             val beforeStep1 = r1.readBytes()
-            val pfiCatalog = KrkteCalculator.enumerateDs1Slots(projectFixture!!.tables, isGdi = false)
-            val pfiSlots20 = pfiCatalog.gasolineSlots + pfiCatalog.ethanolSlots
-            assertEquals(20, pfiSlots20.size)
-            onNodeWithTag("krkte-write-ds1-slots").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("Yes").performClick()
-            waitForIdle()
-            assertTrue(textUnder("krkte-write-status").contains("Written successfully"), "DNWA 20-slot KRKATE write failed")
-            val afterStep1 = r1.readBytes()
-            assertChangedInside("Step 1 20-slot KRKATE", beforeStep1, afterStep1, pfiSlots20.map(::zByteRange), requireAllRangesChanged = true)
+            writeInjectorBand("KRKATE_PFI")
+            // 1.2929 x 0.496 / (100 x (1/60000) x AFR x 145 x density) x 96000, whole part stored:
+            // gasoline (14.7 / 0.755) 22952.86 -> 22952; ethanol (9.0 / 0.785, typed) 36056.95 -> 36056.
+            Med17Injectors.assertAllSwitchesWritten(beforeStep1, r1.readBytes(), Med17Injectors.PORT_404H, 22952, 36056)
 
-            // 2. Dual Injection: Port 3.0 bar rated pressure (NOT 4.0!) -> exact 145/980 scaling + 21-slot DS1 write
-            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
-            InjectionW7.run { field("Flow Rate (cc/min)", 0) }.assertTextContains("145.0")
-            InjectionW7.run { field("Fuel Pressure (bar, gauge)", 0) }.assertTextContains("3.0")
-            InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.assertTextContains("3.0")
-            InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("980")
-            onNodeWithText("Calculate Port KRKATE Scale Factor").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("KRKATE_PFI scale factor: 0.147959").assertExists()
-            val nativePfiDef = projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI)!!.first
+            // 2. A 980 cc/min port injector, rated at the 3.0 bar the constant is calibrated at (NOT 4.0!)
+            onNodeWithTag("med17-injector-flow").assertTextContains("145.0")
+            onNodeWithTag("med17-injector-rated-pressure").assertTextContains("3.0")
+            typeInjectorField("med17-injector-flow", "980")
+            assertEquals(145.0 / 980.0, shownE0() / shownAt145, 1e-4, "KRKATE_PFI falls by 145/980")
             val beforeStep2 = r1.readBytes()
-            onNodeWithTag("dual-injection-pfi-write-ds1").performScrollTo().performClick()
-            confirm("Yes")
-            assertTrue(textUnder("dual-injection-pfi-ds1-status").contains("Written successfully"), "DNWA 21-slot PFI KRKATE write failed")
-            val afterStep2 = r1.readBytes()
-            assertChangedInside(
-                "Step 2 21-slot Port KRKATE",
-                beforeStep2,
-                afterStep2,
-                (pfiSlots20 + nativePfiDef).map(::zByteRange),
-                requireAllRangesChanged = true
-            )
-            // Independently verify native KRKATE_PFI 16-bit LE raw word matches stock * (145 / 980) (no 4-bar mismatch!)
-            val natAddr = nativePfiDef.zAxis.address
-            val natRawBefore = (beforeStep2[natAddr].toInt() and 0xFF) or ((beforeStep2[natAddr + 1].toInt() and 0xFF) shl 8)
-            val natRawAfter = (afterStep2[natAddr].toInt() and 0xFF) or ((afterStep2[natAddr + 1].toInt() and 0xFF) shl 8)
-            val natExpected = kotlin.math.round(natRawBefore * (145.0 / 980.0)).toInt()
-            assertTrue(abs(natRawAfter - natExpected) <= 1, "Native KRKATE_PFI raw word must equal $natExpected, got $natRawAfter")
+            writeInjectorBand("KRKATE_PFI")
+            // As above at 980 cc/min: 3396.09 -> 3396; 5334.95 -> 5334. No 4-bar mismatch.
+            Med17Injectors.assertAllSwitchesWritten(beforeStep2, r1.readBytes(), Med17Injectors.PORT_404H, 3396, 5334)
 
-            // 2b. Dual Injection Split tab: verify operating rail stayed 4.0 bar, load real 2025-01-21 E83% log,
-            //     run Log-Driven Reverse PFI Auto-Tuner, and write ONLY active DS1 Ethanol 2 Z-only (shared axes untouched!)
-            openView("Split Calculator")
-            InjectionW7.run { field("PFI reference ΔP (bar)", 0) }.assertTextContains("3.0")
-            InjectionW7.run { field("PFI rail gauge (bar)", 0) }.assertTextContains("4.0")
+            // 2b. PFI Share: the operating rail stayed 4.0 bar; load the real 2025-01-21 E83% log, run the
+            //     log-driven reverse calculation and write both slots of the log's map switch 2, Z only
+            openStep(CalibrationStepId.PFI_SHARE)
             val impPfi = importOnTool(chooser, listOf(log2025))
             assertTrue(impPfi.any { it.startsWith("Imported ") }, "Real 2025-01-21 DS1 log must import: $impPfi")
+            onNodeWithTag("pfi-on-time-open").performScrollTo().performClick()
+            waitForIdle()
+            InjectionW7.run { field("PFI reference ΔP (bar)", 0) }.assertTextContains("3.0")
+            InjectionW7.run { field("PFI rail gauge (bar)", 0) }.assertTextContains("4.0")
             awaitTag("pfi-log-status", 60_000L) { it.startsWith("✓ Loaded ") }
             onNodeWithTag("pfi-reverse-toggle").performScrollTo().performClick()
             waitForIdle()
             onNodeWithTag("pfi-reverse-preset-dnwa").performScrollTo().performClick()
             waitForIdle()
             onNodeWithTag("pfi-reverse-calculate").performScrollTo().performClick()
-            waitForTag("pfi-write-split-warm")
+            waitForTag("pfi-reverse-log-summary")
+            onNodeWithTag("pfi-on-time-dialog-done").performClick()
+            waitForIdle()
             val pfiWarmCat = PfiShareCalculator.enumerateDs1PfiShareTables(projectFixture!!.tables)
-            val ethanol2Def = pfiWarmCat.warmEthanol.single { it.mapSwitchIndex == 2 }.definition
+            val switch2Defs = listOf(pfiWarmCat.warmGasoline, pfiWarmCat.warmEthanol)
+                .map { slots -> slots.single { it.mapSwitchIndex == 2 }.definition }
             val beforeStep2b = r1.readBytes()
-            onNodeWithTag("pfi-write-split-warm").performScrollTo().performClick()
-            confirm("Yes")
-            assertTrue(textUnder("pfi-write-split-status").contains("Written successfully"), "DNWA DS1 PFI share Z-only write failed")
-            val afterStep2b = r1.readBytes()
-            assertChangedInside("Step 2b DS1 Ethanol 2 PFI warm Z-only", beforeStep2b, afterStep2b, listOf(zByteRange(ethanol2Def)), requireAllRangesChanged = true)
+            writeInjectorBand("PFI share")
+            assertChangedInside("Step 2b DS1 map switch 2 PFI warm Z-only", beforeStep2b, r1.readBytes(), switch2Defs.map(::zByteRange), requireAllRangesChanged = true)
 
             // 3. Fuel Trim: import REAL 2026-03-22 alongside 2025-01-21 -> bulk apply all 3 native DNWA rk_w tables Z-only
             openStep(CalibrationStepId.FUEL_TRIM)
             val imp = importOnTool(chooser, listOf(log2026))
             assertTrue(imp.any { it.startsWith("Imported ") }, "Real 2026-03-22 DS1 log must import: $imp")
             awaitTag("fuel-trim-status", 60_000L) { it.startsWith("✓ Loaded 2 file(s)") }
-            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (3) to Rev. 1 draft")
+            awaitFuelTrimWrite()
+            onNode(fuelTrimWriteButton("Write 3 tables to Rev. 1")).assertExists()
             val dnwaRkwRanges = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables).map { zByteRange(it.tableDefinition) }
             val beforeStep3 = r1.readBytes()
-            onNodeWithTag("fuel-trim-bulk-apply").performClick()
-            awaitTag("fuel-trim-bulk-status", 60_000L) { it.startsWith("✓") || it.startsWith("⚠") }
-            assertEquals("✓ Applied corrections to 3 table(s)", tagText("fuel-trim-bulk-status"))
+            writeFuelTrim(3)
             val afterStep3 = r1.readBytes()
             assertChangedInside("Step 3 DNWA 3/3 rk_w bulk apply", beforeStep3, afterStep3, dnwaRkwRanges, requireAllRangesChanged = true)
 
@@ -355,31 +329,31 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val r0 = store.revisionBin(car.id, 0)
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-            // 1. Dual Injection: click Stock DAZA preset (145 @ 3.0 bar) + enter 980 -> exact 0.147959 scale factor
-            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
-            onNodeWithText("Presets").performScrollTo().performClick()
+            // 1. Injectors: pick the stock DAZA port preset (145 @ 3.0 bar) + enter 980 -> KRKATE falls by 145/980
+            openStep(CalibrationStepId.INJECTORS)
+            onNodeWithTag("med17-injector-preset").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("DAZA PFI", substring = true).performClick()
             waitForIdle()
-            InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("980")
-            onNodeWithText("Calculate Port KRKATE Scale Factor").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("KRKATE_PFI scale factor: 0.147959").assertExists()
+            fun shownE0() = writeBandAfter("med17-port-write-band").first().toDouble()
+            val shownAt145 = shownE0()
+            typeInjectorField("med17-injector-flow", "980")
+            // 1.2929 x 0.496 / (100 x (1/60000) x 14.7 x 980 x 0.755) = 0.035376 ms/%
+            assertEquals(0.035376, shownE0(), 1e-4, "980 cc/min gasoline KRKATE_PFI")
+            assertEquals(145.0 / 980.0, shownE0() / shownAt145, 1e-4, "KRKATE_PFI falls by 145/980")
 
             // 2. Fuel Trim: real 2026-03-22 + 2025-01-21 DS1 logs -> 63/63 atomic bulk apply verifying Z-only disk bytes
             openStep(CalibrationStepId.FUEL_TRIM)
             val imp = importOnTool(chooser, listOf(log2026, log2025))
             assertTrue(imp.any { it.startsWith("Imported ") })
             awaitTag("fuel-trim-status", 60_000L) { it.startsWith("✓ Loaded 2 file(s)") }
-            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
+            onNodeWithTag("map-switch-all").performClick()
             waitForIdle()
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (63) to Rev. 1 draft")
+            awaitFuelTrimWrite()
+            onNode(fuelTrimWriteButton("Write 63 tables to Rev. 1")).assertExists()
             val rkw63Ranges = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables).map { zByteRange(it.tableDefinition) }
             val beforeFt = r1.readBytes()
-            onNodeWithTag("fuel-trim-bulk-apply").performClick()
-            awaitTag("fuel-trim-bulk-status", 120_000L) { it.startsWith("✓") || it.startsWith("⚠") }
-            assertEquals("✓ Applied corrections to 63 table(s)", tagText("fuel-trim-bulk-status"))
+            writeFuelTrim(63)
             val afterFt = r1.readBytes()
             assertChangedInside("DAZA 63/63 rk_w bulk apply", beforeFt, afterFt, rkw63Ranges, requireAllRangesChanged = true)
 

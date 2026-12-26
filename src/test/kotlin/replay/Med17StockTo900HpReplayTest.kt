@@ -3,10 +3,10 @@ package replay
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -62,7 +62,6 @@ import java.io.File
 import java.io.FileInputStream
 import kotlin.math.abs
 import kotlin.math.floor
-import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -394,8 +393,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 // =================================================================
                 openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                openStep(CalibrationStepId.INJECTORS, "Fueling")
-                onNode(hasText("Write KRKATE") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
                 assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
 
                 click("draft-create")
@@ -407,48 +405,39 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                         projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null
                 }
 
-                // ── R1 Step 1a: Fueling KRKATE (980cc E85 + Offset Slider + Dual Fuel Mode) ─
-                InjectionW7.run { fieldHolding("0.755") }.performScrollTo().performTextReplacement("0.785")
-                InjectionW7.run { fieldHolding("14.7") }.performScrollTo().performTextReplacement("9.8")
-                InjectionW7.run { fieldHolding("145.0") }.performScrollTo().performTextReplacement("980")
-                waitForIdle()
+                // ── R1 Step 1a: Injectors KRKATE (980cc E85 + offset + both fuels) ─
+                tickAllMapSwitches()
+                typeInjectorField("med17-e0-density", "0.785")
+                typeInjectorField("med17-e0-afr", "9.8")
+                typeInjectorField("med17-injector-flow", "980")
+                fun shownE0() = writeBandAfter("med17-port-write-band").first().toDouble()
                 val fr980E85 = frKrkate(injCc = 980.0, afr = 9.8, fuelDensity = 0.785)
-                assertEquals(fr980E85, text("krkte-result").toDouble(), 0.0003, "R1 980cc E85 KRKATE vs FR")
+                assertEquals(fr980E85, shownE0(), 0.0003, "R1 980cc E85 KRKATE vs FR")
 
                 // Exercise Injector Offset Slider (+10% -> Reset back to 0%)
-                val slider = onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
-                slider.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(10f) }
+                setInjectorOffset(10f)
+                assertEquals(fr980E85 * 1.10, shownE0(), 0.0003, "+10% injector offset")
+                onNodeWithTag("med17-injector-adjustments").performScrollTo().performClick()
                 waitForIdle()
-                assertEquals(fr980E85 * 1.10, text("krkte-result").toDouble(), 0.0003, "+10% injector offset")
                 safeClickText("Reset")
-                assertEquals(fr980E85, text("krkte-result").toDouble(), 0.0003, "Reset returns to 0% offset")
-
-                // Exercise Dual Fuel Mode (E0 + E100 side-by-side -> toggle back off)
-                onNodeWithTag("krkte-dual-fuel-toggle").performScrollTo().performClick()
+                onNodeWithTag("med17-adjustments-dialog-done").performClick()
                 waitForIdle()
-                assertEquals(2, onAllNodesWithTag("krkte-result").fetchSemanticsNodes().size, "Dual Fuel shows E0 & E100")
-                onNodeWithTag("krkte-dual-fuel-toggle").performScrollTo().performClick()
-                waitForIdle()
+                assertEquals(fr980E85, shownE0(), 0.0003, "Reset returns to 0% offset")
+                assertEquals(2, writeBandAfter("med17-port-write-band").size, "the band shows E0 and E100")
 
-                safeClickText("Write KRKATE to Rev. 1")
-                safeClickText("Yes")
-                assertEquals("Written successfully", tagText("krkte-write-status"), "R1 KRKATE write status")
+                val beforeR1Krkate = r1.readBytes()
+                writeInjectorBand("KRKATE_PFI")
+                // 1.2929 x 0.496 / (100 x (1/60000) x AFR x 980 x density) x 96000, whole part stored:
+                // E0 fields holding E85 (9.8 / 0.785) 4899.45 -> 4899; E100 (9.0 / 0.789) 5307.90 -> 5307.
+                Med17Injectors.assertAllSwitchesWritten(beforeR1Krkate, r1.readBytes(), Med17Injectors.PORT, 4899, 5307)
                 val diskPfiR1 = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KRKTE_PFI, "KRKTE_PFI R1").zAxis[0][0]
                 assertEquals(fr980E85, diskPfiR1, 0.0002, "R1 980cc E85 KRKTE_PFI round-trip on disk")
 
-                // ── R1 Step 1b: Fueling -> Injector Scaling (TVUB + 4.0 bar) ─────
-                openView("Injector Scaling")
-                InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("220")
-                InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("980")
-                InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.performScrollTo().performTextReplacement("4.0")
-                InjectionW7.run { field("Dead Time @ 14V (ms)", 1) }.performScrollTo().performTextReplacement("0.90")
-                InjectionW7.run { field("TVUB Voltage Table (optional)", 0) }.performScrollTo()
-                    .performTextReplacement("6.0:3.0, 8.0:2.0, 10.0:1.4, 12.0:1.05, 14.0:0.90, 16.0:0.75")
-                safeClickText("Calculate")
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    runCatching { onNodeWithText("KRKATE Scaling Result").assertExists() }.isSuccess
-                }
-                openView("KRKATE")
+                // ── R1 Step 1b: Injectors -> Dead Time (TVUB pairs) ─────
+                showInjectorsView("dead-time")
+                typeInjectorField("med17-tvub-pairs", "6.0:3.0, 8.0:2.0, 10.0:1.4, 12.0:1.05, 14.0:0.90, 16.0:0.75")
+                onAllNodesWithTag("med17-tvub-error").assertCountEquals(0)
+                showInjectorsView("port")
 
                 // ── R1 Step 2: Fuel Trim Pass 1 across ALL 6 real DS1 logs (Balazs 5% vs 25% StdDev + 63/63 apply) ─
                 openStep(CalibrationStepId.FUEL_TRIM)
@@ -458,7 +447,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 }
 
                 // Expand Analysis Settings & test Balazs's 5% vs 25% Max Std Dev sweep!
-                onNodeWithText("Analysis Settings").performScrollTo().performClick()
+                openFuelTrimFilters()
                 waitForTag("fuel-trim-threshold")
                 onNodeWithTag("fuel-trim-threshold").performScrollTo().performTextReplacement("3.0")
                 onNodeWithTag("fuel-trim-minimum-samples").performScrollTo().performTextReplacement("30")
@@ -481,15 +470,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 )
 
                 // Bulk-apply to ALL 63 rk_w tables with ZERO failures!
-                onNodeWithText("Show (", substring = true).performScrollTo().performClick()
-                waitForIdle()
-                onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to Rev. 1 draft")
-                onNodeWithTag("fuel-trim-bulk-apply").performClick()
-                waitUntil(timeoutMillis = 300_000L) {
-                    exists("fuel-trim-bulk-status") &&
-                        (tagText("fuel-trim-bulk-status").startsWith("✓") || tagText("fuel-trim-bulk-status").startsWith("⚠"))
-                }
+                closeFuelTrimFilters()
+                writeAllFuelTrimTables()
                 assertEquals(FuelTrimW3.BULK_DONE, tagText("fuel-trim-bulk-status"), "R1 Fuel Trim must succeed 63/63 with ZERO failures")
 
                 // ── R1 Step 3: KFLMIOP Stage 2 asymmetric (4000 MAP / 3500 Boost + 7800 RPM) ─
@@ -542,52 +524,47 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                         projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null
                 }
 
-                // ── R2 Step 5: Fueling KRKATE -> 1700 cc/min E85 ─────────────────
-                openStep(CalibrationStepId.INJECTORS, "Fueling")
-                InjectionW7.run { fieldHolding("980.0") }.performScrollTo().performTextReplacement("1700")
-                waitForIdle()
+                // ── R2 Step 5: Injectors KRKATE -> 1700 cc/min E85 ─────────────────
+                openStep(CalibrationStepId.INJECTORS)
+                tickAllMapSwitches()
+                typeInjectorField("med17-injector-flow", "1700")
                 val fr1700E85 = frKrkate(injCc = 1700.0, afr = 9.8, fuelDensity = 0.785)
-                assertEquals(fr1700E85, text("krkte-result").toDouble(), 0.0003, "R2 1700cc E85 KRKATE vs FR")
-                safeClickText("Write KRKATE to Rev. 2")
-                safeClickText("Yes")
-                assertEquals("Written successfully", tagText("krkte-write-status"), "R2 1700cc KRKATE write status")
+                assertEquals(fr1700E85, writeBandAfter("med17-port-write-band").first().toDouble(), 0.0003, "R2 1700cc E85 KRKATE vs FR")
+                var beforeWrite = r2.readBytes()
+                writeInjectorBand("KRKATE_PFI", revision = "Rev. 2")
+                // As above at 1700 cc/min: E0 2824.39 -> 2824; E100 3059.85 -> 3059.
+                Med17Injectors.assertAllSwitchesWritten(beforeWrite, r2.readBytes(), Med17Injectors.PORT, 2824, 3059)
                 val pfiAfterStep5 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE_PFI, "KRKTE_PFI after Step 5").zAxis[0][0]
                 assertEquals(fr1700E85, pfiAfterStep5, 0.0002, "R2 1700cc E85 KRKTE_PFI on disk")
 
-                // ── R2 Step 6a: Dual Injection -> Port Bernoulli (1700cc@4bar -> 2000cc@5bar) ─
-                openStep(CalibrationStepId.INJECTORS, "Dual Injection")
-                waitUntil(timeoutMillis = WAIT_MS) { exists("dual-injection-pfi-current") }
-                InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("1700")
-                InjectionW7.run { field("Fuel Pressure (bar, gauge)", 0) }.performScrollTo().performTextReplacement("4.0")
-                InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("2000")
-                InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.performScrollTo().performTextReplacement("5.0")
-                safeClickText("Calculate Port KRKATE Scale Factor")
-                expectedPfi900Hp = pfiAfterStep5 * (1700.0 / 2000.0) * sqrt(5.0 / 4.0)
-                safeClickText("Write KRKATE_PFI to Rev. 2")
-                safeClickText("Yes")
-                assertEquals("Written successfully", tagText("dual-injection-write-status"), "R2 Port 2000cc@5bar status")
+                // ── R2 Step 6a: Port: 2000 cc/min rated at 5 bar ─
+                // The constant is calibrated at 3 bar, where the injector flows less: x sqrt(5 / 3) = 1.290994.
+                // 2000 E85 2400.73 -> 3099.3; E100 2600.87 -> 3357.7.
+                typeInjector("2000", "5.0")
+                beforeWrite = r2.readBytes()
+                writeInjectorBand("KRKATE_PFI", revision = "Rev. 2")
+                Med17Injectors.assertAllSwitchesWritten(beforeWrite, r2.readBytes(), Med17Injectors.PORT, 3099, 3357)
+                expectedPfi900Hp = 3099.0 / 96000.0
                 val diskPfi900 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE_PFI, "KRKTE_PFI 900HP").zAxis[0][0]
-                assertEquals(expectedPfi900Hp, diskPfi900, 0.00015, "R2 Bernoulli 2000cc@5bar KRKTE_PFI on disk")
+                assertEquals(expectedPfi900Hp, diskPfi900, 0.00015, "R2 2000cc@5bar KRKTE_PFI on disk")
 
-                // ── R2 Step 6b: Dual Injection -> Direct Bernoulli (380cc@200bar -> 650cc@250bar) ─
-                openView("Direct Injector")
-                waitUntil(timeoutMillis = WAIT_MS) { exists("dual-injection-gdi-current") }
-                val gdiBeforeStep6b = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE_GDI, "KRKTE_GDI stock").zAxis[0][0]
-                InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("380")
-                InjectionW7.run { field("Fuel Pressure (bar, absolute)", 0) }.performScrollTo().performTextReplacement("200.0")
-                InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("650")
-                InjectionW7.run { field("Fuel Pressure (bar, absolute)", 1) }.performScrollTo().performTextReplacement("250.0")
-                safeClickText("Calculate DI KRKATE Scale Factor")
-                expectedGdi900Hp = gdiBeforeStep6b * (380.0 / 650.0) * sqrt(250.0 / 200.0)
-                safeClickText("Write KRKATE_GDI to Rev. 2")
-                safeClickText("Yes")
-                assertEquals("Written successfully", tagText("dual-injection-write-status"), "R2 Direct 650cc@250bar status")
+                // ── R2 Step 6b: Direct: 650 cc/min rated at 250 bar ─
+                // Calibrated at 100 bar: x sqrt(250 / 100) = 1.581139. 650 E85 7386.86 -> 11679.7; E100 8002.69 -> 12653.4.
+                showInjectorsView("direct")
+                tickAllMapSwitches()
+                typeInjector("650", "250.0")
+                beforeWrite = r2.readBytes()
+                writeInjectorBand("KRKATE_GDI", revision = "Rev. 2")
+                Med17Injectors.assertAllSwitchesWritten(beforeWrite, r2.readBytes(), Med17Injectors.DIRECT, 11679, 12653)
+                expectedGdi900Hp = 11679.0 / 96000.0
                 val diskGdi900 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE_GDI, "KRKTE_GDI 900HP").zAxis[0][0]
-                assertEquals(expectedGdi900Hp, diskGdi900, 0.00015, "R2 Bernoulli 650cc@250bar KRKTE_GDI on disk")
+                assertEquals(expectedGdi900Hp, diskGdi900, 0.00015, "R2 650cc@250bar KRKTE_GDI on disk")
 
                 // ── R2 Step 6c: Dual Injection -> Split Calculator on 4200 mbar aggressive log ─
-                openView("Split Calculator")
+                openStep(CalibrationStepId.PFI_SHARE)
                 keepOnly(logAgg2.name)
+                onNodeWithTag("pfi-on-time-open").performScrollTo().performClick()
+                waitForIdle()
                 waitUntil(timeoutMillis = 60_000L) {
                     exists("pfi-log-status") && tagText("pfi-log-status").startsWith("✓ Loaded")
                 }
@@ -601,15 +578,18 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 InjectionW7.run { field("Manifold gauge (bar)", 0) }.performScrollTo().performTextReplacement("3.2")
                 onNodeWithTag("pfi-calculate").performScrollTo().performClick()
                 waitForIdle()
-                val splitUncomp = tagText("pfi-log-status")
+                val splitUncomp = tagText("pfi-calculation-result")
                 assertFalse("NaN" in splitUncomp || "Infinity" in splitUncomp, "900 HP 3.2-bar split must be finite: $splitUncomp")
                 assertTrue("Port (PFI) on-time:" in splitUncomp && "Direct (GDI) on-time:" in splitUncomp, "Split output complete: $splitUncomp")
                 onNodeWithTag("pfi-pressure-compensated").performScrollTo().performClick()
                 waitForIdle()
                 onNodeWithTag("pfi-calculate").performScrollTo().performClick()
                 waitForIdle()
-                val splitComp = tagText("pfi-log-status")
+                val splitComp = tagText("pfi-calculation-result")
                 assertTrue(splitComp != splitUncomp, "Pressure-compensated toggle must change 3.2-bar effective KRKATE")
+
+                onNodeWithTag("pfi-on-time-dialog-done").performClick()
+                waitForIdle()
 
                 // ── R2 Step 7: Fuel Trim Pass 2 on R1 (4200 mbar aggressive log) + 63/63 apply + Keep cell (5,5) ─
                 openStep(CalibrationStepId.FUEL_TRIM)
@@ -621,17 +601,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     toolLogsLabel("tool-logs") == "1 log from Rev. 1" &&
                         exists("fuel-trim-status") && tagText("fuel-trim-status").startsWith("✓ Loaded 1 file(s)")
                 }
-                if (!exists("fuel-trim-bulk-apply")) {
-                    onNodeWithText("Show (", substring = true).performScrollTo().performClick()
-                    waitForIdle()
-                }
-                onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to Rev. 2 draft")
-                onNodeWithTag("fuel-trim-bulk-apply").performClick()
-                waitUntil(timeoutMillis = 300_000L) {
-                    exists("fuel-trim-bulk-status") &&
-                        (tagText("fuel-trim-bulk-status").startsWith("✓") || tagText("fuel-trim-bulk-status").startsWith("⚠"))
-                }
+                writeAllFuelTrimTables()
                 assertEquals(FuelTrimW3.BULK_DONE, tagText("fuel-trim-bulk-status"), "R2 Pass-2 Fuel Trim must succeed 63/63 with ZERO failures")
 
                 // Wait for BIN re-parse after 63-table bulk write, then pick a corrected cell, click Keep (revert to R1), and single-table write!
@@ -656,12 +626,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertTrue(keptCell != null, "Pass-2 aggressive log must have at least one keepable corrected Fuel Trim cell")
                 onNodeWithTag("fuel-trim-keep").performScrollTo().performClick()
                 waitForIdle()
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    onAllNodes(hasTestTag("fuel-trim-write") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-                }
-                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-                waitForIdle()
-                safeClickText("Yes")
+                writeFuelTrim(FuelTrimW3.RKW_TABLES, revision = "Rev. 2")
                 onNode(
                     hasText("Written successfully") and hasAnyAncestor(hasTestTag("fuel-trim-write-status")),
                     useUnmergedTree = true
@@ -937,8 +902,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
         // Restart UI and confirm R2 reloads read-only with 5200/5200 mbar KFLMIOP & 2000cc PFI / 650cc GDI!
         app(FakeFileChooser(), window = WINDOW) {
             awaitMapParsed { it.any { (d, _) -> d.tableName == "KFLMIOP" || d.tableName.contains("Opt eng tq") } }
-            openStep(CalibrationStepId.INJECTORS, "Fueling")
-            onNode(hasText("Write KRKATE") and hasClickAction()).assertIsNotEnabled()
+            openStep(CalibrationStepId.INJECTORS)
+            onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             assertEquals(listOf("5200", "5200"), analyzedPressures(), "900 HP 5200/5200 mbar KFLMIOP survives restart")
         }

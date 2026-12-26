@@ -5,7 +5,8 @@ import data.project.revLabel
 /**
  * The revision a fuel trim correction is computed against: the one the logs were taken on, because that
  * is the map the car ran while the trims were recorded. It must be the draft's parent, so the draft ends
- * up as "the parent with these corrections" and applying the same logs again changes nothing.
+ * up as "the parent with these corrections" and applying the same logs again changes nothing. Revisions
+ * that hold the same fueling maps ran the same map, so their logs count for any of them.
  */
 sealed interface FuelTrimBase {
     /** Correct revision [number]'s rk_w. */
@@ -24,8 +25,22 @@ sealed interface FuelTrimBase {
          * @param logRevisions the revisions the logs being read belong to
          * @param draftNumber the open draft's number, or null when there is none
          * @param draftParent the open draft's parent revision, or null when there is no draft
+         * @param sameFuelRevisions revisions whose fueling maps are the same
+         * @param referenceRevision the revision to correct when there is no draft
          */
-        fun resolve(logRevisions: Set<Int>, draftNumber: Int?, draftParent: Int?): FuelTrimBase {
+        fun resolve(
+            logRevisions: Set<Int>,
+            draftNumber: Int?,
+            draftParent: Int?,
+            sameFuelRevisions: Set<Int> = emptySet(),
+            referenceRevision: Int? = null,
+        ): FuelTrimBase {
+            val base = draftParent ?: referenceRevision
+            if (base != null && base in sameFuelRevisions &&
+                logRevisions.isNotEmpty() && sameFuelRevisions.containsAll(logRevisions)
+            ) {
+                return OfRevision(base)
+            }
             if (logRevisions.size > 1) {
                 val names = logRevisions.sorted().joinToString(", ") { revLabel(it) }
                 return Refused(

@@ -1,14 +1,11 @@
 package replay
 
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import data.model.EcuPlatform
 import domain.model.fueltrim.FuelTrimBulkApply
 import kotlinx.coroutines.runBlocking
@@ -65,10 +62,10 @@ class FuelTrimBinSwitchReplayTest {
             runReplayUiTest(testTimeout = 5.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") }
-                waitUntil(timeoutMillis = 120_000) { writeButtonCount() != null && isWriteEnabled() }
+                pickMapSwitch(0) // the offsets below are map switch 0's; the log ran on switch 2
+                waitUntil(timeoutMillis = 120_000) { writeButtonCount() != null && isFuelTrimWriteEnabled() }
                 val cells = writeButtonCount()!!
-                val label = textOfTag("fuel-trim-write")
-                assertEquals("Write $cells cell${if (cells == 1) "" else "s"} to Rev. 1 draft", label)
+                onNode(fuelTrimWriteButton("Write 6 tables to Rev. 1")).assertExists()
 
                 // Another BIN is chosen, then the draft again, while the parse is held.
                 runBlocking { parseMutex.lock() }
@@ -78,8 +75,8 @@ class FuelTrimBinSwitchReplayTest {
                 open.fixture.controller.setWorkingBin(open.binFile)
                 waitForIdle()
 
-                waitUntil(timeoutMillis = 30_000) { !isWriteEnabled() }
-                onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
+                waitUntil(timeoutMillis = 30_000) { !isFuelTrimWriteEnabled() }
+                onNode(fuelTrimWriteButton()).assertIsNotEnabled()
                 // The reason names the BIN that is being read, and does not send the tuner to Configuration.
                 val reason = textOfTag("fuel-trim-bin-reading")
                 assertTrue(
@@ -90,41 +87,28 @@ class FuelTrimBinSwitchReplayTest {
                     onAllNodesWithText("Not configured", substring = true).fetchSemanticsNodes().isEmpty(),
                     "the rk_w map is not unconfigured, its BIN is being read"
                 )
-                // A click on the held button asks nothing and writes nothing.
-                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
+                // A click on the held button writes nothing.
+                onNode(fuelTrimWriteButton()).performClick()
                 waitForIdle()
-                assertTrue(
-                    onAllNodesWithText(FuelTrimW3.WRITE_QUESTION).fetchSemanticsNodes().isEmpty(),
-                    "a held Write must not ask the question"
-                )
                 assertContentEquals(before, open.bytes(), "a held Write must write nothing")
 
                 parseMutex.unlock()
                 held = false
                 open.awaitShownMatchesDisk(listOf(input))
-                waitUntil(timeoutMillis = 120_000) { isWriteEnabled() }
-                assertEquals(label, textOfTag("fuel-trim-write"), "the button offers the same cells once the BIN is read")
+                waitUntil(timeoutMillis = 120_000) { isFuelTrimWriteEnabled() }
+                assertEquals(cells, writeButtonCount(), "the same cells are offered once the BIN is read")
                 assertFalse(
                     onAllNodesWithTag("fuel-trim-bin-reading").fetchSemanticsNodes().isNotEmpty(),
                     "the reason goes once the BIN's maps are published"
                 )
 
-                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
-                waitUntil(timeoutMillis = 120_000) {
-                    onAllNodesWithText("Written successfully", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-                }
+                writeFuelTrim(6)
                 val written = open.bytes()
                 val word55 = FuelTrimW3.u16(written, 0x67A2A)
                 val word63 = FuelTrimW3.u16(written, 0x67A46)
                 assertTrue(word55 in 26802..27057, "(5,5) holds $word55, expected 26802..27057")
                 assertTrue(word63 in 24764..24984, "(6,3) holds $word63, expected 24764..24984")
-                val data = FuelTrimW3.INPUT_Z until FuelTrimW3.INPUT_Z + 16 * 16 * 2
-                assertTrue(
-                    written.indices.none { written[it] != before[it] && it !in data },
-                    "Write rk_w changed bytes outside its own rk_w data"
-                )
+                assertSwitch0Write(before, written)
             }
         } finally {
             try {
@@ -135,10 +119,6 @@ class FuelTrimBinSwitchReplayTest {
             }
         }
     }
-
-    private fun androidx.compose.ui.test.ComposeUiTest.isWriteEnabled(): Boolean =
-        onAllNodesWithTag("fuel-trim-write").fetchSemanticsNodes().singleOrNull()
-            ?.config?.contains(SemanticsProperties.Disabled) == false
 
     private companion object {
         const val BIN = "example/med17/404E/MED17_1_62_STOCK.bin"
