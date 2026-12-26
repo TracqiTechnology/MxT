@@ -62,7 +62,7 @@ import support.runReplayUiTest
  *     never poison saved preferences or crash charts.
  *  6. `LdrpidScreen` on MED17 with 1 valid DS1 log + 1 incomplete CSV must skip the incomplete log
  *     and still compute KFLDRL/KFLDIMX instead of aborting the whole load.
- *  7. `WdkugdnScreen` Alpha-N Diagnostic tab must recover cleanly on corrupt logs without
+ *  7. `WdkugdnScreen` Alpha-N diagnostic must recover cleanly on corrupt logs without
  *     hanging the spinner.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -409,7 +409,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
         }
     }
 
-    // ── UI Break 7: WdkugdnScreen Alpha-N Diagnostic error & clear recovery ───
+    // ── UI Break 7: WdkugdnScreen Alpha-N diagnostic error & clear recovery ───
 
     @Test
     fun `WdkugdnScreen Alpha-N Diagnostic handles incomplete ME7 log cleanly without hanging`() {
@@ -431,11 +431,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             addCustomer("AdvCustomer")
             createCar(chooser, bin, "AlphaN S4")
             openStep(CalibrationStepId.ALPHA_N)
-            waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodes(hasText("Alpha-N Diagnostic")).fetchSemanticsNodes().isNotEmpty()
-            }
-            onNodeWithText("Alpha-N Diagnostic").performClick()
-            waitForIdle()
+            waitForTag("alphan-write-band", timeoutMs = WAIT_MS)
             importOnTool(chooser, listOf(incompleteLog))
 
             waitUntil(timeoutMillis = WAIT_MS) {

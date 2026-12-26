@@ -98,6 +98,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             assertEquals("LDRPID — with 2 other logs →", textUnderTag("log-used-by-ldrpid"))
             assertEquals("Optimizer — with 2 other logs →", textUnderTag("log-used-by-optimizer"))
             assertEquals("Open loop — with 2 other logs →", textUnderTag("log-used-by-open-loop"))
+            assertEquals("VE Model — with 2 other logs →", textUnderTag("log-used-by-ve-model"))
 
             // Raw header and signals: the file's own text.
             onNodeWithTag("log-detail-raw-toggle").performClick()
@@ -113,6 +114,11 @@ class LogDetailReplayTest : ReplayTestBase() {
                     it.config.getOrNull(SemanticsProperties.Selected) == true
                 } && toolLogsLabel()?.startsWith("3 logs from Rev. 0") == true
             }
+
+            onUi { nav.openCarSection(CarSection.LogDetail(id)) }
+            awaitTag("log-used-by-ve-model")
+            onNodeWithTag("log-used-by-ve-model").performClick()
+            awaitStep("VE_MODEL", "3 logs from Rev. 0")
 
             onUi { nav.openCarSection(CarSection.LogDetail(id)) }
             awaitTag("log-used-by-ldrpid")
@@ -141,6 +147,64 @@ class LogDetailReplayTest : ReplayTestBase() {
             onUi { nav2.openCarSection(CarSection.LogDetail(id)) }
             awaitTag("log-detail-title")
             assertDetailOfFirstLog(car)
+        }
+    }
+
+    private fun SkikoComposeUiTest.awaitStep(step: String, logs: String) = waitUntil(timeoutMillis = 30_000) {
+        onAllNodesWithTag("step-$step").fetchSemanticsNodes().any { it.config.getOrNull(SemanticsProperties.Selected) == true } &&
+            toolLogsLabel()?.startsWith(logs) == true
+    }
+
+    @Test
+    fun `a MED9 car's log links to VE Model`() {
+        LogsCar.install(EcuPlatform.MED9, ReplayFixtures.MED9_BIN, ReplayFixtures.MED9_XDF).use { car ->
+            val chooser = FakeFileChooser()
+            val nav = NavigationState()
+            run(chooser, nav) {
+                importIntoR0(chooser, nav, listOf(med9Log))
+                val log = car.fixture.logLibrary.list(car.id, 0).single()
+                onUi { nav.openCarSection(CarSection.LogDetail(log.id)) }
+                awaitTag("log-used-by-ve-model")
+                onNodeWithTag("log-used-by-ve-model").performClick()
+                awaitStep("VE_MODEL", "1 log from Rev. 0")
+            }
+        }
+    }
+
+    @Test
+    fun `VE Model and the Optimizer each keep their own choice of logs`() {
+        LogsCar.install(EcuPlatform.ME7, bin, xdf).use { car ->
+            val chooser = FakeFileChooser()
+            val nav = NavigationState()
+            run(chooser, nav) {
+                importIntoR0(chooser, nav, listOf(logs[0], logs[1]))
+                val first = car.fixture.logLibrary.list(car.id, 0).first { it.name == logs[0].name }.id
+                val second = car.fixture.logLibrary.list(car.id, 0).first { it.name == logs[1].name }.id
+                fun open(step: CalibrationStepId, label: String) {
+                    onUi { nav.openStep(step) }
+                    awaitStep(step.name, label)
+                }
+                /** The Change logs dialog of the open tool ticks [ticked] and not [other]. */
+                fun assertPick(ticked: String, other: String) {
+                    onNodeWithTag("tool-logs-change").performClick()
+                    awaitTag("change-logs-check-$other")
+                    onNodeWithTag("change-logs-check-$ticked").assertIsOn()
+                    onNodeWithTag("change-logs-check-$other").assertIsOff()
+                    onNodeWithTag("change-logs-cancel").performClick()
+                    waitForIdle()
+                }
+
+                open(CalibrationStepId.VE_MODEL, "2 logs from Rev. 0")
+                keepOnly(logs[0].name)
+                open(CalibrationStepId.VE_MODEL, "1 log from Rev. 0")
+                open(CalibrationStepId.SIGNAL_CHAIN, "2 logs from Rev. 0")
+
+                keepOnly(logs[1].name)
+                open(CalibrationStepId.SIGNAL_CHAIN, "1 log from Rev. 0")
+                assertPick(ticked = second, other = first)
+                open(CalibrationStepId.VE_MODEL, "1 log from Rev. 0")
+                assertPick(ticked = first, other = second)
+            }
         }
     }
 
@@ -412,6 +476,7 @@ class LogDetailReplayTest : ReplayTestBase() {
                 assertEquals("Imported into this car by you. VIN ${facts.vin} in this log", textUnderTag("log-linked-car-how"))
                 assertEquals("Filed into Rev. 0 by you. Last flash in this log: ${facts.lastFlash}", textUnderTag("log-linked-revision-how"))
                 assertTrue(textUnderTag("log-detail-sub")!!.startsWith("Dyno Spectrum"), textUnderTag("log-detail-sub"))
+                assertTrue(!tagExists("log-used-by-ve-model"), "MED17 has no VE Model step")
                 out = Ds1Screen(
                     textUnderTag("log-linked-car-verdict"), markUnderTag("log-linked-car-verdict"), markUnderTag("log-linked-car-dot"),
                     textUnderTag("log-linked-revision-value"), textUnderTag("log-linked-revision-verdict"),

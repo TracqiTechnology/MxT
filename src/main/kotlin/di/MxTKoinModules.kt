@@ -52,19 +52,25 @@ import ui.screens.fueling.FuelingViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
 import ui.screens.intaketemp.IntakeTempViewModel
 import ui.screens.kfmiop.KfmiopViewModel
+import ui.screens.kfvpdksd.KfvpdksdSessionState
 import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
 import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.logger.LoggerConnections
+import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
+import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
+import ui.screens.vemodel.VeModelViewModel
+import ui.screens.vemodel.VeModelWrites
 import ui.screens.wdkugdn.WdkugdnViewModel
 
 /** Marker type for Koin's per-open-car scope (`AppScope -> CarScope`). */
@@ -89,11 +95,16 @@ private fun ScopeDSL.registerCarViewModels() {
     factory { (carContext: CarContext) ->
         MlhfmViewModel(session = get { parametersOf(carContext) })
     }
+    scoped { PlsolSessionState() }
     factory { (carContext: CarContext) ->
-        PlsolViewModel(session = get { parametersOf(carContext) })
+        PlsolViewModel(
+            session = get { parametersOf(carContext) },
+            sessionState = get()
+        )
     }
+    scoped { KfvpdksdSessionState() }
     factory { (carContext: CarContext) ->
-        KfvpdksdViewModel(session = get { parametersOf(carContext) })
+        KfvpdksdViewModel(session = get { parametersOf(carContext) }, sessionState = get())
     }
     factory { (carContext: CarContext) ->
         KfzwViewModel(session = get { parametersOf(carContext) })
@@ -109,6 +120,11 @@ private fun ScopeDSL.registerCarViewModels() {
     }
     factory { (carContext: CarContext) ->
         Me7ProtectionViewModel(session = get { parametersOf(carContext) })
+    }
+    // What VE Model has written stays with the open car: leaving the page must not offer it again.
+    scoped { (_: CarContext) -> VeModelWrites() }
+    factory { (carContext: CarContext) ->
+        VeModelViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
     }
     factory { (carContext: CarContext) ->
         WdkugdnViewModel(session = get { parametersOf(carContext) })
@@ -134,9 +150,16 @@ private fun ScopeDSL.registerCarViewModels() {
     factory { (carContext: CarContext) ->
         LoggerViewModel(
             session = get { parametersOf(carContext) },
-            recordingCoordinator = get()
+            recordingCoordinator = get(),
+            desk = get { parametersOf(carContext) },
         )
     }
+    scoped { (carContext: CarContext) ->
+        LoggerDesk(
+            session = get { parametersOf(carContext) },
+            sniffer = get(), a2lTools = get(), projects = get(), connections = get(),
+        )
+    } onClose { it?.close() }
 }
 
 /**
@@ -165,6 +188,7 @@ fun mxTStoreAppModule(
     single<CarLogLibraryRepository> { StoreCarLogLibraryRepository(get<AppProjectController>()) } onClose {
         (it as? StoreCarLogLibraryRepository)?.close()
     }
+    single { LoggerConnections() }
     single<RecordingCoordinator> {
         RecordingCoordinator(projects = get(), logs = get(), dispatchers = get())
     } onClose { it?.close() }

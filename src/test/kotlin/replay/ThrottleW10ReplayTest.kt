@@ -75,7 +75,8 @@ class ThrottleW10ReplayTest {
         const val MED9_PROFILE = "/profiles/MED9_Golf_GTI_2_0_TFSI.mxtprofile.json"
         const val WDK_QUESTION = "Are you sure you want to write WDKUGDN to the binary?"
         const val SD_QUESTION = "Are you sure you want to write KFVPDKSD to the binary?"
-        const val NO_SUGGESTION = "Load log data to generate suggestions"
+        const val NO_SUGGESTION = "No data"
+        const val NEEDS_BASE_RUN = "Needs the 0 % run"
     }
 
     @Volatile
@@ -123,16 +124,17 @@ class ThrottleW10ReplayTest {
 
                 // ── 3. KFVPDKSD from the WOT logs ──
                 openStep(CalibrationStepId.THROTTLE_HANDOFF)
-                openView("KFVPDKSD Table")
-                assertRatioMap("stock KFVPDKSD", ThrottleW10.KFVPDK_X_STOCK, ThrottleW10.KFVPDKSD_STOCK, pair, "kfvpdksd-current")
+                onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                waitForIdle()
+                assertRatioMap("stock KFVPDKSD", ThrottleW10.KFVPDK_X_STOCK, ThrottleW10.KFVPDKSD_STOCK, pair, "kfvpdksd-original")
                 importOnTool(chooser, logs.listFiles()!!.toList())
-                awaitScreen("a suggested KFVPDKSD after importing ${logs.name} into R0") { exists("kfvpdksd-suggested-cell-11-11") }
+                awaitScreen("a suggested KFVPDKSD after importing ${logs.name} into R0") { exists("kfvpdksd-calculated-cell-11-11") }
                 assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
                 assertEquals(
-                    ThrottleW10.KFVPDK_X_SUGGESTED, axisTexts("kfvpdksd-suggested-x", 12), "suggested ratio axis"
+                    ThrottleW10.KFVPDK_X_SUGGESTED, axisTexts("kfvpdksd-calculated-x", 12), "suggested ratio axis"
                 )
                 // Read now, checked after the BIN: a wrong fill value is reported as the words that reach the file.
-                val suggested = grid("kfvpdksd-suggested", 12, 12)
+                val suggested = grid("kfvpdksd-calculated", 12, 12)
                 val note = textsContaining("no WOT samples")
                 val pspvdkugNote = textsContaining("PSPVDKUG is not in")
 
@@ -165,10 +167,10 @@ class ThrottleW10ReplayTest {
                 // ── 5. The app's own re-parse: both maps on screen as the BIN holds them ──
                 s.awaitShownMatchesDisk(listOf(definition(s, ThrottleW10.KFVPDKSD_Z), definition(s, ThrottleW10.KFVPDKSE_Z)))
                 waitForIdle()
-                assertRatioMap("KFVPDKSD after re-parse", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSD_NEW, pair, "kfvpdksd-current")
+                assertRatioMap("KFVPDKSD after re-parse", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSD_NEW, pair, "kfvpdksd-original")
                 assertEquals(listOf(ThrottleW10.UNSAMPLED_NOTE), textsContaining("no WOT samples"), "after the re-parse")
                 showKfvpdkse(s)
-                assertRatioMap("KFVPDKSE after re-parse", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSE_NEW, pair, "kfvpdksd-current")
+                assertRatioMap("KFVPDKSE after re-parse", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSE_NEW, pair, "kfvpdksd-original")
             }
 
             // ── 6. Reopen the written BIN ──
@@ -177,10 +179,11 @@ class ThrottleW10ReplayTest {
                 assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
                 app(FakeFileChooser()) {
                     openStep(CalibrationStepId.THROTTLE_HANDOFF)
-                    openView("KFVPDKSD Table")
-                    assertRatioMap("KFVPDKSD after reopening", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSD_NEW, pair, "kfvpdksd-current")
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
+                    assertRatioMap("KFVPDKSD after reopening", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSD_NEW, pair, "kfvpdksd-original")
                     showKfvpdkse(fresh)
-                    assertRatioMap("KFVPDKSE after reopening", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSE_NEW, pair, "kfvpdksd-current")
+                    assertRatioMap("KFVPDKSE after reopening", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSE_NEW, pair, "kfvpdksd-original")
                 }
                 if (pair.wdkugdn) assertStoredWdkugdn("after reopening", fresh, ThrottleW10.WDK_FR)
 
@@ -198,8 +201,8 @@ class ThrottleW10ReplayTest {
     }
 
     /**
-     * Writes WDKUGDN for [case] from the screen and checks the BIN against the hand derivation (#161). The WDKUGDN screen
-     * shows only the calculated output, never the stored map, so the re-read is checked on the maps the app parsed.
+     * Writes WDKUGDN for [case] from the screen and checks the BIN against the hand derivation (#161). The stored map is
+     * checked on the maps the app parsed, the calculated one on screen.
      * Returns the BIN after the write.
      */
     private fun ComposeUiTest.writeWdkugdn(
@@ -221,7 +224,7 @@ class ThrottleW10ReplayTest {
 
     /** The output row against the derived percentages, to the two decimals the grid shows. */
     private fun ComposeUiTest.assertWdkugdnOutput(what: String, case: WdkCase) {
-        val shown = grid("wdkugdn-output", 1, 12)[0]
+        val shown = grid("wdkugdn-calculated", 1, 12)[0]
         ThrottleW10.WDK_COLUMNS.forEachIndexed { i, column ->
             assertEquals(case.percent[i], shown[column].toDouble(), 0.0051, "$what: WDKUGDN[$column] (shown ${shown[column]})")
         }
@@ -379,12 +382,13 @@ class ThrottleW10ReplayTest {
                 val chooser = FakeFileChooser()
                 app(chooser) {
                     openStep(CalibrationStepId.THROTTLE_HANDOFF)
-                    openView("KFVPDKSD Table")
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
 
                     // Nothing imported: the revision has no log, the screen says so, offers nothing to write.
                     awaitScreen("the empty tool") { toolLogsLabel() == "No logs in Rev. 0 yet" }
                     assertEquals("No logs in Rev. 0 yet", toolLogsLabel(), "a revision without logs")
-                    onNodeWithText(NO_SUGGESTION).assertExists()
+                    assertTrue(textExists(NEEDS_BASE_RUN), "empty state must show '$NEEDS_BASE_RUN'")
                     onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
 
                     // A Zeitronix export is a log of the car that KFVPDKSD does not read: the screen names the file,
@@ -394,17 +398,17 @@ class ThrottleW10ReplayTest {
                         "KFVPDKSD/E reads ME7Logger CSV, MxT Logger CSV."
                     awaitScreen("the reason for the Zeitronix log") { toolLogsLabel() == notRead }
                     assertEquals(notRead, toolLogsLabel(), "why the Zeitronix log is not read")
-                    onNodeWithText(NO_SUGGESTION).assertExists()
+                    assertTrue(textExists(NEEDS_BASE_RUN), "empty state must show '$NEEDS_BASE_RUN'")
                     onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
 
                     // Good logs afterwards: a suggestion appears.
                     importOnTool(chooser, good.listFiles()!!.toList())
-                    awaitScreen("a suggestion from the good logs") { exists("kfvpdksd-suggested-cell-11-11") }
+                    awaitScreen("a suggestion from the good logs") { exists("kfvpdksd-calculated-cell-11-11") }
                     onNodeWithText("No usable log data", substring = true).assertDoesNotExist()
 
                     // Every log unticked: Apply is off, so the suggestion of the logs read stays what the screen shows.
                     untickAllThenCancel()
-                    assertTrue(exists("kfvpdksd-suggested-cell-11-11"), "cancelling leaves the suggestion of the logs read")
+                    assertTrue(exists("kfvpdksd-calculated-cell-11-11"), "cancelling leaves the suggestion of the logs read")
 
                     // An ME7Logger log without the wdkba column: the screen names the file and the column.
                     importOnTool(chooser, listOf(noWdkba))
@@ -423,7 +427,7 @@ class ThrottleW10ReplayTest {
             shown,
             "the screen must say why the logs cannot be used: \"$reason\". Instead: " +
                 "\"Loading logs...\" shown=${textExists("Loading logs...")}, " +
-                "suggestion shown=${exists("kfvpdksd-suggested-cell-0-0")}, reason shown=${textsContaining("No usable log data")}"
+                "suggestion shown=${exists("kfvpdksd-calculated-cell-0-0")}, reason shown=${textsContaining("No usable log data")}"
         )
         onNodeWithText("Loading logs...").assertDoesNotExist()
         onNodeWithText(NO_SUGGESTION).assertExists()
@@ -441,9 +445,10 @@ class ThrottleW10ReplayTest {
                 val chooser = FakeFileChooser()
                 app(chooser) {
                     openStep(CalibrationStepId.THROTTLE_HANDOFF)
-                    openView("KFVPDKSD Table")
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
                     importOnTool(chooser, good.listFiles()!!.toList())
-                    awaitScreen("a suggestion from the good logs") { exists("kfvpdksd-suggested-cell-11-11") }
+                    awaitScreen("a suggestion from the good logs") { exists("kfvpdksd-calculated-cell-11-11") }
 
                     importOnTool(chooser, partLoad.listFiles()!!.toList())
                     keepOnly(partLoad.listFiles()!!.single().name)
@@ -495,25 +500,26 @@ class ThrottleW10ReplayTest {
                 val chooser = FakeFileChooser()
                 app(chooser) {
                     openStep(CalibrationStepId.THROTTLE_HANDOFF)
-                    openView("KFVPDKSD Table")
-                    assertTrue(textExists("Not configured"), "nothing is selected yet")
-                    assertTrue(!exists("kfvpdksd-current-cell-1-1"), "no current table without a map")
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
+                    assertTrue(exists("kfvpdksd-missing-map"), "nothing is selected yet")
+                    assertTrue(!exists("kfvpdksd-original-cell-1-1"), "no current table without a map")
 
                     // KFVPDKSE: a valid layout with other values (row 1 column 1: 31228, KFVPDKSD's is 31293).
                     pickOnScreen(definition(s, ThrottleW10.KFVPDKSE_Z), "KFVPDKSE")
-                    assertTrue(!textExists("Not configured"), "the screen counts the picked map as configured")
-                    assertTrue(textExists("KFVPDKSE"), "the prerequisite row names the picked map")
-                    openView("KFVPDKSD Table") // disabled while no map is picked; the screen itself is not re-entered
-                    assertEquals(shownText(31228 * pair.kfvpdkFactor), tagText("kfvpdksd-current-cell-1-1"), "KFVPDKSE's table")
+                    assertTrue(!exists("kfvpdksd-missing-map"), "the screen counts the picked map as configured")
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
+                    assertEquals(shownText(31228 * pair.kfvpdkFactor), tagText("kfvpdksd-original-cell-1-1"), "KFVPDKSE's table")
 
                     // The logs imported after the pick are read for the picked map.
                     importOnTool(chooser, logs.listFiles()!!.toList())
-                    awaitScreen("a suggestion for the picked map") { exists("kfvpdksd-suggested-cell-11-11") }
+                    awaitScreen("a suggestion for the picked map") { exists("kfvpdksd-calculated-cell-11-11") }
 
                     // Back to KFVPDKSD: the table follows, the suggestion is calculated for the same axes again.
                     pickOnScreen(definition(s, ThrottleW10.KFVPDKSD_Z), "KFVPDKSD")
-                    assertEquals(shownText(31293 * pair.kfvpdkFactor), tagText("kfvpdksd-current-cell-1-1"), "KFVPDKSD's table")
-                    assertTrue(exists("kfvpdksd-suggested-cell-11-11"), "the suggestion stays")
+                    assertEquals(shownText(31293 * pair.kfvpdkFactor), tagText("kfvpdksd-original-cell-1-1"), "KFVPDKSD's table")
+                    assertTrue(exists("kfvpdksd-calculated-cell-11-11"), "the suggestion stays")
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }
@@ -535,7 +541,8 @@ class ThrottleW10ReplayTest {
                 val chooser = FakeFileChooser()
                 app(chooser) {
                     openStep(CalibrationStepId.THROTTLE_HANDOFF)
-                    openView("KFVPDKSD Table")
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
                     pickOnScreen(kfmiop, "KFMIOP")
                     importOnTool(chooser, logs.listFiles()!!.toList())
                     awaitScreen("the end of the log load") { !textExists("Loading logs...") }
@@ -543,7 +550,7 @@ class ThrottleW10ReplayTest {
                     val refusal = textsContaining("'KFMIOP' is not a KFVPDKSD layout: one count is 0.001526")
                     assertEquals(1, refusal.size, "the screen must refuse the map and name its count")
                     assertTrue(refusal.single().endsWith("nothing is written."), refusal.single())
-                    assertTrue(!exists("kfvpdksd-suggested-cell-0-0"), "no suggestion for a map that is not KFVPDKSD")
+                    assertTrue(!exists("kfvpdksd-calculated-cell-0-0"), "no suggestion for a map that is not KFVPDKSD")
                     onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
@@ -574,9 +581,10 @@ class ThrottleW10ReplayTest {
             val chooser = FakeFileChooser()
             app(chooser) {
                 openStep(CalibrationStepId.THROTTLE_HANDOFF)
-                openView("KFVPDKSD Table")
+                onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                waitForIdle()
                 importOnTool(chooser, logs.listFiles()!!.toList())
-                awaitScreen("a suggestion") { exists("kfvpdksd-suggested-cell-11-11") }
+                awaitScreen("a suggestion") { exists("kfvpdksd-calculated-cell-11-11") }
                 assertEquals(emptyList(), textsContaining("PSPVDKUG is not in"), "this definition has PSPVDKUG")
                 onNodeWithText("Write KFVPDKSD to Rev. 1").performClick()
                 waitForIdle()
@@ -595,16 +603,98 @@ class ThrottleW10ReplayTest {
         }
     }
 
+    // ── the 0 % run ───────────────────────────────────────────────────────
+
+    /** 131032 has 777 full-throttle rows and none at or below 5 % duty; all 800 of 101420 are at 0 %. */
+    @Test
+    fun `KFVPDKSD logs without a base-boost run need the 0 percent run until Use these logs is taken`() {
+        onPlatform(EcuPlatform.ME7) {
+            val pair = ThrottleW10.me7InScope.first { it.xdfPath == ThrottleW10.ME7_XDF }
+            val boosted = File("example/me7/logs/me7/log_typical_20180722_131032.csv")
+            val base = File("example/me7/logs/me7/log_typical_20181230_101420.csv")
+            val logs = logDirectory(listOf(boosted, base))
+            openMe7(pair, PrivateTestData.file(pair.xdfPath), PrivateTestData.file(pair.binPath)).use { s ->
+                val stock = s.bytes()
+                val chooser = FakeFileChooser()
+                app(chooser) {
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
+                    importOnTool(chooser, listOf(File(logs, boosted.name)))
+                    awaitScreen("the end of the boosted log's load") { exists("kfvpdksd-use-these-logs") }
+                    assertTrue(textExists(NEEDS_BASE_RUN), "no base-boost run in the boosted log")
+                    assertTrue(!exists("kfvpdksd-calculated-cell-11-11"), "nothing is calculated yet")
+                    assertTrue(!exists("kfvpdksd-wgdc-warning"), "the warning comes with the calculation")
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
+
+                    onNodeWithTag("kfvpdksd-use-these-logs").performClick()
+                    awaitScreen("the table from the boosted log") { exists("kfvpdksd-calculated-cell-11-11") }
+                    assertEquals(1, textsContaining("Active WGDC detected at WOT").size, "today's active-duty warning")
+                    assertTrue(!textExists(NEEDS_BASE_RUN), "the empty state is gone")
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsEnabled()
+
+                    // Leaving the page keeps the choice for the same logs.
+                    openStep(CalibrationStepId.ALPHA_N)
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
+                    awaitScreen("the table again after leaving the page") { exists("kfvpdksd-calculated-cell-11-11") }
+                    assertTrue(!textExists(NEEDS_BASE_RUN), "the choice stays")
+
+                    // A log that is 0 % duty throughout calculates on its own, with no warning.
+                    importOnTool(chooser, listOf(File(logs, base.name)))
+                    keepOnly(base.name)
+                    awaitScreen("the table from the 0 % log") {
+                        exists("kfvpdksd-calculated-cell-11-11") && !exists("kfvpdksd-wgdc-warning")
+                    }
+                    assertTrue(!textExists(NEEDS_BASE_RUN), "the 0 % run is there")
+
+                    // Picking the boosted log again is a new selection: the earlier choice does not carry over.
+                    keepOnly(boosted.name)
+                    awaitScreen("the empty state for the new selection") { exists("kfvpdksd-use-these-logs") }
+                    assertTrue(!exists("kfvpdksd-calculated-cell-11-11"), "nothing is calculated again")
+                }
+                assertContentEquals(stock, s.bytes(), "nothing was written")
+            }
+        }
+    }
+
+    /** #293: the 2019 XDF has no PSPVDKUG, so the tuner types it; the page keeps it for the car. */
+    @Test
+    fun `KFVPDKSD keeps a typed PSPVDKUG when the tuner leaves the page and comes back`() {
+        onPlatform(EcuPlatform.ME7) {
+            val pair = ThrottleW10.me7InScope.first { it.xdfPath == ThrottleW10.ME7_XDF }
+            val logs = logDirectory(ThrottleW10.ME7_LOGS.map(::File))
+            openMe7(pair, PrivateTestData.file(pair.xdfPath), PrivateTestData.file(pair.binPath)).use { s ->
+                val chooser = FakeFileChooser()
+                app(chooser) {
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    importOnTool(chooser, logs.listFiles()!!.toList())
+                    awaitScreen("the PSPVDKUG field") { exists("kfvpdksd-pspvdkug-input") }
+                    onNodeWithTag("kfvpdksd-pspvdkug-input").performTextReplacement("0.90")
+                    waitForIdle()
+
+                    openStep(CalibrationStepId.ALPHA_N)
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    awaitScreen("the note for the typed ratio") {
+                        textsContaining("Using entered PSPVDKUG (stored 29490).").isNotEmpty()
+                    }
+                }
+            }
+        }
+    }
+
     // ── MED9 ──────────────────────────────────────────────────────────────
 
     @Test
-    fun `MED9 WDKUGDN says KFWDKMSN is not configured and writes nothing`() = med9 { s ->
+    fun `MED9 WDKUGDN names the maps the definition lacks, shows the file's map read-only and writes nothing`() = med9 { s ->
         val stock = s.bytes()
         app(FakeFileChooser()) {
             openStep(CalibrationStepId.ALPHA_N)
-            onNodeWithText("KFWDKMSN map:").assertExists()
-            onNodeWithText("Not configured").assertExists()
-            onNodeWithText("No data available. Ensure WDKUGDN and KFWDKMSN map definitions are configured.").assertExists()
+            onNodeWithText("KFURL, KFPRG, KUMSRL and KFWDKMSN are not in this definition").assertExists()
+            onNodeWithTag("wdkugdn-inputs-open-setup").assertExists()
+            onNodeWithTag("wdkugdn-original-root").assertExists()
+            onNodeWithTag("wdkugdn-calculated-root").assertDoesNotExist()
             onNodeWithText("Write WDKUGDN to Rev. 1").assertIsNotEnabled()
         }
         assertContentEquals(stock, s.bytes(), "nothing was written")
@@ -620,11 +710,12 @@ class ThrottleW10ReplayTest {
             importOnTool(chooser, logs.listFiles()!!.toList())
             awaitScreen("the end of the log load") { !textExists("Loading logs...") }
             Thread.sleep(2000) // time for a suggestion to appear, if the screen were still to make one
-            openView("KFVPDKLD Table")
+            onNodeWithTag("kfvpdksd-pill-primary").performClick()
+            waitForIdle()
             assertTrue(
                 textExists(ThrottleW10.MED9_REFUSAL),
                 "the screen must refuse KFVPDKLD: \"${ThrottleW10.MED9_REFUSAL}\". Instead a suggestion is shown=" +
-                    exists("kfvpdksd-suggested-cell-0-0")
+                    exists("kfvpdksd-calculated-cell-0-0")
             )
             onNodeWithText(NO_SUGGESTION).assertExists()
             onNodeWithText("Write KFVPDKLD to Rev. 1").assertIsNotEnabled()

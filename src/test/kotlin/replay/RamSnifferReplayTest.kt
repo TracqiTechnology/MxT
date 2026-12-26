@@ -1,13 +1,23 @@
 package replay
 
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import replay.LoggerInteractions.tableRow
+import replay.LoggerInteractions.textsUnderTag
+import replay.RevisionLogsInteractions.screenText
+import replay.RevisionLogsInteractions.tagExists
+import replay.RevisionLogsInteractions.textUnderTag
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithText
 import data.model.EcuPlatform
 import support.PrivateTestData
 import support.RequiresPrivateTestData
-import ui.screens.logger.LoggerScreen
-import ui.screens.sniffer.RamSnifferScreen
+import ui.navigation.CarSection
+import ui.navigation.NavigationState
 import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -87,35 +97,70 @@ class RamSnifferReplayTest : ReplayTestBase() {
         return EcuLine(m.groupValues[1].toLong(16), m.groupValues[2].toInt(), m.groupValues[3], m.groupValues[5].toDouble(), m.groupValues[4].toInt())
     }
 
-    private fun androidx.compose.ui.test.ComposeUiTest.loadReferenceAndBuild(chooser: FakeFileChooser) {
-        click("Load Reference")
-        click("Load Ref BIN/HEX")
-        click("Build Signatures")
+    private val me7Xdf = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf")
+
+    private fun androidx.compose.ui.test.ComposeUiTest.press(tag: String) {
+        onNodeWithTag(tag).performClick()
+        waitForIdle()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.awaitTag(tag: String, timeoutMs: Long = 30_000L, matches: (String) -> Boolean) {
+        try {
+            waitUntil(timeoutMillis = timeoutMs) { textUnderTag(tag)?.let(matches) == true }
+        } catch (e: Throwable) {
+            throw AssertionError("Timed out on $tag, which shows: ${textUnderTag(tag)}\n${screenText()}", e)
+        }
+    }
+
+    /**
+     * A car whose Rev. 0 is [target], with its Logger open on "Find addresses in a BIN": the BIN the page scans is
+     * the one on the car.
+     */
+    private fun sniffing(target: File, chooser: FakeFileChooser, test: androidx.compose.ui.test.SkikoComposeUiTest.() -> Unit) {
+        LogsCar.install(EcuPlatform.ME7, target, me7Xdf).use { car ->
+            val nav = NavigationState()
+            runReplayUiTest(size = Size(1500f, 1300f), testTimeout = 6.minutes) {
+                showCarApp(chooser, nav, fixture = car.fixture)
+                runOnUiThread { nav.openCarSection(CarSection.Logger) }
+                waitForIdle()
+                press("logger-edit-signals")
+                press("logger-ecu-from-bin")
+                test()
+            }
+        }
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.loadReferenceAndBuild() {
+        press("sniffer-reference")
+        press("sniffer-reference-bin")
         // 7658 UMP + 204 SRC = 7862 variables (see class KDoc); the build takes about a minute.
-        awaitText("signature sets from 7862 variables", timeoutMs = 150_000)
+        awaitTag("sniffer-built", timeoutMs = 150_000) { it.endsWith("signature sets from 7,862 variables") }
+        awaitTag("sniffer-found", timeoutMs = 60_000) { it.endsWith(" of 7,862 found") }
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.assertResultRow(name: String, address: String) {
-        typeInto("Filter variables", name)
-        val row = rowTexts(name, cells = 3)
-        assertEquals(name, row[0])
-        assertEquals(address, row[1], "Address shown for $name")
-        assertEquals("100.0%", row[2], "Confidence shown for $name")
+        onNodeWithTag("sniffer-filter").performTextReplacement(name)
+        waitForIdle()
+        assertEquals(listOf(name, address, "100.0 %"), tableRow("sniffer-row-$name").take(3))
+    }
+
+    /** Saves what the page keeps and waits for Variables, which lists the new file. */
+    private fun androidx.compose.ui.test.ComposeUiTest.saveAndOpenInTheLogger(ecuOut: File) {
+        press("sniffer-save")
+        awaitTag("logger-variables-count", timeoutMs = 60_000) { !it.startsWith("0 ") }
+        assertEquals(ecuOut.name, textsUnderTag("logger-ecu-picker").first())
+        onNodeWithTag("logger-variables-filter").performTextReplacement("nmot_w")
+        waitForIdle()
+        val row = tableRow("logger-variable-nmot_w")
+        assertTrue("0x00F87A" in row, "Variables tab row for nmot_w in ${ecuOut.name}: $row")
     }
 
     @Test
     fun damosWithARawBinBuildsSignaturesAndSniffsTheSameImage() {
         val dam = tempCopy(damosSource, ".dam")
         val bin = tempCopy(stockBin, ".bin")
-        val chooser = FakeFileChooser(openAnswers = listOf(dam, bin, bin))
-        runReplayUiTest(testTimeout = 6.minutes) {
-            setContentWithChooser(chooser) { RamSnifferScreen() }
-            loadReferenceAndBuild(chooser)
-
-            click("Load Target BIN")
-            click("Sniff")
-            awaitText("Discovered ", timeoutMs = 60_000)
-            assertShows("/7862 variables")
+        sniffing(bin, FakeFileChooser(openAnswers = listOf(dam, bin))) {
+            loadReferenceAndBuild()
 
             // Named variables vs the DAMOS addresses (see class KDoc).
             assertResultRow("ub", "0x380AF3")
@@ -133,19 +178,12 @@ class RamSnifferReplayTest : ReplayTestBase() {
         val bin = tempCopy(stockBin, ".bin")
         val outDir = File.createTempFile("mxt-w12-", "").also { it.delete(); it.mkdirs(); temps += it }
         val ecuOut = File(outDir, "sniffed_551M.ecu")
-        val chooser = FakeFileChooser(openAnswers = listOf(dam, bin, bin), saveAnswers = listOf(ecuOut))
-        runReplayUiTest(testTimeout = 6.minutes) {
-            setContentWithChooser(chooser) { RamSnifferScreen() }
-            loadReferenceAndBuild(chooser)
-            click("Load Target BIN")
-            click("Sniff")
-            awaitText("Discovered ", timeoutMs = 60_000)
+        sniffing(bin, FakeFileChooser(openAnswers = listOf(dam, bin), saveAnswers = listOf(ecuOut))) {
+            loadReferenceAndBuild()
 
-            // Only the results the screen calls HIGH confidence are exported.
-            click(">90%")
-            click("Save .ecu + .cfg")
-            awaitText("Wrote ")
-            assertShows("to sniffed_551M.ecu")
+            // Only the results over 90 % confidence, the page's default, are exported.
+            press("sniffer-confidence-90")
+            saveAndOpenInTheLogger(ecuOut)
             assertTrue(ecuOut.isFile, "The .ecu was not written")
             assertTrue(File(outDir, "sniffed_551M_basic.cfg").isFile, "The _basic.cfg was not written")
 
@@ -164,8 +202,6 @@ class RamSnifferReplayTest : ReplayTestBase() {
             val dns = ecuLine(ecuOut, "dns")
             assertEquals(listOf(0x380C83L, 1, "U/min", 1), listOf(dns.address, dns.size, dns.unit, dns.signed))
         }
-
-        assertOpensInTheLogger(ecuOut)
     }
 
     /** Every address written to [ecuOut] must be the DAMOS address of that name. */
@@ -179,19 +215,6 @@ class RamSnifferReplayTest : ReplayTestBase() {
             "${wrong.size} of ${written.size} exported addresses differ from the DAMOS, e.g. " +
                 wrong.entries.take(8).joinToString { (n, a) -> "$n=0x%06X (DAMOS 0x%06X)".format(a, expected[n] ?: -1) }
         )
-    }
-
-    /** Generate, then open it in the app: the Logger's Variables tab lists the sniffed address. */
-    private fun assertOpensInTheLogger(ecuOut: File) {
-        runReplayUiTest {
-            setContentWithChooser(FakeFileChooser()) { LoggerScreen(EcuPlatform.ME7) }
-            typeInto(".ecu File", ecuOut.absolutePath)
-            click("Variables")
-            awaitText("Filter variables") // the Logger parses the .ecu on Dispatchers.IO; the filter appears once it lands
-            typeInto("Filter variables", "nmot_w")
-            val row = rowTexts("nmot_w", cells = 4)
-            assertTrue(row.contains("0x00F87A"), "Variables tab row for nmot_w in ${ecuOut.name}: $row")
-        }
     }
 
     /**
@@ -215,28 +238,20 @@ class RamSnifferReplayTest : ReplayTestBase() {
             val tuned = tempCopy(File(PROJECT_ROOT, "example/me7/bin/$targetName"), ".bin")
             val outDir = File.createTempFile("mxt-w12-", "").also { it.delete(); it.mkdirs(); temps += it }
             val ecuOut = File(outDir, "sniffed_tuned.ecu")
-            val chooser = FakeFileChooser(openAnswers = listOf(dam, bin, tuned), saveAnswers = listOf(ecuOut))
-            runReplayUiTest(testTimeout = 6.minutes) {
-                setContentWithChooser(chooser) { RamSnifferScreen() }
-                loadReferenceAndBuild(chooser)
-                click("Load Target BIN")
-                click("Sniff")
-                awaitText("Discovered ", timeoutMs = 60_000)
-                assertShows(tuned.name)
+            sniffing(tuned, FakeFileChooser(openAnswers = listOf(dam, bin), saveAnswers = listOf(ecuOut))) {
+                loadReferenceAndBuild()
+                assertEquals("Rev. 0 · ${tuned.nameWithoutExtension}", textsUnderTag("sniffer-target").first())
 
                 assertResultRow("ub", "0x380AF3")
                 assertResultRow("nmot_w", "0x00F87A")
 
-                typeInto("Filter variables", "")
-                click(">90%")
-                click("Save .ecu + .cfg")
-                awaitText("Wrote ")
-                assertShows("to sniffed_tuned.ecu")
+                onNodeWithTag("sniffer-filter").performTextReplacement("")
+                press("sniffer-confidence-90")
+                saveAndOpenInTheLogger(ecuOut)
                 assertTrue(File(outDir, "sniffed_tuned_basic.cfg").isFile, "The _basic.cfg was not written for $targetName")
                 assertWrittenAddressesAreDamos(dam, ecuOut)
                 assertEquals(0x00F87AL, ecuLine(ecuOut, "nmot_w").address, "nmot_w on disk for $targetName")
             }
-            assertOpensInTheLogger(ecuOut)
         }
     }
 
@@ -247,25 +262,24 @@ class RamSnifferReplayTest : ReplayTestBase() {
         val bin = tempCopy(stockBin, ".bin")
         val empty = File.createTempFile("mxt-w12-", ".bin").also { temps += it }
         assertEquals(0L, empty.length())
-        val chooser = FakeFileChooser(openAnswers = listOf(unsupported, bin, dam, empty, bin))
-        runReplayUiTest(testTimeout = 6.minutes) {
-            setContentWithChooser(chooser) { RamSnifferScreen() }
-            click("Load Reference")
-            click("Load Ref BIN/HEX")
-            click("Build Signatures")
-            awaitText("Unsupported reference format: .txt")
+        // The page builds as soon as both files are chosen, so each pick below that completes a pair starts one.
+        sniffing(bin, FakeFileChooser(openAnswers = listOf(unsupported, bin, empty, dam, bin))) {
+            press("sniffer-reference")
+            press("sniffer-reference-bin")
+            awaitTag("sniffer-error") { it == "Unsupported reference format: .txt" }
 
-            click("Load Reference")          // now the DAMOS
-            click("Load Ref BIN/HEX")        // now a zero-byte image
-            click("Build Signatures")
-            awaitText("Build failed: Reference ${empty.name} contains no image data", timeoutMs = 60_000)
-            assertNotShown("Built 0 signature sets")
+            press("sniffer-reference-bin")   // a zero-byte image
+            press("sniffer-reference")       // now the DAMOS
+            awaitTag("sniffer-error", timeoutMs = 60_000) { it == "Build failed: Reference ${empty.name} contains no image data" }
+            assertTrue(!tagExists("sniffer-built"), "nothing was built from an empty image")
+            onNodeWithTag("sniffer-save").assertIsNotEnabled()
 
-            // A refused build must leave the screen usable: the user picks the real image and builds again.
-            onNodeWithText("Build Signatures").assertIsEnabled()
-            click("Load Ref BIN/HEX")        // now the stock BIN
-            click("Build Signatures")
-            awaitText("signature sets from 7862 variables", timeoutMs = 150_000)
+            // A refused build must leave the page usable: the user picks the real image and it builds again.
+            onNodeWithTag("sniffer-reference-bin").assertIsEnabled()
+            press("sniffer-reference-bin")   // now the stock BIN
+            awaitTag("sniffer-built", timeoutMs = 150_000) { it.endsWith("signature sets from 7,862 variables") }
+            assertTrue(!tagExists("sniffer-error"))
         }
     }
+
 }

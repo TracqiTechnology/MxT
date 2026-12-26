@@ -351,7 +351,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                     "WDKUGDN excluded note must name file, wnwsrm_w, and Setup: '$excludedNote'"
                 )
                 assertFalse(exists("wdkugdn-refusal"), "Non-cam log must be excluded, not refuse WDKUGDN")
-                assertTrue(exists("wdkugdn-output-cell-0-0"), "WDKUGDN must still calculate output using first cam row")
+                assertTrue(exists("wdkugdn-calculated-cell-0-0"), "WDKUGDN must still calculate output using first cam row")
                 onNode(hasText("Write WDKUGDN to Rev. 1") and hasClickAction() and isEnabled()).assertExists()
 
                 // On LDRPID: zero-WOT log has no WOT rows -> Write buttons stay disabled, zero bytes changed

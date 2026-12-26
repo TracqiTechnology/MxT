@@ -1,6 +1,10 @@
 package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
+import replay.LoggerInteractions.openLoggerConnection
 import data.logger.MockLoggerProcess
 import data.model.EcuPlatform
 import ui.screens.logger.LoggerScreen
@@ -83,18 +87,22 @@ class LoggerMockReplayTest : ReplayTestBase() {
 
     private fun androidx.compose.ui.test.ComposeUiTest.assertLastRowOfTheLog(c: LogCase) {
         signals.forEachIndexed { i, (name, aliasUnit) ->
+            // The Logger's tab strip scrolls too, so the list of signals is named by what only a list can do.
+            onNode(hasScrollToIndexAction()).performScrollToNode(hasText(name))
+            waitForIdle()
             assertEquals(listOf(name, aliasUnit.first, c.shown[i], aliasUnit.second), rowTexts(name), "Live Data row for $name of ${c.file}")
         }
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.replay(log: File, ecu: File, c: LogCase) {
         // The mock reads the ".cfg File" field as the CSV to replay.
+        openLoggerConnection()
         typeInto("ME7Logger.exe", "C:\\ME7Logger\\ME7Logger.exe")
         typeInto(".ecu File", ecu.absolutePath)
         typeInto(".cfg File", log.absolutePath)
         click("Connect")
         awaitText("CONNECTED — Ready to replay: ${log.name}")
-        click("Start Logging")
+        click("Start logging")
         awaitText("CONNECTED — Replay complete. ${c.samples} samples.")
     }
 
@@ -123,6 +131,7 @@ class LoggerMockReplayTest : ReplayTestBase() {
                     LoggerScreen(EcuPlatform.ME7)
                 }
                 // "Open Log File" runs the production offline parser and jumps to Live Data.
+                openLoggerConnection()
                 click("Open Log File")
                 awaitText("Signal")
                 assertLastRowOfTheLog(c)
@@ -168,6 +177,7 @@ class LoggerMockReplayTest : ReplayTestBase() {
             // The exported file opens in the app like any ME7-Logger log.
             runReplayUiTest {
                 setContentWithChooser(FakeFileChooser(openAnswers = listOf(exported))) { LoggerScreen(EcuPlatform.ME7) }
+                openLoggerConnection()
                 click("Open Log File")
                 awaitText("Signal")
                 assertLastRowOfTheLog(c)
@@ -184,6 +194,7 @@ class LoggerMockReplayTest : ReplayTestBase() {
             setContentWithChooser(FakeFileChooser()) {
                 LoggerScreen(EcuPlatform.ME7, loggerManager = MockLoggerProcess(replayDelayMs = 5))
             }
+            openLoggerConnection()
             typeInto("ME7Logger.exe", "C:\\ME7Logger\\ME7Logger.exe")
             typeInto(".ecu File", ecu.absolutePath)
             typeInto(".cfg File", missing.absolutePath)

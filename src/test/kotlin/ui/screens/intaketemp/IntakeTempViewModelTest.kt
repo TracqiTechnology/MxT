@@ -290,4 +290,95 @@ class IntakeTempViewModelTest {
         vm.requestWrite(IntakeTempMap.KFTARX)
         assertNull(state.pendingWrite)
     }
+
+    @Test
+    fun `a pasted map edit survives a calculation already in progress`(@TempDir tmp: File) = onStock(tmp) {
+        writer.encodableRangeResolver = { 0.0..1.99 }
+        val map = IntakeTempMap.KFTARX
+        val edited = Map3d(state.effectiveProposed(map)!!).also { it.zAxis[6][0] = 9.99 }
+        duringAnalysis {
+            assertNull(vm.pasteMap(map, edited))
+        }
+
+        assertTrue(state.isMapEdited(map))
+        assertEquals(9.99, state.effectiveProposed(map)!!.zAxis[6][0])
+        assertTrue("9.99" in state.writeBlockedReason(map).orEmpty())
+    }
+
+    @Test
+    fun `a reset map edit stays reset after a calculation already in progress`(@TempDir tmp: File) = onStock(tmp) {
+        val map = IntakeTempMap.KFTARX
+        val original = state.effectiveProposed(map)!!.zAxis[6][0]
+        val edited = Map3d(state.effectiveProposed(map)!!).also { it.zAxis[6][0] = 9.99 }
+        vm.editMap(map, edited)
+        assertTrue(state.isMapEdited(map))
+
+        duringAnalysis { vm.resetMapEdit(map) }
+
+        assertFalse(state.isMapEdited(map))
+        assertEquals(original, state.effectiveProposed(map)!!.zAxis[6][0])
+        assertTrue(state.canWrite(map))
+    }
+
+    private fun Car.duringAnalysis(action: () -> Unit) {
+        // Quantization is called after the job captures the map edits and before it publishes its result.
+        var called = false
+        writer.storedValueResolver = { _, value ->
+            if (!called) {
+                called = true
+                assertTrue(state.isAnalyzing)
+                action()
+            }
+            value
+        }
+        vm.updatePeakLoad("")
+        settle()
+        assertTrue(called)
+        assertFalse(state.isAnalyzing)
+    }
+
+    /** #294: the writer's own batch check, not only the cell encoding, is asked before the button is offered. */
+    @Test
+    fun `a proposal the writer would refuse disables its own panel only, before the button`(@TempDir tmp: File) = onStock(tmp) {
+        assertTrue(state.canWrite(IntakeTempMap.KFTARX))
+        writer.failingTableNames += "KFTARX"
+        vm.updatePeakLoad("")
+        settle()
+
+        assertEquals("Out of range on KFTARX", state.writeBlockedReason(IntakeTempMap.KFTARX))
+        assertTrue(state.canWrite(IntakeTempMap.LDIATA))
+        vm.requestWrite(IntakeTempMap.KFTARX)
+        assertNull(state.pendingWrite)
+    }
+
+    @Test
+    fun `direct map edits and pastes validate storable range per panel without clamping and reset cleanly`(@TempDir tmp: File) = onStock(tmp) {
+        assertNotNull(state.boostChart)
+        assertTrue(state.boostChart!!.densityCurveMbar.isNotEmpty())
+
+        writer.encodableRangeResolver = { 0.0..1.99 }
+        val base = state.effectiveProposed(IntakeTempMap.KFTARX)!!
+        val outOfRange = Map3d(base).also { it.zAxis[6][0] = 9.99 }
+        vm.editMap(IntakeTempMap.KFTARX, outOfRange)
+
+        assertTrue(state.isMapEdited(IntakeTempMap.KFTARX))
+        assertEquals(9.99, state.effectiveProposed(IntakeTempMap.KFTARX)!!.zAxis[6][0], 1e-9, "User map edit must never be silently clamped (W5)")
+        assertFalse(state.canWrite(IntakeTempMap.KFTARX))
+        assertTrue("9.99" in state.writeBlockedReason(IntakeTempMap.KFTARX).orEmpty())
+        assertTrue(state.canWrite(IntakeTempMap.LDIATA), "Refusal on KFTARX panel must not block LDIATA panel")
+
+        // Dimension mismatch paste is refused cleanly
+        val badPaste = vm.pasteMap(IntakeTempMap.KFTARX, Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(1.0))))
+        assertNotNull(badPaste)
+
+        // Valid paste updates cell and re-enables Write
+        val validPaste = Map3d(base).also { it.zAxis[6][0] = 1.05 }
+        assertNull(vm.pasteMap(IntakeTempMap.KFTARX, validPaste))
+        assertTrue(state.canWrite(IntakeTempMap.KFTARX))
+        assertEquals(1.05, state.effectiveProposed(IntakeTempMap.KFTARX)!!.zAxis[6][0], 1e-9)
+
+        vm.resetMapEdit(IntakeTempMap.KFTARX)
+        assertFalse(state.isMapEdited(IntakeTempMap.KFTARX))
+        assertEquals(1.0759, state.effectiveProposed(IntakeTempMap.KFTARX)!!.zAxis[6][0], 5e-4)
+    }
 }
