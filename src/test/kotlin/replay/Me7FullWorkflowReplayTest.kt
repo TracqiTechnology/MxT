@@ -343,6 +343,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
                 // ── STEP 4: PLSOL (ME7 Funktionsrahmen curve + me7logger.csv, read-only) ──
                 openStep(CalibrationStepId.BOOST_REQUEST)
+                onNodeWithTag("plsol-source-by-load").performClick()
+                waitForIdle()
                 // me7logger.csv is already in R0 from Step 2: PLSOL loads its 172 WOT rows, fills pu=839.9 & kfurl=0.1010.
                 keepOnly(clLog.name)
                 waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size == 3 }
@@ -352,6 +354,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                     }
                 }
                 for (psi in listOf(true, false)) {
+                    onNodeWithTag(if (psi) "plsol-unit-psi" else "plsol-unit-mbar").performClick()
+                    waitForIdle()
                     val unit = if (psi) 0.0145038 else 1.0
                     for ((seriesName, offset) in listOf("Requested Absolute" to 0.0, "Requested Relative (Boost)" to 839.9)) {
                         val pts = InjectionW7.run { chartSeries() }.single { it.name == seriesName }.points.toMap()
@@ -360,14 +364,14 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                             assertEquals((hpa - offset) * unit, shown, 0.15 * unit, "PLSOL logged $seriesName @ $load")
                         }
                     }
-                    onNode(isToggleable()).performClick()
-                    waitForIdle()
                 }
                 // Override back to MBox sea-level profile inputs (1013 / 20 / 0.1037) and verify exact FR curve.
                 InjectionW7.run { fieldHolding("839.9") }.performTextReplacement("1013.0")
                 InjectionW7.run { fieldHolding("0.1010") }.performTextReplacement("0.1037")
                 waitForIdle()
                 for (psi in listOf(true, false)) {
+                    onNodeWithTag(if (psi) "plsol-unit-psi" else "plsol-unit-mbar").performClick()
+                    waitForIdle()
                     val unit = if (psi) 0.0145038 else 1.0
                     for ((seriesName, offset) in listOf("Requested Absolute" to 0.0, "Requested Relative (Boost)" to 1013.0)) {
                         val pts = InjectionW7.run { chartSeries() }.single { it.name == seriesName }.points.toMap()
@@ -376,9 +380,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                             assertEquals((hpa - offset) * unit, shown, 0.1 * unit, "PLSOL $seriesName @ $load")
                         }
                     }
-                    onNode(isToggleable()).performClick()
-                    waitForIdle()
                 }
+                onNodeWithTag("plsol-unit-psi").performClick()
+                waitForIdle()
                 assertContentEquals(afterOl, r1.readBytes(), "Step 4 PLSOL must write nothing")
 
                 // ── STEP 5: KFMIOP (3000/2500 mbar + RPM 7000 + sharers) ──
@@ -450,11 +454,12 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
                 // ── STEP 9: KFVPDKSD/E (WOT logs + shared KFVPDKSE) ───────
                 openStep(CalibrationStepId.THROTTLE_HANDOFF)
-                openView("KFVPDKSD Table")
+                onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                waitForIdle()
                 importOnTool(chooser, listOf(vpLog))
                 keepOnly(clLog.name, vpLog.name)
-                waitUntil(timeoutMillis = WAIT_MS) { exists("kfvpdksd-suggested-cell-11-11") }
-                assertEquals(ThrottleW10.KFVPDK_X_SUGGESTED, headers("kfvpdksd-suggested-x-", 12), "Step 9 suggested ratio axis")
+                waitUntil(timeoutMillis = WAIT_MS) { exists("kfvpdksd-calculated-cell-11-11") }
+                assertEquals(ThrottleW10.KFVPDK_X_SUGGESTED, headers("kfvpdksd-calculated-x-", 12), "Step 9 suggested ratio axis")
                 val beforeVp = r1.readBytes()
                 runCatching { onNodeWithText("Write KFVPDKSD to Rev. 1").performScrollTo() }
                 onNodeWithText("Write KFVPDKSD to Rev. 1").performClick()
@@ -591,10 +596,11 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             assertGrid("KFZWOP after restart", Me7SessionW5.ZWOP.table(finalR1Bytes), grid("kfzwop-calculated", 16, 11))
             openStep(CalibrationStepId.THROTTLE_HANDOFF)
-            openView("KFVPDKSD Table")
+            onNodeWithTag("kfvpdksd-pill-primary").performClick()
+            waitForIdle()
             assertEquals(
                 ThrottleW10.KFVPDK_X_NEW.map { AxisRescalerKfzwSession.table(it * 0.000061) },
-                headers("kfvpdksd-current-x-", 12),
+                headers("kfvpdksd-original-x-", 12),
                 "KFVPDKSD ratio axis survives restart"
             )
             // Verify R1 is read-only after restart until a new draft is created
@@ -704,9 +710,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
             // 4. KFVPDKSD/E reading PSPVDKUG directly from BIN (31130 -> throttled fill = 31129, NO missing-PSPVDKUG note)
             openStep(CalibrationStepId.THROTTLE_HANDOFF)
-            openView("KFVPDKSD Table")
+            onNodeWithTag("kfvpdksd-pill-primary").performClick()
+            waitForIdle()
             importOnTool(chooser, listOf(vpLog1, vpLog2))
-            waitUntil(timeoutMillis = WAIT_MS) { exists("kfvpdksd-suggested-cell-11-11") }
+            waitUntil(timeoutMillis = WAIT_MS) { exists("kfvpdksd-calculated-cell-11-11") }
             assertEquals(emptyList(), allTexts().filter { "PSPVDKUG is not in" in it }, "2017 XDF defines PSPVDKUG")
             runCatching { onNodeWithText("Write KFVPDKSD to Rev. 1").performScrollTo() }
             onNodeWithText("Write KFVPDKSD to Rev. 1").performClick()

@@ -279,12 +279,12 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             waitForTag("iat-target-root", timeoutMs = WAIT_MS)
             onNodeWithTag("iat-target-root").performScrollTo()
             assertTableUncollapsed("iat-target-root", "me7_23_intake_temp")
-            // The two tables stand side by side under their titles, and the file's name is on one line.
+            // The two tables stand side by side under their titles, and each map's write button stays on one line.
             val titles = listOf("Logged load (%)", "Load to ask for (%, editable)").map { onNode(hasText(it)).fetchSemanticsNode().boundsInRoot }
             assertEquals(titles[0].top, titles[1].top)
             assertTrue(titles[0].right <= titles[1].left, "the titles $titles overlap")
-            val name = onNode(hasText("R1.bin")).fetchSemanticsNode().boundsInRoot
-            assertTrue(name.width > name.height, "the file's name in the write section is squeezed to $name")
+            val writeBtn = onNode(hasText("Write KFTARX to Rev. 1") and hasClickAction()).performScrollTo().fetchSemanticsNode().boundsInRoot
+            assertTrue(writeBtn.width > writeBtn.height, "the KFTARX write button is squeezed to $writeBtn")
             captureAndAudit("me7_23_intake_temp")
 
             openStep(CalibrationStepId.MAP_SENSOR)

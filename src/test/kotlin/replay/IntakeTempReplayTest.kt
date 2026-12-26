@@ -85,10 +85,9 @@ class IntakeTempReplayTest : ProjectReplayTest() {
             assertEquals(135.0, shown("iat-target", 6, 2), 0.051)
             view("Limits")
             assertEquals(listOf("peak load", "same boost", "same boost", "same boost", "same boost", "knock"), rows.drop(2).map { limit(it, 0) })
-            view("KFTARX")
-            assertShown("iat-KFTARX-current") { r, c -> kftarx.z.values(bytes)[r][c] }
-            assertEquals(1.0759, shown("iat-KFTARX-proposed", 6, 0), 5e-4)
-            assertEquals(1.0, shown("iat-KFTARX-proposed", 7, 0), 1e-9)
+            assertShown("iat-KFTARX-original") { r, c -> kftarx.z.values(bytes)[r][c] }
+            assertEquals(1.0759, shown("iat-KFTARX-calculated", 6, 0), 5e-4)
+            assertEquals(1.0, shown("iat-KFTARX-calculated", 7, 0), 1e-9)
 
             // Edit: over the limit is warned about, Reset takes it back, and what stays is what KFTARX gets.
             view("Load")
@@ -100,8 +99,7 @@ class IntakeTempReplayTest : ProjectReplayTest() {
             type(5000, 0, "140")
             waitUntil("the edit is taken over", timeoutMillis = WAIT_MS) { exists("iat-reset") && !exists("iat-progress") && shown("iat-target", 6, 0) == 140.0 }
             assertTrue(!exists("iat-over-limit"))
-            view("KFTARX")
-            assertEquals(140 / 135.003, shown("iat-KFTARX-proposed", 6, 0), 6e-5)
+            assertEquals(140 / 135.003, shown("iat-KFTARX-calculated", 6, 0), 6e-5)
             for (map in listOf("KFLDRL", "FWFTBRTA")) assertTrue(!offered(map), "one log is not enough to change $map")
 
             // Write KFTARX by itself, then for a gearbox good for 137 %: LDRXN asks 135.003 % at 5000 rpm and 139.011 % at 3000.
@@ -173,11 +171,13 @@ class IntakeTempReplayTest : ProjectReplayTest() {
     }
 
     private fun SkikoComposeUiTest.offered(map: String): Boolean =
-        onAllNodes(hasTestTag("iat-write-$map") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        onAllNodes(androidx.compose.ui.test.hasText("Write $map to Rev. 1") and androidx.compose.ui.test.hasClickAction() and isEnabled())
+            .fetchSemanticsNodes().isNotEmpty()
 
     private fun SkikoComposeUiTest.write(map: String) {
-        waitUntil("$map can be written", timeoutMillis = WAIT_MS) { offered(map) && text("iat-write-$map") == "Write $map to Rev. 1" }
-        click("iat-write-$map")
+        waitUntil("$map can be written", timeoutMillis = WAIT_MS) { offered(map) }
+        onNode(androidx.compose.ui.test.hasText("Write $map to Rev. 1") and androidx.compose.ui.test.hasClickAction())
+            .performScrollTo().performClick()
         waitForTag("write-confirm-yes")
         // The message stays for three seconds of the test's clock, which the progress bar of the analysis that follows a write
         // runs on by itself: frame by frame, it can't be missed.
