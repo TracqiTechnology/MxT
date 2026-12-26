@@ -161,14 +161,20 @@ internal fun linkedRows(car: Car, customerName: String?, log: StoredLog): List<L
         null -> LinkedRow("Revision", if (isUnassigned) "None (no BIN)" else revDisplay, filed, if (recorded) StatusKind.Ok else null, "log-linked-revision")
     }
     val rev = car.revisions.firstOrNull { it.number == log.revision }
-    val revDefs = car.definitionFor(log.revision)?.definitions ?: car.definitions
+    val entry = car.definitionFor(log.revision)
+    val revDefs = entry?.definitions ?: car.definitions
     val definition = (revDefs.xdf ?: revDefs.kp ?: revDefs.a2l)?.let { File(it).name }
-    val fallbackRev = car.resolvedActiveRevision()?.number ?: 0
+    // The revision whose own definitions these are: the one the log is filed under, else, where that one has none
+    // and takes the car's, the nearest one bound to the same entry.
+    val bound = car.revisions.filter { entry != null && it.definitionId == entry.id }
+    val owner = rev?.takeIf { it in bound }
+        ?: bound.filter { it.number < log.revision }.maxByOrNull { it.number }
+        ?: bound.minByOrNull { it.number }
     val defProvenance = when {
         definition == null -> "No definition file"
-        flash == FlashVerdict.Unknown || isUnassigned -> "Borrowed from ${revLabel(fallbackRev)} for now"
-        rev != null -> "The set ${revLabel(log.revision)} was built with"
-        else -> "Borrowed from ${revLabel(fallbackRev)} for now"
+        owner == null -> "This car's definitions"
+        owner.number == log.revision && flash != FlashVerdict.Unknown -> "The set ${revLabel(owner.number)} was built with"
+        else -> "Borrowed from ${revLabel(owner.number)} for now"
     }
     return listOf(
         LinkedRow(
@@ -255,14 +261,13 @@ internal fun formatContribution(
     missingChannels: List<String>,
     others: Int,
 ): String {
-    val missing = missingChannels.firstOrNull()
+    // tans is used where logged; every other flagged channel is one the tool's reader cannot do without.
+    val lacking = missingChannels.firstOrNull { it != "tans" }
     val summary = when {
         tool == LogTool.KFZW && "dwkrz" in missingChannels -> "No knock channels"
         tool == LogTool.INTAKE_TEMP && "tans" in missingChannels -> "No tans"
-        (tool == LogTool.KFZW || tool == LogTool.WDKUGDN) && missing != null -> "No $missing"
+        lacking != null -> "No $lacking"
         wotRows != null -> "${fmtCount(wotRows)} WOT ${rowNoun(wotRows)}"
-        // Its parser reads no file that lacks one of these, so "rows read" would not be true.
-        tool == LogTool.OPTIMIZER && missing != null && missing != "tans" -> "No $missing"
         else -> "${fmtCount(log.facts.rows)} ${rowNoun(log.facts.rows)} read"
     }
     return summary + companionSuffix(others)
@@ -297,11 +302,14 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
     val calibration by rememberCalibrationRepository().state.collectAsState()
     val customer by projectRepo.openCustomer.collectAsState()
     val changes by logLibrary.changes.collectAsState()
-    val log = remember(car, logId, changes) { logLibrary.find(car.id, logId) }
+    val listing = remember(car, logId, changes) { logLibrary.listCarCached(car) }
+    val log = listing.byRevision.values.firstNotNullOfOrNull { logs -> logs.firstOrNull { it.id == logId } }
     val koin = LocalMxTKoin.current
     val dispatchers = remember(koin) { koin.get<DispatcherProvider>() }
     var raw by remember { mutableStateOf(false) }
     var addRevisionError by remember(car.id, logId) { mutableStateOf<String?>(null) }
+    // The revision a BIN was just added as, when the log could not be moved into it.
+    var unmovedTo by remember(car.id, logId) { mutableStateOf<Int?>(null) }
 
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -311,7 +319,8 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
             val back = log?.revision ?: logId.substringBefore('/').removePrefix("R").toIntOrNull() ?: 0
             TqQuietLink("← Logs", { nav.openCarSection(CarSection.RevisionLogs(back)) }, Modifier.testTag("log-detail-back"))
             if (log == null) {
-                Text("This log is no longer in ${car.name}'s folders.", style = typo.bodyMedium, color = colors.text2, modifier = Modifier.testTag("log-detail-missing"))
+                val gone = if (listing.unread.isEmpty()) "This log is no longer in ${car.name}'s folders." else "Reading logs…"
+                Text(gone, style = typo.bodyMedium, color = colors.text2, modifier = Modifier.testTag("log-detail-missing"))
                 return@Column
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -326,76 +335,101 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
             }
 
             val rows = linkedRows(car, customer?.name, log)
-            val isUnknownBin = log.origin != LogOrigin.RECORDED && LogVerdicts.lastFlash(car, log.facts) == FlashVerdict.Unknown
-            if (isUnknownBin) {
-                val nextRev = (car.revisions.maxOfOrNull { it.number } ?: -1) + 1
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(colors.badFill)
-                            .border(1.dp, colors.coral.copy(alpha = 0.4f))
-                            .padding(horizontal = 18.dp, vertical = 14.dp)
-                            .testTag("log-detail-banner"),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            StatusDot(StatusKind.Bad)
-                            Text(
-                                text = FlashVerdict.UNKNOWN_BANNER,
-                                style = typo.bodyMedium,
-                                color = verdictColor(Tone.BAD),
-                                modifier = Modifier.testTag("log-detail-banner-text").marked(Tone.BAD),
-                            )
-                        }
-                        TqOutlineButton(
-                            text = "Add file as ${revLabel(nextRev)}",
-                            onClick = {
-                                addRevisionError = null
-                                val picked = chooser.open(
-                                    title = "Add file as ${revLabel(nextRev)}",
-                                    filter = { it.endsWith(".bin", ignoreCase = true) || it.endsWith(".ori", ignoreCase = true) },
-                                )
-                                if (picked != null) {
-                                    try {
-                                        val created = projectRepo.importRevision(
-                                            carId = car.id,
-                                            bin = picked,
-                                            name = picked.nameWithoutExtension,
-                                            flashedOn = null,
-                                            onTheCar = false,
-                                            definitionId = car.definitionFor(log.revision)?.id,
-                                        )
-                                        val updatedCar = projectRepo.openCar.value?.takeIf { it.id == car.id }
-                                            ?: projectRepo.cars.value.firstOrNull { it.id == car.id }
-                                            ?: car.copy(revisions = car.revisions + created)
-                                        val moved = logLibrary.moveToRevision(updatedCar, log.id, created.number)
-                                        nav.openCarSection(CarSection.LogDetail(moved.id))
-                                    } catch (e: Exception) {
-                                        addRevisionError = e.message?.takeIf { it.isNotBlank() }
-                                            ?: "Couldn't add file as ${revLabel(nextRev)}"
-                                    }
-                                }
-                            },
-                            size = TqButtonSize.MEDIUM,
-                            modifier = Modifier.testTag("log-detail-add-revision"),
-                        )
-                    }
-                    addRevisionError?.let { err ->
-                        Text(
-                            text = err,
-                            style = typo.bodySmall,
-                            color = verdictColor(Tone.BAD),
-                            modifier = Modifier.testTag("log-detail-add-revision-error"),
-                        )
-                    }
+            val flash = if (log.origin == LogOrigin.RECORDED) null else LogVerdicts.lastFlash(car, log.facts)
+            // A log whose file is a revision it is not filed under can be moved there: that is also the way back when
+            // adding the BIN worked and moving the log did not, after leaving the page too.
+            val moveTarget = unmovedTo?.takeIf { n -> n != log.revision && car.revisions.any { it.number == n } }
+                ?: (flash as? FlashVerdict.Named)?.revision?.takeIf { it != log.revision }
+
+            fun moveInto(target: Int, inCar: Car) {
+                try {
+                    val moved = logLibrary.moveToRevision(inCar, log.id, target)
+                    unmovedTo = null
+                    nav.openCarSection(CarSection.LogDetail(moved.id))
+                } catch (e: Exception) {
+                    unmovedTo = target
+                    addRevisionError = "The log could not be moved into ${revLabel(target)}: " +
+                        (e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName)
                 }
+            }
+
+            if (moveTarget != null) {
+                TqOutlineButton(
+                    text = "Move log into ${revLabel(moveTarget)}",
+                    onClick = {
+                        addRevisionError = null
+                        moveInto(moveTarget, projectRepo.openCar.value?.takeIf { it.id == car.id } ?: car)
+                    },
+                    size = TqButtonSize.MEDIUM,
+                    modifier = Modifier.testTag("log-detail-move-log"),
+                )
+            } else if (flash == FlashVerdict.Unknown) {
+                val nextRev = (car.revisions.maxOfOrNull { it.number } ?: -1) + 1
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.badFill)
+                        .border(1.dp, colors.coral.copy(alpha = 0.4f))
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                        .testTag("log-detail-banner"),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        StatusDot(StatusKind.Bad)
+                        Text(
+                            text = FlashVerdict.UNKNOWN_BANNER,
+                            style = typo.bodyMedium,
+                            color = verdictColor(Tone.BAD),
+                            modifier = Modifier.testTag("log-detail-banner-text").marked(Tone.BAD),
+                        )
+                    }
+                    TqOutlineButton(
+                        text = "Add file as ${revLabel(nextRev)}",
+                        onClick = {
+                            addRevisionError = null
+                            val picked = chooser.open(
+                                title = "Add file as ${revLabel(nextRev)}",
+                                filter = { it.endsWith(".bin", ignoreCase = true) || it.endsWith(".ori", ignoreCase = true) },
+                            )
+                            if (picked != null) {
+                                try {
+                                    val created = projectRepo.importRevision(
+                                        carId = car.id,
+                                        bin = picked,
+                                        name = picked.nameWithoutExtension,
+                                        flashedOn = null,
+                                        onTheCar = false,
+                                        definitionId = car.definitionFor(log.revision)?.id,
+                                    )
+                                    val updatedCar = projectRepo.openCar.value?.takeIf { it.id == car.id }
+                                        ?: projectRepo.cars.value.firstOrNull { it.id == car.id }
+                                        ?: car.copy(revisions = car.revisions + created)
+                                    moveInto(created.number, updatedCar)
+                                } catch (e: Exception) {
+                                    addRevisionError = e.message?.takeIf { it.isNotBlank() }
+                                        ?: "Couldn't add file as ${revLabel(nextRev)}"
+                                }
+                            }
+                        },
+                        size = TqButtonSize.MEDIUM,
+                        modifier = Modifier.testTag("log-detail-add-revision"),
+                    )
+                }
+            }
+            // Outside both controls: a failure stays on screen whatever the log's verdict has become.
+            addRevisionError?.let { err ->
+                Text(
+                    text = err,
+                    style = typo.bodySmall,
+                    color = verdictColor(Tone.BAD),
+                    modifier = Modifier.testTag("log-detail-add-revision-error"),
+                )
             }
 
             Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {

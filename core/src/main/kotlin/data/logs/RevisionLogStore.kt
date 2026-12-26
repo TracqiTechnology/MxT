@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 enum class LogOrigin { IMPORTED, RECORDED, UNKNOWN }
 
@@ -55,6 +56,12 @@ fun ImportResult.summary(revision: Int): String {
 }
 
 /**
+ * A car's logs as far as they are known without reading one: [unread] are the files no `logs.json` lists and
+ * nobody has read yet, which [byRevision] leaves out.
+ */
+data class CarLogListing(val byRevision: Map<Int, List<StoredLog>>, val unread: List<File> = emptyList())
+
+/**
  * The logs inside each revision's log folder (`ProjectStore.revisionLogDir`). A log is copied in byte for
  * byte (checksum-verified, then moved into place) and never changed afterwards. A `logs.json` beside the
  * files records where each came from and what the file stated about itself; a file in the folder that it
@@ -78,7 +85,7 @@ class RevisionLogStore(private val project: ProjectStore) {
     private val lock = Any()
 
     /** Detection results for files nobody registered, keyed by path, size and mtime. */
-    private val unindexed = HashMap<Triple<String, Long, Long>, Pair<String, LogFacts>>()
+    private val unindexed = ConcurrentHashMap<Triple<String, Long, Long>, Pair<String, LogFacts>>()
 
     private val _changes = MutableStateFlow(0L)
 
@@ -101,13 +108,35 @@ class RevisionLogStore(private val project: ProjectStore) {
     fun list(carId: String, revision: Int): List<StoredLog> = synchronized(lock) { listLocked(carId, revision) }
 
     /** The logs of every revision of [car] (plus any pre-BIN car logs), by revision number. */
-    fun listCar(car: Car): Map<Int, List<StoredLog>> = synchronized(lock) {
-        buildMap {
-            val unassigned = listLocked(car.id, UNASSIGNED_REVISION)
-            if (unassigned.isNotEmpty()) put(UNASSIGNED_REVISION, unassigned)
-            for (rev in car.revisions) {
-                put(rev.number, listLocked(car.id, rev.number))
-            }
+    fun listCar(car: Car): Map<Int, List<StoredLog>> = synchronized(lock) { listCarLocked(car, null) }
+
+    /** [listCar] for a caller that must not wait for a file to be read, such as a screen being composed. */
+    fun listCarNow(car: Car): CarLogListing = synchronized(lock) {
+        val unread = mutableListOf<File>()
+        CarLogListing(listCarLocked(car, unread), unread)
+    }
+
+    /** Reads [files] and remembers what they are, outside the store's lock so that no listing waits for it. */
+    fun detect(files: List<File>) {
+        for (file in files) {
+            val key = fileKey(file)
+            if (unindexed[key] == null) unindexed[key] = read(file)
+        }
+    }
+
+    private fun fileKey(file: File) = Triple(file.absolutePath, file.length(), file.lastModified())
+
+    private fun read(file: File): Pair<String, LogFacts> = try {
+        ProjectStore.sha256(file) to LogDetector.inspect(file)
+    } catch (e: Exception) {
+        "" to LogFacts(kind = LogKind.UNKNOWN, reason = "could not be read: ${e.message}")
+    }
+
+    private fun listCarLocked(car: Car, unread: MutableList<File>?): Map<Int, List<StoredLog>> = buildMap {
+        val unassigned = listLocked(car.id, UNASSIGNED_REVISION, unread)
+        if (unassigned.isNotEmpty()) put(UNASSIGNED_REVISION, unassigned)
+        for (rev in car.revisions) {
+            put(rev.number, listLocked(car.id, rev.number, unread))
         }
     }
 
@@ -119,7 +148,8 @@ class RevisionLogStore(private val project: ProjectStore) {
         return list(carId, revision).firstOrNull { it.id == id }
     }
 
-    private fun listLocked(carId: String, revision: Int): List<StoredLog> {
+    /** With [unread] given, a file that would have to be read is added to it instead of being read. */
+    private fun listLocked(carId: String, revision: Int, unread: MutableList<File>? = null): List<StoredLog> {
         val dir = dir(carId, revision)
         val files = dir.listFiles { f ->
             f.isFile &&
@@ -134,8 +164,13 @@ class RevisionLogStore(private val project: ProjectStore) {
             if (entry != null) {
                 StoredLog(carId, revision, file, entry.origin, entry.originalName, entry.addedAt, entry.sha256, entry.facts)
             } else {
-                val key = Triple(file.absolutePath, file.length(), file.lastModified())
-                val (sha, facts) = unindexed.getOrPut(key) { ProjectStore.sha256(file) to LogDetector.inspect(file) }
+                val key = fileKey(file)
+                val known = unindexed[key] ?: if (unread == null) read(file).also { unindexed[key] = it } else null
+                if (known == null) {
+                    unread?.add(file)
+                    return@mapNotNull null
+                }
+                val (sha, facts) = known
                 if (!facts.recognised) null
                 else StoredLog(carId, revision, file, LogOrigin.UNKNOWN, file.name, null, sha, facts)
             }
@@ -213,8 +248,9 @@ class RevisionLogStore(private val project: ProjectStore) {
 
         val destDir = dir(car.id, targetRevision)
         destDir.mkdirs()
-        val destFile = freeName(destDir, existing.name)
-        ProjectStore.copyVerified(existing.file, destFile)
+        // A move that stopped after its copy left the same bytes there: finish it, without a second file.
+        val copied = listLocked(car.id, targetRevision).firstOrNull { it.sha256 == existing.sha256 }?.file
+        val destFile = copied ?: freeName(destDir, existing.name).also { ProjectStore.copyVerified(existing.file, it) }
         val addedAt = existing.addedAt ?: Instant.now().toString()
         val movedEntry = IndexEntry(
             fileName = destFile.name,
@@ -228,7 +264,7 @@ class RevisionLogStore(private val project: ProjectStore) {
             val destIndex = readIndex(destDir)
             writeIndex(destDir, Index(entries = destIndex.entries.filter { it.fileName != destFile.name } + movedEntry))
         } catch (e: Exception) {
-            destFile.delete()
+            if (copied == null) destFile.delete()
             throw if (e is IOException) e else IOException(e.message, e)
         }
 

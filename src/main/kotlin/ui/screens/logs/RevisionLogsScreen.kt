@@ -46,7 +46,9 @@ fun RevisionLogsScreen(car: Car, revision: Int, nav: NavigationState) {
     val logLibrary = rememberCarLogLibrary()
     val changes by logLibrary.changes.collectAsState()
     var messages by remember { mutableStateOf<List<String>>(emptyList()) }
-    val logs = remember(car, revision, changes) { logLibrary.list(car.id, revision) }
+    val listing = remember(car, revision, changes) { logLibrary.listCarCached(car) }
+    val logs = listing.byRevision[revision].orEmpty()
+    val reading = listing.unread.isNotEmpty()
     val rev = car.revisions.firstOrNull { it.number == revision }
     val isUnassigned = revision == RevisionLogStore.UNASSIGNED_REVISION
     val revLabel = RevisionLogStore.revisionLabel(revision)
@@ -90,7 +92,10 @@ fun RevisionLogsScreen(car: Car, revision: Int, nav: NavigationState) {
                     messages.forEach {
                         Text(it, style = typo.bodySmall, color = colors.text2, modifier = Modifier.testTag("revision-logs-result"))
                     }
-                    if (logs.isEmpty()) {
+                    if (reading) {
+                        Text("Reading logs…", style = typo.bodyMedium, color = colors.text2, modifier = Modifier.testTag("revision-logs-reading"))
+                    }
+                    if (logs.isEmpty() && !reading) {
                         Text(
                             "No logs in $revLabel yet. Record one in the Logger or import logs from elsewhere.",
                             style = typo.bodyMedium, color = colors.text2, modifier = Modifier.testTag("revision-logs-empty"),

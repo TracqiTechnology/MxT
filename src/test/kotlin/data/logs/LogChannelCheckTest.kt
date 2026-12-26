@@ -3,6 +3,8 @@ package data.logs
 import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
+import data.parser.me7log.Me7LogParser
+import data.parser.med17log.Med17LogParser
 import data.profile.ConfigurationProfile
 import data.project.Car
 import data.project.CarSetup
@@ -46,8 +48,103 @@ class LogChannelCheckTest {
     )
 
     @Test
+    fun `every column an ME7 page's parser cannot do without is flagged, and no other`() {
+        val source = File("example/me7/logs/me7/log_typical_20200825_141742.csv")
+        val dir = File.createTempFile("channels", "").apply { delete(); mkdirs() }
+        val types = mapOf(
+            LogConsumer.OPEN_LOOP to Me7LogParser.LogType.OPEN_LOOP,
+            LogConsumer.CLOSED_LOOP to Me7LogParser.LogType.CLOSED_LOOP,
+            LogConsumer.LDRPID to Me7LogParser.LogType.LDRPID,
+            LogConsumer.KFVPDKSD to Me7LogParser.LogType.KFVPDKSD,
+            LogConsumer.OPTIMIZER to Me7LogParser.LogType.OPTIMIZER,
+            LogConsumer.PLSOL to Me7LogParser.LogType.PLSOL,
+        )
+        // The time column is in ME7Logger's alias row, and a file without one is not recognised as a log at all.
+        val columns = Me7LogFileContract.Header.entries.filterNot {
+            it == Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER || it == Me7LogFileContract.Header.START_TIME_HEADER
+        }.map { it.defaultHeader }
+        val me7Car = car()
+        try {
+            for (column in columns) {
+                val file = File(dir, "without_$column.csv").apply { writeBytes(withoutColumn(source, column, required = false)) }
+                val log = StoredLog("car-1", 0, file, LogOrigin.IMPORTED, file.name, null, "sha", LogDetector.inspect(file))
+                for ((consumer, type) in types) {
+                    val refused = Me7LogParser().parseLogFile(type, file)[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
+                        .isNullOrEmpty()
+                    val flagged = LogChannelCheck.missingChannels(me7Car, consumer, log)
+                    // tans is used by LDRPID and the Optimizer where logged; their parsers read a file without it.
+                    val optionalTans = column == "tans" && (consumer == LogConsumer.LDRPID || consumer == LogConsumer.OPTIMIZER)
+                    val expected = if (refused || optionalTans) listOf(column) else emptyList()
+                    assertEquals(expected, flagged, "$consumer without $column")
+                }
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `every column a DS1 page's parser cannot do without is flagged, and no other`() {
+        val signals = listOf(
+            "nmot_w", "wdkba", "tvldste_w", "pu_w", "psrg_w", "rl_w", "rlsol_w", "pvds_w", "frm_w", "fra_w",
+            "InjSys_facPrtnPfiTar", "tans",
+        )
+        val dir = File.createTempFile("ds1channels", "").apply { delete(); mkdirs() }
+        val types = mapOf(
+            LogConsumer.LDRPID to Med17LogParser.LogType.LDRPID,
+            LogConsumer.OPTIMIZER to Med17LogParser.LogType.OPTIMIZER,
+            LogConsumer.PLSOL to Med17LogParser.LogType.PLSOL,
+            LogConsumer.FUEL_TRIM to Med17LogParser.LogType.FUEL_TRIM,
+            LogConsumer.DUAL_INJECTION to Med17LogParser.LogType.PFI_SPLIT,
+        )
+        val med17 = car(EcuPlatform.MED17)
+        try {
+            for (removed in signals) {
+                val kept = signals - removed
+                val file = File(dir, "without_$removed.csv").apply {
+                    writeText(
+                        "DS1 firmware:1.0,WUAZZZ8V0JA900001,MED17_1_62,Modified,Last flash:/sd/a.bin\n" +
+                            (listOf("Time(s)") + kept.map { "x($it)(-)" }).joinToString(",") + "\n" +
+                            "0.0," + kept.joinToString(",") { "1.0" } + "\n",
+                    )
+                }
+                val log = StoredLog("car-1", 0, file, LogOrigin.IMPORTED, file.name, null, "sha", LogDetector.inspect(file))
+                for ((consumer, type) in types) {
+                    val refused = runCatching { Med17LogParser().parseLogFile(type, file) }.isFailure
+                    val flagged = LogChannelCheck.missingChannels(med17, consumer, log)
+                    val optionalTans = removed == "tans" && (consumer == LogConsumer.LDRPID || consumer == LogConsumer.OPTIMIZER)
+                    val expected = if (refused || optionalTans) 1 else 0
+                    assertEquals(expected, flagged.size, "$consumer without $removed: $flagged")
+                }
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `tools with readers of their own flag what those readers need`() {
+        fun me7(vararg signals: String) = stored(LogKind.ME7LOGGER_CSV, signals.toList())
+        val me7Car = car()
+        // FKKVS reads nmot, an injection time and the short-term trim, and no load.
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(me7Car, LogConsumer.FKKVS, me7("TimeStamp", "nmot", "te_w", "frm_w")))
+        assertEquals(
+            listOf("ti_b1"),
+            LogChannelCheck.missingChannels(me7Car, LogConsumer.FKKVS, me7("TimeStamp", "nmot", "rl_w", "fr_w")),
+        )
+        // The knock overlay reads ME7Logger's dwkrz or wkrdya columns.
+        assertEquals(
+            emptyList(),
+            LogChannelCheck.missingChannels(me7Car, LogConsumer.KFZW_KNOCK, me7("TimeStamp", "nmot", "rl_w", "wkrdya_1")),
+        )
+        // A MED17 car reads its MxT Logger recordings with the MED17 column names.
+        val recording = stored(LogKind.MXT_LOGGER_CSV, listOf("TIME", "nmot_w", "rl_w", "frm_w", "fra_w"))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(car(EcuPlatform.MED17), LogConsumer.FUEL_TRIM, recording))
+    }
+
+    @Test
     fun `flags missing tans on ME7 and DS1 logs for LDRPID, INTAKE_TEMP, and OPTIMIZER`() {
-        val me7NoTans = stored(LogKind.ME7LOGGER_CSV, listOf("TIME", "nmot", "wdkba", "ldtvm", "pssol_w", "pvdks_w", "pus_w", "rlsol_w", "rl_w"))
+        val me7NoTans = stored(LogKind.ME7LOGGER_CSV, listOf("TIME", "nmot", "wdkba", "ldtvm", "pssol_w", "pvdks_w", "pus_w", "rlsol_w", "rl_w", "gangi"))
         val me7Car = car(EcuPlatform.ME7)
         assertEquals(listOf("tans"), LogChannelCheck.missingChannels(me7Car, LogConsumer.LDRPID, me7NoTans))
         assertEquals(listOf("tans"), LogChannelCheck.missingChannels(me7Car, LogConsumer.INTAKE_TEMP, me7NoTans))
@@ -61,6 +158,9 @@ class LogChannelCheckTest {
                 "Throttle(wdkba) (%)",
                 "WG(tvldste_w) (%)",
                 "Pre-throttle(pvdg1_w) (hPa)",
+                "Boost(psrg_w) (hPa)",
+                "Req boost(pvds_w) (hPa)",
+                "Req load(rlsol_w) (%)",
                 "Baro(pu_w) (hPa)",
                 "Load(rl_w) (%)",
             ),
@@ -103,8 +203,12 @@ class LogChannelCheckTest {
         }
         // This log has plsol_w and no pssol_w, so the Optimizer's parser cannot read it.
         assertEquals(listOf("pssol_w"), LogChannelCheck.missingChannels(med9Car, LogConsumer.OPTIMIZER, log))
-        // Also works even with default ME7 header config because nmot_w is accepted as an alias for nmot.
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(LogHeaderConfig.DEFAULT, LogConsumer.LDRPID, facts.kind, facts.signals))
+        // Without the profile the LDRPID parser looks for nmot and reads no row of this file.
+        assertEquals(listOf("nmot"), LogChannelCheck.missingChannels(LogHeaderConfig.DEFAULT, LogConsumer.LDRPID, facts.kind, facts.signals))
+        assertTrue(
+            Me7LogParser().parseLogFile(Me7LogParser.LogType.LDRPID, file)[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
+                .isNullOrEmpty(),
+        )
     }
 
     @Test

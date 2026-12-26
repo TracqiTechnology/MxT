@@ -2,6 +2,7 @@ package domain.port
 
 import data.logger.LogSession
 import data.logs.CarLogAnalysisSnapshot
+import data.logs.CarLogListing
 import data.logs.ImportResult
 import data.logs.StoredLog
 import data.project.Car
@@ -19,6 +20,12 @@ interface CarLogLibraryRepository {
     val changes: StateFlow<Long>
 
     fun listCar(car: Car): Map<Int, List<StoredLog>>
+    /**
+     * [listCar] without reading any log's content, for a screen being composed. Implementations read the files left
+     * out in the background and bump [changes] when they are in.
+     */
+    fun listCarCached(car: Car): CarLogListing = CarLogListing(listCar(car))
+
     fun list(carId: String, revision: Int): List<StoredLog>
     fun count(carId: String, revision: Int): Int
     fun find(carId: String, logId: String): StoredLog?

@@ -2,6 +2,7 @@ package data.repository
 
 import data.logger.LogSession
 import data.logs.CarLogAnalysisSnapshot
+import data.logs.CarLogListing
 import data.logs.FuelChangeBoundary
 import data.logs.ImportResult
 import data.logs.LogChannelCheck
@@ -55,6 +56,7 @@ class StoreCarLogLibraryRepository(
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val pendingRequests = ConcurrentHashMap<String, RevisionLogAnalyzer.AnalysisRequest>()
+    private val discovering = ConcurrentHashMap.newKeySet<File>()
 
     override val changes: StateFlow<Long> = _changes.asStateFlow()
 
@@ -81,6 +83,25 @@ class StoreCarLogLibraryRepository(
     }
 
     override fun listCar(car: Car): Map<Int, List<StoredLog>> = logStore.listCar(car)
+    override fun listCarCached(car: Car): CarLogListing {
+        val listing = logStore.listCarNow(car)
+        if (listing.unread.isNotEmpty()) scheduleDiscovery(listing.unread)
+        return listing
+    }
+
+    private fun scheduleDiscovery(files: List<File>) {
+        val fresh = files.filter { discovering.add(it) }
+        if (fresh.isEmpty()) return
+        analysisScope.launch {
+            try {
+                logStore.detect(fresh)
+            } finally {
+                discovering.removeAll(fresh.toSet())
+            }
+            bump()
+        }
+    }
+
     override fun list(carId: String, revision: Int): List<StoredLog> = logStore.list(carId, revision)
     override fun count(carId: String, revision: Int): Int = logStore.count(carId, revision)
     override fun find(carId: String, logId: String): StoredLog? = logStore.find(carId, logId)
@@ -108,18 +129,22 @@ class StoreCarLogLibraryRepository(
     }
 
     override fun analysisSnapshot(car: Car): CarLogAnalysisSnapshot {
-        val req = buildAnalysisRequest(car)
+        val listing = listCarCached(car)
+        val req = buildAnalysisRequest(car, listing.byRevision)
         val snapshot = analyzer.peekSnapshot(req)
         if (!snapshot.ready) {
             scheduleAnalysis(req)
         }
         val reading = calibration?.value?.let { it.isReading && it.binParseError == null } == true
-        return snapshot.copy(definitionsPending = reading)
+        // A log still to be read may change what agrees.
+        return snapshot.copy(ready = snapshot.ready && listing.unread.isEmpty(), definitionsPending = reading)
     }
 
-    private fun buildAnalysisRequest(car: Car): RevisionLogAnalyzer.AnalysisRequest {
+    private fun buildAnalysisRequest(
+        car: Car,
+        logsByRev: Map<Int, List<StoredLog>>,
+    ): RevisionLogAnalyzer.AnalysisRequest {
         val refRev = onTheCar(car)?.number ?: defaultRevision(car)?.number
-        val logsByRev = logStore.listCar(car)
         val headerConfig = LogChannelCheck.headerConfigFor(car)
         // Definitions still being read may be the last car's: say nothing about fuel until they are in.
         val calState = calibration?.value?.takeUnless { it.isReading }

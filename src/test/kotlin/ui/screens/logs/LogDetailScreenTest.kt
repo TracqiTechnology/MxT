@@ -3,9 +3,14 @@ package ui.screens.logs
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -116,8 +121,9 @@ class LogDetailScreenTest {
                         .fetchSemanticsNodes().isNotEmpty()
                 }
                 onNodeWithTag("log-used-by-optimizer").assertTextContains("778 WOT rows →", substring = true)
-                // These tools have no WOT count on their page: only what was read is claimed.
-                onNodeWithTag("log-used-by-closed-loop").assertTextContains("7,224 rows read →", substring = true)
+                // These tools have no WOT count on their page: only what was read is claimed. Closed loop's parser
+                // takes no file without the MAF voltage, which this log does not have.
+                onNodeWithTag("log-used-by-closed-loop").assertTextContains("No uhfm_w →", substring = true)
                 onNodeWithTag("log-used-by-kfzw").assertTextContains("7,224 rows read →", substring = true)
                 onNodeWithTag("log-used-by-wdkugdn").assertTextContains("No wnwsrm_w →", substring = true)
 
@@ -232,6 +238,155 @@ class LogDetailScreenTest {
             koinApp.close()
             logLibrary.close()
             controller.close()
+        }
+    }
+
+    private fun writeDs1(name: String, lastFlash: String) = File(tempDir, name).apply {
+        writeText(
+            "DS1 firmware:1.0,WUAZZZ8V0JA900001,MED17_1_62,Modified,Last flash:/sd/$lastFlash\n" +
+                "Time(s),Eng spd(nmot_w) (1/min),Throttle(wdkba) (%),Load(rl_w) (%)\n" +
+                "0.0,3000,99.0,150.0\n0.1,3200,99.0,175.0\n"
+        )
+    }
+
+    private fun otherBin(name: String) = File(tempDir, name).apply {
+        val bytes = me7Bin.readBytes()
+        bytes[0x20] = (bytes[0x20] + 1).toByte()
+        writeBytes(bytes)
+    }
+
+    /** A MED17 car with `stock.bin` as Rev. 0, definitions `old.xdf`. */
+    private fun ds1Car(store: ProjectStore): String {
+        val old = File(tempDir, "old.xdf").apply { writeBytes(me7Xdf.readBytes()) }
+        val stock = File(tempDir, "stock.bin").apply { writeBytes(me7Bin.readBytes()) }
+        return store.createCar(
+            store.addCustomer("You").id, "RS3", EcuPlatform.MED17, stock, CarDefinitions(xdf = old.absolutePath), null, null,
+        ).id
+    }
+
+    private fun showDetail(
+        controller: AppProjectController,
+        logLibrary: StoreCarLogLibraryRepository,
+        logId: String,
+        chooser: FileChooser,
+        block: ComposeUiTest.(NavigationState, reopen: () -> Unit) -> Unit,
+    ) {
+        val koinApp = koinApplication {
+            modules(fakeMxTModule(dispatchers = immediateDispatchers, projects = controller, logLibrary = logLibrary))
+        }
+        try {
+            val nav = NavigationState(initialEcuPlatform = EcuPlatform.MED17, initialCarOpen = true).apply {
+                openCarSection(CarSection.LogDetail(logId))
+            }
+            var opening by mutableStateOf(0)
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin, LocalFileChooser provides chooser) {
+                        MxTTheme(darkTheme = true) {
+                            val car by controller.openCar.collectAsState()
+                            key(opening) {
+                                LogDetailScreen(car!!, (nav.carSection as? CarSection.LogDetail)?.logId ?: logId, nav)
+                            }
+                        }
+                    }
+                }
+                waitForIdle()
+                block(nav) {
+                    opening++
+                    waitForIdle()
+                }
+            }
+        } finally {
+            koinApp.close()
+            logLibrary.close()
+            controller.close()
+        }
+    }
+
+    @Test
+    fun `the Definitions row names the revision its file really comes from`() {
+        val store = ProjectStore(File(tempDir, "store-defs"))
+        val carId = ds1Car(store)
+        val newXdf = File(tempDir, "new.xdf").apply { writeBytes(me7Xdf.readBytes()) }
+        val newDef = store.addDefinition(carId, CarDefinitions(xdf = newXdf.absolutePath))
+        store.importRevision(carId, otherBin("stage2.bin"), "Stage 2", null, onTheCar = true, definitionId = newDef.id)
+        store.setActiveRevision(carId, 1)
+        val controller = AppProjectController(store, dispatchers = immediateDispatchers)
+        controller.openCar(carId)
+        // The car's own definitions are now Rev. 1's.
+        controller.selectRevisionDefinition(1, newDef.id)
+        val logLibrary = StoreCarLogLibraryRepository(controller, dispatchers = immediateDispatchers)
+        val log = assertIs<ImportResult.Imported>(
+            logLibrary.import(controller.openCar.value!!, 0, listOf(writeDs1("unknown.csv", "elsewhere.bin"))).single(),
+        ).log
+
+        showDetail(controller, logLibrary, log.id, QueueChooser(ArrayDeque())) { _, reopen ->
+            // Filed under Rev. 0, from an unknown file: what is shown is borrowed from Rev. 0.
+            onNodeWithTag("log-linked-definitions-how").assertTextEquals("old.xdf")
+            onNodeWithTag("log-linked-definitions-value").assertTextEquals("Borrowed from Rev. 0 for now")
+
+            // Rev. 0 without definitions of its own takes the car's: those are Rev. 1's.
+            store.setRevisionDefinition(carId, 0, null)
+            waitForIdle()
+            reopen()
+            onNodeWithTag("log-linked-definitions-how").assertTextEquals("new.xdf")
+            onNodeWithTag("log-linked-definitions-value").assertTextEquals("Borrowed from Rev. 1 for now")
+
+            // And with no revision that has them, no revision is claimed.
+            store.setRevisionDefinition(carId, 1, null)
+            waitForIdle()
+            reopen()
+            onNodeWithTag("log-linked-definitions-value").assertTextEquals("This car's definitions")
+        }
+    }
+
+    @Test
+    fun `a log that cannot be moved after its BIN was added stays visible as failed and can be moved later`() {
+        val store = ProjectStore(File(tempDir, "store-move"))
+        val carId = ds1Car(store)
+        val stage2 = otherBin("stage2.bin")
+        val controller = AppProjectController(store, dispatchers = immediateDispatchers)
+        controller.openCar(carId)
+        val logLibrary = StoreCarLogLibraryRepository(controller, dispatchers = immediateDispatchers)
+        val log = assertIs<ImportResult.Imported>(
+            logLibrary.import(controller.openCar.value!!, 0, listOf(writeDs1("pull.csv", "stage2.bin"))).single(),
+        ).log
+        // A folder where Rev. 1's log index goes: the BIN is added, then writing the index fails.
+        val blocker = File(store.revisionLogDir(carId, 1), "logs.json")
+        val chooser = object : FileChooser {
+            override fun open(title: String, filter: ((name: String) -> Boolean)?): File {
+                File(blocker, "keep").apply { parentFile.mkdirs(); writeText("x") }
+                return stage2
+            }
+
+            override fun save(title: String, suggestedName: String?): File? = null
+        }
+
+        showDetail(controller, logLibrary, log.id, chooser) { nav, reopen ->
+            onNodeWithTag("log-detail-add-revision").performClick()
+            waitForIdle()
+
+            assertEquals(2, controller.openCar.value!!.revisions.size)
+            assertEquals(1, logLibrary.count(carId, 0))
+            onNodeWithTag("log-detail-add-revision-error").assertExists()
+            onNodeWithTag("log-detail-add-revision").assertDoesNotExist()
+            onNodeWithTag("log-detail-move-log").assertTextContains("Move log into Rev. 1")
+
+            // The way back is still there after leaving the page.
+            reopen()
+            onNodeWithTag("log-detail-move-log").assertTextContains("Move log into Rev. 1")
+
+            blocker.deleteRecursively()
+            onNodeWithTag("log-detail-move-log").performClick()
+            waitForIdle()
+
+            val moved = logLibrary.list(carId, 1).single()
+            assertEquals(0, logLibrary.count(carId, 0))
+            assertEquals(2, controller.openCar.value!!.revisions.size)
+            assertEquals(CarSection.LogDetail(moved.id), nav.carSection)
+            onNodeWithTag("log-detail-add-revision-error").assertDoesNotExist()
+            onNodeWithTag("log-detail-move-log").assertDoesNotExist()
+            onNodeWithTag("log-linked-revision-verdict").assertTextContains("Last-flashed file has the name of Rev. 1's file")
         }
     }
 }

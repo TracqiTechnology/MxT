@@ -268,6 +268,25 @@ class RevisionLogStoreTest {
     }
 
     @Test
+    fun `a move that stopped after the copy is finished by moving again, without a second file`() {
+        val project = ProjectStore(File(root, "p-half"))
+        val car0 = newCar(project)
+        project.importRevision(car0.id, bin, "Second", null, onTheCar = false)
+        val car = project.cars.value.single { it.id == car0.id }
+        val store = RevisionLogStore(project)
+        val log = assertIs<ImportResult.Imported>(store.importOne(car, 0, source)).log
+        // The copy reached Rev. 1; the original was never removed.
+        log.file.copyTo(File(project.revisionLogDir(car.id, 1), log.name))
+
+        val moved = store.moveToRevision(car, log.id, 1)
+
+        assertEquals(listOf(log.name), store.list(car.id, 1).map { it.name })
+        assertEquals(emptyList(), store.list(car.id, 0))
+        assertEquals(log.sha256, sha(moved.file))
+        assertEquals(LogOrigin.IMPORTED, store.list(car.id, 1).single().origin)
+    }
+
+    @Test
     fun `analysisSnapshot is non-blocking, bumps changes when io finishes, and parses unchanged files once`() {
         val project = ProjectStore(File(root, "p-analyze"))
         val car = newCar(project)

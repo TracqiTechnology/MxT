@@ -102,6 +102,8 @@ data class ExcludedRevision(
     val reason: ExclusionReason,
 )
 
+private const val READING_LOGS = "Reading logs…"
+
 /** The logs a tool reads right now: "3 logs from Rev. 326" or "55 logs · 8 revisions". */
 class ToolLogs internal constructor(
     val car: Car,
@@ -147,6 +149,10 @@ class ToolLogs internal constructor(
     val sameFuelRevisions: Set<Int> = emptySet(),
     /** Revisions still being read before the pool is known; 0 when nothing is waited for. */
     val pendingRevisions: Int = 0,
+    /** Log files are still being read, so [logs] may not be all of them. */
+    val readingFiles: Boolean = false,
+    /** How many logs a single-log tool could take of the default revision; 0 when that revision is not pooled. */
+    private val ownEligibleCount: Int = 0,
 ) {
     fun reload() = onReload()
 
@@ -186,9 +192,9 @@ class ToolLogs internal constructor(
             val noun = if (n == 1) "log" else "logs"
             val waiting = defaultEligibleCount
             val where = defaultRevision?.let(::revLabel) ?: "this car"
-            val inDefault = defaultRevision?.let { sameEcuAvailable[it].orEmpty().size } ?: 0
             return when {
-                revisions.isEmpty() && single && inDefault > 1 -> "Pick one of $where's $inDefault logs"
+                revisions.isEmpty() && readingFiles -> READING_LOGS
+                revisions.isEmpty() && single && ownEligibleCount > 1 -> "Pick one of $where's $ownEligibleCount logs"
                 revisions.isEmpty() && single && waiting > 1 -> "Pick one of $waiting logs"
                 revisions.isEmpty() && unread.isNotEmpty() ->
                     "No logs in $where that $toolLabel reads. Not read: ${unreadNames()}. " +
@@ -301,7 +307,8 @@ fun resolveToolLogs(
     val kinds = tool.kinds(car.family)
     val default = logLibrary.defaultRevision(car)?.number
     val choice = logLibrary.getChoice(car.id, tool.key)?.takeIf { it.defaultRevision == default }
-    val all = logLibrary.listCar(car).mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
+    val listing = logLibrary.listCarCached(car)
+    val all = listing.byRevision.mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
     val sameEcuByRev = all.mapValues { (_, list) -> list.filterNot { LogVerdicts.otherEcu(car, it.facts) } }
 
     val snapshot = logLibrary.analysisSnapshot(car)
@@ -344,11 +351,11 @@ fun resolveToolLogs(
         .values
         .flatten()
         .filterNot { LogVerdicts.otherEcu(car, it.facts) }
-    // A single-log tool reads the default revision's only log, else the only log of its pool.
+    // A single-log tool reads the default revision's only log, else the only log of its pool; never one outside it.
+    val own = default?.takeIf { it in defaultRevisions }?.let { sameEcuByRev[it] }.orEmpty()
     val defaultLogs = if (!tool.single) {
         defaultEligibleLogs
     } else {
-        val own = default?.let { sameEcuByRev[it] }.orEmpty()
         own.ifEmpty { defaultEligibleLogs }.takeIf { it.size == 1 }.orEmpty()
     }
     val defaultPickedIds = defaultLogs.map { it.id }.toSet()
@@ -395,7 +402,7 @@ fun resolveToolLogs(
         .filter { it == tool || (tool.step() != null && it.step() == tool.step()) }
         .filter { it.appliesTo(car.family) }
         .flatMapTo(HashSet()) { it.kinds(car.family) }
-    val unread = default?.let { rev -> logLibrary.list(car.id, rev).filter { it.facts.kind !in screenKinds } }.orEmpty()
+    val unread = default?.let { listing.byRevision[it] }.orEmpty().filter { it.facts.kind !in screenKinds }
 
     return ToolLogs(
         car = car,
@@ -422,6 +429,8 @@ fun resolveToolLogs(
         referenceRevision = reference,
         sameFuelRevisions = snapshot.fuelAgreeingRevisions.orEmpty() + listOfNotNull(reference),
         pendingRevisions = pendingRevisions,
+        readingFiles = listing.unread.isNotEmpty(),
+        ownEligibleCount = own.size,
     )
 }
 
@@ -501,9 +510,16 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
                 )
             }
 
-            if (logs.pendingRevisions > 0) {
+            // With no log to show yet, the summary itself says the files are being read.
+            val pending = when {
+                logs.readingFiles -> READING_LOGS.takeIf { logs.logs.isNotEmpty() }
+                logs.pendingRevisions > 0 ->
+                    "Reading ${logs.pendingRevisions} ${if (logs.pendingRevisions == 1) "revision" else "revisions"}…"
+                else -> null
+            }
+            if (pending != null) {
                 Text(
-                    text = "Reading ${logs.pendingRevisions} ${if (logs.pendingRevisions == 1) "revision" else "revisions"}…",
+                    text = pending,
                     style = typo.bodySmall,
                     color = colors.text3,
                     modifier = Modifier.testTag("$tag-pending"),
@@ -615,15 +631,22 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
     val nav = LocalNavigationState.current
     val chooser = LocalFileChooser.current
     val logLibrary = rememberCarLogLibrary()
-    val opened = remember { logs.logs.map { it.id }.toSet() }
-    var picked by remember { mutableStateOf(opened) }
+    // What the tool reads now, which grows while revisions are still being read, with the user's own ticks over it.
+    val current = logs.logs.map { it.id }.toSet()
+    var ticks by remember { mutableStateOf(emptyMap<String, Boolean>()) }
+    val ticked = ticks.filterValues { it }.keys
+    // A single-log tool's pick replaces what it would read.
+    val picked = if (logs.single && ticks.isNotEmpty()) ticked else current.filter { ticks[it] != false }.toSet() + ticked
+    fun pick(next: Set<String>) {
+        ticks = ticks + (next - picked).associateWith { true } + (picked - next).associateWith { false }
+    }
     var messages by remember { mutableStateOf<List<String>>(emptyList()) }
     val changes by logLibrary.changes.collectAsState()
     val car = logs.car
 
     // Re-read after an import made inside the dialog.
     val listing = remember(changes, car, logs.kinds) {
-        logLibrary.listCar(car).mapValues { (_, v) -> v.filter { it.facts.kind in logs.kinds } }
+        logLibrary.listCarCached(car).byRevision.mapValues { (_, v) -> v.filter { it.facts.kind in logs.kinds } }
     }
 
     val allRevsDesc = remember(car.revisions) { car.revisions.sortedByDescending { it.number } }
@@ -696,7 +719,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                     RevisionCheckbox(
                         state = allState,
                         onClick = {
-                            picked = if (allState == ToggleableState.On) emptySet() else selectableAllIds
+                            pick(if (allState == ToggleableState.On) emptySet() else selectableAllIds)
                         },
                         contentDescription = "All revisions",
                         modifier = Modifier.testTag("change-logs-all-check"),
@@ -750,7 +773,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                 if (logs.single) {
                                     if (revLogs.size == 1) {
                                         val id = revLogs.single().id
-                                        picked = if (id in picked) emptySet() else setOf(id)
+                                        pick(if (id in picked) emptySet() else setOf(id))
                                     } else {
                                         expandedRevs = if (isExpanded) expandedRevs - rev.number else expandedRevs + rev.number
                                     }
@@ -758,7 +781,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                     val allIds = revLogs.map { it.id }.toSet()
                                     val sameEcu = revLogs.filterNot { LogVerdicts.otherEcu(car, it.facts) }.map { it.id }.toSet()
                                     val tickable = sameEcu.ifEmpty { allIds }
-                                    picked = if (picked.containsAll(tickable)) picked - allIds else picked + tickable
+                                    pick(if (picked.containsAll(tickable)) picked - allIds else picked + tickable)
                                 }
                             },
                             contentDescription = "${revLabel(rev.number)}, ${revLogs.size} ${if (revLogs.size == 1) "log" else "logs"}",
@@ -845,11 +868,13 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                 RevisionCheckbox(
                                     state = if (logChecked) ToggleableState.On else ToggleableState.Off,
                                     onClick = {
-                                        picked = when {
-                                            logChecked -> picked - log.id
-                                            logs.single -> setOf(log.id)
-                                            else -> picked + log.id
-                                        }
+                                        pick(
+                                            when {
+                                                logChecked -> picked - log.id
+                                                logs.single -> setOf(log.id)
+                                                else -> picked + log.id
+                                            },
+                                        )
                                     },
                                     contentDescription = log.name,
                                     modifier = Modifier.testTag("change-logs-check-${log.id}"),
@@ -915,9 +940,11 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                     val results = logLibrary.import(car, rev.number, files)
                                     messages = results.map { it.summary(rev.number) }
                                     if (!logs.single) {
-                                        picked = picked + results.filterIsInstance<ImportResult.Imported>()
-                                            .filterNot { LogVerdicts.otherEcu(car, it.log.facts) }
-                                            .map { it.log.id }
+                                        pick(
+                                            picked + results.filterIsInstance<ImportResult.Imported>()
+                                                .filterNot { LogVerdicts.otherEcu(car, it.log.facts) }
+                                                .map { it.log.id },
+                                        )
                                     }
                                 }
                             },
@@ -978,7 +1005,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                     onClick = {
                         val default = logs.defaultRevision
                         // Nothing changed: leave the choice as it was, so a tool keeps pooling on its own.
-                        if (default != null && picked != opened) {
+                        if (default != null && picked != current) {
                             if (picked == logs.defaultPickedIds) {
                                 logLibrary.resetChoice(car.id, logs.tool)
                             } else {
