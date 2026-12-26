@@ -266,15 +266,13 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
                 CalibrationMapSlot.KFZW.storageKey,
                 parseFromDisk(r1, defs),
             )!!.second
-            safeClick("kfzw-tab-knock-overlay")
+            safeClick("torque-timing-pill-knock")
             waitUntil(timeoutMillis = WAIT_MS) {
                 onAllNodesWithTag("kfzw-knock-summary", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-            safeClick("kfzw-apply-knock-retard")
-            waitForTag("kfzw-knock-applied-status")
-            safeClick("kfzw-write-button")
+            pressPageWrite()
             confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("kfzw-write-status") == "Written successfully" }
+            waitUntil(timeoutMillis = WAIT_MS) { pageStatus() == "Written successfully" }
             val kfzwAfter = projectFixture!!.storeCalibration.findMapByStorageKey(
                 CalibrationMapSlot.KFZW.storageKey,
                 parseFromDisk(r1, defs),
@@ -294,14 +292,10 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             safeReplace("kfmiop-target-boost-pressure", "3200")
             waitForIdle()
             val beforeMonitor = r1.readBytes()
-            safeClick("kfmiop-write-button")
+            pressPageWrite()
             confirmYes()
-            waitForTag("kfmiop-monitor-warning")
-            assertTrue("KFMI_UM" in tagText("kfmiop-monitor-warning-text"), tagText("kfmiop-monitor-warning-text"))
-            safeClick("kfmiop-monitor-show")
-            safeClick("kfmiop-monitor-write")
-            confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("kfmiop-monitor-status-KFMI_UM") == "KFMI_UM written" }
+            waitUntil(timeoutMillis = WAIT_MS) { pageStatus() == "Written successfully" }
+            // KFMI_UM goes into the file in the same write.
             val raw = RawXdf(xdfCopy)
             raw.tables.first { it.name == "KFMI_UM" }.assertFollows(raw.tables.first { it.name == "KFMIOP" }, beforeMonitor, r1.readBytes(), "R1")
         }
@@ -393,7 +387,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
                     safeClick(variantTag)
                 }
             }
-            waitForTag("kfzwop-write-button")
+            pageWriteButton().assertExists()
         }
     }
 }

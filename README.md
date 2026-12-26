@@ -211,7 +211,7 @@ Each ECU family has its own Calibration and Tools tabs. The table lists supporte
 | **Status** | Stable | Beta | Alpha | Alpha |
 | **Fueling** | Injectors · Closed Loop · Open Loop | Injectors · PFI Share · Fuel Trim | Injectors · Closed Loop · Open Loop | Injectors · Closed Loop · Open Loop |
 | **Air Model** | MAP Sensor · VE Model · Alpha-N | — | VE Model · Alpha-N | Alpha-N |
-| **Torque & Timing** | Torque & Timing (`KFMIOP / KFMIRL`, `KFZWOP / KFZW`) | Torque & Timing (`KFLMIOP / KFLMIRL`, `KFZWOP / KFZW`) | Torque & Timing (`KFMIOP / KFMIRL`, `KFZWOP / KFZW`) | Torque & Timing (`KFMDOPT`, `KFZWOPT / KFZW`) |
+| **Torque & Timing** | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFLMIOP`, `KFLMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFMDOPT`, `KFZWOPT`, `KFZW`) |
 | **Boost** | Signal Chain · Boost Request · Throttle Handoff · Boost Control · Intake Temp | Signal Chain · Boost Request · Boost Control | Signal Chain · Boost Request · Throttle Handoff · Boost Control | Boost Control |
 | **Simulate** | Yes | Yes | Yes | Not yet |
 | **Tools** | Axis Rescaler | Axis Rescaler | Axis Rescaler · A2L → XDF Generator | Axis Rescaler |

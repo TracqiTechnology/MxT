@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasAnyAncestor
@@ -199,11 +200,16 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
         }
     }
 
+    /** The Torque & Timing page's one write button, else as [writeAndWaitForCommit]. */
+    private fun SkikoComposeUiTest.writePageAndWaitForCommit() = commitThrough(pageWriteMatcher and isEnabled())
+
     /** Clicks the Write button matching [buttonTextSubstring], confirms dialog(s), and waits for the BIN commit + BinParser re-read. */
-    private fun SkikoComposeUiTest.writeAndWaitForCommit(buttonTextSubstring: String) {
+    private fun SkikoComposeUiTest.writeAndWaitForCommit(buttonTextSubstring: String) =
+        commitThrough(hasText(buttonTextSubstring, substring = true) and hasClickAction() and isEnabled())
+
+    private fun SkikoComposeUiTest.commitThrough(matcher: SemanticsMatcher) {
         val f = projectFixture!!
         val beforeCommit = f.binWriter.commitCount.value
-        val matcher = hasText(buttonTextSubstring, substring = true) and hasClickAction() and isEnabled()
         waitUntil(timeoutMillis = WAIT_MS) {
             onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
         }
@@ -361,7 +367,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             val kfmiopShownZ = readDisplayedTable("kfmiop-output", kfmiopRows, kfmiopCols)
             val kfmiopShownX = readDisplayedAxis("kfmiop-shared-x", kfmiopCols)
             val kfmiopShownY = readDisplayedAxis("kfmiop-output-y", kfmiopRows)
-            writeAndWaitForCommit("Write KFMIOP")
+            writePageAndWaitForCommit()
 
             val kfmiopDisk = parseMapFromDisk(r1Bin, xdf, kfmiopDef)
             assertTableMatchesDisplayed("ME7 KFMIOP z", kfmiopShownZ, kfmiopDisk, tolerance = 0.05)
@@ -377,7 +383,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             pasteTsvIntoCell(clipboard, "kfmirl-calculated", 0, 1, "14.5\t28.25\n15.0\t29.0")
             val kfmirlDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)).first
             val kfmirlShown = readDisplayedTable("kfmirl-calculated", kfmirlDef.zAxis.rowCount, kfmirlDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFMIOP + KFMIRL")
+            writePageAndWaitForCommit()
 
             val kfmirlDisk = parseMapFromDisk(r1Bin, xdf, kfmirlDef)
             assertTableMatchesDisplayed("ME7 KFMIRL z", kfmirlShown, kfmirlDisk, tolerance = 0.05)
@@ -387,7 +393,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             editCell("kfzwop-calculated", 0, 0, "24.0")
             val kfzwopDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZWOP)).first
             val kfzwopShown = readDisplayedTable("kfzwop-calculated", kfzwopDef.zAxis.rowCount, kfzwopDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFZWOP")
+            writePageAndWaitForCommit()
 
             val kfzwopDisk = parseMapFromDisk(r1Bin, xdf, kfzwopDef)
             assertTableMatchesDisplayed("ME7 KFZWOP z", kfzwopShown, kfzwopDisk, tolerance = 0.76)
@@ -397,7 +403,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             pasteTsvIntoCell(clipboard, "kfzw-calculated", 0, 0, "-3.75\t-1.5\n0.75\t6.0")
             val kfzwDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)).first
             val kfzwShown = readDisplayedTable("kfzw-calculated", kfzwDef.zAxis.rowCount, kfzwDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFZW to Rev. 1")
+            writePageAndWaitForCommit()
 
             val kfzwDisk = parseMapFromDisk(r1Bin, xdf, kfzwDef)
             assertTableMatchesDisplayed("ME7 KFZW z", kfzwShown, kfzwDisk, tolerance = 0.76)
@@ -477,7 +483,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             val kfmiopShownZ = readDisplayedTable("kfmiop-output", kfmiopDef.zAxis.rowCount, kfmiopDef.zAxis.columnCount)
             val kfmiopShownX = readDisplayedAxis("kfmiop-shared-x", kfmiopDef.zAxis.columnCount)
             val kfmiopShownY = readDisplayedAxis("kfmiop-output-y", kfmiopDef.zAxis.rowCount)
-            writeAndWaitForCommit("Write KFLMIOP")
+            writePageAndWaitForCommit()
 
             val kfmiopDisk = parseMapFromDisk(r1Bin, xdf, kfmiopDef)
             assertTableMatchesDisplayed("MED17 KFLMIOP z", kfmiopShownZ, kfmiopDisk, tolerance = 0.06)
@@ -493,7 +499,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             pasteTsvIntoCell(clipboard, "kfmirl-calculated", 0, 1, "16.0\t32.5\n17.5\t34.0")
             val kfmirlDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)).first
             val kfmirlShown = readDisplayedTable("kfmirl-calculated", kfmirlDef.zAxis.rowCount, kfmirlDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFLMIOP + KFLMIRL")
+            writePageAndWaitForCommit()
 
             val kfmirlDisk = parseMapFromDisk(r1Bin, xdf, kfmirlDef)
             assertTableMatchesDisplayed("MED17 KFLMIRL z", kfmirlShown, kfmirlDisk, tolerance = 0.06)
@@ -503,7 +509,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             pasteTsvIntoCell(clipboard, "kfzw-calculated", 0, 0, "-4.5\t-2.25\n1.5\t5.25")
             val kfzwDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)).first
             val kfzwShown = readDisplayedTable("kfzw-calculated", kfzwDef.zAxis.rowCount, kfzwDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFZW to Rev. 1")
+            writePageAndWaitForCommit()
 
             val kfzwDisk = parseMapFromDisk(r1Bin, xdf, kfzwDef)
             assertTableMatchesDisplayed("MED17 KFZW z", kfzwShown, kfzwDisk, tolerance = 0.76)

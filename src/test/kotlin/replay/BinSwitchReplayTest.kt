@@ -102,11 +102,11 @@ class BinSwitchReplayTest : ReplayTestBase() {
 
                 // Typed back to the first file's value and written: it goes to the second file.
                 editCell(CELL, "-10.5")
-                onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 onNodeWithTag("write-confirm-yes").performClick()
                 waitForIdle()
-                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 val written = files.second.readBytes()
                 assertEquals(0xF2, written[OFFSET].toInt() and 0xFF, "byte at 0x11C7A")
                 assertEquals(listOf(OFFSET), SweepOracles.nonChecksumChangedOffsets(asChosen, written), "only that cell's byte")
@@ -174,11 +174,11 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 try {
                     // A write to the first file: the app's re-read of it starts and is held at the parser.
                     editCell(CELL, "-9.75")
-                    onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                    pageWriteButton().assertIsEnabled().performClick()
                     waitForIdle()
                     onNodeWithTag("write-confirm-yes").performClick()
                     waitForIdle()
-                    assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                    assertEquals("Written successfully", pageStatus(), "write status")
                     assertEquals(0xF3, files.first.readBytes()[OFFSET].toInt() and 0xFF, "byte at 0x11C7A")
                     Thread.sleep(1_000)
 
@@ -222,7 +222,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
                     // File > Open Bin (Main.kt), a menu outside MxTApp: the KFZW screen stays open.
                     ReplayHarness.currentFixture().controller.setWorkingBin(files.second)
                     waitFor(10_000) { onAllNodesWithTag(MED9_CELL).fetchSemanticsNodes().isEmpty() }
-                    assertNoPreviousMaps(files.second, MED9_CELL, "kfzw-switch-write-button")
+                    assertNoPreviousMaps(files.second, MED9_CELL)
                 } finally {
                     mutex.unlock()
                 }
@@ -361,14 +361,14 @@ class BinSwitchReplayTest : ReplayTestBase() {
 
     /** The KFZW screen while [chosen] has not been read: its own "no map" state, and nothing to write. */
     private fun ComposeUiTest.assertNoPreviousMaps(
-        chosen: File, cell: String = CELL, writeButton: String = "kfzw-write-button"
+        chosen: File, cell: String = CELL
     ) {
         waitForIdle()
         if (onAllNodesWithTag(cell).fetchSemanticsNodes().isNotEmpty()) {
             fail("'${chosen.name}' is the chosen BIN, but the KFZW tab still shows the previous file's $cell: ${tagText(cell)}")
         }
         onNodeWithText("No map loaded").assertExists()
-        onNodeWithTag(writeButton).assertIsNotEnabled()
+        pageWriteButton().assertIsNotEnabled()
     }
 
     /** Waits for work on the app's background threads to reach the screen. */

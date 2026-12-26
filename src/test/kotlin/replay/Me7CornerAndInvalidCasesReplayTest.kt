@@ -231,7 +231,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
 
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-output-y_cell_0_15")
-            val writeBtn = hasTestTag("kfmiop-write-button")
+            val writeBtn = pageWriteMatcher
 
             // Sub-residual-gas pressures (0, -200, 50 mbar where rlsol <= 0) must disable Write!
             for ((mapP, boostP) in listOf(
@@ -254,7 +254,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3500")
             waitForIdle()
             onNode(writeBtn).assertIsNotEnabled()
-            val status = textUnder("kfmiop-write-status")
+            val status = pageStatus()
             assertTrue("exceeds the maximum encodable" in status, "Overflow refusal must explain torque cap: '$status'")
 
             // Non-monotonic RPM axis refusal at BOTH UI (MapAxis) and binary-quantization (BinWriter) layers:
@@ -274,9 +274,9 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 "Rejected non-monotonic RPM 5500 must not commit to axis"
             )
             editCell("kfmiop-output-y_cell_0_15", "6000.1")
-            clickWrite("kfmiop-write-button")
+            clickPageWrite()
             confirm("Write anyway")
-            val nonMonoStatus = textUnder("kfmiop-write-status")
+            val nonMonoStatus = pageStatus()
             assertTrue(
                 "strictly increasing" in nonMonoStatus,
                 "Quantization-colliding RPM axis (6000.1 -> raw 24000 == 6000) must be refused by BinWriter: '$nonMonoStatus'"

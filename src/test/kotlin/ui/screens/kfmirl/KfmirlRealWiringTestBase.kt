@@ -49,9 +49,8 @@ abstract class KfmirlRealWiringTestBase(
     /** The torque page on its KFMIRL view, with KFMIOP left as the file holds it. */
     @OptIn(ExperimentalTestApi::class)
     protected fun ComposeUiTest.openKfmirl(label: String) {
-        setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIRL) }
         onNodeWithTag("kfmiop-keep").performClick()
-        onNode(hasText(label) and hasClickAction()).performClick()
         waitForIdle()
     }
 

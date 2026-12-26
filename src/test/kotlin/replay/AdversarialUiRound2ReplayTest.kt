@@ -183,8 +183,8 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             // Write on KFZW with a 1x1 scalar assigned must be disabled (never write garbage)
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             waitForIdle()
-            onAllNodes(hasTestTag("kfzw-write-button")).fetchSemanticsNodes().firstOrNull()?.let {
-                onNodeWithTag("kfzw-write-button").assertIsNotEnabled()
+            onAllNodes(pageWriteMatcher).fetchSemanticsNodes().firstOrNull()?.let {
+                pageWriteButton().assertIsNotEnabled()
             }
         }
     }

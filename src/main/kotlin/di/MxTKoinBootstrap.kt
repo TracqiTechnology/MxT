@@ -51,6 +51,7 @@ import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
+import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
 import java.io.Closeable
@@ -143,7 +144,11 @@ fun ProvideCarScope(
  * car scope for isolated screen tests.
  */
 @Composable
-internal inline fun <reified VM : Closeable> rememberCarScopedViewModel(standalonePrefix: String): VM {
+internal inline fun <reified VM : Closeable> rememberCarScopedViewModel(
+    standalonePrefix: String,
+    /** False for a `scoped` ViewModel, which the car scope closes. */
+    closeOnDispose: Boolean = true,
+): VM {
     val koin = LocalMxTKoin.current
     val activeScope = LocalCarScope.current
     val carContext = currentCarContext()
@@ -157,7 +162,7 @@ internal inline fun <reified VM : Closeable> rememberCarScopedViewModel(standalo
     }
     DisposableEffect(viewModel, ownedScope) {
         onDispose {
-            viewModel.close()
+            if (closeOnDispose) viewModel.close()
             if (ownedScope != null && !ownedScope.closed) ownedScope.close()
         }
     }
@@ -199,6 +204,10 @@ fun rememberKfvpdksdViewModel(): KfvpdksdViewModel =
 @Composable
 fun rememberKfzwViewModel(): KfzwViewModel =
     rememberCarScopedViewModel("standalone-kfzw")
+
+@Composable
+fun rememberTorqueTimingViewModel(): TorqueTimingViewModel =
+    rememberCarScopedViewModel("standalone-torquetiming", closeOnDispose = false)
 
 @Composable
 fun rememberKrkteViewModel(): KrkteViewModel =

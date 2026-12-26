@@ -1,5 +1,8 @@
 package ui.screens.replay
 
+import replay.pageBandText
+import replay.pageWriteButton
+import replay.pageWriteMatcher
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
@@ -31,6 +34,8 @@ import org.junit.jupiter.api.Tag
 import replay.ReplayFixtures
 import replay.DraftSessions
 import replay.RawXdf
+import replay.TimingTaken
+import replay.confirmTorqueWrite
 import replay.ReplaySession
 import replay.ReplayTestBase
 import support.PrivateTestData
@@ -79,6 +84,9 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
      * resampled onto the new breakpoints.
      */
     protected abstract val kfmiopAxesShared: Boolean
+
+    /** The band after new targets: every map of the one write, and the button that writes them. */
+    protected abstract val oneWriteBand: String
 
     private companion object {
         /**
@@ -177,41 +185,50 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
      * the dialog exists before Yes is clicked. No sleeps.
      */
     private fun ComposeUiTest.writeThroughScreen(
-        writeButtonTag: String,
-        checkDialog: ComposeUiTest.() -> Unit = {}
+        confirm: ComposeUiTest.() -> Unit
     ) {
-        awaitNode(hasTestTag(writeButtonTag) and isEnabled(), "'$writeButtonTag' to be enabled")
-        val button = onNodeWithTag(writeButtonTag).fetchSemanticsNode().boundsInRoot
+        awaitNode(pageWriteMatcher and isEnabled(), "the page's write button to be enabled")
+        val button = pageWriteButton().fetchSemanticsNode().boundsInRoot
         val window = onRoot().fetchSemanticsNode().boundsInRoot
         assertTrue(
             !button.isEmpty && window.contains(button.center),
-            "'$writeButtonTag' is not laid out inside the ${WINDOW_WIDTH}x$WINDOW_HEIGHT test window " +
+            "the write button is not laid out inside the ${WINDOW_WIDTH}x$WINDOW_HEIGHT test window " +
                 "($button in $window): a click would miss it"
         )
-        onNodeWithTag(writeButtonTag).performClick()
-        awaitNode(hasTestTag("write-confirm-yes"), "the write confirmation after clicking '$writeButtonTag'")
-        checkDialog()
-        onNodeWithTag("write-confirm-yes").performClick()
+        pageWriteButton().performClick()
+        awaitNode(hasTestTag("write-confirm-yes"), "the write confirmation after clicking Write")
+        confirm()
+    }
+
+    /** A write with nothing to warn of: the confirmation's button says Yes. */
+    private fun ComposeUiTest.confirmYes() {
+        onNode(hasTestTag("write-confirm-yes") and hasText("Yes")).performClick()
         waitForIdle()
     }
 
     /**
-     * KFMIOP screen: Write and its confirmation, by test tag. Shared-axis
-     * resample fix: where KFMIOP's breakpoints are shared, #133's single write
-     * confirmation lists exactly the sharers (KFZWOP, KFZWOP2 on 551M);
-     * confirming writes them in the same batch, resampled. Where they are not
-     * shared (404E), the dialog lists none.
+     * KFMIOP: Write and its confirmation. Where its breakpoints are shared (KFZWOP, KFZWOP2 on 551M) the question lists
+     * exactly the sharers, and confirming writes them in the same batch, resampled. Where they are not (404E), the new
+     * target still takes KFZWOP and KFZW onto its load ceiling, with the maps on their breakpoints: returns what those
+     * took, held to the definition.
      */
-    private fun ComposeUiTest.writeKfmiopThroughScreen() =
-        writeThroughScreen("kfmiop-write-button") {
+    private fun ComposeUiTest.writeKfmiopThroughScreen(): TimingTaken? {
+        var taken: TimingTaken? = null
+        writeThroughScreen {
             if (kfmiopAxesShared) {
                 val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
                 // #184: KFMDS is on the same axes in the bundled XDF
-        assertEquals(setOf("KFMDS", "KFZWOP", "KFZWOP2"), listed, "sharers listed by the KFMIOP write dialog")
+                assertEquals(setOf("KFMDS", "KFZWOP", "KFZWOP2"), listed, "sharers listed by the KFMIOP write dialog")
+                val warning = nodeText("shared-axis-warning")
+                assertTrue("shared by 3 other map(s)" in warning && "resampled onto the new breakpoints" in warning, warning)
+                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                waitForIdle()
             } else {
-                onNodeWithTag("shared-axis-affected-list").assertDoesNotExist()
+                taken = confirmTorqueWrite(xdfFixture, { session.fixture.findMap(it)?.first }) { tempBinFile.readBytes() }
             }
         }
+        return taken
+    }
 
     /**
      * The tables the KFMIOP write may change: KFMIOP itself plus, where its axes
@@ -222,7 +239,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         listOf(kfmiopDef()) + if (kfmiopAxesShared) {
             data.writer.BinWriter.sharedAxisSiblings(
                 kfmiopDef(), session.fixture.tables.map { it.first }
-            ) + listOf("MDNORM", "KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP").map { session.shown(it).first } // the torque scale and what is in % of it
+            ) + listOf("MDNORM", "KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP", "KFMI_UM", "KFZW_UM").map { session.shown(it).first } // the torque scale, what is in % of it, and the monitor's copies
         } else emptyList()
 
     private fun kfmiopDef(): TableDefinition = session.shown(kfmiopTitle).first
@@ -273,18 +290,28 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
 
     protected fun oneWritePutsBothMapsInTheFileFlow() {
         var kfmiopShown = ""
+        var timingTaken: TimingTaken? = null
         screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
             typeRaisedTargets()
             kfmiopShown = textOf("kfmiop-output-cell-0-$lastCol")
             assertTrue(
                 abs(kfmiopShown.toDouble() - stockAnchorLastCol) > 0.05,
                 "anti-vacuity: calculated $kfmiopShown must differ from hand-decoded stock $stockAnchorLastCol"
             )
-            onNodeWithText("Write $kfmiopLabel + $kfmirlLabel to Rev. 1").assertExists()
-            writeKfmiopThroughScreen()
+            // The band names every map of the one write.
+            val band = pageBandText()
+            assertEquals(oneWriteBand, band, "the band names every map of the write")
+            timingTaken = writeKfmiopThroughScreen()
         }
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables() + kfmirlDef())
+        val expectedBefore = timingTaken?.let { taken ->
+            File.createTempFile("timing_", ".bin").also { it.deleteOnExit(); it.writeBytes(taken.into(stockBinFile.readBytes())) }
+        } ?: stockBinFile
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(expectedBefore, tempBinFile, kfmiopWriteTables() + kfmirlDef())
+        // The monitor's copies of KFMIOP and of the optimal timing went with it, by the file's own definition.
+        if (kfmiopAxesShared) {
+            replay.Me7SessionW5.withMonitors(tempBinFile.readBytes(), xdfFixture, stockBinFile.readBytes(), tempBinFile.readBytes())
+        }
         // Shared-axis resample fix: on ME7 the confirmed batch rewrote the
         // sharers' z data (resampled onto the moved breakpoints).
         for (written in kfmiopWriteTables().drop(1) + kfmirlDef()) {
@@ -300,7 +327,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         // Bug #13: opened again, the page shows what it wrote, not a second rescale of it.
         session.awaitShownMatchesDisk(listOf(kfmiopDef(), kfmirlDef()))
         screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
             waitForIdle()
             assertEquals(kfmiopShown.toDouble(), textOf("kfmiop-output-cell-0-$lastCol").toDouble(), 0.05, "$kfmiopLabel after its own write")
         }
@@ -310,7 +337,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
 
     protected fun editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAloneFlow() {
         screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
             typeRaisedTargets()
             val firstRpm = textOf("kfmiop-output-y_cell_0_0").toDouble() + 24.0
             editCell("kfmiop-output-y_cell_0_0", "%.2f".format(java.util.Locale.ROOT, firstRpm))
@@ -329,12 +356,15 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
 
         val before = tempBinFile.copyTo(File.createTempFile("both_", ".bin").also { it.deleteOnExit() }, overwrite = true)
         screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
             onNodeWithTag("kfmiop-keep").performClick()
             view(kfmirlLabel)
             editCell("kfmirl-calculated-cell-3-4", "112")
             onNodeWithText("Write $kfmirlLabel to Rev. 1").assertExists()
-            writeThroughScreen("kfmiop-write-button") { onNodeWithTag("shared-axis-affected-list").assertDoesNotExist() }
+            writeThroughScreen {
+                onNodeWithTag("shared-axis-affected-list").assertDoesNotExist()
+                confirmYes()
+            }
         }
         assertEquals(112.0, edited(), 0.0235)
         BinaryDiffHelper.assertOnlyExpectedBytesChanged(before, tempBinFile, listOf(kfmirlDef()))
@@ -348,7 +378,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         val otherBin = File.createTempFile("handoff_other_", ".bin")
         try {
             screenVisit {
-                setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+                setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
                 view(kfmirlLabel)
                 val calculated = textOf("kfmirl-calculated-cell-3-4")
                 editCell("kfmirl-calculated-cell-3-4", "111")
@@ -392,6 +422,7 @@ class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val lastCol = 13
     override val stockAnchorLastCol = 68.37921142578125
     override val kfmiopAxesShared = false // 404E KFMIOP's axes are not shared
+    override val oneWriteBand = "KFLMIOP · KFLMIRL · KFZWOP · KFZW Write 4 maps to Rev. 1 WRITE 4 MAPS TO REV. 1"
 
     @Test
     fun oneWritePutsBothMapsInTheFile() = oneWritePutsBothMapsInTheFileFlow()
@@ -421,6 +452,8 @@ class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val lastCol = 10
     override val stockAnchorLastCol = 55.755462
     override val kfmiopAxesShared = true // KFZWOP/KFZWOP2 share 0x162E8 / 0x12B04
+    override val oneWriteBand = "KFMIOP · KFMIRL · KFMDS · KFMRES · KFMRESK · KFDMDARO · KFDMDADP · MDNORM · KFMI_UM · " +
+        "KFZWOP · KFZWOP2 · KFZW_UM Write 12 maps to Rev. 1 WRITE 12 MAPS TO REV. 1"
 
     @Test
     fun oneWritePutsBothMapsInTheFile() = oneWritePutsBothMapsInTheFileFlow()

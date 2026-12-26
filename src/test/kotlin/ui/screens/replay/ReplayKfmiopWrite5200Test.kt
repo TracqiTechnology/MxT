@@ -5,6 +5,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
@@ -42,9 +43,11 @@ class ReplayKfmiopWrite5200Test : Med17RealWiringTestBase() {
         val preWriteHash = sha256(tempBinFile)
 
         runDesktopComposeUiTest(width = 1600, height = 1200) {
-            setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            typeKfmiopTargetBoost("5200")
+            onNode(androidx.compose.ui.test.hasTestTag("kfmiop-target-map-pressure")).performTextReplacement("3500")
+            onNode(androidx.compose.ui.test.hasTestTag("kfmiop-target-boost-pressure")).performTextReplacement("5200")
+            waitForIdle()
 
             val shown = onAllNodes(hasText("exceeds the maximum encodable", substring = true), useUnmergedTree = true)
                 .fetchSemanticsNodes()
@@ -64,7 +67,7 @@ class ReplayKfmiopWrite5200Test : Med17RealWiringTestBase() {
             assertFalse("more)" in reason || "…" in reason, "the cell list must not be truncated: $reason")
             assertFalse("capped" in reason, "nothing is capped any more")
 
-            onNode(hasText("Write KFLMIOP + KFLMIRL to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write", substring = true) and hasClickAction()).assertIsNotEnabled()
         }
 
         assertEquals(preWriteHash, sha256(tempBinFile), "a refused write must leave the BIN byte-identical")

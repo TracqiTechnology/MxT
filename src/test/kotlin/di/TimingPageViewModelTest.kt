@@ -52,7 +52,7 @@ class TimingPageViewModelTest {
         fun written(name: String): Map3d = writer.writtenBatches.last().second.single { it.first.tableName == name }.second
     }
 
-    private inline fun <reified VM : Any> page(tmp: File, slot: CalibrationMapSlot, family: EcuPlatform, vararg tables: Table, crossinline check: Page.(VM) -> Unit) = runTest {
+    private inline fun page(tmp: File, slot: CalibrationMapSlot, family: EcuPlatform, vararg tables: Table, crossinline check: Page.(ui.screens.torquetiming.TorqueTimingViewModel) -> Unit) = runTest {
         val bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(64)) }
         val cal = FakeCalibrationRepository(CalibrationState(tables = tables.toList(), tableDefinitions = tables.map { it.first }, binFile = bin, mapSource = bin))
         cal.assignSlot(slot, tables[0])
@@ -65,7 +65,7 @@ class TimingPageViewModelTest {
         try {
             val ctx = CarContext.forPlatform(family)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "timing-page")
-            Page(this, cal, writer, logs).check(scope.get<VM> { parametersOf(ctx) })
+            Page(this, cal, writer, logs).check(scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { parametersOf(ctx) })
             scope.close()
         } finally {
             koinApp.close()
@@ -88,14 +88,15 @@ class TimingPageViewModelTest {
 
     @Test
     fun `paste and reset on KFZW2 leave KFZW alone`(@TempDir tmp: File) =
-        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), table("KFZW2", switched, 0x140), kfmiop) { vm ->
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), table("KFZW2", switched, 0x140), kfmiop) { ttVm ->
+            val vm = ttVm.kfzw!!
             vm.updateSingleCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
             vm.showSwitched(true)
             assertNull(vm.pasteSingleMap(flat(5.0)))
             assertEquals(flat(5.0).cells(), vm.uiState.value.switched!!.output.cells())
             assertEquals(listOf(30.0, 18.0, 12.0), vm.uiState.value.outputKfzw.cells()[0], "KFZW keeps what was typed")
-            vm.requestSingleWrite()
-            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             assertEquals(flat(5.0).cells(), written("KFZW2").cells())
             assertEquals(listOf(30.0, 18.0, 12.0), written("KFZW").cells()[0])
 
@@ -110,7 +111,8 @@ class TimingPageViewModelTest {
 
     @Test
     fun `paste and reset on KFZWOP2 leave KFZWOP alone`(@TempDir tmp: File) =
-        page<KfzwopViewModel>(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.ME7, table("KFZWOP", atRest, 0x120), table("KFZWOP2", switched, 0x140), kfmiop) { vm ->
+        page(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.ME7, table("KFZWOP", atRest, 0x120), table("KFZWOP2", switched, 0x140), kfmiop) { ttVm ->
+            val vm = ttVm.kfzwop!!
             vm.updateCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
             vm.showSwitched(true)
             assertNull(vm.pasteMap(flat(5.0)))
@@ -130,13 +132,15 @@ class TimingPageViewModelTest {
     @Test
     fun `typed timing does not go to another map that holds the same values`(@TempDir tmp: File) {
         val other = table("KFZW copy", atRest, 0x920, axes = 0x900)
-        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), other, kfmiop) { vm ->
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), other, kfmiop) { ttVm ->
+            val vm = ttVm.kfzw!!
             vm.updateSingleCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
             vm.selectKfzwMap(other.first)
             assertEquals("KFZW copy", vm.uiState.value.kfzwMapName)
             assertEquals(atRest.cells(), vm.uiState.value.outputKfzw.cells())
         }
-        page<KfzwopViewModel>(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.ME7, table("KFZWOP", atRest, 0x120), other, kfmiop) { vm ->
+        page(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.ME7, table("KFZWOP", atRest, 0x120), other, kfmiop) { ttVm ->
+            val vm = ttVm.kfzwop!!
             vm.updateCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
             vm.selectKfzwopMap(other.first)
             assertEquals("KFZW copy", vm.uiState.value.kfzwopMapName)
@@ -146,7 +150,8 @@ class TimingPageViewModelTest {
 
     @Test
     fun `typed timing stays when a draft of the same revision is opened`(@TempDir tmp: File) =
-        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { vm ->
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { ttVm ->
+            val vm = ttVm.kfzw!!
             vm.updateSingleCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
             val draft = File(tmp, "r2.bin").apply { writeBytes(ByteArray(64)) }
             cal.updateState { it.copy(binFile = draft, mapSource = draft) }
@@ -154,16 +159,44 @@ class TimingPageViewModelTest {
         }
 
     @Test
+    fun `cells typed for a MED17 mode do not go into another file's map`(@TempDir tmp: File) {
+        val native = table("Opt model ref ignition", atRest, 0x120, axes = 0x100)
+        val gdi = table("Opt model ref ignition BDE op", switched, 0x180, axes = 0x160)
+        page(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.MED17, native, gdi, kfmiop) { ttVm ->
+            val vm = ttVm.kfzwop!!
+            fun output(mode: String) = vm.uiState.value.med17ModeOutputs.getValue(mode).second.zAxis[0][0]
+            fun openFile(vararg maps: Table) {
+                val file = File(tmp, "r${cal.state.value.binFile!!.name.filter(Char::isDigit).toInt() + 1}.bin").apply { writeBytes(ByteArray(64)) }
+                cal.updateState { it.copy(tables = maps.toList() + kfmiop, binFile = file, mapSource = file) }
+                cal.assignSlot(CalibrationMapSlot.KFZWOP, maps.single { it.first == vm.uiState.value.kfzwopPair!!.first })
+            }
+            vm.updateCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
+            vm.selectMed17Mode("GDI", gdi.first)
+            vm.updateCalculated(vm.uiState.value.calculated!!.typed(0, 0, 31.0))
+            openFile(native, gdi)
+            assertEquals(listOf(30.0, 31.0), listOf("Native", "GDI").map(::output), "a draft of the same revision")
+
+            openFile(native.first to flat(10.0), gdi)
+            assertEquals(listOf(10.0, 31.0), listOf("Native", "GDI").map(::output), "Native is another map now")
+            openFile(native.first to flat(10.0), gdi.first to flat(11.0))
+            assertEquals(listOf(10.0, 11.0), listOf("Native", "GDI").map(::output))
+            nothingToWrite(ttVm)
+        }
+    }
+
+    @Test
     fun `the file's rpm axis typed back after a paste is the axis that is written`(@TempDir tmp: File) =
-        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { vm ->
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { ttVm ->
+            val vm = ttVm.kfzw!!
             // Rows of 10 and 20 degrees at 3000 and 5000 rpm.
             assertNull(vm.pasteSingleMap(Map3d(load, arrayOf(3000.0, 5000.0), arrayOf(Array(3) { 10.0 }, Array(3) { 20.0 }))))
             vm.updateSingleYAxis(arrayOf(arrayOf(4000.0, 5000.0)))
             assertEquals(listOf(15.0, 20.0), vm.uiState.value.outputKfzw.cells().map { it[0] }, "4000 rpm is halfway")
             vm.updateSingleYAxis(arrayOf(rpm.copyOf()))
             assertEquals(rpm.toList(), vm.uiState.value.outputKfzw!!.yAxis.toList())
-            vm.requestSingleWrite()
-            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            vm.updateSingleCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             assertEquals(rpm.toList(), written("KFZW").yAxis.toList())
         }
 
@@ -171,7 +204,8 @@ class TimingPageViewModelTest {
 
     @Test
     fun `knock is not taken out while the logs are being read again`(@TempDir tmp: File) =
-        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { vm ->
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { ttVm ->
+            val vm = ttVm.kfzw!!
             logs.nextKfzwKnockOverlay = knock(3.0)
             vm.refreshKnockOverlay(listOf(File("pull.csv")))
             scope.advanceUntilIdle()
@@ -197,7 +231,8 @@ class TimingPageViewModelTest {
 
     @Test
     fun `knock found for KFZW alone is not used once the definition brings KFZW2`(@TempDir tmp: File) =
-        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { vm ->
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { ttVm ->
+            val vm = ttVm.kfzw!!
             logs.nextKfzwKnockOverlay = knock(3.0)
             vm.refreshKnockOverlay(listOf(File("pull.csv")))
             scope.advanceUntilIdle()
@@ -213,10 +248,396 @@ class TimingPageViewModelTest {
     private val ethanol = table("KFZW Ethanol 0", switched, 0x420, axes = 0x400)
 
     private fun switchPage(tmp: File, vararg maps: Table, check: Page.(KfzwViewModel) -> Unit) =
-        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, *maps, scalarKfmiop) { vm ->
+        switchTorquePage(tmp, *maps) { check(it.kfzw!!) }
+
+    private fun switchTorquePage(tmp: File, vararg maps: Table, check: Page.(ui.screens.torquetiming.TorqueTimingViewModel) -> Unit) =
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, *maps, scalarKfmiop) { ttVm ->
+            val vm = ttVm.kfzw!!
             cal.replaceAllKfzwSwitchMaps(maps.map { it.first })
             assertTrue(vm.uiState.value.useMultiSwitchMode)
-            check(vm)
+            check(ttVm)
+        }
+
+    private val ds1Name = "Ignition GDI ex cam control/std valve lift (MAIN)"
+    private val ds1Gas = table("$ds1Name Gasoline 0", atRest, 0x320, axes = 0x300)
+    private val ds1Ethanol = table("$ds1Name Ethanol 0", switched, 0x420, axes = 0x400)
+
+    @Test
+    fun `ds1 knock is pulled from the cells of the load axis being written`(@TempDir tmp: File) = switchTorquePage(tmp, ds1Gas, ds1Ethanol) { ttVm ->
+        val vm = ttVm.kfzw!!
+        vm.updateSwitchTargetMaxLoad("300") // the load axis 50, 100, 150 becomes 50, 175, 300
+        val before = vm.uiState.value.switchOutputs.getValue(0).second
+        assertEquals(300.0, before.xAxis.last(), 1e-9)
+        // Knock at 80 % load: nearest 100 % on the file's axis (column 1), nearest 50 % on the one written (column 0).
+        val log = File(tmp, "ds1.csv").apply {
+            writeText(
+                "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
+                    (0 until 10).joinToString("") { "${it / 10.0},5000,80,-3,0,10\n" }
+            )
+        }
+        vm.refreshKnockOverlay(listOf(log))
+        scope.advanceUntilIdle()
+        ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+        ttVm.requestWrite()
+        assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+
+        val after = written("$ds1Name Gasoline 0")
+        assertEquals(before.zAxis[1][0] - 3.0, after.zAxis[1][0], 1e-9, "the cell the knock was logged in")
+        assertEquals(before.zAxis[1][1], after.zAxis[1][1], 1e-9)
+    }
+
+    private val ds1Gas2 = table("$ds1Name Gasoline 2", atRest, 0x520, axes = 0x500)
+
+    /** A pull at 5000 rpm and 100 % load with 3 degrees of knock, run on map switch position [switch]. */
+    private fun ds1Pull(tmp: File, switch: Int) = File(tmp, "switch$switch.csv").apply {
+        writeText(
+            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
+                (0 until 10).joinToString("") { "${it / 10.0},5000,100,-3,$switch,10\n" }
+        )
+    }
+
+    /** The switch positions the picker shows ticked. */
+    private fun KfzwViewModel.ticked() = uiState.value.run { selectedKnockSwitches.ifEmpty { loggedDs1Switches.toSet() } }
+
+    @Test
+    fun `ds1 knock from replaced logs goes to the switch they ran on, not the one the old logs ran on`(@TempDir tmp: File) =
+        switchTorquePage(tmp, ds1Gas, ds1Gas2, ds1Ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            vm.refreshKnockOverlay(listOf(ds1Pull(tmp, 0)))
+            scope.advanceUntilIdle()
+            assertEquals(setOf(0), vm.ticked())
+            vm.refreshKnockOverlay(listOf(ds1Pull(tmp, 2)))
+            scope.advanceUntilIdle()
+            assertEquals(setOf(2), vm.ticked())
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+
+            assertEquals(listOf("$ds1Name Gasoline 2"), writer.writtenBatches.last().second.map { it.first.tableName })
+            assertEquals(listOf(28.0, 17.0, 14.0), written("$ds1Name Gasoline 2").cells()[1])
+        }
+
+    @Test
+    fun `a switch ticked for one set of logs stays while they are read again and is dropped with them`(@TempDir tmp: File) =
+        switchTorquePage(tmp, ds1Gas, ds1Gas2, ds1Ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            val first = listOf(ds1Pull(tmp, 0))
+            vm.refreshKnockOverlay(first)
+            scope.advanceUntilIdle()
+            vm.toggleKnockSwitch(2)
+            scope.advanceUntilIdle()
+            assertEquals(setOf(0, 2), vm.ticked())
+            // A reread of the same logs, and the moment in which the page has none yet.
+            vm.refreshKnockOverlay(emptyList())
+            vm.refreshKnockOverlay(first)
+            scope.advanceUntilIdle()
+            assertEquals(setOf(0, 2), vm.ticked())
+
+            vm.refreshKnockOverlay(listOf(ds1Pull(tmp, 4)))
+            scope.advanceUntilIdle()
+            assertEquals(setOf(4), vm.ticked())
+        }
+
+    /** A scalar KFMIOP past the end of the timing maps' load axis, as a DS1 torque limit is. */
+    private val torqueLimit: Table = fakeTableDef("KFMIOP", "Scalar", "%", rows = 1, cols = 1) to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(465.0)))
+
+    private fun Page.nothingToWrite(ttVm: ui.screens.torquetiming.TorqueTimingViewModel) {
+        for (pill in ui.screens.torquetiming.TorqueTimingPill.entries) {
+            ttVm.selectPill(pill)
+            scope.advanceUntilIdle()
+            ttVm.requestWrite()
+            scope.advanceUntilIdle()
+            assertTrue(ttVm.uiState.value.pendingWrite == null, "$pill has something to write: ${ttVm.uiState.value.pendingWrite}")
+        }
+    }
+
+    @Test
+    fun `a single-value KFMIOP moves no timing axis until it is changed`(@TempDir tmp: File) {
+        val kfzw = table("KFZW", atRest, 0x120)
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, kfzw, torqueLimit) { ttVm ->
+            val vm = ttVm.kfzw!!
+            scope.advanceUntilIdle()
+            assertEquals(load.toList(), vm.uiState.value.outputKfzw!!.xAxis.toList(), "opened on the file's load axis")
+            nothingToWrite(ttVm)
+
+            ttVm.updateEditedScalarValue("300")
+            scope.advanceUntilIdle()
+            assertEquals(300.0, vm.uiState.value.outputKfzw!!.xAxis.last(), 1e-9, "a changed scalar is their load target")
+        }
+    }
+
+    @Test
+    fun `a target leaves a load axis that two timing maps read with different lengths, and KFMIOP is still written`(@TempDir tmp: File) {
+        // One definition of an MED9 reads the 12 points of an axis with 11 for KFZWOP: each map would follow the target
+        // by its own calculation into the same bytes.
+        val kfzwop = table("KFZWOP", atRest, 0x120)
+        val longer = arrayOf(50.0, 100.0, 150.0, 170.0)
+        val kfzw: Table = fakeTableDef("KFZW", "KFZW", "deg", rows = 2, cols = 4, xAddress = 0x100, yAddress = 0x110, zAddress = 0x140) to
+            Map3d(longer, rpm, Array(2) { Array(4) { 10.0 } })
+        page(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.ME7, kfzwop, kfzw, torqueLimit) { ttVm ->
+            cal.assignSlot(CalibrationMapSlot.KFZW, kfzw)
+            scope.advanceUntilIdle()
+            ttVm.updateEditedScalarValue("300")
+            scope.advanceUntilIdle()
+            assertEquals(load.toList(), ttVm.kfzwop!!.uiState.value.outputKfzwop!!.xAxis.toList())
+            assertEquals(longer.toList(), ttVm.kfzw!!.uiState.value.outputKfzw!!.xAxis.toList())
+
+            ttVm.requestWrite()
+            val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
+            assertTrue("KFZWOP reads it with 3 points and KFZW with 4" in pending.toString(), pending.toString())
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            assertEquals(listOf("KFMIOP"), writer.writtenBatches.last().second.map { it.first.tableName })
+        }
+    }
+
+    @Test
+    fun `a load axis in a timing map that nobody typed and KFMIOP did not bring is not written`(@TempDir tmp: File) {
+        val kfzwop = table("KFZWOP", atRest, 0x120, axes = 0x300)
+        val kfzw = table("KFZW", atRest, 0x140)
+        page(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.ME7, kfzwop, kfzw, kfmiop) { ttVm ->
+            cal.assignSlot(CalibrationMapSlot.KFZW, kfzw)
+            scope.advanceUntilIdle()
+            // What a target taken back too late leaves behind: a stretched axis, with KFMIOP as the file has it.
+            ttVm.kfzwop!!.applyTargetLoad(180.0)
+            ttVm.kfzw!!.applyTargetLoad(180.0)
+            scope.advanceUntilIdle()
+            nothingToWrite(ttVm)
+
+            ttVm.kfzwop!!.applyTargetLoad(180.0)
+            ttVm.kfzwop!!.updateCalculated(Map3d(load, rpm, atRest).typed(0, 0, 30.0))
+            scope.advanceUntilIdle()
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            assertEquals(listOf("KFZWOP"), writer.writtenBatches.last().second.map { it.first.tableName })
+            assertEquals(load.toList(), written("KFZWOP").xAxis.toList())
+            assertEquals(30.0, written("KFZWOP").zAxis[0][0])
+        }
+    }
+
+    @Test
+    fun `ds1 switch maps stand on the file's axis under a single-value KFMIOP, and knock moves none`(@TempDir tmp: File) =
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, ds1Gas, ds1Ethanol, torqueLimit) { ttVm ->
+            val vm = ttVm.kfzw!!
+            cal.replaceAllKfzwSwitchMaps(listOf(ds1Gas.first, ds1Ethanol.first))
+            scope.advanceUntilIdle()
+            assertEquals(load.toList(), vm.uiState.value.switchOutputs.getValue(0).second.xAxis.toList(), "opened on the file's load axis")
+            nothingToWrite(ttVm)
+
+            readKnock(vm, ds1Pull(tmp, 0))
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            assertEquals(listOf("$ds1Name Gasoline 0"), writer.writtenBatches.last().second.map { it.first.tableName })
+            val written = written("$ds1Name Gasoline 0")
+            assertEquals(load.toList(), written.xAxis.toList(), "a knock write moves no axis")
+            assertEquals(listOf(atRest[0].toList(), listOf(28.0, 17.0, 14.0)), written.cells())
+
+            ttVm.updateEditedScalarValue("300")
+            scope.advanceUntilIdle()
+            assertEquals(300.0, vm.uiState.value.switchOutputs.getValue(0).second.xAxis.last(), 1e-9, "a changed scalar is their load target")
+        }
+
+    @Test
+    fun `ds1 knock is not written on the load axis of a KFMIOP target that is not written itself`(@TempDir tmp: File) =
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, ds1Gas, ds1Ethanol, torqueLimit) { ttVm ->
+            val vm = ttVm.kfzw!!
+            cal.replaceAllKfzwSwitchMaps(listOf(ds1Gas.first, ds1Ethanol.first))
+            ttVm.updateEditedScalarValue("300")
+            scope.advanceUntilIdle()
+            readKnock(vm, ds1Pull(tmp, 0))
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+            ttVm.requestWrite()
+            assertNull(ttVm.uiState.value.pendingWrite, "the switch map would go to the new load axis alone")
+
+            ttVm.updateEditedScalarValue("465")
+            scope.advanceUntilIdle()
+            readKnock(vm, ds1Pull(tmp, 0))
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            val written = written("$ds1Name Gasoline 0")
+            assertEquals(load.toList(), written.xAxis.toList())
+            assertEquals(listOf(atRest[0].toList(), listOf(28.0, 17.0, 14.0)), written.cells())
+        }
+
+    @Test
+    fun `a load axis typed on the switch maps after the target stays when one of them is removed`(@TempDir tmp: File) =
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, gas, ethanol, torqueLimit) { ttVm ->
+            val vm = ttVm.kfzw!!
+            cal.replaceAllKfzwSwitchMaps(listOf(gas.first, ethanol.first))
+            ttVm.updateEditedScalarValue("300")
+            scope.advanceUntilIdle()
+            val typed = arrayOf(60.0, 120.0, 250.0)
+            vm.updateSwitchXAxis(arrayOf(typed.copyOf()))
+
+            vm.removeSwitchMap(1)
+            scope.advanceUntilIdle()
+            assertEquals(listOf(typed.toList()), vm.uiState.value.switchOutputs.values.map { it.second.xAxis.toList() })
+
+            ttVm.updateEditedScalarValue("320")
+            scope.advanceUntilIdle()
+            assertEquals(320.0, vm.uiState.value.switchOutputs.getValue(0).second.xAxis.last(), 1e-9, "a new target is followed again")
+        }
+
+    @Test
+    fun `the switch map that comes first after another is removed stands on the target's load axis`(@TempDir tmp: File) =
+        page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, gas, ethanol, torqueLimit) { ttVm ->
+            val vm = ttVm.kfzw!!
+            cal.replaceAllKfzwSwitchMaps(listOf(gas.first, ethanol.first))
+            ttVm.updateEditedScalarValue("300")
+            scope.advanceUntilIdle()
+            vm.updateSwitchXAxis(arrayOf(arrayOf(60.0, 120.0, 250.0)))
+
+            vm.removeSwitchMap(0)
+            scope.advanceUntilIdle()
+            assertEquals(listOf(50.0, 175.0, 300.0), vm.uiState.value.switchOutputs.values.single().second.xAxis.toList())
+        }
+
+    /** A pull of knock at 5000 rpm and 100 % load on map switch [positions], on a blend of [ethanol] %. */
+    private fun ds1Blend(tmp: File, ethanol: Int, vararg positions: Int) = File(tmp, "e$ethanol-${positions.joinToString("-")}.csv").apply {
+        writeText(
+            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
+                positions.joinToString("") { switch -> (0 until 10).joinToString("") { "${it / 10.0},5000,100,-3,$switch,$ethanol\n" } }
+        )
+    }
+
+    @Test
+    fun `knock logged on a switch without a table goes into no other switch's table`(@TempDir tmp: File) =
+        switchTorquePage(tmp, ds1Gas, ds1Gas2, ds1Ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+            readKnock(vm, ds1Blend(tmp, 10, 4))
+            ttVm.requestWrite()
+            assertTrue(ttVm.uiState.value.pendingWrite == null, "switch 4 has no table: ${ttVm.uiState.value.pendingWrite}")
+            assertEquals("KFZW for map switch 4 is not in this definition", ttVm.uiState.value.knockSummary.missing)
+            assertEquals(listOf(0, 2), vm.uiState.value.ds1TableSwitches, "the picker offers the switches with a table")
+
+            readKnock(vm, ds1Blend(tmp, 10, 2, 4))
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            assertEquals(listOf("$ds1Name Gasoline 2"), writer.writtenBatches.last().second.map { it.first.tableName })
+            assertEquals("KFZW for map switch 4 is not in this definition", ttVm.uiState.value.knockSummary.missing)
+        }
+
+    /** Pulls at 5000 rpm and 100 % load: 3 degrees of knock on switch [knocking], none on [quiet]. */
+    private fun ds1KnockAndQuiet(tmp: File, knocking: Int, quiet: Int) = File(tmp, "knock$knocking-quiet$quiet.csv").apply {
+        writeText(
+            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
+                listOf(knocking to -3, quiet to 0).joinToString("") { (switch, knock) ->
+                    (0 until 10).joinToString("") { "${it / 10.0},5000,100,$knock,$switch,10\n" }
+                }
+        )
+    }
+
+    @Test
+    fun `the question names where the knock comes from for a switch the logs did not run on`(@TempDir tmp: File) {
+        val ds1Gas4 = table("$ds1Name Gasoline 4", atRest, 0x720, axes = 0x700)
+        val ds1Gas5 = table("$ds1Name Gasoline 5", atRest, 0x820, axes = 0x800)
+        switchTorquePage(tmp, ds1Gas, ds1Gas2, ds1Gas4, ds1Gas5, ds1Ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            fun Page.question(): String? {
+                scope.advanceUntilIdle()
+                ttVm.requestWrite()
+                val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
+                ttVm.dismissWrite()
+                return pending.untouchedNote
+            }
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+
+            readKnock(vm, ds1Pulls(tmp, 0, 2))
+            assertNull(question(), "both tables take their own switch's knock")
+            vm.toggleKnockSwitch(5)
+            assertEquals("KFZW Gasoline 5: knock from map switches 0, 2.", question())
+
+            // Switch 0 ran without knock: what goes into the other tables comes from 2.
+            readKnock(vm, ds1KnockAndQuiet(tmp, knocking = 2, quiet = 0))
+            assertNull(question())
+            vm.setKnockAllSwitches(true)
+            assertEquals("KFZW Gasoline 4, KFZW Gasoline 5: knock from map switch 2.", question())
+        }
+    }
+
+    @Test
+    fun `a switch with a gasoline table only takes no ethanol knock`(@TempDir tmp: File) =
+        switchTorquePage(tmp, ds1Gas, ds1Gas2, ds1Ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+            readKnock(vm, ds1Blend(tmp, 80, 2))
+            ttVm.requestWrite()
+            assertTrue(ttVm.uiState.value.pendingWrite == null, "no ethanol table for switch 2: ${ttVm.uiState.value.pendingWrite}")
+            assertEquals("Ethanol KFZW for map switch 2 is not in this definition", ttVm.uiState.value.knockSummary.missing)
+        }
+
+    /** A pull of knock run on each of the map switch [positions]. */
+    private fun ds1Pulls(tmp: File, vararg positions: Int) = File(tmp, "switches${positions.joinToString("-")}.csv").apply {
+        writeText(
+            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
+                positions.joinToString("") { switch -> (0 until 10).joinToString("") { "${it / 10.0},5000,100,-3,$switch,10\n" } }
+        )
+    }
+
+    private fun Page.readKnock(vm: KfzwViewModel, log: File) {
+        vm.refreshKnockOverlay(listOf(log))
+        scope.advanceUntilIdle()
+    }
+
+    @Test
+    fun `new logs keep the tuner's tick they ran on and drop the one they did not`(@TempDir tmp: File) =
+        switchTorquePage(tmp, ds1Gas, ds1Gas2, ds1Ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            readKnock(vm, ds1Pull(tmp, 0))
+            vm.toggleKnockSwitch(2)
+            vm.toggleKnockSwitch(4)
+            scope.advanceUntilIdle()
+            assertEquals(setOf(0, 2, 4), vm.ticked())
+
+            readKnock(vm, ds1Pulls(tmp, 4, 6))
+            assertEquals(setOf(4), vm.ticked(), "6 was not picked, and the logs did not run on 2")
+        }
+
+    @Test
+    fun `a switch ticked from the old logs alone is not ticked for the new ones`(@TempDir tmp: File) =
+        switchTorquePage(tmp, ds1Gas, ds1Gas2, table("$ds1Name Gasoline 4", atRest, 0x720, axes = 0x700), ds1Ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            readKnock(vm, ds1Pulls(tmp, 0, 2))
+            vm.toggleKnockSwitch(4)
+            scope.advanceUntilIdle()
+            assertEquals(setOf(0, 2, 4), vm.ticked())
+
+            readKnock(vm, ds1Pulls(tmp, 2, 4))
+            assertEquals(setOf(4), vm.ticked(), "2 was ticked by the old logs, not by the tuner")
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            assertEquals(listOf("$ds1Name Gasoline 4"), writer.writtenBatches.last().second.map { it.first.tableName }, "nothing for switch 2")
+        }
+
+    @Test
+    fun `new logs on another switch start on it, whatever was ticked before`(@TempDir tmp: File) =
+        switchTorquePage(tmp, ds1Gas, ds1Gas2, ds1Ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            readKnock(vm, ds1Pull(tmp, 0))
+            vm.toggleKnockSwitch(4)
+            scope.advanceUntilIdle()
+
+            readKnock(vm, ds1Pull(tmp, 2))
+            assertEquals(setOf(2), vm.ticked())
+        }
+
+    @Test
+    fun `knock on switch maps without a table per switch is pulled from the map being shown`(@TempDir tmp: File) =
+        switchTorquePage(tmp, gas, ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            vm.setActiveSwitchIndex(1)
+            val shown = vm.uiState.value.activeSwitchOutput!!.cells()[1]
+            logs.nextKfzwKnockOverlay = knock(3.0)
+            vm.refreshKnockOverlay(listOf(File("pull.csv")))
+            scope.advanceUntilIdle()
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+
+            assertEquals(listOf("KFZW Ethanol 0"), writer.writtenBatches.last().second.map { it.first.tableName })
+            assertEquals(listOf(shown[0], shown[1], shown[2] - 3.0), written("KFZW Ethanol 0").cells()[1], "only the cell the knock was logged in")
         }
 
     @Test
@@ -260,12 +681,13 @@ class TimingPageViewModelTest {
     @Test
     fun `the switch maps are written together or not at all`(@TempDir tmp: File) {
         val late = table("KFZW Late", switched, 0x420, axes = 0x400, load = arrayOf(80.0, 100.0, 150.0))
-        switchPage(tmp, gas, late) { vm ->
+        switchTorquePage(tmp, gas, late) { ttVm ->
+            val vm = ttVm.kfzw!!
             assertTrue(vm.uiState.value.canWriteSwitch)
             vm.updateSwitchTargetMaxLoad("70") // above gas's first breakpoint, below the other's
             assertFalse(vm.uiState.value.canWriteSwitch)
-            vm.requestSwitchWrite()
-            assertNull(vm.uiState.value.pendingWrite)
+            ttVm.requestWrite()
+            assertNull(ttVm.uiState.value.pendingWrite, "neither switch map is written alone")
         }
     }
 }

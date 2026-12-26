@@ -248,7 +248,7 @@ object AxisRescalerKfzwSession {
 
     /** Clicks Write KFZW and returns the dialog's confirm button label ("Yes" or "Write anyway"). */
     fun ComposeUiTest.openWriteDialog(): Boolean {
-        onNodeWithTag("kfzw-write-button").performClick()
+        pageWriteButton().performClick()
         waitForIdle()
         return onAllNodesWithTagExists("shared-axis-warning")
     }

@@ -534,13 +534,13 @@ private fun captureMe7Documentation() {
         MxTApp(navState)
     }
 
-    // KFMIOP + Boost Comparison + Write Confirmation dialog for KFMIOP on draft R1
+    // Torque & Timing unified page + Boost charts + Write Confirmation dialog on draft R1
     captureScreen("workflow/me7-calibration.png") { AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP") }
     captureInteractive(
         filename = "kfmiop_boost.png",
         waitMs = 600,
         interact = { scene, frame ->
-            scene.clickText("Boost Comparison", frame)
+            scene.clickTag("torque-timing-mode-charts", frame)
             renderFor(scene, 600) { frame[0]++ }
         },
     ) {
@@ -550,19 +550,19 @@ private fun captureMe7Documentation() {
         filename = "dialogs/write_confirmation.png",
         waitMs = 600,
         interact = { scene, frame ->
-            scene.clickTag("kfmiop-write-button", frame)
+            scene.clickText("Write", frame)
             renderFor(scene, 500) { frame[0]++ }
         },
     ) {
         AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
     }
 
-    // KFMIRL, KFZWOP, KFZW (original beside calculated) + Knock overlay
+    // KFMIRL, KFZWOP, KFZW (original beside calculated) + Knock pill
     captureInteractive(
         filename = "kfmirl.png",
         waitMs = 600,
         interact = { scene, frame ->
-            scene.clickText("KFMIRL", frame)
+            scene.clickTag("torque-timing-pill-kfmirl", frame)
             renderFor(scene, 500) { frame[0]++ }
         },
     ) {
@@ -590,7 +590,7 @@ private fun captureMe7Documentation() {
         filename = "kfzw_knock.png",
         waitMs = 3500,
         interact = { scene, frame ->
-            scene.clickTag("kfzw-tab-knock-overlay", frame)
+            scene.clickTag("torque-timing-pill-knock", frame)
             renderFor(scene, 1000) { frame[0]++ }
         },
     ) {
@@ -723,9 +723,9 @@ private fun captureMe7Documentation() {
     write(Map3d(stock).apply { zAxis.forEach { cells -> for (i in cells.indices) cells[i] *= 0.63 } })
     captureInteractive(
         filename = "kfmiop_torque_monitor.png",
-        readyTags = setOf("kfmiop-monitor-show"),
+        readyTags = setOf("torque-timing-pill-torque_monitor"),
         interact = { scene, frame ->
-            scene.clickTag("kfmiop-monitor-show", frame)
+            scene.clickTag("torque-timing-pill-torque_monitor", frame)
             renderFor(scene, 600) { frame[0]++ }
         },
     ) {
@@ -1015,8 +1015,8 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
         filename = "med17/kfzw_med17.png",
         waitMs = 800,
         interact = { scene, frame ->
-            if ("kfzw-mode-multi-switch" in scene.taggedNodes()) {
-                scene.clickTag("kfzw-mode-multi-switch", frame)
+            if ("kfzw-fuel-gasoline" in scene.taggedNodes()) {
+                scene.clickTag("kfzw-fuel-gasoline", frame)
                 renderFor(scene, 600) { frame[0]++ }
             }
         },

@@ -207,10 +207,10 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
                 val shownLastX = axisTexts("kfmiop-shared-x", 11).last().toDouble()
                 assertEquals(expectedLoad, shownLastX, 0.3, "ME7 KFMIOP max load for $mapStr/$boostStr")
 
-                clickWrite("kfmiop-write-button")
+                clickPageWrite()
                 // ME7 KFMIOP shares its load axis with sibling tables (e.g. KFZWOP), so the guard warns "Write anyway"
                 confirm("Write anyway")
-                assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "KFMIOP write $mapStr/$boostStr")
+                assertTrue(pageStatus().contains("Written successfully"), "KFMIOP write $mapStr/$boostStr")
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
                     iop != null && abs(iop.xAxis.last() - expectedLoad) < 0.3
@@ -239,9 +239,9 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2200")
             waitForIdle()
-            clickWrite("kfmiop-write-button")
+            clickPageWrite()
             confirm("Write anyway")
-            assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "R2 downscale KFMIOP")
+            assertTrue(pageStatus().contains("Written successfully"), "R2 downscale KFMIOP")
             val expectedDown = Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, 2200.0, 0.0, 96.0, 0.106, 2200.0)
             awaitMapParsed {
                 val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second

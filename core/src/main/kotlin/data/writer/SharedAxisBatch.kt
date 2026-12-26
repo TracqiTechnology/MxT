@@ -140,42 +140,7 @@ object SharedAxisBatch {
             // (Kfzw.generateKfzw's -13.5 grad KW minimum is the KFZWOP calculator's
             // rule, not a property of every map on the axis; 551M KFZWMS stores
             // -95.25), and an axis whose breakpoints did not move is not resampled.
-            fun lookup(oldAxis: Array<Double>, values: List<Double>, point: Double): Double {
-                val descending = oldAxis.size >= 2 && oldAxis.first() > oldAxis.last()
-                if (descending) {
-                    if (point >= oldAxis.first()) return values.first()
-                    if (point <= oldAxis.last()) return values.last()
-                    val upper = oldAxis.indexOfFirst { it <= point }
-                    if (upper <= 0) return values.first()
-                    if (oldAxis[upper] == point) return values[upper]
-                    val lower = upper - 1
-                    val denom = oldAxis[upper] - oldAxis[lower]
-                    if (denom == 0.0) return values[lower]
-                    val t = (point - oldAxis[lower]) / denom
-                    return values[lower] + t * (values[upper] - values[lower])
-                }
-                if (point <= oldAxis.first()) return values.first()
-                if (point >= oldAxis.last()) return values.last()
-                val upper = oldAxis.indexOfFirst { it >= point }
-                if (upper <= 0) return values.first()
-                if (oldAxis[upper] == point) return values[upper]
-                val lower = upper - 1
-                val denom = oldAxis[upper] - oldAxis[lower]
-                if (denom == 0.0) return values[lower]
-                val t = (point - oldAxis[lower]) / denom
-                return values[lower] + t * (values[upper] - values[lower])
-            }
-            val xResampled = if (newX == null) current.zAxis else {
-                Array(current.zAxis.size) { r ->
-                    val row = current.zAxis[r].toList()
-                    Array(newX.size) { c -> lookup(current.xAxis, row, newX[c]) }
-                }
-            }
-            val resampledZ = if (newY == null) xResampled else {
-                Array(newY.size) { r ->
-                    Array(xResampled[0].size) { c -> lookup(current.yAxis, xResampled.map { it[c] }, newY[r]) }
-                }
-            }
+            val resampledZ = fill(current, newX, newY).zAxis
             // A sibling's parsed values are encodable and the resample stays between
             // them, so this only guards against values a caller hands in outside what
             // the z equation can encode (and floating-point noise at the range ends):
@@ -192,6 +157,51 @@ object SharedAxisBatch {
             result += def to Map3d(newX ?: current.xAxis, newY ?: current.yAxis, clampedZ)
         }
         return result
+    }
+
+    /**
+     * [current] on moved breakpoints, as a map that only shares an axis takes them (#136): linear inside the old range, the
+     * edge value held outside it, no ignition floor. A null axis stays as it is. The batch writes these values, and a
+     * page whose map follows another's axis shows them.
+     */
+    fun fill(current: Map3d, newX: Array<Double>?, newY: Array<Double>?): Map3d {
+        fun lookup(oldAxis: Array<Double>, values: List<Double>, point: Double): Double {
+            val descending = oldAxis.size >= 2 && oldAxis.first() > oldAxis.last()
+            if (descending) {
+                if (point >= oldAxis.first()) return values.first()
+                if (point <= oldAxis.last()) return values.last()
+                val upper = oldAxis.indexOfFirst { it <= point }
+                if (upper <= 0) return values.first()
+                if (oldAxis[upper] == point) return values[upper]
+                val lower = upper - 1
+                val denom = oldAxis[upper] - oldAxis[lower]
+                if (denom == 0.0) return values[lower]
+                val t = (point - oldAxis[lower]) / denom
+                return values[lower] + t * (values[upper] - values[lower])
+            }
+            if (point <= oldAxis.first()) return values.first()
+            if (point >= oldAxis.last()) return values.last()
+            val upper = oldAxis.indexOfFirst { it >= point }
+            if (upper <= 0) return values.first()
+            if (oldAxis[upper] == point) return values[upper]
+            val lower = upper - 1
+            val denom = oldAxis[upper] - oldAxis[lower]
+            if (denom == 0.0) return values[lower]
+            val t = (point - oldAxis[lower]) / denom
+            return values[lower] + t * (values[upper] - values[lower])
+        }
+        val xResampled = if (newX == null) current.zAxis else {
+            Array(current.zAxis.size) { r ->
+                val row = current.zAxis[r].toList()
+                Array(newX.size) { c -> lookup(current.xAxis, row, newX[c]) }
+            }
+        }
+        val z = if (newY == null) xResampled else {
+            Array(newY.size) { r ->
+                Array(xResampled[0].size) { c -> lookup(current.yAxis, xResampled.map { it[c] }, newY[r]) }
+            }
+        }
+        return Map3d(newX ?: current.xAxis, newY ?: current.yAxis, z)
     }
 
     /**

@@ -308,9 +308,9 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 val shownX = axisTexts("kfmiop-shared-x", 14).last().toDouble()
                 assertEquals(expectedMaxLoad, shownX, 0.25, "KFLMIOP max load for $mapStr/$boostStr")
 
-                clickWrite("kfmiop-write-button")
-                confirm("Yes")
-                assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "KFLMIOP write $mapStr/$boostStr")
+                clickPageWrite()
+                confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r1.readBytes() }
+                assertTrue(pageStatus().contains("Written successfully"), "KFLMIOP write $mapStr/$boostStr")
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
                     iop != null && abs(iop.xAxis.last() - expectedMaxLoad) < 0.25 && abs(iop.yAxis.last() - rpmTop) < 1.0
@@ -345,9 +345,9 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForIdle()
             editCell("kfmiop-output-y_cell_0_15", "7500")
             waitForIdle()
-            clickWrite("kfmiop-write-button")
-            confirm("Yes")
-            assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "R2 downscale KFLMIOP")
+            clickPageWrite()
+            confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r2.readBytes() }
+            assertTrue(pageStatus().contains("Written successfully"), "R2 downscale KFLMIOP")
             val (expectedDownLoad, downWord) = loadByBoost.getValue("3200")
             assertEquals(downWord, u16(r2.readBytes(), 0x4FCF8), "R2 load after scale-down")
             awaitMapParsed {

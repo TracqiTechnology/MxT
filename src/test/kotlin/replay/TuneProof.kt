@@ -92,7 +92,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         for (t in listOf(table) + shares) for (a in listOfNotNull(t.x, t.y)) if (!movesAxes && a.address != null)
             assertEquals(a.values(before), a.values(after), "$pair ${tune.word}: $step: writing $map moved an axis of ${t.name}")
         if (shown != null) assertShows("$step: result of $map", table.z, after, shown, rounding = true)
-        val followers = if (listed == null) emptyList() else followers(step, map, table, before, after, listed, torqueScale) + (torqueScale?.let { torqueInNm(step, before, after, it) } ?: emptyList())
+        val followers = if (listed == null) emptyList() else followers(step, map, listOf(table) + shares, before, after, listed, torqueScale) + (torqueScale?.let { torqueInNm(step, before, after, it) } ?: emptyList())
         val own = (listOf(table) + shares + followers).flatMap { listOfNotNull(it.z.bytes, it.x?.bytes, it.y?.bytes) }
         val outside = SweepOracles.nonChecksumChangedOffsets(before, after).filter { o -> own.none { o in it } }
         assertTrue(outside.isEmpty(), "$pair ${tune.word}: $step: writing $map also changed ${outside.size} bytes outside it, first at 0x${outside.firstOrNull()?.toString(16)}")
@@ -134,13 +134,16 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
     val changesBoost: Boolean get() = maps.any { it in setOf("KFMIOP", "KFMIRL", "KFLDRL", "KFLDIMX") }
 
     /**
-     * The other maps that read an axis this write moved. The dialog must have named each one ([listed]), and each
-     * must still give the value it gave before at every engine speed and load: its cells are moved onto the new
-     * breakpoints, here by an interpolation of the test's own.
+     * The other maps that read an axis this write moved, one of [written]'s: the map it is for, and those that went
+     * with it. The dialog must have named each one ([listed]), and each must still give the value it gave before at
+     * every engine speed and load: its cells are moved onto the new breakpoints, here by an interpolation of the
+     * test's own. The timing maps that went with a torque write keep their values too, where they had any.
      */
-    private fun followers(step: String, map: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, listed: List<String>, torqueScale: Double?): List<RawXdf.Table> {
-        val moved = listOfNotNull(table.x, table.y).filter { it.address != null && it.values(before) != it.values(after) }.map { it.address }
-        val sharing = xdf.tables.filter { t -> t.z.address != table.z.address && listOf(t.x?.address, t.y?.address).any { it != null && it in moved } }.distinctBy { it.z.address }
+    private fun followers(step: String, map: String, written: List<RawXdf.Table>, before: ByteArray, after: ByteArray, listed: List<String>, torqueScale: Double?): List<RawXdf.Table> {
+        val moved = written.flatMap { listOfNotNull(it.x, it.y) }.filter { it.address != null && it.values(before) != it.values(after) }.map { it.address }.toSet()
+        for (t in written.drop(1)) if (Regex("^KFZW(OP)?2?(?![A-Z0-9_])").containsMatchIn(t.name) && listOfNotNull(t.x, t.y).any { it.address in moved })
+            follows(step, t, before, after, onlyCovered = true)
+        val sharing = xdf.tables.filter { t -> written.none { it.z.address == t.z.address } && listOf(t.x?.address, t.y?.address).any { it != null && it in moved } }.distinctBy { it.z.address }
             .filter { t -> defines(t.name) }
         for (t in sharing) {
             assertTrue(listed.any { t.name in it }, "$pair ${tune.word}: $step: ${t.name} reads an axis of $map, but the write dialog lists only $listed")

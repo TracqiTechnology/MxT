@@ -152,7 +152,8 @@ internal object ConfigurationW6 {
 
     // ── nyet ──────────────────────────────────────────────────────────────
     // Neither the nyet XDF nor the nyet KP defines KFZW or KFMIOP.
-    private const val NO_KFZW = "Select both KFZW and KFMIOP map definitions."
+    // The page's empty state for a map the definition lacks.
+    private const val NO_KFZW = "KFZW is not in this definition"
 
     /** KFMIRL on the nyet 5120 BIN: z u16 LE x 0.023438 at 0x14BEE, 16 x 12. [0][0] = `39 01` = 313 -> 7.34;
      *  [0][11] (0x14C04) = 8149 -> 190.996 ("191"); [8][5] (0x14CB8) = 3251 -> 76.2. */

@@ -382,7 +382,8 @@ class Med9EndToEndTuneWorkflowTest {
         try {
             val ctx = data.project.CarContext.forPlatform(EcuPlatform.MED9)
             val (scope, _) = di.MxTKoin.openCarScope(koinApp.koin, ctx, "med9-kfmirl-ui")
-            val vm = scope.get<ui.screens.kfmiop.KfmiopViewModel> { org.koin.core.parameter.parametersOf(ctx) }
+            val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { org.koin.core.parameter.parametersOf(ctx) }
+            val vm = assertNotNull(ttVm.kfmiop)
             val state = vm.uiState.value
 
             val uiOut = assertNotNull(state.kfmirl.output, "the torque page must work KFMIRL out on MED9")
@@ -392,13 +393,13 @@ class Med9EndToEndTuneWorkflowTest {
             assertEquals(16, state.kfmirl.rpmAxis[0].size, "UI rpm axis must hold 16 RPM breakpoints for KFMIOP sync")
 
             // 2328 mbar is about 215 % load, (2328 - 300) x 0.106: one write puts KFMIOP and its inverse on disk.
-            vm.updateDesiredMaxMapPressure("2600")
-            vm.updateDesiredMaxBoostPressure("2328")
+            ttVm.updateDesiredMaxMapPressure("2600")
+            ttVm.updateDesiredMaxBoostPressure("2328")
             assertTrue(vm.uiState.value.canWrite, "the torque page must write rescaled MED9 maps: ${vm.uiState.value.writeRefusal}")
             assertEquals(listOf("KFMIOP", "KFMIRL"), vm.uiState.value.writtenMaps)
 
-            vm.requestWrite()
-            val outcome = vm.confirmWrite()
+            ttVm.requestWrite()
+            val outcome = ttVm.confirmWrite()
             assertEquals(domain.port.BinWriteOutcome.Success, outcome, "MED9 KFMIOP and KFMIRL write failed: $outcome")
 
             val afterDisk = FileInputStream(draftBin).use { BinParser.parseToList(it, defs) }.associateBy { it.first.tableName }

@@ -22,7 +22,6 @@ import org.junit.jupiter.api.Test
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.navigation.ToolsTab
-import ui.navigation.torquePillLabel
 import ui.screens.kfmiop.KfmiopAxisConvention
 import ui.screens.logs.LogTool
 import java.io.File
@@ -319,8 +318,9 @@ class EcuModuleArchitectureTest {
         }
 
         // Spot-check key nomenclature and capability distinctions
-        assertEquals("KFLMIOP / KFLMIRL", EcuModules.forPlatform(EcuPlatform.MED17).workflow.torquePillLabel())
-        assertEquals("KFMDOPT", EcuModules.forPlatform(EcuPlatform.MOTRONIC).workflow.torquePillLabel())
+        assertEquals("KFLMIOP", EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature.kfmiopLabel)
+        assertEquals("KFLMIRL", EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature.kfmirlLabel)
+        assertEquals("KFMDOPT", EcuModules.forPlatform(EcuPlatform.MOTRONIC).workflow.nomenclature.kfmiopLabel)
         assertEquals("KFVPDKLD", EcuModules.forPlatform(EcuPlatform.MED9).workflow.nomenclature.kfvpdksdLabel)
         assertEquals("KRKATE", EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature.krkteLabel)
         assertEquals("FGAT0", EcuModules.forPlatform(EcuPlatform.MOTRONIC).workflow.nomenclature.fuelingPrimaryTabLabel)
@@ -2715,6 +2715,11 @@ class EcuModuleArchitectureTest {
             "ui/screens/kfzw/KfzwConfigPanels.kt",
             "ui/screens/kfzw/KfzwComparisonAndWrite.kt",
             "ui/screens/kfzwop/KfzwopScreen.kt",
+            "ui/screens/torquetiming/TorqueTimingViewModel.kt",
+            "ui/screens/torquetiming/TorqueTimingScreen.kt",
+            "ui/screens/torquetiming/TorqueTimingMapViews.kt",
+            "ui/screens/torquetiming/TorqueTimingKnockView.kt",
+            "ui/screens/torquetiming/TorqueTimingMonitorView.kt",
             "ui/screens/closedloop/ClosedLoopScreen.kt",
             "ui/screens/openloop/OpenLoopScreen.kt",
             "ui/screens/kfvpdksd/KfvpdksdScreen.kt",

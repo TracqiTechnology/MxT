@@ -133,10 +133,12 @@ object SharedAxisWritePlanner {
         binFile: File?,
         writes: List<Pair<TableDefinition, Map3d>>,
         postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
+        /** Maps of [writes] that are calculated beside another of them: listed with the sharers of the axes it moves. */
+        listedToo: Set<Pair<String, Int>> = emptySet(),
         checkBatch: (File, List<Pair<TableDefinition, Map3d>>) -> Unit
     ): SharedAxisWritePlan {
         // A title can name several maps: the ones that are written are told apart by their cells.
-        val inBatch = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
+        val inBatch = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address } - listedToo
         val merged = LinkedHashMap<Int, Pair<String, LinkedHashSet<String>>>()
         for ((def, map) in writes) {
             val current = tables.find { it.first == def }?.second

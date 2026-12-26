@@ -101,15 +101,13 @@ class NavigationContractTest {
         val nav = open(EcuPlatform.ME7)
         assertTrue(nav.openStep(CalibrationStepId.TORQUE_TIMING, "KFZW"))
         assertEquals(AppScreen.Car(CarSection.Calibration(CalibrationGroupId.TORQUE_TIMING)), nav.screen)
-        assertEquals("KFZWOP / KFZW", nav.viewOf(CalibrationStepId.TORQUE_TIMING))
-        assertFalse(nav.optimalTimingShown, "KFZW view must show base KFZW timing, not KFZWOP")
+        assertEquals("KFZW", nav.viewOf(CalibrationStepId.TORQUE_TIMING))
 
         assertTrue(nav.openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP"))
-        assertEquals("KFZWOP / KFZW", nav.viewOf(CalibrationStepId.TORQUE_TIMING))
-        assertTrue(nav.optimalTimingShown, "KFZWOP view must show optimal timing")
+        assertEquals("KFZWOP", nav.viewOf(CalibrationStepId.TORQUE_TIMING))
 
         assertTrue(nav.openStep(CalibrationStepId.TORQUE_TIMING, "NonexistentView"))
-        assertEquals("KFZWOP / KFZW", nav.viewOf(CalibrationStepId.TORQUE_TIMING), "unknown view must be ignored")
+        assertEquals("KFZWOP", nav.viewOf(CalibrationStepId.TORQUE_TIMING), "unknown view must be ignored")
     }
 
     @Test
@@ -170,7 +168,7 @@ class NavigationContractTest {
         assertEquals(AppScreen.Car(CarSection.Simulate), with.screen)
         with.openTool(LogTool.KFZW, portInjection)
         assertEquals(AppScreen.Car(CarSection.Calibration(CalibrationGroupId.TORQUE_TIMING)), with.screen)
-        assertFalse(with.optimalTimingShown, "a KFZW link shows KFZW")
+        assertEquals("Knock", with.viewOf(CalibrationStepId.TORQUE_TIMING), "a knock overlay link shows the knock retard")
     }
 
     @Test
@@ -284,7 +282,7 @@ class NavigationContractTest {
         for (tool in LogTool.entries) {
             assertEquals(expected[tool], tool.step(), "LogTool.${tool.name}.step()")
         }
-        assertEquals("KFZW", LogTool.KFZW.stepView())
+        assertEquals("Knock", LogTool.KFZW.stepView())
         for (tool in LogTool.entries.filter { it != LogTool.KFZW }) {
             assertNull(tool.stepView(), "LogTool.${tool.name}.stepView() must be null")
         }

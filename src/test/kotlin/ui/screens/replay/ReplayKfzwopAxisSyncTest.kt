@@ -1,5 +1,11 @@
 package ui.screens.replay
 
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsProperties
+import replay.pageWriteLabel
+import replay.ComposeInteractions.editCell
+import replay.pageWriteButton
+import replay.pageStatus
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,6 +16,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -55,11 +62,14 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             var screen by mutableStateOf(0)
             setFixtureContent {
                 di.ProvideCarScope(ui.navigation.currentCarContext(), scopeKey = "test-car") {
-                    when (screen) {
-                        0 -> ui.screens.kfmiop.KfmiopScreen()
-                        1 -> ui.screens.kfzwop.KfzwopScreen()
-                        else -> ui.screens.kfzw.KfzwScreen()
-                    }
+                    ui.screens.torquetiming.TorqueTimingScreen(
+                        navState = null,
+                        initialPill = when (screen) {
+                            0 -> ui.screens.torquetiming.TorqueTimingPill.KFMIOP
+                            1 -> ui.screens.torquetiming.TorqueTimingPill.KFZWOP
+                            else -> ui.screens.torquetiming.TorqueTimingPill.KFZW
+                        }
+                    )
                 }
             }
             // Drive the KFMIOP 5200 workflow so the 14-pt load axis is emitted.
@@ -90,13 +100,25 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             // Write KFZWOP — should succeed without touching the shared axis.
             screen = 1
             waitForIdle()
-            onNodeWithTag("kfzwop-write-button").performClick()
+            // The 5200 target is in the page's one write, and torque cannot encode it: KFZWOP is written by itself
+            // once the target is taken back, with one cell typed.
+            screen = 0
+            waitForIdle()
+            onNodeWithText("Reset Target").performScrollTo().performClick()
+            screen = 1
+            waitForIdle()
+            onNodeWithTag("torque-timing-map-plate").performScrollTo()
+            val cell = "kfzwop-calculated-cell-0-0"
+            val typed = onNodeWithTag(cell).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }.toDouble() - 0.75
+            editCell(cell, "%.2f".format(java.util.Locale.ROOT, typed))
+            assertEquals("Write KFZWOP to Rev. 1", pageWriteLabel())
+            pageWriteButton().performClick()
             waitForIdle()
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
             assertTrue(
-                nodeText("kfzwop-write-status").contains("Written successfully"),
-                "KFZWOP write must succeed, got: ${nodeText("kfzwop-write-status")}"
+                pageStatus().contains("Written successfully"),
+                "KFZWOP write must succeed, got: ${pageStatus()}"
             )
         }
 
@@ -121,16 +143,18 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             var screen by mutableStateOf(0)
             setFixtureContent {
                 di.ProvideCarScope(ui.navigation.currentCarContext(), scopeKey = "test-car") {
-                    when (screen) {
-                        0 -> ui.screens.kfmiop.KfmiopScreen()
-                        else -> ui.screens.kfzwop.KfzwopScreen()
-                    }
+                    ui.screens.torquetiming.TorqueTimingScreen(
+                        navState = null,
+                        initialPill = if (screen == 0) ui.screens.torquetiming.TorqueTimingPill.KFMIOP
+                        else ui.screens.torquetiming.TorqueTimingPill.KFZWOP
+                    )
                 }
             }
             waitForIdle()
 
             // Edit KFMIOP's last RPM breakpoint (16-point axis) upward.
             val cell = onNodeWithTag("kfmiop-output-y_cell_0_15")
+            cell.performScrollTo()
             cell.performClick(); waitForIdle()
             cell.performClick(); waitForIdle()
             // The KFMIOP screen also has the two pressure text fields; the
@@ -151,7 +175,9 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             applies[0].performClick()
             waitForIdle()
 
-            onNode(hasText("Write KFZWOP to Rev. 1") and hasClickAction()).performClick()
+            // The RPM breakpoint puts KFMIOP and KFMIRL in the same write as KFZWOP.
+            assertEquals("Write 3 maps to Rev. 1", pageWriteLabel())
+            pageWriteButton().performClick()
             waitForIdle()
             // The applied axis is shared storage: before it is written, the
             // user must be shown another map that reads it. (Writing the applied
@@ -174,8 +200,8 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
                 "the applied 7200 rpm breakpoint must be on disk"
             )
             assertTrue(
-                nodeText("kfzwop-write-status").contains("Written successfully"),
-                "KFZWOP write after RPM sync must succeed, got: ${nodeText("kfzwop-write-status")}"
+                pageStatus().contains("Written successfully"),
+                "KFZWOP write after RPM sync must succeed, got: ${pageStatus()}"
             )
         }
     }

@@ -124,17 +124,17 @@ MED9.1 stores KFMIOP with **RPM on the x axis and load on the y axis**, the reve
 
 Stock KFMIOP in the example: 16 RPM columns, 11 load rows, values in percent torque.
 
-1. *Select Map* and pick KFMIOP.
-2. Enter the new **MAP sensor limit** and the **boost limit** in mbar (profile defaults 2300 and 1800) and edit the RPM axis if you need to.
-3. Sub-tabs: **Torque** (the rescaled table), **Boost** and **Boost Comparison**.
-4. The tab refuses a torque above what the map can encode (MDNORM).
-5. Write. A confirmation lists the other maps that read the same axis.
+1. All torque and timing maps share the unified **Torque & Timing** page (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`, `Knock`) with one pinned write band.
+2. *Select Map* picks `KFMIOP` (or any other map pill).
+3. **Target (Desired)** starts at **Current (Analyzed)**. Enter a new **MAP Sensor Max** and **Boost Pressure Max** in mbar (or edit the RPM axis) to rescale `KFMIOP`, `KFMIRL`, `KFZWOP`, and `KFZW` together in one atomic batch.
+4. Use **Tables** / **Charts** inside each pill (**KFMIOP → Charts** shows boost curves and deltas in `PSI` / `mbar abs`).
+5. The page refuses any torque above what the map can encode (never clamping). A confirmation dialog lists every shared-axis sibling resampled in the batch.
 
-KFMIOP's rescaled axes also feed KFZWOP and KFZW; write KFMIOP first.
+Editing only `KFZWOP` or `KFZW` leaves `KFMIOP` untouched (no "Write KFMIOP first" block); hand-editing an axis shared with `KFMIOP` resamples `KFMIOP` in the same batch.
 
 ## KFMIRL (torque to load)
 
-KFMIRL is the inverse of KFMIOP. The **KFMIRL** view of the **KFMIOP / KFMIRL** page works it out from the KFMIOP on that page, beside the map in the file, and one button writes both.
+KFMIRL is the inverse of KFMIOP. The **KFMIRL** pill of the **Torque & Timing** page works it out from the KFMIOP on that page, beside the map in the file, and one write takes both.
 
 **Unverified on MED9.** MED9 stores both maps with RPM on x. MxT turns them for the calculation and back for the write, but no MED9 test checks the KFMIRL it writes. Compare it with the stock table first.
 

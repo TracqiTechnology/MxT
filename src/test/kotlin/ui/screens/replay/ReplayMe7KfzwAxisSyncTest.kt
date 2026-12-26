@@ -1,5 +1,10 @@
 package ui.screens.replay
 
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextReplacement
+import replay.clickPageWrite
+import replay.pageBandText
+import replay.pageStatus
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -49,13 +54,16 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
             var screen by mutableStateOf(0)
             setFixtureContent {
                 di.ProvideCarScope(ui.navigation.currentCarContext(), scopeKey = "test-car") {
-                    when (screen) {
-                        0 -> ui.screens.kfmiop.KfmiopScreen()
-                        else -> ui.screens.kfzw.KfzwScreen()
-                    }
+                    ui.screens.torquetiming.TorqueTimingScreen(
+                        navState = null,
+                        initialPill = if (screen == 0) ui.screens.torquetiming.TorqueTimingPill.KFMIOP
+                        else ui.screens.torquetiming.TorqueTimingPill.KFZW
+                    )
                 }
             }
-            typeKfmiopTargetBoost("5200")
+            // KFMIOP is in the same write: the sensor target scales the torque reference so that KFMIOP can be encoded.
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
+            typeKfmiopTargetBoost("2550")
 
             screen = 1
             waitForIdle()
@@ -69,8 +77,9 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
             applies[offered - 1].performClick()
             waitForIdle()
 
-            onNode(hasText("Write KFZW to Rev. 1") and hasClickAction()).performClick()
-            waitForIdle()
+            // The target puts KFMIOP in the page's one write, so KFZW goes into the same batch.
+            assertTrue("KFZW" in pageBandText(), "the band names KFZW: ${pageBandText()}")
+                clickPageWrite()
             val warned = onAllNodesWithTag("shared-axis-warning").fetchSemanticsNodes().size
             val listed = if (warned == 0) emptyList() else
                 nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }
@@ -88,7 +97,7 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
             assertEquals(0, newerReference)
             assertEquals(1, warned, "the shared-axis prompt must have been shown")
             assertTrue("KFZW2" in listed && "KFZWMS" in listed, "prompt must list KFZW2 and KFZWMS; got: $listed")
-            val status = nodeText("kfzw-write-status")
+            val status = pageStatus()
             assertTrue(
                 status.contains("Refusing to write 'KFZW'") &&
                     status.contains("outside 8-bit unsigned range") && status.contains("191.25"),
