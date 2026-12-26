@@ -275,6 +275,7 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
             simulatedLoadSeries = emptyList(),
             chainDiagnosis = chainDiagnosis,
             suggestedMaps = suggestedMaps,
+            kfmiopKeptRpm = kfmiopSuggestion?.keptRpm.orEmpty(),
             perRpmAnalysis = perRpmAnalysis,
             prediction = prediction,
             logSummaries = logSummaries,

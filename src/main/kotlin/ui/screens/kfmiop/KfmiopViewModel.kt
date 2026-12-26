@@ -46,6 +46,30 @@ data class TorqueEncoding(val max: Double, val bits: Int)
 
 private const val MAX_LOAD_CEILING = "Max Load Ceiling"
 
+/** A KFMIOP Signal Chain calculated from its logs, for this page to show and write. Load is on x, rpm on y. */
+data class KfmiopHandoff(
+    val map: Map3d,
+    /** The file's KFMIOP it was calculated from: it stands only while the file holds this. */
+    val source: Map3d,
+    /** The engine speeds left as the file has them, because the load asked cannot be stored. */
+    val keptRpm: List<Double>,
+    /** The largest torque the map stores, where known. */
+    val maximum: Double?,
+    /** Signal Chain's log selection it was calculated from. */
+    val logs: String,
+)
+
+/** The rows of [handoff] that keep the file's torque, and why; null where none does. */
+fun keptRowsText(handoff: KfmiopHandoff, mapLabel: String): String? {
+    if (handoff.keptRpm.isEmpty()) return null
+    val rows = handoff.keptRpm.joinToString(", ") {
+        if (it % 1.0 == 0.0) it.toLong().toString() else "%.2f".format(Locale.ROOT, it)
+    }
+    val above = handoff.maximum?.let { "above $mapLabel's maximum of ${"%.3f".format(Locale.ROOT, it)} %" }
+        ?: "above what $mapLabel stores"
+    return "$rows rpm keep the file's torque: the load asked is $above"
+}
+
 /**
  * Immutable UI state rendered by [KfmiopScreen].
  *
@@ -102,6 +126,10 @@ data class KfmiopUiState(
     val userEditedTarget: Boolean = false,
     /** True once the user acted on KFMIOP in this open car (target, MDNORM, max load, axis, or auto-fit). */
     val userActedOnKfmiop: Boolean = false,
+    /** What Signal Chain handed over, shown until it is taken back or no longer applies. */
+    val handoff: KfmiopHandoff? = null,
+    /** True while [handoff] is the calculated KFMIOP: whatever the tuner does on KFMIOP replaces it. */
+    val handedOver: Boolean = false,
     /** KFMIOP stays as the file holds it, and only KFMIRL is written. */
     val keepKfmiop: Boolean = false,
     val hasKfmirl: Boolean = true,
@@ -120,6 +148,9 @@ data class KfmiopUiState(
     val writeOutcome: BinWriteOutcome? = null,
     val monitorOutcomes: Map<MonitorMap, BinWriteOutcome> = emptyMap()
 ) {
+    /** Something on this page, or Signal Chain's KFMIOP, puts KFMIOP in the next write. */
+    val actedOnKfmiop: Boolean get() = userActedOnKfmiop || handedOver
+
     val kfmiopMapConfigured: Boolean get() = kfmiopPair != null
     val kfmiopMapName: String? get() = kfmiopPair?.first?.tableName
     val extrapolatedCount: Int get() = yAxisRescaleResult?.extrapolatedCount ?: 0
@@ -469,6 +500,12 @@ class KfmiopViewModel(
         }
     }
 
+    /** Shows and writes [handoff] until the tuner acts on KFMIOP. Nothing typed on this page changes. */
+    fun takeHandoff(handoff: KfmiopHandoff) = rebuildState { it.copy(handoff = handoff, writeOutcome = null) }
+
+    /** The page goes back to what it showed before Signal Chain's KFMIOP. */
+    fun dropHandoff() = rebuildState { it.copy(handoff = null, writeOutcome = null) }
+
     internal fun recordWriteOutcome(
         outcome: BinWriteOutcome?,
         writtenMapSnapshot: Map3d? = null,
@@ -486,7 +523,7 @@ class KfmiopViewModel(
             if (outcome is BinWriteOutcome.Success) {
                 // The typed target stays on the page; only acting on it again puts KFMIOP back in a write. One that Keep
                 // held back is still to be written.
-                prev.copy(writeOutcome = outcome, userActedOnKfmiop = prev.userActedOnKfmiop && prev.keepKfmiop)
+                prev.copy(writeOutcome = outcome, userActedOnKfmiop = prev.userActedOnKfmiop && prev.keepKfmiop, handoff = null)
             } else {
                 prev.copy(writeOutcome = outcome)
             }
@@ -732,7 +769,9 @@ class KfmiopViewModel(
                 runCatching { AxisRescaler.rescaleMap(kfmiopResult.outputKfmiop, newYAxis = editedYAxis[0]) }.getOrNull()
             } else null
 
-            val finalOutputKfmiop = yAxisRescaleResult?.rescaledMap ?: kfmiopResult?.outputKfmiop
+            val handoff = state.handoff?.takeUnless { pinChanged || isScalar || it.source != normalizedKfmiop }
+            val handed = handoff?.takeUnless { state.userActedOnKfmiop || keep }
+            val finalOutputKfmiop = handed?.map ?: yAxisRescaleResult?.rescaledMap ?: kfmiopResult?.outputKfmiop
             val finalOutputBoost = if (isScalar) null else {
                 val boost = kfmiopResult?.outputBoost
                 if (boost != null && editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()) {
@@ -749,7 +788,7 @@ class KfmiopViewModel(
                 null
             } else KfmiopUiMapper.writtenAtMaximumNotice(finalOutputKfmiop, zEncoding)
 
-            val publishedKfmiop = writtenCalculatedMap ?: writableKfmiop
+            val publishedKfmiop = writtenCalculatedMap?.takeIf { handed == null } ?: writableKfmiop
             // KFMIRL inverts the KFMIOP the file will hold, so that writing the same again changes nothing.
             val storedKfmiop = if (isScalar) null else publishedKfmiop?.let(::asStored)
 
@@ -777,14 +816,14 @@ class KfmiopViewModel(
                 )
             )
             val writeRefusal = kfmiopRefusal.takeUnless { keep } ?: kfmirl.refusal
-            val kfmiopWrite = kfmiopPair?.first?.takeUnless { keep || kfmiopRefusal != null || !state.userActedOnKfmiop }?.let { definition ->
+            val kfmiopWrite = kfmiopPair?.first?.takeUnless { keep || kfmiopRefusal != null || !(state.userActedOnKfmiop || handed != null) }?.let { definition ->
                 if (isScalar) scalarOutputMap?.let { definition to it }
                 else writableKfmiop?.let { definition to KfmiopAxisConvention.denormalize(it, storedRpmOnX) }
             }
             val canWrite = cal.binLoaded && kfmiopPair != null && writeRefusal == null && (kfmiopWrite != null || kfmirl.isWritten)
 
             // KFZW and KFZWOP are offered KFMIOP's axis only while KFMIOP is acted on and not kept.
-            canPublishWorkspace = state.userActedOnKfmiop && !keep && kfmiopRefusal == null && !isScalar
+            canPublishWorkspace = (state.userActedOnKfmiop || handed != null) && !keep && kfmiopRefusal == null && !isScalar
             publishedForWorkspace = storedKfmiop ?: publishedKfmiop
             // Offered as the file will hold it, so that the write which puts it in the file does not look like a take-back.
             editedYForWorkspace = if (!isScalar && editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty())
@@ -794,6 +833,8 @@ class KfmiopViewModel(
             state.copy(
                 platformWriteBlockedReason = platformWriteBlockedReason,
                 keepKfmiop = keep,
+                handoff = handoff,
+                handedOver = handed != null,
                 binLoaded = cal.binLoaded,
                 binFileName = if (cal.binLoaded) cal.binFile?.name else null,
                 tableDefinitions = cal.tableDefinitions,

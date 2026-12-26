@@ -460,6 +460,7 @@ internal object OptimizerMapSuggesters {
         useRowTargets: Boolean = false
     ): KfmiopSuggestion {
         val leftUnchanged = mutableListOf<String>()
+        val keptRpm = mutableListOf<Double>()
         val rpmAxis = kfmiopMap.yAxis
         val xAxis = kfmiopMap.xAxis
         val suggested = Array(rpmAxis.size) { r -> Array(xAxis.size) { c -> kfmiopMap.zAxis[r][c] } }
@@ -495,6 +496,7 @@ internal object OptimizerMapSuggesters {
                 // #170: the scaled row would pass the largest value the map stores. Never clamp (#145) and
                 // never scale down to fit: the row stays as it is and the tuner is told why.
                 leftUnchanged += torqueRowAboveMaximum(rpmTarget, safeFactor, peak * safeFactor, maxEncodable)
+                keptRpm += rpmTarget
                 for (xIdx in xAxis.indices) {
                     sampleCounts[rpmIdx][xIdx] = nearBy.size
                 }
@@ -511,9 +513,9 @@ internal object OptimizerMapSuggesters {
             }
         }
 
-        if (!hasChanges) return KfmiopSuggestion(null, leftUnchanged)
+        if (!hasChanges) return KfmiopSuggestion(null, leftUnchanged, keptRpm)
         val suggestedMap = Map3d(xAxis, rpmAxis, suggested)
-        return KfmiopSuggestion(MapDelta.build("KFMIOP", kfmiopMap, suggestedMap, sampleCounts), leftUnchanged)
+        return KfmiopSuggestion(MapDelta.build("KFMIOP", kfmiopMap, suggestedMap, sampleCounts), leftUnchanged, keptRpm)
     }
 
     /**

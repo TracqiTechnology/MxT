@@ -50,6 +50,7 @@ import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
+import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
@@ -256,6 +257,10 @@ fun rememberSimulatorViewModel(): SimulatorViewModel =
 @Composable
 fun rememberOptimizerViewModel(): OptimizerViewModel =
     rememberCarScopedViewModel("standalone-opt")
+
+@Composable
+fun rememberSignalChainViewModel(): SignalChainViewModel =
+    rememberCarScopedViewModel("standalone-chain")
 
 @Composable
 fun rememberLogPlotterViewModel(): LogPlotterViewModel =

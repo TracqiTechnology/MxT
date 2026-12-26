@@ -90,6 +90,9 @@ class ToolLogs internal constructor(
             list.filterNot { LogVerdicts.otherEcu(car, it.facts) }
         }
 
+    /** Which logs, by content: the same for every screen that reads this selection. */
+    val selection: String get() = logs.joinToString("|") { it.id + ":" + it.sha256 }
+
     /** Changes whenever the set of logs read (or any of their bytes) changes; screens reload on it. */
     val signature: String get() = reloads.toString() + "#" + logs.joinToString("|") { it.id + ":" + it.sha256 }
 

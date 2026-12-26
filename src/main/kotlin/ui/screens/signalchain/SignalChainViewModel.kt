@@ -1,0 +1,283 @@
+package ui.screens.signalchain
+
+import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
+import domain.model.optimizer.FileTargetLookup
+import domain.model.optimizer.KfurlSelection
+import domain.model.optimizer.KfurlSolver
+import domain.model.optimizer.OptimizerCalculator
+import domain.model.optimizer.SignalChain
+import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.port.CalibrationMapSlot
+import domain.port.OptimizerSettings
+import domain.session.CarSession
+import ecu.api.EcuOptimizerAdapter
+import ecu.registry.EcuModules
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ui.screens.kfmiop.KfmiopHandoff
+import java.io.Closeable
+import java.io.File
+
+/** The logs Signal Chain's own selection reads. */
+data class SignalChainLogs(val signature: String, val selection: String, val files: List<File>, val label: String)
+
+data class SignalChainUiState(
+    val platform: EcuPlatform = EcuPlatform.ME7,
+    /** The chain's shape before there is anything to judge; null for a family without one. */
+    val structure: SignalChain.Chain? = null,
+    val outcome: SignalChain.Outcome? = null,
+    val analysing: Boolean = false,
+    /** Why the logs could not be read or analysed. */
+    val problem: String? = null,
+    /** The maps the chain names that this definition, or Setup, does not give. */
+    val missingMaps: List<String> = emptyList(),
+    val kfurlDefinedTwice: Boolean = false,
+    /** The KFMIOP the logs ask for, to hand to Torque & Timing; null where they ask for none. */
+    val kfmiop: KfmiopHandoff? = null,
+    /** The typed KFURL, asked for only where the definition has none; null where the file's is read. */
+    val typedKfurl: String? = null,
+)
+
+/**
+ * Judges the chain from the target load to the load reached for the open car: the file's tables and target loads, and
+ * the rows of the selected logs. It writes nothing.
+ */
+class SignalChainViewModel(private val session: CarSession) : Closeable {
+
+    private data class Inputs(
+        val platform: EcuPlatform,
+        val tables: List<Pair<TableDefinition, Map3d>>,
+        val logs: SignalChainLogs,
+        val settings: OptimizerSettings,
+        val hack5120: Boolean,
+        val feedForward: Boolean,
+        val directInjectorFlowCcMin: Double,
+        val profileName: String?,
+        val assignments: Any,
+    )
+
+    private val viewModelScope =
+        CoroutineScope(SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default)
+    private val lock = Any()
+    private var logs: SignalChainLogs? = null
+    private var analysed: Inputs? = null
+    private var run = 0
+    private var job: Job? = null
+
+    private val _uiState = MutableStateFlow(SignalChainUiState())
+    val uiState: StateFlow<SignalChainUiState> = _uiState.asStateFlow()
+
+    init {
+        listOf(
+            session.calibration.state,
+            session.workspace.state,
+            session.settings.hack5120,
+            session.settings.feedForward,
+            session.settings.dualInjectionSettings,
+            session.settings.optimizerSettings,
+        ).forEach { source ->
+            viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                source.collect { refresh() }
+            }
+        }
+    }
+
+    fun onLogsChanged(input: SignalChainLogs?) {
+        synchronized(lock) { logs = input }
+        refresh()
+    }
+
+    /** Kept with the car, as it always was; only a definition without KFURL reads it. */
+    fun onKfurlChanged(text: String) {
+        _uiState.update { it.copy(typedKfurl = text) }
+        val value = text.replace(',', '.').trim().toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: return
+        session.settings.saveOptimizerSettings(session.settings.loadOptimizerSettings().copy(kfurl = value))
+        refresh()
+    }
+
+    override fun close() {
+        job?.cancel()
+        viewModelScope.cancel()
+    }
+
+    private fun platform(): EcuPlatform = session.workspace.state.value.openCarFamily ?: session.context.family
+
+    private fun refresh() {
+        synchronized(lock) {
+            val calibration = session.calibration.state.value
+            val platform = platform()
+            val module = EcuModules.forPlatform(platform)
+            val tables = calibration.tables
+            val kfurl = KfurlSolver.selectKfurl(tables, session.calibration.findMap(CalibrationMapSlot.KFURL))
+            val labels = mapLabels(platform)
+            val settings = session.settings.optimizerSettings.value
+            val staticVe = !module.physics.usesAdaptiveVeModel
+            val missing = if (tables.isEmpty() || !module.optimizer.supported) emptyList() else buildList {
+                if (find(CalibrationMapSlot.KFMIOP) == null) add(labels(SignalChain.MapKey.KFMIOP))
+                if (staticVe && module.optimizer.hasStaticVeTab && find(CalibrationMapSlot.KFPBRK) == null) add("KFPBRK")
+                if (find(CalibrationMapSlot.KFLDRL) == null) add("KFLDRL")
+                if (find(CalibrationMapSlot.KFLDIMX) == null) add("KFLDIMX")
+            }
+            val noKfurl = staticVe && tables.isNotEmpty() && kfurl is KfurlSelection.NoneDefined
+            _uiState.update {
+                it.copy(
+                    platform = platform,
+                    structure = SignalChain.structure(platform, labels),
+                    missingMaps = missing,
+                    kfurlDefinedTwice = staticVe && kfurl.definedTwice,
+                    typedKfurl = if (noKfurl) it.typedKfurl ?: settings.kfurl.toString() else null,
+                )
+            }
+
+            val selected = logs
+            val inputs = if (!module.optimizer.supported || selected == null || selected.files.isEmpty() ||
+                tables.isEmpty() || calibration.isReading
+            ) null else Inputs(
+                platform, tables, selected, settings,
+                session.settings.hack5120.value || session.workspace.state.value.openCarHack5120,
+                session.settings.feedForward.value,
+                session.settings.dualInjectionSettings.value.directInjectorFlowRateCcMin,
+                session.workspace.state.value.openCarProfileName,
+                session.calibration.selectedMapAssignments(),
+            )
+            if (inputs == analysed) return
+            analysed = inputs
+            run++
+            job?.cancel()
+            // A result of other inputs must not stay up while, or instead of, the new one.
+            _uiState.update { it.copy(outcome = null, kfmiop = null, problem = null, analysing = inputs != null) }
+            if (inputs != null) job = analyse(run, inputs)
+        }
+    }
+
+    private fun find(slot: CalibrationMapSlot) = session.calibration.findMap(slot)
+
+    private fun analyse(id: Int, inputs: Inputs): Job = viewModelScope.launch {
+        var problem: String? = null
+        var outcome: SignalChain.Outcome? = null
+        var kfmiop: KfmiopHandoff? = null
+        try {
+            val module = EcuModules.forPlatform(inputs.platform)
+            val parsed = session.logs.parseOptimizerLogs(
+                ecuModule = module,
+                files = inputs.logs.files,
+                label = inputs.logs.label,
+                minThrottleAngle = inputs.settings.minThrottleAngle,
+            )
+            problem = parsed.fatalError ?: parsed.warning
+            if (parsed.fatalError == null) {
+                val result = withContext(session.dispatchers.default) { analysis(inputs, parsed) }
+                kfmiop = result?.let { handoff(inputs, it) }
+                outcome = result?.let {
+                    SignalChain.build(it, inputs.platform, mapLabels(inputs.platform), _uiState.value.kfurlDefinedTwice)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            problem = "Analysis failed: ${e.message ?: e::class.simpleName}"
+        }
+        synchronized(lock) {
+            if (id != run) return@launch
+            _uiState.update { it.copy(outcome = outcome, kfmiop = kfmiop, problem = problem, analysing = false) }
+        }
+    }
+
+    private fun handoff(inputs: Inputs, result: OptimizerCalculator.OptimizerResult): KfmiopHandoff? {
+        val suggested = result.suggestedMaps.kfmiop?.suggested
+        if (suggested == null && result.kfmiopKeptRpm.isEmpty()) return null
+        val (definition, file) = find(CalibrationMapSlot.KFMIOP) ?: return null
+        val source = EcuModules.forPlatform(inputs.platform).physics.normalizeKfmiop(file, definition)
+        return KfmiopHandoff(
+            map = suggested ?: source,
+            source = source,
+            keptRpm = result.kfmiopKeptRpm,
+            maximum = session.binWriter.encodableRange(definition.zAxis)?.endInclusive,
+            logs = inputs.logs.selection,
+        )
+    }
+
+    private fun analysis(
+        inputs: Inputs,
+        parsed: ecu.api.EcuLogAdapter.ParsedOptimizerLogs,
+    ): OptimizerCalculator.OptimizerResult? {
+        val module = EcuModules.forPlatform(inputs.platform)
+        val kfurl = KfurlSolver.selectKfurl(inputs.tables, find(CalibrationMapSlot.KFURL)).table
+        val hack5120 = inputs.hack5120 || parsed.normalizedFrom5120
+        val normalized = module.mapCatalog.normalizeOptimizerMaps(
+            mapList = inputs.tables,
+            kfldimxPair = find(CalibrationMapSlot.KFLDIMX),
+            kfurlPair = kfurl,
+            kfldrq0Pair = null,
+            kfldrq1Pair = null,
+            kfldrq2Pair = null,
+            hack5120 = hack5120,
+            autoDetect5120FromBin = false,
+            preferExplicitPairs = true,
+            kfldrlPair = find(CalibrationMapSlot.KFLDRL),
+        )
+        val kfmiop = find(CalibrationMapSlot.KFMIOP)
+        val kfmirl = find(CalibrationMapSlot.KFMIRL)
+        val targets = FileTargetLookup.of(inputs.platform, inputs.tables) { tables ->
+            val profiles = session.workspace.state.value.let { it.defaultProfiles + it.userProfiles }
+            EcuCalibrationSnapshot.fromMapList(
+                mapList = tables,
+                platform = inputs.platform,
+                label = "file",
+                profile = profiles.firstOrNull { it.name == inputs.profileName }
+                    ?: EcuCalibrationSnapshot.defaultProfileFor(inputs.platform),
+                hack5120 = hack5120,
+                selectedMaps = session.calibration.selectedMapAssignments(),
+            )
+        }
+        return module.optimizer.analyze(
+            EcuOptimizerAdapter.AnalysisRequest(
+                values = parsed.me7FormatValues,
+                rawMed17Values = parsed.rawMed17Values,
+                kfldrlMap = null,
+                kfldimxMap = null,
+                kfpbrkMap = find(CalibrationMapSlot.KFPBRK)?.second,
+                kfmiopMap = kfmiop?.second,
+                kfmiopDefinition = kfmiop?.first,
+                kfmirlMap = kfmirl?.second,
+                kfmirlDefinition = kfmirl?.first,
+                kfurl = normalized.normalizeKfurlScalar(
+                    inputs.settings.kfurl, kfurl?.second?.zAxis?.firstOrNull()?.firstOrNull()
+                ),
+                kfurlMap = normalized.kfurlForAnalysis,
+                toleranceMbar = inputs.settings.mapToleranceMbar,
+                minThrottleAngle = inputs.settings.minThrottleAngle,
+                logSummaries = parsed.logSummaries,
+                kfmiopMaxEncodable = kfmiop?.first?.let { session.binWriter.encodableRange(it.zAxis)?.endInclusive },
+                directInjectorFlowCcMin = inputs.directInjectorFlowCcMin,
+                allTables = inputs.tables,
+                targetAt = targets,
+            )
+        )?.copy(boostChannel = parsed.boostChannel)
+    }
+}
+
+/** The map names a family uses: MED17's KFMIOP and KFMIRL are KFLMIOP and KFLMIRL. */
+internal fun mapLabels(platform: EcuPlatform): (SignalChain.MapKey) -> String {
+    val names = EcuModules.forPlatform(platform).workflow.nomenclature
+    return { key ->
+        when (key) {
+            SignalChain.MapKey.KFMIOP -> names.kfmiopLabel
+            SignalChain.MapKey.KFMIRL -> names.kfmirlLabel
+            else -> key.name
+        }
+    }
+}

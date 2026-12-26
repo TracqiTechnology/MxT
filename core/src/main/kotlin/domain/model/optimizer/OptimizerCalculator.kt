@@ -201,6 +201,8 @@ object OptimizerCalculator {
         val detectedBoostControlMode: BoostControlMode = BoostControlMode.BOSCH_LINEARIZED_PID,
         /** Informational note explaining why KFLDIMX was kept unchanged (e.g., Feed-Forward Pre-Control mode or 0% WGDC logs). */
         val kfldimxNote: String? = null,
+        /** KFMIOP engine speeds left as the file has them, because the load asked cannot be stored. */
+        val kfmiopKeptRpm: List<Double> = emptyList(),
         /** MED17: which measured pressure the logs' actual boost came from. */
         val boostChannel: String? = null,
         /** LDRXN the analysis judged the logs against (%). */
@@ -326,7 +328,12 @@ object OptimizerCalculator {
     ): MapDelta? =
         OptimizerMapSuggesters.suggestKfmiopDelta(simulationResults, kfmiopMap, ldrxnTarget, rpmTolerance, maxEncodable)
 
-    data class KfmiopSuggestion(val delta: MapDelta?, val leftUnchanged: List<String>)
+    data class KfmiopSuggestion(
+        val delta: MapDelta?,
+        val leftUnchanged: List<String>,
+        /** The engine speeds [leftUnchanged] names. */
+        val keptRpm: List<Double> = emptyList()
+    )
 
     fun suggestKfmiopRows(
         simulationResults: List<Me7Simulator.SimulationResult>,

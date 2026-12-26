@@ -284,6 +284,7 @@ open class StaticVeOptimizerPipeline(
             simulatedLoadSeries = simulatedLoadSeries,
             chainDiagnosis = chainDiagnosis,
             suggestedMaps = suggestedMaps,
+            kfmiopKeptRpm = kfmiopSuggestion?.keptRpm.orEmpty(),
             perRpmAnalysis = perRpmAnalysis,
             prediction = prediction,
             logSummaries = logSummaries,
