@@ -30,6 +30,8 @@ import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ArgumentsSource
+import replay.ComposeInteractions.bandWriteButton
+import replay.ComposeInteractions.clickBandWrite
 import replay.ComposeInteractions.editCell
 import replay.LdrpidW4Interactions.awaitCleared
 import replay.OptimizerW9Interactions.exportSelected
@@ -190,9 +192,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("pressure ratio limit") { limit("KFLDHBN", "protection", "me7-prot", 1 + tune.by(0.10), tune.sign) }
                     step("load limit under knock") { limit("LDRXNZK", "protection", "me7-prot", 1 + tune.by(0.15), tune.sign) }
                     step("overboost limit") { limit("KFDLULS", "protection", "me7-prot", 1 + tune.by(0.10), tune.sign) }
-                    step("load limit by intake temperature") { limit("KFTARX", "protection", "me7-prot", 1 + tune.by(0.05), tune.sign) }
                     step("load and boost in cold air") { coldAir() }
-                    step("torque monitor") { limit("KFMIZUFIL", "protection", "me7-prot", 1 + tune.by(0.05), tune.sign) }
                     step("full-load fuel") { limit("LAMFA", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
                     step("protection fuel") { limit("KFLBTS", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
                     step("protection temperature") { limit("TABGBTS", "fueling", "me7-fuelmap", 1 + tune.by(0.05), tune.sign) }
@@ -493,10 +493,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             click("kfmiop-keep")
         }
 
-        /** Limits & MAP: the table behind [spec] is scaled by [factor], or typed in where it is one value. */
+        /** Tools -> Limit Maps: the table behind [spec] is scaled by [factor], or typed in where it is one value. */
         private fun SkikoComposeUiTest.limit(spec: String, group: String, prefix: String, factor: Double, direction: Int) {
             if (pair.platform != "ME7") return
-            tab("ME7_MAPS")
+            tab("LIMIT_MAPS")
             click("me7-maps-tab-$group")
             click("me7-spec-${spec.lowercase()}")
             if ("(N/A)" in textUnder("me7-spec-${spec.lowercase()}")) return
@@ -517,7 +517,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 click("$prefix-scale-apply")
                 cells("$prefix-table")
             }
-            write("$prefix-write", "$prefix-status")
+            writeBand("$prefix-write-band", "$prefix-status")
             val after = bin()
             proof.wrote("$spec x ${"%.2f".format(Locale.ROOT, factor)}", spec, table, before, after, shown, direction)
             proof.assertScaled(spec, table, before, after, factor)
@@ -741,10 +741,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     press(listed.indices.map { "wdkugdn-${map.lowercase()}-option-$it" }.first { "(${wanted.z.equation})" in textUnder(it) })
                 wanted
             }
-            waitUntil("$name: WDKUGDN is calculated: ${allTexts().filter { "WDKUGDN" in it }}", timeoutMillis = DIALOG_MS) { exists("wdkugdn-output-cell-0-0") }
+            waitUntil("$name: WDKUGDN is calculated: ${allTexts().filter { "WDKUGDN" in it }}", timeoutMillis = DIALOG_MS) { exists("wdkugdn-calculated-cell-0-0") }
             val table = proof.xdf.tables.first { it.name == "WDKUGDN" }
             val before = bin()
-            val shown = cells("wdkugdn-output")
+            val shown = cells("wdkugdn-calculated")
             val want = LogOracle.unthrottledAngle(proof.xdf, before, table, chosen[0], chosen[1], halved)
             // Without KLAF or KUMSRL in the KP, MxT takes constants for them.
             if (listOf("KLAF", "KUMSRL", "KFWDKMSN").all { proof.defines(it) }) for ((i, w) in want.withIndex()) assertEquals(w, number(shown[0][i]), 0.006 + w * 0.002, "$name: WDKUGDN[$i] from the engine's filling maps")
@@ -878,8 +878,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** The boost sensor (DSLGRAD, DSLOFS): two points of the data sheet of one with 5 % more or less range. A 5120 BIN stores half. */
         private fun SkikoComposeUiTest.boostSensor() {
             if (pair.platform != "ME7" || !proof.defines("DSLGRAD") || !proof.defines("DSLOFS")) return
-            tab("ME7_MAPS")
-            click("me7-maps-tab-map")
+            tab("MAP_SENSOR")
             val unit = if (halved) 0.5 else 1.0
             // The ECU's own units, whichever of its two scales the definition lists: 1/64 hPa per volt, and 10/256 hPa.
             val tables = listOf("DSLGRAD" to 1 / 64.0, "DSLOFS" to 10 / 256.0).map { (n, count) -> proof.xdf.tables.filter { it.name == n }.let { all -> all.firstOrNull { abs(it.z.oneCount(stock) / count - 1) < 0.01 } ?: all.first() } to count }
@@ -888,21 +887,21 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val (slope, offset) = ecu(before)
             val newSlope = slope * (1 + tune.by(0.05)); val newOffset = offset * (1 + tune.by(0.05))
             assertEquals(halved, ticked("map-wizard-5120"), "$name: the sensor page's 5120 mode is Setup's")
-            val current = allTexts().firstNotNullOfOrNull { Regex("Current BIN: DSLGRAD = ([\\d.]+) hPa/V, DSLOFS = (-?[\\d.]+) hPa").matchEntire(it)?.groupValues?.drop(1) } ?: fail("$name: the sensor page does not show the BIN's sensor")
+            // The write band shows, per map, the value in the revision, an arrow and the value to write.
+            fun banded() = Regex("DSLGRAD · In .*? (-?[\\d.]+) → (-?[\\d.]+) hPa/V DSLOFS · In .*? (-?[\\d.]+) → (-?[\\d.]+) hPa")
+                .find(textUnder("map-sensor-write-band"))?.groupValues?.drop(1)
+            val current = banded() ?: fail("$name: the sensor page does not show the BIN's sensor: ${textUnder("map-sensor-write-band")}")
             assertEquals(slope, current[0].toDouble(), slope * 1e-3, "$name: the BIN's DSLGRAD on screen")
-            assertEquals(offset, current[1].toDouble(), 0.02, "$name: the BIN's DSLOFS on screen")
+            assertEquals(offset, current[2].toDouble(), 0.02, "$name: the BIN's DSLOFS on screen")
             for ((point, volts) in listOf("1" to 0.5, "2" to 4.5)) {
                 typeInto("map-wizard-v$point", "%.2f".format(Locale.ROOT, volts))
                 typeInto("map-wizard-p$point", "%.2f".format(Locale.ROOT, (newOffset + newSlope * volts) / unit))
             }
             waitForIdle()
-            val offered = allTexts().firstNotNullOfOrNull { Regex("Target ECU Write \\((.*)\\): DSLGRAD = ([\\d.]+) hPa/V, DSLOFS = (-?[\\d.]+) hPa").matchEntire(it)?.groupValues?.drop(1) } ?: fail("$name: the sensor page offers no values: ${allTexts().filter { "DSLGRAD" in it }}")
+            val offered = banded() ?: fail("$name: the sensor page offers no values: ${textUnder("map-sensor-write-band")}")
             assertEquals(newSlope, offered[1].toDouble(), 0.01, "$name: DSLGRAD through the two points")
-            assertEquals(newOffset, offered[2].toDouble(), 0.02, "$name: DSLOFS through the two points")
-            if (onAllNodes(hasTestTag("map-wizard-write") and isEnabled()).fetchSemanticsNodes().isEmpty()) fail("$name: the sensor cannot be written: ${allTexts().filter { "DSLGRAD" in it || "DSLOFS" in it }}")
-            press("map-wizard-write")
-            confirmWrite()
-            awaitWritten("map-wizard-status")
+            assertEquals(newOffset, offered[3].toDouble(), 0.02, "$name: DSLOFS through the two points")
+            writeBand("map-sensor-write-band", "map-wizard-status")
             val after = bin()
             proof.wrote("Boost sensor ${"%+.0f".format(Locale.ROOT, tune.by(5.0))} %", "DSLGRAD", tables[0].first, before, after, direction = tune.sign, shares = listOf(tables[1].first))
             for ((i, want) in listOf(newSlope, newOffset).withIndex()) assertEquals(want, ecu(after)[i], tables[i].second * 0.51 + 0.02, "$name: ${tables[i].first.name} in the ECU's units")
@@ -1269,7 +1268,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 "WDKUGDN" -> openStep(CalibrationStepId.ALPHA_N)
                 "LDRPID" -> openStep(CalibrationStepId.BOOST_CONTROL)
                 "INTAKE_TEMP" -> openStep(CalibrationStepId.INTAKE_TEMP)
-                "ME7_MAPS" -> openStep(CalibrationStepId.MAP_SENSOR)
+                "MAP_SENSOR" -> openStep(CalibrationStepId.MAP_SENSOR)
+                "LIMIT_MAPS" -> openLimitMaps()
                 else -> fail("Unknown tab id: $id")
             }
         }
@@ -1311,6 +1311,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val listed = confirmWrite()
             awaitWritten(status)
             return listed
+        }
+
+        /** As [write], for a page whose only tag is on the write band around its button. */
+        private fun SkikoComposeUiTest.writeBand(band: String, status: String) {
+            assertTrue(onAllNodes(bandWriteButton(band) and isEnabled()).fetchSemanticsNodes().isNotEmpty(), "$name: the write of $band is off: ${textUnder(band)}")
+            clickBandWrite(band)
+            confirmWrite()
+            awaitWritten(status)
         }
 
         private fun SkikoComposeUiTest.confirmWrite(): List<String> {

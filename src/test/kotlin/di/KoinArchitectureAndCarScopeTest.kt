@@ -40,6 +40,7 @@ import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
+import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
 import java.io.File
 import kotlin.test.assertEquals
@@ -87,6 +88,7 @@ class KoinArchitectureAndCarScopeTest {
                 val fuelingVm = me7Scope.get<FuelingViewModel> { parametersOf(me7Ctx) }
                 val me7ProtVm = me7Scope.get<Me7ProtectionViewModel> { parametersOf(me7Ctx) }
                 val wdkugdnVm = me7Scope.get<WdkugdnViewModel> { parametersOf(me7Ctx) }
+                val veModelVm = me7Scope.get<VeModelViewModel> { parametersOf(me7Ctx) }
                 val ldrpidVm = me7Scope.get<LdrpidViewModel> { parametersOf(me7Ctx) }
                 val intakeTempVm = me7Scope.get<IntakeTempViewModel> { parametersOf(me7Ctx) }
                 val cfgVm = me7Scope.get<ConfigurationViewModel> { parametersOf(me7Ctx) }
@@ -150,6 +152,7 @@ class KoinArchitectureAndCarScopeTest {
                 fuelingVm.close()
                 me7ProtVm.close()
                 wdkugdnVm.close()
+                veModelVm.close()
                 ldrpidVm.close()
                 intakeTempVm.close()
                 cfgVm.close()
@@ -276,6 +279,7 @@ class KoinArchitectureAndCarScopeTest {
                     me7Scope.get<FuelingViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<Me7ProtectionViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<WdkugdnViewModel> { parametersOf(me7Ctx) },
+                    me7Scope.get<VeModelViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<LdrpidViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<IntakeTempViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<ConfigurationViewModel> { parametersOf(me7Ctx) },
