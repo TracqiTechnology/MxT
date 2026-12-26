@@ -1725,6 +1725,11 @@ private fun captureScreenWithLogData(
             scene.taggedNodes().keys.containsAll(readyTags)
         }) { "$filename is missing ${readyTags - scene.taggedNodes().keys}" }
     }
+    // Reading many logs can outlast the fixed wait.
+    check(waitFor(timeoutMs = 60_000) {
+        scene.render((frame++) * 16_000_000L)
+        "sc-analysing" !in scene.taggedNodes()
+    }) { "$filename: Signal Chain is still reading the logs" }
     repeat(40) { scene.render((frame++) * 16_000_000L) }
     val image = scene.render(800_000_000L + frame * 16_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
