@@ -275,6 +275,9 @@ class KfmiopViewModel(
     private var lastWrittenPinKey: List<Any?>? = null
     private var writtenCalculatedMap: Map3d? = null
     private var writtenKfmirl: Map3d? = null
+    /** What KFMIRL was last worked out from, for [kfmirlBeside]. Declared above the init block that first sets it. */
+    @Volatile
+    private var kfmirlInputs: KfmirlInputs? = null
 
     private var lastPublishedXAxis: Array<Double>? = null
     private var lastPublishedYAxis: Array<Double>? = null
@@ -498,6 +501,16 @@ class KfmiopViewModel(
                 }
             }
         }
+    }
+
+    /** KFMIRL as this page would have it beside [handoff]'s KFMIOP, without taking the map over. */
+    fun kfmirlBeside(handoff: KfmiopHandoff): KfmirlUiState {
+        val state = _uiState.value
+        val inputs = kfmirlInputs ?: return state.kfmirl
+        val definition = state.kfmiopPair?.first ?: return state.kfmirl
+        val writable = handoff.maximum?.let { KfmiopUiMapper.atEncodableMaximum(handoff.map, it) } ?: handoff.map
+        val stored = asStored(KfmiopAxisConvention.denormalize(writable, state.storedRpmOnX), definition, state.storedRpmOnX)
+        return KfmirlUiMapper.next(state.kfmirl, inputs.copy(kfmiop = stored))
     }
 
     /** Shows and writes [handoff] until the tuner acts on KFMIOP. Nothing typed on this page changes. */
@@ -797,23 +810,25 @@ class KfmiopViewModel(
             val platformWriteBlockedReason = workflow.kfmiopWriteBlockedReason(kfmiopPair?.first)
             val kfmiopRefusal = platformWriteBlockedReason ?: scalarTargetRefusal ?: targetPressuresRefusal ?: mdnormTargetRefusal ?: torqueRefusal
 
+            val inverseInputs = KfmirlInputs(
+                kfmiop = storedKfmiop,
+                kfmiopRpm = editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() && !isScalar && !it.contentEquals(normalizedKfmiop?.yAxis) },
+                maxLoad = currentScalarValue.takeIf { isScalar },
+                typedMaxLoad = editedScalarValue,
+                kfmirl = kfmirlPair,
+                written = writtenKfmirl,
+                storedRpmOnX = kfmirlStoredRpmOnX,
+                torqueMaximum = kfmirlTorqueMaximum,
+                guessed = listOfNotNull(
+                    state.mapLabel.takeIf { !isScalar && kfmiopPair?.first?.kpAddressNote == true },
+                    workflow.nomenclature.kfmirlLabel.takeIf { kfmirlPair?.first?.kpAddressNote == true }
+                )
+            )
+            kfmirlInputs = inverseInputs
             val kfmirl = KfmirlUiMapper.next(
                 // What the user set on KFMIRL belongs to the file and the definitions it was set on.
                 (if (pinChanged) KfmirlUiState() else state.kfmirl).copy(label = workflow.nomenclature.kfmirlLabel),
-                KfmirlInputs(
-                    kfmiop = storedKfmiop,
-                    kfmiopRpm = editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() && !isScalar && !it.contentEquals(normalizedKfmiop?.yAxis) },
-                    maxLoad = currentScalarValue.takeIf { isScalar },
-                    typedMaxLoad = editedScalarValue,
-                    kfmirl = kfmirlPair,
-                    written = writtenKfmirl,
-                    storedRpmOnX = kfmirlStoredRpmOnX,
-                    torqueMaximum = kfmirlTorqueMaximum,
-                    guessed = listOfNotNull(
-                        state.mapLabel.takeIf { !isScalar && kfmiopPair?.first?.kpAddressNote == true },
-                        workflow.nomenclature.kfmirlLabel.takeIf { kfmirlPair?.first?.kpAddressNote == true }
-                    )
-                )
+                inverseInputs
             )
             val writeRefusal = kfmiopRefusal.takeUnless { keep } ?: kfmirl.refusal
             val kfmiopWrite = kfmiopPair?.first?.takeUnless { keep || kfmiopRefusal != null || !(state.userActedOnKfmiop || handed != null) }?.let { definition ->

@@ -774,6 +774,20 @@ class TorqueTimingViewModel(
     }
 
     /**
+     * Whether KFMIRL goes into the write of KFMIOP, which is [handoff]'s where one is given and this page's otherwise. An
+     * inverse that comes out as the file has it is left out, as the write leaves it out.
+     */
+    fun kfmirlGoesAlong(handoff: KfmiopHandoff?): Boolean {
+        val page = kfmiop ?: return false
+        val inverse = handoff?.let(page::kfmirlBeside) ?: page.uiState.value.kfmirl
+        if (!caps.hasKfmirl || !inverse.isWritten) return false
+        val definition = inverse.pair?.first ?: return false
+        val output = inverse.output ?: return false
+        val current = findTableInBin(session.calibration.state.value.tables, definition) ?: return false
+        return differsFromBin(definition, KfmiopAxisConvention.denormalize(output, inverse.storedRpmOnX), current)
+    }
+
+    /**
      * The KFMIOP part of this page's write, with what has to go with it, for Signal Chain. Timing maps typed here stay
      * on the page.
      */

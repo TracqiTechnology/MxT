@@ -369,6 +369,7 @@ class SignalChainWriteReplayTest {
         val stock = open.bytes()
         app.awaitBand()
         val note = app.text("sc-note-TORQUE")
+        assertEquals("KFMIOP · KFMIRL", app.text("sc-maps-TORQUE"), "both change, also before the link is followed")
         app.ui.onNodeWithTag("sc-tick-TORQUE").assertIsOn().assertIsEnabled()
 
         app.followTorqueLink()
@@ -380,10 +381,14 @@ class SignalChainWriteReplayTest {
 
         app.open(Page.CHAIN)
         app.awaitBand()
+        assertEquals("KFMIOP · KFMIRL", app.text("sc-maps-TORQUE"), "with the link followed")
         app.ui.onNodeWithTag("sc-tick-VE").performClick()
         app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
         app.ui.waitForIdle()
         app.writeBand()
+        assertTrue("KFMIRL" in app.question, app.question)
+        val kfmirl = OptimizerKfmiopWrites.region(OptimizerKfmiopWrites.ME7_KFMIRL)
+        assertTrue(!stock.sliceArray(kfmirl).contentEquals(open.bytes().sliceArray(kfmirl)), "KFMIRL is written")
         assertEquals(rowBytes(stock, speeds, oracle.kept), rowBytes(open.bytes(), speeds, oracle.kept), "the named rows")
         assertTrue(rowBytes(stock, speeds, oracle.scaled) != rowBytes(open.bytes(), speeds, oracle.scaled), "the other rows are written")
     }
@@ -428,6 +433,60 @@ class SignalChainWriteReplayTest {
             app.writeBand()
             assertEquals("Write KFURL, KFPBRK, KFLDRL and KFLDIMX to Rev. 1?", app.question)
             assertEquals(rowBytes(stock, speeds, oracle.kept), rowBytes(open.bytes(), speeds, oracle.kept), "the named rows")
+        }
+    }
+
+    /**
+     * LDRXN lowered so that only KFMIOP's 6520 rpm row asks for more. KFMIRL's top rows are 6000 and 7000 rpm, so that
+     * row does not reach its inverse. The stock words of KFMIRL are still a count off the ones MxT stores, so the first
+     * write changes them; a file that already holds MxT's words keeps them, and the write leaves KFMIRL out.
+     */
+    @Test
+    fun `the Torque row names KFMIRL only where the write changes it`(@TempDir dir: File) {
+        // LDRXN's 16 words of 0.023438 %: 60 % up to 6000 rpm, 95 % at 6700.
+        val lowered = ReplayFixtures.file(pair.bin).readBytes().also { bytes ->
+            for (i in 0 until 16) {
+                val raw = ((if (i < 15) 60.0 else 95.0) / 0.023438).toInt()
+                bytes[0x1DCF4 + 2 * i] = raw.toByte()
+                bytes[0x1DCF4 + 2 * i + 1] = (raw shr 8).toByte()
+            }
+        }
+        val kfmirl = OptimizerKfmiopWrites.region(OptimizerKfmiopWrites.ME7_KFMIRL)
+
+        lateinit var asStored: ByteArray
+        session(File(dir, "stock_kfmirl.bin").apply { writeBytes(lowered) }) { open, app ->
+            val stock = open.bytes()
+            app.awaitBand()
+            assertEquals("KFMIOP · KFMIRL", app.text("sc-maps-TORQUE"), "stock KFMIRL")
+            app.ui.onNodeWithTag("sc-tick-VE").performClick()
+            app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
+            app.ui.waitForIdle()
+            app.writeBand()
+            assertTrue("KFMIRL" in app.question, app.question)
+            asStored = open.bytes().sliceArray(kfmirl)
+            assertTrue(!stock.sliceArray(kfmirl).contentEquals(asStored), "the stock words are rewritten")
+        }
+
+        val settled = lowered.copyOf().also { asStored.copyInto(it, kfmirl.first) }
+        session(File(dir, "settled_kfmirl.bin").apply { writeBytes(settled) }) { open, app ->
+            val stock = open.bytes()
+            app.awaitBand()
+            assertEquals("KFMIOP", app.text("sc-maps-TORQUE"), "before the link is followed")
+            app.followTorqueLink()
+            app.open(Page.CHAIN)
+            app.awaitBand()
+            assertEquals("KFMIOP", app.text("sc-maps-TORQUE"), "with the link followed")
+            app.ui.onNodeWithTag("sc-tick-VE").performClick()
+            app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
+            app.ui.waitForIdle()
+            app.writeBand()
+            assertTrue("KFMIOP" in app.question && "KFMIRL" !in app.question, app.question)
+            val written = open.bytes()
+            assertContentEquals(stock.sliceArray(kfmirl), written.sliceArray(kfmirl), "KFMIRL")
+            val raised = (0 until rows).filter { row ->
+                (0 until columns).any { word(stock, kfmiop + (row * columns + it) * 2) != word(written, kfmiop + (row * columns + it) * 2) }
+            }
+            assertEquals(listOf(rows - 1), raised, "KFMIOP's rows that changed")
         }
     }
 

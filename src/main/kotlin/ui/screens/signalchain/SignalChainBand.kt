@@ -4,7 +4,6 @@ import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.port.BinWriteOutcome
-import domain.port.CalibrationMapSlot
 import domain.session.CarSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -94,7 +93,7 @@ class SignalChainBand(
             val kept = kfmiop?.takeIf { !torqueState.userActedOnKfmiop && !torqueState.keepKfmiop }
                 ?.let { keptRowsText(it, torqueState.mapLabel) }
             if (own || handedOver) {
-                val inverse = session.calibration.findMap(CalibrationMapSlot.KFMIRL) != null
+                val inverse = torque.kfmirlGoesAlong(kfmiop.takeIf { handedOver })
                 val labels = session.ecuModule.workflow.nomenclature
                 val maps = listOfNotNull(
                     labels.kfmiopLabel.takeIf { !torqueState.keepKfmiop }, labels.kfmirlLabel.takeIf { inverse }
