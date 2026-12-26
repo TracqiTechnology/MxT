@@ -455,7 +455,9 @@ internal object OptimizerMapSuggesters {
         kfmiopMap: Map3d,
         ldrxnTarget: Double,
         rpmTolerance: Double = 250.0,
-        maxEncodable: Double? = null
+        maxEncodable: Double? = null,
+        /** Scale each row to the target of its own capped samples, not to [ldrxnTarget]. */
+        useRowTargets: Boolean = false
     ): KfmiopSuggestion {
         val leftUnchanged = mutableListOf<String>()
         val rpmAxis = kfmiopMap.yAxis
@@ -483,7 +485,8 @@ internal object OptimizerMapSuggesters {
             if (avgRlsol <= 0) continue
 
             // Scale so the peak torque supports LDRXN instead of just avgRlsol
-            val scaleFactor = ldrxnTarget / avgRlsol
+            val target = if (useRowTargets) capped.map { it.ldrxnTarget }.average() else ldrxnTarget
+            val scaleFactor = target / avgRlsol
             // Safety cap: don't scale more than 30%
             val safeFactor = scaleFactor.coerceAtMost(1.30)
 

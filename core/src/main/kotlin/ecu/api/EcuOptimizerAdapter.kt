@@ -58,7 +58,12 @@ interface EcuOptimizerAdapter {
          * commands do. The app does not, as its Boost Control page would propose nothing either.
          */
         val boostFallbackToOwnRows: Boolean = true,
-        val kfldimxFromSteadyDuty: Boolean = false
+        val kfldimxFromSteadyDuty: Boolean = false,
+        /**
+         * Reads each row's target load (%) from the file, null where the file names none for it; [ldrxnTarget] then
+         * stands for no row. Without it every row's target is [ldrxnTarget].
+         */
+        val targetAt: ((OptimizerCalculator.WotLogEntry) -> Double?)? = null
     )
 
     /** True when the Optimizer supports this ECU family. */

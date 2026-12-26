@@ -388,4 +388,34 @@ class SignalChainTest {
         // an assignment that is not one of the definitions (another definition file) counts as none
         assertEquals(KfurlSelection.DefinedTwice(2), KfurlSelection.of(listOf("a", "b"), assigned = "c"))
     }
+
+    private fun health(over: Int, ceilingMs: Double) = OptimizerCalculator.Med17FuelingHealthSummary(
+        activeMapSwitch = null, ethanolPercent = null, maxDiOnTimeMs = null, diOverSixMsCount = over,
+        meanWotPfiSharePct = null, meanWotStftPct = null, meanWotLambdaError = null, minHpfpBar = null,
+        hpfpDroopPct = null, alerts = emptyList(), diHpfpCeilingMs = ceilingMs
+    )
+
+    @Test
+    fun `direct injectors past the HPFP's on-time are one limit, at 6 ms or DNWA's 5 ms`() {
+        // The detector's injector duty reads the same direct on-time: it must not say it again.
+        val detector = MechanicalLimitDetector.MechanicalLimits(injectorMaxed = true, injectorMaxDutyCycle = 0.93)
+        fun messages(over: Int, ceilingMs: Double) = chain(
+            result(listOf(row()), limits = detector).copy(med17FuelingHealth = health(over, ceilingMs)), EcuPlatform.MED17
+        ).limits.map { it.message }
+
+        assertEquals(listOf("Direct injectors past 6 ms in 14 rows"), messages(14, 6.0))
+        assertEquals(listOf("Direct injectors past 5 ms in 1 row"), messages(1, 5.0))
+        assertEquals(listOf("Injectors at 93 % duty"), messages(0, 6.0))
+    }
+
+    @Test
+    fun `a row the file names no target for is in neither torque's count nor the headline's target`() {
+        fun row(rlsol: Double, target: Double?) = row(rlsol = rlsol).copy(fileTarget = OptimizerCalculator.FileTarget(target))
+        val chain = chain(result(listOf(row(90.0, 100.0), row(90.0, 90.0), row(10.0, null))), EcuPlatform.MED17)
+
+        val torque = chain.link(SignalChain.LinkId.TORQUE)
+        assertEquals(2 to 1, torque.totalRows to torque.okRows)
+        assertNull(chain.headline?.target)
+        assertEquals("Target", chain.nodes.first().signal)
+    }
 }

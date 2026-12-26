@@ -28,8 +28,10 @@ import java.util.Locale
  * - A link **needs a fix** below 80 % OK. The one with the most to fix is "Fix first": the link of
  *   the diagnosis' dominant error when it needs a fix, else the one with the lowest % OK; the other
  *   links that need a fix are "Then", in chain order. Links at 80 % or more carry no kicker.
- * - The headline compares the mean rl_w of all WOT rows with the LDRXN setting.
- * - ME7/MED9 also show the limits the existing mechanical-limit detector finds (MAF saturation among them).
+ * - The headline compares the mean rl_w of all WOT rows with the mean target load of the same rows: the file's
+ *   where the analysis reads it ([OptimizerCalculator.WotLogEntry.fileTarget]), else the one typed target.
+ *   Torque judges each row against its own target and leaves out a row the file names none for.
+ * - The limits are the existing detectors' findings (MAF saturation among them).
  */
 object SignalChain {
 
@@ -105,15 +107,20 @@ object SignalChain {
         data object Adapted : Step
     }
 
-    data class Headline(val averageLoad: Double, val target: Double) {
-        val text: String get() = "Average load reached ${one(averageLoad)} % of the ${trimmed(target)} % target"
+    /** [target] is null where the file names no target load for one of the rows in [averageLoad]. */
+    data class Headline(val averageLoad: Double, val target: Double?) {
+        val text: String get() = "Average load reached ${one(averageLoad)} %" +
+            (target?.let { " of the ${trimmed(it)} % target" } ?: "")
     }
 
     /** A map offered for writing, with the link whose finding it answers. */
     data class Change(val key: MapKey, val name: String, val delta: MapDelta, val reason: String, val link: LinkId)
 
-    /** One line of the mechanical-limit detector's findings. */
-    data class Limit(val name: String, val ok: Boolean, val detail: String)
+    /** What a limit is about, which decides the calibration step that deals with it. */
+    enum class LimitKind { MAF, MAF_VOLTAGE, INJECTORS, TURBO, MAP_SENSOR, THROTTLE, BOOST_CEILING, DIRECT_INJECTORS, LEAN }
+
+    /** One finding of a detector; [message] is what to say of one the logs hit ([ok] false). */
+    data class Limit(val name: String, val ok: Boolean, val detail: String, val kind: LimitKind, val message: String = detail)
 
     data class Chain(
         val platform: EcuPlatform,
@@ -122,7 +129,7 @@ object SignalChain {
         /** n nodes with n - 1 [steps] between them. */
         val nodes: List<Node>,
         val steps: List<Step>,
-        /** The mechanical limits of the ME7/MED9 paths; empty for MED17. */
+        /** ME7/MED9: every mechanical limit checked. MED17: only the ones the logs hit. */
         val limits: List<Limit>,
         val adaptedNote: String?,
         val wotRows: Int
@@ -138,6 +145,9 @@ object SignalChain {
     }
 
     const val NEEDS_FIX_BELOW_PERCENT = 80.0
+
+    /** As the MED17 fueling health alert has it. */
+    private const val MEAN_LEAN_LAMBDA = 0.03
 
     const val MOTRONIC_UNSUPPORTED =
         "MxT has no Motronic optimizer chain yet (no MAP sensor; load in ms/rev)."
@@ -164,8 +174,10 @@ object SignalChain {
         if (entries.isEmpty()) return Outcome.NoData
 
         val adaptedVe = ecuModule.physics.usesAdaptiveVeModel
-        val ldrxn = result.ldrxnTarget
-        val headline = Headline(entries.map { it.engineLoadRlW }.average(), ldrxn)
+        // The average target over exactly the rows of the average load, never a different set of them.
+        val targets = entries.map { it.targetLoad(result.ldrxnTarget) }
+        val target = if (targets.all { it != null }) targets.filterNotNull().average() else null
+        val headline = Headline(entries.map { it.engineLoadRlW }.average(), target)
 
         val torque = torqueLink(result, adaptedVe, mapLabel)
         val boost = boostLink(result, adaptedVe, mapLabel)
@@ -176,14 +188,17 @@ object SignalChain {
                 Med17LogParser.BOOST_FROM_PVDG1 -> "pvdg1_w"
                 else -> "boost"
             }
+            // Where the rows' targets come from the file, MED17's is the lowest of several maps, not LDRXN alone.
+            val targetNode = if (entries.any { it.fileTarget != null }) Node("Target", "load") else Node("LDRXN", "target")
             Chain(
                 platform, headline,
                 nodes = listOf(
-                    Node("LDRXN", "target"), Node("rlsol", "load req."), Node("pvds_w", "boost req."),
+                    targetNode, Node("rlsol", "load req."), Node("pvds_w", "boost req."),
                     Node(actualSignal, "boost"), Node("rl_w", "load")
                 ),
                 steps = listOf(Step.Checked(torque), Step.Adapted, Step.Checked(boost), Step.Adapted),
-                limits = emptyList(), adaptedNote = MED17_ADAPTED_NOTE, wotRows = entries.size
+                limits = limits(result, adaptedVe).filterNot { it.ok }, adaptedNote = MED17_ADAPTED_NOTE,
+                wotRows = entries.size
             )
         } else {
             Chain(
@@ -198,7 +213,7 @@ object SignalChain {
                     Step.Checked(boost),
                     Step.Checked(if (kfurlDefinedTwice) notJudged(veLink(result, mapLabel)) else veLink(result, mapLabel))
                 ),
-                limits = limits(result), adaptedNote = null, wotRows = entries.size
+                limits = limits(result, adaptedVe), adaptedNote = null, wotRows = entries.size
             )
         }
         return Outcome.Ready(withKickers(chain, result.chainDiagnosis.dominantError))
@@ -283,30 +298,41 @@ object SignalChain {
         result: OptimizerCalculator.OptimizerResult, med17: Boolean, label: (MapKey) -> String
     ): Link {
         val entries = result.wotEntries
+        val typed = result.ldrxnTarget
         val rampRpm = Me7Simulator.TORQUE_RAMP_RPM_THRESHOLD
-        val total = if (med17) entries.count { it.rpm >= rampRpm } else result.simulationResults.count { it.rpm >= rampRpm }
-        val capped = if (med17) entries.count { OptimizerCalculator.isMed17TorqueCapped(it, result.ldrxnTarget) }
+        // A row whose target the file does not name is not judged.
+        val judged = entries.filter { it.targetLoad(typed) != null }
+        val total = if (med17) judged.count { it.rpm >= rampRpm }
+        else result.simulationResults.count { it.rpm >= rampRpm && !it.ldrxnTarget.isNaN() }
+        val capped = if (med17) judged.count { OptimizerCalculator.isMed17TorqueCapped(it, typed) }
         else result.simulationResults.count { it.torqueLimited }
         val ok = total - capped
-        val ldrxn = result.ldrxnTarget
+        val targets = judged.mapNotNull { it.targetLoad(typed) }.distinct()
+        // One figure where every row has the same target; rows with their own are not summed up in one.
+        val targetText = targets.singleOrNull()?.let { " (${trimmed(it)} %)" }.orEmpty()
+        val fromFile = entries.any { it.fileTarget != null }
+        val targetName = if (fromFile && med17) "the target load" else "LDRXN"
         val ramp = rampRpm.toInt()
         val finding = when {
-            total == 0 -> "No WOT row is at or above $ramp rpm, so there is no rlsol to check against LDRXN."
-            capped == 0 -> "No WOT row at or above $ramp rpm has rlsol below 95 % of LDRXN (${trimmed(ldrxn)} %)."
-            else -> "$capped of $total WOT rows at or above $ramp rpm have rlsol below 95 % of LDRXN (${trimmed(ldrxn)} %)."
+            total == 0 -> "No WOT row is at or above $ramp rpm, so there is no rlsol to check against $targetName."
+            capped == 0 -> "No WOT row at or above $ramp rpm has rlsol below 95 % of $targetName$targetText."
+            else -> "$capped of $total WOT rows at or above $ramp rpm have rlsol below 95 % of $targetName$targetText."
+        }
+        val targetSeries = if (fromFile) {
+            judged.sortedBy { it.rpm }.map { it.rpm to it.targetLoad(typed)!! }
+        } else {
+            listOf(entries.minOf { it.rpm } to typed, entries.maxOf { it.rpm } to typed)
         }
         return Link(
             id = LinkId.TORQUE, title = "Torque",
             maps = listOf(label(MapKey.KFMIOP), label(MapKey.KFMIRL)),
-            from = "LDRXN", to = "rlsol", unit = "%",
+            from = if (fromFile && med17) "Target" else "LDRXN", to = "rlsol", unit = "%",
             okRows = ok, totalRows = total, kicker = null, finding = finding,
             chartTitle = "Torque · requested vs actual",
-            series = listOf(
-                Series(
-                    "LDRXN target",
-                    listOf(entries.minOf { it.rpm } to ldrxn, entries.maxOf { it.rpm } to ldrxn),
-                    reference = true, line = true
-                ),
+            series = listOfNotNull(
+                targetSeries.takeIf { it.isNotEmpty() }?.let {
+                    Series(if (fromFile && med17) "Target load" else "LDRXN target", it, reference = true, line = true)
+                },
                 Series("rlsol", entries.map { it.rpm to it.requestedLoad }, reference = false)
             ),
             fixes = fixes(result, label, MapKey.KFMIOP, MapKey.KFMIRL),
@@ -415,22 +441,50 @@ object SignalChain {
         )
     }
 
-    /** The rows of the Details tab's mechanical limits, from the same detector. */
-    private fun limits(result: OptimizerCalculator.OptimizerResult): List<Limit> {
+    /** The mechanical limits of the existing detectors, and the ones only the logs' rows can show. */
+    private fun limits(result: OptimizerCalculator.OptimizerResult, med17: Boolean): List<Limit> {
         val l = result.mechanicalLimits
+        val health = result.med17FuelingHealth
         fun f(format: String, v: Double) = String.format(Locale.ROOT, format, v)
+        fun rows(n: Int) = if (n == 1) "1 row" else "$n rows"
+
+        // MED17's direct injectors are judged by on-time against the HPFP's, which says it once.
+        val directInjectors = health?.takeIf { it.diOverSixMsCount > 0 }?.let {
+            val message = "Direct injectors past ${trimmed(it.diHpfpCeilingMs)} ms in ${rows(it.diOverSixMsCount)}"
+            Limit("Direct injectors", false, message, LimitKind.DIRECT_INJECTORS)
+        }
+        val capped = result.wotEntries.filter { e ->
+            e.targetLoad(result.ldrxnTarget)?.let { e.requestedLoad < it * Me7Simulator.TORQUE_CAP_THRESHOLD } == true
+        }
+        val atCeiling = capped.count { it.boostCeilingLimiting }
+        val ceiling = if (capped.isNotEmpty() && atCeiling * 2 > capped.size) {
+            val message = "Boost request at its ceiling in ${rows(atCeiling)}"
+            Limit("Boost ceiling", false, message, LimitKind.BOOST_CEILING)
+        } else null
+        val lean = health?.meanWotLambdaError?.takeIf { it > MEAN_LEAN_LAMBDA }?.let {
+            val message = "Wideband averaged ${f("%+.3f", it)} \u03BB leaner than requested"
+            Limit("Lambda", false, message, LimitKind.LEAN)
+        }
+
+        val maf = if (l.mafMaxValue > 0) "${f("%.0f", l.mafMaxValue)} g/s peak" else "N/A"
+        val mafVolts = if (l.mafMaxVoltage > 0) "${f("%.2f", l.mafMaxVoltage)} V peak (5V = clipped)" else "N/A (log uhfm_w)"
+        val duty = if (l.injectorMaxDutyCycle > 0) "${f("%.0f", l.injectorMaxDutyCycle * 100)}% max DC" else "N/A"
+        val wgdc = if (l.turboMaxWgdc > 0) "${f("%.0f", l.turboMaxWgdc)}% max WGDC" else "N/A"
+        val map = if (l.mapSensorMaxValue > 0) "${f("%.0f", l.mapSensorMaxValue)} mbar peak (${l.mapSensorType})" else "N/A"
         return listOfNotNull(
-            Limit("MAF Sensor", !l.mafMaxed, if (l.mafMaxValue > 0) "${f("%.0f", l.mafMaxValue)} g/s peak" else "N/A"),
-            Limit("MAF Voltage", !l.mafVoltageMaxed,
-                if (l.mafMaxVoltage > 0) "${f("%.2f", l.mafMaxVoltage)} V peak (5V = clipped)" else "N/A (log uhfm_w)"),
-            Limit("Injectors", !l.injectorMaxed,
-                if (l.injectorMaxDutyCycle > 0) "${f("%.0f", l.injectorMaxDutyCycle * 100)}% max DC" else "N/A"),
-            Limit("Turbo", !l.turboMaxed, if (l.turboMaxWgdc > 0) "${f("%.0f", l.turboMaxWgdc)}% max WGDC" else "N/A"),
-            Limit("MAP Sensor", !l.mapSensorMaxed,
-                if (l.mapSensorMaxValue > 0) "${f("%.0f", l.mapSensorMaxValue)} mbar peak (${l.mapSensorType})" else "N/A"),
+            Limit("MAF Sensor", !l.mafMaxed, maf, LimitKind.MAF, "MAF sensor at its limit, $maf"),
+            Limit("MAF Voltage", !l.mafVoltageMaxed, mafVolts, LimitKind.MAF_VOLTAGE,
+                "MAF voltage clipped, ${f("%.2f", l.mafMaxVoltage)} V peak"),
+            Limit("Injectors", !l.injectorMaxed, duty, LimitKind.INJECTORS,
+                "Injectors at ${f("%.0f", l.injectorMaxDutyCycle * 100)} % duty").takeUnless { med17 && directInjectors != null },
+            Limit("Turbo", !l.turboMaxed, wgdc, LimitKind.TURBO, "Turbo short at ${f("%.0f", l.turboMaxWgdc)} % wastegate duty"),
+            Limit("MAP Sensor", !l.mapSensorMaxed, map, LimitKind.MAP_SENSOR, "MAP sensor at its limit, $map"),
             result.throttleCheck?.let {
-                Limit("Throttle Body", !it.restricted, if (it.restricted) "${f("%.0f", it.avgPressureDeficit)} mbar deficit" else "OK")
-            }
+                val deficit = "${f("%.0f", it.avgPressureDeficit)} mbar deficit"
+                Limit("Throttle Body", !it.restricted, if (it.restricted) deficit else "OK", LimitKind.THROTTLE,
+                    "Throttle body restricting, $deficit")
+            },
+            directInjectors, ceiling, lean
         )
     }
 

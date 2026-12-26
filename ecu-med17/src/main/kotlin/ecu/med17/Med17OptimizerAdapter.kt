@@ -5,6 +5,7 @@ import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.optimizer.withFileTargets
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import domain.model.optimizer.OptimizerCalculator.OptimizerResult
@@ -45,7 +46,6 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
         val kfldimxMap = request.kfldimxMap
         val kfmiopMap = request.kfmiopMap
         val kfmirlMap = request.kfmirlMap
-        val ldrxnTarget = request.ldrxnTarget
         val toleranceMbar = request.toleranceMbar
         val minThrottleAngle = request.minThrottleAngle
         val kfldimxOverheadPercent = request.kfldimxOverheadPercent
@@ -60,7 +60,7 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
         val rawMed17Values = request.rawMed17Values
 
         val filteredData = OptimizerCalculator.filterWotEntriesWithOptionalData(values, minThrottleAngle)
-        val wotEntries = filteredData.wotEntries
+        val (wotEntries, ldrxnTarget) = withFileTargets(filteredData.wotEntries, request.ldrxnTarget, request.targetAt)
 
         // ── KFLDRL / KFLDIMX suggestions ────────────────────────────
         val detectedMode = OptimizerCalculator.detectBoostControlMode(kfldimxMap, kfldrlMap)
@@ -103,12 +103,13 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
                 kfldrlMap.lookup(imxDuty, entry.rpm).takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: imxDuty
             } else 0.0
             val isCapped = OptimizerCalculator.isMed17TorqueCapped(entry, ldrxnTarget)
+            val target = entry.targetLoad(ldrxnTarget)
             Me7Simulator.SimulationResult(
                 rpm = entry.rpm,
-                ldrxnTarget = ldrxnTarget,
+                ldrxnTarget = target ?: Double.NaN,
                 rlsol = entry.requestedLoad,
                 torqueLimited = isCapped,
-                torqueHeadroom = if (isCapped) ldrxnTarget - entry.requestedLoad else 0.0,
+                torqueHeadroom = if (isCapped) target!! - entry.requestedLoad else 0.0,
                 simulatedPssol = simPsrs,
                 actualPssol = entry.requestedMap,
                 pssolError = 0.0,
@@ -126,12 +127,13 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
                     OptimizerCalculator.isMed17BoostOff(entry, toleranceMbar) -> Me7Simulator.ErrorSource.BOOST_SHORTFALL
                     else -> Me7Simulator.ErrorSource.ON_TARGET
                 },
-                totalLoadDeficit = if (isCapped) ldrxnTarget - entry.requestedLoad else 0.0
+                totalLoadDeficit = if (isCapped) target!! - entry.requestedLoad else 0.0
             )
         }
 
         val kfmiopSuggestion = if (kfmiopMap != null && syntheticSimResults.any { it.torqueLimited }) {
-            OptimizerCalculator.suggestKfmiopRows(syntheticSimResults, kfmiopMap, ldrxnTarget, maxEncodable = kfmiopMaxEncodable)
+            OptimizerCalculator.suggestKfmiopRows(syntheticSimResults, kfmiopMap, ldrxnTarget, maxEncodable = kfmiopMaxEncodable,
+                useRowTargets = request.targetAt != null)
         } else null
         val kfmiopDelta = kfmiopSuggestion?.delta
 

@@ -77,6 +77,9 @@ object OptimizerCalculator {
         BOSCH_LINEARIZED_PID
     }
 
+    /** A row's target load as the file has it; [pct] is null where the file names none for the row. */
+    data class FileTarget(val pct: Double?)
+
     /** Single row of relevant WOT data extracted from a log. */
     data class WotLogEntry(
         val rpm: Double,
@@ -96,8 +99,15 @@ object OptimizerCalculator {
         /** The logged column [actualLoad] was read from: "rl" when the log has it, else "rl_w". */
         val actualLoadSource: String = "rl_w",
         /** Logged timestamp in seconds when present (used by PidSimulator for real dt integration). */
-        val timestampSec: Double? = null
+        val timestampSec: Double? = null,
+        /** The logged tans (°C), null where the log has none and [intakeAirTemp] is the standard value. */
+        val loggedIntakeTemp: Double? = null,
+        /** This row's target read from the file; null where the analysis has one typed target for every row. */
+        val fileTarget: FileTarget? = null
     ) {
+        /** The load (%) this row should reach: the file's own where it was read, else [typed]. Null when the file names none. */
+        fun targetLoad(typed: Double): Double? = if (fileTarget == null) typed else fileTarget.pct
+
         /** plsolr_w, the relative boost setpoint (hPa): the logged value, else pssol_w - pus_w. */
         val relativeRequestedMbar: Double get() = loggedRelativeRequest ?: (requestedMap - barometricPressure)
 
@@ -124,13 +134,15 @@ object OptimizerCalculator {
         val activeMapSwitch: Int?,
         val ethanolPercent: Double?,
         val maxDiOnTimeMs: Double?,
+        /** Rows with a direct on-time past [diHpfpCeilingMs]. */
         val diOverSixMsCount: Int,
         val meanWotPfiSharePct: Double?,
         val meanWotStftPct: Double?,
         val meanWotLambdaError: Double?,
         val minHpfpBar: Double?,
         val hpfpDroopPct: Double?,
-        val alerts: List<String>
+        val alerts: List<String>,
+        val diHpfpCeilingMs: Double
     )
 
     fun summarizeMed17FuelingHealth(
@@ -322,8 +334,9 @@ object OptimizerCalculator {
         ldrxnTarget: Double,
         rpmTolerance: Double = 250.0,
         maxEncodable: Double? = null
-    ): KfmiopSuggestion =
-        OptimizerMapSuggesters.suggestKfmiopRows(simulationResults, kfmiopMap, ldrxnTarget, rpmTolerance, maxEncodable)
+    ,
+        useRowTargets: Boolean = false): KfmiopSuggestion =
+        OptimizerMapSuggesters.suggestKfmiopRows(simulationResults, kfmiopMap, ldrxnTarget, rpmTolerance, maxEncodable, useRowTargets)
 
     fun suggestKfmirlDelta(
         suggestedKfmiop: Map3d,

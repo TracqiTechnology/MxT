@@ -1,6 +1,7 @@
 package ecu.shared
 
 import data.model.EcuPlatform
+import domain.model.optimizer.withFileTargets
 import domain.model.optimizer.IterativeConvergence
 import domain.model.optimizer.KfprgSolver
 import domain.model.optimizer.KfurlSolver
@@ -48,7 +49,6 @@ open class StaticVeOptimizerPipeline(
         val physics = EcuModules.forPlatform(pidPlatform).physics
         val kfmiopMap = request.kfmiopMap?.let { physics.normalizeKfmiop(it, request.kfmiopDefinition) }
         val kfmirlMap = request.kfmirlMap?.let { physics.normalizeKfmirl(it, request.kfmirlDefinition) }
-        val ldrxnTarget = request.ldrxnTarget
         val toleranceMbar = request.toleranceMbar
         val minThrottleAngle = request.minThrottleAngle
         val kfldimxOverheadPercent = request.kfldimxOverheadPercent
@@ -64,7 +64,7 @@ open class StaticVeOptimizerPipeline(
         val boostControlMode = request.boostControlMode
 
         val filteredData = OptimizerCalculator.filterWotEntriesWithOptionalData(values, minThrottleAngle)
-        val wotEntries = filteredData.wotEntries
+        val (wotEntries, ldrxnTarget) = withFileTargets(filteredData.wotEntries, request.ldrxnTarget, request.targetAt)
 
         // ── Boost Control Strategy Detection ─────────────────────
         val detectedMode = OptimizerCalculator.detectBoostControlMode(kfldimxMap, kfldrlMap)
@@ -104,7 +104,8 @@ open class StaticVeOptimizerPipeline(
         } else null
 
         val kfmiopSuggestion = if (kfmiopMap != null && simulationResults.any { it.torqueLimited }) {
-            OptimizerCalculator.suggestKfmiopRows(simulationResults, kfmiopMap, ldrxnTarget, maxEncodable = kfmiopMaxEncodable)
+            OptimizerCalculator.suggestKfmiopRows(simulationResults, kfmiopMap, ldrxnTarget, maxEncodable = kfmiopMaxEncodable,
+                useRowTargets = request.targetAt != null)
         } else null
         val kfmiopDelta = kfmiopSuggestion?.delta
 
