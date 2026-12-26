@@ -1,6 +1,9 @@
 package ui.screens.replay
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
@@ -15,6 +18,10 @@ import replay.OptimizerW9Interactions
 import replay.ComposeInteractions.bandWriteButton
 import replay.LdrpidW4Interactions
 import replay.OptimizerW9
+import replay.RawXdf
+import ui.navigation.LocalNavigationState
+import ui.navigation.NavigationState
+import ui.screens.signalchain.SignalChainScreen
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.vemodel.VeModelScreen
 import org.junit.jupiter.api.Tag
@@ -32,9 +39,10 @@ import kotlin.test.assertTrue
  * byte-identical. Real wiring on ME7 551M, a real committed ME7 log in the car, the Boost Control and VE Model
  * pages' own write bands.
  *
- * Refusals: the draft BIN is cut to 4096 bytes after the analysis, so KFLDIMX (z 0x1D65C) and the VE maps lie
- * outside the file. KFLDRL is not offered: its x axis is the controller duty (x units "%" in
- * 8D0907551M-20190711.xdf), which WOT logs cannot calibrate (ME7 FR, me7-raw.txt :144430-144442).
+ * Refusals: the draft BIN is cut to 4096 bytes after the analysis, so the boost and VE maps lie outside the file.
+ * With "KFLDIMX from steady duty" ticked KFLDRL is not offered: its x axis is the controller duty (x units "%" in
+ * 8D0907551M-20190711.xdf), which WOT logs cannot calibrate that way (ME7 FR, me7-raw.txt :144430-144442). Without
+ * the tick Boost Control linearizes and offers it.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -99,6 +107,59 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
     }
 
     @Test
+    fun signalChainWritesBoostControlsKfldrlWithoutTheTick() {
+        val signalChain = mutableStateOf(false)
+        val kfldrl = RawXdf(File(PROJECT_ROOT, ME7_XDF)).tables.single { it.name == "KFLDRL" }
+        onPage({
+            if (signalChain.value) {
+                CompositionLocalProvider(LocalNavigationState provides remember { NavigationState() }) { SignalChainScreen() }
+            } else LdrpidScreen()
+        }) {
+            with(LdrpidW4Interactions) {
+                waitUntil(timeoutMillis = 45_000) { exists("ldrpid-write-kfldrl-tick") }
+                onNode(hasText("KFLDRL") and hasClickAction()).performClick()
+                waitForIdle()
+                val size = checkNotNull(selectedMap(CalibrationMapSlot.KFLDRL)).second
+                val shown = cells("ldrpid-kfldrl-calculated", size.yAxis.size, size.xAxis.size)
+                val before = tempBinFile.readBytes()
+
+                signalChain.value = true
+                waitUntil(timeoutMillis = 120_000) { textUnder("sc-maps-BOOST")?.contains("KFLDRL") == true }
+                for (step in listOf("TORQUE", "VE")) {
+                    if (exists("sc-tick-$step")) onNodeWithTag("sc-tick-$step").performClick()
+                    waitForIdle()
+                }
+                onNode(bandWriteButton("sc-write-band")).performClick()
+                waitForIdle()
+                onNodeWithTag("write-confirm-yes").performClick()
+                waitUntil(timeoutMillis = 30_000) { !tempBinFile.readBytes().contentEquals(before) }
+
+                val written = kfldrl.z.values(tempBinFile.readBytes())
+                for (r in shown.indices) for (c in shown[r].indices) {
+                    assertEquals(shown[r][c].toDouble(), written[r][c], kfldrl.z.oneCount(before) + 0.005, "KFLDRL[$r][$c]")
+                }
+                assertTrue(written != kfldrl.z.values(before), "the linearization moves KFLDRL")
+            }
+        }
+    }
+
+    @Test
+    fun refusedKfldrlWriteShowsTheWritersReason() = onPage({ LdrpidScreen() }) {
+        with(LdrpidW4Interactions) {
+            waitUntil(timeoutMillis = 45_000) { exists("ldrpid-write-kfldrl-tick") }
+            RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
+            val truncated = sha256(tempBinFile)
+            runCatching {
+                pressWrite("KFLDRL")
+                onNodeWithText("Yes").performClick()
+                waitForIdle()
+            }
+            assertReason("Refusing to write 'KFLDRL'", "outside the 4096-byte BIN")
+            assertEquals(truncated, sha256(tempBinFile), "a refused write must not touch the file")
+        }
+    }
+
+    @Test
     fun refusedKfpbrkWriteShowsTheWritersReason() = onPage({ VeModelScreen() }) {
         val write = bandWriteButton("vemodel-write-band") and isEnabled()
         waitUntil(timeoutMillis = 45_000) { onAllNodes(write).fetchSemanticsNodes().isNotEmpty() }
@@ -110,7 +171,9 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }
-        assertReason("Refusing to write 'KFPBRK'", "outside the 4096-byte BIN")
+        // KFURL and KFPBRK go in one batch, which is refused as a whole: the writer names its first table, and
+        // neither map is written.
+        assertReason("Refusing to write 'KFURL'", "outside the 4096-byte BIN")
         assertEquals(truncated, sha256(tempBinFile), "a refused write must not touch the file")
     }
 

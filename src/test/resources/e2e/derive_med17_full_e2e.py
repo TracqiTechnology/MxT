@@ -118,7 +118,8 @@ def main():
         i_pvds = sigs["pvds_w"]
         i_pvdg1 = sigs["pvdg1_w"]
         i_pu = sigs["pu_w"]
-        i_wgdc = sigs["tvldste_w"]
+        # The controller duty is ldtvm_w; tvldste_w, one sample later, only for a log without that column.
+        i_wgdc = sigs["ldtvm_w"] if "ldtvm_w" in sigs else sigs["tvldste_w"]
         i_plsolr = sigs.get("plsolr_w")
         for row in rows:
             try:

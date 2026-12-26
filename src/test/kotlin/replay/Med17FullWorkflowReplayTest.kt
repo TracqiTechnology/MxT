@@ -129,13 +129,13 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         // Step 10: Optimizer KFLDIMX cells computed ON TOP OF LDRPID's new KFLDIMX x-axis (8% overhead)
         // Independently derived by src/test/resources/e2e/derive_med17_full_e2e.py
         val CHAINED_OPT_IMX_CELLS = mapOf(
-            (7 to 7) to 11553,
-            (8 to 7) to 11249,
-            (9 to 7) to 11483,
-            (10 to 7) to 12156,
-            (11 to 7) to 16606,
+            (7 to 7) to 8669,
+            (8 to 7) to 11553,
+            (9 to 7) to 11249,
+            (10 to 7) to 11579,
+            (11 to 7) to 20000,
             (12 to 7) to 20000,
-            (13 to 7) to 19933,
+            (13 to 7) to 19988,
             (14 to 7) to 20000,
             (15 to 7) to 20000,
         )
