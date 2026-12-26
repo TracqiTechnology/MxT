@@ -825,6 +825,7 @@ private fun TorqueTimingWriteBand(
                 what = knock.what,
                 target = writeTarget,
                 enabled = knock.canWrite,
+                reason = knock.refusal,
                 // No numbers before there is knock to take out.
                 values = if (knock.mapCount == 0) emptyList() else listOf(
                     WriteBandValue(

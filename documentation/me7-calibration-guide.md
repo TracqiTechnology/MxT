@@ -690,6 +690,7 @@ The **Knock** pill on the **Torque & Timing** page projects logged knock retard 
 
 * A sample counts for the map the ECU was reading: `KFZW` with `fnwue` at 0, `KFZW2` with `fnwue > 0`, and both when `fnwue` is absent from the logs.
 * Toggle **1.0×** / **1.25×** in the write band, check **Largest change** (`0.00 → -X.XX ° crank`), and commit the retard directly in one atomic write.
+* While `KFMIOP` has a new target or load axis that is not written yet, the retard cannot be written: write `KFMIOP` or reset it first.
 
 <img src="/documentation/images/kfzw_knock.png" alt="KFZW, Knock: logged knock retard projected onto the timing map" width="800">
 

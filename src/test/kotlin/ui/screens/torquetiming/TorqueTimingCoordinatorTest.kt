@@ -1,5 +1,6 @@
 package ui.screens.torquetiming
 
+import kotlin.test.assertNotEquals
 import kotlinx.coroutines.test.TestScope
 import domain.model.kfzw.KfzwKnockOverlayResult
 import domain.model.kfzw.KfzwKnockCell
@@ -215,6 +216,74 @@ class TorqueTimingCoordinatorTest {
 
             assertEquals(typed.toList(), zw.uiState.value.outputKfzw!!.xAxis.toList())
         }
+
+    @Test
+    fun `a load axis typed on KFZW after the target stays when a switch map is added`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, _, cal, _ ->
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            val zw = assertNotNull(ttVm.kfzw)
+            val typed = zw.uiState.value.editedXAxis[0].copyOf().also { it[it.lastIndex] = 205.0 }
+            zw.updateSingleXAxis(arrayOf(typed.copyOf()))
+
+            cal.replaceAllKfzwSwitchMaps(listOf(assertNotNull(cal.findMap(CalibrationMapSlot.KFZWOP)).first))
+            assertEquals(1, zw.uiState.value.switchMaps.size)
+            assertEquals(typed.toList(), zw.uiState.value.outputKfzw!!.xAxis.toList())
+
+            ttVm.updateDesiredMaxBoostPressure("3000")
+            assertNotEquals(205.0, zw.uiState.value.outputKfzw!!.xAxis.last(), "a new target is followed again")
+        }
+
+    /** Knock of 3 degrees in the last load column of [map]'s third row. */
+    private fun knockOn(map: Map3d) = KfzwKnockOverlayResult(
+        rpmOnXAxis = false, xAxis = map.xAxis.toDoubleArray(), yAxis = map.yAxis.toDoubleArray(),
+        cells = Array(map.yAxis.size) { r ->
+            Array(map.xAxis.size) { c ->
+                val retard = if (r == 2 && c == map.xAxis.lastIndex) 3.0 else 0.0
+                val samples = if (retard > 0.0) 5 else 0
+                KfzwKnockCell(map.yAxis[r], map.xAxis[c], samples, samples, retard, retard, null, retard)
+            }
+        },
+        totalSamples = 5, knockEventSamples = 5, maxKrObservedDeg = 3.0, affectedCellCount = 1
+    )
+
+    @Test
+    fun `knock is not written on the load axis of a KFMIOP target that is not written itself`(@TempDir tmp: File) {
+        val logs = FakeLogSessionRepository()
+        me7Setup(tmp = tmp, logs = logs) { ttVm, writer, _, _ ->
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            val zw = assertNotNull(ttVm.kfzw)
+            val moved = assertNotNull(zw.uiState.value.outputKfzw)
+            assertTrue(moved.xAxis.last() > load.last() + 1.0, "the target stretches KFZW's load axis")
+            logs.nextKfzwKnockOverlay = knockOn(moved)
+            zw.refreshKnockOverlay(listOf(File("pull.csv")))
+            advanceUntilIdle()
+            ttVm.selectPill(TorqueTimingPill.KNOCK)
+            assertEquals(1, ttVm.uiState.value.knockSummary.mapCount, "there is knock to take out")
+            ttVm.requestWrite()
+            assertNull(ttVm.uiState.value.pendingWrite, "KFZW would go to the new load axis alone")
+            assertFalse(ttVm.uiState.value.knockSummary.canWrite)
+            assertEquals(
+                "KFMIOP has changes that move the axes of the timing maps. Write or reset them first.",
+                ttVm.uiState.value.knockSummary.refusal,
+            )
+
+            // Taken back, the knock goes into the map on the file's own load axis.
+            ttVm.resetTargetToCurrent()
+            val file = me7Kfzw().second
+            logs.nextKfzwKnockOverlay = knockOn(file)
+            zw.refreshKnockOverlay(listOf(File("pull.csv")))
+            advanceUntilIdle()
+            assertNull(ttVm.uiState.value.knockSummary.refusal)
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            val (written, map) = writer.writtenBatches.single().second.single()
+            assertEquals("KFZW", written.tableName)
+            assertEquals(load.toList(), map.xAxis.toList())
+            assertEquals(file.zAxis[2].toList().dropLast(1) + (file.zAxis[2].last() - 3.0), map.zAxis[2].toList())
+        }
+    }
 
     @Test
     fun `a question asked before the file changed writes nothing`(@TempDir tmp: File) =

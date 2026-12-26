@@ -86,6 +86,8 @@ data class KnockWriteSummary(
     val note: String? = null,
     /** The switches and fuels the logs knocked on that the definition has no table for. */
     val missing: String? = null,
+    /** Why the knock cannot be written now, though there is some to take out. */
+    val refusal: String? = null,
     val grids: List<KnockGrid> = emptyList(),
     /** Knocking cells over all the maps the logs were read against. */
     val loggedCells: Int = 0,
@@ -231,7 +233,7 @@ class TorqueTimingViewModel(
     private var lastPending: TorqueTimingPendingWrite? = null
     /** The target load each timing map was last given, and the map it was: another map, or another reading of it, is given it again. */
     private var passedToKfzwop: Any? = null
-    private var passedToKfzw: Any? = null
+    private var passedToKfzw: List<Any?>? = null
     private var propagatedTarget = false
     /** Why the timing maps did not take KFMIOP's target: see [splitTimingAxis]. */
     private var splitAxisNote: String? = null
@@ -494,8 +496,10 @@ class TorqueTimingViewModel(
         kfzw?.let { vm ->
             val given = vm.uiState.value.let { listOf(targetMaxLoad, it.kfzwPair?.first, it.originalKfzw, it.switchMaps, it.useMultiSwitchMode) }
             if (given != passedToKfzw) {
+                // Only the list of switch maps or the mode changed: the target is known, and what was typed since stays.
+                val known = given.take(3) == passedToKfzw?.take(3)
                 passedToKfzw = given
-                vm.applyTargetLoad(targetMaxLoad)
+                vm.applyTargetLoad(targetMaxLoad, keepTyped = known)
             }
         }
     }
@@ -684,6 +688,28 @@ class TorqueTimingViewModel(
         _uiState.update { it.copy(pendingWrite = pending) }
     }
 
+    /** A knock write holds the timing maps alone: axes that a change on KFMIOP moved would go into the file without it. */
+    private fun knockRefusal(candidates: List<Pair<TableDefinition, Map3d>>): String? {
+        val tables = session.calibration.state.value.tables
+        val moved = candidates.any { (def, map) ->
+            findTableInBin(tables, def)?.let { kfzw?.standsOnKfmiopsAxes(map, it) } == true
+        }
+        if (!moved) return null
+        return "${workflow.nomenclature.kfmiopLabel} has changes that move the axes of the timing maps. Write or reset them first."
+    }
+
+    /** The tables that take another map switch's knock because the logs did not run on theirs, and whose it is. */
+    private fun borrowedKnockNote(candidates: List<Pair<TableDefinition, Map3d>>): String? {
+        val borrowed = kfzw?.uiState?.value?.borrowedKnock.orEmpty()
+        return candidates.filter { (def, _) -> def.zAxis.address in borrowed }
+            .groupBy { (def, _) -> borrowed.getValue(def.zAxis.address) }
+            .map { (from, tables) ->
+                val switches = (if (from.size == 1) "map switch " else "map switches ") + from.joinToString(", ")
+                "${formatKnockTargetLabels(tables).joinToString(", ")}: knock from $switches."
+            }
+            .joinToString("\n").ifEmpty { null }
+    }
+
     fun requestKnockWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val zwVm = kfzw ?: return
         val cal = session.calibration.state.value
@@ -691,7 +717,7 @@ class TorqueTimingViewModel(
             val current = findTableInBin(cal.tables, def)
             current != null && differsFromBin(def, map, current)
         }
-        if (candidates.isEmpty()) return
+        if (candidates.isEmpty() || knockRefusal(candidates) != null) return
 
         val plan = SharedAxisWritePlanner.planBatchWithSiblings(
             tableDefinitions = cal.definitionsInBin,
@@ -704,7 +730,7 @@ class TorqueTimingViewModel(
         val title = writeTarget.writeQuestion(if (candidates.size == 1) labels.single() else "${candidates.size} maps")
         val note = if (zwVm.uiState.value.switched != null && !zwVm.uiState.value.knockHasCamFactor) {
             "No fnwue in the logs: their knock counts for KFZW and KFZW2."
-        } else null
+        } else borrowedKnockNote(candidates)
         val pending = TorqueTimingPendingWrite(
             title = title,
             baseText = "Are you sure you want to apply knock retard to ${labels.joinToString(", ")}?",
@@ -1475,6 +1501,7 @@ class TorqueTimingViewModel(
         } else if (zwSt.switched != null && !zwSt.knockHasCamFactor && zwSt.knockIsRead) {
             "No fnwue in the logs: their knock counts for KFZW and KFZW2."
         } else null
+        val knockRefusal = knockRefusal(knockCandidates)
         val readings = knockReadings(zwSt)
         val knockGrids = readings
             .groupBy { (_, overlay) -> Triple(overlay.xAxis.toList(), overlay.yAxis.toList(), overlay.cells.map { it.toList() }) }
@@ -1492,9 +1519,10 @@ class TorqueTimingViewModel(
             },
             largestChangeDeg = largestKnockPull,
             affectedCells = affectedCells,
-            canWrite = cal.binLoaded && knockCandidates.isNotEmpty() && affectedCells > 0,
+            canWrite = cal.binLoaded && knockCandidates.isNotEmpty() && affectedCells > 0 && knockRefusal == null,
             note = knockNote,
             missing = zwSt.knockMissingTables,
+            refusal = knockRefusal,
         )
 
         _uiState.update { prev ->

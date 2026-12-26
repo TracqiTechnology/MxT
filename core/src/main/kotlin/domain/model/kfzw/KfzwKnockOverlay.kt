@@ -479,6 +479,29 @@ object KfzwKnockOverlay {
         }
     }
 
+    /**
+     * The switches whose knock [analyzeDs1KnockSamples] takes out of a table, by table address, for the tables whose own
+     * switch the logs did not run on. Empty where the logs don't say which switch they ran on.
+     */
+    fun borrowedDs1Knock(
+        policy: MapWriteTargetPolicy,
+        tables: List<Pair<TableDefinition, Map3d>>,
+        samples: List<EngineLogSample>,
+        selectedSwitches: Set<Int> = emptySet(),
+        allSwitches: Boolean = false
+    ): Map<Int, List<Int>> {
+        val loggedBySwitch = samples.filter { it.mapSwitch >= 0 }.groupBy { it.mapSwitch }
+        if (loggedBySwitch.isEmpty()) return emptyMap()
+        val catalog = policy.discoverTargets(CalibrationMapFamily.KFZW_MAIN, tables)
+        val ownSwitch = (catalog.gasolineSlots + catalog.ethanolSlots).associate { it.definition.zAxis.address to it.mapSwitchIndex }
+        return partitionDs1KnockTargets(policy, tables, samples, selectedSwitches, allSwitches).mapNotNull { (table, _) ->
+            val address = table.first.zAxis.address
+            if (ownSwitch[address] in loggedBySwitch) return@mapNotNull null
+            val from = loggedBySwitch.filterValues { analyzeSamples(it, table.second).affectedCellCount > 0 }.keys.sorted()
+            if (from.isEmpty()) null else address to from
+        }.toMap()
+    }
+
     private fun nearestIndex(axis: DoubleArray, query: Double): Int {
         if (axis.isEmpty()) return 0
         var best = 0

@@ -130,6 +130,8 @@ data class KfzwUiState(
     val ds1TableSwitches: List<Int> = emptyList(),
     /** The logged or picked switches and fuels the definition has no table for, or null. */
     val knockMissingTables: String? = null,
+    /** By table address, the switches a table's knock comes from where the logs did not run on its own. */
+    val borrowedKnock: Map<Int, List<Int>> = emptyMap(),
     /** Selected DS1 switch indices for knock targeting (empty = auto from logged switches). */
     val selectedKnockSwitches: Set<Int> = emptySet(),
     /** When true on DS1 Knock, target all 10 map switches. */
@@ -178,6 +180,7 @@ private data class Ds1Knock(
     val chosen: Set<Int>,
     val overlays: Map<Int, KfzwKnockOverlayResult>,
     val missing: String?,
+    val borrowed: Map<Int, List<Int>>,
 )
 
 /**
@@ -343,6 +346,7 @@ class KfzwViewModel(
     private var ds1KnockOverlays: Map<Int, KfzwKnockOverlayResult> = emptyMap()
     private var loggedDs1Switches: List<Int> = emptyList()
     private var knockMissingTables: String? = null
+    private var borrowedKnock: Map<Int, List<Int>> = emptyMap()
     private var selectedKnockSwitches: Set<Int> = emptySet()
     private var knockAllSwitches: Boolean = false
     /** The logs [selectedKnockSwitches] were ticked for. */
@@ -736,8 +740,11 @@ class KfzwViewModel(
         }
     }
 
-    /** Propagates a unified Target load ceiling from [TorqueTimingViewModel] onto KFZW (single & switch modes). */
-    internal fun applyTargetLoad(targetMaxLoad: Double?) {
+    /**
+     * Propagates a unified Target load ceiling from [TorqueTimingViewModel] onto KFZW (single & switch modes).
+     * [keepTyped]: a target passed before, for maps that came since. A load axis typed after it stays.
+     */
+    internal fun applyTargetLoad(targetMaxLoad: Double?, keepTyped: Boolean = false) {
         val shown = _uiState.value
         val moved = if (shown.useMultiSwitchMode) shown.switchMaps.firstNotNullOfOrNull { it.second }?.first else shown.kfzwPair?.first
         val leftOut = targetMaxLoad?.takeIf { it.isFinite() && !followsLoad }?.let { session.binWriter.loadAxisLeftOut(moved, it) }
@@ -780,7 +787,10 @@ class KfzwViewModel(
             }
             propagatedFromKfmiop = true
             val formatted = targetMaxLoad.toString()
-            if (isScalar) {
+            if (keepTyped && singleAxisAsked) {
+                // Typed for this target already.
+            } else if (isScalar) {
+                singleAxisAsked = false
                 singleTargetMaxLoad = formatted
                 singleTargetGiven = true
             } else if (!followsLoad && native != null && native.size >= 2 && native.last() > native.first() && targetMaxLoad > native.first()) {
@@ -789,7 +799,9 @@ class KfzwViewModel(
                 typedLoad = false
                 editedXAxis = arrayOf(RescaleAxis.rescaleAxis(native, targetMaxLoad))
             }
-            if (!followsLoad && firstSwitch != null && firstSwitch.xAxis.size >= 2 && targetMaxLoad > firstSwitch.xAxis.first()) {
+            if (!(keepTyped && switchAxisAsked) && !followsLoad && firstSwitch != null && firstSwitch.xAxis.size >= 2 &&
+                targetMaxLoad > firstSwitch.xAxis.first()
+            ) {
                 loadHeld = false
                 switchAxisAsked = false
                 typedSwitchLoad = false
@@ -863,6 +875,7 @@ class KfzwViewModel(
             ds1KnockOverlays = emptyMap()
             loggedDs1Switches = emptyList()
             knockMissingTables = null
+            borrowedKnock = emptyMap()
             knockHasCamFactor = true
             rebuildState()
             return
@@ -894,19 +907,21 @@ class KfzwViewModel(
                         val samples = PlantLogLoader.loadFiles(files, platform)
                         val loggedSw = KfzwKnockOverlay.loggedDs1Switches(samples)
                         val chosen = carriedPicks?.intersect(loggedSw.toSet()) ?: chosenSwitches
+                        val shownTables = calTables.map { table ->
+                            state.switchOutputs.values.firstOrNull { it.first.zAxis.address == table.first.zAxis.address }
+                                ?.let { table.first to it.second } ?: table
+                        }
                         val overlays = KfzwKnockOverlay.analyzeDs1KnockSamples(
                             policy = policy,
-                            tables = calTables.map { table ->
-                                state.switchOutputs.values.firstOrNull { it.first.zAxis.address == table.first.zAxis.address }
-                                    ?.let { table.first to it.second } ?: table
-                            },
+                            tables = shownTables,
                             samples = samples,
                             selectedSwitches = chosen,
                             allSwitches = allSwitches,
                             safetyMarginFactor = margin
                         )
                         val missing = KfzwKnockOverlay.missingDs1KnockTables(policy, calTables, samples, chosen, allSwitches)
-                        Ds1Knock(loggedSw, chosen, overlays, missing)
+                        val borrowed = KfzwKnockOverlay.borrowedDs1Knock(policy, shownTables, samples, chosen, allSwitches)
+                        Ds1Knock(loggedSw, chosen, overlays, missing, borrowed)
                     }.getOrNull()
                 } else null
                 if (gen == knockGeneration.get()) {
@@ -914,8 +929,9 @@ class KfzwViewModel(
                     switchedKnock = result?.switched
                     knockHasCamFactor = result?.switched?.let { it.samplesWithoutCam < it.totalSamples || it.totalSamples == 0 } ?: true
                     if (ds1Result != null) {
-                        val (logged, chosen, overlays, missing) = ds1Result
+                        val (logged, chosen, overlays, missing, borrowed) = ds1Result
                         knockMissingTables = missing
+                        borrowedKnock = borrowed
                         // The reading against the map on screen would send this knock to another switch's table.
                         if (overlays.isEmpty() && missing != null) knockOverlay = null
                         if (carriedPicks != null) {
@@ -929,6 +945,7 @@ class KfzwViewModel(
                         ds1KnockOverlays = emptyMap()
                         loggedDs1Switches = emptyList()
                         knockMissingTables = null
+                        borrowedKnock = emptyMap()
                     }
                     knockMaps = maps
                     knockIsRead = true
@@ -971,6 +988,12 @@ class KfzwViewModel(
                 add(swDef to KfzwKnockOverlay.applySafeKnockRetard(swBase, swOv))
             }
         }
+    }
+
+    /** Whether an axis of [map] is not the [file]'s because KFMIOP's changes moved it, and not the tuner here. */
+    internal fun standsOnKfmiopsAxes(map: Map3d, file: Map3d): Boolean = synchronized(pageLock) {
+        val loadAsked = if (_uiState.value.useMultiSwitchMode) switchAxisAsked else singleAxisAsked
+        (!loadAsked && !map.xAxis.contentEquals(file.xAxis)) || (followsRpm && !map.yAxis.contentEquals(file.yAxis))
     }
 
     /** Keeps what a knock write left in each map, so that the same logs don't pull the same cells a second time. */
@@ -1207,6 +1230,9 @@ class KfzwViewModel(
                 arrayOf(firstSwitchMap.yAxis.copyOf())
             } else arrayOf(emptyArray())
             useCustomSwitchAxes = false
+            // A load axis typed for the map before is gone with it.
+            switchAxisAsked = false
+            typedSwitchLoad = false
         }
 
         // #199: sync edited switch copies against current BIN mapSource
@@ -1318,6 +1344,7 @@ class KfzwViewModel(
                 loggedDs1Switches = loggedDs1Switches,
                 ds1TableSwitches = ds1TableSwitches,
                 knockMissingTables = knockMissingTables,
+                borrowedKnock = borrowedKnock,
                 selectedKnockSwitches = selectedKnockSwitches,
                 knockAllSwitches = knockAllSwitches,
                 knockHasCamFactor = knockHasCamFactor,
