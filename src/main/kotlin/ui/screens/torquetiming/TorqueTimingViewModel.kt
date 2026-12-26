@@ -1066,6 +1066,11 @@ class TorqueTimingViewModel(
             refusal = zwState.writeOffReason
         }
 
+        // Likewise the switch maps: they go together, so one that cannot be worked out holds back the others.
+        if (refusal == null && includeKfzw && zwState.useMultiSwitchMode && !zwState.canWriteSwitch && kfzwChangedLabels.isNotEmpty()) {
+            refusal = zwState.writeOffReason
+        }
+
         // Point 1f: never silently overwrite one shared axis address with two different edited values.
         if (refusal == null && explicitWrites.size > 1) {
             refusal = findSharedAxisConflict(explicitWrites)

@@ -823,6 +823,12 @@ class KfzwViewModel(
                 def to KfzwKnockOverlay.applySafeKnockRetard(currentMap, ov)
             }
         }
+        // Switch maps with no table per switch: the knock was read against the map being shown, so that one takes it.
+        if (state.useMultiSwitchMode) {
+            val (def, currentMap) = state.switchOutputs[state.activeSwitchIndex] ?: return emptyList()
+            val ov = state.knockOverlay?.takeIf { it.affectedCellCount > 0 && !alreadyPulled(def, it) } ?: return emptyList()
+            return listOf(def to KfzwKnockOverlay.applySafeKnockRetard(currentMap, ov))
+        }
         return buildList {
             val ov = state.knockOverlay
             val def = state.kfzwPair?.first

@@ -232,8 +232,12 @@ class TimingPageViewModelTest {
             check(ttVm)
         }
 
+    private val ds1Name = "Ignition GDI ex cam control/std valve lift (MAIN)"
+    private val ds1Gas = table("$ds1Name Gasoline 0", atRest, 0x320, axes = 0x300)
+    private val ds1Ethanol = table("$ds1Name Ethanol 0", switched, 0x420, axes = 0x400)
+
     @Test
-    fun `ds1 knock is pulled from the cells of the load axis being written`(@TempDir tmp: File) = switchTorquePage(tmp, gas, ethanol) { ttVm ->
+    fun `ds1 knock is pulled from the cells of the load axis being written`(@TempDir tmp: File) = switchTorquePage(tmp, ds1Gas, ds1Ethanol) { ttVm ->
         val vm = ttVm.kfzw!!
         vm.updateSwitchTargetMaxLoad("300") // the load axis 50, 100, 150 becomes 50, 175, 300
         val before = vm.uiState.value.switchOutputs.getValue(0).second
@@ -251,10 +255,27 @@ class TimingPageViewModelTest {
         ttVm.requestWrite()
         assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
 
-        val after = written("KFZW Gas 0")
+        val after = written("$ds1Name Gasoline 0")
         assertEquals(before.zAxis[1][0] - 3.0, after.zAxis[1][0], 1e-9, "the cell the knock was logged in")
         assertEquals(before.zAxis[1][1], after.zAxis[1][1], 1e-9)
     }
+
+    @Test
+    fun `knock on switch maps without a table per switch is pulled from the map being shown`(@TempDir tmp: File) =
+        switchTorquePage(tmp, gas, ethanol) { ttVm ->
+            val vm = ttVm.kfzw!!
+            vm.setActiveSwitchIndex(1)
+            val shown = vm.uiState.value.activeSwitchOutput!!.cells()[1]
+            logs.nextKfzwKnockOverlay = knock(3.0)
+            vm.refreshKnockOverlay(listOf(File("pull.csv")))
+            scope.advanceUntilIdle()
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+
+            assertEquals(listOf("KFZW Ethanol 0"), writer.writtenBatches.last().second.map { it.first.tableName })
+            assertEquals(listOf(shown[0], shown[1], shown[2] - 3.0), written("KFZW Ethanol 0").cells()[1], "only the cell the knock was logged in")
+        }
 
     @Test
     fun `reset takes back a switch map's typed, pasted and pulled cells`(@TempDir tmp: File) = switchPage(tmp, gas, ethanol) { vm ->
