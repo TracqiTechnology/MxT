@@ -292,10 +292,7 @@ class LogLoaderRefusalReplayTest {
         )
         waitFor(3_000) { false } // time for tables to appear, if the screen were still to make them
         assertTrue(!exists("ldrpid-nonlinear-cell-0-0"), "no boost tables of a log that was not read")
-        val writable = listOf("ldrpid-write-kfldrl", "ldrpid-write-kfldimx").filter {
-            exists(it) && runCatching { onNodeWithTag(it).assertIsEnabled() }.isSuccess
-        }
-        assertEquals(emptyList(), writable, "no write is on offer")
+        assertTrue(!with(LdrpidW4Interactions) { ldrpidWriteOffered() }, "no write is on offer")
     }
 
     /** MED9 stock BIN with its profile, as a tuner sets the car up. */

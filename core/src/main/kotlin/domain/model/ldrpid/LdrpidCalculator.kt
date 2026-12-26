@@ -23,7 +23,12 @@ object LdrpidCalculator {
         val kfldimxSampleCounts: Array<IntArray> = emptyArray(),
         val logDiagnostics: List<LogDiagnosticRow> = emptyList(),
         /** Per RPM row: whether it was computed from the logs or kept from the BIN, and why. */
-        val rowOutcomes: List<RowOutcome> = emptyList()
+        val rowOutcomes: List<RowOutcome> = emptyList(),
+        /**
+         * Mean ambient pressure (mbar) of the rows pooled into each cell of the non-linear table [rpmIdx][dutyIdx],
+         * NaN where none was. Boost over ambient plus this is the absolute pressure the cell's rows measured.
+         */
+        val nonLinearAmbient: Array<DoubleArray> = emptyArray()
     )
 
     /** What became of one RPM row of KFLDRL / KFLDIMX. */
@@ -129,7 +134,17 @@ object LdrpidCalculator {
         kfldrlMap: Map3d,
         wastegateSpringPsi: Double? = null,
         filterTransients: Boolean = false
-    ): Pair<Map3d, Array<IntArray>> {
+    ): Pair<Map3d, Array<IntArray>> =
+        pool(values, kfldrlMap, wastegateSpringPsi, filterTransients).let { it.table to it.counts }
+
+    private class Pooled(val table: Map3d, val counts: Array<IntArray>, val ambient: Array<DoubleArray>)
+
+    private fun pool(
+        values: Map<Me7LogFileContract.Header, List<Double>>,
+        kfldrlMap: Map3d,
+        wastegateSpringPsi: Double?,
+        filterTransients: Boolean
+    ): Pooled {
         val throttlePlateAngles = values[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]!!
         val rpms = values[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!
         val dutyCycles = values[Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER]!!
@@ -144,6 +159,7 @@ object LdrpidCalculator {
         val pressure = Array(rpmAxis.size) { DoubleArray(dutyAxis.size) }
         val count = Array(rpmAxis.size) { DoubleArray(dutyAxis.size) }
         val sampleCounts = Array(rpmAxis.size) { IntArray(dutyAxis.size) }
+        val ambient = Array(rpmAxis.size) { DoubleArray(dutyAxis.size) }
 
         val n = minOf(
             throttlePlateAngles.size,
@@ -183,6 +199,7 @@ object LdrpidCalculator {
                 if (relativeBoostPressure.isFinite() && relativeBoostPressure > 0) {
                     pressure[rpmIndex][dutyCycleIndex] += relativeBoostPressure
                     count[rpmIndex][dutyCycleIndex] += 1
+                    ambient[rpmIndex][dutyCycleIndex] += barometricPressure
                     sampleCounts[rpmIndex][dutyCycleIndex]++
                 }
             }
@@ -202,7 +219,10 @@ object LdrpidCalculator {
             fillUnmeasuredCells(nonLinearTable[rowIdx], sampleCounts[rowIdx], dutyAxis, wastegateSpringPsi)
         }
 
-        return Pair(Map3d(dutyAxis, rpmAxis, nonLinearTable), sampleCounts)
+        for (j in ambient.indices) {
+            for (k in ambient[j].indices) ambient[j][k] /= count[j][k]
+        }
+        return Pooled(Map3d(dutyAxis, rpmAxis, nonLinearTable), sampleCounts, ambient)
     }
 
     /**
@@ -676,19 +696,17 @@ object LdrpidCalculator {
         allowExpandPastNative: Boolean = false,
         maxEncodableX: Double? = null
     ): LdrpidResult {
-        val (measuredNonLinear, nonLinearCounts) = calculateNonLinearTableWithCounts(
-            values = values,
-            kfldrlMap = kfldrlMap,
-            wastegateSpringPsi = wastegateSpringPsi,
-            filterTransients = filterTransients
-        )
+        val pooled = pool(values, kfldrlMap, wastegateSpringPsi, filterTransients)
+        val measuredNonLinear = pooled.table
+        val nonLinearCounts = pooled.counts
         val result = deriveTables(
             measuredNonLinear, nonLinearCounts, kfldrlMap, kfldimxMap, storedLoad,
             allowExpandPastNative = allowExpandPastNative,
             maxEncodableX = maxEncodableX
         )
         return result.copy(
-            logDiagnostics = analyzeLogDiagnostics(values, result.nonLinearOutput.yAxis, nonLinearCounts)
+            logDiagnostics = analyzeLogDiagnostics(values, result.nonLinearOutput.yAxis, nonLinearCounts),
+            nonLinearAmbient = pooled.ambient
         )
     }
 

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
@@ -935,21 +936,33 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** The boost controller's gains, from how the logged boost overshot or lagged. */
         private fun SkikoComposeUiTest.boostGains() {
             if (logs.isEmpty() || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
-            val prefix = "ldrpid-pid-opt"
-            openView("PID analysis")
-            if (!exists("$prefix-card")) return
+            openView("PID gains")
             val before = bin()
-            val gains = listOf("q0", "q1", "q2").filter { onAllNodes(hasTestTag("$prefix-tab-$it") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }.mapNotNull { q ->
-                press("$prefix-tab-$q")
-                if (byTag(Regex("$prefix-kfldr$q-suggested-cell-(\\d+)-(\\d+)")).isEmpty()) return@mapNotNull null
-                val was = cells("$prefix-kfldr$q-current")
+            val gains = listOf("q0", "q1", "q2").mapNotNull { q ->
+                press("ldrpid-pid-kfldr$q")
+                val prefix = "ldrpid-pid-kfldr$q"
+                if (byTag(Regex("$prefix-calculated-cell-(\\d+)-(\\d+)")).isEmpty()) return@mapNotNull null
+                val was = cells("$prefix-original")
                 val table = proof.shownTable(projectFixture!!.findMap(CalibrationMapSlot.valueOf("KFLDR${q.uppercase()}"))!!.first.tableName, before, was)
-                table to cells("$prefix-kfldr$q-suggested")
+                table to cells("$prefix-calculated")
             }
-            if (!exists("$prefix-write-all")) return
-            press("$prefix-write-all")
-            confirmWrite()
-            awaitWritten("$prefix-write-status", "ritten")
+            val write = hasClickAction() and isEnabled() and hasText("Write", substring = true) and
+                hasAnyAncestor(hasTestTag("ldrpid-pid-write-band"))
+            if (onAllNodes(write).fetchSemanticsNodes().isEmpty()) return
+            onNode(write).performClick()
+            waitForIdle()
+            mainClock.autoAdvance = false // the success line goes after 3 s
+            try {
+                onNodeWithText("Yes").performClick()
+                mainClock.advanceTimeBy(500)
+                assertTrue(
+                    onAllNodes(hasText("Written successfully")).fetchSemanticsNodes().isNotEmpty(),
+                    "$name: the gains' write reports success"
+                )
+            } finally {
+                mainClock.autoAdvance = true
+                waitForIdle()
+            }
             val after = bin()
             for ((table, shown) in gains.filter { (t, _) -> t.z.values(before) != t.z.values(after) }) {
                 proof.wrote("Boost control gains", "KFLDRQ", table, before, after, shown, direction = 0, shares = gains.map { it.first })
@@ -998,9 +1011,12 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             openStep(CalibrationStepId.INJECTORS)
             tab("LDRPID")
             useLogs()
+            openView("Measured")
+            // The oracle means the logged rows, so the boost is read as recorded.
+            with(LdrpidW4Interactions) { readBoostAsLogged() }
             if (projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) { // the definition has none: the app must name what is missing
-                waitUntil("$name: LDRPID names the missing map", timeoutMillis = LOGS_MS) { allTexts().any { it.startsWith("Select") && "KFLDRL" in it && it.endsWith("in Setup.") } }
-                assertTrue(!exists("ldrpid-write-kfldrl") || onAllNodes(hasTestTag("ldrpid-write-kfldrl") and isEnabled()).fetchSemanticsNodes().isEmpty(), "$name: LDRPID offers to write a KFLDRL the definition does not have")
+                waitUntil("$name: LDRPID names the missing map", timeoutMillis = LOGS_MS) { "KFLDRL is not in this definition" in allTexts() }
+                assertTrue(!with(LdrpidW4Interactions) { ldrpidWriteOffered() }, "$name: LDRPID offers to write a KFLDRL the definition does not have")
                 return
             }
             boostTables()
@@ -1009,8 +1025,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (speedsWithoutBoost().size == cells("ldrpid-nonlinear").size) {
                 assertEquals("MED9", pair.platform, "$name: LDRPID can use no engine speed of these logs: ${boostNotes()}")
                 val before = bin()
-                click("ldrpid-write-kfldrl"); waitForIdle()
-                assertTrue("no RPM row of these logs can be linearized" in textUnder("ldrpid-kfldrl-write-status"), "$name: LDRPID has nothing to write and says '${textUnder("ldrpid-kfldrl-write-status")}'")
+                with(LdrpidW4Interactions) { pressWrite("KFLDRL") }
+                val refusal = with(LdrpidW4Interactions) { writeStatus() }.orEmpty()
+                assertTrue("no RPM row of these logs can be linearized" in refusal, "$name: LDRPID has nothing to write and says '$refusal'")
                 assertContentEquals(before, bin(), "$name: a refused LDRPID write must leave the BIN alone")
                 return
             }
@@ -1022,18 +1039,26 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 openView(map.first)
                 val table = table(map.second)
                 val before = bin()
-                val shown = cells("ldrpid-${map.first.lowercase()}")
+                val shown = cells("ldrpid-${map.first.lowercase()}-calculated")
                 val load = if (map.first == "KFLDIMX") axis("ldrpid-kfldimx-x") else null
-                click("ldrpid-write-${map.first.lowercase()}")
-                val listed = confirmWrite()
-                awaitWritten("ldrpid-${map.first.lowercase()}-write-status", "Written")
+                with(LdrpidW4Interactions) { pressWrite(map.first) }
+                mainClock.autoAdvance = false // the success line goes after 3 s
+                val listed = try {
+                    val affected = confirmWrite()
+                    mainClock.advanceTimeBy(500)
+                    assertEquals("Written", with(LdrpidW4Interactions) { writeStatus() }, "$name: the ${map.first} write")
+                    affected
+                } finally {
+                    mainClock.autoAdvance = true
+                    waitForIdle()
+                }
                 val after = bin()
                 proof.wrote("Boost control from ${logs.size} logs", map.first, table, before, after, shown, direction = 0, listed = listed, movesAxes = map.first == "KFLDIMX")
                 if (load != null) proof.wroteAxis("Boost control from ${logs.size} logs", "KFLDIMX load axis", table.otherAxis(before), before, after, load, 0)
                 if (map.first == "KFLDRL") oracle.linearized(table, before, after, curve, usable) else oracle.limited(table, drl, before, after, curve, usable)
                 awaitCleared()
                 with(RevisionLogsInteractions) { reloadTool() }
-                openView("Boost tables")
+                openView("Measured")
                 boostTables()
             }
         }

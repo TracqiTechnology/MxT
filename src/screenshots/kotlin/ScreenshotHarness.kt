@@ -627,7 +627,7 @@ private fun captureMe7Documentation() {
     captureScreen("wdkugdn.png") { AppBehindDialog(CalibrationStepId.ALPHA_N) }
     captureScreenWithLogData("alpha_n.png", height = 1700) { AppBehindDialog(CalibrationStepId.ALPHA_N) }
 
-    // LDRPID (Boost tables, KFLDRL, PID analysis — all with R0's logs)
+    // Boost Control (Measured, KFLDRL, KFLDIMX, Tracking, PID gains — all with R0's logs)
     captureScreenWithLogData("ldrpid.png") { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
     captureInteractive(
         filename = "ldrpid_kfldrl.png",
@@ -639,16 +639,19 @@ private fun captureMe7Documentation() {
     ) {
         AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
     }
-    captureInteractive(
-        filename = "ldrpid_pid.png",
-        waitMs = 3500,
-        interact = { scene, frame ->
-            scene.clickTextInTag("ldrpid-views", "PID analysis", frame)
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
-    }
+    listOf("Tracking" to "ldrpid_pid.png")
+        .forEach { (view, filename) ->
+            captureInteractive(
+                filename = filename,
+                waitMs = 3500,
+                interact = { scene, frame ->
+                    scene.clickTextInTag("ldrpid-views", view, frame)
+                    renderFor(scene, 600) { frame[0]++ }
+                },
+            ) {
+                AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
+            }
+        }
 
     // Intake Temp (Beta): the boost chart, loads/limits, and the four map panels
     captureScreenWithLogData("me7_intake_temp.png") { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
@@ -1376,7 +1379,7 @@ private object FuelTrimTaps {
     fun Layout.cell(row: Int, col: Int): Pair<Float, Float> = (firstCell.first + 56f * col) to (firstCell.second + 32f * row)
 }
 
-/** LDRPID on the open car's draft with [logs]: clicks "PID analysis". */
+/** LDRPID on the open car's draft with [logs]: clicks "Tracking". */
 private fun captureLdrpidPid(filename: String, logs: List<File>) {
     captureInteractive(
         filename = filename,
@@ -1385,7 +1388,7 @@ private fun captureLdrpidPid(filename: String, logs: List<File>) {
         waitMs = 4500,
         loadData = { useLogs(logs) },
         interact = { scene, frame ->
-            scene.clickTextInTag("ldrpid-views", "PID analysis", frame)
+            scene.clickTextInTag("ldrpid-views", "Tracking", frame)
             renderFor(scene, 600) { frame[0]++ }
         },
     ) {

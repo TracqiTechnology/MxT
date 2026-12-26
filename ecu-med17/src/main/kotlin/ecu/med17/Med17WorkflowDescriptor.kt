@@ -48,7 +48,8 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         hasTorqueMonitor = false,
         supportsOptimizer = true,
         supportsSimulator = true,
-        supportsNativeChecksums = false
+        supportsNativeChecksums = false,
+        displaysAbsoluteBoostMbar = true
     )
 
     override val fuelingCopy = EcuWorkflowDescriptor.FuelingCopy(

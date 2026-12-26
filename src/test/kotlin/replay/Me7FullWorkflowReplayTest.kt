@@ -505,7 +505,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 // Re-parse after KFLDRL write clears the calculated tables: reload and re-apply the outlier edit before KFLDIMX.
                 awaitCleared()
                 reloadTool()
-                openView("Boost tables")
+                openView("Measured")
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-nonlinear-cell-12-8") && cells("ldrpid-nonlinear", 16, 10)[12][8] != "0" }
                 editCell("ldrpid-nonlinear-cell-12-8", "31.62")
 
