@@ -214,7 +214,8 @@ Each ECU family has its own Calibration and Tools tabs. The table lists supporte
 | **Torque & Timing** | Torque & Timing (`KFMIOP / KFMIRL`, `KFZWOP / KFZW`) | Torque & Timing (`KFLMIOP / KFLMIRL`, `KFZWOP / KFZW`) | Torque & Timing (`KFMIOP / KFMIRL`, `KFZWOP / KFZW`) | Torque & Timing (`KFMDOPT`, `KFZWOPT / KFZW`) |
 | **Boost** | Signal Chain · Boost Request · Throttle Handoff · Boost Control · Intake Temp | Signal Chain · Boost Request · Boost Control | Signal Chain · Boost Request · Throttle Handoff · Boost Control | Boost Control |
 | **Simulate** | Yes | Yes | Yes | Not yet |
-| **Tools** | Axis Rescaler · A2L → ECU Generator · RAM Sniffer | Axis Rescaler · A2L → ECU Generator | Axis Rescaler · A2L → ECU Generator · A2L → XDF Generator · RAM Sniffer | Axis Rescaler · RAM Sniffer |
+| **Tools** | Axis Rescaler | Axis Rescaler | Axis Rescaler · A2L → XDF Generator | Axis Rescaler |
+| **Make an `.ecu`** (in the Logger) | From an A2L · From a BIN | From an A2L | From an A2L · From a BIN | From a BIN |
 | **Logs** | ME7Logger · MxT Logger · Zeitronix | Dyno Spectrum (DS1) · MxT Logger | ME7Logger · MxT Logger · Zeitronix | ME7Logger · MxT Logger · Zeitronix |
 | **Checksums** | Updated on every write | Not updated by MxT | Not updated by MxT | Not updated by MxT |
 | **Guide** | [ME7 Calibration Guide](documentation/me7-calibration-guide.md) | [MED17 Calibration Guide](documentation/med17-calibration-guide.md) | [MED9 Tuning Workflow](technical/med9/med9-tuning-workflow.md) | [Motronic Tuning Workflow](technical/motronic/motronic-tuning-workflow.md) |
@@ -247,18 +248,20 @@ Before you change a map, read [How ME7 Actually Works](#how-me7-actually-works-r
 
 **Logger** records from the car into the revision marked **On the car**. On a car with no BIN yet, recordings are kept as **Car logs**.
 
-1. Open the **Connection** tab and pick the **Logger Mode**: the **ME7Logger.exe** wrapper (Windows), or MxT's own protocols, KWP2000 over K-line and UDS over CAN, which are Alpha.
+1. Press **Connection** and pick how to reach the ECU: the **ME7Logger.exe** wrapper (Windows), or MxT's own protocols, KWP2000 over K-line and UDS over CAN, which are Alpha.
 2. Choose the files and the port the mode asks for, then **Connect**.
-3. Pick what to record on the **Variables** tab.
-4. **Start Logging**. **Live Data** shows current values and **Chart** plots them; **Stop** saves the recording.
+3. Press **Edit signals** to pick what to record.
+4. **Start logging**. The page shows the live values, the boost chart and the pulls as they are found; **Stop** saves the recording.
+
+**Change**, beside *Logs go to*, lists the car's revisions: choose one to mark it as flashed and send the recordings to it.
 
 <img src="/documentation/images/workflow/me7-logger.png" alt="Logger recording into Rev. 0, with live values">
 
-Mark the flashed revision from **Revisions** before recording. When a recording is saved the Logger lists the pulls it found and offers to plot them. [Data Logger](#data-logger) has the setup in full.
+After a recording the page offers to plot it, to start a new log, or to continue the revision's draft. [Data Logger](#data-logger) has the setup in full.
 
 ### Tools
 
-The **Tools** rail item contains **Axis Rescaler** (move a pasted map onto new axes), **A2L → ECU Generator** (ME7Logger `.ecu` and `.cfg` files from a DAMOS A2L), **A2L → XDF Generator** (an XDF from a MED9.1 A2L) and **RAM Sniffer** (find RAM variable addresses in an unknown BIN). Which of them a car shows depends on its ECU family.
+The **Tools** rail item contains **Axis Rescaler** (move a pasted map onto new axes) and, on MED9, **A2L → XDF Generator** (an XDF from a MED9.1 A2L).
 
 ### Setup
 
@@ -278,7 +281,7 @@ MxT uses a three-tier stability system. The app displays badges on affected feat
 | Tier | Badge | What's in it | What it means |
 |------|-------|-------------|---------------|
 | **Stable** | none | ME7 calibration path | Battle-tested by the community for years. Hundreds of write-readback tests. The math is validated. |
-| **Beta** | Yellow `BETA` | MED17 calibration, Simulate, and single tabs such as ME7 Intake Temp and Limits & MAP | Functional and actively used. Edge cases are still being discovered. |
+| **Beta** | Yellow `BETA` | MED17 calibration, Simulate, and single tabs such as ME7 Intake Temp and Limit Maps | Functional and actively used. Edge cases are still being discovered. |
 | **Alpha** | Red `ALPHA` | Data Logger, RAM Sniffer, A2L generators, Motronic 3/5, MED9 | Compiles, mostly works, actively seeking testers. Use these features but verify outputs independently. |
 
 **Found a bug?** Use **Help → Report Issue...** in the app. It copies diagnostic info to your clipboard and opens the [issue tracker](https://github.com/TracqiTechnology/MxT/issues). You can also file issues directly on GitHub using the bug report, feature request, or calibration data templates.
@@ -424,11 +427,11 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 | **[KFZWOP](documentation/me7-calibration-guide.md#kfzwop-optimal-ignition-timing)** | All | Extrapolate optimal ignition timing to the new load range. Check the output: extrapolation doesn't know about detonation. You do. Named KFZWOPT on Motronic. |
 | **[KFZW/2](documentation/me7-calibration-guide.md#kfzw2-ignition-timing)** | All | Extrapolate ignition timing to the new load range. On MED17 with DS1, supports multi-switch mode across all 20 fuel-blend slots (`Gasoline 0..9`, `Ethanol 0..9`) and rescales them simultaneously. |
 | **[KFVPDKSD](documentation/me7-calibration-guide.md#kfvpdksd-throttle-transition)** | ME7, MED9 | Calculate throttle-to-boost handoff pressure ratios from logged data. Named KFVPDKLD on MED9. |
-| **[WDKUGDN](documentation/me7-calibration-guide.md#wdkugdn-throttle-body-choke-point)** | ME7, MED9, Motronic | Calculate throttle body choke point from displacement. **Not** an alpha-N map; that's BGSRM's job. The tab is labelled KFTLWS on Motronic. |
-| **[Alpha-N Diagnostic](documentation/me7-calibration-guide.md#alpha-n-calibration--diagnostic-tool)** | ME7 | A sub-tab of WDKUGDN. Compare MAF vs throttle-model airflow and identify which VE maps need calibrating. Classifies error as additive, multiplicative, or RPM-dependent. |
+| **[Alpha-N](documentation/me7-calibration-guide.md#wdkugdn-throttle-body-choke-point)** | ME7, MED9, Motronic | Calculate WDKUGDN, the throttle angle where the pressure ratio `pspvdk` is 0.95, from KFURL, KFPRG, KUMSRL, KLAF and KFWDKMSN with the cam angle from the logs (**not** an alpha-N map; that's BGSRM's job); view KFMSNWDK and KFWDKMSN; and [compare MAF with throttle-model airflow](documentation/me7-calibration-guide.md#alpha-n-calibration--diagnostic-tool), classifying the error as additive, multiplicative or RPM-dependent. |
+| **[VE Model](documentation/me7-calibration-guide.md#ve-model)** | ME7, MED9 | Fit KFURL, KFPRG and KFPBRK to the manifold pressures in your logs and write the ones that changed together. |
 | **[LDRPID](documentation/me7-calibration-guide.md#ldrpid-feed-forward-pid)** | All | Generate feed-forward PID linearization (KFLDRL/KFLDIMX) from WOT logs. One of the highest-value calibrations you can do, stock or modified. |
 | **[Intake Temp](documentation/me7-calibration-guide.md#intake-temp-beta)** | ME7 | Beta. Load and boost by intake air temperature (KFTARX, LDIATA, KFLDRL, FWFTBRTA) from the ECU's own model and full-pedal logs. Cold air adds the load that the same boost fills, up to the peak load, knock, injector and compressor limits. |
-| **[Limits & MAP](documentation/me7-calibration-guide.md#limits--map-beta)** | ME7 | Beta. MAP sensor linearization (DSLGRAD / DSLOFS, with 5120 mode for 3 to 5 bar sensors), boost limits and protection, and WOT fueling tables. Cross-check the result in your editor and on low-boost logs before full-boost pulls. |
+| **[MAP Sensor and Limit Maps](documentation/me7-calibration-guide.md#limits--map-beta)** | ME7 | Beta. MAP sensor linearization (DSLGRAD / DSLOFS, with 5120 mode for 3 to 5 bar sensors) on Air Model; boost limit, protection and WOT fueling tables under Tools → Limit Maps. Cross-check the result in your editor and on low-boost logs before full-boost pulls. |
 
 </details>
 
@@ -747,13 +750,28 @@ A built-in data logger that replaces external tools like VisualME7Logger. Connec
 
 #### Setup
 
-1. Open the car and choose **Logger**
-2. In the **Connection** tab, configure:
+1. Open the car, choose **Logger** and press **Connection**
+2. Configure:
    - **ME7Logger.exe** — path to `ME7Logger.exe` (the same binary used by VisualME7Logger)
    - **COM Port** — serial port connected to your ECU (e.g., `COM3`)
-   - **.ecu File** — `.ecu` characteristics file for your ECU (generate one with the A2L → ECU Generator below, or use a community `.ecu` file)
+   - **.ecu File** — `.ecu` characteristics file for your ECU (a community file, or one made [from an A2L](#a2l--ecu-generator) or [from a BIN](#ram-sniffer))
    - **.cfg File** — `.cfg` log configuration specifying which variables to log
-3. Click **Connect** to validate the configuration, pick what to log on the **Variables** tab, then **Start Logging**. **Stop** ends the recording and saves it
+3. Click **Connect** to validate the configuration, then go back to the Logger page and press **Start logging**. **Stop** ends the recording and saves it
+
+| Logger mode | What it is | `.cfg` |
+|-------------|------------|--------|
+| **ME7Logger.exe** | The Windows ME7Logger.exe wrapper | Required |
+| **Native KWP** | MxT's KWP2000 over K-line, through a serial port | Optional |
+| **Native UDS** | MxT's UDS over CAN, through an SLCAN or PCAN adapter | Optional |
+
+On MED17, **Native UDS** reads in one of two ways:
+
+- **Standard UDS 0x22** works on any stock or tuned MED17 without an `.ecu` file: the logger asks the ECU which identifiers it supports, and falls back to OBD Mode 01.
+- **.ecu RAM (0x2C)** reads RAM addresses from an `.ecu` file made for the ECU's software, and needs an ECU that supports UDS 0x2C.
+
+#### Variables
+
+**Edit signals** lists the variables of the chosen `.ecu`, with a filter, the **Basic** and **LDRPID** presets, **Clear all** and **Save .cfg**. The picker at the top chooses another `.ecu`, or makes one. On MED17's Standard UDS it lists the identifiers instead.
 
 #### Live Data
 
@@ -770,7 +788,7 @@ Both views show time on the X axis (seconds) with automatically scaled tick inte
 
 #### Loading Existing Logs
 
-You don't need a live ECU connection to use the charts. Click **Open Log File** under **Offline Log Viewer** in the Connection tab to open any ME7Logger CSV file. The data populates the Live Data and Chart tabs for offline analysis.
+You don't need a live ECU connection to use the charts. Click **Open Log File** under **Offline Log Viewer** on the Connection tab to open any ME7Logger CSV file. The data populates the Live Data and Chart tabs for offline analysis.
 
 #### Exporting
 
@@ -802,17 +820,17 @@ These protocols allow native logging without ME7Logger.exe — useful on macOS/L
 
 The RAM Sniffer discovers RAM variable addresses in unknown ECU binaries using byte-pattern signatures from a known reference. If you have a DAMOS file or `.ecu` file for one ECU variant, the sniffer can locate the same variables in a different variant's binary — even when the addresses have moved.
 
-<img src="/documentation/images/tools/ram_sniffer.png" alt="RAM Sniffer in Tools" width="800">
+<img src="/documentation/images/tools/ram_sniffer.png" alt="Find addresses in a BIN, under the Logger's Variables" width="800">
 
 #### Workflow
 
-1. Open a car and choose **Tools → RAM Sniffer**
-2. Select the **Platform** of the target ECU
-3. **Load Reference** (a DAMOS `.dam`, an `.ecu` or an A2L file) and **Load Ref BIN/HEX**
-4. Click **Build Signatures**: the sniffer builds a signature database from instruction patterns surrounding each known RAM address
-5. **Load Target BIN**
-6. Click **Sniff**: the sniffer searches for matching instruction patterns and resolves relocated addresses
-7. Review results, filter by **Min confidence**, and **Save .ecu + .cfg**
+1. Open a car, choose **Logger**, press **Edit signals** and choose **Find addresses in a BIN…**
+2. Choose the **Reference** (a DAMOS `.dam`, an `.ecu` or an A2L file) and **Its BIN**. The signatures are built from the instruction patterns around each known RAM address
+3. The **Target BIN** is the revision marked **On the car**; choose another revision if you want to. The page searches it and resolves the relocated addresses
+4. Choose the lowest **Confidence** to keep: rows below it stay listed, dimmed, and are not saved
+5. **Save .ecu + .cfg…**. The Logger takes the new `.ecu`, and its `_basic.cfg` if no `.cfg` or variable was chosen
+
+The ECU family is the car's.
 
 #### Supported Platforms
 
@@ -825,15 +843,15 @@ The RAM Sniffer discovers RAM variable addresses in unknown ECU binaries using b
 
 #### Confidence Scoring
 
-Each discovered address is ranked by match quality. Results with multiple agreeing signature matches score higher than single-match results. Use **Min confidence** (All, >60%, >90%) to hide low-quality matches.
+Each discovered address is ranked by match quality. Results with multiple agreeing signature matches score higher than single-match results. **Confidence** (All, over 60 %, over 90 %) sets which of them are saved.
 
 #### Export
 
-The sniffer generates `.ecu` and `.cfg` files compatible with ME7Logger and the built-in Data Logger. Load the exported files directly into the Logger's Connection tab.
+The sniffer generates `.ecu` and `.cfg` files compatible with ME7Logger and the built-in Data Logger.
 
 > **Note:** RAM Sniffer is **ALPHA**. Verify discovered addresses against known-good references before using them for live ECU logging.
 
-The RAM Sniffer tab is shown on ME7, MED9 and Motronic cars.
+It is offered on ME7, MED9 and Motronic cars.
 
 </details>
 
@@ -844,18 +862,15 @@ The RAM Sniffer tab is shown on ME7, MED9 and Motronic cars.
 
 Convert DAMOS A2L files into ME7Logger-compatible `.ecu` and `.cfg` files. If you have a DAMOS export for your ECU, this tool generates the logging configuration files automatically — no manual editing required.
 
-<img src="/documentation/images/tools/a2l_generator.png" alt="A2L → ECU Generator" width="800">
+<img src="/documentation/images/tools/a2l_generator.png" alt="Make from an A2L, under the Logger's Variables" width="800">
 
 #### Usage
 
-1. Open a car and choose **Tools → A2L → ECU Generator**
-2. Click **Load A2L** and select your DAMOS `.a2l` file
+1. Open a car, choose **Logger**, press **Edit signals** and choose **Make from an A2L…**
+2. The car's A2L definition is read if it has one; **Choose A2L file…** reads another
 3. The parser extracts all loggable signals (typically 9,000–14,000+ entries) and displays them in a searchable table
-4. Review and edit the metadata fields:
-   - **Part Number** — ECU part number (e.g., `06F 906 056 S`)
-   - **SW Number** — Software version identifier
-   - **Engine ID** — Engine description (e.g., `2.0L TFSI`)
-5. Click **Save .ecu + .cfg** to generate both files
+4. Check the header fields. **Part number** comes from the car; **SW number** and **Engine ID** from the Logger's current `.ecu`
+5. Click **Save .ecu + .cfg…** to generate the files. The Logger takes the new `.ecu`, and its `_basic.cfg` if no `.cfg` or variable was chosen
 
 #### What Gets Generated
 
@@ -883,7 +898,7 @@ The generator handles two conversion types from A2L rational function coefficien
 
 For technical details on the A2L parsing pipeline and conversion formulas, see [A2L → ECU Pipeline](technical/a2l-ecu-pipeline.md).
 
-The A2L → ECU Generator tab is shown on ME7, MED17 and MED9 cars.
+It is offered on ME7, MED17 and MED9 cars. On a MED17 car, first choose **.ecu RAM (0x2C)** under **Connection**: Standard UDS reads no `.ecu`.
 
 </details>
 

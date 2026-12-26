@@ -1,41 +1,37 @@
 package ui.screens.logger
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.VerticalScrollbar
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ShowChart
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.key.*
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import data.logger.ConnectionType
-import data.logger.LogSample
-import data.logger.LogVariable
-import data.logger.LoggerManager
 import data.logger.LoggerMode
 import data.logger.LoggerStatus
 import data.logger.UdsLoggingMethod
@@ -44,21 +40,21 @@ import data.logger.uds.PcanChannel
 import data.logger.uds.PcanChannelInfo
 import data.logger.uds.PcanChannelState
 import data.logger.uds.PcanEnvironmentStatus
-import data.logger.uds.StandardUdsDids
 import data.logger.uds.UdsProbeResult
-import data.model.EcuPlatform
-import data.parser.ecu.EcuFile
-import di.rememberLoggerViewModel
-import di.rememberRecordingCoordinator
-import domain.port.RecordingCoordinator
-import domain.port.RecordingSaveStatus
-import ui.components.ChartSeries
-import ui.components.LineChart
-import ui.components.LocalFileChooser
-import ui.components.niceTickValues
-import ui.theme.TqTheme
 import java.io.File
-import java.text.DecimalFormat
+import ui.components.LocalFileChooser
+import ui.components.tq.Kicker
+import ui.components.tq.Plate
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPicker
+import ui.components.tq.TqPillField
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqQuietLink
+import ui.components.tq.TqSegmented
+import ui.theme.TqTheme
 
 @Composable
 internal fun ConnectionTab(
@@ -126,475 +122,159 @@ internal fun ConnectionTab(
     onExportCsv: (File) -> Unit
 ) {
     val fileChooser = LocalFileChooser.current
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-
-        // Section 0: Logger Mode
-        SectionTitle("Logger Mode")
-
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.padding(bottom = 8.dp)) {
-            visibleModes.forEachIndexed { index, mode ->
-                SegmentedButton(
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = visibleModes.size),
-                    onClick = { onLoggerModeChange(mode) },
-                    selected = loggerMode == mode
-                ) { Text(mode.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+        Section("Logger") {
+            TqSegmented(visibleModes, loggerMode, onLoggerModeChange, label = { it.label })
+            if (loggerMode == LoggerMode.NATIVE_UDS) {
+                TqSegmented(
+                    UdsLoggingMethod.entries, udsLoggingMethod, onUdsLoggingMethodChange,
+                    label = { it.label }, optionTag = { "logger-uds-method-${it.name}" },
+                )
             }
         }
 
-        Text(
-            loggerMode.description,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-
-        // UDS Logging Method selector for MED17
-        if (loggerMode == LoggerMode.NATIVE_UDS) {
-            SectionTitle("Logging Method")
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.padding(bottom = 6.dp)) {
-                UdsLoggingMethod.entries.forEachIndexed { idx, method ->
-                    SegmentedButton(
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = UdsLoggingMethod.entries.size),
-                        onClick = { onUdsLoggingMethodChange(method) },
-                        selected = udsLoggingMethod == method,
-                        modifier = Modifier.testTag("logger-uds-method-${method.name}"),
-                    ) { Text(method.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-                }
-            }
-            Text(
-                udsLoggingMethod.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
-        }
-
-        // Section 1: Files (not needed for zero-config Standard UDS 0x22 mode)
+        // Zero-config Standard UDS 0x22 reads no files.
         val needsFiles = loggerMode != LoggerMode.NATIVE_UDS || udsLoggingMethod == UdsLoggingMethod.RAM_ADDRESS_2C
         if (needsFiles) {
-            SectionTitle("Files")
-
-            if (loggerMode == LoggerMode.ME7LOGGER_EXE) {
-                FilePickerRow(
-                    label = "ME7Logger.exe",
-                    value = me7loggerPath,
-                    onValueChange = onMe7loggerPathChange,
-                    filterDescription = "ME7Logger executable",
-                    filter = { it.endsWith(".exe", ignoreCase = true) }
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
-            FilePickerRow(
-                label = ".ecu File",
-                value = ecuFile,
-                onValueChange = onEcuFileChange,
-                filterDescription = "ECU characteristics",
-                filter = { it.endsWith(".ecu", ignoreCase = true) }
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            if (loggerMode == LoggerMode.ME7LOGGER_EXE) {
-                FilePickerRow(
-                    label = ".cfg File",
-                    value = cfgFile,
-                    onValueChange = onCfgFileChange,
-                    filterDescription = "Log configuration",
-                    filter = { it.endsWith(".cfg", ignoreCase = true) }
-                )
-            } else {
-                FilePickerRow(
-                    label = ".cfg File (optional)",
-                    value = cfgFile,
-                    onValueChange = onCfgFileChange,
-                    filterDescription = "Log configuration",
-                    filter = { it.endsWith(".cfg", ignoreCase = true) }
-                )
+            Section("Files") {
+                if (loggerMode == LoggerMode.ME7LOGGER_EXE) {
+                    FileField("ME7Logger.exe", me7loggerPath, onMe7loggerPathChange, "ME7Logger executable") {
+                        it.endsWith(".exe", ignoreCase = true)
+                    }
+                }
+                FileField(".ecu File", ecuFile, onEcuFileChange, "ECU characteristics") { it.endsWith(".ecu", ignoreCase = true) }
+                FileField(
+                    if (loggerMode == LoggerMode.ME7LOGGER_EXE) ".cfg File" else ".cfg File (optional)",
+                    cfgFile, onCfgFileChange, "Log configuration",
+                ) { it.endsWith(".cfg", ignoreCase = true) }
             }
         }
 
-        // Section 2: Connection
-        SectionTitle("Connection")
-
-        when (loggerMode) {
-            LoggerMode.ME7LOGGER_EXE -> {
-                // Existing COM / FTDI selector
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                ) {
-                    SegmentedButton(
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                        onClick = { onConnectionTypeChange(ConnectionType.COM_PORT) },
-                        selected = connectionType == ConnectionType.COM_PORT
-                    ) { Text("COM Port", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-                    SegmentedButton(
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                        onClick = { onConnectionTypeChange(ConnectionType.FTDI) },
-                        selected = connectionType == ConnectionType.FTDI
-                    ) { Text("FTDI", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-                }
-
-                if (connectionType == ConnectionType.COM_PORT) {
-                    OutlinedTextField(
-                        value = comPort,
-                        onValueChange = onComPortChange,
-                        label = { Text("COM Port") },
-                        singleLine = true,
-                        modifier = Modifier.width(200.dp),
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+        Section("Connection") {
+            when (loggerMode) {
+                LoggerMode.ME7LOGGER_EXE -> {
+                    TqSegmented(
+                        listOf(ConnectionType.COM_PORT, ConnectionType.FTDI), connectionType, onConnectionTypeChange,
+                        label = { if (it == ConnectionType.COM_PORT) "COM Port" else "FTDI" },
                     )
-                } else {
-                    val ftdiOptions = listOf("serial" to "Serial Number", "description" to "Description", "location" to "USB Location")
-                    for ((key, label) in ftdiOptions) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-                        ) {
-                            RadioButton(
-                                selected = ftdiMode == key,
-                                onClick = { onFtdiModeChange(key) }
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            OutlinedTextField(
-                                value = if (ftdiMode == key) ftdiValue else "",
-                                onValueChange = { if (ftdiMode == key) onFtdiValueChange(it) },
-                                label = { Text(label) },
-                                singleLine = true,
-                                enabled = ftdiMode == key,
-                                modifier = Modifier.width(300.dp),
-                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                            )
-                        }
-                    }
-                }
-            }
-
-            LoggerMode.NATIVE_KWP2000 -> {
-                // Serial port dropdown for K-line
-                Text("Serial Port", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(bottom = 4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (serialPorts.isEmpty()) {
-                        OutlinedTextField(
-                            value = comPort,
-                            onValueChange = onComPortChange,
-                            label = { Text("Port name (e.g. /dev/ttyUSB0, COM3)") },
-                            singleLine = true,
-                            modifier = Modifier.width(350.dp),
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                        )
+                    if (connectionType == ConnectionType.COM_PORT) {
+                        LogField("COM Port", comPort, onComPortChange, 200.dp)
                     } else {
-                        var expanded by remember { mutableStateOf(false) }
-                        Box {
-                            OutlinedTextField(
-                                value = comPort,
-                                onValueChange = onComPortChange,
-                                label = { Text("Serial Port") },
-                                singleLine = true,
-                                modifier = Modifier.width(350.dp),
-                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                trailingIcon = {
-                                    IconButton(onClick = { expanded = !expanded }) {
-                                        Icon(
-                                            if (expanded) Icons.Default.ArrowDropUp else Icons.Default.ArrowDropDown,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            )
-                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                serialPorts.forEach { port ->
-                                    DropdownMenuItem(
-                                        text = { Text(port, style = MaterialTheme.typography.bodySmall) },
-                                        onClick = { onComPortChange(port.substringBefore(" -")); expanded = false }
-                                    )
-                                }
+                        val ftdiOptions = listOf("serial" to "Serial Number", "description" to "Description", "location" to "USB Location")
+                        for ((key, label) in ftdiOptions) {
+                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                RadioButton(
+                                    selected = ftdiMode == key, onClick = { onFtdiModeChange(key) },
+                                    modifier = Modifier.semantics { contentDescription = "Use $label" },
+                                )
+                                LogField(
+                                    label, if (ftdiMode == key) ftdiValue else "",
+                                    { if (ftdiMode == key) onFtdiValueChange(it) }, 300.dp, enabled = ftdiMode == key,
+                                )
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    IconButton(onClick = onRefreshPorts) {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = "Refresh serial ports",
-                            modifier = Modifier.size(18.dp)
+                }
+
+                LoggerMode.NATIVE_KWP2000 -> PortField(
+                    label = "Serial Port",
+                    emptyLabel = "Port name (e.g. /dev/ttyUSB0, COM3)",
+                    value = comPort,
+                    ports = serialPorts,
+                    onChange = onComPortChange,
+                    onRefresh = onRefreshPorts,
+                )
+
+                LoggerMode.NATIVE_UDS -> {
+                    Labelled("CAN Adapter") {
+                        TqSegmented(
+                            listOf(CanAdapterType.SLCAN, CanAdapterType.PCAN), canAdapterType, onCanAdapterTypeChange,
+                            label = { it.name },
                         )
                     }
-                }
-            }
 
-            LoggerMode.NATIVE_UDS -> {
-                // CAN adapter type selector
-                Text("CAN Adapter", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(bottom = 4.dp))
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                ) {
-                    SegmentedButton(
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                        onClick = { onCanAdapterTypeChange(CanAdapterType.SLCAN) },
-                        selected = canAdapterType == CanAdapterType.SLCAN
-                    ) { Text("SLCAN", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-                    SegmentedButton(
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                        onClick = { onCanAdapterTypeChange(CanAdapterType.PCAN) },
-                        selected = canAdapterType == CanAdapterType.PCAN
-                    ) { Text("PCAN", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-                }
-
-                if (canAdapterType == CanAdapterType.PCAN) {
-                    val env = pcanStatus
-                    val (pcanHint, pcanColor) = when {
-                        env == null -> "Checking PEAK PCAN driver..." to MaterialTheme.colorScheme.onSurfaceVariant
-                        env.driverLoaded && env.connectedChannels.any { it.isConnectable } -> env.hintMessage to TqTheme.colors.lime
-                        env.driverLoaded -> env.hintMessage to TqTheme.colors.amber
-                        else -> env.hintMessage to MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Text(
-                        pcanHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = pcanColor,
-                        modifier = Modifier.padding(bottom = 8.dp).testTag("logger-pcan-status")
-                    )
-
-                    // PCAN USB Channel selector (PCAN-USB 1..8) + Refresh button
-                    var pcanMenuOpen by remember { mutableStateOf(false) }
-                    val selectedInfo = env?.channels?.firstOrNull { it.channel.id == pcanChannel }
-                    val selectedChannel = PcanChannel.fromId(pcanChannel)
-                    val channelLabel = buildString {
-                        append(selectedChannel.displayName)
-                        if (selectedInfo != null) append(" (${selectedInfo.state.label})")
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box {
-                            OutlinedTextField(
-                                value = channelLabel,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("PCAN Channel") },
-                                singleLine = true,
-                                modifier = Modifier.width(300.dp).testTag("logger-pcan-channel"),
-                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                trailingIcon = {
-                                    IconButton(onClick = { pcanMenuOpen = !pcanMenuOpen }) {
-                                        Icon(
-                                            if (pcanMenuOpen) Icons.Default.ArrowDropUp else Icons.Default.ArrowDropDown,
-                                            contentDescription = "Select PCAN channel",
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                },
-                            )
-                            DropdownMenu(expanded = pcanMenuOpen, onDismissRequest = { pcanMenuOpen = false }) {
-                                val options = env?.channels?.takeIf { it.isNotEmpty() }
-                                    ?: PcanChannel.entries.map { PcanChannelInfo(it, PcanChannelState.UNAVAILABLE) }
-                                options.forEach { info ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "${info.channel.displayName} — ${info.state.label}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (info.isConnectable) TqTheme.colors.lime else MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        },
-                                        onClick = {
-                                            onPcanChannelChange(info.channel.id)
-                                            pcanMenuOpen = false
-                                        },
-                                    )
-                                }
-                            }
+                    if (canAdapterType == CanAdapterType.PCAN) {
+                        val env = pcanStatus
+                        val (pcanHint, pcanColor) = when {
+                            env == null -> "Checking PEAK PCAN driver..." to colors.text2
+                            env.driverLoaded && env.connectedChannels.any { it.isConnectable } -> env.hintMessage to colors.ok
+                            env.driverLoaded -> env.hintMessage to colors.warn
+                            else -> env.hintMessage to colors.text2
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        IconButton(onClick = onRefreshPcan) {
-                            Icon(
-                                Icons.Default.Refresh,
-                                contentDescription = "Refresh PCAN adapters",
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
+                        Text(pcanHint, style = type.bodySmall, color = pcanColor, modifier = Modifier.testTag("logger-pcan-status"))
 
-                // Port selection (SLCAN uses serial port)
-                if (canAdapterType == CanAdapterType.SLCAN) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (serialPorts.isEmpty()) {
-                            OutlinedTextField(
-                                value = comPort,
-                                onValueChange = onComPortChange,
-                                label = { Text("SLCAN Port (e.g. /dev/ttyACM0, COM3)") },
-                                singleLine = true,
-                                modifier = Modifier.width(350.dp),
-                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                            )
-                        } else {
-                            var expanded by remember { mutableStateOf(false) }
-                            Box {
-                                OutlinedTextField(
-                                    value = comPort,
-                                    onValueChange = onComPortChange,
-                                    label = { Text("SLCAN Serial Port") },
-                                    singleLine = true,
-                                    modifier = Modifier.width(350.dp),
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    trailingIcon = {
-                                        IconButton(onClick = { expanded = !expanded }) {
-                                            Icon(
-                                                if (expanded) Icons.Default.ArrowDropUp else Icons.Default.ArrowDropDown,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
+                        // PCAN USB Channel selector (PCAN-USB 1..8) + Refresh
+                        val channels = env?.channels?.takeIf { it.isNotEmpty() }
+                            ?: PcanChannel.entries.map { PcanChannelInfo(it, PcanChannelState.UNAVAILABLE) }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Labelled("PCAN Channel") {
+                                TqPicker(
+                                    options = channels.map { it.channel.id },
+                                    selected = pcanChannel,
+                                    onSelect = onPcanChannelChange,
+                                    modifier = Modifier.testTag("logger-pcan-channel"),
+                                    label = { id ->
+                                        val state = env?.channels?.firstOrNull { it.channel.id == id }?.state
+                                        PcanChannel.fromId(id).displayName + (state?.let { " (${it.label})" } ?: "")
+                                    },
                                 )
-                                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                    serialPorts.forEach { port ->
-                                        DropdownMenuItem(
-                                            text = { Text(port, style = MaterialTheme.typography.bodySmall) },
-                                            onClick = { onComPortChange(port.substringBefore(" -")); expanded = false }
-                                        )
-                                    }
-                                }
                             }
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        IconButton(onClick = onRefreshPorts) {
-                            Icon(
-                                Icons.Default.Refresh,
-                                contentDescription = "Refresh serial ports",
-                                modifier = Modifier.size(18.dp)
-                            )
+                            TqQuietLink("Refresh PCAN adapters", onRefreshPcan)
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                    // SLCAN uses a serial port
+                    if (canAdapterType == CanAdapterType.SLCAN) {
+                        PortField(
+                            label = "SLCAN Serial Port",
+                            emptyLabel = "SLCAN Port (e.g. /dev/ttyACM0, COM3)",
+                            value = comPort,
+                            ports = serialPorts,
+                            onChange = onComPortChange,
+                            onRefresh = onRefreshPorts,
+                        )
+                    }
 
-                // CAN bitrate
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedTextField(
-                        value = canBitrate,
-                        onValueChange = onCanBitrateChange,
-                        label = { Text("CAN Bitrate") },
-                        singleLine = true,
-                        modifier = Modifier.width(150.dp),
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                    )
-                    OutlinedTextField(
-                        value = canTxId,
-                        onValueChange = onCanTxIdChange,
-                        label = { Text("TX ID (hex)") },
-                        singleLine = true,
-                        modifier = Modifier.width(120.dp),
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                    )
-                    OutlinedTextField(
-                        value = canRxId,
-                        onValueChange = onCanRxIdChange,
-                        label = { Text("RX ID (hex)") },
-                        singleLine = true,
-                        modifier = Modifier.width(120.dp),
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LogField("CAN Bitrate", canBitrate, onCanBitrateChange, 150.dp)
+                        LogField("TX ID (hex)", canTxId, onCanTxIdChange, 120.dp)
+                        LogField("RX ID (hex)", canRxId, onCanRxIdChange, 120.dp)
+                    }
                 }
             }
         }
 
-        // Section 3: Sampling (shown for all modes)
-        SectionTitle("Sampling")
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Checkbox(checked = overrideSps, onCheckedChange = onOverrideSpsChange)
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("Override samples/sec", style = MaterialTheme.typography.bodySmall)
-            Spacer(modifier = Modifier.width(12.dp))
-            OutlinedTextField(
-                value = samplesPerSecond,
-                onValueChange = onSamplesPerSecondChange,
-                label = { Text("SPS (1-50)") },
-                singleLine = true,
-                enabled = overrideSps,
-                modifier = Modifier.width(120.dp),
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-            )
-        }
-
-        if (loggerMode != LoggerMode.NATIVE_UDS) {
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Checkbox(checked = overrideBaud, onCheckedChange = onOverrideBaudChange)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Override baud rate", style = MaterialTheme.typography.bodySmall)
-                Spacer(modifier = Modifier.width(12.dp))
-                OutlinedTextField(
-                    value = baudRate,
-                    onValueChange = onBaudRateChange,
-                    label = { Text("Baud") },
-                    singleLine = true,
-                    enabled = overrideBaud,
-                    modifier = Modifier.width(120.dp),
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                )
+        Section("Sampling") {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Toggle("Override samples/sec", overrideSps, onOverrideSpsChange)
+                LogField("SPS (1-50)", samplesPerSecond, onSamplesPerSecondChange, 120.dp, enabled = overrideSps)
+            }
+            if (loggerMode != LoggerMode.NATIVE_UDS) {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Toggle("Override baud rate", overrideBaud, onOverrideBaudChange)
+                    LogField("Baud", baudRate, onBaudRateChange, 120.dp, enabled = overrideBaud)
+                }
             }
         }
 
-        // Section 4: Advanced (ME7Logger.exe only)
         if (loggerMode == LoggerMode.ME7LOGGER_EXE) {
-            SectionTitle("Advanced")
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = syncTimestamp, onCheckedChange = onSyncTimestampChange)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Sync to next full second (-t)", style = MaterialTheme.typography.bodySmall)
+            Section("Advanced") {
+                Toggle("Sync to next full second (-t)", syncTimestamp, onSyncTimestampChange)
+                Toggle("Absolute timestamps (-a)", absoluteTimestamps, onAbsoluteTimestampsChange)
+                Toggle("Millisecond precision (-m)", millisecondTimestamps, onMillisecondTimestampsChange)
+                Toggle("Write to disk immediately (-r)", realTimeWrite, onRealTimeWriteChange)
+                FileField("Save log to file (-o)", outputLogFile, onOutputLogFileChange, "Log output file")
             }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = absoluteTimestamps, onCheckedChange = onAbsoluteTimestampsChange)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Absolute timestamps (-a)", style = MaterialTheme.typography.bodySmall)
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = millisecondTimestamps, onCheckedChange = onMillisecondTimestampsChange)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Millisecond precision (-m)", style = MaterialTheme.typography.bodySmall)
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = realTimeWrite, onCheckedChange = onRealTimeWriteChange)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Write to disk immediately (-r)", style = MaterialTheme.typography.bodySmall)
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            FilePickerRow(
-                label = "Save log to file (-o)",
-                value = outputLogFile,
-                onValueChange = onOutputLogFileChange,
-                filterDescription = "Log output file"
-            )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Action buttons
         val connectEnabled = when (loggerMode) {
             LoggerMode.ME7LOGGER_EXE -> me7loggerPath.isNotEmpty() && ecuFile.isNotEmpty() && cfgFile.isNotEmpty()
             LoggerMode.NATIVE_KWP2000 -> ecuFile.isNotEmpty() && comPort.isNotEmpty()
@@ -606,119 +286,134 @@ internal fun ConnectionTab(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             when (loggerStatus) {
                 LoggerStatus.DISCONNECTED, LoggerStatus.ERROR -> {
-                    Button(
-                        onClick = onConnect,
-                        enabled = connectEnabled
-                    ) {
-                        Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Connect")
-                    }
+                    TqPrimaryButton("Connect", onConnect, enabled = connectEnabled, size = TqButtonSize.MEDIUM)
                     if (loggerMode == LoggerMode.NATIVE_UDS) {
                         val canTest = canAdapterType == CanAdapterType.PCAN || comPort.isNotEmpty()
-                        OutlinedButton(
-                            onClick = onProbeEcu,
+                        TqOutlineButton(
+                            if (isProbing) "Testing CAN..." else "Test CAN / Identify ECU",
+                            onProbeEcu,
+                            Modifier.testTag("logger-probe-ecu"),
                             enabled = canTest && !isProbing,
-                            modifier = Modifier.testTag("logger-probe-ecu"),
-                        ) {
-                            if (isProbing) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Default.Sensors, contentDescription = null, modifier = Modifier.size(18.dp))
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (isProbing) "Testing CAN..." else "Test CAN / Identify ECU")
-                        }
+                            size = TqButtonSize.MEDIUM,
+                        )
                     }
                 }
                 LoggerStatus.CONNECTED -> {
-                    Button(onClick = onStartLogging, enabled = canStartLogging, modifier = Modifier.testTag("logger-start")) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Start Logging")
-                    }
-                    OutlinedButton(onClick = onDisconnect) {
-                        Text("Disconnect")
-                    }
+                    TqPrimaryButton(
+                        "Start logging", onStartLogging, Modifier.testTag("logger-start"),
+                        enabled = canStartLogging, size = TqButtonSize.MEDIUM,
+                    )
+                    TqOutlineButton("Disconnect", onDisconnect, size = TqButtonSize.MEDIUM)
                 }
-                LoggerStatus.LOGGING -> {
-                    Button(
-                        onClick = onStopLogging,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error
-                        )
-                    ) {
-                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Stop")
-                    }
-                }
+                LoggerStatus.LOGGING -> TqOutlineButton("Stop", onStopLogging, size = TqButtonSize.MEDIUM)
                 LoggerStatus.CONNECTING -> {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Connecting...", style = MaterialTheme.typography.bodyMedium)
+                    Text("Connecting...", style = type.bodyMedium, color = colors.text)
                 }
             }
         }
 
         if (loggerMode == LoggerMode.NATIVE_UDS && probeResult != null) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Surface(
-                color = if (probeResult.success) TqTheme.colors.okFill else TqTheme.colors.badFill,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth().testTag("logger-probe-result"),
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = probeResult.summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (probeResult.success) TqTheme.colors.ok else TqTheme.colors.bad,
+            Plate(Modifier.fillMaxWidth().testTag("logger-probe-result"), contentPadding = PaddingValues(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusDot(if (probeResult.success) StatusKind.Ok else StatusKind.Bad)
+                    Text(probeResult.summary, style = type.bodySmall, color = colors.text)
+                }
+                if (!probeResult.vin.isNullOrBlank()) {
+                    Text("VIN: ${probeResult.vin}", style = type.bodySmall, color = colors.text2)
+                }
+            }
+        }
+
+        Section("Offline Log Viewer") {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TqOutlineButton("Open Log File", {
+                    fileChooser.open("Open Log File") {
+                        it.endsWith(".csv", ignoreCase = true) || it.endsWith(".log", ignoreCase = true)
+                    }?.let(onLoadLogFile)
+                }, size = TqButtonSize.MEDIUM)
+                TqOutlineButton(
+                    "Export CSV",
+                    { fileChooser.save("Export CSV", "mxt_log.csv")?.let(onExportCsv) },
+                    enabled = loggerStatus == LoggerStatus.CONNECTED || loggerStatus == LoggerStatus.DISCONNECTED,
+                    size = TqButtonSize.MEDIUM,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Kicker(title)
+        content()
+    }
+}
+
+/** A pill field under its label; the label is also the field's accessible name. */
+@Composable
+private fun LogField(label: String, value: String, onChange: (String) -> Unit, width: Dp, enabled: Boolean = true) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Kicker(label)
+        TqPillField(value, onChange, Modifier.width(width).semantics { contentDescription = label }, enabled = enabled)
+    }
+}
+
+@Composable
+private fun FileField(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    filterDescription: String,
+    filter: ((String) -> Boolean)? = null,
+) {
+    val fileChooser = LocalFileChooser.current
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LogField(label, value, onChange, 560.dp)
+        TqOutlineButton(
+            "Browse…",
+            { fileChooser.open("Select $filterDescription", filter)?.let { onChange(it.absolutePath) } },
+            size = TqButtonSize.MEDIUM,
+        )
+    }
+}
+
+/** A serial port typed by hand, with the ports found on this computer to pick from. */
+@Composable
+private fun PortField(
+    label: String,
+    emptyLabel: String,
+    value: String,
+    ports: List<String>,
+    onChange: (String) -> Unit,
+    onRefresh: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LogField(if (ports.isEmpty()) emptyLabel else label, value, onChange, 350.dp)
+        if (ports.isNotEmpty()) {
+            TqPicker(value = "Ports", expanded = expanded, onExpandedChange = { expanded = it }) {
+                ports.forEach { port ->
+                    DropdownMenuItem(
+                        text = { Text(port, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text) },
+                        onClick = { onChange(port.substringBefore(" -")); expanded = false },
                     )
-                    if (!probeResult.vin.isNullOrBlank()) {
-                        Text(
-                            text = "VIN: ${probeResult.vin}",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
             }
         }
+        TqQuietLink("Refresh serial ports", onRefresh)
+    }
+}
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        HorizontalDivider()
-
-        // Section 5: Offline Log Viewer
-        SectionTitle("Offline Log Viewer")
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = {
-                val picked = fileChooser.open("Open Log File") {
-                    it.endsWith(".csv", ignoreCase = true) || it.endsWith(".log", ignoreCase = true)
-                }
-                if (picked != null) {
-                    onLoadLogFile(picked)
-                }
-            }) {
-                Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Open Log File")
-            }
-
-            OutlinedButton(
-                onClick = {
-                    val picked = fileChooser.save("Export CSV", "mxt_log.csv")
-                    if (picked != null) {
-                        onExportCsv(picked)
-                    }
-                },
-                enabled = loggerStatus == LoggerStatus.CONNECTED || loggerStatus == LoggerStatus.DISCONNECTED
-            ) {
-                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Export CSV")
-            }
-        }
+@Composable
+private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null)
+        Text(label, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text)
     }
 }

@@ -10,9 +10,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ShowChart
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -56,6 +53,11 @@ import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.LocalFileChooser
 import ui.components.niceTickValues
+import ui.components.tq.Plate
+import ui.components.tq.TqSegmented
+import ui.components.tq.TqTableCell
+import ui.components.tq.TqTableHeaderCell
+import ui.components.tq.TqTableRowDivider
 import ui.theme.TqTheme
 import java.io.File
 import java.text.DecimalFormat
@@ -66,48 +68,18 @@ internal fun LiveDataTab(
     latestSample: LogSample?
 ) {
     if (variables.isEmpty() && latestSample == null) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    Icons.Default.Speed,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(48.dp)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    "No data yet",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "Start logging or open a log file to see live data.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        EmptyTab("No data yet")
         return
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Table header
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("Signal", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1.5f))
-                Text("Alias", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1.5f))
-                Text("Value", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-                Text("Unit", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(0.8f))
-            }
+    Plate(Modifier.fillMaxSize().padding(16.dp), contentPadding = PaddingValues(12.dp)) {
+        Row {
+            TqTableHeaderCell("Signal", Modifier.weight(1.5f))
+            TqTableHeaderCell("Alias", Modifier.weight(1.5f))
+            TqTableHeaderCell("Value", Modifier.weight(1f), numeric = true)
+            TqTableHeaderCell("Unit", Modifier.weight(0.8f))
         }
-
+        TqTableRowDivider()
         Box(modifier = Modifier.weight(1f)) {
             val listState = rememberLazyListState()
 
@@ -115,36 +87,13 @@ internal fun LiveDataTab(
                 items(variables) { variable ->
                     val value = latestSample?.values?.getOrNull(variable.index)
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            variable.name,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.weight(1.5f)
-                        )
-                        Text(
-                            variable.alias,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1.5f)
-                        )
-                        Text(
-                            value?.let { formatLiveValue(it) } ?: "—",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            variable.unit,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(0.8f)
-                        )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TqTableCell(variable.name, Modifier.weight(1.5f))
+                        TqTableCell(variable.alias, Modifier.weight(1.5f))
+                        TqTableCell(value?.let { formatLiveValue(it) } ?: "—", Modifier.weight(1f), numeric = true)
+                        TqTableCell(variable.unit, Modifier.weight(0.8f))
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                    TqTableRowDivider()
                 }
             }
 
@@ -156,22 +105,21 @@ internal fun LiveDataTab(
     }
 }
 
+/** A tab with nothing to show says what is missing. */
+@Composable
+private fun EmptyTab(text: String) {
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+        Text(text, style = TqTheme.typography.titleMedium, color = TqTheme.colors.text2)
+    }
+}
+
 @Composable
 internal fun ChartTab(
     variables: List<LogVariable>,
     recentSamples: List<LogSample>
 ) {
     if (recentSamples.isEmpty()) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Text(
-                "No data to chart. Start logging or open a log file.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        EmptyTab("No data to chart yet")
         return
     }
 
@@ -189,33 +137,16 @@ internal fun ChartTab(
     var combinedView by remember { mutableStateOf(true) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Toggle bar
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                if (combinedView) "Combined View" else "Individual Charts",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
+            TqSegmented(
+                options = listOf(true, false),
+                selected = combinedView,
+                onSelect = { combinedView = it },
+                label = { if (it) "Combined" else "Individual" },
             )
-
-            SingleChoiceSegmentedButtonRow {
-                SegmentedButton(
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    onClick = { combinedView = true },
-                    selected = combinedView
-                ) { Text("Combined", style = MaterialTheme.typography.labelSmall) }
-                SegmentedButton(
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    onClick = { combinedView = false },
-                    selected = !combinedView
-                ) { Text("Individual", style = MaterialTheme.typography.labelSmall) }
-            }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+        TqTableRowDivider()
 
         if (combinedView) {
             CombinedChart(variables, recentSamples, chartColors)
@@ -309,7 +240,7 @@ private fun CombinedChart(
                     Text(
                         "${av.variable.alias.ifEmpty { av.variable.name }} (${av.variable.unit})" +
                                 if (!av.isLeft && rightUnit != null) " ▸" else "",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = TqTheme.typography.labelSmall,
                         color = av.color,
                         maxLines = 1
                     )
@@ -324,14 +255,14 @@ private fun CombinedChart(
         ) {
             Text(
                 "◀ ${unitGroups[leftUnit]?.firstOrNull()?.unit ?: leftUnit}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = TqTheme.typography.labelSmall,
+                color = TqTheme.colors.text2
             )
             if (rightUnit != null) {
                 Text(
                     "${unitGroups[rightUnit]?.firstOrNull()?.unit ?: rightUnit} ▶",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = TqTheme.typography.labelSmall,
+                    color = TqTheme.colors.text2
                 )
             }
         }
@@ -462,8 +393,8 @@ private fun CombinedChart(
         ) {
             Text(
                 "Time: ${formatLiveValue(timestamps.firstOrNull() ?: 0.0)}s — ${formatLiveValue(timestamps.lastOrNull() ?: 0.0)}s  (${recentSamples.size} samples)",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = TqTheme.typography.labelSmall,
+                color = TqTheme.colors.text2
             )
         }
     }

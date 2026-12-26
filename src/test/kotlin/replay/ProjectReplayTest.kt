@@ -1,5 +1,7 @@
 package replay
 
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsNode
@@ -105,6 +107,9 @@ abstract class ProjectReplayTest : ReplayTestBase() {
         return fresh.store
     }
 
+    /** The clipboard the app pastes from, where a test sets one: the machine's own is shared, and absent headless. */
+    protected var clipboard: ClipboardManager? = null
+
     protected fun app(
         chooser: FileChooser,
         window: Size = WINDOW,
@@ -118,8 +123,11 @@ abstract class ProjectReplayTest : ReplayTestBase() {
             setContent {
                 active.ProvideKoin {
                     CompositionLocalProvider(LocalFileChooser provides chooser) {
-                        if (pointer == null) MxTApp(navState)
-                        else PointerProbe(pointer) { MxTApp(navState) }
+                        val system = LocalClipboardManager.current
+                        CompositionLocalProvider(LocalClipboardManager provides (clipboard ?: system)) {
+                            if (pointer == null) MxTApp(navState)
+                            else PointerProbe(pointer) { MxTApp(navState) }
+                        }
                     }
                 }
             }

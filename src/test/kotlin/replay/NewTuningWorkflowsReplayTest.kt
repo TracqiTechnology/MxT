@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.clickBandWrite
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -170,8 +171,8 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
 
             // 3) Limits & MAP -> MAP Sensor Wizard (Bosch 4.0 bar + 5120 halving) -> write DSLGRAD + DSLOFS
             openStep(CalibrationStepId.MAP_SENSOR)
-            safeClick("map-preset-2")
-            safeClick("map-wizard-write")
+            safeClick("map-preset-3")
+            clickBandWrite("map-sensor-write-band")
             confirmYes()
             waitUntil(timeoutMillis = WAIT_MS) { tagText("map-wizard-status") == "Written successfully" }
 
@@ -183,13 +184,14 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             assertEquals(expected4Bar5120.ecuDslgradHpaPerV, gradDisk.second.zAxis[0][0], 0.15, "5120 DSLGRAD on disk")
             assertEquals(expected4Bar5120.ecuDslofsHpa, ofsDisk.second.zAxis[0][0], 0.25, "5120 DSLOFS on disk")
 
-            // 4) Limits & MAP -> Boost & Protection -> LDRXN scale × 1.05 & write
+            // 4) Tools -> Limit Maps -> Boost & Protection -> LDRXN scale × 1.05 & write
+            openLimitMaps()
             safeClick("me7-maps-tab-protection")
             safeClick("me7-spec-ldrxn")
             val ldrxnBefore = Me7ProtectionMaps.resolve(stockDiskMaps, Me7MapSpec.LDRXN)?.second
                 ?: fail("LDRXN missing in 551M XDF")
             safeClick("me7-prot-scale-apply")
-            safeClick("me7-prot-write")
+            clickBandWrite("me7-prot-write-band")
             confirmYes()
             waitUntil(timeoutMillis = WAIT_MS) { tagText("me7-prot-status") == "Written successfully" }
 
@@ -198,12 +200,12 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             val maxAfter = ldrxnAfter.zAxis.flatMap { it.asList() }.max()
             assertTrue(maxAfter > maxBefore * 1.03, "Scaled LDRXN peak must increase on disk ($maxBefore -> $maxAfter)")
 
-            // 5) Limits & MAP -> WOT Fueling -> LAMFA fill 0.85 & write
+            // 5) Tools -> Limit Maps -> WOT Fueling -> LAMFA fill 0.85 & write
             safeClick("me7-maps-tab-fueling")
             safeClick("me7-spec-lamfa")
             safeReplace("me7-fuelmap-cap-input", "0.85")
             safeClick("me7-fuelmap-cap-apply")
-            safeClick("me7-fuelmap-write")
+            clickBandWrite("me7-fuelmap-write-band")
             confirmYes()
             waitUntil(timeoutMillis = WAIT_MS) { tagText("me7-fuelmap-status") == "Written successfully" }
 

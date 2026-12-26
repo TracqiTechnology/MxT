@@ -132,6 +132,7 @@ enum class LogTool(
 ) {
     LDRPID("ldrpid", "LDRPID", LogConsumer.LDRPID),
     OPTIMIZER("optimizer", "Optimizer", LogConsumer.OPTIMIZER),
+    VE_MODEL("ve-model", "VE Model", LogConsumer.OPTIMIZER),
     FUEL_TRIM("fuel-trim", "Fuel trim", LogConsumer.FUEL_TRIM),
     PLSOL("plsol", "PLSOL", LogConsumer.PLSOL),
     CLOSED_LOOP("closed-loop", "Closed loop", LogConsumer.CLOSED_LOOP),
@@ -145,8 +146,12 @@ enum class LogTool(
     INTAKE_TEMP("intake-temp", "Intake temperature", LogConsumer.INTAKE_TEMP),
     SIMULATOR("simulator", "Simulate", LogConsumer.SIMULATOR);
 
-    fun appliesTo(family: EcuPlatform): Boolean =
-        EcuModules.forPlatform(family).logs.supportsConsumer(consumer)
+    fun appliesTo(family: EcuPlatform): Boolean {
+        val module = EcuModules.forPlatform(family)
+        // VE Model reads the Optimizer's kind of log, and only a family with the step has the tool.
+        return module.logs.supportsConsumer(consumer) &&
+            (this != VE_MODEL || module.workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps })
+    }
 
     /** The kinds this tool's parser reads for a car of [family]: delegated to the family's [ecu.api.EcuLogAdapter]. */
     fun kinds(family: EcuPlatform): Set<LogKind> =
@@ -156,6 +161,7 @@ enum class LogTool(
     fun step(): CalibrationStepId? = when (this) {
         LDRPID -> CalibrationStepId.BOOST_CONTROL
         OPTIMIZER -> CalibrationStepId.SIGNAL_CHAIN
+        VE_MODEL -> CalibrationStepId.VE_MODEL
         FUEL_TRIM -> CalibrationStepId.FUEL_TRIM
         PLSOL -> CalibrationStepId.BOOST_REQUEST
         CLOSED_LOOP -> CalibrationStepId.CLOSED_LOOP

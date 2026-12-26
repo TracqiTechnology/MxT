@@ -42,6 +42,7 @@ import ui.screens.me7maps.Me7ProtectionScreen
 import ui.screens.openloop.OpenLoopScreen
 import ui.screens.optimizer.OptimizerScreen
 import ui.screens.plsol.PlsolScreen
+import ui.screens.vemodel.VeModelScreen
 import ui.screens.wdkugdn.WdkugdnScreen
 
 @Composable
@@ -128,7 +129,7 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         autoFitDegree = navState.autoFitDegree,
                     )
                     CalibrationStepId.MAP_SENSOR -> Me7ProtectionScreen()
-                    CalibrationStepId.VE_MODEL -> OptimizerScreen(initialTab = "VE Model")
+                    CalibrationStepId.VE_MODEL -> VeModelScreen()
                     CalibrationStepId.ALPHA_N -> WdkugdnScreen()
                     CalibrationStepId.TORQUE_TIMING -> if (torqueTimingSelected == timingLabel) {
                         TimingScreen(

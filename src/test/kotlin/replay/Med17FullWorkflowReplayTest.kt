@@ -432,26 +432,19 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 }
                 rkwSnapshotAfterStep3 = FuelTrimW3.ASSERTED_Z.associateWith { z -> afterStep3.copyOfRange(z, z + 512) }
 
-                // ── STEP 4: PLSOL (MED17 BGRLSOL psrs_w on WOT logs, read-only) ──
+                // ── STEP 4: PLSOL (MED17 BGRLSOL psrs_w on WOT logs, mbar absolute only, read-only) ──
                 openStep(CalibrationStepId.BOOST_REQUEST)
                 keepOnly(wotLog1.name, wotLog2.name)
-                waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size == 3 }
+                waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size == 2 }
                 for (mean in listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL, InjectionW7.MEAN_PBRINTS)) {
                     waitUntil(timeoutMillis = 15_000L) {
                         runCatching { InjectionW7.run { fieldHolding(mean) }.assertExists() }.isSuccess
                     }
                 }
-                for (psi in listOf(true, false)) {
-                    val unit = if (psi) 0.0145038 else 1.0
-                    for ((name, offset) in listOf("Requested Absolute" to 0.0, "Requested Relative (Boost)" to 1002.4)) {
-                        val pts = InjectionW7.run { chartSeries() }.single { it.name == name }.points.toMap()
-                        for ((load, hpa) in listOf(50.0, 100.0, 150.0).zip(PLSOL_MEANS_HPA)) {
-                            val shown = pts[load] ?: fail("Step 4 PLSOL $name missing load $load")
-                            assertEquals((hpa - offset) * unit, shown, 0.15 * unit, "Step 4 PLSOL $name @ $load")
-                        }
-                    }
-                    onNode(isToggleable()).performClick()
-                    waitForIdle()
+                val pts = InjectionW7.run { chartSeries() }.single { it.name == "Boost for the load" }.points.toMap()
+                for ((load, hpa) in listOf(50.0, 100.0, 150.0).zip(PLSOL_MEANS_HPA)) {
+                    val shown = pts[load] ?: fail("Step 4 PLSOL Boost for the load missing load $load")
+                    assertEquals(hpa, shown, 0.15, "Step 4 PLSOL Boost for the load @ $load")
                 }
                 assertContentEquals(afterStep3, r1.readBytes(), "Step 4 PLSOL writes nothing")
 

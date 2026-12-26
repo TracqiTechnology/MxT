@@ -20,6 +20,8 @@ The tools share the same car, draft and logs:
 
 When the draft is ready, choose **Finish Rev. 1**, then **Export…** in its row on **Revisions** to flash.
 
+To record with MxT instead of DS1, open the car's **Logger**. On **Standard UDS 0x22** it needs no `.ecu` file: **Edit signals** lists the channels it reads by identifier.
+
 ---
 
 ## MED17 vs ME7: What's Different
@@ -240,23 +242,23 @@ Despite the simplicity, this model is remarkably consistent with real-world resu
 
 You can edit barometric pressure, intake air temperature, and the pressure-to-load conversion to see how the ECU would respond to these parameters changing in the real world.
 
-MED17's live VE value (`fupsrls_w`) defaults to **0.1037 %/hPa** (~0.104) for the 2.5T TFSI when no log is loaded, and is automatically extracted from your WOT DS1 logs whenever logs are present.
+MED17's **Boost Request** page displays **mbar absolute** only (pills **Request**, **Airflow**, and **Horsepower**). It keeps **Boost for the load** (`psrs_w = rlsol / fupsrls_w + pbrints_w`) with a **Target Load (%)** calculator underneath. `fupsrls_w` defaults to **0.1037 %/hPa** when no log is loaded and is automatically extracted from WOT DS1 logs; `pbrints_w` defaults to **0.0 hPa** with a warning that the curve reads low until logged or entered by hand.
 
 ### Log Overlay
 
-PLSOL overlays the WOT data points of the revision's DS1 logs on the pressure/load chart; its logs bar names the logs it read, and **Change logs** picks others. The logged points appear in green alongside the theoretical curves — so you can see exactly where your hardware is operating relative to the model. On MED17, the overlay extracts the mean `fupsrls_w` (≈ KFURL) directly from the logs and auto-fills it into the calculator. No guessing, no manual entry.
+Boost Request overlays the WOT data points of the revision's DS1 logs on the **Boost for the load** chart (`mbar absolute` over `% load`); its logs bar names the logs it read, and **Change logs** picks others. On MED17, the overlay extracts the mean `fupsrls_w` and `pbrints_w` directly from the logs and auto-fills them into the calculator.
 
 <img src="/documentation/images/med17/plsol_med17.png" alt="MED17 PLSOL, Load: requested pressure over load with the logged WOT points" width="800">
 
 ### PLSOL -> Airflow (Pressure to Airflow)
 
-MxT calculates estimated airflow for a given load based on engine displacement (in liters) and RPM. This tells you whether your intake system can support the load you're requesting.
+The **Airflow** pill estimates mass airflow (`g/s`) for a given relative load based on engine displacement and RPM.
 
 <img src="/documentation/images/med17/plsol_airflow_med17.png" alt="MED17 PLSOL, Airflow: estimated airflow over load for the 2.5 L engine" width="800">
 
 ### PLSOL -> Power (Pressure to Horsepower)
 
-MxT calculates estimated horsepower for a given load based on engine displacement (in liters) and RPM.
+The **Horsepower** pill estimates brake horsepower (`bhp`) from airflow over relative load.
 
 <img src="/documentation/images/med17/plsol_power_med17.png" alt="MED17 PLSOL, Power: estimated horsepower over load for the 2.5 L engine" width="800">
 

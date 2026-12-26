@@ -364,7 +364,7 @@ class InjectionW7ReplayTest {
             ),
             "the means the literals claim"
         )
-        val requested = listOf("Requested Absolute", "Requested Relative (Boost)")
+        val requested = listOf("Boost for the load")
         val means = listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL, InjectionW7.MEAN_PBRINTS)
         val chooser = FakeFileChooser()
         var filledCurves: List<List<Pair<Double, Double>>> = emptyList()
@@ -373,22 +373,18 @@ class InjectionW7ReplayTest {
             openStep(CalibrationStepId.BOOST_REQUEST)
             for (value in listOf("1013.0", "20.0", "0.1037", "0.0", "2.48", "7000")) fieldHolding(value).assertExists()
             assertEquals(requested, chartSeries().map { it.name }, "series before any log")
+            assertTrue(!exists("plsol-unit-toggle"), "MED17 Boost Request is mbar absolute only")
             // A car's PLSOL reads its revision's logs: the hidden "Load DS1 Logs" is an import link now.
             assertTrue(!exists("plsol-load-logs"), "a car's PLSOL has no log directory button")
             assertEquals("No logs in Rev. 0 yet", toolLogsLabel(), "the logs bar before any import")
             val profileCurves = requestedCurves()
-            assertRequested("the profile inputs, PSI", PROFILE_HPA, 1013.0, psi = true)
-            onNode(isToggleable()).performClick()
-            waitForIdle()
-            assertRequested("the profile inputs, mbar", PROFILE_HPA, 1013.0, psi = false)
-            onNode(isToggleable()).performClick()
-            waitForIdle()
+            assertRequested("the profile inputs, mbar absolute", PROFILE_HPA)
 
             // The logs are loaded on a desktop that writes decimals with a comma: the fields still take the means.
             withDefaultLocale(Locale.GERMANY) {
                 importOnTool(chooser, logs.listFiles()!!.sortedBy { it.name })
                 assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
-                assertTrue(waitFor { chartSeries().size == 3 }, "the logged series never appeared")
+                assertTrue(waitFor { chartSeries().size == 2 }, "the logged series never appeared")
                 assertEquals(
                     "${logs.listFiles()!!.size} logs from Rev. 0", toolLogsLabel(), "the logs the tool reads"
                 )
@@ -396,18 +392,11 @@ class InjectionW7ReplayTest {
             }
 
             assertEquals(requested + "Logged (WOT)", chartSeries().map { it.name }, "series with logs")
-            assertLogged("PSI", rows.map { it.load to it.manifoldHpa * InjectionW7.PSI_PER_HPA }, InjectionW7.PSI_TOLERANCE)
-            onNode(isToggleable()).performClick()
-            waitForIdle()
-            assertShown("PLSOL", "mbar")
             assertLogged("mbar", rows.map { it.load to it.manifoldHpa }, 1e-9)
-            assertRequested("the log means, mbar", MEANS_HPA, 1002.4, psi = false)
+            assertRequested("the log means, mbar absolute", MEANS_HPA)
 
             // ── What the logs filled in is still there after leaving the screen ──
-            onNode(isToggleable()).performClick()
-            waitForIdle()
             filledCurves = requestedCurves()
-            assertRequested("the log means, PSI", MEANS_HPA, 1002.4, psi = true)
             assertTrue(filledCurves != profileCurves, "the curves did not follow the log means")
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             openStep(CalibrationStepId.BOOST_REQUEST)
@@ -430,7 +419,7 @@ class InjectionW7ReplayTest {
                 fieldHolding(InjectionW7.MEAN_PBRINTS).performTextReplacement("50")
                 waitForIdle()
                 typedCurves = requestedCurves()
-                assertRequested("the typed inputs, PSI", TYPED_HPA, 990.0, psi = true)
+                assertRequested("the typed inputs, mbar absolute", TYPED_HPA)
                 assertTrue(typedCurves != filledCurves, "the curves did not follow the typed values")
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 openStep(CalibrationStepId.BOOST_REQUEST)
@@ -461,24 +450,20 @@ class InjectionW7ReplayTest {
     }
 
     /**
-     * The requested curves at loads 50, 100 and 150: absolute is [hpa] (hPa, or x 0.0145038 in PSI), relative is that
-     * minus the barometric pressure [pu]. [hpa] are the FR hand derivations in the test's KDoc, not MxT output.
+     * The MED17 requested curve (`Boost for the load`, mbar absolute only) at loads 50, 100 and 150
+     * against [hpa] (the FR hand derivations in the test's KDoc, not MxT output).
      */
-    private fun SkikoComposeUiTest.assertRequested(what: String, hpa: List<Double>, pu: Double, psi: Boolean) {
-        val unit = if (psi) 0.0145038 else 1.0
-        val tolerance = if (psi) 0.1 * 0.0145038 else 0.1
-        for ((name, offset) in listOf("Requested Absolute" to 0.0, "Requested Relative (Boost)" to pu)) {
-            val points = chartSeries().single { it.name == name }.points.toMap()
-            for ((load, expected) in listOf(50.0, 100.0, 150.0).zip(hpa)) {
-                val shown = points[load] ?: fail("$what: $name has no point at load $load")
-                assertEquals((expected - offset) * unit, shown, tolerance, "$what: $name at load $load")
-            }
+    private fun SkikoComposeUiTest.assertRequested(what: String, hpa: List<Double>) {
+        val points = chartSeries().single { it.name == "Boost for the load" }.points.toMap()
+        for ((load, expected) in listOf(50.0, 100.0, 150.0).zip(hpa)) {
+            val shown = points[load] ?: fail("$what: Boost for the load has no point at load $load")
+            assertEquals(expected, shown, 0.1, "$what: Boost for the load at load $load")
         }
     }
 
-    /** The two requested curves as plotted. Only compared with each other here: [assertRequested] asserts the values. */
+    /** The requested curve as plotted. Only compared with each other here: [assertRequested] asserts the values. */
     private fun SkikoComposeUiTest.requestedCurves(): List<List<Pair<Double, Double>>> =
-        chartSeries().filter { it.name.startsWith("Requested") }.map { it.points }
+        chartSeries().filter { it.name == "Boost for the load" }.map { it.points }
 
     private fun SkikoComposeUiTest.holds(value: String): Boolean =
         runCatching { fieldHolding(value).assertExists() }.isSuccess

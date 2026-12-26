@@ -643,15 +643,13 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 )
                 r2RkwSnapshots = rkwAfterStep7.associate { it.tableDefinition.tableName to it.map }
 
-                // ── R2 Step 8: PLSOL multi-log MED17 BGRLSOL on 4200 mbar aggressive log ─
+                // ── R2 Step 8: PLSOL multi-log MED17 BGRLSOL on 4200 mbar aggressive log (mbar absolute only) ─
                 openStep(CalibrationStepId.BOOST_REQUEST)
                 keepOnly(logWot1.name, logAgg2.name)
-                waitUntil(timeoutMillis = 60_000L) { InjectionW7.run { chartSeries() }.size == 3 }
+                waitUntil(timeoutMillis = 60_000L) { InjectionW7.run { chartSeries() }.size == 2 }
                 val plsolMbar = InjectionW7.run { chartSeries() }
                 assertTrue(plsolMbar.any { it.points.size >= 10 }, "PLSOL must plot full MED17 BGRLSOL boost curve")
-                onNode(isToggleable()).performClick() // Toggle PSI <-> mbar
-                waitForIdle()
-                assertEquals(3, InjectionW7.run { chartSeries() }.size, "PLSOL keeps all 3 series after PSI toggle")
+                assertTrue(!exists("plsol-unit-toggle"), "MED17 Boost Request must be mbar absolute only")
 
                 // ── R2 Step 9: KFLMIOP Balazs's EXACT 5200/5200 mbar + 8200/8800 RPM axis edits ─
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")

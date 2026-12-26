@@ -1,5 +1,10 @@
 package replay
 
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -13,8 +18,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import java.awt.Toolkit
-import java.awt.datatransfer.StringSelection
 
 /**
  * Compose interaction helpers for real-wiring replay tests.
@@ -50,18 +53,25 @@ object ComposeInteractions {
         waitForIdle()
     }
 
+    /** The write button of the write band tagged [bandTag]: the band's button carries no tag of its own. */
+    fun bandWriteButton(bandTag: String): SemanticsMatcher =
+        hasClickAction() and hasAnyAncestor(hasTestTag(bandTag)) and hasText("Write", substring = true)
+
+    fun ComposeUiTest.clickBandWrite(bandTag: String) {
+        onNode(bandWriteButton(bandTag)).performClick()
+        waitForIdle()
+    }
+
     /**
      * Pastes [text] into the table whose root has [rootTag]: selects the cell at [cellTag]
      * first, puts [text] on the AWT system clipboard and sends Ctrl+V to the root node.
      *
-     * NOTE: this depends on a real system clipboard (works locally and under `xvfb-run`),
-     * which makes it the least deterministic helper here. Prefer [editCell] for assertions;
-     * paste is provided for multi-cell setup convenience.
+     * [clipboard] is the one the app under test was given: the machine's own is shared and absent headless.
      */
-    fun ComposeUiTest.pasteBlock(rootTag: String, cellTag: String, text: String) {
+    fun ComposeUiTest.pasteBlock(clipboard: ClipboardManager, rootTag: String, cellTag: String, text: String) {
         onNodeWithTag(cellTag).performClick()   // select the anchor cell
         waitForIdle()
-        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+        clipboard.setText(AnnotatedString(text))
         onNodeWithTag(rootTag).performKeyInput {
             keyDown(Key.CtrlLeft)
             pressKey(Key.V)

@@ -247,12 +247,12 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             val file2Import = importOnTool(chooser, listOf(file2))
             assertTrue(file2Import.any { it.startsWith("Imported ") }, "file2 must import into R0: $file2Import")
             try {
-                waitUntil(timeoutMillis = 15_000L) { InjectionW7.run { chartSeries() }.size == 3 }
+                waitUntil(timeoutMillis = 15_000L) { InjectionW7.run { chartSeries() }.size == 2 }
             } catch (e: Throwable) {
                 val seriesNames = runCatching { InjectionW7.run { chartSeries() }.map { "${it.name}(${it.points.size})" } }.getOrNull()
                 val problemText = if (exists("plsol-log-problem")) tagText("plsol-log-problem") else null
                 throw AssertionError(
-                    "PLSOL did not show 3 series after importing ${file2.name}: series=$seriesNames, problem=$problemText, " +
+                    "PLSOL did not show 2 series after importing ${file2.name}: series=$seriesNames, problem=$problemText, " +
                         "texts=${allTexts().take(30)}",
                     e
                 )
@@ -262,7 +262,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                     runCatching { InjectionW7.run { fieldHolding("32.0") }.assertExists() }.isSuccess
             }
             assertTrue(allTexts().none { it == "NaN" || "NaN" in it }, "PLSOL must NEVER render NaN: ${allTexts().filter { "NaN" in it }}")
-            val absPts = InjectionW7.run { chartSeries() }.single { it.name == "Requested Absolute" }.points
+            val absPts = InjectionW7.run { chartSeries() }.single { it.name == "Boost for the load" }.points
             assertTrue(absPts.all { it.second.isFinite() }, "Every PLSOL curve point must be finite")
 
             // Import DS1 log lacking required psrg_w and select ONLY it -> MUST show plsol-log-problem, NOT crash/hang!
