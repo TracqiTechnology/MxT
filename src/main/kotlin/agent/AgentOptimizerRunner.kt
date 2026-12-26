@@ -11,6 +11,7 @@ import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.optimizer.MapDelta
 import domain.model.optimizer.OptimizerCalculator
+import ecu.shared.OptimizerBoostMaps
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -95,9 +96,9 @@ internal object AgentOptimizerRunner {
         val drlPair = norm.kfldrlPair ?: kfldrlPair
         val imxPair = norm.kfldimxPair ?: kfldimxPair
         if (drlPair != null && imxPair != null) {
-            try {
-                // Boost Control's own parse, so the command and the page propose from the same rows.
-                val rows = ecuModule.logs.parseLdrpidLogs(
+            // Boost Control's own parse, so the command and the page propose from the same rows.
+            val rows = try {
+                ecuModule.logs.parseLdrpidLogs(
                     files = engine.loadedLogFiles,
                     label = engine.loadedLogFiles.first().name,
                     emptyMessage = null,
@@ -106,10 +107,11 @@ internal object AgentOptimizerRunner {
                     onProgress = { _, _ -> },
                     headers = engine.currentLogHeaderConfig(),
                 )
-                boost = BoostControlProposal.inputs(rows.me7FormatValues, drlPair.second, imxPair, engine.binWriteGateway)
             } catch (e: IllegalArgumentException) {
                 boostUnreadable = e.message
+                null
             }
+            boost = rows?.let { BoostControlProposal.inputs(it.me7FormatValues, drlPair.second, imxPair, engine.binWriteGateway) }
         }
         val result = requireNotNull(
             ecuModule.optimizer.analyze(
@@ -142,6 +144,7 @@ internal object AgentOptimizerRunner {
                         engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive?.times(norm.kfldrq2.zScale)
                     },
                     boostControlMode = boostMode,
+                    kfldimxFromSteadyDuty = args.bool("kfldimx_from_steady_duty"),
                     boost = boost,
                     boostUnreadable = boostUnreadable,
                     directInjectorFlowCcMin = engine.activeCar()?.setup?.settings?.dualInjection?.directInjectorFlowRateCcMin,
@@ -239,7 +242,12 @@ internal object AgentOptimizerRunner {
                 }
             }
             put("recommendations", JsonArray(chain.recommendations.map { JsonPrimitive(it) }))
-            put("warnings", JsonArray(result.warnings.map { JsonPrimitive(it) }))
+            // Without a linearizable rpm row neither boost map is proposed; the steady duty is there on request.
+            val boostWarnings = listOfNotNull(
+                "WARNING: Nothing is proposed for KFLDRL and KFLDIMX: no rpm row of these logs could be linearized. " +
+                    "kfldimx_from_steady_duty takes KFLDIMX from the steady duty instead."
+            ).takeIf { result.kfldrlRefusal == OptimizerBoostMaps.NO_LINEARIZABLE_ROW }.orEmpty()
+            put("warnings", JsonArray((result.warnings + boostWarnings).map { JsonPrimitive(it) }))
             writeRes?.let { put("write_result", it) }
         }
     }

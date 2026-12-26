@@ -1240,22 +1240,29 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             press("opt-boost-mode-feed_forward_precontrol")
             waitForIdle()
             waitUntil("$name: the Optimizer's feed-forward analysis", timeoutMillis = LOGS_MS) { !exists("opt-analysis-running") && idle() }
+            val beyond = oracle.feedForwardBeyond(table(CalibrationMapSlot.KFLDRL), table(CalibrationMapSlot.KFLDIMX), before)
             if (!exists("opt-kfldrl-write")) { // refused whole: the duty these logs need cannot be stored
                 openView("Details")
                 waitUntil("$name: the refusal names speeds and cells", timeoutMillis = LOGS_MS) {
                     allTexts().any { "No feed-forward KFLDRL: the logs need more than 100 % duty at " in it && " rpm (" in it }
                 }
+                assertTrue(beyond.isNotEmpty(), "$name: MxT refused the feed-forward KFLDRL, but no row on its request needs more than 100 % duty")
                 assertContentEquals(before, bin(), "$name: a refused feed-forward must not change the BIN")
                 proof.saw("Optimizer, feed-forward", "feed-forward refused", 0.0, 0.0)
                 return
             }
             val table = table(CalibrationMapSlot.KFLDRL)
             val shown = cells("opt-kfldrl-suggested")
+            // The speeds the screen names as ones the table does not serve as the logs ask.
+            openView("Details")
+            val named = allTexts().filter { "KFLDRL misses the logged duty" in it }
+                .flatMap { Regex("(\\d+) rpm").findAll(it.substringAfter("KFLDRL misses").substringBefore("KFLDRL cells kept")).map { m -> m.groupValues[1].toDouble() } }.toSet()
+            openView("Boost Control")
             press("opt-kfldrl-write")
             awaitWritten("opt-kfldrl-write-status")
             val after = bin()
             proof.wrote("Optimizer, feed-forward", "KFLDRL (Optimizer)", table, before, after, shown, direction = 0)
-            oracle.feedForward(table, table(CalibrationMapSlot.KFLDIMX), before, after)
+            oracle.feedForward(table, table(CalibrationMapSlot.KFLDIMX), before, after, named)
             awaitApp(CalibrationMapSlot.KFLDRL)
         }
 

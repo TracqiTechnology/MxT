@@ -329,4 +329,109 @@ class OptimizerFeedForwardKfldrlTest {
         assertEquals(52.0, read, 0.001)
         assertTrue(ffRes.suggestedMaps.kfldrl!!.cellsModified >= 1)
     }
+
+    /** KFLDRL, at most 95 %, that produced the duty of [pulls]: the file's table is the car's own. */
+    private fun carsOwn(steep: Boolean) = Map3d(
+        dutyAxis(), arrayOf(1500.0, 2000.0, 2500.0, 3000.0, 3500.0, 4000.0, 4500.0, 5000.0, 5500.0, 6000.0, 6500.0),
+        Array(11) { r -> Array(dutyAxis().size) { c ->
+            val x = dutyAxis()[c]
+            if (c == 0) 0.0 else if (steep) minOf(95.0, 25.0 + x * 0.75) else minOf(95.0, x * (0.8 + 0.03 * r))
+        } }
+    )
+
+    /** Three pulls on request whose controller duty swings between [span] and whose logged duty carries [noise] (one sigma, %). */
+    private fun pulls(truth: Map3d, span: ClosedFloatingPointRange<Double>, noise: Double, seed: Int): List<OptimizerCalculator.WotLogEntry> {
+        val random = java.util.Random(seed.toLong())
+        return (0 until 3).flatMap { pull -> (0 until 60).flatMap { i ->
+            val rpm = 2200.0 + i * 70.0 + pull * 11
+            val ldtvr = span.start + (span.endInclusive - span.start) * (0.5 + 0.5 * kotlin.math.sin(i / 9.0 + pull))
+            held(rpm, ldtvr, (read(truth, rpm, ldtvr) + random.nextGaussian() * noise).coerceIn(0.0, 100.0))
+        } }
+    }
+
+    /**
+     * Noise alone neither refuses the table nor throws a cell. A cell is held to the file's value with the weight
+     * sigma^2 / 5^2 rows, so its own scatter is at most 5 / 2 % however few rows read it: 10 % is four sigma.
+     * At the logged rows the error of a least-squares fit of p cells to n rows is about sigma * sqrt(p / n).
+     */
+    @Test
+    fun `noisy duty on a car whose own KFLDRL made it is neither refused nor thrown far from that table`() {
+        val imx = Map3d(arrayOf(0.0, 10000.0), arrayOf(1500.0, 6500.0), arrayOf(arrayOf(0.0, 100.0), arrayOf(0.0, 100.0)))
+        for (steep in listOf(false, true)) for (noise in listOf(2.0, 4.0)) for (span in listOf(30.0..60.0, 15.0..80.0, 52.0..57.0)) {
+            val truth = carsOwn(steep)
+            for (seed in 0 until 10) {
+                val rows = pulls(truth, span, noise, seed)
+                val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(rows, truth, imx)
+                val where = "steep=$steep noise=$noise span=$span seed=$seed"
+                assertNull(delta.refusal, where)
+                for (r in truth.yAxis.indices) for (c in truth.xAxis.indices) {
+                    assertTrue(kotlin.math.abs(delta.suggested.zAxis[r][c] - truth.zAxis[r][c]) <= 10.0, "$where: cell $r,$c is ${delta.suggested.zAxis[r][c]}, the car's is ${truth.zAxis[r][c]}")
+                    if (c > 0) assertTrue(delta.suggested.zAxis[r][c] >= delta.suggested.zAxis[r][c - 1] - 1e-9, "$where: row $r falls")
+                }
+                val cells = delta.sampleCounts.sumOf { row -> row.count { it > 0 } }
+                val error = kotlin.math.sqrt(rows.sumOf { (read(delta.suggested, it.rpm, it.loggedRelativeRequest!! / 100.0) - read(truth, it.rpm, it.loggedRelativeRequest!! / 100.0)).let { e -> e * e } } / rows.size)
+                assertTrue(error <= 2 * noise * kotlin.math.sqrt(cells.toDouble() / rows.size), "$where: the rows read $error % off the car's table ($cells cells)")
+            }
+        }
+    }
+
+    @Test
+    fun `clean duty from a table the file does not have is read back exactly`() {
+        val imx = Map3d(arrayOf(0.0, 10000.0), arrayOf(1500.0, 6500.0), arrayOf(arrayOf(0.0, 100.0), arrayOf(0.0, 100.0)))
+        val truth = carsOwn(steep = true)
+        val file = Map3d(truth.xAxis, truth.yAxis, Array(truth.yAxis.size) { r -> Array(truth.xAxis.size) { c -> (truth.zAxis[r][c] - 12.0).coerceAtLeast(0.0) } })
+        val rows = pulls(truth, 15.0..80.0, 0.0, 0)
+        val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(rows, file, imx)
+        assertNull(delta.refusal)
+        assertNull(delta.note)
+        for (row in rows) assertEquals(row.wgdc, read(delta.suggested, row.rpm, row.loggedRelativeRequest!! / 100.0), 0.5)
+    }
+
+    /** 30 % duty and boost 1000 hPa short: the step of 25 % asks the cell at 40 % for 110 %, which it cannot hold. */
+    @Test
+    fun `a step off the request the table cannot reach leaves the cells and names the speed`() {
+        val short = held(4000.0, 20.0, 30.0, 5).map { it.copy(requestedMap = 2100.0, actualMap = 1100.0) }
+        val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(short, anchored(), dutyIsHundredthOfRequest())
+
+        assertNull(delta.refusal)
+        assertEquals("KFLDRL cells kept where the step towards the request cannot be stored: 4000 rpm.", delta.note)
+        assertEquals(30.0, delta.suggested.zAxis[0][1], 1e-9)
+        assertEquals(0, delta.sampleCounts[0].sum())
+    }
+
+    /** More duty asked for never gives less: 60 % at 40 % and 30 % at 80 % cannot both be read. */
+    @Test
+    fun `logs that contradict each other are fitted and the speed named, not refused`() {
+        val table = Map3d(arrayOf(0.0, 40.0, 80.0), arrayOf(4000.0), arrayOf(arrayOf(0.0, 40.0, 80.0)))
+        val rows = held(4000.0, 40.0, 60.0, 8) + held(4000.0, 80.0, 30.0, 8)
+        val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(rows, table, dutyIsHundredthOfRequest())
+
+        assertNull(delta.refusal)
+        assertEquals(45.0, delta.suggested.zAxis[0][1], 0.01)
+        assertEquals(45.0, delta.suggested.zAxis[0][2], 0.01)
+        assertEquals("KFLDRL misses the logged duty by more than the logs scatter at 4000 rpm.", delta.note)
+    }
+
+    /** The public 551M with two of its own logs: its spool-up readings are off the request, so none can refuse the table. */
+    @Test
+    fun `the 551M's own logs give a feed-forward KFLDRL`() {
+        val defs = java.io.File("example/me7/xdf/8D0907551M-20190711.xdf").inputStream().use { data.parser.xdf.XdfParser.parseToList(it).second }
+        val tables = java.io.File("example/me7/bin/8D0907551M-0002.bin").inputStream().use { data.parser.bin.BinParser.parseToList(it, defs) }
+        val me7 = ecu.registry.EcuModules.forPlatform(data.model.EcuPlatform.ME7)
+        val drl = me7.mapCatalog.resolveCanonicalMap("KFLDRL", tables, false)!!
+        val imx = me7.mapCatalog.resolveCanonicalMap("KFLDIMX", tables, false)!!
+        val logs = listOf("20180722_131032", "20200922_105012").map { java.io.File("example/me7/logs/me7/log_typical_$it.csv") }
+        for (files in logs.map(::listOf) + listOf(logs)) {
+            val values = me7.logs.parseLdrpidLogs(
+                files = files, label = "551M", emptyMessage = null,
+                kfldimxXSlope = domain.model.ldrpid.BoostControlProposal.loadAxisSlope(imx), carIs5120 = false
+            ).me7FormatValues
+            val proposal = domain.model.ldrpid.BoostControlProposal.propose(
+                values, drl.second, imx.second,
+                domain.model.ldrpid.BoostControlProposal.Options(mode = OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL, correctTo20C = false)
+            )
+            assertTrue(proposal.proposesKfldrl, "${files.map { it.name }}: ${proposal.kfldrlNote}")
+            assertTrue(proposal.kfldrlNote?.startsWith("No feed-forward") != true, "${files.map { it.name }}: ${proposal.kfldrlNote}")
+        }
+    }
 }

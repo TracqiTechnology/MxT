@@ -383,15 +383,10 @@ object OptimizerW9Interactions {
         )
     }
 
-    /** Verifies Boost Control, Calibration, and Signal Chain all reflect Feed-Forward Pre-Control (KFLDRL) mode. */
+    /** What Boost Control offers under Feed-Forward: KFLDRL, and KFLDIMX kept with the reason. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.assertFeedForwardBoostMode(expectAutoDetected: Boolean) {
+    fun ComposeUiTest.assertFeedForwardOffers() {
         openView("Boost Control")
-        if (!expectAutoDetected) onNodeWithTag("opt-boost-mode-feed_forward_precontrol").assertIsSelected() else {
-            awaitTag("opt-boost-mode-auto", TIMEOUT_MS) { "Feed-Forward" in it }
-            val autoLabel = textUnder("opt-boost-mode-auto")
-            assertTrue(autoLabel != null && "Feed-Forward" in autoLabel, "Expected Auto (Feed-Forward), got $autoLabel")
-        }
         assertTrue(
             onAllNodes(hasTestTag("opt-kfldrl-write"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
             "Feed-Forward mode must offer Write KFLDRL"
@@ -405,7 +400,18 @@ object OptimizerW9Interactions {
             textUnder("opt-kfldimx-note"),
             "Feed-Forward mode must explain why KFLDIMX is kept unchanged"
         )
+    }
 
+    /** Verifies Boost Control, Calibration, and Signal Chain all reflect Feed-Forward Pre-Control (KFLDRL) mode. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.assertFeedForwardBoostMode(expectAutoDetected: Boolean) {
+        openView("Boost Control")
+        if (!expectAutoDetected) onNodeWithTag("opt-boost-mode-feed_forward_precontrol").assertIsSelected() else {
+            awaitTag("opt-boost-mode-auto", TIMEOUT_MS) { "Feed-Forward" in it }
+            val autoLabel = textUnder("opt-boost-mode-auto")
+            assertTrue(autoLabel != null && "Feed-Forward" in autoLabel, "Expected Auto (Feed-Forward), got $autoLabel")
+        }
+        assertFeedForwardOffers()
         openView("Calibration")
         fun count(tag: String) = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
         assertTrue(count("opt-cal-kfldrl-suggested-cell-0-0") == 1, "Calibration must compare KFLDRL in Feed-Forward mode")

@@ -7,7 +7,6 @@ import domain.math.map.Map3d
 import domain.model.ldrpid.KfldimxAxisConflict
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.kfldimxAxisConflicts
-import ui.screens.ldrpid.loadAxisSlope
 import domain.model.ldrpid.scaledKfldimx
 import domain.model.optimizer.KfurlSolver
 import domain.model.optimizer.MapDelta
@@ -680,23 +679,23 @@ class OptimizerViewModel(
             val drlPair = norm.kfldrlPair ?: launch.kfldrlPair
             val imxPair = norm.kfldimxPair ?: launch.kfldimxScaled
             if (!fatalProblem && drlPair != null && imxPair != null) {
-                try {
-                    // Boost Control's own parse, so both pages propose from the same rows.
-                    val rows = session.logs.parseLdrpidLogs(
+                // Boost Control's own parse, so both pages propose from the same rows.
+                val rows = try {
+                    session.logs.parseLdrpidLogs(
                         ecuModule = ecuModule,
                         files = launch.files,
                         label = launch.label,
                         emptyMessage = null,
-                        kfldimxXSlope = loadAxisSlope(imxPair),
+                        kfldimxXSlope = BoostControlProposal.loadAxisSlope(imxPair),
                         carIs5120 = session.settings.hack5120.value,
                         onProgress = { _, _ -> }
                     )
-                    boost = BoostControlProposal.inputs(rows.me7FormatValues, drlPair.second, imxPair, session.binWriter)
-                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
+                } catch (e: IllegalArgumentException) {
+                    // The parse's "cannot read these logs": nothing else may pass for it.
                     boostUnreadable = e.message ?: e::class.simpleName
+                    null
                 }
+                boost = rows?.let { BoostControlProposal.inputs(it.me7FormatValues, drlPair.second, imxPair, session.binWriter) }
             }
 
             val analysisResult = if (fatalProblem || !ecuModule.optimizer.supported) {
@@ -747,6 +746,7 @@ class OptimizerViewModel(
                             },
                             boost = boost,
                             boostUnreadable = boostUnreadable,
+                            boostFallbackToOwnRows = false,
                             kfldimxFromSteadyDuty = launch.kfldimxFromSteadyDuty,
                             directInjectorFlowCcMin = launch.directInjectorFlowCcMin,
                             allTables = launch.usedMaps

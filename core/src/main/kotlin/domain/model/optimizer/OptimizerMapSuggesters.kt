@@ -43,35 +43,41 @@ internal object OptimizerMapSuggesters {
      * `ldtvr_w` of its requested boost (`plsolr_w`, hPa), and the ECU reads KFLDRL there between its
      * breakpoints, in both directions. The cells are solved so that this reading gives the duty the row needs:
      *
-     * - Rows on their request (`|actual - requested| <= toleranceMbar`) need the duty they held (`ldtvm`).
+     * - Rows on their request (`|actual - requested| <= toleranceMbar`, in the entries' own pressures, of which
+     *   [pressureUnit] make a real hPa) need the duty they held (`ldtvm`).
      *   Where an engine-speed and duty interval holds none, the other rows take a bounded proportional step
-     *   (`±0.04 %/mbar`, clamped to `±25%`) towards the request, within `[0, 95]%`.
-     * - Rows at the same speed and controller duty count once, with their mean. Where those positions cannot
-     *   all be met, each interval is met in its mean instead.
+     *   (`±0.04 %/mbar`, clamped to `±25%`) towards the request. A step the table cannot hold leaves its cells
+     *   as the file has them and names the speed ([MapDelta.note]).
+     * - The whole proposal is refused ([MapDelta.refusal]) only where rows on their request read more than
+     *   0.5 % less than they held even with every cell they read at 100 %.
+     * - The cells fit the rows in the least squares. Each is held to the file's value as strongly as the rows
+     *   scatter, so that noise cannot throw a cell few rows read. An interval missed by more than its rows
+     *   scatter names the speed.
      * - The `0% -> 0%` spring anchor stays, equal breakpoints hold one value, and no duty falls along a
      *   speed the logs reach. Cells the logs do not reach keep the file's values where that allows.
-     * - A duty above 100 % cannot be stored: the whole proposal is refused ([MapDelta.refusal]).
      */
     fun suggestKfldrlFeedForwardDelta(
         wotEntries: List<WotLogEntry>,
         kfldrlMap: Map3d,
         kfldimxMap: Map3d,
-        toleranceMbar: Double = 30.0
+        toleranceMbar: Double = 30.0,
+        pressureUnit: Double = 1.0
     ): MapDelta {
         val samples = wotEntries.filter { it.relativeBoostPsi > 0.0 }.map { entry ->
             val ldtvr = OptimizerLogFilter.lookupMap2d(kfldimxMap, entry.rpm, entry.relativeRequestedMbar).coerceIn(0.0, 100.0)
             val errorMbar = entry.requestedMap - entry.actualMap
             val onTarget = abs(errorMbar) <= toleranceMbar
             val duty = if (onTarget) entry.wgdc.coerceIn(0.0, 100.0) else {
-                val step = (errorMbar * FEED_FORWARD_ERROR_GAIN_PCT_PER_MBAR)
+                // The gain is per hPa of real pressure, the entries' own are [pressureUnit] of one.
+                val step = (errorMbar / pressureUnit * FEED_FORWARD_ERROR_GAIN_PCT_PER_MBAR)
                     .coerceIn(-FEED_FORWARD_MAX_STEP_PCT, FEED_FORWARD_MAX_STEP_PCT)
-                (entry.wgdc + step).coerceIn(0.0, 95.0)
+                entry.wgdc + step
             }
             FeedForwardKfldrlSolver.Sample(entry.rpm, ldtvr, duty, onTarget)
         }
         val solved = FeedForwardKfldrlSolver.solve(kfldrlMap, samples)
         val suggested = Map3d(kfldrlMap.xAxis, kfldrlMap.yAxis, solved.values)
-        return MapDelta.build("KFLDRL", kfldrlMap, suggested, solved.sampleCounts).copy(refusal = solved.refusal)
+        return MapDelta.build("KFLDRL", kfldrlMap, suggested, solved.sampleCounts).copy(refusal = solved.refusal, note = solved.note)
     }
 
 

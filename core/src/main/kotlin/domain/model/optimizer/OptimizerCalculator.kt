@@ -244,9 +244,10 @@ object OptimizerCalculator {
         wotEntries: List<WotLogEntry>,
         kfldrlMap: Map3d,
         kfldimxMap: Map3d,
-        toleranceMbar: Double = 30.0
+        toleranceMbar: Double = 30.0,
+        pressureUnit: Double = 1.0
     ): MapDelta =
-        OptimizerMapSuggesters.suggestKfldrlFeedForwardDelta(wotEntries, kfldrlMap, kfldimxMap, toleranceMbar)
+        OptimizerMapSuggesters.suggestKfldrlFeedForwardDelta(wotEntries, kfldrlMap, kfldimxMap, toleranceMbar, pressureUnit)
 
     fun suggestKfldrlDelta(
         wotEntries: List<WotLogEntry>,

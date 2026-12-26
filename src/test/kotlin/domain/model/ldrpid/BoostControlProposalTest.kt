@@ -1,9 +1,14 @@
 package domain.model.ldrpid
 
 import data.contract.Me7LogFileContract.Header
+import data.model.EcuPlatform
+import data.parser.bin.BinParser
+import data.parser.xdf.XdfParser
 import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
+import ecu.registry.EcuModules
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -205,5 +210,68 @@ class BoostControlProposalTest {
         assertEquals(recorded[2] / kotlin.math.sqrt(293.15 / 263.15), row[2], 1e-6)
         // Tracking figures are what the car did, so the correction leaves them alone.
         assertEquals(asLogged.measured.logDiagnostics, corrected.measured.logDiagnostics)
+    }
+
+    /** A map at an engine speed and an x value, linear between its breakpoints and held at its ends. */
+    private fun read(map: Map3d, rpm: Double, x: Double): Double {
+        fun along(axis: Array<Double>, v: Double): Pair<Int, Double> {
+            val high = axis.indexOfFirst { it > v }
+            if (high == 0) return 0 to 0.0
+            if (high < 0) return axis.lastIndex to 0.0
+            return high - 1 to (v - axis[high - 1]) / (axis[high] - axis[high - 1])
+        }
+        val (r, rt) = along(map.yAxis, rpm)
+        val (c, ct) = along(map.xAxis, x)
+        fun row(i: Int) = map.zAxis[i][c] + if (ct > 0) ct * (map.zAxis[i][c + 1] - map.zAxis[i][c]) else 0.0
+        return row(r) + if (rt > 0) rt * (row(r + 1) - row(r)) else 0.0
+    }
+
+    /**
+     * A 5120 car counts its pressures in halves: 30, 50 and 0.04 %/hPa of real pressure are 15, 25 and 0.08 of its own.
+     * The public 551M 5120 BIN's own maps, with rows on their request (10 of its units short, 20 hPa) holding 40 % and
+     * rows 40 units short (80 hPa) holding 90 %: only the first say what duty holds that boost.
+     */
+    @Test
+    fun `a 5120 car's rows are judged in its own pressure units`() {
+        val defs = File("example/me7/xdf/8D0907551M-20190711.xdf").inputStream().use { XdfParser.parseToList(it).second }
+        val tables = File("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin").inputStream().use { BinParser.parseToList(it, defs) }
+        val catalog = EcuModules.forPlatform(EcuPlatform.ME7).mapCatalog
+        val kfldrl = catalog.resolveCanonicalMap("KFLDRL", tables, false)!!.second
+        val kfldimx = catalog.resolveCanonicalMap("KFLDIMX", tables, false)!!.second
+        val rpm = kfldimx.yAxis[kfldimx.yAxis.size / 2]
+        val request = kfldimx.xAxis[kfldimx.xAxis.size / 2]
+        val ambient = 500.0
+        fun rows(short: Double, duty: Double) = List(12) { mapOf(
+            Header.RPM_COLUMN_HEADER to rpm, Header.THROTTLE_PLATE_ANGLE_HEADER to 100.0,
+            Header.BAROMETRIC_PRESSURE_HEADER to ambient, Header.REQUESTED_PRESSURE_HEADER to ambient + request,
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to ambient + request - short,
+            Header.WASTEGATE_DUTY_CYCLE_HEADER to duty, Header.RELATIVE_REQUESTED_PRESSURE_HEADER to request
+        ) }
+        val log = rows(10.0, 40.0) + rows(40.0, 90.0)
+        val values = log.first().keys.associateWith { header -> log.map { it.getValue(header) } }
+
+        val steady = BoostControlProposal.propose(
+            values, kfldrl, kfldimx,
+            BoostControlProposal.Options(mode = BoostControlMode.BOSCH_LINEARIZED_PID, kfldimxFromSteadyDuty = true, correctTo20C = false)
+        )
+        val r = kfldimx.yAxis.indexOf(rpm)
+        val c = kfldimx.xAxis.indexOf(request)
+        assertEquals(40.0 * 1.08, steady.kfldimx.zAxis[r][c], 1e-6, "the steady duty of the rows on their request alone")
+
+        val feedForward = BoostControlProposal.propose(
+            values, kfldrl, kfldimx,
+            BoostControlProposal.Options(mode = BoostControlMode.FEED_FORWARD_PRECONTROL, correctTo20C = false)
+        )
+        // Rows on their request prove 40 %; the others, 20 units short, only ask for a step, and do not count beside them.
+        val duty = read(kfldimx, rpm, request)
+        assertEquals(40.0, read(feedForward.kfldrl, rpm, duty), 0.5)
+
+        // 20 units short is 40 hPa: off the request, so the step is 40 x 0.04 % on top of the duty held.
+        val short = rows(20.0, 40.0)
+        val stepped = BoostControlProposal.propose(
+            short.first().keys.associateWith { header -> short.map { it.getValue(header) } }, kfldrl, kfldimx,
+            BoostControlProposal.Options(mode = BoostControlMode.FEED_FORWARD_PRECONTROL, correctTo20C = false)
+        )
+        assertEquals(41.6, read(stepped.kfldrl, rpm, duty), 0.5)
     }
 }

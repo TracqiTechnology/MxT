@@ -144,8 +144,8 @@ object RealCars {
         val boost = listOf("KFMIOP", "KFMIOP load axis", "KFMIRL", "KFZWOP", "KFZW", "KFLDRL", "KFLDIMX")
         // A staged tune can have its torque rows so high that KFMIOP cannot hold more; the Optimizer then says so instead.
         val torque = listOf("KFMIOP (Optimizer) | KFMIOP rows at their ceiling", "KFMIRL (Optimizer) | KFMIOP rows at their ceiling")
-        // Feed-forward is refused whole where the logs need more than 100 % duty, and then says at which speeds and cells.
-        val feedForwardKfldrl = "KFLDRL (Optimizer) | feed-forward refused"
+        // Stage 4's logs hold rows on their request that would need more than 100 % duty: feed-forward is refused whole.
+        val feedForwardKfldrl = if (pair.label.startsWith("404E OTS stage-4-alpha")) "feed-forward refused" else "KFLDRL (Optimizer)"
         val optimizer = torque + listOf("KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", feedForwardKfldrl)
         val peaks = listOf("Simulated peak boost (mbar)", "Simulated peak load (%)", "Simulated power (hp)")
         val fitted = "Distance from the boost target (mbar)"

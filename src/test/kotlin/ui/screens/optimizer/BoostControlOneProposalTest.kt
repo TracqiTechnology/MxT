@@ -47,6 +47,7 @@ import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -93,6 +94,78 @@ class BoostControlOneProposalTest {
     ) = assertOneProposal(stage4, tmp)
 
     @Test
+    fun `the tick on the page and kfldimx_from_steady_duty give the same KFLDIMX`(@TempDir tmp: File) =
+        assertOneProposal(s4, tmp, steady = true)
+
+    @Test
+    fun `the argument gives KFLDIMX where the logs linearize no rpm row`(@TempDir tmp: File) =
+        assertOneProposal(stage4, tmp, steady = true)
+
+    @Test
+    fun `logs that linearize no rpm row get a warning naming kfldimx_from_steady_duty`(@TempDir tmp: File) {
+        val files = copies(stage4, tmp)
+        val store = File(tmp, "store")
+        createStore(store, stage4, files)
+        fun warnings(steady: Boolean) = MxTAgentEngine(store).use { engine ->
+            engine.optimize(files, null, steady)["warnings"]!!.jsonArray.map { it.jsonPrimitive.content }
+        }
+        fun List<String>.namingTheArgument() = count { "kfldimx_from_steady_duty" in it }
+        assertEquals(1, warnings(steady = false).namingTheArgument())
+        assertEquals(0, warnings(steady = true).namingTheArgument())
+    }
+
+    /** The app has no rows of its own to fall back on: its Boost Control page proposes nothing from such logs. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `logs Boost Control cannot read give neither KFLDRL nor KFLDIMX in the app`(@TempDir tmp: File) {
+        val car = s4
+        val (xdf, bin, logFiles) = copies(car, tmp)
+        val definitions = xdf.inputStream().use { XdfParser.parseToList(it).second }
+        val tables = bin.inputStream().use { BinParser.parseToList(it, definitions) }
+        val module = EcuModules.forPlatform(car.family)
+        fun table(slot: String) = assertNotNull(module.mapCatalog.resolveCanonicalMap(slot, tables, false))
+        val calibration = FakeCalibrationRepository().apply {
+            updateState { it.copy(tables = tables, tableDefinitions = definitions, binFile = bin, mapSource = bin) }
+            assignSlot(CalibrationMapSlot.KFLDRL, table("KFLDRL"))
+            assignSlot(CalibrationMapSlot.KFLDIMX, table("KFLDIMX"))
+        }
+        val label = logFiles.first().name
+        val logs = FakeLogSessionRepository().apply {
+            ldrpidFailure = IllegalArgumentException("No usable log data in $label: no throttle column.")
+            nextOptimizerLogs = module.logs.parseOptimizerLogs(files = logFiles, label = label, minThrottleAngle = 80.0)
+        }
+        val app = MxTKoin.createApplication(
+            listOf(
+                fakeMxTModule(
+                    dispatchers = TestDispatcherProvider(UnconfinedTestDispatcher()),
+                    calibration = calibration,
+                    binWriter = FakeBinWriteGateway(data.project.draft.WriteTarget.Refused("read only")),
+                    workspace = FakeProjectWorkspaceRepository(
+                        domain.port.ProjectWorkspaceState(openCarId = "car", openCarFamily = car.family, binFile = bin)
+                    ),
+                    logsFactory = { logs },
+                ),
+            )
+        )
+        try {
+            val context = data.project.CarContext.forPlatform(car.family)
+            val (scope, _) = MxTKoin.openCarScope(app.koin, context, "unreadable-boost-logs")
+            val optimizer = scope.get<OptimizerViewModel> { parametersOf(context) }
+            optimizer.onToolLogsChanged(OptimizerToolLogsInput("rev0:pull", logFiles, label))
+            val result = assertNotNull(optimizer.uiState.value.result, optimizer.uiState.value.logProblem)
+            assertNull(result.suggestedKfldrl, "KFLDRL offered from rows Boost Control never read")
+            assertNull(result.suggestedKfldimx, "KFLDIMX offered from rows Boost Control never read")
+            assertEquals(
+                "Boost Control cannot read these logs. No usable log data in $label: no throttle column.",
+                result.kfldimxNote,
+            )
+            scope.close()
+        } finally {
+            app.close()
+        }
+    }
+
+    @Test
     fun `the headless strategy is the argument, else the car's saved choice, else Bosch PID`(@TempDir tmp: File) {
         val files = copies(stage4, tmp)
         val store = File(tmp, "store")
@@ -114,7 +187,7 @@ class BoostControlOneProposalTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun assertOneProposal(car: Car, tmp: File) {
+    private fun assertOneProposal(car: Car, tmp: File, steady: Boolean = false) {
         val files = copies(car, tmp)
         val (xdf, bin, logFiles) = files
 
@@ -122,10 +195,11 @@ class BoostControlOneProposalTest {
         val store = File(tmp, "store")
         createStore(store, car, files)
         val results: Map<String, JsonObject> = mapOf(
-            "mxt_optimize" to MxTAgentEngine(store).use { it.optimize(files, null) },
+            "mxt_optimize" to MxTAgentEngine(store).use { it.optimize(files, null, steady) },
             "optimize" to MxTAgentEngine(store).use { engine ->
                 engine.open(files)
-                val printed = capture(engine, "optimize", "--dry-run", "--json")
+                val asked = listOf("--kfldimx-from-steady-duty").takeIf { steady }.orEmpty()
+                val printed = capture(engine, *(listOf("optimize", "--dry-run", "--json") + asked).toTypedArray())
                 Json.parseToJsonElement(printed).jsonObject.also {
                     assertTrue(it["ok"]!!.jsonPrimitive.boolean, printed)
                 }
@@ -186,13 +260,16 @@ class BoostControlOneProposalTest {
             val context = data.project.CarContext.forPlatform(car.family)
             val (scope, _) = MxTKoin.openCarScope(app.koin, context, "one-boost-proposal-${car.partNumber}")
             val page = scope.get<LdrpidViewModel> { parametersOf(context) }
+            page.setKfldimxFromSteadyDuty(steady)
             page.onToolLogsChanged("rev0:pull", logFiles, label, hasLogs = true)
             val shown = page.uiState.value
             val pageDrl = assertNotNull(shown.kfldrlMap, "Boost Control proposes no KFLDRL")
             val pageImx = assertNotNull(shown.kfldimxMap, "Boost Control proposes no KFLDIMX")
-            assertEquals(car.linearizes, pageDrl.zAxis.differsFrom(drl.second), "whether these logs move KFLDRL")
+            assertEquals(car.linearizes && !steady, pageDrl.zAxis.differsFrom(drl.second), "whether these logs move KFLDRL")
+            if (steady) assertTrue(pageImx.zAxis.differsFrom(imx.second), "the steady duty must move KFLDIMX")
 
             val optimizer = scope.get<OptimizerViewModel> { parametersOf(context) }
+            optimizer.onKfldimxFromSteadyDutyChanged(steady)
             optimizer.onToolLogsChanged(OptimizerToolLogsInput("rev0:pull", logFiles, label))
             val result = assertNotNull(optimizer.uiState.value.result, optimizer.uiState.value.logProblem)
             assertEquals(BoostControlMode.BOSCH_LINEARIZED_PID, result.boostControlMode)
@@ -211,7 +288,12 @@ class BoostControlOneProposalTest {
                         row.jsonArray.map { it.jsonPrimitive.double }
                     }
                 }
-                if (car.linearizes) assertTrue(maps.keys.containsAll(listOf("KFLDRL", "KFLDIMX")), "$route offers ${maps.keys}")
+                val offered = when {
+                    steady -> listOf("KFLDIMX")
+                    car.linearizes -> listOf("KFLDRL", "KFLDIMX")
+                    else -> emptyList()
+                }
+                assertTrue(maps.keys.containsAll(offered), "$route offers ${maps.keys}")
                 assertSame("$route KFLDRL", pageDrl, maps["KFLDRL"] ?: drl.second.zAxis.rows())
                 assertSame("$route KFLDIMX", pageImx, maps["KFLDIMX"] ?: imx.second.zAxis.rows())
             }
@@ -251,11 +333,12 @@ class BoostControlOneProposalTest {
         })
     }
 
-    private fun MxTAgentEngine.optimize(files: Files, boostControlMode: String?): JsonObject {
+    private fun MxTAgentEngine.optimize(files: Files, boostControlMode: String?, steady: Boolean = false): JsonObject {
         open(files)
         return ok("mxt_optimize", buildJsonObject {
             put("dry_run", true)
             boostControlMode?.let { put("boost_control_mode", it) }
+            if (steady) put("kfldimx_from_steady_duty", true)
         })
     }
 

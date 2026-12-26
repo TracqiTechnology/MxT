@@ -842,7 +842,7 @@ class LdrpidViewModel(
                 val imxRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(req.kfldimxScaled.second)
                 val drlRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(req.kfldrlPair.second)
                 val imxPressureAxis = if (imxRpmOnX) req.kfldimxScaled.first.yAxis else req.kfldimxScaled.first.xAxis
-                val kfldimxSlope = loadAxisSlope(req.kfldimxScaled)
+                val kfldimxSlope = BoostControlProposal.loadAxisSlope(req.kfldimxScaled)
                 suspend fun read(slope: Double?, onProgress: (Int, Int) -> Unit) = session.logs.parseLdrpidLogs(
                     ecuModule = session.ecuModule,
                     files = req.files,
@@ -857,7 +857,7 @@ class LdrpidViewModel(
                         _uiState.update { it.copy(progressValue = value, progressMax = max) }
                     }
                 }
-                val readingFollowsAxis = req.otherKfldimxDefs.map(::loadAxisSlope).distinct()
+                val readingFollowsAxis = req.otherKfldimxDefs.map(BoostControlProposal::loadAxisSlope).distinct()
                     .filter { it != kfldimxSlope }
                     .any { read(it) { _, _ -> }.me7FormatValues != parsedLogs.me7FormatValues }
                 ensureActive()

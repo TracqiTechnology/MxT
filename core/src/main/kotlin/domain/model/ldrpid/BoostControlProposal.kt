@@ -28,6 +28,9 @@ import domain.port.BinWriteGateway
  */
 object BoostControlProposal {
 
+    /** How far a row may be off its request and still count as steady for KFLDIMX, hPa. */
+    private const val STEADY_TOLERANCE_MBAR = 50.0
+
     data class Options(
         val mode: BoostControlMode = BoostControlMode.AUTO,
         /**
@@ -74,8 +77,17 @@ object BoostControlProposal {
         val kfldrl: Map3d,
         val kfldimx: Map3d,
         val options: Options = Options(),
-        val storedLoad: (Double) -> Double = { it }
+        val storedLoad: (Double) -> Double = { it },
+        /** What the file calls one hPa of the rows' pressures: see [pressureUnitOf]. */
+        val pressureUnit: Double = pressureUnitOf(values)
     )
+
+    /**
+     * What a car calls one hPa in [values]: a half where it counts its pressures in halves for a 5120 hPa sensor,
+     * which its ambient pressure shows. The tolerances and the feed-forward step are hPa of real pressure.
+     */
+    fun pressureUnitOf(values: Map<Header, List<Double>>): Double =
+        if (Hack5120Mode.detectHintFromBaro(values[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()) != null) 0.5 else 1.0
 
     /** How the definition scales KFLDIMX's load axis, which decides how a 5120 car's logs are read. */
     fun loadAxisSlope(kfldimx: Pair<TableDefinition, Map3d>): Double? = Hack5120Mode.linearSlope(
@@ -106,14 +118,15 @@ object BoostControlProposal {
     }
 
     fun propose(inputs: Inputs): Proposal =
-        propose(inputs.values, inputs.kfldrl, inputs.kfldimx, inputs.options, inputs.storedLoad)
+        propose(inputs.values, inputs.kfldrl, inputs.kfldimx, inputs.options, inputs.storedLoad, inputs.pressureUnit)
 
     fun propose(
         values: Map<Header, List<Double>>,
         kfldrl: Map3d,
         kfldimx: Map3d,
         options: Options = Options(),
-        storedLoad: (Double) -> Double = { it }
+        storedLoad: (Double) -> Double = { it },
+        pressureUnit: Double = pressureUnitOf(values)
     ): Proposal {
         val pooled = pooledValues(values, options)
         val measured = LdrpidCalculator.calculateWithCounts(
@@ -133,7 +146,7 @@ object BoostControlProposal {
                 )
             )
         }
-        return choose(values, kfldrl, kfldimx, measured, options, pooled.rowsWithoutTans, pooled.correctedTo20C)
+        return choose(values, kfldrl, kfldimx, measured, options, pressureUnit, pooled.rowsWithoutTans, pooled.correctedTo20C)
     }
 
     /**
@@ -180,6 +193,7 @@ object BoostControlProposal {
         kfldimx: Map3d,
         measured: LdrpidCalculator.LdrpidResult,
         options: Options,
+        pressureUnit: Double,
         rowsWithoutTans: Int,
         correctedTo20C: Boolean
     ): Proposal {
@@ -187,7 +201,7 @@ object BoostControlProposal {
         fun kept(map: Map3d) = Array(map.yAxis.size) { IntArray(map.xAxis.size) }
         if (strategy == BoostControlMode.FEED_FORWARD_PRECONTROL) {
             val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(
-                wotEntries(values, options.minThrottleAngle), kfldrl, kfldimx, options.toleranceMbar
+                wotEntries(values, options.minThrottleAngle), kfldrl, kfldimx, options.toleranceMbar * pressureUnit, pressureUnit
             )
             val supported = delta.refusal == null && delta.sampleCounts.any { row -> row.any { it > 0 } }
             return Proposal(
@@ -196,7 +210,7 @@ object BoostControlProposal {
                 kfldimx = kfldimx,
                 proposesKfldrl = supported,
                 proposesKfldimx = false,
-                kfldrlNote = delta.refusal,
+                kfldrlNote = delta.refusal ?: delta.note,
                 kfldimxNote = OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE,
                 kfldrlSampleCounts = delta.sampleCounts,
                 kfldimxSampleCounts = kept(kfldimx),
@@ -212,6 +226,7 @@ object BoostControlProposal {
         val zeroDuty = OptimizerCalculator.isZeroWgdcCondition(entries)
         val delta = if (zeroDuty || entries.isEmpty()) null else OptimizerCalculator.suggestKfldimxDelta(
             entries, null, kfldimx, options.overheadPercent,
+            trackingToleranceMbar = STEADY_TOLERANCE_MBAR * pressureUnit,
             currentKfldrl = kfldrl.takeIf { inverted }, invertThroughKfldrl = inverted
         )
         val supported = delta?.sampleCounts?.any { row -> row.any { it > 0 } } == true

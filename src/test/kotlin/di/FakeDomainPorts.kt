@@ -511,6 +511,7 @@ class FakeLogSessionRepository : LogSessionRepository {
     var nextPfiSplitLogData: Map<Med17LogFileContract.Header, List<Double>> = emptyMap()
     var nextWdkugdnLogs: ParsedWdkugdnLogs = ParsedWdkugdnLogs()
     var nextAlphaNLogs: Map<Me7LogFileContract.Header, List<Double>> = emptyMap()
+    var ldrpidFailure: Exception? = null
     var nextLdrpidLogs: EcuLogAdapter.ParsedLdrpidLogs = EcuLogAdapter.ParsedLdrpidLogs(
         me7FormatValues = emptyMap()
     )
@@ -721,6 +722,7 @@ class FakeLogSessionRepository : LogSessionRepository {
         onProgress: (Int, Int) -> Unit
     ): EcuLogAdapter.ParsedLdrpidLogs {
         ldrpidParseCalls++
+        ldrpidFailure?.let { throw it }
         onProgress(0, files.size.coerceAtLeast(1))
         suspendGate?.await()
         onProgress(files.size.coerceAtLeast(1), files.size.coerceAtLeast(1))

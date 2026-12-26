@@ -451,6 +451,7 @@ class MxTMcpServer(
                 prop("min_throttle_pct", "number", "Minimum WOT throttle % (default 80)")
                 prop("kfldimx_overhead_pct", "number", "KFLDIMX headroom % above KFLDRL (default 8)")
                 prop("boost_control_mode", "string", "BOSCH (also BOSCH_LINEARIZED_PID, KFLDIMX) or FEED_FORWARD (also FEED_FORWARD_PRECONTROL, KFLDRL). Without it: the open car's saved choice, else BOSCH")
+                prop("kfldimx_from_steady_duty", "boolean", "Take KFLDIMX from the duty the logs held on request and keep the file's KFLDRL, as the tick on Boost Control does (default false; no effect under FEED_FORWARD)")
                 prop("targets", "array", "Subset of maps to write (e.g. ['KFLDRL', 'KFLDIMX']); default all suggested")
                 prop("apply_to_draft", "boolean", "Write suggested maps to the active draft BIN (default false)")
                 prop("dry_run", "boolean", "Validate writes without modifying draft BIN (default false)")

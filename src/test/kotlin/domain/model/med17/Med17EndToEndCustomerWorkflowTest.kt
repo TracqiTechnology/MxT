@@ -354,16 +354,25 @@ class Med17EndToEndCustomerWorkflowTest {
                 "404H OTS repeated-breakpoint ldrpid write must succeed: $ldr404H"
             )
 
-            // KFLDRL and KFLDIMX are Boost Control's proposal, and these logs linearize no rpm row: nothing to write.
-            val beforeOptimize = draft404H.readBytes()
+            // These logs linearize no rpm row: without the steady duty asked for, neither boost map is offered or written.
+            val before404H = draft404H.readBytes()
+            val plain404H = engine.callTool("mxt_optimize", buildJsonObject { put("apply_to_draft", true) })
+            assertTrue(
+                plain404H["ok"]!!.jsonPrimitive.boolean && plain404H["suggested_maps"]?.jsonArray?.isEmpty() == true,
+                "404H mxt_optimize must offer what Boost Control offers on these logs, which is nothing: $plain404H"
+            )
+            assertContentEquals(before404H, draft404H.readBytes(), "404H: an optimize that offers nothing must not write")
+
             val opt404H = engine.callTool("mxt_optimize", buildJsonObject {
                 put("apply_to_draft", true)
+                put("kfldimx_from_steady_duty", true)
             })
             assertTrue(
-                opt404H["ok"]!!.jsonPrimitive.boolean && opt404H["suggested_maps"]?.jsonArray?.isEmpty() == true,
-                "404H mxt_optimize must offer what Boost Control offers on these logs, which is nothing: $opt404H"
+                opt404H["ok"]!!.jsonPrimitive.boolean &&
+                    opt404H["write_result"]?.jsonObject?.get("ok")?.jsonPrimitive?.boolean == true &&
+                    opt404H["suggested_maps"]?.jsonArray?.isNotEmpty() == true,
+                "404H mxt_optimize must produce and commit non-empty suggested maps: $opt404H"
             )
-            assertContentEquals(beforeOptimize, draft404H.readBytes(), "404H: an optimize that offers nothing must not write")
         }
         val defs404H = FileInputStream(xdf404H).use { XdfParser.parseToList(it).second }
         val imx404H = FileInputStream(draft404H).use {
@@ -402,22 +411,34 @@ class Med17EndToEndCustomerWorkflowTest {
                 ldr404L["ok"]!!.jsonPrimitive.boolean && ldr404L["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean,
                 "404L OTS repeated-breakpoint ldrpid write must succeed: $ldr404L"
             )
+            // These logs linearize no rpm row: without the steady duty asked for, neither boost map is offered or written.
+            val before404L = draft404L.readBytes()
+            val plain404L = engine.callTool("mxt_optimize", buildJsonObject { put("apply_to_draft", true) })
+            assertTrue(
+                plain404L["ok"]!!.jsonPrimitive.boolean && plain404L["suggested_maps"]?.jsonArray?.isEmpty() == true,
+                "404L mxt_optimize must offer what Boost Control offers on these logs, which is nothing: $plain404L"
+            )
+            assertContentEquals(before404L, draft404L.readBytes(), "404L: an optimize that offers nothing must not write")
+
             val opt404L = engine.callTool("mxt_optimize", buildJsonObject {
                 put("apply_to_draft", true)
+                put("kfldimx_from_steady_duty", true)
             })
             assertTrue(
-                opt404L["ok"]!!.jsonPrimitive.boolean && opt404L["suggested_maps"]?.jsonArray?.isEmpty() == true,
-                "404L mxt_optimize must offer what Boost Control offers on these logs, which is nothing: $opt404L"
+                opt404L["ok"]!!.jsonPrimitive.boolean &&
+                    opt404L["write_result"]?.jsonObject?.get("ok")?.jsonPrimitive?.boolean == true,
+                "404L OTS mxt_optimize write must succeed: $opt404L"
             )
         }
         val afterMaps404L = FileInputStream(draft404L).use { BinParser.parseToList(it, listOf(imxDef404L, drlDef404L)) }
         val afterImx404L = afterMaps404L[0].second
         val afterDrl404L = afterMaps404L[1].second
         assertEquals(beforeImx404L.xAxis.toList(), afterImx404L.xAxis.toList(), "404L repeated KFLDIMX X-axis must be preserved on disk")
-        // Boost Control linearizes no rpm row from these logs, so neither route may move a boost cell.
-        for ((before, after) in listOf(beforeImx404L to afterImx404L, beforeDrl404L to afterDrl404L)) {
-            assertEquals(before.zAxis.map { it.toList() }, after.zAxis.map { it.toList() }, "404L boost control Z cells must not move")
-        }
+        assertTrue(
+            afterImx404L.zAxis.indices.any { r -> afterImx404L.zAxis[r].indices.any { c -> kotlin.math.abs(afterImx404L.zAxis[r][c] - beforeImx404L.zAxis[r][c]) > 0.05 } } ||
+                afterDrl404L.zAxis.indices.any { r -> afterDrl404L.zAxis[r].indices.any { c -> kotlin.math.abs(afterDrl404L.zAxis[r][c] - beforeDrl404L.zAxis[r][c]) > 0.05 } },
+            "404L boost control Z cells (KFLDRL/KFLDIMX) must update on disk"
+        )
 
         // 3. Real 404E STOCK BIN fuel_trim: Agent active-switch write + full 63-table bulk apply + BinParser disk readback across all 63 rk_w tables!
         val xdf404E = PrivateTestData.file("example/med17/404E/404E_normal.xdf").copyTo(File(tmp, "404E_normal.xdf"), overwrite = true)

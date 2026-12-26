@@ -51,8 +51,13 @@ interface EcuOptimizerAdapter {
          * are taken from this request. Without it the proposal reads [values] and the maps above.
          */
         val boost: BoostControlProposal.Inputs? = null,
-        /** Why Boost Control's log parse cannot read these logs. The proposal then reads [values], and says so. */
+        /** Why Boost Control's log parse cannot read these logs. */
         val boostUnreadable: String? = null,
+        /**
+         * Whether the proposal reads [values] where Boost Control cannot read the logs, and says so: the headless
+         * commands do. The app does not, as its Boost Control page would propose nothing either.
+         */
+        val boostFallbackToOwnRows: Boolean = true,
         val kfldimxFromSteadyDuty: Boolean = false
     )
 

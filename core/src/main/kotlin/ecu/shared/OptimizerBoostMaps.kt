@@ -51,6 +51,11 @@ data class OptimizerBoostMaps(
             val keptDrl = !feedForward && request.kfldrlMap != null &&
                 (request.invertThroughKfldrl || request.kfldimxFromSteadyDuty)
             val keptNote = OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL.takeIf { keptDrl }
+            val unreadable = request.boostUnreadable
+            if (unreadable != null && !request.boostFallbackToOwnRows) {
+                val reason = "Boost Control cannot read these logs. $unreadable"
+                return OptimizerBoostMaps(null, null, reason, reason, listOf("WARNING: $reason"))
+            }
             val inputs = inputs(request) ?: return OptimizerBoostMaps(null, null, keptNote, fixedNote, emptyList())
             val ownRows = request.boostUnreadable?.let {
                 "INFO: KFLDRL and KFLDIMX read the Optimizer's channels, because Boost Control cannot read these logs. $it"
