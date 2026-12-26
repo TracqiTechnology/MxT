@@ -2720,7 +2720,6 @@ class EcuModuleArchitectureTest {
             "ui/screens/torquetiming/TorqueTimingMapViews.kt",
             "ui/screens/torquetiming/TorqueTimingKnockView.kt",
             "ui/screens/torquetiming/TorqueTimingMonitorView.kt",
-            "ui/screens/torquetiming/MapSwitchPicker.kt",
             "ui/screens/closedloop/ClosedLoopScreen.kt",
             "ui/screens/openloop/OpenLoopScreen.kt",
             "ui/screens/kfvpdksd/KfvpdksdScreen.kt",

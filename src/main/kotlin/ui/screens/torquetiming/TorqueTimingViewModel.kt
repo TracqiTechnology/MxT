@@ -84,6 +84,8 @@ data class KnockWriteSummary(
     val affectedCells: Int = 0,
     val canWrite: Boolean = false,
     val note: String? = null,
+    /** The switches and fuels the logs knocked on that the definition has no table for. */
+    val missing: String? = null,
     val grids: List<KnockGrid> = emptyList(),
     /** Knocking cells over all the maps the logs were read against. */
     val loggedCells: Int = 0,
@@ -1458,6 +1460,7 @@ class TorqueTimingViewModel(
             affectedCells = affectedCells,
             canWrite = cal.binLoaded && knockCandidates.isNotEmpty() && affectedCells > 0,
             note = knockNote,
+            missing = zwSt.knockMissingTables,
         )
 
         _uiState.update { prev ->

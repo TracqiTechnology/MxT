@@ -375,6 +375,63 @@ object KfzwKnockOverlay {
         if (!catalog.hasSwitchSlots) {
             return catalog.nativeTables.map { it to samples }
         }
+        val result = LinkedHashMap<Int, Pair<Pair<TableDefinition, Map3d>, List<EngineLogSample>>>()
+        for (target in ds1SwitchTargets(catalog, samples, selectedSwitches, allSwitches)) {
+            val active = policy.resolveActiveTargets(
+                family = CalibrationMapFamily.KFZW_MAIN,
+                maps = tables,
+                mapSwitch = target.switch,
+                ethanolPercent = target.ethanolPercent
+            )
+            // The policy gives a switch or fuel without a table another switch's: knock never goes there.
+            val own = (catalog.gasolineSlots + catalog.ethanolSlots)
+                .filter { it.mapSwitchIndex == target.switch }
+                .map { it.definition.zAxis.address }
+            for (pair in active) {
+                if (pair.first.zAxis.address in own) result.putIfAbsent(pair.first.zAxis.address, pair to target.samples)
+            }
+        }
+        return result.values.toList()
+    }
+
+    /**
+     * The switches and fuels [partitionDs1KnockTargets] has samples for and the definition has no table for, in one
+     * line for the tuner. Null when every one of them has its table.
+     */
+    fun missingDs1KnockTables(
+        policy: MapWriteTargetPolicy,
+        tables: List<Pair<TableDefinition, Map3d>>,
+        samples: List<EngineLogSample>,
+        selectedSwitches: Set<Int> = emptySet(),
+        allSwitches: Boolean = false
+    ): String? {
+        val catalog = policy.discoverTargets(CalibrationMapFamily.KFZW_MAIN, tables)
+        if (!catalog.hasSwitchSlots) return null
+        val missing = ds1SwitchTargets(catalog, samples, selectedSwitches, allSwitches).flatMap { target ->
+            val banks = mapOf("Gasoline" to catalog.gasolineSlots, "Ethanol" to catalog.ethanolSlots)
+            if (banks.values.none { bank -> bank.any { it.mapSwitchIndex == target.switch } }) {
+                return@flatMap listOf("KFZW for map switch ${target.switch}")
+            }
+            // Without a blend in the logs both fuels are written.
+            val fuels = if (target.ethanolPercent == null) banks.keys.toList() else policy.resolveFuelSlotWeights(
+                CalibrationMapFamily.KFZW_MAIN, tables, null, target.switch, target.ethanolPercent
+            ).let { listOfNotNull(it.primaryLabel, it.secondaryLabel) }.map { it.substringBefore(' ') }
+            fuels.filter { fuel -> banks[fuel].orEmpty().none { it.mapSwitchIndex == target.switch } }
+                .map { fuel -> "$fuel KFZW for map switch ${target.switch}" }
+        }
+        if (missing.isEmpty()) return null
+        return missing.joinToString(", ") + (if (missing.size == 1) " is" else " are") + " not in this definition"
+    }
+
+    /** One map switch knock is taken out of, with the samples and the blend that say what and where. */
+    private class Ds1SwitchTarget(val switch: Int, val samples: List<EngineLogSample>, val ethanolPercent: Double?)
+
+    private fun ds1SwitchTargets(
+        catalog: MapWriteTargetPolicy.SwitchCatalog,
+        samples: List<EngineLogSample>,
+        selectedSwitches: Set<Int>,
+        allSwitches: Boolean
+    ): List<Ds1SwitchTarget> {
         val loggedBySwitch = samples.filter { it.mapSwitch >= 0 }.groupBy { it.mapSwitch }
         val hasLoggedSwitch = loggedBySwitch.isNotEmpty()
         val targetSwitches = when {
@@ -384,25 +441,14 @@ object KfzwKnockOverlay {
             else -> listOf(0)
         }
         val overallEth = medianEthanolPct(samples)
-        val result = LinkedHashMap<Int, Pair<Pair<TableDefinition, Map3d>, List<EngineLogSample>>>()
-        for (sw in targetSwitches) {
+        return targetSwitches.map { sw ->
             val swSamples = when {
                 allSwitches -> samples
                 hasLoggedSwitch -> loggedBySwitch[sw].orEmpty().ifEmpty { samples }
                 else -> samples
             }
-            val ethPct = medianEthanolPct(swSamples) ?: overallEth
-            val active = policy.resolveActiveTargets(
-                family = CalibrationMapFamily.KFZW_MAIN,
-                maps = tables,
-                mapSwitch = sw,
-                ethanolPercent = ethPct
-            )
-            for (pair in active) {
-                result.putIfAbsent(pair.first.zAxis.address, pair to swSamples)
-            }
+            Ds1SwitchTarget(sw, swSamples, medianEthanolPct(swSamples) ?: overallEth)
         }
-        return result.values.toList()
     }
 
     /**

@@ -100,7 +100,7 @@ fun <T> TqPicker(
 
 /** One menu row: violet when [selected], ringed while the keyboard is on it. */
 @Composable
-private fun PickerOption(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
+internal fun PickerOption(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
     val colors = TqTheme.colors
     val shape = RoundedCornerShape(10.dp)
     val interactionSource = remember { MutableInteractionSource() }

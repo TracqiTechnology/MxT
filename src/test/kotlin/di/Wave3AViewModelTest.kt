@@ -567,7 +567,8 @@ class Wave3AViewModelTest {
             advanceUntilIdle()
             assertEquals(16.0, med17Vm.uiState.value.activeSwitchOutput!!.zAxis[0][0], 1e-6)
 
-            // Batch write succeeds
+            // Batch write succeeds: the scalar in the file is the maps' load target only once it is typed as one.
+            med17Vm.updateSwitchTargetMaxLoad("300")
             med17TtVm.requestWrite()
             assertNotNull(med17TtVm.uiState.value.pendingWrite)
             assertIs<BinWriteOutcome.Success>(med17TtVm.confirmWrite())

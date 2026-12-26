@@ -135,9 +135,19 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
                 val shownLastX = axisTexts("kfmiop-shared-x", loadCols).last().toDouble()
                 assertEquals(expectedLoad, shownLastX, 0.3, "MED9 KFMIOP max load for $mapStr/$boostStr")
 
+                // KFZWOP has a load axis of its own on MED9, so past its old end it is extrapolated, and says so.
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+                assertTrue("Past the load axis: extrapolated linearly" in text("kfzwop-extrapolated"), text("kfzwop-extrapolated"))
+                val zwopFile = RawXdf(MED9_XDF).let { xdf -> xdf.tables.first { "(KFZWOP)" in it.name }.z }
+                val shown = zwopFile.values(r1.readBytes()).mapIndexed { r, row -> row.indices.map { c -> text("kfzwop-calculated-cell-$r-$c").toDouble() } }
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 clickPageWrite()
                 confirmSharedAxisWrite()
                 assertTrue(pageStatus().contains("Written successfully"), "MED9 KFMIOP write $mapStr/$boostStr")
+                zwopFile.values(r1.readBytes()).forEachIndexed { r, row ->
+                    // The grid shows the calculation; the file holds it cut to a count of 0.75°.
+                    row.forEachIndexed { c, written -> assertTrue(abs(written - shown[r][c]) < 0.75, "KFZWOP $r,$c for $mapStr/$boostStr: ${shown[r][c]} on screen, $written in the file") }
+                }
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
                     // Stored yAxis holds load on MED9

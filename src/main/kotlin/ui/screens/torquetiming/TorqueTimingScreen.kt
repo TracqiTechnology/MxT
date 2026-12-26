@@ -37,6 +37,7 @@ import domain.model.me7.MonitorTable
 import domain.port.BinWriteOutcome
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import kotlinx.coroutines.delay
+import ui.components.MapSwitchPicker
 import ui.components.BinWriteStatus
 import ui.components.WriteStatusLine
 import ui.components.MapAxis
@@ -261,7 +262,7 @@ fun TorqueTimingScreen(
                 onWriteBatch = { vm.requestWrite(writeTarget) },
                 onWriteMonitor = { pendingMonitorWrite = it },
                 onKnockMarginChange = { vm.kfzw?.setKnockMarginFactor(it) },
-                onToggleKnockSwitch = { vm.kfzw?.toggleKnockSwitch(it) },
+                onPickKnockSwitches = { vm.kfzw?.pickKnockSwitches(it) },
                 onSetKnockAllSwitches = { vm.kfzw?.setKnockAllSwitches(it) },
             )
         },
@@ -797,7 +798,7 @@ private fun TorqueTimingWriteBand(
     onWriteBatch: () -> Unit,
     onWriteMonitor: (MonitorTable) -> Unit,
     onKnockMarginChange: (Double) -> Unit,
-    onToggleKnockSwitch: (Int) -> Unit,
+    onPickKnockSwitches: (Set<Int>) -> Unit,
     onSetKnockAllSwitches: (Boolean) -> Unit,
 ) {
     when (state.activePill) {
@@ -818,9 +819,7 @@ private fun TorqueTimingWriteBand(
             val knock = state.knockSummary
             val zw = state.kfzwState
             val largestStr = String.format(Locale.ROOT, "-%.2f", knock.largestChangeDeg)
-            val allSwitchIndices = remember(zw.switchMaps) {
-                if (zw.isDs1MapSwitch) (0..9).toList() else emptyList()
-            }
+            val allSwitchIndices = if (zw.isDs1MapSwitch) zw.ds1TableSwitches else emptyList()
             WriteBand(
                 title = knock.title,
                 what = knock.what,
@@ -850,9 +849,9 @@ private fun TorqueTimingWriteBand(
                             switches = allSwitchIndices,
                             selected = zw.selectedKnockSwitches.ifEmpty { zw.loggedDs1Switches.toSet() },
                             all = zw.knockAllSwitches,
-                            onSelect = onToggleKnockSwitch,
+                            onSelect = onPickKnockSwitches,
                             onAll = onSetKnockAllSwitches,
-                            allLabel = "All 10 map switches",
+                            allLabel = "All ${allSwitchIndices.size} map " + if (allSwitchIndices.size == 1) "switch" else "switches",
                         )
                     }
                 },

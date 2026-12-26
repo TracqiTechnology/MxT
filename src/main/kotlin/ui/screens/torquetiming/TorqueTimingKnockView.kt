@@ -83,17 +83,26 @@ internal fun TorqueTimingKnockView(
                     )
                 }
 
+                state.knockSummary.missing?.let { missing ->
+                    Text(
+                        text = missing,
+                        style = TqTheme.typography.bodySmall,
+                        color = colors.warn,
+                        modifier = Modifier.testTag("kfzw-knock-missing-table"),
+                    )
+                }
+
                 val missingKfzw = !zw.kfzwMapConfigured && !zw.useMultiSwitchMode
-                val hasNoLogsAtAll = toolLogs != null && toolLogs.available.values.all { it.isEmpty() }
-                val hasNoSelectedLogs = toolLogs != null && !hasNoLogsAtAll && toolLogs.logs.isEmpty()
 
                 when {
                     missingKfzw -> MissingMapEmptyState(mapLabel = "KFZW", onOpenSetup = onOpenSetup)
-                    hasNoLogsAtAll -> KnockEmptyState("No logs yet")
-                    hasNoSelectedLogs -> KnockEmptyState("No logs selected")
+                    // With nothing to read, the words are the logs line's own.
                     toolLogs == null -> KnockEmptyState("No logs yet")
+                    toolLogs.logs.isEmpty() -> KnockEmptyState(toolLogs.label)
                     // Still being read: neither a grid nor a verdict on the logs yet.
                     !zw.knockIsRead -> Box(Modifier.heightIn(min = 220.dp))
+                    // With no table for what knocked, the line above says why there is no grid.
+                    grids.isEmpty() && state.knockSummary.missing != null -> Unit
                     grids.isEmpty() -> KnockEmptyState("No knock retard in these logs")
                     else -> grids.forEach { KnockMap(it) }
                 }

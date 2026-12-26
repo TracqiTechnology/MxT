@@ -1,6 +1,7 @@
 package replay
 
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import domain.port.CalibrationMapSlot
 
 import agent.MxTAgentEngine
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -243,6 +244,27 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             assertEquals(moved, table(map).otherAxis(after).values(after).flatten()[2], 0.0235, "$map: the load breakpoint, to a count of KFZWOP's axis")
             assertCells(map, page, after)
         }
+    }
+
+    /** With KFMIOP set to a single value, as a torque limit is, nothing has asked the timing maps for another load axis. */
+    @Test
+    fun `a single-value KFMIOP leaves KFZW and KFZW2 on the file's load axis`() = onDraft { draft, _ ->
+        val before = draft.readBytes()
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
+        val calibration = projectFixture!!.calibration
+        val end = table("KFZW").otherAxis(before).values(before).flatten().last()
+        val (limit, _) = calibration.state.value.tables.first { (_, map) ->
+            map.xAxis.isEmpty() && map.yAxis.isEmpty() && map.zAxis.size == 1 && map.zAxis[0].size == 1 &&
+                map.zAxis[0][0] > end + 20 && map.zAxis[0][0] < 1000
+        }
+        calibration.selectMap(CalibrationMapSlot.KFMIOP, limit)
+        for (map in listOf("KFZW", "KFZW2")) {
+            openStep(CalibrationStepId.TORQUE_TIMING, map)
+            waitForIdle()
+            pageWriteButton().assertIsNotEnabled()
+            assertCells(map, map.lowercase(), before)
+        }
+        assertContentEquals(before, draft.readBytes())
     }
 
     /** The monitor (%UFMIST) works torque out with KFZW_UM, its own optimal timing: changing KFZWOP2 brings KFZW_UM in the same batch. */
