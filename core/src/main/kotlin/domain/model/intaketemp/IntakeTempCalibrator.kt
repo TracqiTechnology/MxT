@@ -86,6 +86,24 @@ data class OverLimit(val cell: LoadCell, val loadPct: Double, val limit: ColdLim
  */
 class LoadTables(val target: Map3d, val logged: Map3d, val samples: Array<IntArray>, val overLimit: List<OverLimit>)
 
+/**
+ * Boost-against-intake-temperature chart data for the Intake Temp page (`s4-Boost-Intake_Temp.png`).
+ * Logged full-pedal boost points `(iatC, boostMbarOverAmbient)` alongside the theoretical
+ * `sqrt((T_ref + 273.15) / (T + 273.15))` density scaling curve anchored at [referenceBoostMbar].
+ */
+data class BoostVsIatChartData(
+    val referenceC: Double,
+    val referenceBoostMbar: Double?,
+    val loggedPointsMbar: List<Pair<Double, Double>>,
+    val densityCurveMbar: List<Pair<Double, Double>>,
+) {
+    fun loggedPointsPsi(): List<Pair<Double, Double>> =
+        loggedPointsMbar.map { (t, mbar) -> t to (mbar * 0.0145038) }
+
+    fun densityCurvePsi(): List<Pair<Double, Double>> =
+        densityCurveMbar.map { (t, mbar) -> t to (mbar * 0.0145038) }
+}
+
 data class IntakeTempResult(
     val referenceC: Double,
     val coldC: Double,
@@ -133,6 +151,8 @@ object IntakeTempCalibrator {
     private const val RPM_WINDOW = 400.0
     /** A sample counts for the engine speed it is nearest to, but no further away than half the widest gap in KFTARX. */
     private const val LOGGED_RPM_WINDOW = 500.0
+    private const val CHART_RPM = 4000.0
+    private const val CHART_RPM_WINDOW = 250.0
     private const val WARM_COOLANT_C = 90.0
     private const val STANDARD_PRESSURE = 1013.0
     private const val MAX_LDIATA_TRIM_PCT = 15.0
@@ -369,6 +389,67 @@ object IntakeTempCalibrator {
 
     /** How much more boost the same duty makes at [iatC] than at [referenceC]: as in TurboPlantModel. */
     internal fun turboResponse(iatC: Double, referenceC: Double): Double = sqrt((referenceC + 273.15) / (iatC + 273.15))
+
+    /**
+     * Theoretical constant-air-mass turbo density curve `B(T) = B_ref * sqrt((T_ref + 273.15) / (T + 273.15))`
+     * over [temperaturesC], matching `TurboPlantModel` and the `Boost against intake temperature` chart.
+     */
+    fun densityCurve(
+        referenceBoostMbar: Double,
+        referenceC: Double = REFERENCE_C,
+        temperaturesC: List<Double> = (-10..70 step 5).map { it.toDouble() },
+    ): List<Pair<Double, Double>> {
+        if (!referenceBoostMbar.isFinite() || referenceBoostMbar <= 0.0) return emptyList()
+        return temperaturesC.filter { it.isFinite() && it > -273.0 }.map { t ->
+            t to (referenceBoostMbar * turboResponse(t, referenceC))
+        }
+    }
+
+    /**
+     * Builds the `Boost against intake temperature` chart data from [calibration] and [rows]:
+     * full-pedal logged boost `(iatC, pvdks - baro)` points within 250 rpm of 4000 and the theoretical `sqrt(T_ref / T)`
+     * density curve anchored at 4000 rpm target boost (or median logged boost near [referenceC]
+     * when `LDRXN` is absent).
+     */
+    fun boostVsIatChart(
+        calibration: EcuCalibrationSnapshot,
+        rows: List<IntakeTempRow>,
+        referenceC: Double = REFERENCE_C,
+    ): BoostVsIatChartData {
+        val samples = rows.map { it.sample }
+            .filter { s ->
+                s.iatLogged && isFullPedal(s) && s.rpm >= 2500.0 &&
+                    s.baroMbar > 0.0 && s.actualMapMbar.isFinite()
+            }
+        val logged = samples.map { s -> s.iatC to (s.actualMapMbar - s.baroMbar) }
+
+        val calRefBoost = calibration.ldrxnAt(CHART_RPM)?.let { load ->
+            val factor = calibration.kftarxAt(CHART_RPM, referenceC) ?: 1.0
+            (pressure(calibration, CHART_RPM, load * factor, referenceC) - STANDARD_PRESSURE)
+                .takeIf { it.isFinite() && it > 0.0 }
+        }
+        val refBoost = calRefBoost ?: logged
+            .filter { (t, _) -> abs(t - referenceC) <= 10.0 }
+            .ifEmpty { logged }
+            .map { it.second }
+            .takeIf { it.isNotEmpty() }
+            ?.let(::median)
+
+        val minT = ((logged.minOfOrNull { it.first } ?: -10.0).coerceAtMost(-10.0) / 5.0).toInt() * 5
+        val maxT = (((logged.maxOfOrNull { it.first } ?: 70.0).coerceAtLeast(70.0) / 5.0).toInt() + 1) * 5
+        val temps = (minT.coerceAtLeast(-30)..maxT.coerceAtMost(100) step 5).map { it.toDouble() }
+        val curve = if (refBoost != null && refBoost.isFinite() && refBoost > 0.0) {
+            densityCurve(refBoost, referenceC, temps)
+        } else {
+            emptyList()
+        }
+        return BoostVsIatChartData(
+            referenceC = referenceC,
+            referenceBoostMbar = refBoost,
+            loggedPointsMbar = logged.filterIndexed { i, _ -> abs(samples[i].rpm - CHART_RPM) <= CHART_RPM_WINDOW },
+            densityCurveMbar = curve,
+        )
+    }
 
     // ── The other tables ─────────────────────────────────────────────────
 

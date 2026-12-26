@@ -451,4 +451,55 @@ class IntakeTempCalibratorTest {
         assertNull(r.ldiata)
         assertTrue(r.notes.any { "no KFTARX" in it })
     }
+
+    @Test
+    fun `boost against intake temperature plots only full pedal within 250 rpm of 4000`(@TempDir tmp: File) {
+        val log = File(tmp, "rpm-band.csv").apply {
+            writeText(
+                """
+                TimeStamp,nmot,rl_w,tans,pvdks_w,pus_w,wped_w,wdkba
+                0.00,3749,130,10,1700,1000,100,100
+                0.05,3750,130,12,1750,1000,100,100
+                0.10,4000,130,15,1810,1010,100,100
+                0.15,4250,130,18,1920,1020,100,100
+                0.20,4251,130,21,1950,1000,100,100
+                0.25,4000,130,23,1350,1000,50,50
+                """.trimIndent()
+            )
+        }
+        val rows = IntakeTempLogs.load(listOf(log)) { false }
+        val chart = IntakeTempCalibrator.boostVsIatChart(stock, rows)
+        assertEquals(listOf(12.0 to 750.0, 15.0 to 800.0, 18.0 to 900.0), chart.loggedPointsMbar)
+
+        val outsideBand = rows.filter { it.sample.rpm == 3749.0 || it.sample.rpm == 4251.0 }
+        val curveOnly = IntakeTempCalibrator.boostVsIatChart(stock, outsideBand)
+        assertTrue(curveOnly.loggedPointsMbar.isEmpty())
+        assertTrue(curveOnly.densityCurveMbar.isNotEmpty())
+    }
+
+    @Test
+    fun `boostVsIatChart densityCurve follows sqrt of absolute temperature ratio`() {
+        // Independent hand calculation at T_ref = 20 C (293.15 K), B_ref = 1000.0 mbar:
+        //   T = 20 C -> 1000.000 mbar
+        //   T = 50 C (323.15 K) -> 1000.0 * sqrt(293.15 / 323.15) = 952.454 mbar
+        //   T =  0 C (273.15 K) -> 1000.0 * sqrt(293.15 / 273.15) = 1035.966 mbar
+        val curve = IntakeTempCalibrator.densityCurve(
+            referenceBoostMbar = 1000.0,
+            referenceC = 20.0,
+            temperaturesC = listOf(0.0, 20.0, 50.0),
+        ).toMap()
+
+        assertEquals(1035.966, assertNotNull(curve[0.0]), 0.01)
+        assertEquals(1000.0, assertNotNull(curve[20.0]), 1e-9)
+        assertEquals(952.454, assertNotNull(curve[50.0]), 0.01)
+
+        val chart = IntakeTempCalibrator.boostVsIatChart(
+            calibration = stock,
+            rows = pull(4000.0, 10.0, n = 5, map = 1900.0),
+            referenceC = 20.0,
+        )
+        assertEquals(5, chart.loggedPointsMbar.size)
+        assertTrue(chart.densityCurveMbar.isNotEmpty())
+        assertTrue(assertNotNull(chart.referenceBoostMbar) > 0.0)
+    }
 }

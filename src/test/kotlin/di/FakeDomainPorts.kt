@@ -136,6 +136,7 @@ import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
+import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
@@ -304,6 +305,7 @@ class FakeBinWriteGateway(
     }
 
     override fun checkBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
+        failBatchWith?.let { throw it }
         val bad = writes.firstOrNull { it.first.tableName in failingTableNames }
         if (bad != null) throw IllegalArgumentException("Out of range on ${bad.first.tableName}")
     }
@@ -1303,8 +1305,12 @@ fun fakeMxTModule(
         factory { (carContext: CarContext) ->
             MlhfmViewModel(session = get { parametersOf(carContext) })
         }
+        scoped { PlsolSessionState() }
         factory { (carContext: CarContext) ->
-            PlsolViewModel(session = get { parametersOf(carContext) })
+            PlsolViewModel(
+                session = get { parametersOf(carContext) },
+                sessionState = get()
+            )
         }
         factory { (carContext: CarContext) ->
             KfvpdksdViewModel(session = get { parametersOf(carContext) })
