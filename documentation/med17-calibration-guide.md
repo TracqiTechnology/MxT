@@ -42,6 +42,8 @@ MED17 follows the same torque-based architecture as ME7 — torque request, load
 
 The most significant architectural difference is the adaptive VE model. ME7 uses static maps (KFURL, KFPBRK) to convert between pressure and load — if you change hardware, you have to recalibrate those maps manually. MED17 replaces this with an adaptive volumetric efficiency value (`fupsrls_w`, typically around 0.104 %/hPa on the 2.5T at standard conditions, auto-extracted from WOT logs) that the ECU adjusts continuously alongside residual-gas partial pressure (`pbrints_w`). This means you never have to manually scale the MAF or fiddle with VE correction factors. The ECU handles it. When the adaptive model drifts (hardware changes, altitude, aging), the ECU compensates through fuel trims — and the Fuel Trim tool corrects those.
 
+---
+
 ## Choosing a calibration strategy
 
 Select MED17 in **New car**. You can review or change the strategy later in **Setup**.
@@ -75,20 +77,32 @@ The 2.5T cars make insane power very easily and get into high load territory fas
 
 ## Table of Contents
 
-1. [Fueling (KRKATE & Injector Scaling)](#fueling-krkate--injector-scaling)
-2. [Dual Injection (KRKATE_PFI & KRKATE_GDI)](#fueling-dual-injection--krkte_pfi--krkte_gdi)
-3. [Fuel Trim (rk_w Correction)](#fuel-trim-rk_w-correction)
-4. [PLSOL (Pressure to Load Conversion)](#plsol-pressure-to-load-conversion)
-5. [KFLMIOP (Load/Fill to Torque)](#kflmiop-loadfill-to-torque)
-6. [KFLMIRL (Torque to Load/Fill)](#kflmirl-torque-to-loadfill)
-7. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
-8. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
-9. [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
-10. [Optimizer (MED17)](#optimizer-med17)
+By the groups and steps of the car's rail.
+
+**Fueling**
+
+1. Injectors: [Fueling (KRKATE & Injector Scaling)](#fueling-krkate--injector-scaling)
+2. PFI Share: [Dual Injection (KRKATE_PFI & KRKATE_GDI)](#dual-injection-krkate_pfi--krkate_gdi)
+3. Fuel Trim: [Fuel Trim (rk_w Correction)](#fuel-trim-rk_w-correction)
+
+**Torque & Timing**
+
+4. [KFLMIOP (Load/Fill to Torque)](#kflmiop-loadfill-to-torque)
+5. [KFLMIRL (Torque to Load/Fill)](#kflmirl-torque-to-loadfill)
+6. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
+7. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
+
+**Boost**
+
+8. [Signal Chain](#optimizer-med17)
+9. Boost Request: [PLSOL (Pressure to Load Conversion)](#plsol-pressure-to-load-conversion)
+10. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
 
 ---
 
-## Fueling (KRKATE & Injector Scaling)
+## Fueling
+
+### Fueling (KRKATE & Injector Scaling)
 
 The **Injectors** step calculates the injector constants from the engine, the fuel and the injector's size. It has
 a view for the port injectors (`KRKATE_PFI`), one for the direct injectors (`KRKATE_GDI`) and one for the port
@@ -102,7 +116,7 @@ KRKATE = (air density × cylinder volume) / (100 × (1/60000) × AFR × injector
 with air density in g/dm³, cylinder volume in dm³, injector flow in cc/min and fuel density in g/cc. The result
 is in ms/%.
 
-### Flow and pressure
+#### Flow and pressure
 
 The flow must be the one the injector has at the pressure the ECU's constant is calibrated at: **3 bar**
 differential for the port injectors and **100 bar** for the direct injectors. If the data sheet rates the
@@ -117,7 +131,7 @@ The reference pressure belongs to the ECU and is not an input. The stock direct 
 
 The DNWA port constant in the stock file is about 4 % above what 145 cc/min gives, so a port injector swap calculated from the injector size starts about 4 % leaner than scaling the stock value would, and Fuel Trim or the offset corrects it.
 
-### Two fuels
+#### Two fuels
 
 The band holds two values, for E0 and for E100. On a DS1 file **Map switch** picks the gasoline and ethanol slot
 pair the write fills; **All map switches** fills every slot and the native constant in one write. A file without
@@ -127,7 +141,7 @@ map-switch slots has one constant, for the fuel entered on the page.
 an ethanol blend that sets the fuel's density and AFR. The button shows whatever is not neutral. The offset is
 not saved; the fuel is.
 
-### Dead time
+#### Dead time
 
 Port injectors have an opening delay that depends on battery voltage. Enter the voltage and dead time pairs from
 the data sheet, or the value at 14 V alone and MxT estimates the curve with 1/V scaling. The calculated
@@ -138,7 +152,9 @@ handled by the MED17 firmware and has no table to tune.
 
 <a id="fueling-dual-injection--krkte_pfi--krkte_gdi"></a>
 
-## Dual Injection (KRKATE_PFI & KRKATE_GDI)
+---
+
+### Dual Injection (KRKATE_PFI & KRKATE_GDI)
 
 The 2.5T TFSI (and other MED17 dual-fuel platforms) fire both port injectors and direct injectors at once, each
 bank with its own constant. The ECU works out each bank's injection time from the same fuel mass:
@@ -152,7 +168,7 @@ The share between the banks is what the **PFI Share** step sets. The direct inje
 inject in, so the input is the longest DI on-time you allow at full load: about 6 ms for a DAZA high-pressure
 pump and 5 ms for a DNWA.
 
-### PFI Share
+#### PFI Share
 
 1. Open a draft, then the **PFI Share** step
 2. Choose the logs; the measured DI on-time and port share are read from them
@@ -166,7 +182,7 @@ tables are written.
 
 The chart shows the logged and the suggested DI on-time at full load against the target.
 
-### On-time...
+#### On-time...
 
 The **On-time...** button holds what the suggestion is calculated with, and the calculators:
 
@@ -186,13 +202,13 @@ another pressure is `× sqrt(reference / operating)`.
 
 ---
 
-## Fuel Trim (rk_w Correction)
+### Fuel Trim (rk_w Correction)
 
 ME7 relies on MAF linearization (MLHFM) to get air metering right — if the MAF drifts, you correct the linearization curve. MED17 doesn't work this way. The adaptive VE model (`fupsrls_w`) handles air metering internally, and when it drifts, the ECU compensates through short-term and long-term fuel trims (STFT/LTFT). Persistent trim offsets indicate that the base `rk_w` (relative fuel mass factor) map is wrong for the current hardware.
 
 The Fuel Trim tab is the MED17 equivalent of the ME7 Closed Loop MLHFM workflow. Instead of correcting a MAF linearization curve, it corrects the `rk_w` multiplicative fuel correction map.
 
-### Algorithm
+#### Algorithm
 
 The FuelTrimAnalyzer works as follows:
 
@@ -204,7 +220,7 @@ The FuelTrimAnalyzer works as follows:
 
 Every written table is corrected from its own words in the base revision, not from the configured table's. The base is the revision the draft starts from. The logs must come from that revision or from one with the same fueling maps.
 
-### What to Log (DS1)
+#### What to Log (DS1)
 
 | Signal | Purpose |
 |--------|---------|
@@ -215,7 +231,7 @@ Every written table is corrected from its own words in the base revision, not fr
 
 Log at a variety of RPM and load conditions — idle, cruise, part-throttle, light boost. The more operating points covered, the more complete the correction. Multiple log files can be loaded simultaneously.
 
-### Usage
+#### Usage
 
 1. Select the `rk_w` map definition in **Setup** under Maps in the definition
 2. Open the **Fuel Trim** tab (shown on MED17 cars)
@@ -228,7 +244,7 @@ Log at a variety of RPM and load conditions — idle, cruise, part-throttle, lig
 
 <img src="/documentation/images/med17/fuel_trim_med17.png" alt="Fuel Trim: corrections from DS1 logs on the rk_w grid, ready to write to the draft" width="800">
 
-### When to Use
+#### When to Use
 
 - **After hardware changes** that affect volumetric efficiency: turbo upgrade, intercooler swap, intake modifications, cam changes
 - **When trims are persistently off-center** across the operating range — if the ECU is always adding or removing 5%+ fuel in certain cells, bake that correction into the base map
@@ -236,43 +252,13 @@ Log at a variety of RPM and load conditions — idle, cruise, part-throttle, lig
 
 ---
 
-## PLSOL (Pressure to Load Conversion)
+## Torque & Timing
 
-PLSOL is your reality-check calculator. It answers the question every tuner eventually asks: "how much boost do I actually need to hit X% load?" — and, by extension, "can my hardware even do that?"
-
-The model is deliberately simple. The *only* parameter that affects load is pressure. Barometric pressure, intake air temperature, and the pressure-to-load conversion factor are all treated as constants. This means the model says 16 psi is 16 psi no matter what turbo produces it — a stock turbo making 16 psi and a GT35R making 16 psi produce the same load at the same RPM.
-
-Despite the simplicity, this model is remarkably consistent with real-world results. The reason it works is that the ECU *itself* uses this simplified model — so even if the physics are more complex, the ECU's behavior follows this math.
-
-You can edit barometric pressure, intake air temperature, and the pressure-to-load conversion to see how the ECU would respond to these parameters changing in the real world.
-
-MED17's **Boost Request** page displays **mbar absolute** only (pills **Request**, **Airflow**, and **Horsepower**). It keeps **Boost for the load** (`psrs_w = rlsol / fupsrls_w + pbrints_w`) with a **Target Load (%)** calculator underneath. `fupsrls_w` defaults to **0.1037 %/hPa** when no log is loaded and is automatically extracted from WOT DS1 logs; `pbrints_w` defaults to **0.0 hPa** with a warning that the curve reads low until logged or entered by hand.
-
-### Log Overlay
-
-Boost Request overlays the WOT data points of the revision's DS1 logs on the **Boost for the load** chart (`mbar absolute` over `% load`); its logs bar names the logs it read, and **Change logs** picks others. On MED17, the overlay extracts the mean `fupsrls_w` and `pbrints_w` directly from the logs and auto-fills them into the calculator.
-
-<img src="/documentation/images/med17/plsol_med17.png" alt="MED17 PLSOL, Load: requested pressure over load with the logged WOT points" width="800">
-
-### PLSOL -> Airflow (Pressure to Airflow)
-
-The **Airflow** pill estimates mass airflow (`g/s`) for a given relative load based on engine displacement and RPM.
-
-<img src="/documentation/images/med17/plsol_airflow_med17.png" alt="MED17 PLSOL, Airflow: estimated airflow over load for the 2.5 L engine" width="800">
-
-### PLSOL -> Power (Pressure to Horsepower)
-
-The **Horsepower** pill estimates brake horsepower (`bhp`) from airflow over relative load.
-
-<img src="/documentation/images/med17/plsol_power_med17.png" alt="MED17 PLSOL, Power: estimated horsepower over load for the 2.5 L engine" width="800">
-
----
-
-## KFLMIOP (Load/Fill to Torque)
+### KFLMIOP (Load/Fill to Torque)
 
 KFLMIOP is the optimum torque table — and it's the map that confuses more people than any other. Most of that confusion comes from the word "torque," because KFLMIOP doesn't contain torque values in any physical unit. It contains *normalized* torque — a value between 0% and 100% that represents the ratio of current load to the maximum load the MAP sensor can see.
 
-### DS1 Scalar Mode
+#### DS1 Scalar Mode
 
 On MED17 with DS1 aftermarket calibrations, KFLMIOP is often reduced to a **scalar constant** (a 1x1 map with no axes). DS1 bypasses the native torque-demand architecture entirely — it uses only the boost pressure target as the output regulator, so the full torque normalization table is unnecessary. MxT auto-detects this condition and switches to scalar rescaling mode. Instead of the full table rescale workflow, you just enter a target max load percentage and MxT handles the rest. The KFLMIOP scalar is typically set to 400% on stock DS1 setups.
 
@@ -280,11 +266,11 @@ Understanding this normalization is the key to everything that follows. Get it r
 
 Note that KFLMIRL is the inverse of KFLMIOP, not the other way around.
 
-### MDNORM (2D table)
+#### MDNORM (2D table)
 
 Where KFLMIOP is a full table, its values are normalised to MDNORM (Nm). Raise MDNORM when you extend load past about 400 %, or the top cells run out of range at 99.998 %.
 
-### Tuning Philosophy
+#### Tuning Philosophy
 
 KFLMIOP describes the optimum engine torque at each load/RPM point, but it does so as a normalization relative to the MAP sensor's maximum measurement capability.
 
@@ -299,7 +285,7 @@ Additional empirical tuning points:
 * Any part of KFLMIOP (load/RPM range) that can only be reached above ~60% wped_w is unrestricted and can be raised to keep mimax high such that requested load does not get capped.
 * Ensure that mibas remains below miszul to avoid intervention (which you will see in mizsolv) by lowering KFLMIOP in areas reachable by actual measured load. This mainly becomes a concern in the middle of KFLMIOP.
 
-### Usage
+#### Usage
 
 All MED17 torque and timing maps share the unified **Torque & Timing** page (`KFLMIOP`, `KFLMIRL`, `KFZWOP`, `KFZW`, `Knock`) with **MDNORM** beside the target rows and one pinned write band.
 
@@ -314,23 +300,23 @@ Note that KFLMIOP also produces axes for KFLMIOP, KFZWOP, and KFZW so you can sc
 
 ---
 
-## KFLMIRL (Torque to Load/Fill)
+### KFLMIRL (Torque to Load/Fill)
 
 KFLMIRL is the inverse of KFLMIOP. It exists entirely as a lookup optimization — so the ECU doesn't have to search KFLMIOP every time it wants to convert a torque request into a load request. If KFLMIOP says "at this load and RPM, optimum torque is X%," then KFLMIRL says "for X% torque at this RPM, the required load is Y%."
 
 This means KFLMIRL is mechanically derived from KFLMIOP. If you change KFLMIOP, you must regenerate KFLMIRL or the ECU's torque-to-load conversion won't match its load-to-torque conversion. The ECU will notice this inconsistency and it will not be subtle about letting you know. That is why both maps share the **KFLMIOP / KFLMIRL** page and its one write button.
 
-### DS1 Scalar Mode
+#### DS1 Scalar Mode
 
 When KFLMIOP is a DS1 scalar, KFLMIRL is rescaled along its own load axis to the target max load ceiling. MxT detects the scalar condition automatically and shows KFLMIRL under the max load ceiling — enter the target max load and the rescaled KFLMIRL is generated. No table inversion needed when the input is a single number. Until you change something on it, KFLMIRL stays as it is in the file and only the ceiling is written.
 
 <img src="/documentation/images/med17/kfmirl_med17.png" alt="KFLMIRL on a DS1 car: the load axis rescaled to the new ceiling" width="800">
 
-### Algorithm
+#### Algorithm
 
 Inverts the input for the output. That's it. It's a matrix inversion, not a personality test.
 
-### Usage
+#### Usage
 
 * Open the **KFLMIRL** view of the **KFLMIOP / KFLMIRL** page. **KFLMIRL (Calculated)** is the inverse of the KFLMIOP on the page; check it against **KFLMIRL (Original)**
 * To ask for another load at a torque request, type it into **KFLMIRL (Calculated)**. **Reset** goes back to the inverse. A later KFLMIOP write works KFLMIRL out afresh, so do this last
@@ -339,13 +325,13 @@ Inverts the input for the output. That's it. It's a matrix inversion, not a pers
 
 ---
 
-## KFZWOP (Optimal Ignition Timing)
+### KFZWOP (Optimal Ignition Timing)
 
 If you modified KFLMIRL/KFLMIOP, you need to extend the KFZWOP axis to cover the new load range. KFZWOP defines the ignition advance at which the engine produces maximum torque (MBT) for each load/RPM point. If your load axis doesn't reach your actual operating range, the ECU is flying blind on timing.
 
 <img src="/documentation/images/med17/kfzwop_med17.png" alt="MED17 KFZWOP: the original map beside the rescaled one" width="800">
 
-### Algorithm
+#### Algorithm
 
 The input KFZWOP is taken to the new load axis (engine load from the generated KFLMIOP) in one of two ways:
 
@@ -358,11 +344,11 @@ The page says which of the two it did.
 
 If you extrapolate ignition timing and flash it without checking, you deserve whatever happens next.
 
-### The four mode maps
+#### The four mode maps
 
 MED17 keeps one KFZWOP per injection mode: native, GDI, PFI and GDI+PFI. DS1 does not replace them with map-switch tables, as it does with KFZW. Maps that share an axis are resampled together when you write.
 
-### Usage
+#### Usage
 
 KFZWOP and KFZW are pills of the **Torque & Timing** page. The one write band at the bottom names the maps that would change and writes them together.
 
@@ -373,19 +359,19 @@ KFZWOP and KFZW are pills of the **Torque & Timing** page. The one write band at
 
 ---
 
-## KFZW/2 (Ignition Timing)
+### KFZW/2 (Ignition Timing)
 
 Same story as KFZWOP — if you modified KFLMIRL/KFLMIOP, you need to extend KFZW/2 to cover the new load range. KFZW defines the *actual* ignition timing map (as opposed to KFZWOP's *optimal* timing), so the same warnings about extrapolation apply — arguably more so, since KFZW is what the ECU actually fires the spark plugs with.
 
 <img src="/documentation/images/med17/kfzw_med17.png" alt="MED17 KFZW in Multi-Switch mode with the DS1 fuel-blend maps" width="800">
 
-### Algorithm
+#### Algorithm
 
 The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load from generated KFLMIOP). A KFZW that reads the same axis storage as KFLMIOP holds its edge instead, as KFZWOP does.
 
 **Pay very close attention to the output.** Same warning as KFZWOP — extrapolation of a non-linear function will produce garbage at the extremes. Optimal ignition advance does not increase linearly with load. At high loads, it decreases. A linear extrapolation doesn't know this and will suggest timing values that will detonate your engine. Check the output. Rework the high-load cells manually. This is not optional.
 
-### Multi-Switch Mode (DS1 Fuel Blend Maps)
+#### Multi-Switch Mode (DS1 Fuel Blend Maps)
 
 On MED17 with DS1 aftermarket calibrations, KFZW uses a 20-slot map-switch architecture across two fuel banks (`Gasoline 0..9` and `Ethanol 0..9` — 10 map-switch slots × 2 fuel banks):
 
@@ -397,7 +383,7 @@ On a DS1 car, you can open the Multi-Switch control to edit all ignition switch 
 
 This matters because when you rescale the load axis, *every* active ignition switch map needs to match — not just the one you're looking at. Having all Gasoline and Ethanol switch slots visible and rescalable together prevents the "I rescaled Gasoline 0 but forgot about Ethanol 2" class of mistakes. Those mistakes end with knock.
 
-### Usage
+#### Usage
 
 * Pick the **KFZW** pill on the **Torque & Timing** page. It takes its new load axis from KFLMIOP; edit the load and RPM axes if you need other breakpoints
 * **KFZW (Original)** is the map in the file and **KFZW (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
@@ -407,7 +393,116 @@ This matters because when you rescale the load axis, *every* active ignition swi
 
 ---
 
-## LDRPID (Feed-Forward PID)
+## Boost
+
+### Signal Chain (MED17)
+
+#### Optimizer (MED17)
+
+What the Optimizer screen did is now **Signal Chain**, the first screen of **Boost** on the car's rail. Each map it used to
+write belongs to its own step page, and Signal Chain writes what those pages calculate, together.
+
+It reads the revision's WOT logs and shows the chain from load request to boost. MED17 has two checked links, each with a
+card for its step, and two steps the ECU adapts itself, drawn dashed:
+
+| Link | Step | Maps |
+|------|------|------|
+| Torque | **Torque & Timing** | KFLMIOP, KFLMIRL |
+| Boost | **Boost Control** | KFLDRL or KFLDIMX |
+
+There is no VE link: the adaptive `fupsrls_w` handles it, so a load that stays off with boost on target points to hardware
+(boost leak, wastegate, turbo) rather than to a map.
+
+Each card says how many WOT rows were on target, and the link to work on is marked **Fix first**. **Show rows** draws
+requested against actual over engine speed. The load target is the file's at each engine speed; it is not typed. It is
+the lower of the torque limit (KLMDMXNMOT and KFMDRLMXNMOT, read as load through KFMIRL) and the temperature limit
+KFRLXTSRN, and LDRXN where the file has neither. A row that asks for less than KFRLXTSRN allows, because another limit
+holds it, is counted apart.
+A warning appears only for what the logs reached, including direct injectors past their window.
+
+#### Prerequisites
+
+Before using Signal Chain, you should have already:
+
+1. **Calibrated KRKATE_PFI and KRKATE_GDI** (Fueling → Injectors) for both injector banks
+2. **Defined KFLMIOP/KFLMIRL** (torque and load tables) scaled for your hardware
+3. **Rough KFLDRL baseline** from Boost Control or manual tuning
+
+MED17's adaptive VE model (`fupsrls_w`) eliminates the need for manual MAF scaling.
+
+#### How It Works
+
+Each map comes from its step page's own calculation: [KFLMIOP](#kflmiop-loadfill-to-torque),
+[KFLMIRL](#kflmirl-torque-to-loadfill) and [LDRPID](#ldrpid-feed-forward-pid). A KFLMIOP row whose new torque the map
+cannot store stays as the BIN has it and is named.
+
+#### What to Log (DS1)
+
+| Signal | Description |
+|--------|-------------|
+| `nmot_w` | Engine speed (RPM) |
+| `wdkba` | Throttle plate angle (%) |
+| `ldtvm_w` (or `tvldste_w` in a log without it) | Wastegate duty cycle (%) |
+| `pu_w` | Barometric pressure (mbar) |
+| `psrg_w` (or `pvdg1_w` / `pvdkds_w`) | Actual manifold / pre-throttle pressure (mbar) |
+| `pvds_w` | Requested pressure before throttle (mbar) |
+| `rlsol_w` (or `rlmds_w`) | Requested load (%) |
+| `rl_w` | Actual engine load (%) |
+| `fupsrls_w` / `pbrints_w` | Live adaptive VE factor and residual-gas partial pressure |
+| `ti_l` / `InjSys_facPrtnPfiTar` / `mapswitch` / `ethanolpercent` | Optional WOT DI on-time, PFI split, and DS1 fuel/slot diagnostics |
+
+Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT matches the signal names from the CSV.
+
+#### Usage
+
+1. Open **Signal Chain** under **Boost**
+2. Import the logs or pick them with **Change logs**. Each step reads its own page's choice of logs; where it differs, the
+   step says which
+3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Signal Chain Parameters**
+4. In the write band, tick the steps to write and press **Write**. All of it goes into the draft in one write, or nothing
+   does
+5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets
+6. Flash, log again, and work on the next link
+
+<img src="/documentation/images/med17/optimizer_med17.png" alt="MED17 Signal Chain" width="800">
+
+`mxt-cli optimize` and the MCP tool `mxt_optimize` run the same analysis headless.
+
+---
+
+### PLSOL (Pressure to Load Conversion)
+
+PLSOL is your reality-check calculator. It answers the question every tuner eventually asks: "how much boost do I actually need to hit X% load?" — and, by extension, "can my hardware even do that?"
+
+The model is deliberately simple. The *only* parameter that affects load is pressure. Barometric pressure, intake air temperature, and the pressure-to-load conversion factor are all treated as constants. This means the model says 16 psi is 16 psi no matter what turbo produces it — a stock turbo making 16 psi and a GT35R making 16 psi produce the same load at the same RPM.
+
+Despite the simplicity, this model is remarkably consistent with real-world results. The reason it works is that the ECU *itself* uses this simplified model — so even if the physics are more complex, the ECU's behavior follows this math.
+
+You can edit barometric pressure, intake air temperature, and the pressure-to-load conversion to see how the ECU would respond to these parameters changing in the real world.
+
+MED17's **Boost Request** page displays **mbar absolute** only (pills **Request**, **Airflow**, and **Horsepower**). It keeps **Boost for the load** (`psrs_w = rlsol / fupsrls_w + pbrints_w`) with a **Target Load (%)** calculator underneath. `fupsrls_w` defaults to **0.1037 %/hPa** when no log is loaded and is automatically extracted from WOT DS1 logs; `pbrints_w` defaults to **0.0 hPa** with a warning that the curve reads low until logged or entered by hand.
+
+#### Log Overlay
+
+Boost Request overlays the WOT data points of the revision's DS1 logs on the **Boost for the load** chart (`mbar absolute` over `% load`); its logs bar names the logs it read, and **Change logs** picks others. On MED17, the overlay extracts the mean `fupsrls_w` and `pbrints_w` directly from the logs and auto-fills them into the calculator.
+
+<img src="/documentation/images/med17/plsol_med17.png" alt="MED17 PLSOL, Load: requested pressure over load with the logged WOT points" width="800">
+
+#### PLSOL -> Airflow (Pressure to Airflow)
+
+The **Airflow** pill estimates mass airflow (`g/s`) for a given relative load based on engine displacement and RPM.
+
+<img src="/documentation/images/med17/plsol_airflow_med17.png" alt="MED17 PLSOL, Airflow: estimated airflow over load for the 2.5 L engine" width="800">
+
+#### PLSOL -> Power (Pressure to Horsepower)
+
+The **Horsepower** pill estimates brake horsepower (`bhp`) from airflow over relative load.
+
+<img src="/documentation/images/med17/plsol_power_med17.png" alt="MED17 PLSOL, Power: estimated horsepower over load for the 2.5 L engine" width="800">
+
+---
+
+### LDRPID (Feed-Forward PID)
 
 The stock boost controller is a PID loop that fights the wastegate. It works, but it's reactive — it waits for boost error and then corrects. A feed-forward (pre-control) factor tells the PID *approximately* what duty cycle to start with at each RPM and boost level, so the PID only has to handle small corrections instead of doing all the work from scratch. The result is faster spool, less overshoot, and more consistent boost curves.
 
@@ -417,11 +512,11 @@ The linearization process is tedious to do by hand — you need WOT pulls at var
 
 <img src="/documentation/images/med17/ldrpid_med17.png" alt="MED17 Boost Control, Measured: WOT rows by duty over rpm, and boost over duty for the picked rpm" width="800">
 
-### Algorithm
+#### Algorithm
 
 The algorithm fits a one-dimensional polynomial to the duty cycle vs. boost relationship from logged data. This produces a smoother result from far more data — MxT can parse millions of data points across dozens of log files, versus the handful of points you'd get from doing it manually.
 
-### What to Log (DS1)
+#### What to Log (DS1)
 
 | Signal | Description |
 |--------|-------------|
@@ -436,7 +531,7 @@ The algorithm fits a one-dimensional polynomial to the duty cycle vs. boost rela
 
 MxT's adapter layer handles the translation from DS1 signal names to the internal equivalents automatically. DS1 logs are detected by themselves and need no log header setup.
 
-### Usage
+#### Usage
 
 Do as many WOT pulls as possible, starting from the lowest RPM you can manage to the highest. You want a mix of pulls at fixed N75 duty cycles (for building the base linearization curve) and "real world" duty cycles (for validating the result). Different gears, different conditions — more data, better fit.
 
@@ -460,79 +555,9 @@ Both maps are written into the draft together from the band: **Write 2 maps to R
 
 One practical tip: at RPM ranges where the turbo can't produce enough boost to crack the wastegates, request 95% duty cycle. There's no reason to be conservative when you're below the wastegate cracking pressure — you want the turbo spooling as hard as possible.
 
-### Why LDRPID Matters on the 2.5T
+#### Why LDRPID Matters on the 2.5T
 
 The 2.5T with aftermarket turbos is where LDRPID really earns its keep. The stock PID was linearized for a turbo that doesn't exist on your car anymore — the boost response is completely non-linear, the PID hunts and overshoots, and you're left chasing boost control issues across the entire RPM range. LDRPID rewrites the pre-control table from your actual logged data, giving the PID a known-good starting point at every RPM breakpoint. This alone can save you dozens of log-and-reflash iterations.
-
----
-
-## Optimizer (MED17)
-
-What the Optimizer screen did is now **Signal Chain**, the first screen of **Boost** on the car's rail. Each map it used to
-write belongs to its own step page, and Signal Chain writes what those pages calculate, together.
-
-It reads the revision's WOT logs and shows the chain from load request to boost. MED17 has two checked links, each with a
-card for its step, and two steps the ECU adapts itself, drawn dashed:
-
-| Link | Step | Maps |
-|------|------|------|
-| Torque | **Torque & Timing** | KFLMIOP, KFLMIRL |
-| Boost | **Boost Control** | KFLDRL or KFLDIMX |
-
-There is no VE link: the adaptive `fupsrls_w` handles it, so a load that stays off with boost on target points to hardware
-(boost leak, wastegate, turbo) rather than to a map.
-
-Each card says how many WOT rows were on target, and the link to work on is marked **Fix first**. **Show rows** draws
-requested against actual over engine speed. The load target is the file's **LDRXN** at each engine speed; it is not typed.
-A warning appears only for what the logs reached, including direct injectors past their window.
-
-### Prerequisites
-
-Before using Signal Chain, you should have already:
-
-1. **Calibrated KRKATE_PFI and KRKATE_GDI** (Fuel → Injectors) for both injector banks
-2. **Defined KFLMIOP/KFLMIRL** (torque and load tables) scaled for your hardware
-3. **Rough KFLDRL baseline** from Boost Control or manual tuning
-
-MED17's adaptive VE model (`fupsrls_w`) eliminates the need for manual MAF scaling.
-
-### How It Works
-
-Each map comes from its step page's own calculation: [KFLMIOP](#kflmiop-loadfill-to-torque),
-[KFLMIRL](#kflmirl-torque-to-loadfill) and [LDRPID](#ldrpid-feed-forward-pid). A KFLMIOP row whose new torque the map
-cannot store stays as the BIN has it and is named.
-
-### What to Log (DS1)
-
-| Signal | Description |
-|--------|-------------|
-| `nmot_w` | Engine speed (RPM) |
-| `wdkba` | Throttle plate angle (%) |
-| `ldtvm_w` (or `tvldste_w` in a log without it) | Wastegate duty cycle (%) |
-| `pu_w` | Barometric pressure (mbar) |
-| `psrg_w` (or `pvdg1_w` / `pvdkds_w`) | Actual manifold / pre-throttle pressure (mbar) |
-| `pvds_w` | Requested pressure before throttle (mbar) |
-| `rlsol_w` (or `rlmds_w`) | Requested load (%) |
-| `rl_w` | Actual engine load (%) |
-| `fupsrls_w` / `pbrints_w` | Live adaptive VE factor and residual-gas partial pressure |
-| `ti_l` / `InjSys_facPrtnPfiTar` / `mapswitch` / `ethanolpercent` | Optional WOT DI on-time, PFI split, and DS1 fuel/slot diagnostics |
-
-Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT matches the signal names from the CSV.
-
-### Usage
-
-1. Open **Signal Chain** under **Boost**
-2. Import the logs or pick them with **Change logs**. Each step reads its own page's choice of logs; where it differs, the
-   step says which
-3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Signal Chain Parameters**
-4. In the write band, tick the steps to write and press **Write**. All of it goes into the draft in one write, or nothing
-   does
-5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets
-6. Flash, log again, and work on the next link
-
-<img src="/documentation/images/med17/optimizer_med17.png" alt="MED17 Signal Chain" width="800">
-
-`mxt-cli optimize` and the MCP tool `mxt_optimize` run the same analysis headless.
 
 ---
 

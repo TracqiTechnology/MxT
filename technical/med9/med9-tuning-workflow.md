@@ -26,7 +26,7 @@ MED9 follows ME7's torque-based structure and most of its map names, so MxT reus
 | VE Model | Fits KFURL from logs; only maps the definition has can be written. |
 | LDRPID | Works. |
 
-Dual Injection and Fuel Trim are MED17-only and do not appear. Signal Chain is the first screen of Boost; see [Optimizer](#optimizer).
+Dual Injection and Fuel Trim are MED17-only and do not appear. Signal Chain is the first screen of Boost; see [Signal Chain](#optimizer).
 
 The labels on MED9: the KFVPDKSD tab reads **KFVPDKLD**, KFMIOP and KFMIRL keep their ME7 names, and Fueling's tooltip reads "KRKATE Calculator & Injector Scaling".
 
@@ -183,7 +183,9 @@ LDRPID turns WOT logs into a linearized wastegate duty map. In the example XDF t
 
 After a turbo or wastegate change the stock KFLDRL no longer matches the hardware. Repeat the log, write and re-log cycle: each pass gives the next one cleaner data.
 
-## Optimizer
+## Signal Chain
+
+### Optimizer
 
 What the Optimizer screen did is now **Signal Chain**, the first screen of **Boost**. It reads the revision's logs and shows
 the four links (torque, PLSOL, boost, VE), also before any log is loaded. Its write band ticks the steps to write (KFMIOP and
@@ -236,7 +238,7 @@ For a turbo upgrade on MED9, in the order that respects the tools' dependencies:
 
 | Question | Look at |
 |---|---|
-| Which tabs and labels MED9 has | `CalibrationTab`, `ToolsTab`, `EcuPlatform` |
+| Which tabs and labels MED9 has | `Med9WorkflowDescriptor`, `ToolsTab`, `EcuPlatform` |
 | Why Closed and Open Loop refuse | `Med9MlhfmUnavailable`, `ClosedLoopScreen`, `OpenLoopScreen` |
 | KFMIOP axis orientation | `KfmiopAxisConvention`, `KfmiopScreen` |
 | KFVPDKLD refusal | `Kfvpdksd.layoutProblem`, replay test `ThrottleW10ReplayTest` |

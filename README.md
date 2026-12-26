@@ -155,7 +155,7 @@ On ME7, the draft bar shows the BIN's checksums: **Checksums OK**, or for exampl
 
 Each link's card opens its step: **Torque & Timing**, **VE Model** or **Boost Control**. In Signal Chain's write band, tick the steps to write their maps into the draft together; each map is the one its own page calculates.
 
-Work in passes. Address the first flagged link, then finish, flash and collect fresh logs before evaluating the next correction. [How the Optimizer works](#how-the-optimizer-works) has the algorithm.
+Work in passes. Address the first flagged link, then finish, flash and collect fresh logs before evaluating the next correction. [How Signal Chain works](#how-signal-chain-works) has the algorithm.
 
 ### 6. Preview the draft in the Simulator
 
@@ -403,7 +403,7 @@ A car shows only the tabs that apply to its ECU family. MxT detects the family f
 ### Tool Catalog
 
 <details>
-<summary>Every Calibration tab, the ECU families that have it and what it is for</summary>
+<summary>Every calibration step by the rail's groups, the ECU families that have it and what it is for</summary>
 
 If you've modified engine hardware, the base maps in your BIN no longer match reality. This is where things get real. Calibrate in order: start from the stock BIN (Rev. 0), create a draft and work through each tab.
 
@@ -415,6 +415,8 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 - **[Motronic Tuning Workflow](technical/motronic/motronic-tuning-workflow.md)**: Alpha. 1.8T AGU and Motronic 3.8x–5.9x platforms
 - **[MED9 Tuning Workflow](technical/med9/med9-tuning-workflow.md)**: Alpha. Golf GTI 2.0 TFSI and MED9.x platforms
 
+#### Fueling
+
 | Tab | ECU families | Description |
 |------|:--------:|-------------|
 | [**Fueling**](documentation/me7-calibration-guide.md#fueling-krkte--injector-scaling) | All | Calculate the injector constant and dead time from first principles. The foundation for everything else. The fuel constant differs by family: see [Platform Differences](#platform-differences). |
@@ -422,17 +424,33 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 | **[Fuel Trim](documentation/med17-calibration-guide.md#fuel-trim-rk_w-correction)** | MED17 | Correct the base fuel mass map from DS1 STFT/LTFT logs. MED17's equivalent of Closed Loop MLHFM: same idea, different correction target. |
 | **[Closed Loop MLHFM](documentation/me7-calibration-guide.md#closed-loop-mlhfm)** | ME7, Motronic, MED9 | MAF linearization correction via narrowband O2 + fuel trims at part-throttle. On MED9 the tab opens but calculates nothing: its MAF is period-based. |
 | **[Open Loop MLHFM](documentation/me7-calibration-guide.md#open-loop-mlhfm)** | ME7, Motronic, MED9 | MAF linearization correction via wideband O2 at WOT. On MED9 the tab opens but calculates nothing. |
-| **[PLSOL](documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion)** | ME7, MED17, MED9 | Pressure ↔ load ↔ airflow ↔ horsepower sanity check calculator, with a WOT log overlay: actual data points from the revision's logs on the chart, and automatic KFURL auto-fill (ME7) or `fupsrls_w` extraction (MED17). |
+
+#### Air Model
+
+| Tab | ECU families | Description |
+|------|:--------:|-------------|
+| **[MAP Sensor and Limit Maps](documentation/me7-calibration-guide.md#limits--map-beta)** | ME7 | Beta. MAP sensor linearization (DSLGRAD / DSLOFS, with 5120 mode for 3 to 5 bar sensors) on Air Model; boost limit, protection and WOT fueling tables under Tools → Limit Maps. Cross-check the result in your editor and on low-boost logs before full-boost pulls. |
+| **[VE Model](documentation/me7-calibration-guide.md#ve-model)** | ME7, MED9 | Fit KFURL, KFPRG and KFPBRK to the manifold pressures in your logs and write the ones that changed together. |
+| **[Alpha-N](documentation/me7-calibration-guide.md#wdkugdn-throttle-body-choke-point)** | ME7, MED9, Motronic | Calculate WDKUGDN, the throttle angle where the pressure ratio `pspvdk` is 0.95, from KFURL, KFPRG, KUMSRL, KLAF and KFWDKMSN with the cam angle from the logs (**not** an alpha-N map; that's BGSRM's job); view KFMSNWDK and KFWDKMSN; and [compare MAF with throttle-model airflow](documentation/me7-calibration-guide.md#alpha-n-calibration--diagnostic-tool), classifying the error as additive, multiplicative or RPM-dependent. |
+
+#### Torque & Timing
+
+| Tab | ECU families | Description |
+|------|:--------:|-------------|
 | **[KFMIOP / KFLMIOP](documentation/me7-calibration-guide.md#kfmiop-loadfill-to-torque)** | All | Rescale the optimum torque table for a new MAP sensor limit. On MED17 with DS1, auto-detects scalar mode and switches to single-value rescaling. Named KFMDOPT on Motronic. |
 | **[KFMIRL / KFLMIRL](documentation/me7-calibration-guide.md#kfmirl-torque-request-to-loadfill-request)** | ME7, MED17, MED9 | Invert KFMIOP to produce the torque-to-load lookup table. DS1 scalar mode rescales KFMIRL along its own load axis to the target max load. Motronic has no inverse map. |
 | **[KFZWOP](documentation/me7-calibration-guide.md#kfzwop-optimal-ignition-timing)** | All | Extrapolate optimal ignition timing to the new load range. Check the output: extrapolation doesn't know about detonation. You do. Named KFZWOPT on Motronic. |
 | **[KFZW/2](documentation/me7-calibration-guide.md#kfzw2-ignition-timing)** | All | Extrapolate ignition timing to the new load range. On MED17 with DS1, supports multi-switch mode across all 20 fuel-blend slots (`Gasoline 0..9`, `Ethanol 0..9`) and rescales them simultaneously. |
+
+#### Boost
+
+| Tab | ECU families | Description |
+|------|:--------:|-------------|
+| **[Signal Chain](documentation/me7-calibration-guide.md#optimizer)** | ME7, MED17, MED9 | Read the WOT logs, find the link from requested load to boost and load reached to fix first, and write what the step pages calculate, together. [How Signal Chain works](#how-signal-chain-works). |
+| **[PLSOL](documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion)** | ME7, MED17, MED9 | Pressure ↔ load ↔ airflow ↔ horsepower sanity check calculator, with a WOT log overlay: actual data points from the revision's logs on the chart, and automatic KFURL auto-fill (ME7) or `fupsrls_w` extraction (MED17). |
 | **[KFVPDKSD](documentation/me7-calibration-guide.md#kfvpdksd-throttle-transition)** | ME7, MED9 | Calculate throttle-to-boost handoff pressure ratios from logged data. Named KFVPDKLD on MED9. |
-| **[Alpha-N](documentation/me7-calibration-guide.md#wdkugdn-throttle-body-choke-point)** | ME7, MED9, Motronic | Calculate WDKUGDN, the throttle angle where the pressure ratio `pspvdk` is 0.95, from KFURL, KFPRG, KUMSRL, KLAF and KFWDKMSN with the cam angle from the logs (**not** an alpha-N map; that's BGSRM's job); view KFMSNWDK and KFWDKMSN; and [compare MAF with throttle-model airflow](documentation/me7-calibration-guide.md#alpha-n-calibration--diagnostic-tool), classifying the error as additive, multiplicative or RPM-dependent. |
-| **[VE Model](documentation/me7-calibration-guide.md#ve-model)** | ME7, MED9 | Fit KFURL, KFPRG and KFPBRK to the manifold pressures in your logs and write the ones that changed together. |
 | **[LDRPID](documentation/me7-calibration-guide.md#ldrpid-feed-forward-pid)** | All | Generate feed-forward PID linearization (KFLDRL/KFLDIMX) from WOT logs. One of the highest-value calibrations you can do, stock or modified. |
 | **[Intake Temp](documentation/me7-calibration-guide.md#intake-temp-beta)** | ME7 | Beta. Load and boost by intake air temperature (KFTARX, LDIATA, KFLDRL, FWFTBRTA) from the ECU's own model and full-pedal logs. Cold air adds the load that the same boost fills, up to the peak load, knock, injector and compressor limits. |
-| **[MAP Sensor and Limit Maps](documentation/me7-calibration-guide.md#limits--map-beta)** | ME7 | Beta. MAP sensor linearization (DSLGRAD / DSLOFS, with 5120 mode for 3 to 5 bar sensors) on Air Model; boost limit, protection and WOT fueling tables under Tools → Limit Maps. Cross-check the result in your editor and on low-boost logs before full-boost pulls. |
 
 </details>
 
@@ -660,14 +678,16 @@ KP files available from https://files.s4wiki.com/defs/ can be used alongside the
 
 </details>
 
-### How the Optimizer works
+<a id="how-the-optimizer-works"></a>
+
+### How Signal Chain works
 
 <details>
 <summary>The three phases, sensor saturation detection and how to iterate</summary>
 
 **Signal Chain** (formerly the Optimizer screen) is where MxT goes from "useful calculator" to "how did we live without this."
 
-It analyzes WOT (Wide Open Throttle) logs and recommends corrections to the torque, boost control and volumetric efficiency maps so that **actual pressure tracks pssol** (requested pressure) and **actual load tracks LDRXN** (maximum specified load).
+It analyzes WOT (Wide Open Throttle) logs and recommends corrections to the torque, boost control and volumetric efficiency maps so that **actual pressure tracks pssol** (requested pressure) and **actual load tracks the target load** the file holds (LDRXN on ME7 and MED9; on MED17 the lower of its torque and temperature limits).
 
 The core philosophy is that ME7's internal physical model — converting between pressure and load via KFURL and KFPBRK — is mathematically sound. If the base maps are calibrated correctly, the ECU's requested values should match reality (barring mechanical limitations such as turbo overspooling, knock limiting, boost leaks, etc.). When there is a discrepancy, the analysis identifies exactly *where* the error is and each step page calculates the map change. The model works — you just have to give it the right numbers.
 
@@ -693,12 +713,12 @@ MED17 does not use KFPBRK — it has an adaptive volumetric efficiency model (`f
 
 #### Phase 3: Intervention Check (Torque Limiters)
 
-Sometimes LDRXN won't be reached because a torque monitor or intervention is secretly capping the request before it ever reaches the boost controller. These are the invisible walls that make you think your boost control is broken when it's actually working perfectly — it's just being told to target less than you think.
+Sometimes the target load won't be reached because a torque monitor or intervention is secretly capping the request before it ever reaches the boost controller. These are the invisible walls that make you think your boost control is broken when it's actually working perfectly — it's just being told to target less than you think.
 
 **Algorithm:**
 
-1. Compare `rlsol_w` (the final load request) against the file's LDRXN at that engine speed
-2. If `rlsol_w < LDRXN × 0.95` during WOT, flag **Torque Intervention Detected**
+1. Compare `rlsol_w` (the final load request) against the file's target load at that engine speed
+2. If `rlsol_w < target × 0.95` during WOT from 3500 rpm, count the row as held back on the **Torque** link
 3. If `pvdks_w` consistently falls more than 50 mbar below `pssol_w`, flag a **Boost Target Not Reached** warning
 
 #### Sensor Voltage Saturation Detection (ME7)
