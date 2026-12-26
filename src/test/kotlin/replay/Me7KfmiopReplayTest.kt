@@ -92,7 +92,11 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
             onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
             // 100 % torque stood for 212.93 % load and now for 244.21 %, rl of 2550 mbar: x 0.872, and 600 Nm / 0.872 = 688.
-            onNodeWithText("Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.872, MDNORM 600 → 690 Nm.", substring = true).assertExists()
+            val question = "Are you sure you want to write KFMIOP, KFMIRL, KFMDS, KFMRES, KFMRESK, KFDMDARO, KFDMDADP, MDNORM, " +
+                "KFMI_UM, KFZWOP, KFZWOP2, KFZW and KFZW2 to the binary? Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and " +
+                "KFDMDADP × 0.872, MDNORM 600 → 690 Nm. KFMI_UM (50 cell(s)) updates with KFMIOP."
+            val asked = with(TunerSession404e) { allTexts() }
+            assertTrue(question in asked, "the question: ${asked.filter { "to the binary" in it }}")
             onNodeWithTag("shared-axis-warning").assertExists()
             val affected = nodeText("shared-axis-affected-list")
             assertTrue(
