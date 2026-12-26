@@ -201,7 +201,7 @@ The **FKKVS** sub-tab bins the closed-loop trims of the revision's logs (`fr_w` 
 1. Import closed-loop logs that carry `nmot`, `ti_b1` and `fr_w` (and `fra_w` when you log it). The logs for [Closed Loop MLHFM](#closed-loop-mlhfm) do, as long as injector on-time is logged too
 2. Open the **Fueling** tab → **FKKVS** sub-tab
 3. Adjust **Min Samples/Cell**, **Threshold (±%)** and **Damping** if the defaults do not suit your data
-4. Compare **FKKVS (Current BIN)** with **FKKVS (Proposed)**
+4. Compare **FKKVS (Original)** with **FKKVS (Calculated, Editable)**. The calculated table appears once the logs have been read; changing a setting reads them again and drops edits made by hand
 5. Write the changed cells with **Write FKKVS (… cells) to Rev. 1**. The axes are left as they are
 
 Some definitions list the injection-time axis with a rounded 0.004 ms per count. The ECU counts in steps of 1/375 ms, so MxT bins the logs on the times the ECU uses, and the axis on this tab reads a third lower than the definition says.
