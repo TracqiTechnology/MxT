@@ -154,7 +154,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `target change writes KFMIOP and KFZWOP together and Keep reverts timing axis leaving KFMIOP untouched`() {
+    fun `Keep ticked after a target, the typed KFZWOP cell is written and KFMIOP stays as it is`() {
         val stock = openMe7()
 
         runReplayUiTest {
@@ -171,7 +171,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             // Keep leaves the KFMIRL write it always had, and no other map.
             assertEquals("Write KFMIRL to Rev. 1", pageWriteLabel())
 
-            // Edit only KFZWOP and write -> KFMIOP remains byte-identical
+            // Type a KFZWOP cell and write
             onNodeWithTag("torque-timing-pill-kfzwop").performClick()
             waitForIdle()
             val cell = onNodeWithTag("kfzwop-calculated-cell-0-0")
@@ -190,6 +190,10 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
         }
 
         val afterKeep = readBinBytes()
+        // The typed 24°, in the counts the definition stores it as.
+        val zwop = map("KFZWOP").z
+        val typed = Math.round((24.0 - zwop.value(0.0)) / (zwop.value(1.0) - zwop.value(0.0)))
+        assertEquals(typed, zwop.raw(afterKeep, 0, 0).toLong(), "the typed KFZWOP cell is in the file")
         for (range in rawIopRanges()) {
             assertContentEquals(
                 stock.copyOfRange(range.first, range.last + 1),

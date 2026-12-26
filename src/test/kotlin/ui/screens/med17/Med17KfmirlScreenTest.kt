@@ -50,7 +50,8 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfmirlScreenConfiguredShowsNoNotConfigured() = runComposeUiTest {
         openKfmirl()
-        onAllNodesWithText("Not configured").assertCountEquals(0)
+        onNodeWithTag("torque-timing-map-plate").assertExists()
+        onAllNodesWithText("is not in this definition", substring = true).assertCountEquals(0)
     }
 
     @Test

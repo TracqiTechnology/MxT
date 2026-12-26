@@ -49,7 +49,8 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfmiopScreenConfiguredShowsNoNotConfigured() = runComposeUiTest {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
-        onAllNodesWithText("Not configured").assertCountEquals(0)
+        onNodeWithTag("torque-timing-map-plate").assertExists()
+        onAllNodesWithText("is not in this definition", substring = true).assertCountEquals(0)
     }
 
     @Test

@@ -38,7 +38,8 @@ class Med17KfzwopScreenTest : Med17ScreenTestBase() {
             ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP)
         }
 
-        onAllNodesWithText("Not configured").assertCountEquals(0)
+        onNodeWithTag("torque-timing-map-plate").assertExists()
+        onAllNodesWithText("is not in this definition", substring = true).assertCountEquals(0)
     }
 
     @Test
