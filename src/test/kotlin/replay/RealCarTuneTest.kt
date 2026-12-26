@@ -1185,7 +1185,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX") }, "$name: Boost Control's write")
                 val after = bin()
                 val map = table(CalibrationMapSlot.KFLDIMX)
-                proof.wrote("Signal Chain's Boost Control", "KFLDIMX (Signal Chain)", map, before, after, shown, direction = 0)
+                proof.wrote("Signal Chain's Boost Control", "KFLDIMX (Optimizer)", map, before, after, shown, direction = 0)
                 fromLogs(mapOf("KFLDIMX" to map), before, after, throughKfldrl)
                 awaitApp(CalibrationMapSlot.KFLDIMX)
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
@@ -1203,13 +1203,16 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val changed = together.zip(tables).filter { (_, t) -> t.z.values(before) != t.z.values(after) }
             assertEquals(together, changed.map { it.first }, "$name: Signal Chain said '$status', but not every map it offered changed in the BIN")
             for ((key, t) in changed) {
-                proof.wrote("Signal Chain", "${key.uppercase()} (Signal Chain)", t, before, after, direction = 0, shares = tables)
+                proof.wrote("Signal Chain", "${key.uppercase()} (Optimizer)", t, before, after, direction = 0, shares = tables)
                 awaitApp(CalibrationMapSlot.valueOf(key.uppercase()))
             }
             val maps = changed.associate { (key, t) -> key.uppercase() to t }
-            val target = Regex("of the (\\d+(?:\\.\\d+)?) % target").let { r -> allTexts().firstNotNullOfOrNull { r.find(it) } }?.groupValues?.get(1)?.toDouble() ?: fail("$name: Signal Chain names no target load")
+            val target = Regex("of the (\\d+(?:\\.\\d+)?) % target").let { r -> allTexts().firstNotNullOfOrNull { r.find(it) } }?.groupValues?.get(1) ?: fail("$name: Signal Chain names no target load")
             if (pair.platform == "MED9") maps["KFMIOP"]?.let { proof.assertRowsScaled("Signal Chain", it, before, after) } // its logs name the requested load differently
-            else if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) oracle.raisedTorque(table(CalibrationMapSlot.KFMIOP), before, after, target)
+            else if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
+                val irl = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.let { table(CalibrationMapSlot.KFMIRL) }
+                oracle.raisedTorque(table(CalibrationMapSlot.KFMIOP), irl, before, after, target)
+            }
             fromLogs(maps, before, after, throughKfldrl)
             maps["KFMIOP"]?.let { proof.assertRowsScaled("Signal Chain", it, before, after) } ?: torqueAtItsCeiling(before)
             maps["KFMIRL"]?.let { proof.inverse("Signal Chain", it, table(CalibrationMapSlot.KFMIOP), after, before) }
@@ -1258,7 +1261,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 .map { it.groupValues[1].toDouble() }.toSet()
             assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDRL") }, "$name: the feed-forward write")
             val after = bin()
-            proof.wrote("Boost Control, feed-forward", "KFLDRL (Signal Chain)", table, before, after, shown, direction = 0)
+            proof.wrote("Boost Control, feed-forward", "KFLDRL (Optimizer)", table, before, after, shown, direction = 0)
             oracle.feedForward(table, table(CalibrationMapSlot.KFLDIMX), before, after, named)
             awaitApp(CalibrationMapSlot.KFLDRL)
         }

@@ -6,7 +6,8 @@ package replay
  * header row, keeps the rows with wdkba >= 80 whose required columns parse, and counts):
  *
  *   WOT row          wdkba >= 80, every column the Optimizer needs present and numeric
- *   Torque           applies at nmot >= 3500 (M rows); not OK: rlsol_w < 0.95 * 191   (LDRXN default 191 %)
+ *   Torque           applies at nmot >= 3500 (M rows); not OK: rlsol_w < 0.95 * the row's target
+ *                    (ME7: the file's LDRXN at the row's rpm, 137.2185 % on average over the 1488 rows)
  *   Boost            applies on every WOT row (both pressures are numbers);
  *                    ME7:   not OK: pssol_w - pvdks_w > 50 mbar
  *                    MED17: not OK: |pvds_w - pvdg1_w| > 30 mbar                 (psrg_w when the log has no pvdg1_w)
@@ -16,7 +17,7 @@ package replay
  *
  * ── 551M, log_typical_20180722_131032 (778 WOT rows) + log_typical_20200922_105012 (710) ─────────
  *   1488 rows; log_typical_20190105_094614 has no pssol_w and adds none.
- *   Torque: 456 rows at nmot >= 3500 (of 1488); not OK 23 + 46 = 69 -> 387 / 456 = 84.87 %  -> 85
+ *   Torque: 456 rows at nmot >= 3500 (of 1488); not OK 6             -> 450 / 456 = 98.68 %  -> 99
  *   Boost : 1488 rows; not OK 762 + 625 = 1387                      -> 101 / 1488 = 6.79 %  -> 7
  *   mean rl_w 121.7568 -> "121.8"  (mean rl, which the other checks use, is 112.54)
  *   These logs carry both rl and rl_w, so the VE card's logged series and finding name rl, the column
@@ -27,14 +28,14 @@ package replay
  *
  * ── 404E, 2023-05-19_21.31.12 (208 WOT rows) + 2024-10-25_17.50.39 (376) ─────────────────────────
  *   584 rows; both logs have pvdg1_w.
- *   Torque: 540 rows at nmot >= 3500; not OK 1 + 2 = 3              -> 537 / 540 = 99.44 %  -> 99
+ *   Torque and headline target: per tune, see MED17_STOCK, MED17_TUNED and MED17_STAGE4 below.
  *   Boost : 584 rows; not OK 118 + 199 = 317 (|pvds_w - pvdg1_w| > 30) -> 267 / 584 = 45.72 % -> 46
  *   mean rl_w 226.1270 -> "226.1"; rpm 2365 .. 7841
  *   mean pvds_w 2724.6055, mean pvdg1_w 2544.5929
  *   first row of 2023-05-19_21.31.12: nmot 2583, rlsol_w 234.28, pvds_w 2489.84, pvdg1_w 1158.28
  *
  * ── 404E, the 2023-05-19_21.31.12 log alone, its pvdg1_w column removed (208 WOT rows) ───────────
- *   Torque: 189 rows at nmot >= 3500; not OK 1                      -> 188 / 189 = 99.47 %  -> 99
+ *   Torque: see MED17_PSRG below.
  *   Boost : 208 rows; not OK 195 (psrg_w)                           -> 13 / 208 = 6.25 %    -> 6
  *   mean rl_w 220.8436 -> "220.8"; mean pvds_w 2619.7446, mean psrg_w 2475.2193
  *   first row: pvds_w 2489.84, psrg_w 1152.66
@@ -84,7 +85,9 @@ object OptimizerChain {
         val plsolPercent: Int = 0,
         val plsolOff: Int = 0,
         val vePercent: Int = 0,
-        val veOff: Int = 0
+        val veOff: Int = 0,
+        /** The rows the Torque card counts apart: they ask for less than another limit than torque's allows. */
+        val torqueBesides: String? = null
     ) {
         val plsolCard get() = "$plsolPercent % of $wotRows rows OK"
         val plsolFinding get() = "$plsolOff of $wotRows WOT rows have a simulated pssol more than 30 mbar from the logged one."
@@ -97,17 +100,17 @@ object OptimizerChain {
     val ME7 = Expect(
         label = "551M",
         wotRows = 1488,
-        headline = "Average load reached 121.8 % of the 191 % target",
+        headline = "Average load reached 121.8 % of the 137.2 % target",
         nodes = listOf("LDRXN", "rlsol", "pssol", "pvdks_w", "rl_w"),
-        torquePercent = 85,
+        torquePercent = 99,
         torqueRows = 456,
-        torqueFinding = "69 of 456 WOT rows at or above 3500 rpm have rlsol below 95 % of LDRXN (191 %).",
+        torqueFinding = "6 of 456 WOT rows at or above 3500 rpm have rlsol below 95 % of LDRXN.",
         boostPercent = 7,
         boostRows = 1488,
         firstLimit = "MAF Sensor: OK · 509 g/s peak",
         boostFinding = "1387 of 1488 WOT rows have pvdks_w more than 50 $TOLERANCE_NOTE below pssol_w.",
         torquePlots = listOf(
-            Plot("LDRXN target", 2, 191.0, 1320.0 to 191.0),
+            Plot("LDRXN target", 1488, 137.2185),
             Plot("rlsol", 1488, 147.7358, 1880.0 to 73.7344)
         ),
         boostPlots = listOf(
@@ -121,20 +124,25 @@ object OptimizerChain {
         veOff = 984
     )
 
-    val MED17_PVDG1 = Expect(
-        label = "404E",
+    /**
+     * MED17 judges torque against the map slot the logs ran (Gasoline 2 for both logs together, 376 of 584 rows):
+     * per row the lower of KFRLXTSRN and the torque limit through KFMIRL, at the row's rpm, gear and intake
+     * temperature. Below KFRLXTSRN alone a row is counted apart, not held back.
+     */
+    val MED17_STOCK = Expect(
+        label = "404E stock",
         wotRows = 584,
-        headline = "Average load reached 226.1 % of the 191 % target",
-        nodes = listOf("LDRXN", "rlsol", "pvds_w", "pvdg1_w", "rl_w"),
+        headline = "Average load reached 226.1 % of the 188.1 % target",
+        nodes = listOf("Target", "rlsol", "pvds_w", "pvdg1_w", "rl_w"),
         torquePercent = 99,
         torqueRows = 540,
-        torqueFinding = "3 of 540 WOT rows at or above 3500 rpm have rlsol below 95 % of LDRXN (191 %).",
+        torqueFinding = "3 of 540 WOT rows at or above 3500 rpm have rlsol below 95 % of the target load.",
         boostPercent = 46,
         boostRows = 584,
         firstLimit = null,
         boostFinding = "317 of 584 WOT rows have pvdg1_w more than 30 $TOLERANCE_NOTE from pvds_w.",
         torquePlots = listOf(
-            Plot("LDRXN target", 2, 191.0, 2365.0 to 191.0),
+            Plot("Target load", 584, 188.1161, 2583.0 to 204.1769012240259),
             Plot("rlsol", 584, null, 2583.0 to 234.28)
         ),
         boostPlots = listOf(
@@ -143,19 +151,65 @@ object OptimizerChain {
         )
     )
 
+    /** Stages 1 to 3: every row from 3500 rpm asks for less than KFRLXTSRN allows, so torque has no row to check. */
+    val MED17_TUNED = Expect(
+        label = "404E tuned",
+        wotRows = 584,
+        headline = "Average load reached 226.1 % of the 300 % target",
+        nodes = MED17_STOCK.nodes,
+        torquePercent = 0,
+        torqueRows = 0,
+        torqueFinding = "",
+        torqueBesides = "540 of 540 WOT rows ask for less than KFRLXTSRN allows",
+        boostPercent = 46,
+        boostRows = 584,
+        firstLimit = null,
+        boostFinding = MED17_STOCK.boostFinding,
+        torquePlots = emptyList(),
+        boostPlots = MED17_STOCK.boostPlots
+    )
+
+    val MED17_STAGE4 = Expect(
+        label = "404E Stage 4",
+        wotRows = 584,
+        headline = "Average load reached 226.1 % of the 400.0 % target",
+        nodes = MED17_STOCK.nodes,
+        torquePercent = 0,
+        torqueRows = 0,
+        torqueFinding = "",
+        torqueBesides = MED17_TUNED.torqueBesides,
+        boostPercent = 46,
+        boostRows = 584,
+        firstLimit = null,
+        boostFinding = MED17_STOCK.boostFinding,
+        torquePlots = emptyList(),
+        boostPlots = MED17_STOCK.boostPlots
+    )
+
+    fun med17(pair: OptimizerW9.Pair) = when (pair.label) {
+        "404E stock" -> MED17_STOCK
+        "404E Stage 4" -> MED17_STAGE4
+        else -> MED17_TUNED
+    }
+
+    /** The first log alone ran Ethanol 1: 208 rows, 189 of them from 3500 rpm, 10 below KFRLXTSRN alone. */
     val MED17_PSRG = Expect(
         label = "404E without pvdg1_w",
         wotRows = PVDG1_ROWS,
-        headline = "Average load reached 220.8 % of the 191 % target",
-        nodes = listOf("LDRXN", "rlsol", "pvds_w", "psrg_w", "rl_w"),
-        torquePercent = 99,
-        torqueRows = 189,
-        torqueFinding = "1 of 189 WOT rows at or above 3500 rpm have rlsol below 95 % of LDRXN (191 %).",
+        headline = "Average load reached 220.8 % of the 213.3 % target",
+        nodes = listOf("Target", "rlsol", "pvds_w", "psrg_w", "rl_w"),
+        torquePercent = 100,
+        torqueRows = 179,
+        torqueFinding = "No other WOT row at or above 3500 rpm has rlsol below 95 % of the target load.",
+        torqueBesides = "10 of 189 WOT rows ask for less than KFRLXTSRN allows",
         boostPercent = 6,
         boostRows = 208,
         firstLimit = null,
         boostFinding = "195 of 208 WOT rows have psrg_w more than 30 $TOLERANCE_NOTE from pvds_w.",
-        torquePlots = listOf(Plot("rlsol", 208, null, 2583.0 to 234.28)),
+        torquePlots = listOf(
+            Plot("Target load", 208, 213.2909, 2583.0 to 300.0),
+            Plot("rlsol", 208, null, 2583.0 to 234.28)
+        ),
         boostPlots = listOf(
             Plot("pvds_w (requested)", 208, 2619.7446, 2583.0 to 2489.84),
             Plot("psrg_w (actual)", 208, 2475.2193, 2583.0 to 1152.66)

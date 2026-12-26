@@ -11,6 +11,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -324,6 +326,68 @@ class OptimizerChainReplayTest {
         }
     }
 
+    /**
+     * 404E Stage 4's logs would need more than 100 % duty, so Feed-forward is refused. Signal Chain keeps the Boost
+     * Control row, unticked and disabled, with the refusal Boost Control shows.
+     */
+    @Test
+    @RequiresPrivateTestData
+    fun `404E Stage 4 with Feed-forward refused keeps a disabled Boost Control row with Boost Control's words`() {
+        val pair = OptimizerW9.med17Pairs.single { it.label == "404E Stage 4" }
+        val file = PrivateTestData::file
+        var logs: File? = null
+        var session: ReplaySession? = null
+        try {
+            OptimizerW9Interactions.withDefaultParameters {
+                val open = DraftSessions.open(file(pair.xdf), file(pair.bin), family = pair.platform).also { session = it }
+                applyProfile(pair)
+                val stock = open.bytes()
+                logs = OptimizerW9Interactions.logDirectory(pair.logs.map(file))
+                OptimizerW9Interactions.openCarWithLogs(logs!!)
+                runReplayUiTest(testTimeout = 10.minutes) {
+                    fun press(tag: String) = with(OptimizerW9Interactions) {
+                        onNodeWithTag(tag).scrolledToIfScrollable().performClick()
+                    }
+                    setContent { App(open.fixture, pair.platform) }
+                    showSignalChain()
+                    fun boostRow() = textUnder("sc-maps-BOOST") to textUnder("sc-reason-BOOST")
+                    waitUntil("the band has a Boost Control row", timeoutMillis = 120_000) {
+                        count("sc-tick-BOOST") == 1 && count("sc-analysing") == 0
+                    }
+                    val before = boostRow()
+
+                    press("sc-strategy-feed-forward")
+                    waitUntil("the band says why Feed-forward is refused", timeoutMillis = 120_000) {
+                        "more than 100 % duty" in textUnder("sc-reason-BOOST").orEmpty()
+                    }
+                    val reason = checkNotNull(textUnder("sc-reason-BOOST"))
+                    assertTrue("more than 100 % duty" in reason && " rpm (" in reason, reason)
+                    assertEquals(0, count("sc-maps-BOOST"), "a refused step names no map")
+                    onNodeWithTag("sc-tick-BOOST").assertIsOff().assertIsNotEnabled()
+
+                    openBoost("KFLDRL")
+                    waitUntil("Boost Control shows its refusal", timeoutMillis = 120_000) {
+                        textUnder("ldrpid-kfldrl-note") != null
+                    }
+                    assertEquals(textUnder("ldrpid-kfldrl-note"), reason, "the words are Boost Control's")
+
+                    showSignalChain()
+                    press("sc-strategy-bosch-pid")
+                    waitUntil("the Boost Control row is as before", timeoutMillis = 120_000) {
+                        boostRow() == before
+                    }
+                    assertTrue(stock.contentEquals(open.bytes()), "nothing was written")
+                }
+            }
+        } finally {
+            try {
+                session?.close()
+            } finally {
+                logs?.deleteRecursively()
+            }
+        }
+    }
+
     @Test
     fun `MED9 shows its chain without logs and Motronic says it has none`() {
         try {
@@ -402,7 +466,7 @@ class OptimizerChainReplayTest {
      * and the reopen.
      */
     private fun feedForwardChainSession(pair: OptimizerW9.Pair, file: (String) -> File) {
-        val expect = OptimizerChain.MED17_PVDG1
+        val expect = OptimizerChain.med17(pair)
         val snapshots = Files.createTempDirectory("mxt-chain-ff").toFile()
         var logs: File? = null
         var session: ReplaySession? = null
@@ -486,7 +550,7 @@ class OptimizerChainReplayTest {
      * KFLDRL and not KFLDIMX, only KFLDRL and torque bytes change, and the choice survives a restart.
      */
     private fun feedForwardChainWriteSession(pair: OptimizerW9.Pair, file: (String) -> File) {
-        val expect = OptimizerChain.MED17_PVDG1
+        val expect = OptimizerChain.med17(pair)
         var logs: File? = null
         var session: ReplaySession? = null
         try {
@@ -564,7 +628,7 @@ class OptimizerChainReplayTest {
     }
 
     private fun session(pair: OptimizerW9.Pair, file: (String) -> File) {
-        val expect = if (pair.platform == EcuPlatform.MED17) OptimizerChain.MED17_PVDG1 else OptimizerChain.ME7
+        val expect = if (pair.platform == EcuPlatform.MED17) OptimizerChain.med17(pair) else OptimizerChain.ME7
         val snapshots = Files.createTempDirectory("mxt-chain").toFile()
         var logs: File? = null
         var session: ReplaySession? = null
@@ -618,7 +682,7 @@ class OptimizerChainReplayTest {
                     // written, not refused ("Refusing to write 'KFMIOP' ... 100.00641").
                     val offered = offeredExports()
                     if (pair.platform == EcuPlatform.ME7) {
-                        assertEquals(listOf("kfmiop", "kfmirl", "kfpbrk", "kfldimx"), offered, "maps offered")
+                        assertEquals(listOf("kfmiop", "kfmirl", "kfurl", "kfpbrk", "kfldimx"), offered, "maps offered")
                         uncheckExport("kfpbrk")
                         assertEquals(OptimizerW9.written(3), exportSelected(3), "status of the write of KFMIOP, KFMIRL and KFLDIMX")
                     } else {
@@ -638,7 +702,7 @@ class OptimizerChainReplayTest {
                     ) else OptimizerKfmiopWrites.torqueRegions()
                     val outside = SweepOracles.nonChecksumChangedOffsets(stock, written)
                         .filter { at -> at !in pair.z until pair.z + OptimizerW9.Z_BYTES && torque.none { at in it } }
-                    assertTrue(outside.isEmpty(), "the write changed ${outside.size} bytes outside KFLDIMX, KFMIOP and KFMIRL z")
+                    assertTrue(outside.isEmpty(), "the write changed ${outside.size} bytes outside KFLDIMX, KFMIOP and KFMIRL z (KFURL and KFPBRK included)")
                     assertTrue(ReplayOracles.changedOffsets(stock, written).isNotEmpty(), "the write changed nothing")
 
                     // ── The app re-parses the draft's BIN and shows the written words ──
@@ -686,7 +750,9 @@ class OptimizerChainReplayTest {
         }
         check("headline", expect.headline, textOfTag("sc-headline"))
         check("nodes", expect.nodes, nodes())
-        check("Torque % of rows OK", okText(expect.torquePercent, expect.torqueRows), cardText("sc-ok-TORQUE"))
+        val torqueCard = if (expect.torqueRows == 0) "No rows to check" else okText(expect.torquePercent, expect.torqueRows)
+        check("Torque % of rows OK", torqueCard, cardText("sc-ok-TORQUE"))
+        check("Torque rows counted apart", expect.torqueBesides, cardText("sc-besides-TORQUE"))
         check("Boost % of rows OK", okText(expect.boostPercent, expect.boostRows), cardText("sc-ok-BOOST"))
 
         // Torque is at 80 % or more: no kicker. Boost is below: the only MED17 link to fix is "Fix first".
@@ -707,9 +773,13 @@ class OptimizerChainReplayTest {
             check("MAF warnings", emptyList<String>(), warnings.filter { "MAF" in it })
         }
 
-        selectLink("TORQUE")
-        check("Torque finding", expect.torqueFinding, textOfTag("sc-finding"))
-        plotProblems(expect, expect.torquePlots, problems)
+        if (expect.torqueRows == 0) {
+            check("Torque has no rows to show", 0, count("sc-rows-TORQUE"))
+        } else {
+            selectLink("TORQUE")
+            check("Torque finding", expect.torqueFinding, textOfTag("sc-finding"))
+            plotProblems(expect, expect.torquePlots, problems)
+        }
         selectLink("BOOST")
         check("Boost finding", expect.boostFinding, textOfTag("sc-finding"))
         plotProblems(expect, expect.boostPlots, problems)
