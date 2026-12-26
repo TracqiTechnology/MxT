@@ -26,6 +26,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import data.project.Car
+import ui.screens.projects.definitionsFromFile
+import ui.screens.projects.ImportBinDialog
+import java.io.File
+import di.rememberAppProjectRepository
 import di.rememberLogPlotterViewModel
 import domain.model.logplotter.*
 import domain.model.optimizer.PullSegmenter.PullQuality
@@ -65,9 +69,40 @@ fun LogPlotterScreen(
 ) {
     val tq = TqTheme.colors
     val fileChooser = LocalFileChooser.current
+    val projectRepo = rememberAppProjectRepository()
     val vm = rememberLogPlotterViewModel()
     vm.bindCar(car, initialLogId)
     val state by vm.uiState.collectAsState()
+    var importingBin by remember(car.id) { mutableStateOf<File?>(null) }
+    var importError by remember(car.id) { mutableStateOf<String?>(null) }
+
+    // The same import dialog as Revisions: name, date, whether it is on the car, and its definition.
+    importingBin?.let { file ->
+        val library = remember(car) { car.effectiveLibrary() }
+        ImportBinDialog(
+            file = file,
+            library = library,
+            initialDefinitionId = library.firstOrNull {
+                it.definitions.normalized() == car.definitions.normalized()
+            }?.id,
+            onAddDefinition = {
+                fileChooser.open("Add definition file", { name ->
+                    name.endsWith(".xdf", true) || name.endsWith(".kp", true) || name.endsWith(".a2l", true)
+                })?.let { picked ->
+                    runCatching { projectRepo.addDefinition(car.id, definitionsFromFile(picked)) }
+                        .onFailure { importError = "Could not add ${picked.name}: ${it.message}" }
+                        .getOrNull()
+                }
+            },
+            onDismiss = { importingBin = null },
+            onImport = { name, flashed, onTheCar, definitionId ->
+                importError = runCatching {
+                    projectRepo.importRevision(car.id, file, name, flashed, onTheCar, definitionId = definitionId)
+                }.exceptionOrNull()?.let { "Could not import ${file.name}: ${it.message}" }
+                importingBin = null
+            },
+        )
+    }
 
     // Entity colors ordered for maximum contrast on dark & light backgrounds (Amber, Blue, Lime, Violet, Mint, Pink)
     val entityPalette = remember(tq) {
@@ -247,6 +282,10 @@ fun LogPlotterScreen(
                 }
                 vm.addFilesToCohort(cohortId, picked)
             },
+            onImportBin = if (car.revisions.isEmpty()) {
+                { fileChooser.open("Import BIN", { it.endsWith(".bin", ignoreCase = true) })?.let { importingBin = it } }
+            } else null,
+            importBinError = importError,
         )
 
         // ── Main Workspace + Floating Dyno Setup Slide-Over ──────────────

@@ -98,8 +98,6 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         const val ME7_KP_16BIT = "example/me7/s4/8D0907551M-0002 (16Bit KFZW).kp"
         const val DAMOS = "example/me7/damos/C22mb31g.dam"
 
-        /** Position of the KFZW row among the ME7 Configuration screen's "Select Definition" buttons. */
-        const val ME7_KFZW_ROW = 5
         const val ITEM = "map-picker-item-"
         const val ROW_NAME = "config-map-row-name-"
         const val KFZW_REASON = "config-map-row-reason-KFZW"
@@ -165,7 +163,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         val vm = ConfigurationViewModel(session)
         try {
             fun kfzwRow() = vm.uiState.value.mapRows.single { it.slotId == slot }
-            assertEquals("Undefined", kfzwRow().selectedName, "nothing is read yet")
+            assertEquals("Not found", kfzwRow().selectedName, "nothing is read yet")
 
             val workspaceUpdate = Thread { workspace.updateState { it.copy(openCarVin = "WAUZZZ8D01A000001") } }
             held.set(workspaceUpdate)
@@ -286,7 +284,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
                     ConfigurationW6.resetPreferences()
                     waitForIdle()
                     openFiles(EcuPlatform.ME7, second)
-                    assertEquals("Not loaded", tagText("config-file-name-xdf"), "no XDF is open")
+                    assertEquals(second.def.name, tagText(setupFileNameTag("kp")), "no XDF is open")
                     openPicker("KFZW")
                     val listed = pickerNames()
                     closePicker()
@@ -333,8 +331,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
             assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
             app(FakeFileChooser()) {
                 openRail("Setup")
-                onAllNodes(hasText("Select Definition") and hasClickAction())[ME7_KFZW_ROW]
-                    .performScrollTo().performClick()
+                onNodeWithTag("config-map-select-KFZW").performScrollTo().performClick()
                 waitForIdle()
                 onNodeWithText("Select KFZW").assertExists()
                 onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement("")
@@ -427,8 +424,8 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         forgetBin(s)
         app(chooser) {
             openRail("Setup")
-            assertEquals(opened.def.name, tagText("config-file-name-${opened.kind}"), "the ${opened.kind} card after reopening")
-            assertEquals("Not loaded", tagText("config-file-name-bin"), "the BIN card before the BIN is opened again")
+            assertEquals(opened.def.name, tagText(setupFileNameTag(opened.kind)), "the ${opened.kind} card after reopening")
+            assertEquals("Not loaded", tagText(setupFileNameTag("bin")), "the BIN card before the BIN is opened again")
             openCard("bin", opened.bin)
             s.awaitShownMatchesDisk()
             waitFor(10_000) { textsByTag(ROW_NAME) == configured }
@@ -482,7 +479,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         // The platform's default profile applies itself once both files are in.
         val applied = waitFor(60_000) {
             if (platform == EcuPlatform.MOTRONIC) opened.session.fixture.findMap(CalibrationMapSlot.MLHFM) != null
-            else rowNames().any { it != "Undefined" }
+            else rowNames().any { it != "Not found" }
         }
         assertTrue(
             applied,
@@ -493,9 +490,9 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.openCard(kind: String, file: File) {
-        onNodeWithTag("config-file-open-$kind").performScrollTo().performClick()
+        onNodeWithTag(setupOpenTag(kind)).performScrollTo().performClick()
         waitForIdle()
-        assertEquals(file.name, tagText("config-file-name-$kind"), "the $kind card after opening")
+        assertEquals(file.name, tagText(setupFileNameTag(kind)), "the $kind card after opening")
     }
 
     // ── the map definitions and the picker ────────────────────────────────
@@ -514,7 +511,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     private fun ComposeUiTest.assertConfiguredCount() {
         val rows = rowNames()
         assertEquals(
-            "Map Definitions (${rows.count { it != "Undefined" }} of ${rows.size} configured)",
+            "${rows.count { it != "Not found" }} of ${rows.size} configured",
             tagText("config-map-count")
         )
     }

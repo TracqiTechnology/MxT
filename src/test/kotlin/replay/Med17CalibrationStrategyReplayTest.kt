@@ -221,7 +221,7 @@ class Med17CalibrationStrategyReplayTest : ProjectReplayTest() {
             assertEquals(Car.NO_PROFILE, fixture.openCar!!.profileName)
             val replacement = File(bin.parentFile, "404E_normal.xdf").copyTo(File(tempDir(), "new-404E.xdf"))
             chooser.queueOpen(replacement)
-            click("config-file-open-xdf")
+            click(setupOpenTag("xdf"))
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.openCar?.definitions?.xdf == replacement.absolutePath &&
                     projectFixture!!.tables.isNotEmpty()

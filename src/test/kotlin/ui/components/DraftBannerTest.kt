@@ -1,28 +1,53 @@
 package ui.components
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import data.model.EcuPlatform
+import data.project.Car
+import data.project.CarDefinitions
 import data.project.draft.DraftCar
+import data.project.draft.DraftState
 import data.project.draft.ParentLogs
 import data.project.draft.WriteTarget
 import domain.model.me7.Me7Checksum
+import domain.port.DispatcherProvider
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import replay.FakeFileChooser
 import support.TestCarFixture
 import support.onAllNodesWithTagExists
+import ui.theme.MxTTheme
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -62,6 +87,14 @@ class DraftBannerTest {
     private fun ComposeUiTest.awaitTag(tag: String, present: Boolean = true) =
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists(tag) == present }
 
+    private fun ComposeUiTest.collectedText(tag: String): String {
+        fun own(n: SemanticsNode): String =
+            n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }.orEmpty()
+        fun walk(n: SemanticsNode): String =
+            (listOf(own(n)) + n.children.map(::walk)).filter { it.isNotBlank() }.joinToString(" ")
+        return walk(onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode())
+    }
+
     @Test
     fun `no car shows no bar`() = runComposeUiTest {
         fixture.controller.closeCar()
@@ -78,7 +111,7 @@ class DraftBannerTest {
         onNodeWithText("Create draft from Rev. 0").performClick()
         awaitTag("draft-banner")
         onNodeWithTag("draft-banner-summary").assertExists()
-        onNodeWithText("Rev. 1 DRAFT · From Rev. 0").assertExists()
+        assertEquals("Rev. 1 DRAFT from Rev. 0", collectedText("draft-banner-summary"))
         assertFalse(onAllNodesWithTagExists("draft-bar"))
         val target = fixture.drafts.resolveWriteTarget()
         assertIs<WriteTarget.ToDraft>(target)
@@ -98,7 +131,7 @@ class DraftBannerTest {
         fixture.drafts.create(car); fixture.drafts.open(car)
         setContent { fixture.ProvideKoin { DraftBanner() } }
         awaitTag("draft-banner")
-        onNodeWithText("Rev. 1 DRAFT · From Rev. 0 · Rev. 0's 2 logs loaded").assertExists()
+        assertEquals("Rev. 1 DRAFT from Rev. 0 · Rev. 0's 2 logs loaded", collectedText("draft-banner-summary"))
     }
 
     @Test
@@ -107,7 +140,7 @@ class DraftBannerTest {
         var viewed: Int? = null
         setContent { fixture.ProvideKoin { DraftBanner(onViewRevision = { viewed = it }) } }
         awaitTag("draft-banner")
-        onNodeWithText("View Rev. 0").performClick()
+        onNodeWithTag("draft-view-parent").performClick()
         assertEquals(0, viewed)
     }
 
@@ -138,7 +171,7 @@ class DraftBannerTest {
         assertEquals(1, fixture.controller.draftProjects.onTheCar(car.id))
         onNodeWithText("Create draft from Rev. 1").performClick()
         awaitTag("draft-banner")
-        onNodeWithText("Rev. 2 DRAFT · From Rev. 1").assertExists()
+        assertEquals("Rev. 2 DRAFT from Rev. 1", collectedText("draft-banner-summary"))
     }
 
     @Test
@@ -154,7 +187,7 @@ class DraftBannerTest {
     }
 
     @Test
-    fun `an unreadable draft is reported and offers no create`() = runComposeUiTest {
+    fun `an unreadable draft is reported and offers discard instead of create`() = runComposeUiTest {
         fixture.drafts.create(car)
         File(File(car.dir, "draft"), "draft.json").writeText("{ broken")
         setContent { fixture.ProvideKoin { DraftBanner() } }
@@ -162,6 +195,7 @@ class DraftBannerTest {
         onNodeWithTag("draft-bar-reason").assertExists()
         assertFalse(onAllNodesWithTagExists("draft-create"))
         assertFalse(onAllNodesWithTagExists("draft-continue"))
+        assertTrue(onAllNodesWithTagExists("draft-discard-lost"))
     }
 
     @Test
@@ -177,6 +211,45 @@ class DraftBannerTest {
     }
 
     @Test
+    fun `the bar's checksum fix has written the draft when the click returns, leaving no time for a map write`() {
+        val hold = AtomicBoolean(false)
+        val held = ConcurrentLinkedQueue<Runnable>()
+        val io = object : CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                if (hold.get()) held.add(block) else block.run()
+            }
+        }
+        val dispatchers = object : DispatcherProvider {
+            override val main: CoroutineDispatcher = Dispatchers.Unconfined
+            override val io: CoroutineDispatcher = io
+            override val default: CoroutineDispatcher = Dispatchers.Default
+        }
+        val gated = TestCarFixture(dispatchers = dispatchers)
+        try {
+            val stock = File(gated.root, "stock.bin")
+            File("example/me7/bin/8D0907551M-0002.bin").copyTo(stock)
+            gated.openCar(family = EcuPlatform.ME7, bin = stock, carName = "me7-fix", openDraft = true)
+            val draftBin = (gated.drafts.resolveWriteTarget() as WriteTarget.ToDraft).draft.binFile
+            draftBin.writeBytes(draftBin.readBytes().also { it[0x14500] = (it[0x14500].toInt() xor 0x33).toByte() })
+            assertFalse(Me7Checksum.verifyFile(draftBin).allValid)
+
+            runComposeUiTest {
+                setContent { gated.ProvideKoin { DraftBanner() } }
+                awaitTag("draft-checksum-fix")
+                hold.set(true)
+                onNodeWithTag("draft-checksum-fix").performClick()
+                waitForIdle()
+
+                assertTrue(Me7Checksum.verifyFile(draftBin).allValid, "the fix must not still be pending")
+                hold.set(false)
+                while (true) (held.poll() ?: break).run()
+            }
+        } finally {
+            gated.close()
+        }
+    }
+
+    @Test
     fun `ME7 draft shows valid checksum status, detects corruption, and fixes via banner and finish dialog`() = runComposeUiTest {
         val stockMe7 = File("example/me7/bin/8D0907551M-0002.bin")
         assertTrue(stockMe7.isFile, "Missing ME7 stock fixture")
@@ -186,7 +259,7 @@ class DraftBannerTest {
         setContent { fixture.ProvideKoin { DraftBanner() } }
         awaitTag("draft-banner")
         awaitTag("draft-checksum-status")
-        onNodeWithTag("draft-checksum-status").assertTextEquals("CS 68/68 OK")
+        assertEquals("Checksums OK", collectedText("draft-checksum-status"))
         assertFalse(onAllNodesWithTagExists("draft-checksum-fix"))
 
         // Finish dialog confirms 68/68 valid
@@ -197,17 +270,16 @@ class DraftBannerTest {
         onNodeWithText("Cancel").performClick()
         awaitTag("finish-checksum-status", present = false)
 
-        // Corrupt a calibration byte externally & trigger recomposition by creating a fresh banner session
+        // Corrupt a calibration byte externally & open a fresh session to observe bad checksums in the banner
         val mutated = draftBin.readBytes().also { it[0x14500] = (it[0x14500].toInt() xor 0x33).toByte() }
         draftBin.writeBytes(mutated)
         assertFalse(Me7Checksum.verifyFile(draftBin).allValid)
-        // Re-open the draft via a second draft-car session to observe fresh bad state in the banner
         fixture.openCar(family = EcuPlatform.ME7, bin = draftBin, carName = "me7-bad", openDraft = true)
         val badDraftBin = (fixture.drafts.resolveWriteTarget() as WriteTarget.ToDraft).draft.binFile
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists("draft-checksum-fix") }
-        onNodeWithTag("draft-checksum-status").assertTextEquals("CS 2 bad")
+        assertEquals("2 of 68 checksums to fix", collectedText("draft-checksum-status"))
 
-        // Fix via FinishDraftDialog button, then Cancel and verify banner updates to CS 68/68 OK!
+        // Fix via FinishDraftDialog button, then Cancel and verify banner updates to Checksums OK!
         onNodeWithText("Finish Rev. 1").performClick()
         awaitTag("finish-checksum-fix")
         onNodeWithTag("finish-checksum-status").assertTextContains("ME7 checksums invalid (2/68", substring = true)
@@ -217,17 +289,17 @@ class DraftBannerTest {
         assertTrue(Me7Checksum.verifyFile(badDraftBin).allValid)
         onNodeWithText("Cancel").performClick()
         awaitTag("finish-checksum-status", present = false)
-        onNodeWithTag("draft-checksum-status").assertTextEquals("CS 68/68 OK")
+        waitUntil(timeoutMillis = 5_000) { collectedText("draft-checksum-status") == "Checksums OK" }
         assertFalse(onAllNodesWithTagExists("draft-checksum-fix"))
 
-        // Also test direct 1-click Fix CS button in the banner itself
+        // Also test direct 1-click Fix link in the banner itself
         val badBin2 = File(root, "me7-bad2.bin").also { it.writeBytes(mutated) }
         fixture.openCar(family = EcuPlatform.ME7, bin = badBin2, carName = "me7-bad2", openDraft = true)
         val badDraftBin2 = (fixture.drafts.resolveWriteTarget() as WriteTarget.ToDraft).draft.binFile
         awaitTag("draft-checksum-fix")
         onNodeWithTag("draft-checksum-fix").performClick()
         awaitTag("draft-checksum-fix", present = false)
-        onNodeWithTag("draft-checksum-status").assertTextEquals("CS 68/68 OK")
+        waitUntil(timeoutMillis = 5_000) { collectedText("draft-checksum-status") == "Checksums OK" }
         assertTrue(Me7Checksum.verifyFile(badDraftBin2).allValid)
     }
 
@@ -242,7 +314,7 @@ class DraftBannerTest {
 
         setContent { fixture.ProvideKoin { DraftBanner() } }
         awaitTag("draft-checksum-status")
-        onNodeWithTag("draft-checksum-status").assertTextEquals("CS manual")
+        assertEquals("Checksums not updated · run ME7Sum before flashing", collectedText("draft-checksum-status"))
         assertFalse(onAllNodesWithTagExists("draft-checksum-fix"))
 
         onNodeWithText("Finish Rev. 1").performClick()
@@ -251,4 +323,293 @@ class DraftBannerTest {
         onNodeWithTag("finish-checksum-status").assertTextContains("RSA", substring = true)
         assertFalse(onAllNodesWithTagExists("finish-checksum-fix"))
     }
+
+    /** The text of every label under [tag] is drawn in full: nothing clipped or ellipsized. */
+    private fun ComposeUiTest.assertDrawnWhole(tag: String, state: String) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        fun walk(n: SemanticsNode) {
+            n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+            n.children.forEach(::walk)
+        }
+        val node = onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+        runOnIdle { walk(node) }
+        assertTrue(layouts.isNotEmpty(), "$state: $tag has no text")
+        layouts.forEach { layout ->
+            val paragraph = layout.multiParagraph
+            val cut = paragraph.didExceedMaxLines ||
+                (0 until layout.lineCount).any { layout.isLineEllipsized(it) } ||
+                (layout.lineCount == 1 && paragraph.maxIntrinsicWidth > layout.size.width + 1f) ||
+                paragraph.height > layout.size.height + 1f
+            assertFalse(
+                cut,
+                "$state: $tag cuts off \"${layout.layoutInput.text}\" (needs ${paragraph.maxIntrinsicWidth} px, " +
+                    "has ${layout.size.width})",
+            )
+        }
+    }
+
+    private fun ComposeUiTest.widthOf(tag: String): Float =
+        onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
+
+    /** Every one of [tags] that is shown is inside the bar, apart from the others and drawn in full. */
+    private fun ComposeUiTest.assertBarFits(state: String, barWidth: Int, definitionAtLeast: Float, tags: List<String>) {
+        val shown = tags.filter { onAllNodesWithTagExists(it) }
+        val boxes = shown.map { it to onNodeWithTag(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
+        boxes.forEachIndexed { i, (tag, rect) ->
+            assertTrue(rect.width > 1f && rect.height > 1f, "$state: $tag collapsed to $rect")
+            assertTrue(rect.left >= 0f && rect.right <= barWidth + 0.5f, "$state: $tag leaves the $barWidth px bar: $rect")
+            boxes.drop(i + 1).forEach { (other, otherRect) ->
+                assertFalse(rect.overlaps(otherRect), "$state: $tag ($rect) overlaps $other ($otherRect)")
+            }
+        }
+        if ("draft-context-def" in tags) {
+            val width = widthOf("draft-context-def")
+            assertTrue(width >= definitionAtLeast, "$state: the definition has only $width px")
+        }
+        shown.filterNot { it == "draft-context-def" }.forEach { assertDrawnWhole(it, state) }
+    }
+
+    private val openBarTags = listOf(
+        "draft-banner-summary",
+        "draft-context-bin",
+        "draft-context-def",
+        "draft-checksum-status",
+        "draft-checksum-fix",
+        "draft-error",
+        "export-status",
+        "draft-export",
+        "draft-finish",
+    )
+
+    /** A 1100 px window leaves the bar 867 px beside the rail and its divider. */
+    @Test
+    fun `beside the rail at 1100 px the open draft bar keeps every control and message whole`() {
+        val stockMe7 = File("example/me7/bin/8D0907551M-0002.bin")
+        val longXdf = File(root, "8D0907551M-20170411-16bit-kfzw-extra-long-definition-name.xdf").apply {
+            File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(this, overwrite = true)
+        }
+        fun variant(name: String, change: (ByteArray) -> Unit) = File(root, "$name.bin").apply {
+            writeBytes(stockMe7.readBytes().also(change))
+        }
+        val variants = listOf(
+            "checksums OK" to variant("ok") {},
+            "checksums to fix" to variant("bad") { it[0x14500] = (it[0x14500].toInt() xor 0x33).toByte() },
+            "RSA" to variant("rsa") { b -> for (i in 0x1F800 until 0x1F880) b[i] = ((i * 37) and 0x7F).toByte() },
+        )
+
+        variants.forEachIndexed { index, (kind, userBin) ->
+            fixture.openCar(family = EcuPlatform.ME7, bin = userBin, xdf = longXdf, carName = "s4-$index", openDraft = true)
+            var exportWidth = 0f
+            var finishWidth = 0f
+            runDesktopComposeUiTest(width = 1600, height = 160) {
+                setContent { MxTTheme { fixture.ProvideKoin { DraftBanner(onViewRevision = {}) } } }
+                awaitTag("draft-checksum-status")
+                exportWidth = widthOf("draft-export")
+                finishWidth = widthOf("draft-finish")
+            }
+
+            for (dark in listOf(true, false)) {
+                val chooser = FakeFileChooser(saveAnswers = listOf(File(root, "out-$index-$dark.bin"), userBin))
+                runDesktopComposeUiTest(width = 867, height = 160) {
+                    setContent {
+                        MxTTheme(darkTheme = dark) {
+                            CompositionLocalProvider(LocalFileChooser provides chooser) {
+                                fixture.ProvideKoin { DraftBanner(onViewRevision = {}) }
+                            }
+                        }
+                    }
+                    awaitTag("draft-checksum-status")
+                    fun check(step: String) {
+                        val state = "$kind, $step, dark=$dark"
+                        assertBarFits(state, 867, definitionAtLeast = 120f, openBarTags)
+                        assertEquals(exportWidth, widthOf("draft-export"), "$state: Export…")
+                        assertEquals(finishWidth, widthOf("draft-finish"), "$state: Finish")
+                    }
+                    check("no message")
+
+                    onNodeWithTag("draft-export").performClick()
+                    awaitTag("export-status")
+                    assertTrue(collectedText("export-status").startsWith("Exported Rev. 1"), collectedText("export-status"))
+                    check("after an export")
+
+                    onNodeWithTag("draft-export").performClick()
+                    waitUntil(timeoutMillis = 5_000) { "your own files" in collectedText("export-status") }
+                    check("after a refused export")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `beside the rail at 1100 px the read-only bar keeps every control and reason whole`() {
+        val xdf = File(root, "8D0907551M-20170411-16bit-kfzw.xdf").apply { writeText("<XDFFORMAT/>") }
+        fixture.controller.addDefinition(car.id, CarDefinitions(xdf = xdf.absolutePath))
+        fixture.controller.selectActiveDefinition(fixture.openCar!!.definitionLibrary.single().id)
+        val tags = listOf(
+            "draft-bar-state",
+            "draft-context-bin",
+            "draft-context-def",
+            "draft-bar-reason",
+            "draft-mark-flashed",
+            "draft-create",
+            "draft-continue",
+            "draft-discard-lost",
+        )
+        fun check(state: String, expected: String) = runDesktopComposeUiTest(width = 867, height = 160) {
+            setContent { MxTTheme { fixture.ProvideKoin { DraftBanner() } } }
+            awaitTag(expected)
+            assertBarFits(state, 867, definitionAtLeast = 80f, tags.filter { it != "draft-context-def" || onAllNodesWithTagExists(it) })
+        }
+
+        check("no draft", "draft-create")
+
+        fixture.drafts.create(car)
+        fixture.controller.openRevision(0)
+        check("a draft left to continue", "draft-continue")
+
+        val draftBin = File(File(car.dir, "draft"), "R1.bin")
+        draftBin.setWritable(true)
+        assertTrue(draftBin.delete())
+        check("an unreadable draft", "draft-discard-lost")
+    }
+
+    @Test
+    fun `a definition picked in the bar before the first draft is the one the draft opens with`() = runComposeUiTest {
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        val kp = File(root, "added-damos.kp").apply { File("example/me7/kp/8D0907551M-20190711.kp").copyTo(this) }
+        val userBin = File(root, "new-car.bin").apply { File("example/me7/bin/8D0907551M-0002.bin").copyTo(this) }
+        // As New car leaves it: the open BIN is still the picked file, not Rev. 0's copy.
+        val carId = fixture.openCar(family = EcuPlatform.ME7, bin = userBin, xdf = xdf, carName = "new").car.id
+        setContent {
+            CompositionLocalProvider(LocalFileChooser provides FakeFileChooser(openAnswers = listOf(kp))) {
+                fixture.ProvideKoin { DraftBanner() }
+            }
+        }
+        awaitTag("draft-create")
+        onNodeWithTag("draft-context-def").performClick()
+        awaitTag("draft-def-add")
+        onNodeWithTag("draft-def-add").performClick()
+        waitForIdle()
+        onNodeWithTag("draft-create").performClick()
+        awaitTag("draft-banner")
+
+        val car = fixture.controller.cars.value.first { it.id == carId }
+        assertEquals(CarDefinitions(kp = kp.absolutePath).normalized(), car.definitions.normalized())
+    }
+
+    @Test
+    fun `issue 272 - create draft runs on io dispatcher, disables button while in flight, and completes cleanly if disposed`() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        val gatedIo = object : CoroutineDispatcher() {
+            private val delegate = executor.asCoroutineDispatcher()
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                delegate.dispatch(context, Runnable {
+                    started.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                    block.run()
+                })
+            }
+        }
+        val gatedDispatchers = object : DispatcherProvider {
+            override val main: CoroutineDispatcher = Dispatchers.Unconfined
+            override val io: CoroutineDispatcher = gatedIo
+            override val default: CoroutineDispatcher = Dispatchers.Default
+        }
+        val gatedFixture = TestCarFixture(dispatchers = gatedDispatchers)
+        try {
+            val stockBytes = ByteArray(128) { (it * 5).toByte() }
+            val stock = File(gatedFixture.root, "stock.bin").apply { writeBytes(stockBytes) }
+            val opened = gatedFixture.openCar(
+                family = EcuPlatform.MED17,
+                bin = stock,
+                carName = "async-car",
+                openDraft = false,
+                awaitParse = false,
+            )
+            val draftCar = DraftCar(opened.car.id, gatedFixture.store.carDir(opened.car.id))
+            gatedFixture.controller.openRevision(0)
+
+            var showBanner by mutableStateOf(true)
+            runComposeUiTest {
+                setContent {
+                    if (showBanner) {
+                        gatedFixture.ProvideKoin { DraftBanner() }
+                    }
+                }
+                awaitTag("draft-create")
+                onNodeWithTag("draft-create").performClick()
+                assertTrue(started.await(5, TimeUnit.SECONDS), "draft creation must be dispatched to dispatchers.io")
+                waitForIdle()
+                onNodeWithTag("draft-create").assertIsNotEnabled()
+
+                // Dispose the composable mid-copy, then release the IO gate: NonCancellable finishes atomically.
+                showBanner = false
+                waitForIdle()
+                release.countDown()
+
+                // The draft reads as open before the copy's last step, pointing the car at it, has run.
+                waitUntil(timeoutMillis = 30_000) {
+                    gatedFixture.drafts.stateOf(draftCar) is DraftState.Open &&
+                        gatedFixture.store.cars.value.first { it.id == draftCar.id }.workingBin?.endsWith("R1.bin") == true
+                }
+            }
+
+            val draft = assertIs<DraftState.Open>(gatedFixture.drafts.stateOf(draftCar)).draft
+            assertEquals(1, draft.number)
+            assertContentEquals(stockBytes, draft.binFile.readBytes())
+            assertEquals(
+                draft.binFile.canonicalFile,
+                gatedFixture.store.cars.value.first { it.id == draftCar.id }.workingBin?.let(::File)?.canonicalFile,
+            )
+        } finally {
+            release.countDown()
+            gatedFixture.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a car with no BIN shows no draft refusal, having no revision to draft from`() = runComposeUiTest {
+        val noBin = fixture.controller.createCarWithoutBin(
+            customerId = fixture.openCar!!.customerId,
+            name = "Log only car",
+            family = EcuPlatform.ME7,
+            workingBin = null,
+            definitions = CarDefinitions(),
+            profileName = Car.NO_PROFILE,
+            partNumber = null,
+        )
+        fixture.controller.openCar(noBin.id)
+        setContent { fixture.ProvideKoin { DraftBanner() } }
+        awaitTag("draft-bar")
+        assertFalse(onAllNodesWithTagExists("draft-bar-reason"), "there is no Rev. 0 to create a draft from")
+        assertFalse(onAllNodesWithTagExists("draft-create"))
+    }
+
+    @Test
+    fun `the refusal for a draft whose BIN is gone is shown whole beside a narrow window's rail`() =
+        // 1100 px less the 233 dp rail.
+        runDesktopComposeUiTest(width = 867, height = 200) {
+            val xdf = File(root, "8D0907551M-20170411-16bit-kfzw.xdf").apply { writeText("<XDFFORMAT/>") }
+            fixture.controller.addDefinition(car.id, CarDefinitions(xdf = xdf.absolutePath))
+            fixture.controller.selectActiveDefinition(fixture.openCar!!.definitionLibrary.single().id)
+            fixture.drafts.create(car)
+            val draftBin = File(File(car.dir, "draft"), "R1.bin")
+            draftBin.setWritable(true)
+            assertTrue(draftBin.delete())
+            fixture.controller.openRevision(0)
+
+            setContent { MxTTheme { fixture.ProvideKoin { DraftBanner() } } }
+            awaitTag("draft-bar")
+            onNodeWithTag("draft-bar-reason").assertTextContains("its BIN is missing", substring = true)
+            val layouts = mutableListOf<TextLayoutResult>()
+            onNodeWithTag("draft-bar-reason").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertTrue(
+                layout.multiParagraph.maxIntrinsicWidth <= layout.size.width + 1f,
+                "the whole refusal is readable: it needs ${layout.multiParagraph.maxIntrinsicWidth} px and has ${layout.size.width}",
+            )
+        }
 }

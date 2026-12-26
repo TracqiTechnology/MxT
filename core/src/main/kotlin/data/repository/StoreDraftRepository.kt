@@ -38,6 +38,7 @@ class StoreDraftRepository(
     override fun open(car: DraftCar): Draft? = draftService.open(car)
     override fun finish(car: DraftCar, name: String): DraftRevision = draftService.finish(car, name)
     override fun discard(car: DraftCar): Draft? = draftService.discard(car)
+    override fun discardUnreadable(carId: String): Boolean = draftService.discardUnreadable(carId)
     override fun markFlashed(car: DraftCar, number: Int, on: LocalDate) = draftService.markFlashed(car, number, on)
     override fun lockedReason(file: File): String? = draftService.lockedReason(file)
 

@@ -1147,9 +1147,9 @@ class FakeAppProjectRepository(initialCar: Car? = null) : AppProjectRepository {
     override fun addCustomer(name: String, email: String?): Customer = Customer("c-${name.hashCode()}", name, email, createdAt = "2026-01-01T00:00:00Z")
     override fun openCustomer(id: String) {}
     override fun closeCustomer() { _openCustomer.value = null }
-    override fun createCar(customerId: String, name: String, family: EcuPlatform, stockBin: File, definitions: CarDefinitions, profileName: String?, partNumber: String?, workingBin: File, r0Name: String, setup: CarSetup): Car =
+    override fun createCar(customerId: String, name: String, family: EcuPlatform, stockBin: File, definitions: CarDefinitions, profileName: String?, partNumber: String?, workingBin: File, r0Name: String, setup: CarSetup, profileSource: String?): Car =
         Car("car-${name.hashCode()}", customerId, name, family, createdAt = "2026-01-01T00:00:00Z")
-    override fun createCarWithoutBin(customerId: String, name: String, family: EcuPlatform, workingBin: String?, definitions: CarDefinitions, profileName: String?, partNumber: String?, setup: CarSetup): Car =
+    override fun createCarWithoutBin(customerId: String, name: String, family: EcuPlatform, workingBin: String?, definitions: CarDefinitions, profileName: String?, partNumber: String?, setup: CarSetup, profileSource: String?): Car =
         Car("car-${name.hashCode()}", customerId, name, family, createdAt = "2026-01-01T00:00:00Z")
     override fun openCar(id: String) { _openCar.value = _cars.value.firstOrNull { it.id == id } }
     override fun closeCar() { _openCar.value = null }
@@ -1160,10 +1160,16 @@ class FakeAppProjectRepository(initialCar: Car? = null) : AppProjectRepository {
     override fun addDefinition(carId: String, definitions: CarDefinitions): DefinitionEntry = DefinitionEntry("def-1", "def", definitions)
     override fun selectRevisionDefinition(revisionNumber: Int, definitionId: String) {}
     override fun selectActiveDefinition(definitionId: String) {}
+    override fun useDefinition(definitionId: String) {}
     override fun switchDefinitionFile(xdf: File?, kp: File?, a2l: File?, winOlsCsv: File?, clearMapsOnNew: Boolean) {}
     override fun clearKpFile() {}
     override fun clearWinOlsCsvFile() {}
     override fun setWorkingBin(file: File) {}
+    override fun setCarName(name: String) {
+        val car = _openCar.value ?: return
+        if (name.isBlank()) return
+        _openCar.value = car.copy(name = name.trim())
+    }
     override fun setVin(raw: String?) {}
     override fun setHack5120(enabled: Boolean) {}
     override fun setProfileName(name: String?) {}

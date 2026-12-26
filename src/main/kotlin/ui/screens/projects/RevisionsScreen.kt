@@ -1,23 +1,21 @@
 package ui.screens.projects
 
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import ui.components.tq.*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -34,7 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import data.logs.RevisionLogStore
-import data.project.Car
 import data.project.CarDefinitions
 import data.project.DefinitionEntry
 import data.project.Revision
@@ -43,6 +40,19 @@ import di.rememberAppProjectRepository
 import di.rememberCarLogLibrary
 import di.rememberProjectWorkspace
 import ui.components.LocalFileChooser
+import ui.components.tq.ChipKind
+import ui.components.tq.Kicker
+import ui.components.tq.Plate
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqChip
+import ui.components.tq.TqLink
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPillField
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqTableHeaderCell
+import ui.components.tq.TqTableRowDivider
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
 import java.io.File
@@ -75,14 +85,14 @@ private fun isDefinitionFileName(name: String): Boolean =
         name.endsWith(".kp", ignoreCase = true) ||
         name.endsWith(".a2l", ignoreCase = true)
 
-private val COL_NUMBER = 76.dp
-private val COL_DEFINITION = 230.dp
+private val COL_NUMBER = 80.dp
+private val COL_DEFINITION = 152.dp
 private val COL_LOGS = 64.dp
-private val COL_OPEN = 48.dp
-private val COL_EXPORT = 64.dp
-private val COL_CAR_ACTION = 188.dp
+private val COL_OPEN = 40.dp
+private val COL_EXPORT = 128.dp
+private val COL_CAR_ACTION = 176.dp
 
-/** Car · Revisions: the car's definition library, the table of R0..Rn (newest first) and Import BIN. */
+/** Car · Revisions: the car's definition library, the table of Rev. 0..Rev. n (newest first) and Import BIN. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RevisionsScreen(navState: NavigationState) {
@@ -128,9 +138,13 @@ fun RevisionsScreen(navState: NavigationState) {
         }.getOrNull()
     }
 
+    fun pickBinToImport() {
+        chooser.open("Import BIN", { it.endsWith(".bin", ignoreCase = true) })?.let { importing = it }
+    }
+
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
         Column(
-            modifier = Modifier.widthIn(max = 1040.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+            modifier = Modifier.widthIn(max = 1040.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Column {
@@ -145,9 +159,6 @@ fun RevisionsScreen(navState: NavigationState) {
                 )
             }
 
-            // The car's draft: Continue / Create draft from the active revision, Mark flashed, Finish.
-            ui.components.DraftBanner()
-
             // Shared definition set on this car (stored once; each revision picks from it).
             Plate(Modifier.fillMaxWidth().testTag("revisions-definitions"), contentPadding = PaddingValues(0.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -155,13 +166,16 @@ fun RevisionsScreen(navState: NavigationState) {
                         Column(Modifier.weight(1f)) {
                             Text("Definitions", style = ProjectType.title(), color = c.text)
                         }
-                        TqOutlineButton("Add definition", onClick = {
-                            if (addDefinitionFromChooser() != null) error = null
-                        }, modifier = Modifier.testTag("revisions-add-definition"))
+                        TqOutlineButton(
+                            "Add definition",
+                            onClick = { if (addDefinitionFromChooser() != null) error = null },
+                            size = TqButtonSize.MEDIUM,
+                            modifier = Modifier.testTag("revisions-add-definition"),
+                        )
                     }
                     if (library.isEmpty()) {
                         Text(
-                            "No definition files registered yet. Add an XDF, KP, or A2L file.",
+                            "No definitions registered.",
                             style = ProjectType.body(), color = c.text2, modifier = Modifier.testTag("revisions-definitions-empty"),
                         )
                     } else {
@@ -185,29 +199,52 @@ fun RevisionsScreen(navState: NavigationState) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Revisions", style = ProjectType.title(), color = c.text, modifier = Modifier.weight(1f))
-                        TqOutlineButton("Import BIN", onClick = {
-                            chooser.open("Import BIN", { it.endsWith(".bin", ignoreCase = true) })?.let { importing = it }
-                        }, modifier = Modifier.testTag("revisions-import"))
-                    }
-                    error?.let { Text(it, style = ProjectType.small(), color = c.bad, modifier = Modifier.testTag("revisions-error")) }
-                    export.message?.let {
-                        Text(
-                            it, style = ProjectType.small(), color = if (export.failed) c.bad else c.text2,
-                            modifier = Modifier.testTag("export-status"),
+                        TqOutlineButton(
+                            "Import BIN",
+                            onClick = ::pickBinToImport,
+                            size = TqButtonSize.MEDIUM,
+                            modifier = Modifier.testTag("revisions-import"),
                         )
+                    }
+                    error?.let {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusDot(StatusKind.Bad, size = 7.dp)
+                            Text(it, style = ProjectType.small(), color = c.bad, modifier = Modifier.testTag("revisions-error"))
+                        }
+                    }
+                    export.message?.let {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (export.failed) StatusDot(StatusKind.Bad, size = 7.dp)
+                            Text(
+                                it, style = ProjectType.small(), color = if (export.failed) c.bad else c.text2,
+                                modifier = Modifier.testTag("export-status"),
+                            )
+                        }
                     }
 
                     if (car.revisions.isEmpty()) {
                         Text(
-                            "No revisions yet: this car has no BIN copy. Pick the stock BIN in Setup.",
+                            "This car has no BIN yet. Import a BIN to calibrate.",
                             style = ProjectType.body(), color = c.text2, modifier = Modifier.testTag("revisions-empty"),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TqPrimaryButton("Open Logger", onClick = { navState.openCarSection(CarSection.Logger) }, modifier = Modifier.testTag("revisions-open-logger"))
+                            TqPrimaryButton(
+                                "Import BIN",
+                                onClick = ::pickBinToImport,
+                                size = TqButtonSize.MEDIUM,
+                                modifier = Modifier.testTag("revisions-empty-import"),
+                            )
+                            TqOutlineButton(
+                                "Open Logger",
+                                onClick = { navState.openCarSection(CarSection.Logger) },
+                                size = TqButtonSize.MEDIUM,
+                                modifier = Modifier.testTag("revisions-open-logger"),
+                            )
                             if (unassignedLogCount > 0) {
                                 TqOutlineButton(
                                     "$unassignedLogCount car ${if (unassignedLogCount == 1) "log" else "logs"}",
                                     onClick = { navState.openCarSection(CarSection.RevisionLogs(RevisionLogStore.UNASSIGNED_REVISION)) },
+                                    size = TqButtonSize.MEDIUM,
                                     modifier = Modifier.testTag("revisions-unassigned-logs"),
                                 )
                             }
@@ -260,7 +297,7 @@ fun RevisionsScreen(navState: NavigationState) {
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text("Car logs (recorded before BIN)", style = ProjectType.body(), color = c.text2, modifier = Modifier.weight(1f))
-                                LinkText(
+                                TqLink(
                                     "$unassignedLogCount ${if (unassignedLogCount == 1) "log" else "logs"}",
                                     onClick = { navState.openCarSection(CarSection.RevisionLogs(RevisionLogStore.UNASSIGNED_REVISION)) },
                                     modifier = Modifier.testTag("revisions-unassigned-logs"),
@@ -342,73 +379,74 @@ internal fun RevisionRow(
                 isActive -> c.primary
                 else -> c.text2
             },
+            maxLines = 1,
             modifier = Modifier.width(COL_NUMBER).testTag("revision-number-${revision.number}")
                 .semantics { stateDescription = if (revision.onTheCar) "On the car" else "" },
         )
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    revision.name, style = ProjectType.body().copy(fontWeight = FontWeight.SemiBold), color = c.text,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).testTag("revision-name-${revision.number}"),
-                )
-                if (isActive) {
-                    Box(Modifier.testTag("revision-active-${revision.number}")) {
-                        TqChip("Active", ChipKind.Info, small = true)
-                    }
-                }
-            }
+            Text(
+                revision.name, style = ProjectType.body().copy(fontWeight = FontWeight.SemiBold), color = c.text,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("revision-name-${revision.number}"),
+            )
             Text(
                 revisionDetail(revision), style = ProjectType.small(), color = c.text2,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("revision-detail-${revision.number}"),
             )
         }
         Box(Modifier.width(COL_DEFINITION), contentAlignment = Alignment.CenterStart) {
-            LinkText(
+            TqLink(
                 text = definitionName,
                 onClick = onPickDefinition,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("revision-def-${revision.number}"),
             )
         }
         Box(Modifier.width(COL_LOGS), contentAlignment = Alignment.CenterEnd) {
-            LinkText(
+            TqLink(
                 text = "$logCount ${if (logCount == 1) "log" else "logs"}",
                 onClick = onLogs,
-                maxLines = 1,
                 modifier = Modifier.testTag("revision-logs-${revision.number}"),
             )
         }
         Box(Modifier.width(COL_OPEN), contentAlignment = Alignment.Center) {
             if (!isActive) {
-                LinkText(
+                TqLink(
                     text = "Open",
                     onClick = onOpen,
-                    maxLines = 1,
                     modifier = Modifier.testTag("revision-open-${revision.number}"),
                 )
             }
         }
         Box(Modifier.width(COL_EXPORT), contentAlignment = Alignment.Center) {
-            LinkText(
-                text = "Export…",
+            TqLink(
+                text = "Export ${revLabel(revision.number)}…",
                 onClick = onExport,
-                maxLines = 1,
                 modifier = Modifier.testTag("revision-export-${revision.number}"),
             )
         }
         Box(Modifier.width(COL_CAR_ACTION), contentAlignment = Alignment.Center) {
             if (revision.onTheCar) {
-                Text("On the car", style = ProjectType.small(), color = c.onTheCar, modifier = Modifier.testTag("revision-on-car-${revision.number}"))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("revision-on-car-${revision.number}"),
+                ) {
+                    StatusDot(StatusKind.Ok, size = 7.dp)
+                    Text("On the car", style = ProjectType.small(), color = c.text2, maxLines = 1)
+                }
             } else {
-                TqOutlineButton("Mark on the car", onClick = onMark, modifier = Modifier.testTag("revision-mark-${revision.number}"))
+                TqOutlineButton(
+                    "Mark on the car",
+                    onClick = onMark,
+                    size = TqButtonSize.MEDIUM,
+                    modifier = Modifier.fillMaxWidth().testTag("revision-mark-${revision.number}"),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ImportBinDialog(
+internal fun ImportBinDialog(
     file: File,
     library: List<DefinitionEntry>,
     initialDefinitionId: String?,
@@ -443,7 +481,7 @@ private fun ImportBinDialog(
                             modifier = Modifier.testTag("import-def-option-$i"),
                         )
                     }
-                    LinkText(
+                    TqLink(
                         "+ Add definition…",
                         onClick = {
                             onAddDefinition()?.let { added ->
@@ -464,6 +502,7 @@ private fun ImportBinDialog(
         confirmButton = {
             TqPrimaryButton(
                 "Import",
+                size = TqButtonSize.MEDIUM,
                 modifier = Modifier.testTag("import-confirm"),
                 onClick = {
                     val date = if (flashed.isBlank()) null else parseFlashedDate(flashed)
@@ -473,7 +512,9 @@ private fun ImportBinDialog(
                 },
             )
         },
-        dismissButton = { TqOutlineButton("Cancel", onClick = onDismiss, modifier = Modifier.testTag("import-cancel")) },
+        dismissButton = {
+            TqOutlineButton("Cancel", onClick = onDismiss, size = TqButtonSize.MEDIUM, modifier = Modifier.testTag("import-cancel"))
+        },
     )
 }
 
@@ -505,7 +546,7 @@ internal fun PickDefinitionDialog(
                         )
                     }
                 }
-                LinkText(
+                TqLink(
                     "+ Add definition…",
                     onClick = {
                         onAddDefinition()?.let { added ->
@@ -522,10 +563,13 @@ internal fun PickDefinitionDialog(
             TqPrimaryButton(
                 "Use definition",
                 enabled = selectedEntry != null,
+                size = TqButtonSize.MEDIUM,
                 modifier = Modifier.testTag("pick-def-confirm"),
                 onClick = { selectedEntry?.let(onSelect) },
             )
         },
-        dismissButton = { TqOutlineButton("Cancel", onClick = onDismiss, modifier = Modifier.testTag("pick-def-cancel")) },
+        dismissButton = {
+            TqOutlineButton("Cancel", onClick = onDismiss, size = TqButtonSize.MEDIUM, modifier = Modifier.testTag("pick-def-cancel"))
+        },
     )
 }

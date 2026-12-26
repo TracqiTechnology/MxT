@@ -4,39 +4,45 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import ecu.registry.EcuModules
 import data.project.draft.DraftCar
 import data.project.draft.DraftRefused
 import data.project.draft.DraftRevision
 import data.project.draft.DraftState
 import data.project.revLabel
 import di.rememberAppProjectRepository
+import di.rememberDispatcherProvider
 import di.rememberDraftRepository
+import domain.model.me7.Me7Checksum
+import ecu.registry.EcuModules
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPillField
+import ui.components.tq.TqPrimaryButton
 import ui.theme.TqTheme
 
 /**
  * Asks for the revision's name (required; blank is refused), then closes [car]'s draft into the
- * next revision and calls [onFinished] with it. Used by the draft banner and by any screen that
- * finishes a draft.
+ * next revision on [domain.port.DispatcherProvider.io] (#272) and calls [onFinished] with it.
  */
 @Composable
 fun FinishDraftDialog(
@@ -47,6 +53,10 @@ fun FinishDraftDialog(
 ) {
     val draftRepo = rememberDraftRepository()
     val projectRepo = rememberAppProjectRepository()
+    val dispatchers = rememberDispatcherProvider()
+    val scope = rememberCoroutineScope()
+    val tq = TqTheme.colors
+
     val openDraft = (draftRepo.stateOf(car) as? DraftState.Open)?.draft
     val number = openDraft?.number
     val title = if (number != null) "Finish ${revLabel(number)}" else "Finish draft"
@@ -57,80 +67,141 @@ fun FinishDraftDialog(
 
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
     var checksumTick by remember { mutableIntStateOf(0) }
-    val checksumReport = remember(openDraft?.binFile, isMe7, checksumTick) {
+    var checksumReport by remember(openDraft?.binFile, isMe7) { mutableStateOf<Me7Checksum.Me7ChecksumReport?>(null) }
+
+    LaunchedEffect(openDraft?.binFile, isMe7, checksumTick) {
         val bin = openDraft?.binFile
-        if (!isMe7 || bin == null || !bin.isFile) null
-        else draftRepo.verifyMe7Checksum(bin)
+        checksumReport = if (!isMe7 || bin == null || !bin.isFile) {
+            null
+        } else {
+            withContext(dispatchers.io) { draftRepo.verifyMe7Checksum(bin) }
+        }
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(title, style = TqTheme.typography.titleLarge, color = tq.text) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Name this revision. It is frozen once it is finished; the next draft starts from it.")
-                OutlinedTextField(
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TqPillField(
                     value = name,
                     onValueChange = { name = it; error = null },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("draft-finish-name")
+                    placeholder = "Name",
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().testTag("draft-finish-name"),
                 )
-                if (checksumReport != null) {
-                    val (csText, csColor) = when {
-                        checksumReport.allValid ->
-                            "ME7 checksums valid (${checksumReport.totalBlocks}/${checksumReport.totalBlocks} blocks verified)" to TqTheme.colors.ok
-                        checksumReport.supported ->
-                            "ME7 checksums invalid (${checksumReport.invalidBlocks}/${checksumReport.totalBlocks} blocks need fixing before flashing)" to TqTheme.colors.amber
-                        else ->
-                            "ME7 checksums NOT auto-updated: ${checksumReport.unsupportedReason ?: "unsupported ROM layout"}. Run ME7Sum before flashing." to TqTheme.colors.bad
+                checksumReport?.let { report ->
+                    val (csText, csColor, csKind) = when {
+                        report.allValid -> Triple(
+                            "ME7 checksums valid (${report.totalBlocks}/${report.totalBlocks} blocks verified)",
+                            tq.ok,
+                            StatusKind.Ok,
+                        )
+                        report.supported -> Triple(
+                            "ME7 checksums invalid (${report.invalidBlocks}/${report.totalBlocks} blocks need fixing before flashing)",
+                            tq.warn,
+                            StatusKind.Warn,
+                        )
+                        else -> Triple(
+                            "ME7 checksums NOT auto-updated: ${report.unsupportedReason ?: "unsupported ROM layout"}. Run ME7Sum before flashing.",
+                            tq.bad,
+                            StatusKind.Bad,
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        StatusDot(csKind, size = 7.dp)
                         Text(
                             text = csText,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = TqTheme.typography.bodySmall,
                             color = csColor,
-                            modifier = Modifier.weight(1f).testTag("finish-checksum-status")
+                            modifier = Modifier.weight(1f).testTag("finish-checksum-status"),
                         )
-                        if (checksumReport.supported && !checksumReport.allValid && openDraft != null) {
-                            OutlinedButton(
+                        if (report.supported && !report.allValid && openDraft != null) {
+                            TqOutlineButton(
+                                text = "Fix checksums",
+                                enabled = !busy,
+                                size = TqButtonSize.SMALL,
                                 onClick = {
-                                    try {
-                                        draftRepo.fixMe7Checksum(openDraft.binFile)
-                                        checksumTick++
-                                        onChecksumFixed()
-                                    } catch (e: Exception) {
-                                        error = e.message ?: "Failed to fix ME7 checksums"
+                                    if (busy) return@TqOutlineButton
+                                    busy = true
+                                    error = null
+                                    scope.launch {
+                                        try {
+                                            withContext(dispatchers.io + NonCancellable) {
+                                                draftRepo.fixMe7Checksum(openDraft.binFile)
+                                            }
+                                            checksumTick++
+                                            onChecksumFixed()
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "Failed to fix ME7 checksums"
+                                        } finally {
+                                            busy = false
+                                        }
                                     }
                                 },
-                                modifier = Modifier.testTag("finish-checksum-fix")
-                            ) { Text("Fix checksums") }
+                                modifier = Modifier.testTag("finish-checksum-fix"),
+                            )
                         }
                     }
                 }
                 error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("draft-finish-error"))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        StatusDot(StatusKind.Bad, size = 7.dp)
+                        Text(
+                            it,
+                            style = TqTheme.typography.bodySmall,
+                            color = tq.bad,
+                            modifier = Modifier.testTag("draft-finish-error"),
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
-            Button(
-                enabled = name.isNotBlank(),
+            TqPrimaryButton(
+                text = title,
+                enabled = !busy && name.isNotBlank(),
+                size = TqButtonSize.MEDIUM,
                 modifier = Modifier.testTag("draft-finish-confirm"),
                 onClick = {
-                    try {
-                        onFinished(draftRepo.finish(car, name))
-                    } catch (e: DraftRefused) {
-                        error = e.reason
+                    if (busy || name.isBlank()) return@TqPrimaryButton
+                    busy = true
+                    error = null
+                    val submittedName = name
+                    scope.launch {
+                        try {
+                            val finished = withContext(dispatchers.io + NonCancellable) {
+                                draftRepo.finish(car, submittedName)
+                            }
+                            busy = false
+                            onFinished(finished)
+                        } catch (e: DraftRefused) {
+                            busy = false
+                            error = e.reason
+                        } catch (e: Exception) {
+                            busy = false
+                            error = e.message ?: "Could not finish draft"
+                        }
                     }
-                }
-            ) { Text(title) }
+                },
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TqOutlineButton(
+                text = "Cancel",
+                enabled = !busy,
+                size = TqButtonSize.MEDIUM,
+                onClick = onDismiss,
+            )
+        },
     )
 }
