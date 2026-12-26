@@ -2237,7 +2237,13 @@ class RealWorkflowBugHuntFixesTest {
             val medQ2Def = TableDefinition("KFLDRQ2", "MED17 Q2", null, null, AxisDefinition("z", 0x02, 0x40, 4, 16, 2, 2, "-", "0.05 * X", "X", emptyList()))
             val medImxMap = Map3d(arrayOf(400.0, 1400.0), arrayOf(2500.0, 5500.0), arrayOf(arrayOf(40.0, 70.0), arrayOf(45.0, 75.0)))
             val medPidMap = Map3d(arrayOf(80.0, 400.0), arrayOf(2500.0, 5500.0), arrayOf(arrayOf(5.0, 5.0), arrayOf(5.0, 5.0)))
-            medEng.mapList = listOf(medImxDef to medImxMap, medQ0Def to medPidMap, medQ1Def to medPidMap, medQ2Def to medPidMap)
+            // Boost Control, whose KFLDIMX this is, reads the car's KFLDRL too.
+            val medDrlDef = TableDefinition(
+                "KFLDRL", "MED17 DRL", null, null,
+                AxisDefinition("z", 0x02, 0x50, 4, 16, 2, 2, "%", "0.005 * X", "X", emptyList())
+            )
+            val medDrlMap = Map3d(arrayOf(0.0, 95.0), arrayOf(2500.0, 5500.0), arrayOf(arrayOf(0.0, 95.0), arrayOf(0.0, 95.0)))
+            medEng.mapList = listOf(medDrlDef to medDrlMap, medImxDef to medImxMap, medQ0Def to medPidMap, medQ1Def to medPidMap, medQ2Def to medPidMap)
             medEng.tableDefs = medEng.mapList.map { it.first }
             val medLog = File(dir, "med17_opt_log.csv").apply {
                 val sb = StringBuilder()
