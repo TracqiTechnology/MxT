@@ -537,6 +537,8 @@ class FakeLogSessionRepository : LogSessionRepository {
     var wdkugdnParseCalls = 0
     var alphaNParseCalls = 0
     var ldrpidParseCalls = 0
+    /** The car's 5120 hPa flag as the last [parseLdrpidLogs] was given it. */
+    var ldrpidCarIs5120: Boolean? = null
     var optimizerParseCalls = 0
 
     override suspend fun loadClosedLoopFiles(
@@ -722,6 +724,7 @@ class FakeLogSessionRepository : LogSessionRepository {
         onProgress: (Int, Int) -> Unit
     ): EcuLogAdapter.ParsedLdrpidLogs {
         ldrpidParseCalls++
+        ldrpidCarIs5120 = carIs5120
         ldrpidFailure?.let { throw it }
         onProgress(0, files.size.coerceAtLeast(1))
         suspendGate?.await()

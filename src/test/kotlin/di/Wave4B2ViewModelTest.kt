@@ -621,8 +621,8 @@ class Wave4B2ViewModelTest {
             )
             vm.onKfurlChanged("0.1650")
             settings.setHack5120(true)
-            vm.onLogsChanged(logs("rev0:native_5120.csv"))
             advanceUntilIdle()
+            assertEquals(true, logsRepo.ldrpidCarIs5120, "Boost Control reads its logs as the 5120 car's")
             val car5120MeanPssol = vm.meanSimulatedPssol()
             assertTrue(
                 car5120MeanPssol in 1850.0..2400.0,
@@ -633,8 +633,6 @@ class Wave4B2ViewModelTest {
             //     trigger 5120 normalization (pins the workspace.state.value.openCarHack5120 half of currentHack5120)!
             settings.setHack5120(false)
             ws.setState(ws.state.value.copy(openCarHack5120 = true))
-            advanceUntilIdle()
-            vm.onLogsChanged(logs("rev0:workspace_5120.csv"))
             advanceUntilIdle()
             val ws5120MeanPssol = vm.meanSimulatedPssol()
             assertTrue(
@@ -671,9 +669,9 @@ class Wave4B2ViewModelTest {
             // 7. With settings.hack5120=false, workspace.openCarHack5120=false, AND normalizedFrom5120=false
             //    (even with DSLGRAD=562.5 in tables), UI must NOT auto-halve KFURL or auto-double KFLDIMX.
             ws.setState(ws.state.value.copy(openCarHack5120 = false))
-            vm.onLogsChanged(logs("rev0:stock_again.csv"))
             boost.onToolLogsChanged("rev0:stock_again.csv", listOf(logFile), "1 log", hasLogs = true)
             advanceUntilIdle()
+            assertEquals(false, logsRepo.ldrpidCarIs5120, "Boost Control reads its logs as a stock car's")
             val stockLogMeanPssol = vm.meanSimulatedPssol()
             assertTrue(
                 stockLogMeanPssol in 900.0..1400.0,

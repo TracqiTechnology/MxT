@@ -316,6 +316,12 @@ class LdrpidViewModel(
                 onCalibrationChanged()
             }
         }
+        // The logs are read for a 5120 hPa car or not: the flag alone reads them again.
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.hack5120.drop(1).collect {
+                onCalibrationChanged()
+            }
+        }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.optimizerSettings.drop(1).collect {
                 onCalibrationChanged()
@@ -803,6 +809,7 @@ class LdrpidViewModel(
                 state.kfldimxFromSteadyDuty.toString(),
                 state.correctAt20C.toString(),
                 state.feedForward.toString(),
+                session.settings.hack5120.value.toString(),
                 session.settings.optimizerSettings.value.run { "$mapToleranceMbar/$kfldimxOverheadPercent/$minThrottleAngle" }
             ).joinToString("|")
 
