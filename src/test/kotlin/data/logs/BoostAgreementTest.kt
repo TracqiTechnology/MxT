@@ -135,6 +135,22 @@ class BoostAgreementTest {
     }
 
     @Test
+    fun `a log without the duty column has no boost cells and still tells its pressure scale`() {
+        // Throttle Handoff reads a log like this one, so its scale has to be known for pooling.
+        val noDuty = File(tempDir, "no_duty.csv").apply {
+            writeBytes(withoutColumn(me7Log("log_typical_20200825_141742.csv"), "ldtvm"))
+        }
+        val halved = File(tempDir, "no_duty_halved.csv").apply { writeBytes(halved5120(noDuty)) }
+
+        val full = BoostAgreement.extractLogBoost(noDuty, LogKind.ME7LOGGER_CSV)
+        val half = BoostAgreement.extractLogBoost(halved, LogKind.ME7LOGGER_CSV)
+
+        assertTrue(full.cells.isEmpty() && half.cells.isEmpty())
+        assertEquals(false, full.halfScale)
+        assertEquals(true, half.halfScale)
+    }
+
+    @Test
     fun `boundary cases for shared count, tie, NaN rows, and DS1 CSV extraction`() {
         // 2 of 2 outside -> differs = false (< 3 shared cells)
         val refTwo = BoostAgreement.RevisionBoostGrid(
