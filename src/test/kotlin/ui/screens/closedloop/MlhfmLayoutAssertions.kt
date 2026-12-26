@@ -16,6 +16,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import ui.components.MapCellRingedKey
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.input.key.Key
 import ui.components.tq.TqNavDefaults
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -39,6 +50,33 @@ internal fun SemanticsNodeInteraction.assertWhole(what: String) {
     assertTrue(shown.width > 0f && shown.height > 0f, "$what is not visible: $shown")
     assertEquals(node.size.width.toFloat(), shown.width, 1f, "$what is cut off sideways")
     assertEquals(node.size.height.toFloat(), shown.height, 1f, "$what is cut off")
+}
+
+/** A typed value is kept and ringed, and Reset, which comes without moving the tables, takes it back. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.assertEditAndReset() {
+    val tag = "mlhfm-calculated-cell-0-0"
+    fun cell() = onNodeWithTag(tag)
+    fun shown() = cell().fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+        ?: cell().fetchSemanticsNode().children.flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.joinToString("") { it.text }
+    val before = shown()
+    val bounds = cell().fetchSemanticsNode().boundsInRoot
+    onNodeWithTag("mlhfm-reset").assertDoesNotExist()
+
+    cell().performClick()
+    cell().performClick()
+    val editor = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
+    editor.performTextReplacement("123.45")
+    onNodeWithTag("mlhfm-calculated-root").performKeyInput { pressKey(Key.Enter) }
+    waitForIdle()
+
+    assertEquals("123.45", shown())
+    assertTrue(cell().fetchSemanticsNode().config.contains(MapCellRingedKey), "the edited cell is not ringed")
+    assertEquals(bounds, cell().fetchSemanticsNode().boundsInRoot, "Reset moved the table")
+    onNodeWithTag("mlhfm-reset").assertWhole("Reset")
+    onNodeWithTag("mlhfm-reset").performClick()
+    waitForIdle()
+    assertEquals(before, shown())
 }
 
 /** Both MLHFM tables' first rows right of the chart and above the pinned band, with nothing scrolled. */

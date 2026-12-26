@@ -203,6 +203,7 @@ class ClosedLoopLayoutAndStatesTest {
                         onAllNodes(hasTestTag("mlhfm-calculated-cell-0-0")).fetchSemanticsNodes().isNotEmpty()
                     }
                     assertMlhfmSideBySide(width, bandTag = "cl-write-band")
+                    assertEditAndReset()
                 }
             }
         }
