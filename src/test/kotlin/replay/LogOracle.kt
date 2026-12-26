@@ -17,7 +17,9 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
 
     /** One full-throttle row: engine speed, pressure before the throttle, ambient, the two duties and the requested boost over ambient. */
     private class Row(val rpm: Double, val pressure: Double, val ambient: Double, val duty: Double?, val steadyDuty: Double?, val request: Double?,
-        val load: Double?, val askedLoad: Double?, val askedPressure: Double?, val intake: Double?)
+        val load: Double?, val askedLoad: Double?, val askedPressure: Double?, val intake: Double?,
+        /** ME7 only: the boost controller's own setpoint (plsol_w, else plsol) and plsolr_w where it is logged. */
+        val setpoint: Double?, val loggedRequest: Double?)
 
     private val med17 = proof.pair.platform == "MED17"
     private val who = "${proof.pair} ${proof.tune.word}"
@@ -35,6 +37,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             .map { column(lines[header].split(','), it) }
         val more = listOf("rl", "rl_w", "rlsol_w", if (med17) "pvds_w" else "pssol_w", "tans").map { column(lines[header].split(','), it) }
         val direct = if (med17) -1 else column(lines[header].split(','), "plsolr_w")
+        val plsol = listOf("plsol_w", "plsol").map { column(lines[header].split(','), it) }.firstOrNull { it >= 0 } ?: -1
         // MED17 logs ldtvm_w and, one sample later, tvldste_w: the duty of both pages is ldtvm_w, and tvldste_w
         // only for a log without the column. A row with a blank ldtvm_w has no duty.
         val duties = if (at[4] < 0) listOf(5, 5) else listOf(4, 4)
@@ -44,7 +47,8 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             val v = at.map(::value)
             if ((v[0] ?: 0.0) < 80 || v[1] == null || v[2] == null || v[3] == null) null
             else Row(v[1]!!, v[2]!! * pressureUnit, v[3]!! * pressureUnit, v[duties[0]], v[duties[1]], (value(direct) ?: v[6]?.let { it - v[3]!! })?.let { it * pressureUnit },
-                value(more[0]) ?: value(more[1]), value(more[2]), value(more[3])?.let { it * pressureUnit }, value(more[4]))
+                value(more[0]) ?: value(more[1]), value(more[2]), value(more[3])?.let { it * pressureUnit }, value(more[4]),
+                value(plsol)?.let { it * pressureUnit }, value(direct)?.let { it * pressureUnit })
         }
     }
 
@@ -328,15 +332,20 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         fun column(c: Int) = old.x.indexOf(old.x[c])
         fun anchored(r: Int, c: Int) = old.x[c] <= 0.5 && old.z[r][c] <= 0.5
 
-        val readings: List<Reading> = rows.filter { it.steadyDuty != null && it.request != null && it.askedPressure != null && it.pressure > it.ambient }.map { row ->
-            val duty = at(request.rpm, request.z.map { at(request.x, it, row.request!!) }, row.rpm).coerceIn(0.0, 100.0)
+        // ME7's boost controller works on plsol - pvdkds, never on pssol_w (derive_ldrpid_pid.py has the same rule).
+        private val me7 = proof.pair.platform == "ME7"
+        private fun setpoint(row: Row) = if (me7) row.setpoint else row.askedPressure
+        private fun boostAsked(row: Row) = if (me7) row.loggedRequest ?: row.setpoint?.let { it - row.ambient } else row.request
+
+        val readings: List<Reading> = rows.filter { it.steadyDuty != null && boostAsked(it) != null && setpoint(it) != null && it.pressure > it.ambient }.map { row ->
+            val duty = at(request.rpm, request.z.map { at(request.x, it, boostAsked(row)!!) }, row.rpm).coerceIn(0.0, 100.0)
             val (r, rt) = bracket(old.rpm, row.rpm)
             val (c, ct) = bracket(old.x, duty)
             val weights = mutableMapOf<Pair<Int, Int>, Double>()
             for ((i, rowShare) in listOf(r to 1.0 - rt, r + 1 to rt)) for ((j, colShare) in listOf(c to 1.0 - ct, c + 1 to ct)) {
                 if (rowShare * colShare > 1e-9) weights.merge(i to column(j), rowShare * colShare, Double::plus)
             }
-            val error = (row.askedPressure!! - row.pressure) / pressureUnit
+            val error = (setpoint(row)!! - row.pressure) / pressureUnit
             val held = abs(error) <= 30
             val need = if (held) row.steadyDuty!!.coerceIn(0.0, 100.0) else row.steadyDuty!! + (error * 0.04).coerceIn(-25.0, 25.0)
             Read(r to c, weights, need, held)

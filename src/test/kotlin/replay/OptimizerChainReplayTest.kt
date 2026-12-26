@@ -310,7 +310,9 @@ class OptimizerChainReplayTest {
                     showSignalChain()
                     assertTrue(selected("sc-strategy-feed-forward"), "changed on one page, changed on the other")
                     openBoost("KFLDRL")
-                    with(OptimizerW9Interactions) { writeKfldrl() }
+                    with(OptimizerW9Interactions) {
+                        writeFeedForwardKfldrlCheckedAgainstLogs(open, "ME7", pair.label, xdf, ReplayFixtures.file(pair.bin), files)
+                    }
                 }
             }
         } finally {

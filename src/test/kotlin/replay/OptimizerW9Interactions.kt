@@ -438,6 +438,7 @@ object OptimizerW9Interactions {
      */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertFeedForwardRefused() {
+        openView("KFLDRL")
         waitUntil("Boost Control says why", timeoutMillis = TIMEOUT_MS) {
             textUnder("ldrpid-kfldrl-note")?.contains("more than 100 % duty") == true
         }
