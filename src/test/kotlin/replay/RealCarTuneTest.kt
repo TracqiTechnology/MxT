@@ -346,7 +346,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val before = bin()
             val held = table.z.values(before)[0][0]
             assertBandBefore("med17-port-write-band", proof.slots("KRKATEPFI", "Gasoline").firstOrNull() ?: table, before)
-            tickAllMapSwitches()
+            if (!RealCars.isBig(pair)) tickAllMapSwitches()
             assertFormula("med17-port-write-band", referenceBar = 3.0, offset = 0.0)
 
             val oldSize = number(valueOf(onNodeWithTag("med17-injector-flow")))
@@ -711,7 +711,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 val before = bin()
                 val held = table.z.values(before)[0][0]
                 assertBandBefore(band, proof.slots(native, "Gasoline").firstOrNull() ?: table, before)
-                tickAllMapSwitches()
+                if (!RealCars.isBig(pair)) tickAllMapSwitches()
                 // The offset typed for the port injector is one for both.
                 assertFormula(band, referenceBar = if (port) 3.0 else 100.0, offset = tune.by(5.0))
                 // The constant comes from the injector size, so the change is measured on what the page offers for the one entered.

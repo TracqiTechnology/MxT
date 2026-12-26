@@ -297,7 +297,8 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         assertTrue(e100 / e0 in 1.3..1.8, "$pair ${tune.word}: $step: ethanol needs about 1.5 times the fuel, not ${e100 / e0}")
         val copies = listOf("Gasoline" to e0, "Ethanol" to e100).flatMap { (fuel, value) ->
             val tables = slots(native, fuel)
-            assertEquals(10, tables.size, "$pair ${tune.word}: $step: $fuel slots of $native in the definition")
+            // The big definitions leave out Dyno Spectrum's slots: the constant is all there is to write.
+            assertEquals(if (RealCars.isBig(pair)) 0 else 10, tables.size, "$pair ${tune.word}: $step: $fuel slots of $native in the definition")
             for (t in tables) assertEquals(value, t.z.values(after)[0][0], t.z.oneCount(after) * 0.51 + 5.1e-5, "$pair ${tune.word}: $step: ${t.name}")
             tables
         }
