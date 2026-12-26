@@ -187,6 +187,49 @@ class BoostControlOneProposalTest {
         assertEquals("BOSCH_LINEARIZED_PID" to "saved_choice", strategy(null))
     }
 
+    @Test
+    fun `an unknown boost_control_mode is refused before anything is analysed or written`(@TempDir tmp: File) {
+        val files = copies(s4, tmp)
+        val store = File(tmp, "store")
+        createStore(store, s4, files)
+        val typed = "FEED-FORWARD"
+        val refusal = "Unknown boost_control_mode \"$typed\". Accepted: BOSCH, BOSCH_LINEARIZED_PID, KFLDIMX, " +
+            "FEED_FORWARD, FEED_FORWARD_PRECONTROL, KFLDRL."
+        MxTAgentEngine(store).use { engine ->
+            engine.open(files)
+            val draft = File(
+                engine.ok("mxt_project", buildJsonObject { put("action", "create_draft") })["draft_bin"]!!.jsonPrimitive.content
+            )
+            val before = draft.readBytes()
+            fun arguments(mode: String) = buildJsonObject { put("boost_control_mode", mode); put("apply_to_draft", true) }
+            fun assertRefused(route: String, result: JsonObject) {
+                assertEquals(false, result["ok"]!!.jsonPrimitive.boolean, "$route: $result")
+                assertEquals(refusal, result["error"]!!.jsonPrimitive.content, route)
+                assertTrue(before.contentEquals(draft.readBytes()), "$route: the draft BIN is unchanged")
+            }
+            assertRefused("mxt_optimize", engine.callTool("mxt_optimize", arguments(typed)))
+            assertRefused(
+                "optimize", Json.parseToJsonElement(
+                    capture(engine, "optimize", "--boost-control-mode", typed, "--apply", "--json")
+                ).jsonObject
+            )
+            // The same call with an accepted value writes: the refusals above had something to hold back.
+            engine.ok("mxt_optimize", arguments("bosch"))
+            assertTrue(!before.contentEquals(draft.readBytes()), "an accepted value is written")
+        }
+    }
+
+    @Test
+    fun `AUTO and an empty boost_control_mode count as not given`(@TempDir tmp: File) {
+        val files = copies(stage4, tmp)
+        val store = File(tmp, "store")
+        createStore(store, stage4, files)
+        for (mode in listOf("AUTO", "auto", "")) {
+            val result = MxTAgentEngine(store).use { it.optimize(files, mode) }
+            assertEquals("default", result["boost_control_mode_source"]!!.jsonPrimitive.content, "'$mode'")
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun assertOneProposal(car: Car, tmp: File, steady: Boolean = false, invert: Boolean = false) {
         // Either tick keeps the file's KFLDRL and works out KFLDIMX alone.

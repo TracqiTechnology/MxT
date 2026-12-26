@@ -31,9 +31,23 @@ import kotlin.math.abs
  */
 internal object AgentOptimizerRunner {
 
+    /** The strategy [value] asks for; null where it asks for none (not given, empty, or AUTO). */
+    private fun requestedBoostMode(value: String?): OptimizerCalculator.BoostControlMode? =
+        when (value?.uppercase(Locale.ROOT)) {
+            null, "AUTO" -> null
+            "FEED_FORWARD", "FEED_FORWARD_PRECONTROL", "KFLDRL" -> OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
+            "BOSCH", "BOSCH_LINEARIZED_PID", "KFLDIMX" -> OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID
+            else -> throw IllegalArgumentException(
+                "Unknown boost_control_mode \"$value\". Accepted: BOSCH, BOSCH_LINEARIZED_PID, KFLDIMX, " +
+                    "FEED_FORWARD, FEED_FORWARD_PRECONTROL, KFLDRL."
+            )
+        }
+
     fun optimize(engine: MxTAgentEngine, args: JsonObject): JsonObject {
         val apply = args.bool("apply_to_draft", default = false)
         val dryRun = args.bool("dry_run", default = false)
+        // Read before anything is analysed or written: a value that is not known must not fall back to another strategy.
+        val requested = requestedBoostMode(args.str("boost_control_mode"))
 
         val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
         require(engine.loadedLogFiles.isNotEmpty()) { "No log files loaded." }
@@ -76,11 +90,6 @@ internal object AgentOptimizerRunner {
 
         // The strategy is the tuner's: this call's argument, else the car's saved choice, else Bosch PID. It is never
         // read off the maps (a KFLDIMX equal at every rpm only offers feed-forward).
-        val requested = when (args.str("boost_control_mode")?.uppercase(Locale.ROOT)) {
-            "FEED_FORWARD", "FEED_FORWARD_PRECONTROL", "KFLDRL" -> OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
-            "BOSCH", "BOSCH_LINEARIZED_PID", "KFLDIMX" -> OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID
-            else -> null
-        }
         val saved = engine.activeCar()?.setup?.feedForward?.let {
             if (it) OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
             else OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID
