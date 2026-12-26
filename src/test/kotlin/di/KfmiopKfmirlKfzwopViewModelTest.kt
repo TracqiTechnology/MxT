@@ -481,7 +481,8 @@ class KfmiopKfmirlKfzwopViewModelTest {
 
             ttVm.requestWrite()
             val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
-            assertTrue(pending.plan.listEntries.any { it.contains("KFMIOP") } || pending.plan.buildBatch().any { it.first.tableName == "KFMIOP" })
+            // The hand edit is KFZWOP's: KFMIOP is resampled with it, in the one batch.
+            assertEquals(1, pending.plan.buildBatch().count { it.first.tableName == "KFMIOP" })
             assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             assertEquals(1, writer.writtenBatches.size)
             val batchMaps = writer.writtenBatches.single().second.associate { it.first.tableName to it.second }

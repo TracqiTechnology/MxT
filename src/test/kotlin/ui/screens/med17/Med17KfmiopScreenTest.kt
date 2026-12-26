@@ -4,6 +4,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.*
 import domain.port.CalibrationMapSlot
+import replay.confirmTorqueWrite
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -87,25 +88,13 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
 
         val kfmiopPair = selectedMap(CalibrationMapSlot.KFMIOP)!!
         val kfmirlPair = selectedMap(CalibrationMapSlot.KFMIRL)!!
-        val kfzwopPair = selectedMap(CalibrationMapSlot.KFZWOP)
-        val kfzwPair = selectedMap(CalibrationMapSlot.KFZW)
 
-        // Click Write
         onNodeWithText("Write", substring = true).performClick()
         waitForIdle()
-        onNodeWithText("Are you sure you want to write KFLMIOP, KFLMIRL", substring = true).assertExists()
-        onNodeWithTag("write-confirm-yes").performClick()
-        waitForIdle()
+        onNodeWithText("Are you sure you want to write KFLMIOP, KFLMIRL, KFZWOP and KFZW to the binary?").assertExists()
+        // The new target takes the timing maps with it: what they took is held to the definition, not to the app.
+        val taken = confirmTorqueWrite(XDF_FILE, { selectedMap(it)?.first }) { tempBinFile.readBytes() }
 
-        val torqueDefs = listOfNotNull(kfmiopPair.first, kfmirlPair.first, kfzwopPair?.first, kfzwPair?.first)
-        val timingDefs = fixture.tables.map { it.first }.filter {
-            it.tableDescription.contains("TrqMod_agOpt", true) || it.tableName.contains("KFZW", true)
-        }
-        // A map that reads one of the axes the write moves is resampled with it (e.g. a timing correction map).
-        val movedAxes = (torqueDefs + timingDefs).flatMap { listOfNotNull(it.xAxis?.address, it.yAxis?.address) }.filter { it > 0 }.toSet()
-        val expectedDefs = torqueDefs + timingDefs + fixture.tables.map { it.first }.filter {
-            it.xAxis?.address in movedAxes || it.yAxis?.address in movedAxes
-        }
         val stockImage = stockBinCopy.readBytes()
         val writtenImage = tempBinFile.readBytes()
         for ((def, _) in listOf(kfmiopPair, kfmirlPair)) {
@@ -113,8 +102,9 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
             val cells = z.address until z.address + z.rowCount * z.columnCount * z.sizeBits / 8
             assertTrue(cells.any { stockImage[it] != writtenImage[it] }, "${def.tableName} must be written")
         }
-        // Verify KFLMIOP and KFLMIRL changed and no unexpected region outside Torque & Timing was touched.
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, expectedDefs)
+        // Binary diff: beside what the timing maps took, only KFMIOP and the KFMIRL that follows it are modified.
+        stockBinCopy.writeBytes(taken.into(stockImage))
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, listOf(kfmiopPair.first, kfmirlPair.first))
     }
 
     @Test

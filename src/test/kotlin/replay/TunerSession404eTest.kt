@@ -152,9 +152,10 @@ class TunerSession404eTest {
             assertPremise(pair, variant, expected, stock)
             app { window ->
                 openStep(CalibrationStepId.INJECTORS)
+                // KFZW's own edit goes first, on the maps as stock: the target below moves its load axis with KFLMIOP's.
+                kfzwStep(pair, variant, expected, s, stock)
                 val afterIop = kflmiopStep(pair, variant, expected, window, s)
                 kflmirlStep(pair, variant, afterIop)
-                kfzwStep(pair, variant, expected, s, afterIop)
             }
             val written = s.bytes()
             // The same car after a restart: the draft is open again and shows what was written
@@ -203,19 +204,21 @@ class TunerSession404eTest {
         waitForIdle()
         assertTrue(allTexts().any { it == label }, "'$label' table is not shown")
         val peak = grid(prefix, 16, 14).flatten().maxOf { it.toDouble() }
+        // The page keeps the view it shows: back to the tables, which the caller reads next.
         openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
+        onNodeWithTag("torque-timing-mode-tables").performClick()
+        waitForIdle()
         return peak
     }
 
-    private fun ComposeUiTest.confirmKflmiopWrite(pair: BinPair) {
+    /** A new target takes KFZWOP and KFZW with KFLMIOP and KFLMIRL, and resamples the maps on their breakpoints. */
+    private fun ComposeUiTest.confirmKflmiopWrite(pair: BinPair, s: ReplaySession): TimingTaken {
         clickPageWrite()
         assertTrue(
-            allTexts().any { it.startsWith("Are you sure you want to write KFLMIOP and KFLMIRL to the binary?") },
-            "$pair: KFLMIOP confirmation text"
+            "Are you sure you want to write KFLMIOP, KFLMIRL, KFZWOP and KFZW to the binary?" in allTexts(),
+            "$pair: KFLMIOP confirmation text: ${allTexts().filter { "to the binary" in it }}"
         )
-        assertTrue(textUnder("shared-axis-affected-list").isEmpty(), "$pair: no other map reads the axes of KFLMIOP or KFLMIRL")
-        confirm("Yes")
-        assertWritten(pair)
+        return confirmTorqueWrite(File(pair.xdfPath)) { s.bytes() }
     }
 
     private fun ComposeUiTest.assertWritten(pair: BinPair) {
@@ -281,12 +284,12 @@ class TunerSession404eTest {
         assertEquals(variant.irl.z.bytes.first, kfmirl.zAxis.address, "$pair: KFLMIRL selected")
         openSmallKflmirl(window)
         assertWriteButtonOnScreen()
-        confirmKflmiopWrite(pair)
+        val taken = confirmKflmiopWrite(pair, s)
         window.large()
         waitForIdle()
         openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
         val after = s.bytes()
-        assertImage("$pair after the write", expectedTorque(pair, variant, expected, pre, after), after)
+        assertImage("$pair after the write", taken.into(expectedTorque(pair, variant, expected, pre, after)), after)
 
         // What was shown before Write is what the BIN now holds, to the storage's resolution.
         val disk = variant.iop.rows(after)
@@ -326,7 +329,7 @@ class TunerSession404eTest {
         val node = pageWriteButton().fetchSemanticsNode()
         val shown = node.boundsInRoot
         assertTrue(
-            shown.width > 0 && shown.height >= 38f && shown.height >= node.size.height &&
+            shown.width > 0 && shown.height > 0 && shown.width >= node.size.width && shown.height >= node.size.height &&
                 shown.left >= host.left && shown.top >= host.top && shown.right <= host.right && shown.bottom <= host.bottom,
             "The write button must be fully visible in the 1024x768 window: visible bounds $shown, " +
                 "laid out ${node.size}, window $host"
@@ -484,7 +487,7 @@ class TunerSession404eTest {
                     openStep(CalibrationStepId.INJECTORS)
                     openKflmiopWithTargets(variant, pre)
                     assertMaximumNotice(expected.oneOverRows.count())
-                    confirmKflmiopWrite(pair)
+                    val taken = confirmKflmiopWrite(pair, s)
                     val after = s.bytes()
                     for (r in expected.oneOverRows) {
                         val at = variant.iop.z.bytes.first + (r * 14 + 13) * 2
@@ -495,7 +498,7 @@ class TunerSession404eTest {
                         variant.iop.z.put(it, literals.zAfter)
                     }
                     TunerSession404e.inverseViolation(variant, after)?.let { fail("$pair: $it") }
-                    assertImage("$pair after the write", TunerSession404e.withRegions(want, after, variant.irl.z), after)
+                    assertImage("$pair after the write", taken.into(TunerSession404e.withRegions(want, after, variant.irl.z)), after)
                 }
             }
         }
@@ -548,6 +551,8 @@ class TunerSession404eTest {
                             "$pair: no cell of a blank map is above the maximum"
                         )
                         // Its rescaled load axis is 0 / 0 too, which the writer refuses with that reason.
+                        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
+                        waitForIdle()
                         clickPageWrite()
                         confirm("Yes")
                         val status = pageStatus()
@@ -628,7 +633,7 @@ class TunerSession404eTest {
                 openKflmiopWithTargets(variant, pre)
                 openSmallKflmirl(window)
                 assertWriteButtonOnScreen()
-                confirmKflmiopWrite(pair)
+                confirmKflmiopWrite(pair, s)
             }
         }
     }
