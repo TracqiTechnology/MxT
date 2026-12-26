@@ -277,8 +277,10 @@ class OptimizerW9ReplayTest {
                     setInSetup("setup-kfldimx-overhead" to "0")
                     awaitSteadyDutyAnalysis(pair.wotRows)
                     assertLogsBar(pair.logs.size, pair.wotRows)
-                    openBoostKfldimx()
+                    openStep(CalibrationStepId.BOOST_CONTROL)
+                    openView("KFLDRL")
                     assertNoKfldrlSuggestion()
+                    openBoostKfldimx()
                     assertKfldimxAxes(CURRENT, pair)
                     assertShownRaws("stock", pair) { it.stockRaw }
                     assertKfldimxAxes(SUGGESTED, pair)
@@ -398,7 +400,7 @@ class OptimizerW9ReplayTest {
      */
     private fun ComposeUiTest.export551M(pair: OptimizerW9.Pair, open: ReplaySession): ByteArray {
         val before = open.bytes()
-        assertEquals(listOf("kfmiop", "kfmirl", "kfpbrk", "kfldimx"), offeredExports(), "maps the band offers")
+        assertEquals(listOf("kfmiop", "kfmirl", "kfurl", "kfpbrk", "kfldimx"), offeredExports(), "maps the band offers")
         uncheckExport("kfpbrk")
         assertEquals(OptimizerW9.written(3), exportSelected(3), "write status")
         val after = open.bytes()
@@ -501,7 +503,7 @@ class OptimizerW9ReplayTest {
         val outside = SweepOracles.nonChecksumChangedOffsets(before, after).filter { at -> allowed.none { at in it } }
         assertTrue(
             outside.isEmpty(),
-            "$what changed ${outside.size} bytes outside KFLDIMX, KFMIOP and KFMIRL z, first at " +
+            "$what changed ${outside.size} bytes outside KFLDIMX, KFMIOP and KFMIRL z (KFURL and KFPBRK included), first at " +
                 outside.take(5).joinToString { "0x" + it.toString(16) }
         )
     }
