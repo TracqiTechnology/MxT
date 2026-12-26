@@ -130,11 +130,11 @@ class DualInjectionViewModel(
     // ── Engine & Fuel Inputs (shared across Port & Direct Injector) ───────
 
     fun updateAirDensity(value: String) = updateEngineFuel({ it.copy(airDensity = value) }) { p ->
-        value.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { p.copy(airDensity = it) } ?: p
+        value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { p.copy(airDensity = it) } ?: p
     }
 
     fun updateDisplacement(value: String) = updateEngineFuel({ it.copy(displacement = value) }) { p ->
-        value.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { p.copy(displacement = it) } ?: p
+        value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { p.copy(displacement = it) } ?: p
     }
 
     fun updateCylinders(value: String) = updateEngineFuel({ it.copy(cylinders = value) }) { p ->
@@ -142,27 +142,27 @@ class DualInjectionViewModel(
     }
 
     fun updateE0Density(value: String) = updateEngineFuel({ it.copy(e0Density = value) }) { p ->
-        value.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { p.copy(e0Density = it) } ?: p
+        value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { p.copy(e0Density = it) } ?: p
     }
 
     fun updateE0Afr(value: String) = updateEngineFuel({ it.copy(e0Afr = value) }) { p ->
-        value.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { p.copy(e0Afr = it) } ?: p
+        value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { p.copy(e0Afr = it) } ?: p
     }
 
     fun updateE100Density(value: String) = updateEngineFuel({ it.copy(e100Density = value) }) { p ->
-        value.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { p.copy(e100Density = it) } ?: p
+        value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { p.copy(e100Density = it) } ?: p
     }
 
     fun updateE100Afr(value: String) = updateEngineFuel({ it.copy(e100Afr = value) }) { p ->
-        value.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { p.copy(e100Afr = it) } ?: p
+        value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { p.copy(e100Afr = it) } ?: p
     }
 
     fun updateNativeDensity(value: String) = updateEngineFuel({ it.copy(nativeDensity = value) }) { p ->
-        value.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { p.copy(gasolineGramsPerCubicCentimeter = it) } ?: p
+        value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { p.copy(gasolineGramsPerCubicCentimeter = it) } ?: p
     }
 
     fun updateNativeAfr(value: String) = updateEngineFuel({ it.copy(nativeAfr = value) }) { p ->
-        value.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { p.copy(stoichiometricAfr = it) } ?: p
+        value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { p.copy(stoichiometricAfr = it) } ?: p
     }
 
     /** The fuel of a file with the native KRKATE only, as [percent] ethanol between the E0 and E100 inputs. */
@@ -280,7 +280,7 @@ class DualInjectionViewModel(
     }
 
     fun updatePortTvub14v(v: String) {
-        v.toDoubleOrNull()?.takeIf { it >= 0.0 }?.let { dt ->
+        v.parseDecimalOrNull()?.takeIf { it >= 0.0 }?.let { dt ->
             saveDualPrefs { it.copy(portInjectorDeadTimeMs = dt) }
         }
         _uiState.update {

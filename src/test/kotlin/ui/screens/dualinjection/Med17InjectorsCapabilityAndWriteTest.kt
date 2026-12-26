@@ -406,6 +406,62 @@ class Med17InjectorsCapabilityAndWriteTest {
         }
     }
 
+    @Test
+    fun `engine and fuel numbers typed with a decimal comma are kept`(
+        @TempDir tempDir: Path,
+    ) = runDesktopComposeUiTest(width = 1100, height = 800) {
+        val binFile = tempDir.resolve("comma.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        val gas0 = fakeTableDef("KRKATEPFI Gasoline 0", "Port KRKATEPFI Gasoline 0", "ms/%", 1, 1, zAddress = 0x110)
+        val eth0 = fakeTableDef("KRKATEPFI Ethanol 0", "Port KRKATEPFI Ethanol 0", "ms/%", 1, 1, zAddress = 0x120)
+        val tables = listOf(gas0 to scalar(0.2384), eth0 to scalar(0.3720))
+        withPage(binFile, tables, DualInjectionSettings(portInjectorFlowRateCcMin = 440.0)) { _, settings ->
+            fun type(tag: String, text: String) = onNodeWithTag(tag).performScrollTo().performTextReplacement(text)
+            type("med17-air-density", "1,25")
+            type("med17-displacement", "2,75")
+            type("med17-e0-density", "0,745")
+            type("med17-e0-afr", "14,1")
+            type("med17-e100-density", "0,785")
+            type("med17-e100-afr", "9,2")
+            waitForIdle()
+
+            assertEquals(
+                PrimaryFuelingSettings(
+                    airDensity = 1.25,
+                    displacement = 2.75,
+                    numCylinders = 5,
+                    e0Density = 0.745,
+                    e0Afr = 14.1,
+                    e100Density = 0.785,
+                    e100Afr = 9.2,
+                ),
+                settings.primaryFuelingSettings.value,
+            )
+        }
+    }
+
+    @Test
+    fun `the native fuel and the dead time at 14 V typed with a decimal comma are kept`(
+        @TempDir tempDir: Path,
+    ) = runDesktopComposeUiTest(width = 1100, height = 800) {
+        val binFile = tempDir.resolve("comma_native.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        val native = fakeTableDef("Conv rel fuel mass rk to effective inj time te or intake man inj PFI", "KRKATEPFI", "ms/%", 1, 1, zAddress = 0x100)
+        val tvub = fakeTableDef("TVUB_PFI", "TVUB_PFI", "ms", rows = 1, cols = 4, zAddress = 0x140)
+        val deadTimes = Map3d(arrayOf(10.0, 12.0, 14.0, 16.0), emptyArray(), arrayOf(arrayOf(1.4, 1.1, 0.9, 0.7)))
+        val tables = listOf(native to scalar(0.2384), tvub to deadTimes)
+        withPage(binFile, tables, DualInjectionSettings(portInjectorFlowRateCcMin = 980.0)) { _, settings ->
+            onNodeWithTag("med17-fuel-density").performScrollTo().performTextReplacement("0,742")
+            onNodeWithTag("med17-fuel-afr").performScrollTo().performTextReplacement("14,3")
+            onNodeWithTag("med17-injectors-view-dead-time").performClick()
+            waitForIdle()
+            onNodeWithTag("med17-tvub-14v").performScrollTo().performTextReplacement("0,85")
+            waitForIdle()
+
+            assertEquals(0.742, settings.primaryFuelingSettings.value.gasolineGramsPerCubicCentimeter)
+            assertEquals(14.3, settings.primaryFuelingSettings.value.stoichiometricAfr)
+            assertEquals(0.85, settings.dualInjectionSettings.value.portInjectorDeadTimeMs)
+        }
+    }
+
     private fun scalar(value: Double) = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(value)))
 
     /** Med17 Injectors over [tables], with an open Rev. 1 draft. */

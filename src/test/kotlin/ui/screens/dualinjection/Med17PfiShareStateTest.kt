@@ -107,6 +107,15 @@ class Med17PfiShareStateTest {
     }
 
     @Test
+    fun `the on-time chart draws a limit typed with a decimal comma`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
+        vm.updateTargetDiOnTime("5,5")
+        waitForIdle()
+        val chart = onNode(SemanticsMatcher.keyIsDefined(ChartSeriesKey), useUnmergedTree = true).fetchSemanticsNode()
+        val limit = chart.config[ChartSeriesKey].singleOrNull { it.name == "Target" }
+        assertEquals(listOf(5.5, 5.5), limit?.points?.map { it.second })
+    }
+
+    @Test
     fun `an on-time calculation does not forget a log that could not be read`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
         logRead.completeExceptionally(IOException("the disk went away"))
         vm.loadPfiLogs(listOf(tmp.resolve("pull.csv").toFile()))

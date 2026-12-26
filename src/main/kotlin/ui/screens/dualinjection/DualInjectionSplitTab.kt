@@ -37,6 +37,7 @@ import ui.components.MapSwitchPicker
 import ui.components.MapTable
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
+import ui.components.parseDecimalOrNull
 import ui.components.rememberWriteTarget
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
@@ -380,7 +381,7 @@ private fun PfiShareDiChartPlate(
     modifier: Modifier = Modifier,
 ) {
     val colors = TqTheme.colors
-    val targetMs = split.targetDiOnTimeMs.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+    val targetMs = split.targetDiOnTimeMs.parseDecimalOrNull()?.takeIf { it > 0.0 }
     val allRpms = (split.loggedDiPoints + split.suggestedDiPoints).map { it.first }
     val minRpm = allRpms.minOrNull() ?: 1500.0
     val maxRpm = allRpms.maxOrNull() ?: 7000.0
