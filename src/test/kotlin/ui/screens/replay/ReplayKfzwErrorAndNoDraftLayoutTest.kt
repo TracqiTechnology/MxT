@@ -16,7 +16,9 @@ import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -91,6 +93,8 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
             if (inShell) waitUntil(timeoutMillis = 60_000) { onAllNodesWithTag("kfzw-calculated-cell-0-0").fetchSemanticsNodes().isNotEmpty() }
             // One ignition cell the 8-bit signed storage (hand max 127 * 0.75 = 95.25) cannot encode.
             val cell = onNodeWithTag("kfzw-calculated-cell-0-0")
+            onNodeWithTag("torque-timing-map-plate").performScrollTo()
+            cell.performScrollTo()
             cell.performClick()
             waitForIdle()
             cell.performClick()
@@ -102,7 +106,7 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
             waitForIdle()
             assertEquals("Write KFZW to Rev. 1", pageWriteLabel())
             clickPageWrite()
-            onNodeWithTag("write-confirm-yes").performClick()
+            onNode(hasTestTag("write-confirm-yes") and hasText("Yes")).performClick()
             waitForIdle()
             assertTrue(pageStatus().contains("outside 8-bit signed range"), "the refused write's reason is showing")
             val rowBefore = writeRowHeight()

@@ -38,6 +38,7 @@ import domain.port.BinWriteOutcome
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
+import ui.components.WriteStatusLine
 import ui.components.MapAxis
 import ui.components.MapPickerDialog
 import ui.components.PageWithWriteBand
@@ -854,16 +855,21 @@ private fun TorqueTimingWriteBand(
         }
         else -> {
             val batch = state.batchSummary
-            WriteBand(
-                title = batch.title,
-                what = batch.what,
-                target = writeTarget,
-                enabled = batch.canWrite,
-                reason = batch.refusal,
-                status = state.writeOutcome.toWriteStatus(),
-                onWrite = onWriteBatch,
-                modifier = Modifier.testTag("torque-timing-write-band"),
-            )
+            val status = state.writeOutcome.toWriteStatus()
+            // A refused target adds its reason beside the button, so the last write's outcome goes under the band.
+            val below = status.takeIf { writeTarget is WriteTarget.Refused && it != BinWriteStatus.Idle }
+            Column(modifier = Modifier.testTag("torque-timing-write-band")) {
+                WriteBand(
+                    title = batch.title,
+                    what = batch.what,
+                    target = writeTarget,
+                    enabled = batch.canWrite,
+                    reason = batch.refusal,
+                    status = status.takeIf { below == null },
+                    onWrite = onWriteBatch,
+                )
+                below?.let { WriteStatusLine(it, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) }
+            }
         }
     }
 }

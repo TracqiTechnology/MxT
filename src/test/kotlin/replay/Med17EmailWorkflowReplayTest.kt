@@ -1,5 +1,6 @@
 package replay
 
+import androidx.compose.ui.test.assertIsNotEnabled
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -256,7 +257,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
 
             // 4. KFLMIOP 3500 MAP / 5200 Boost -> MDNORM auto-fit -> atomic KFLMIOP + MDNORM write
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-            waitForTag("kfmiop-mdnorm-card")
+            waitForTag("kfmiop-target-mdnorm")
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3500")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
@@ -266,7 +267,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val mdAddr = mdnormDef.zAxis.address
             val rawMdBeforeNm = (beforeStep4[mdAddr].toInt() and 0xFF) * 10.0
             clickPageWrite()
-            confirm("Yes")
+            confirm("Write anyway")
             assertTrue(
                 pageStatus().contains("Written successfully"),
                 "DNWA KFLMIOP + MDNORM atomic write failed: ${pageStatus()}"
@@ -277,26 +278,26 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             assertTrue(rawMdAfterNm > rawMdBeforeNm + 10.0, "Raw MDNORM byte at 0x${mdAddr.toString(16)} must increase: before=$rawMdBeforeNm after=$rawMdAfterNm")
             val kfmiopDef = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)!!.first
             assertTrue(zByteRange(kfmiopDef).any { afterStep4[it] != beforeStep4[it] }, "KFLMIOP Z bytes must update on disk")
-            // Await async post-write BIN re-parse so the refusal note renders deterministically alongside the green success banner;
-            // then edit target boost -> refusal note disappears and primary status surfaces the refusal WITHOUT false "Write failed:" prefix.
-            waitForTag("write-target-reason")
-            assertTrue(
-                pageStatus().contains("Written successfully"),
-                "Success banner must stay green alongside refusal note after post-write reparse"
-            )
-            assertTrue(
-                "exceeds the maximum encodable" in pageOffReason().orEmpty(),
-                "Refusal note must explain disabled repeat-write state: ${pageOffReason().orEmpty()}"
-            )
+            // Await the post-write re-parse. The written target is then no change to write, so there is nothing to refuse.
+            awaitMapParsed {
+                projectFixture!!.tables.find { it.first.zAxis.address == mdAddr }?.second?.zAxis?.get(0)?.get(0) == rawMdAfterNm
+            }
+            waitForIdle()
+            pageWriteButton().assertIsNotEnabled()
+            assertEquals(null, pageOffReason(), "no refusal for a target that is already in the file")
+            assertEquals("Written successfully", pageStatus(), "the success stays after the post-write re-parse")
+            // Another target is a change again, and this one cannot be encoded.
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5250")
             waitForIdle()
-            assertTrue(
-                onAllNodesWithTag("write-target-reason").fetchSemanticsNodes().isEmpty(),
-                "Refusal note below button must disappear once writeOutcome clears so refusal is not duplicated"
-            )
             val postEditStatus = pageStatus()
             assertTrue("exceeds the maximum encodable" in postEditStatus, "Editing after write must clear Success and surface refusal: '$postEditStatus'")
             assertFalse("Write failed:" in postEditStatus, "Pre-write refusal must never show false 'Write failed:' prefix: '$postEditStatus'")
+            pageWriteButton().assertIsNotEnabled()
+
+            // The refused target blocks the page's one write until it is taken back.
+            onNodeWithText("Reset Target").performScrollTo().performClick()
+            waitForIdle()
+            assertEquals(null, pageOffReason())
 
             // 5. KFLMIRL went into the file with KFLMIOP
             val kfmirlDef = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)!!.first

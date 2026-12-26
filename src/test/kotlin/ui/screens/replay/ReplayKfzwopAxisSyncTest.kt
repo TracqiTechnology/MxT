@@ -1,5 +1,9 @@
 package ui.screens.replay
 
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsProperties
+import replay.pageWriteLabel
+import replay.ComposeInteractions.editCell
 import replay.pageWriteButton
 import replay.pageStatus
 import androidx.compose.runtime.getValue
@@ -12,6 +16,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -95,6 +100,18 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             // Write KFZWOP — should succeed without touching the shared axis.
             screen = 1
             waitForIdle()
+            // The 5200 target is in the page's one write, and torque cannot encode it: KFZWOP is written by itself
+            // once the target is taken back, with one cell typed.
+            screen = 0
+            waitForIdle()
+            onNodeWithText("Reset Target").performScrollTo().performClick()
+            screen = 1
+            waitForIdle()
+            onNodeWithTag("torque-timing-map-plate").performScrollTo()
+            val cell = "kfzwop-calculated-cell-0-0"
+            val typed = onNodeWithTag(cell).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }.toDouble() - 0.75
+            editCell(cell, "%.2f".format(java.util.Locale.ROOT, typed))
+            assertEquals("Write KFZWOP to Rev. 1", pageWriteLabel())
             pageWriteButton().performClick()
             waitForIdle()
             onNodeWithTag("write-confirm-yes").performClick()
@@ -137,6 +154,7 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
 
             // Edit KFMIOP's last RPM breakpoint (16-point axis) upward.
             val cell = onNodeWithTag("kfmiop-output-y_cell_0_15")
+            cell.performScrollTo()
             cell.performClick(); waitForIdle()
             cell.performClick(); waitForIdle()
             // The KFMIOP screen also has the two pressure text fields; the
@@ -157,7 +175,9 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             applies[0].performClick()
             waitForIdle()
 
-            onNode(hasText("Write KFZWOP to Rev. 1") and hasClickAction()).performClick()
+            // The RPM breakpoint puts KFMIOP and KFMIRL in the same write as KFZWOP.
+            assertEquals("Write 3 maps to Rev. 1", pageWriteLabel())
+            pageWriteButton().performClick()
             waitForIdle()
             // The applied axis is shared storage: before it is written, the
             // user must be shown another map that reads it. (Writing the applied
