@@ -5,6 +5,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -71,7 +72,7 @@ class ClosedLoopLayoutAndStatesTest {
                 onNodeWithTag("cl-fit-monotone").assertExists()
                 onNodeWithTag("cl-fit-mlhfm").assertIsNotEnabled()
                 onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).assertIsNotEnabled()
-                onNodeWithText("No logs yet").assertExists()
+                onNodeWithTag("tool-logs-label").assertTextEquals("No logs yet")
             }
         }
     }

@@ -115,9 +115,8 @@ class LdrpidPidAnalysisReplayTest {
                 )
             }
             CarLogs.open(listOf(log))
-            // The app keeps the log in the revision's logs folder; the definition goes beside that copy, as it
-            // would beside a log the tuner keeps with its definition.
-            definition.copyTo(File(origin.store.revisionLogDir(origin.car.id, 0), definition.name))
+            // Importing brought the definition the log names into the revision's logs folder, beside the app's copy.
+            assertTrue(File(origin.store.revisionLogDir(origin.car.id, 0), definition.name).isFile, "imported with the log")
             runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { active.fixture.ProvideKoin { LdrpidScreen() } }
                 openPid()

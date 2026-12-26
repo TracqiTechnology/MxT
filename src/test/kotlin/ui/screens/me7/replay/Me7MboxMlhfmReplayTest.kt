@@ -1,6 +1,7 @@
 package ui.screens.me7.replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import domain.port.CalibrationMapSlot
@@ -51,7 +52,7 @@ class Me7MboxMlhfmReplayTest : ReplayTestBase() {
             waitForIdle()
             onNodeWithTag("cl-tab-0").assertExists()
             onNodeWithText("MLHFM is not in this definition").assertDoesNotExist()
-            onNodeWithText("No logs yet").assertExists()
+            onNodeWithTag("tool-logs-label").assertTextEquals("No logs yet")
         }
 
         val selected = assertNotNull(workspace.fixture.findMap(CalibrationMapSlot.MLHFM), "MLHFM selection")

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +20,8 @@ import data.logs.LogVerdicts
 import data.model.EcuPlatform
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
+import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.screenText
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.toolLogsLabel
@@ -220,67 +223,81 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
         onAllNodesWithTag("kfvpdksd-calculated-root").fetchSemanticsNodes().isNotEmpty()
 
     @Test
-    fun `KfvpdksdScreen finishing draft mid-parse into 0-log revision never lets stale R0 data overwrite R1`() {
+    fun `KfvpdksdScreen finishing draft mid-parse into a revision without logs reads R0 and never overwrites R1`() {
         val gate = WorkGate()
-        LogsCar.install(
-            EcuPlatform.ME7, me7Bin, me7Xdf, partNumber = "8D0907551M", dispatchers = GatedDispatchers(gate)
-        ).use { car ->
-            val mbox = car.fixture.controller.defaultProfiles.value.first { it.ecuPlatform == EcuPlatform.ME7.name }
-            car.edit { it.copy(profileName = mbox.name) }
+        val tmp = Files.createTempDirectory("mxt-superseded-parse").toFile()
+        val noBoostLog = File(tmp, "log_without_boost.csv").apply {
+            writeText(me7WotLog.readText(Charsets.ISO_8859_1).replace("pvdks_w", "unused_w"), Charsets.ISO_8859_1)
+        }
+        try {
+            LogsCar.install(
+                EcuPlatform.ME7, me7Bin, me7Xdf, partNumber = "8D0907551M", dispatchers = GatedDispatchers(gate)
+            ).use { car ->
+                val mbox = car.fixture.controller.defaultProfiles.value.first { it.ecuPlatform == EcuPlatform.ME7.name }
+                car.edit { it.copy(profileName = mbox.name) }
 
-            val chooser = FakeFileChooser()
-            val nav = NavigationState()
+                val chooser = FakeFileChooser()
+                val nav = NavigationState()
 
-            runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
-                showCarApp(chooser, nav)
+                runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+                    showCarApp(chooser, nav)
 
-                onUi { nav.openCarSection(CarSection.RevisionLogs(0)) }
-                awaitTag("revision-logs-import")
-                chooser.queueOpenMultiple(listOf(me7WotLog))
-                onNodeWithTag("revision-logs-import").performClick()
-                waitForIdle()
-
-                onUi { nav.openStep(CalibrationStepId.THROTTLE_HANDOFF) }
-                awaitTag("draft-create")
-                onNodeWithTag("draft-create").performClick()
-                awaitTag("draft-banner")
-
-                waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
-                // The log holds no base-boost run: its table is behind "Use these logs".
-                awaitTag("kfvpdksd-use-these-logs")
-                onNodeWithTag("kfvpdksd-use-these-logs").performClick()
-                waitForIdle()
-                waitUntil(timeoutMillis = 60_000) {
-                    runCatching { onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false)
-                }
-
-                onNodeWithTag("kfvpdksd-pill-primary").performClick()
-                waitForIdle()
-                assertTrue(showsSuggestion(), "R0's logs give a suggestion")
-
-                // Trigger Reload on R0 and finish draft R1 (which has 0 logs) while that load is unfinished.
-                gate.holdOnly {
-                    onNodeWithTag("tool-logs-reload").performClick()
+                    onUi { nav.openCarSection(CarSection.RevisionLogs(0)) }
+                    awaitTag("revision-logs-import")
+                    chooser.queueOpenMultiple(listOf(me7WotLog))
+                    onNodeWithTag("revision-logs-import").performClick()
                     waitForIdle()
-                }
-                onNodeWithTag("draft-finish").performClick()
-                awaitTag("draft-finish-name")
-                onNodeWithTag("draft-finish-name").performTextReplacement("v1-empty")
-                onNodeWithTag("draft-finish-confirm").performClick()
-                waitForIdle()
 
-                waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "No logs in Rev. 1 yet" }
-                // The racing background parse completes now; it must be dropped by KfvpdksdLogParser.generation.
-                gate.release()
-                gate.awaitQuiescent()
-                waitForIdle()
-                assertEquals("No logs in Rev. 1 yet", toolLogsLabel("tool-logs"))
-                assertFalse(showsSuggestion(), "stale R0 KFVPDKSD log data must never give a suggestion on 0-log R1")
-                assertFalse(
-                    runCatching { onNode(hasText("Write KFVPDKSD") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false),
-                    "stale R0 KFVPDKSD log data must never re-enable write on 0-log R1"
-                )
+                    onUi { nav.openStep(CalibrationStepId.THROTTLE_HANDOFF) }
+                    awaitTag("draft-create")
+                    onNodeWithTag("draft-create").performClick()
+                    awaitTag("draft-banner")
+
+                    waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
+                    // The log holds no base-boost run: its table is behind "Use these logs".
+                    awaitTag("kfvpdksd-use-these-logs")
+                    onNodeWithTag("kfvpdksd-use-these-logs").performClick()
+                    waitForIdle()
+                    waitUntil(timeoutMillis = 60_000) {
+                        runCatching { onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false)
+                    }
+
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
+                    assertTrue(showsSuggestion(), "R0's logs give a suggestion")
+
+                    // Trigger Reload on R0 and finish draft R1 (which has 0 logs) while that load is unfinished.
+                    gate.holdOnly {
+                        onNodeWithTag("tool-logs-reload").performClick()
+                        waitForIdle()
+                    }
+                    onNodeWithTag("draft-finish").performClick()
+                    awaitTag("draft-finish-name")
+                    onNodeWithTag("draft-finish-name").performTextReplacement("v1-empty")
+                    onNodeWithTag("draft-finish-confirm").performClick()
+                    waitForIdle()
+
+                    // Throttle handoff reads every revision whose boost agrees, so Rev. 1, without a log of its own, reads Rev. 0's.
+                    waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
+                    val saved = car.fixture.store.revisionBin(car.id, 1).readBytes()
+                    // Supersede that set while its parse is still held: read only a Rev. 1 log that has no boost channel.
+                    importOnTool(chooser, listOf(noBoostLog), revision = 1)
+                    keepOnly(noBoostLog.name)
+                    waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 1" }
+                    waitUntil(timeoutMillis = 30_000) { !showsSuggestion() }
+
+                    // The superseded parse of Rev. 0's log completes now; none of it may reach the screen or Rev. 1's file.
+                    gate.release()
+                    gate.awaitQuiescent()
+                    waitForIdle()
+                    assertEquals("1 log from Rev. 1", toolLogsLabel("tool-logs"))
+                    assertFalse(showsSuggestion(), "a late parse of Rev. 0's log must not give a suggestion for a set without it")
+                    onNode(hasText("Write KFVPDKSD", substring = true) and hasClickAction()).assertIsNotEnabled()
+                    assertTrue(saved.contentEquals(car.fixture.store.revisionBin(car.id, 1).readBytes()), "a late parse must not write into Rev. 1")
+                }
             }
+        } finally {
+            tmp.deleteRecursively()
         }
     }
 }

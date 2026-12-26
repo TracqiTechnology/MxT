@@ -1,0 +1,228 @@
+package data.logs
+
+import data.contract.LogHeaderConfig
+import data.contract.Me7LogFileContract
+import data.contract.Med17LogFileContract
+import data.parser.med17log.Med17LogParser
+import data.project.Car
+import ecu.api.EcuLogAdapter.LogConsumer
+import ecu.registry.EcuModules
+import java.util.Locale
+
+/**
+ * Checks whether a [StoredLog]'s header signals contain the channels a [LogConsumer] uses.
+ *
+ * Uses per-car [LogHeaderConfig] overrides and alias groups matching the real parsers, so a log
+ * missing e.g. `tans` or `wnwsrm_w` is flagged ("No tans", "5 without tans") without false flags
+ * on alternate column names such as `nmot_w`, `pvdg1_w`/`psrg_w`, or `plsol_w`/`plsol`/`pssol_w`.
+ */
+object LogChannelCheck {
+
+    private data class ChannelRequirement(
+        val displayName: String,
+        val aliases: List<String>,
+        val prefixAliases: List<String> = emptyList(),
+    ) {
+        fun presentIn(signals: Set<String>): Boolean {
+            if (aliases.any { it.lowercase(Locale.ROOT) in signals }) return true
+            if (prefixAliases.any { prefix ->
+                    val p = prefix.lowercase(Locale.ROOT)
+                    signals.any { it.startsWith(p) }
+                }
+            ) return true
+            return false
+        }
+    }
+
+    fun headerConfigFor(car: Car): LogHeaderConfig = LogHeaderConfig.fromMaps(
+        me7Overrides = car.setup.settings?.logHeaders.orEmpty(),
+        med17Overrides = car.setup.settings?.med17LogHeaders.orEmpty(),
+    )
+
+    /** Normalizes a log's raw signal header list into a lowercase lookup set. */
+    fun normalizedSignals(rawSignals: List<String>): Set<String> {
+        if (rawSignals.isEmpty()) return emptySet()
+        val set = HashSet<String>(rawSignals.size * 3)
+        for (raw in rawSignals) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) continue
+            set.add(trimmed.lowercase(Locale.ROOT))
+            val beforeParen = trimmed.substringBefore('(').trim()
+            if (beforeParen.isNotEmpty()) set.add(beforeParen.lowercase(Locale.ROOT))
+            val extracted = Med17LogParser.extractSignalName(trimmed).trim()
+            if (extracted.isNotEmpty()) set.add(extracted.lowercase(Locale.ROOT))
+        }
+        return set
+    }
+
+    /**
+     * Returns the display names of channels that [consumer] uses but [log] lacks (empty when complete).
+     */
+    fun missingChannels(car: Car, consumer: LogConsumer, log: StoredLog): List<String> = missingChannels(
+        headerConfigFor(car), consumer, log.facts.kind, log.facts.signals,
+        // A family that reads DS1 logs reads its MxT Logger recordings with the same column names.
+        ds1Reader = LogKind.DS1_CSV in EcuModules.forPlatform(car.family).logs.acceptedLogKinds,
+    )
+
+    fun missingChannels(
+        config: LogHeaderConfig,
+        consumer: LogConsumer,
+        kind: LogKind,
+        rawSignals: List<String>,
+        ds1Reader: Boolean = kind == LogKind.DS1_CSV,
+    ): List<String> {
+        if (rawSignals.isEmpty()) return emptyList()
+        val signals = normalizedSignals(rawSignals)
+        val requirements = when (kind) {
+            LogKind.DS1_CSV -> ds1Requirements(config.med17, consumer)
+            LogKind.MXT_LOGGER_CSV -> if (ds1Reader) ds1Requirements(config.med17, consumer) else me7Requirements(config.me7, consumer)
+            LogKind.ME7LOGGER_CSV -> me7Requirements(config.me7, consumer)
+            LogKind.WIDEBAND_CSV, LogKind.UNKNOWN -> emptyList()
+        }
+        return requirements.filterNot { it.presentIn(signals) }.map { it.displayName }
+    }
+
+    /**
+     * VE Model reads a log with the Optimizer's parser and, where that gives nothing, with the Alpha-N reader, so it
+     * lacks a column only when neither can take the file; the Alpha-N reader's are named then, the shorter list.
+     */
+    fun missingVeModelChannels(car: Car, log: StoredLog): List<String> {
+        val optimizer = missingChannels(car, LogConsumer.OPTIMIZER, log)
+        if (optimizer.none { it != "tans" }) return optimizer
+        val names = headerConfigFor(car).me7
+        val signals = normalizedSignals(log.facts.signals)
+        return listOf(
+            Me7LogFileContract.Header.RPM_COLUMN_HEADER,
+            Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER,
+            Me7LogFileContract.Header.THROTTLE_MODEL_AIRFLOW_HEADER,
+            Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER,
+            Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER,
+            Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER,
+        ).map { channel(names[it] ?: it.defaultHeader) }
+            .filterNot { it.presentIn(signals) }
+            .map { it.displayName }
+    }
+
+    /** A column under one of [names]; the first is what the screen calls it. */
+    private fun channel(vararg names: String) = ChannelRequirement(names.first(), names.toList())
+
+    /**
+     * The columns each tool's reader takes no file without, in the reader's own names: the profile's where
+     * [data.parser.me7log.Me7LogParser] or the WDKUGDN reader reads them, fixed ones where the tool reads the log
+     * itself. The time column is left out: a file without one is not recognised as a log. `tans` is the one column
+     * listed that a parser does without, where the tool uses it.
+     */
+    private fun me7Requirements(
+        h: Map<Me7LogFileContract.Header, String>,
+        consumer: LogConsumer,
+    ): List<ChannelRequirement> {
+        fun col(header: Me7LogFileContract.Header) = channel(h[header] ?: header.defaultHeader)
+        val rpm = col(Me7LogFileContract.Header.RPM_COLUMN_HEADER)
+        val tps = col(Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER)
+        val duty = col(Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER)
+        val boost = col(Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER)
+        val baro = col(Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER)
+        val tans = col(Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER)
+        val load = col(Me7LogFileContract.Header.ENGINE_LOAD_HEADER)
+        // PlantLogLoader and FkkvsAnalyzer read these names whatever the profile says.
+        val anyRpm = channel("nmot", "nmot_w")
+
+        fun trimmed() = listOf(
+            rpm,
+            col(Me7LogFileContract.Header.STFT_COLUMN_HEADER),
+            col(Me7LogFileContract.Header.LTFT_COLUMN_HEADER),
+            col(Me7LogFileContract.Header.MAF_VOLTAGE_HEADER),
+            tps,
+            col(Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER),
+            load,
+        )
+
+        return when (consumer) {
+            LogConsumer.LDRPID -> listOf(rpm, tps, duty, boost, baro, col(Me7LogFileContract.Header.SELECTED_GEAR_HEADER), tans)
+            LogConsumer.OPTIMIZER -> listOf(
+                rpm, tps, duty, boost, baro,
+                col(Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER),
+                col(Me7LogFileContract.Header.REQUESTED_LOAD_HEADER),
+                load, tans,
+            )
+            LogConsumer.PLSOL -> listOf(load, boost, baro, tps)
+            LogConsumer.KFVPDKSD -> listOf(rpm, tps, boost, baro)
+            LogConsumer.CLOSED_LOOP -> trimmed()
+            LogConsumer.OPEN_LOOP -> trimmed() + listOf(
+                col(Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER),
+                col(Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER),
+                col(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER),
+            )
+            LogConsumer.WDKUGDN -> listOf(rpm, tps, col(Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER))
+            LogConsumer.INTAKE_TEMP -> listOf(anyRpm, channel("wdkba", "wped_w"), channel("tans", "tanslin"))
+            LogConsumer.FKKVS -> listOf(anyRpm, channel("ti_b1", "te_w", "ti_b2"), channel("fr_w", "frm_w"))
+            LogConsumer.KFZW_KNOCK -> listOf(
+                anyRpm, channel("rl_w", "rl"),
+                ChannelRequirement("dwkrz", emptyList(), prefixAliases = listOf("dwkrz", "wkrdya")),
+            )
+            LogConsumer.FUEL_TRIM, LogConsumer.DUAL_INJECTION, LogConsumer.OPEN_LOOP_AFR, LogConsumer.SIMULATOR ->
+                emptyList()
+        }
+    }
+
+    /** As [me7Requirements], for what [Med17LogParser] takes no file without. */
+    private fun ds1Requirements(
+        h: Map<Med17LogFileContract.Header, String>,
+        consumer: LogConsumer,
+    ): List<ChannelRequirement> {
+        fun name(header: Med17LogFileContract.Header) = h[header] ?: header.defaultHeader
+        fun col(vararg headers: Med17LogFileContract.Header) = channel(*headers.map(::name).toTypedArray())
+        val rpm = col(Med17LogFileContract.Header.RPM_COLUMN_HEADER)
+        val tps = col(Med17LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER)
+        val duty = col(
+            Med17LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER,
+            Med17LogFileContract.Header.LDR_DUTY_CYCLE_HEADER,
+        )
+        val boost = col(
+            Med17LogFileContract.Header.PRE_THROTTLE_PRESSURE_HEADER,
+            Med17LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER,
+        )
+        val baro = col(Med17LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER)
+        val tans = col(Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER)
+        val load = col(Med17LogFileContract.Header.ENGINE_LOAD_HEADER)
+
+        return when (consumer) {
+            LogConsumer.LDRPID -> listOf(rpm, tps, duty, boost, baro, tans)
+            LogConsumer.OPTIMIZER -> listOf(
+                rpm, tps, duty, boost, baro,
+                col(Med17LogFileContract.Header.REQUESTED_PRESSURE_HEADER),
+                col(Med17LogFileContract.Header.REQUESTED_LOAD_HEADER, Med17LogFileContract.Header.REQUESTED_LOAD_ALT_HEADER),
+                load, tans,
+            )
+            // The PLSOL reader takes its boost from the absolute pressure channel only.
+            LogConsumer.PLSOL -> listOf(load, col(Med17LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER), baro, tps)
+            LogConsumer.KFVPDKSD -> listOf(rpm, tps, boost, baro)
+            LogConsumer.INTAKE_TEMP -> listOf(rpm, tps, tans)
+            LogConsumer.FUEL_TRIM -> listOf(
+                rpm, load,
+                col(
+                    Med17LogFileContract.Header.STFT_MIXED_COLUMN_HEADER,
+                    Med17LogFileContract.Header.STFT_COLUMN_HEADER,
+                    Med17LogFileContract.Header.LTFT_COLUMN_HEADER,
+                    Med17LogFileContract.Header.LONG_TERM_FT_HEADER,
+                ),
+            )
+            LogConsumer.DUAL_INJECTION -> listOf(
+                rpm,
+                col(
+                    Med17LogFileContract.Header.PFI_SPLIT_FACTOR_HEADER,
+                    Med17LogFileContract.Header.PFI_SPLIT_FACTOR_UNLIM_HEADER,
+                ),
+            )
+            LogConsumer.KFZW_KNOCK -> listOf(
+                channel("nmot_w", "nmot"), channel("rl_w", "rl"),
+                ChannelRequirement(
+                    "dwkrz", emptyList(),
+                    prefixAliases = listOf("dwkrz", "wkrv", "wkrmav", "wkrdya", "igctl_agknkcor"),
+                ),
+            )
+            LogConsumer.CLOSED_LOOP, LogConsumer.OPEN_LOOP, LogConsumer.OPEN_LOOP_AFR,
+            LogConsumer.WDKUGDN, LogConsumer.FKKVS, LogConsumer.SIMULATOR -> emptyList()
+        }
+    }
+}

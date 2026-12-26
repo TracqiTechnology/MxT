@@ -15,9 +15,9 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import kotlin.test.assertEquals
 import ui.components.FileChooser
@@ -355,7 +355,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             captureAndAudit("med17_04_injectors_dead_time")
 
             openStep(CalibrationStepId.PFI_SHARE)
-            onNodeWithText("No logs yet").assertExists()
+            onNodeWithTag("tool-logs-label").assertTextEquals("No logs yet")
             captureAndAudit("med17_05_pfi_share")
 
             openStep(CalibrationStepId.FUEL_TRIM)
