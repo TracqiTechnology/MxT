@@ -778,7 +778,7 @@ class TorqueTimingViewModel(
      * on the page.
      */
     fun kfmiopStepWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()): StepWrite {
-        val assembled = assembleBatch(includeKfmiop = true, includeKfzwop = false, includeKfzw = false)
+        val assembled = assembleBatch(includeKfmiop = true, includeKfzwop = true, includeKfzw = true)
         assembled.refusal?.let { return StepWrite.Refused(it) }
         if (!assembled.hasChanges) return StepWrite.Nothing()
         val pending = buildPendingWrite(assembled, writeTarget, isKnock = false)

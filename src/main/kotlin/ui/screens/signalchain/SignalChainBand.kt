@@ -78,12 +78,17 @@ class SignalChainBand(
         val veState = veModel.uiState.value
         val boostState = boost.uiState.value
         val steps = buildList {
-            val acted = torqueState.actedOnKfmiop && torqueState.kfmiopWrite != null
-            val asked = !torqueState.userActedOnKfmiop && kfmiop?.let { it.map != it.source } == true
-            if (acted || asked) {
+            val own = torqueState.userActedOnKfmiop && torqueState.kfmiopWrite != null
+            // A map handed over earlier counts only while these logs and settings still ask for it.
+            val asked = !torqueState.userActedOnKfmiop && !torqueState.keepKfmiop &&
+                kfmiop?.let { it.map != it.source } == true
+            if (own || asked) {
                 val inverse = session.calibration.findMap(CalibrationMapSlot.KFMIRL) != null
                 val labels = session.ecuModule.workflow.nomenclature
-                add(BandStep(ChainStep.TORQUE, listOfNotNull(labels.kfmiopLabel, labels.kfmirlLabel.takeIf { inverse })))
+                val maps = listOfNotNull(
+                    labels.kfmiopLabel.takeIf { !torqueState.keepKfmiop }, labels.kfmirlLabel.takeIf { inverse }
+                )
+                add(BandStep(ChainStep.TORQUE, maps))
             }
             if (offersVeModel && veState.writeBatch.isNotEmpty()) {
                 add(BandStep(ChainStep.VE, veState.writeBatch.map { it.first }, veState.writeBandReason))
@@ -112,7 +117,7 @@ class SignalChainBand(
 
         val torqueState = torque.uiState.value.kfmiopState
         var handedNow = false
-        if (ChainStep.TORQUE in steps && torqueState.handoff == null && !torqueState.userActedOnKfmiop) {
+        if (ChainStep.TORQUE in steps && !torqueState.userActedOnKfmiop && torqueState.handoff?.map != kfmiop?.map) {
             kfmiop?.let {
                 torque.takeSignalChainKfmiop(it)
                 handedNow = true

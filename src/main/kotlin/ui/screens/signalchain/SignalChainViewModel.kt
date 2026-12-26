@@ -206,7 +206,15 @@ class SignalChainViewModel(
             // A result of other inputs must not stay up while, or instead of, the new one.
             _uiState.update { it.copy(outcome = null, kfmiop = null, problem = null, analysing = inputs != null) }
             if (inputs != null) job = analyse(run, inputs)
+            // Every log unticked: nothing here asks for the handed map any more.
+            else if (selected != null && selected.files.isEmpty()) dropStaleHandoff(null)
         }
+    }
+
+    /** Takes back the map Torque & Timing was handed once the logs or settings shown here no longer ask for it. */
+    private fun dropStaleHandoff(asked: KfmiopHandoff?) {
+        val handed = torque.uiState.value.kfmiopState.handoff ?: return
+        if (asked == null || asked.logs != handed.logs || asked.map != handed.map) torque.takeBackSignalChainKfmiop()
     }
 
     private fun find(slot: CalibrationMapSlot) = session.calibration.findMap(slot)
@@ -240,6 +248,7 @@ class SignalChainViewModel(
             if (id != run) return@launch
             _uiState.update { it.copy(outcome = outcome, kfmiop = kfmiop, problem = problem, analysing = false) }
         }
+        dropStaleHandoff(kfmiop)
     }
 
     private fun handoff(inputs: Inputs, result: OptimizerCalculator.OptimizerResult): KfmiopHandoff? {

@@ -290,6 +290,67 @@ class SignalChainWriteReplayTest {
         }
     }
 
+    @Test
+    fun `a change of logs on Signal Chain drops the map handed to the page, also while the page is closed`() =
+        session { open, app ->
+            app.followTorqueLink()
+            app.open(Page.CHAIN)
+            val car = open.fixture.openCar!!
+            val library = open.fixture.logLibrary
+            val kept = library.listCar(car).values.flatten().first().id
+            val before = app.chain.uiState.value.outcome
+            library.setChoice(car.id, "optimizer", ToolLogChoice(library.defaultRevision(car)!!.number, setOf(kept)))
+            app.ui.waitUntil(timeoutMillis = 60_000) {
+                val state = app.chain.uiState.value
+                !state.analysing && state.outcome != null && state.outcome !== before
+            }
+            app.ui.waitForIdle()
+
+            assertEquals(null, app.torque.uiState.value.kfmiopState.handoff, "the map of the other logs is still handed")
+        }
+
+    @Test
+    fun `a typed target writes from the chain what the page writes, its timing maps included`() {
+        val type: (App) -> Unit = { app ->
+            app.openTorqueDirectly()
+            app.type("kfmiop-target-map-pressure", "2900")
+            app.type("kfmiop-target-boost-pressure", "2700")
+        }
+        lateinit var alone: ByteArray
+        session { open, app ->
+            val stock = open.bytes()
+            type(app)
+            app.write()
+            alone = open.bytes()
+            assertTrue(!alone.contentEquals(stock), "the typed target must change the file")
+        }
+        session { open, app ->
+            type(app)
+            app.open(Page.CHAIN)
+            app.awaitBand()
+            app.ui.onNodeWithTag("sc-tick-VE").performClick()
+            app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
+            app.ui.waitForIdle()
+            app.writeBand()
+            assertContentEquals(alone, open.bytes(), "the chain's torque step and the page's own write")
+        }
+    }
+
+    @Test
+    fun `with KFMIOP kept on its page the chain offers no torque step`() = session { open, app ->
+        app.openTorqueDirectly()
+        app.ui.onNodeWithTag("kfmiop-keep").performScrollTo().performClick()
+        app.ui.waitForIdle()
+        app.open(Page.CHAIN)
+        app.awaitChain()
+        app.ui.waitUntil(timeoutMillis = 60_000) {
+            !app.veModel.uiState.value.logsLoading && app.chain.band.value.steps.any { it.step.name == "BOOST" }
+        }
+        app.ui.waitForIdle()
+
+        assertEquals(listOf("VE", "BOOST"), app.chain.band.value.steps.map { it.step.name })
+    }
+
     private enum class Page { CHAIN, TORQUE, VE, BOOST }
 
     /** The pages in one window, sharing the car's view models as the app does. */
