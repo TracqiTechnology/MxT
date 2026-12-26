@@ -2,10 +2,12 @@ package ui.screens.me7maps
 
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
+import data.project.revLabel
 import domain.math.map.Map3d
 import domain.model.me7.Hack5120Mode
 import domain.model.me7.MapSensorScalingResult
 import domain.model.me7.MapSensorWizard
+import domain.model.me7.MapSensorWizard.MapSensorPill
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
 import domain.port.BinWriteOutcome
@@ -24,9 +26,17 @@ import kotlinx.coroutines.launch
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 import java.io.Closeable
+import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 
-/** Pending confirmation dialog for ME7 MAP sensor wizard or table/scalar protection map writes. */
+/** Groups exposed in `Tools -> Limit Maps`. */
+enum class LimitMapsGroup(val label: String, val tagSuffix: String) {
+    PROTECTION("Boost & Protection", "protection"),
+    FUELING("WOT Fueling", "fueling")
+}
+
+/** Pending confirmation dialog for ME7 MAP sensor wizard or Limit Maps table/scalar writes. */
 sealed interface Me7ProtectionPendingWrite {
     val title: String
     val message: String
@@ -46,7 +56,7 @@ sealed interface Me7ProtectionPendingWrite {
     ) : Me7ProtectionPendingWrite
 }
 
-/** Per-group editor state (Boost & Protection vs WOT Fueling). */
+/** Per-group editor state (Boost & Protection vs WOT Fueling) in `Tools -> Limit Maps`. */
 data class Me7EditorGroupState(
     val specs: List<Me7MapSpec>,
     val resolvedBySpec: Map<Me7MapSpec, Pair<TableDefinition, Map3d>?> = emptyMap(),
@@ -66,39 +76,43 @@ data class Me7EditorGroupState(
 }
 
 /**
- * Immutable UI state rendered by [Me7ProtectionScreen].
- *
- * Mapped cleanly from [CarSession] domain ports so the Composable never touches
- * `BinParser`, `BinFilePreferences`, `CurrentProject`, or `BinWriter`.
+ * Immutable UI state shared by [Me7ProtectionScreen] (`Air Model -> MAP Sensor`) and
+ * [LimitMapsScreen] (`Tools -> Limit Maps`).
  */
 data class Me7ProtectionUiState(
     val selectedTab: Int = 0,
+    val selectedLimitGroup: LimitMapsGroup = LimitMapsGroup.PROTECTION,
     val hack5120: Boolean = false,
     val binLoaded: Boolean = false,
-    // MAP Sensor Wizard tab
+    val currentRevLabel: String? = null,
+    // MAP Sensor calculator
     val dslgradPair: Pair<TableDefinition, Map3d>? = null,
     val dslofsPair: Pair<TableDefinition, Map3d>? = null,
     val binHint: String? = null,
-    val selectedPresetIdx: Int? = 0,
-    val v1Text: String = String.format(Locale.ROOT, "%.2f", MapSensorWizard.PRESETS[0].v1),
-    val p1Text: String = String.format(Locale.ROOT, "%.1f", MapSensorWizard.PRESETS[0].p1Hpa),
-    val v2Text: String = String.format(Locale.ROOT, "%.2f", MapSensorWizard.PRESETS[0].v2),
-    val p2Text: String = String.format(Locale.ROOT, "%.1f", MapSensorWizard.PRESETS[0].p2Hpa),
+    val selectedPill: MapSensorPill? = MapSensorPill.STOCK,
+    val v1Text: String = String.format(Locale.ROOT, "%.2f", MapSensorPill.STOCK.v1),
+    val p1Text: String = String.format(Locale.ROOT, "%.2f", MapSensorPill.STOCK.p1Hpa),
+    val v2Text: String = String.format(Locale.ROOT, "%.2f", MapSensorPill.STOCK.v2),
+    val p2Text: String = String.format(Locale.ROOT, "%.2f", MapSensorPill.STOCK.p2Hpa),
     val calcResult: MapSensorScalingResult? = null,
+    val mapSensorChanged: Boolean = false,
+    val mapSensorRefusalReason: String? = null,
     val mapSensorWriteOutcome: BinWriteOutcome? = null,
-    // Protection & Fueling editor tabs
+    // Limit Maps editor groups (12 maps; KFTARX and KFMIZUFIL live on their dedicated pages)
     val protectionEditor: Me7EditorGroupState = Me7EditorGroupState(
-        specs = Me7MapSpec.entries.filter { !it.isFuelingGroup }
+        specs = Me7ProtectionMaps.LIMIT_MAP_SPECS.filter { !it.isFuelingGroup }
     ),
     val fuelingEditor: Me7EditorGroupState = Me7EditorGroupState(
-        specs = Me7MapSpec.entries.filter { it.isFuelingGroup }
+        specs = Me7ProtectionMaps.LIMIT_MAP_SPECS.filter { it.isFuelingGroup }
     ),
     val pendingWrite: Me7ProtectionPendingWrite? = null
-)
+) {
+    val selectedPresetIdx: Int? get() = selectedPill?.ordinal
+}
 
 /**
- * Presentation ViewModel for ME7 MAP Sensor Linearization (DSLGRAD/DSLOFS), Boost & Protection
- * maps (LDRXN, KFLDHBN, KFMIZUFIL, ...), and WOT Fueling maps — scoped to [CarSession].
+ * Presentation ViewModel for ME7 MAP Sensor Linearization (`DSLGRAD`/`DSLOFS`) and
+ * `Tools -> Limit Maps` — scoped to [CarSession].
  */
 class Me7ProtectionViewModel(
     private val session: CarSession
@@ -113,6 +127,10 @@ class Me7ProtectionViewModel(
     private var lastFuelingSourceMap: Map3d? = null
     private var protectionInitialized = false
     private var fuelingInitialized = false
+    private var lastMapSensorSource: Pair<File?, Pair<Double, Double>?>? = null
+    /** The four points are still the file's own sensor, not typed or picked. */
+    private var pointsFromFile = false
+    private var pointsHack5120 = false
 
     private val _uiState: MutableStateFlow<Me7ProtectionUiState>
     val uiState: StateFlow<Me7ProtectionUiState>
@@ -135,11 +153,23 @@ class Me7ProtectionViewModel(
 
     fun setInitialTab(tab: Int) {
         val clamped = tab.coerceIn(0, 2)
-        _uiState.update { it.copy(selectedTab = clamped) }
+        _uiState.update {
+            it.copy(
+                selectedTab = clamped,
+                selectedLimitGroup = if (clamped == 2) LimitMapsGroup.FUELING else LimitMapsGroup.PROTECTION
+            )
+        }
     }
 
-    fun selectTab(tab: Int) {
-        _uiState.update { it.copy(selectedTab = tab.coerceIn(0, 2)) }
+    fun selectTab(tab: Int) = setInitialTab(tab)
+
+    fun selectLimitGroup(group: LimitMapsGroup) {
+        _uiState.update {
+            it.copy(
+                selectedLimitGroup = group,
+                selectedTab = if (group == LimitMapsGroup.FUELING) 2 else 1
+            )
+        }
     }
 
     fun setHack5120(enabled: Boolean) {
@@ -147,25 +177,35 @@ class Me7ProtectionViewModel(
         rebuildState { it.copy(hack5120 = enabled) }
     }
 
-    // ── MAP Sensor Wizard ─────────────────────────────────────────────────
+    // ── MAP Sensor Calculator ─────────────────────────────────────────────
 
-    fun selectMapPreset(index: Int) {
-        val preset = MapSensorWizard.PRESETS.getOrNull(index) ?: return
+    fun selectMapPill(pill: MapSensorPill) {
+        pointsFromFile = false
         rebuildState {
             it.copy(
-                selectedPresetIdx = index,
-                v1Text = String.format(Locale.ROOT, "%.2f", preset.v1),
-                p1Text = String.format(Locale.ROOT, "%.1f", preset.p1Hpa),
-                v2Text = String.format(Locale.ROOT, "%.2f", preset.v2),
-                p2Text = String.format(Locale.ROOT, "%.1f", preset.p2Hpa)
+                selectedPill = pill,
+                v1Text = String.format(Locale.ROOT, "%.2f", pill.v1),
+                p1Text = formatPressure(pill.p1Hpa),
+                v2Text = String.format(Locale.ROOT, "%.2f", pill.v2),
+                p2Text = formatPressure(pill.p2Hpa)
             )
         }
     }
 
-    fun updateV1(value: String) = rebuildState { it.copy(v1Text = value, selectedPresetIdx = null) }
-    fun updateP1(value: String) = rebuildState { it.copy(p1Text = value, selectedPresetIdx = null) }
-    fun updateV2(value: String) = rebuildState { it.copy(v2Text = value, selectedPresetIdx = null) }
-    fun updateP2(value: String) = rebuildState { it.copy(p2Text = value, selectedPresetIdx = null) }
+    fun selectMapPreset(index: Int) {
+        val pill = MapSensorPill.entries.getOrNull(index) ?: return
+        selectMapPill(pill)
+    }
+
+    fun updateV1(value: String) = typedPoint { it.copy(v1Text = value, selectedPill = null) }
+    fun updateP1(value: String) = typedPoint { it.copy(p1Text = value, selectedPill = null) }
+    fun updateV2(value: String) = typedPoint { it.copy(v2Text = value, selectedPill = null) }
+    fun updateP2(value: String) = typedPoint { it.copy(p2Text = value, selectedPill = null) }
+
+    private fun typedPoint(change: (Me7ProtectionUiState) -> Me7ProtectionUiState) {
+        pointsFromFile = false
+        rebuildState(change)
+    }
 
     fun requestMapSensorWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val s = _uiState.value
@@ -200,7 +240,7 @@ class Me7ProtectionViewModel(
         }
     }
 
-    // ── Protection / Fueling Map Editors ──────────────────────────────────
+    // ── Limit Maps Editors ────────────────────────────────────────────────
 
     fun selectSpec(isFuelingGroup: Boolean, spec: Me7MapSpec) {
         synchronized(stateLock) {
@@ -425,34 +465,8 @@ class Me7ProtectionViewModel(
 
     private fun rebuildState(mutate: (Me7ProtectionUiState) -> Me7ProtectionUiState = { it }) {
         synchronized(stateLock) {
-            val base = mutate(_uiState.value)
-            val cal = session.calibration.state.value
-            val mapList = cal.tables
-            val hack5120 = base.hack5120
-            val (dslgradPair, dslofsPair) = MapSensorWizard.resolveDslDefinitions(mapList)
-            val binHint = Hack5120Mode.detectHintFromBin(mapList)
-            val protSnap = computeGroupSnapLocked(base.protectionEditor, mapList, hack5120, isFuelingGroup = false)
-            val fuelSnap = computeGroupSnapLocked(base.fuelingEditor, mapList, hack5120, isFuelingGroup = true)
-
-            _uiState.update { prev ->
-                val mutated = mutate(prev)
-                val v1 = mutated.v1Text.parseDecimalOrNull()
-                val p1 = mutated.p1Text.parseDecimalOrNull()
-                val v2 = mutated.v2Text.parseDecimalOrNull()
-                val p2 = mutated.p2Text.parseDecimalOrNull()
-                val calcResult = if (v1 != null && p1 != null && v2 != null && p2 != null) {
-                    runCatching { MapSensorWizard.calculate(v1, p1, v2, p2, mutated.hack5120) }.getOrNull()
-                } else null
-                mutated.copy(
-                    binLoaded = cal.binLoaded,
-                    dslgradPair = dslgradPair,
-                    dslofsPair = dslofsPair,
-                    binHint = binHint,
-                    calcResult = calcResult,
-                    protectionEditor = applyGroupSnap(mutated.protectionEditor, protSnap),
-                    fuelingEditor = applyGroupSnap(mutated.fuelingEditor, fuelSnap)
-                )
-            }
+            val next = projectStateLocked(mutate(_uiState.value))
+            _uiState.value = next
         }
     }
 
@@ -462,28 +476,110 @@ class Me7ProtectionViewModel(
         val hack5120 = state.hack5120
         val (dslgradPair, dslofsPair) = MapSensorWizard.resolveDslDefinitions(mapList)
         val binHint = Hack5120Mode.detectHintFromBin(mapList)
-        val v1 = state.v1Text.parseDecimalOrNull()
-        val p1 = state.p1Text.parseDecimalOrNull()
-        val v2 = state.v2Text.parseDecimalOrNull()
-        val p2 = state.p2Text.parseDecimalOrNull()
+        val currentRevLabel = session.workspace.openBinRevision()?.let(::revLabel)
+
+        val dslRawKey: Pair<File?, Pair<Double, Double>?> =
+            cal.mapSource to (if (dslgradPair != null && dslofsPair != null) {
+                MapSensorWizard.ecuDslgrad(dslgradPair) to MapSensorWizard.ecuDslofs(dslofsPair)
+            } else null)
+
+        var working = state
+        // Only where the new setting makes the file a known sensor that it was not: the file is 5120 already. On
+        // a stock file, turning it on starts the conversion, so the sensor shown stays and the ECU's values halve.
+        val rereadFor5120 = pointsFromFile && pointsHack5120 != hack5120 &&
+            dslgradPair != null && dslofsPair != null &&
+            MapSensorWizard.matchingPill(dslgradPair, dslofsPair, hack5120) != null &&
+            MapSensorWizard.matchingPill(dslgradPair, dslofsPair, pointsHack5120) == null
+        if (dslgradPair != null && dslofsPair != null && (dslRawKey != lastMapSensorSource || rereadFor5120)) {
+            lastMapSensorSource = dslRawKey
+            pointsFromFile = true
+            pointsHack5120 = hack5120
+            val matched = MapSensorWizard.matchingPill(dslgradPair, dslofsPair, hack5120)
+            working = if (matched != null) {
+                working.copy(
+                    selectedPill = matched,
+                    v1Text = String.format(Locale.ROOT, "%.2f", matched.v1),
+                    p1Text = formatPressure(matched.p1Hpa),
+                    v2Text = String.format(Locale.ROOT, "%.2f", matched.v2),
+                    p2Text = formatPressure(matched.p2Hpa)
+                )
+            } else {
+                val (physSlope, physOfs) = MapSensorWizard.physicalCurveFromBin(dslgradPair, dslofsPair, hack5120)
+                val v1 = 0.40
+                val v2 = 4.65
+                val p1 = (physSlope * v1 + physOfs).coerceAtLeast(0.0)
+                val p2 = physSlope * v2 + physOfs
+                if (p2 > p1) {
+                    working.copy(
+                        selectedPill = null,
+                        v1Text = String.format(Locale.ROOT, "%.2f", v1),
+                        p1Text = formatPressure(p1),
+                        v2Text = String.format(Locale.ROOT, "%.2f", v2),
+                        p2Text = formatPressure(p2)
+                    )
+                } else {
+                    working
+                }
+            }
+        } else if (dslgradPair == null || dslofsPair == null) {
+            lastMapSensorSource = null
+        }
+
+        val v1 = working.v1Text.parseDecimalOrNull()
+        val p1 = working.p1Text.parseDecimalOrNull()
+        val v2 = working.v2Text.parseDecimalOrNull()
+        val p2 = working.p2Text.parseDecimalOrNull()
         val calcResult = if (v1 != null && p1 != null && v2 != null && p2 != null) {
             runCatching { MapSensorWizard.calculate(v1, p1, v2, p2, hack5120) }.getOrNull()
         } else null
-        val protSnap = computeGroupSnapLocked(state.protectionEditor, mapList, hack5120, isFuelingGroup = false)
-        val fuelSnap = computeGroupSnapLocked(state.fuelingEditor, mapList, hack5120, isFuelingGroup = true)
-        return state.copy(
+
+        val mapSensorChanged = if (cal.binLoaded && dslgradPair != null && dslofsPair != null && calcResult != null) {
+            val (gradWriteVal, ofsWriteVal) = MapSensorWizard.writeValuesForDefinitions(calcResult, dslgradPair.first, dslofsPair.first)
+            val gradTol = (MapSensorWizard.linearZSlope(dslgradPair.first) ?: 0.015625) * 0.5
+            val ofsTol = (MapSensorWizard.linearZSlope(dslofsPair.first) ?: 0.0390625) * 0.5
+            val gradDiff = abs(gradWriteVal - dslgradPair.second.zAxis[0][0])
+            val ofsDiff = abs(ofsWriteVal - dslofsPair.second.zAxis[0][0])
+            gradDiff > gradTol || ofsDiff > ofsTol
+        } else false
+
+        val mapSensorRefusalReason = when {
+            !cal.binLoaded -> "No BIN loaded"
+            dslgradPair == null -> "DSLGRAD is not in this definition"
+            dslofsPair == null -> "DSLOFS is not in this definition"
+            calcResult == null -> "V2 must exceed V1 and P2 must exceed P1"
+            else -> null
+        }
+
+        val protSnap = computeGroupSnapLocked(working.protectionEditor, mapList, hack5120, isFuelingGroup = false)
+        val fuelSnap = computeGroupSnapLocked(working.fuelingEditor, mapList, hack5120, isFuelingGroup = true)
+
+        return working.copy(
             binLoaded = cal.binLoaded,
+            currentRevLabel = currentRevLabel,
             dslgradPair = dslgradPair,
             dslofsPair = dslofsPair,
             binHint = binHint,
             calcResult = calcResult,
-            protectionEditor = applyGroupSnap(state.protectionEditor, protSnap),
-            fuelingEditor = applyGroupSnap(state.fuelingEditor, fuelSnap)
+            mapSensorChanged = mapSensorChanged,
+            mapSensorRefusalReason = mapSensorRefusalReason,
+            protectionEditor = applyGroupSnap(working.protectionEditor, protSnap),
+            fuelingEditor = applyGroupSnap(working.fuelingEditor, fuelSnap)
         )
     }
 
     private fun formatScalar(map: Map3d?): String {
         val v = map?.zAxis?.firstOrNull()?.firstOrNull() ?: return ""
         return String.format(Locale.ROOT, "%.4f", v).trimEnd('0').trimEnd('.')
+    }
+
+    private fun formatPressure(hpa: Double): String {
+        val rounded2 = String.format(Locale.ROOT, "%.2f", hpa)
+        return if (rounded2.endsWith("0") && !rounded2.endsWith(".00")) {
+            rounded2.dropLast(1)
+        } else if (rounded2.endsWith(".00")) {
+            String.format(Locale.ROOT, "%.1f", hpa)
+        } else {
+            rounded2
+        }
     }
 }

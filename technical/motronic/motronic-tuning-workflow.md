@@ -19,7 +19,7 @@ Motronic is the predecessor of ME7 and has no MAP sensor. The ECU infers load fr
 | KFMDOPT (KFMIOP) | Runs the ME7 pressure-to-load calculation. **Unvalidated** for ms/rev. |
 | KFZWOPT (KFZWOP) | Resamples the map onto new axes. |
 | KFZW | Needs both KFZW and KFMIOP assigned. Refuses with the example XDF. |
-| KFTLWS (WDKUGDN) | **Produces no output** on Motronic. The Alpha-N Diagnostic sub-tab works. |
+| Alpha-N (KFTLWS) | KFTLWS is shown **read-only**; there is no calculator for it. MAF vs throttle model works. |
 | LDRPID | Runs the ME7 calculation in mbar. **Unvalidated** for Motronic's ms/rev boost maps. |
 
 Hidden on Motronic: PLSOL (no MAP sensor), KFMIRL (no inverse torque map), KFVPDKSD (no throttle transition map), Dual Injection (port only) and Fuel Trim (MED17 only). The Optimizer is a separate section of the car; see [Optimizer](#optimizer).
@@ -115,9 +115,9 @@ The screen normalizes the stored axis orientation from the axis metadata and ref
 
 <img src="/documentation/images/motronic/wdkugdn_motronic.png" alt="KFTLWS on a Motronic car" width="800">
 
-KFTLWS is Motronic's limp-mode load-from-throttle map, in ms/rev. The tab is the WDKUGDN tab with a Motronic label, and its calculator is built for ME7's single-row WDKUGDN: it needs KFWDKMSN, KFURL, KFPRG and KUMSRL, and refuses a 2-D map ("WDKUGDN is not a single row of N values"). Motronic's Setup has no WDKUGDN or KFWDKMSN slot, and the profile does not name the others. The **WDKUGDN** sub-tab therefore shows "No data available. Ensure WDKUGDN and KFWDKMSN map definitions are configured." and cannot write.
+KFTLWS is Motronic's limp-mode load-from-throttle map, in ms/rev. **Air Model → Alpha-N** shows it read-only when the definition has it: MxT's calculator is built for ME7's single-row WDKUGDN and Motronic has no KFWDKMSN slot.
 
-The **Alpha-N Diagnostic** sub-tab does not need those maps. It compares `mshfm_w` with the throttle-model `msdk_w` from a log (columns `nmot`, `mshfm_w`, `msdk_w`).
+**MAF vs throttle model**, on the same page, compares `mshfm_w` with the throttle-model `msdk_w` from a log (columns `nmot`, `mshfm_w`, `msdk_w`).
 
 ## LDRPID
 

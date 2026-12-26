@@ -13,6 +13,7 @@ enum class ToolsTab(
     val stability: StabilityLevel = StabilityLevel.ALPHA
 ) {
     AXIS_RESCALER("Axis Rescaler", ToolsWorkflowId.AXIS_RESCALER, "README.md#axis-rescaler", stability = StabilityLevel.STABLE),
+    LIMIT_MAPS("Limit Maps", ToolsWorkflowId.LIMIT_MAPS, "documentation/me7-calibration-guide.md#limit-maps", stability = StabilityLevel.BETA),
     XDF_GENERATOR("A2L \u2192 XDF Generator", ToolsWorkflowId.XDF_GENERATOR, "README.md#a2l--xdf-generator");
 
     /** Platforms that expose this tool tab, derived from registered [ecu.api.EcuModule] workflows. */

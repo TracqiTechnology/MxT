@@ -52,7 +52,8 @@ interface EcuWorkflowDescriptor {
     /** Platform-agnostic identifiers for Tools tabs. */
     enum class ToolsWorkflowId {
         XDF_GENERATOR,
-        AXIS_RESCALER
+        AXIS_RESCALER,
+        LIMIT_MAPS
     }
 
     /** A way to make an `.ecu` file for the Logger. */
