@@ -386,7 +386,7 @@ This is one of the highest-value calibrations you can do. Highly recommended for
 
 The linearization process is tedious to do by hand — you need WOT pulls at various fixed duty cycles, manual duty cycle vs. boost pressure plotting, and careful interpolation. MxT automates most of this. You provide the logs; it provides the linearization table.
 
-<img src="/documentation/images/med17/ldrpid_med17.png" alt="MED17 LDRPID, Boost tables: the measured boost table and the linearized one" width="800">
+<img src="/documentation/images/med17/ldrpid_med17.png" alt="MED17 Boost Control, Measured: WOT rows by duty over rpm, and boost over duty for the picked rpm" width="800">
 
 ### Algorithm
 
@@ -402,6 +402,8 @@ The algorithm fits a one-dimensional polynomial to the duty cycle vs. boost rela
 | `wdkba` | Throttle plate angle (%) |
 | `tvldste_w` (or `ldtvm_w`) | Final wastegate duty cycle (%) |
 | `gangi` | Selected gear |
+| `tans` | Intake air temperature (°C), optional, for **At 20 °C** |
+| `plsolr_w` | Relative boost request (mbar), optional |
 
 MxT's adapter layer handles the translation from DS1 signal names to the internal equivalents automatically. DS1 logs are detected by themselves and need no log header setup.
 
@@ -409,17 +411,23 @@ MxT's adapter layer handles the translation from DS1 signal names to the interna
 
 Do as many WOT pulls as possible, starting from the lowest RPM you can manage to the highest. You want a mix of pulls at fixed N75 duty cycles (for building the base linearization curve) and "real world" duty cycles (for validating the result). Different gears, different conditions — more data, better fit.
 
-Import all of your logs into the revision they were recorded on with **Import logs into Rev. 0…**. LDRPID reads the revision's WOT logs.
+Import all of your logs into the revision they were recorded on with **Import logs into Rev. 0…**. **Boost Control** (under Boost) reads the revision's WOT logs.
 
 Then wait. Parsing thousands of WOT data points and fitting the polynomial takes time — especially if you've been thorough about logging.
 
-**Boost tables** shows the boost measured in the logs (**Non-Linear Boost**, which you can edit) and the **Linear Boost** table derived from it.
+**Measured** counts the full-throttle rows by duty and rpm. Pick an rpm to see its boost over duty against the request, in mbar absolute. Under the chart are the measured table (**Non-Linear Boost**, which you can edit) and the **Linear Boost** table derived from it, both in psi over ambient.
 
-The linearized duty cycle will be output in **KFLDRL**. It may not be perfect out of the box — boost control linearization is sensitive to exhaust housing characteristics, wastegate spring rates, and turbo-to-turbo variation. Some manual adjustment is usually needed to get the final result dialed in.
+**At 20 °C** (under **Options**, on by default) corrects each logged boost to a 20 °C intake with the logged `tans` before the rows are pooled. Only the boost over ambient is corrected. If no log has `tans`, the rows are used as logged. If only some have it, the rows without it are left out and counted.
 
-For feed-forward pre-control, MxT will also output a new **KFLDIMX** and x-axis based on estimations from the linearized boost table. This is a ballpark — a starting point for the feed-forward map, not a finished product. Expect to iterate.
+The linearized duty cycle is proposed in **KFLDRL**, beside the table in the file. It may not be perfect out of the box — boost control linearization is sensitive to exhaust housing characteristics, wastegate spring rates, and turbo-to-turbo variation. Some manual adjustment is usually needed to get the final result dialed in.
 
-Write each map into the draft from the **Write to Binary** panel: **Write KFLDRL to Rev. 1** and **Write KFLDIMX to Rev. 1**. **PID analysis** lists, by RPM, how the logged WOT rows tracked their boost target.
+For feed-forward pre-control, MxT also proposes a new **KFLDIMX** and x-axis based on estimations from the linearized boost table. This is a ballpark — a starting point for the feed-forward map, not a finished product. Expect to iterate.
+
+**KFLDIMX from steady duty** (in the write band, off by default, for a car that runs the Bosch PID) takes KFLDIMX from the duty your logs held while they were on the boost request, with 8 % over it, and leaves KFLDRL as the file has it. It needs at least ten full-throttle rows within 50 mbar of the request. **Invert through KFLDRL** also starts from that duty, taken back through the file's KFLDRL, so the steady-duty choice is off while it is ticked.
+
+Both maps are written into the draft together from the band: **Write 2 maps to Rev. 1**. Untick a map to leave it as it is.
+
+**Tracking** shows requested and logged boost by rpm with the signed error. **PID gains** suggests new KFLDRQ0, KFLDRQ1 and KFLDRQ2 values where the file has those maps.
 
 One practical tip: at RPM ranges where the turbo can't produce enough boost to crack the wastegates, request 95% duty cycle. There's no reason to be conservative when you're below the wastegate cracking pressure — you want the turbo spooling as hard as possible.
 
@@ -535,7 +543,7 @@ The Optimizer automatically detects the platform and uses the MED17 analyzer, wh
 
 **Details:** The diagnosis in words, mechanical limits, sensor saturation, environmental conditions, transient and safety-mode events, and MED17 fueling, PFI and rail health.
 
-**Boost Control:** Shows the current KFLDRL and KFLDIMX maps side-by-side with the suggested corrections. If the suggestions look reasonable, write them into the draft with **Write KFLDRL to Rev. 1** and **Write KFLDIMX to Rev. 1**. With no closed-loop WOT logs to suggest from, **Import from LDRPID** takes the LDRPID tab's result instead.
+**Boost Control:** Shows the current KFLDRL and KFLDIMX maps side-by-side with the suggested corrections. If the suggestions look reasonable, write them into the draft with **Write KFLDRL to Rev. 1** and **Write KFLDIMX to Rev. 1**.
 
 There is no VE Model tab on MED17: the adaptive `fupsrls_w` handles VE correction internally, so persistent load ratio errors at this stage typically point to a mechanical issue (boost leak, wastegate issue, turbo limitation) rather than a map that needs editing.
 

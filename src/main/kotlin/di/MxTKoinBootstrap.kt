@@ -42,6 +42,7 @@ import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
 import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
@@ -226,6 +227,10 @@ fun rememberWdkugdnViewModel(): WdkugdnViewModel =
 @Composable
 fun rememberLdrpidViewModel(): LdrpidViewModel =
     rememberCarScopedViewModel("standalone-ldrpid")
+
+@Composable
+fun rememberPidGainsViewModel(): PidGainsViewModel =
+    rememberCarScopedViewModel("standalone-ldrpid-pid")
 
 @Composable
 fun rememberIntakeTempViewModel(): IntakeTempViewModel =
