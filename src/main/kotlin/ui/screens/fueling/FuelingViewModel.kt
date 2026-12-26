@@ -122,8 +122,9 @@ data class FuelingUiState(
     val parsedTargetTemin: Double?
         get() = targetTeminText.parseDecimalOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
 
+    /** The table that would be written; none while the logs are being read, as their result replaces it. */
     val effectiveFkkvs: Map3d?
-        get() = editedFkkvs ?: fkkvsAnalysis?.proposedFkkvs ?: fkkvsPair?.second
+        get() = if (isAnalyzingFkkvs) null else editedFkkvs ?: fkkvsAnalysis?.proposedFkkvs ?: fkkvsPair?.second
 
     val fkkvsModifiedCount: Int
         get() {
@@ -256,6 +257,15 @@ class FuelingViewModel(
     private val fkkvsGeneration = AtomicLong(0L)
     private var fkkvsJob: Job? = null
     private var lastFkkvsFiles: List<File> = emptyList()
+    private var lastFkkvsInput: FkkvsInput? = null
+
+    /** What an FKKVS result is worked out from; files by path, size and time of last change. */
+    private data class FkkvsInput(
+        val files: List<Triple<String, Long, Long>>,
+        val base: Map3d?,
+        /** Min samples, threshold and damping; null without logs, where they work out nothing. */
+        val settings: Triple<Int, Double, Double>?,
+    )
 
     private val _uiState: MutableStateFlow<FuelingUiState>
     val uiState: StateFlow<FuelingUiState>
@@ -416,18 +426,33 @@ class FuelingViewModel(
 
     fun refreshFkkvsAnalysis(files: List<File>) {
         lastFkkvsFiles = files
-        val gen = fkkvsGeneration.incrementAndGet()
-        fkkvsJob?.cancel()
         val state = _uiState.value
         val baseMap = state.fkkvsPair?.second
-        if (baseMap == null || files.isEmpty()) {
-            _uiState.update { it.copy(fkkvsAnalysis = null, editedFkkvs = null, isAnalyzingFkkvs = false) }
-            return
-        }
         val minSamples = state.fkkvsMinSamplesText.trim().toIntOrNull()?.coerceAtLeast(1) ?: 5
         val threshold = state.fkkvsThresholdText.parseDecimalOrNull()?.coerceAtLeast(0.0) ?: 1.5
         val damping = state.fkkvsDampingText.parseDecimalOrNull()?.coerceIn(0.1, 1.0) ?: 1.0
-        _uiState.update { it.copy(isAnalyzingFkkvs = true) }
+        val input = FkkvsInput(
+            files = files.map { Triple(it.path, it.length(), it.lastModified()) },
+            base = baseMap,
+            settings = Triple(minSamples, threshold, damping).takeIf { files.isNotEmpty() },
+        )
+        // The view asks each time it is opened. The same input gives the same result, so it stays, edits and all.
+        if (input == lastFkkvsInput && (files.isEmpty() || state.isAnalyzingFkkvs || state.fkkvsAnalysis != null)) return
+        lastFkkvsInput = input
+
+        val gen = fkkvsGeneration.incrementAndGet()
+        fkkvsJob?.cancel()
+        val analyse = baseMap != null && files.isNotEmpty()
+        // What came from the earlier input goes at once, with a confirmation still open for it.
+        _uiState.update {
+            it.copy(
+                fkkvsAnalysis = null,
+                editedFkkvs = null,
+                isAnalyzingFkkvs = analyse,
+                pendingWrite = it.pendingWrite.takeUnless { write -> write is FuelingPendingWrite.Fkkvs },
+            )
+        }
+        if (baseMap == null || !analyse) return
 
         fkkvsJob = viewModelScope.launch {
             try {
@@ -441,7 +466,7 @@ class FuelingViewModel(
                 val skipped = withContext(session.dispatchers.io) { FkkvsAnalyzer.findSkippedFileWarnings(files) }
                 val result = rawResult.copy(warnings = rawResult.warnings + skipped)
                 if (gen == fkkvsGeneration.get()) {
-                    _uiState.update { it.copy(fkkvsAnalysis = result, editedFkkvs = null, isAnalyzingFkkvs = false) }
+                    _uiState.update { it.copy(fkkvsAnalysis = result, isAnalyzingFkkvs = false) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -454,6 +479,7 @@ class FuelingViewModel(
     }
 
     fun editFkkvs(updated: Map3d) {
+        if (_uiState.value.isAnalyzingFkkvs) return
         val base = _uiState.value.fkkvsPair?.second ?: return
         if (updated.zAxis.size != base.zAxis.size ||
             (updated.zAxis.firstOrNull()?.size ?: 0) != (base.zAxis.firstOrNull()?.size ?: 0)
@@ -462,6 +488,7 @@ class FuelingViewModel(
     }
 
     fun pasteFkkvs(pasted: Map3d): String? {
+        if (_uiState.value.isAnalyzingFkkvs) return "The logs are still being read."
         val base = _uiState.value.fkkvsPair?.second ?: return "FKKVS is not in this definition."
         val expectedRows = base.zAxis.size
         val expectedCols = base.zAxis.firstOrNull()?.size ?: 0
