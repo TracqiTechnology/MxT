@@ -384,6 +384,16 @@ class Med17LogParser(
         map[H.SELECTED_GEAR_HEADER]!!.add(gear)
         // Keep optional diagnostics row-aligned with the required LDRPID signals.
         map[H.REQUESTED_PRESSURE_HEADER]!!.add(requestedPressure ?: Double.NaN)
+        // Boost Control corrects boost with tans and bins the feed-forward proposal on plsolr_w, where logged.
+        map[H.INTAKE_TEMPERATURE_HEADER]!!.add(getOptionalDouble(record, H.INTAKE_TEMPERATURE_HEADER))
+        map[H.RELATIVE_REQUESTED_PRESSURE_HEADER]!!.add(getOptionalDouble(record, H.RELATIVE_REQUESTED_PRESSURE_HEADER))
+    }
+
+    /** NaN where the log lacks the column or the cell is not a number: an optional channel never costs a row. */
+    private fun getOptionalDouble(record: CSVRecord, header: Med17LogFileContract.Header): Double {
+        val idx = columnIndices[header] ?: return Double.NaN
+        if (idx >= record.size()) return Double.NaN
+        return parseLogDouble(record.get(idx).trim(), currentDelimiter) ?: Double.NaN
     }
 
     /** The measured pressure before the throttle; the manifold pressure only for a log without it. */
@@ -805,6 +815,8 @@ class Med17LogParser(
                 map[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER] = mutableListOf()
                 map[H.SELECTED_GEAR_HEADER] = mutableListOf()
                 map[H.REQUESTED_PRESSURE_HEADER] = mutableListOf()
+                map[H.INTAKE_TEMPERATURE_HEADER] = mutableListOf()
+                map[H.RELATIVE_REQUESTED_PRESSURE_HEADER] = mutableListOf()
             }
             LogType.OPTIMIZER -> {
                 map[H.RELATIVE_REQUESTED_PRESSURE_HEADER] = mutableListOf()

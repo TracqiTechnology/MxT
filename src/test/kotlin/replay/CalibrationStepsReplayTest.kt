@@ -79,7 +79,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.SIGNAL_CHAIN -> inStepContent(hasTestTag("opt-title"))
                 CalibrationStepId.BOOST_REQUEST -> inStepContent(hasTestTag("plsol-view-pills") or hasText("Request"))
                 CalibrationStepId.THROTTLE_HANDOFF -> inStepContent(hasText("Boost Chart"))
-                CalibrationStepId.BOOST_CONTROL -> inStepContent(hasTestTag("ldrpid-title") or hasTestTag("ldrpid-platform-unsupported"))
+                CalibrationStepId.BOOST_CONTROL -> inStepContent(hasTestTag("ldrpid-views") or hasTestTag("ldrpid-platform-unsupported"))
                 CalibrationStepId.INTAKE_TEMP -> inStepContent(hasTestTag("iat-title"))
                 CalibrationStepId.RANGE, CalibrationStepId.PRESSURE_SENSORS -> false
             }

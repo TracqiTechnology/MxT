@@ -4,6 +4,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasTestTag
+import ui.components.ChartSeriesKey
 import domain.port.DispatcherProvider
 import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.applyProfile
@@ -89,8 +92,7 @@ class LdrpidKfldimxScaleReplayTest {
         val pair = LdrpidW4.me7Pair("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", "551M stock MAP 5120")
         withSession(pair) {
             openView("KFLDIMX")
-            onNodeWithTag("ldrpid-write-kfldimx").assertIsEnabled().performClick()
-            waitForIdle()
+            with(LdrpidW4Interactions) { pressWrite("KFLDIMX") }
             val warning = textUnder("ldrpid-kfldimx-write-axis-warning")
             assertTrue(warning != null, "the confirmation must name the other definition of the load axis")
             for (part in listOf("'SPL08LDUW'", "0x12B26", "250\u20131000 hPa", "125\u2013500 hPa")) {
@@ -153,11 +155,11 @@ class LdrpidKfldimxScaleReplayTest {
                 waitForIdle()
                 // The choice itself re-derives the tables from the logs as loaded (the edit does not move the axis).
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis right after the choice")
-                openView("Boost tables")
+                openView("Measured")
                 for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
                 openView("KFLDIMX")
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis shown at SPL08LDUW's scale")
-                val shown = cells("ldrpid-kfldimx", ROWS, IMX_COLS)
+                val shown = cells("ldrpid-kfldimx-calculated", ROWS, IMX_COLS)
 
                 assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX") }, "KFLDIMX write status")
                 val written = open.bytes()
@@ -195,11 +197,11 @@ class LdrpidKfldimxScaleReplayTest {
                 openView("KFLDIMX")
                 onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
                 waitForIdle()
-                openView("Boost tables")
+                openView("Measured")
                 for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
                 openView("KFLDIMX")
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis reopened")
-                val reopened = cells("ldrpid-kfldimx", ROWS, IMX_COLS)
+                val reopened = cells("ldrpid-kfldimx-calculated", ROWS, IMX_COLS)
                 for (row in 0 until ROWS) {
                     if (row in expected.computedAfterEdit) {
                         assertEquals(shown[row], reopened[row], "KFLDIMX row $row reopened (computed)")
@@ -260,6 +262,229 @@ class LdrpidKfldimxScaleReplayTest {
         }
     }
 
+    /**
+     * The scale chosen while the logs reload is also the scale of KFLDIMX from the steady duty on request: the
+     * load rows are binned on SPL08LDUW's breakpoints, and the file's own x words stay as they are. A table made
+     * at KFLDIMX's own scale and written at SPL08LDUW's would halve those words.
+     */
+    @Test
+    fun `scale chosen while the logs reload is the scale of KFLDIMX from steady duty`() {
+        steadyDutyOnTheChosenScale(option = "ldrpid-kfldimx-steady-duty", throughKfldrl = false)
+    }
+
+    /** The same with the inversion: the duty on request, taken back through the BIN's KFLDRL. */
+    @Test
+    fun `scale chosen while the logs reload is the scale of the inverted KFLDIMX`() {
+        steadyDutyOnTheChosenScale(option = "ldrpid-invert-kfldrl", throughKfldrl = true)
+    }
+
+    private fun steadyDutyOnTheChosenScale(option: String, throughKfldrl: Boolean) {
+        val pair = LdrpidW4.me7Pair(HALVED_BIN, "551M stock MAP 5120")
+        val gate = WorkGate()
+        withSession(pair, dispatchers = GatedDispatchers(gate)) { open ->
+            val stock = open.bytes()
+            val xdf = RawXdf(ReplayFixtures.file(pair.platform.xdf))
+            val imx = xdf.tables.single { it.name == "KFLDIMX" }
+            // KFLDIMX's load breakpoints as SPL08LDUW reads the same words: the XDF's own two equations.
+            val loads = imx.x!!.copy(equation = xdf.tables.single { it.name == "SPL08LDUW" }.z.equation)
+                .values(stock).flatten()
+            val expected = steadyKfldimx(pair, xdf, stock, loads, throughKfldrl)
+            val axisHpa = loads.map(::twoDecimals)
+
+            openView("KFLDIMX")
+            onNodeWithTag(option, useUnmergedTree = true).performClick()
+            waitUntil(timeoutMillis = 120_000) { exists("ldrpid-kfldimx-x_cell_0_0") }
+            waitForIdle()
+            gate.hold()
+            onNodeWithTag("tool-logs-reload").performClick()
+            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+            assertTrue(
+                !exists("ldrpid-kfldimx-x_cell_0_0"),
+                "the choice must be made while the logs are still loading (the tables must be gone)"
+            )
+            gate.release()
+            waitUntil(timeoutMillis = 120_000) { exists("ldrpid-kfldimx-x_cell_0_0") }
+            waitForIdle()
+
+            assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis once the reload lands")
+            val shown = cells("ldrpid-kfldimx-calculated", ROWS, IMX_COLS)
+            for (row in 0 until ROWS) for (col in 0 until IMX_COLS) {
+                assertEquals(
+                    expected[row][col], shown[row][col].toDouble(), 0.0101, "KFLDIMX shown at row $row column $col"
+                )
+            }
+
+            assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX") }, "KFLDIMX write status")
+            val written = open.bytes()
+            assertEquals(
+                words(stock, pair.platform.imxX, IMX_COLS), words(written, pair.platform.imxX, IMX_COLS),
+                "the steady duty does not move the load axis"
+            )
+            for (row in 0 until ROWS) {
+                val wordsOnDisk = words(written, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS)
+                for (col in 0 until IMX_COLS) {
+                    // One stored count is 0.005 %.
+                    assertEquals(expected[row][col], wordsOnDisk[col] * 0.005, 0.0051, "KFLDIMX word at row $row column $col")
+                }
+            }
+        }
+    }
+
+    /**
+     * KFLDIMX from the steady duty by hand, from the CSV text and the BIN: a full-throttle row (wdkba >= 80) with
+     * boost over ambient and within 50 hPa of its boost request (plsol_w, else plsol) goes to the nearest rpm row
+     * and to the load column nearest its relative request (plsolr_w, else the request less ambient); the cell takes
+     * the highest of their duties (ldtvm) plus 8 %. With [throughKfldrl] the duty is first taken back
+     * through the straight lines of the BIN's KFLDRL row. A cell without such a row keeps the BIN's.
+     */
+    private fun steadyKfldimx(
+        pair: LdrpidW4.Pair, xdf: RawXdf, bin: ByteArray, loads: List<Double>, throughKfldrl: Boolean
+    ): List<List<Double>> {
+        val imx = xdf.tables.single { it.name == "KFLDIMX" }
+        val drl = xdf.tables.single { it.name == "KFLDRL" }
+        val speeds = imx.y!!.values(bin).flatten()
+        val drlSpeeds = drl.y!!.values(bin).flatten()
+        val drlDuties = drl.x!!.values(bin).flatten()
+        val drlRows = drl.z.values(bin)
+        fun nearest(axis: List<Double>, value: Double) =
+            axis.indexOf(axis.minWith(compareBy({ abs(it - value) }, { -it })))
+        fun controllerDuty(rpm: Double, duty: Double): Double {
+            val row = drlRows[nearest(drlSpeeds, rpm)]
+            if (duty <= row.first()) return drlDuties.first()
+            if (duty >= row.last()) return drlDuties.last()
+            val i = (0 until row.size - 1).first { row[it + 1] > row[it] && duty >= row[it] && duty <= row[it + 1] }
+            return drlDuties[i] + (drlDuties[i + 1] - drlDuties[i]) * (duty - row[i]) / (row[i + 1] - row[i])
+        }
+
+        val highest = HashMap<kotlin.Pair<Int, Int>, Double>()
+        var held = 0
+        for (log in pair.platform.logs.map(ReplayFixtures::file)) {
+            val lines = log.readLines(Charsets.ISO_8859_1).map { line -> line.split(',').map(String::trim) }
+            val header = lines.indexOfFirst { "wdkba" in it && "nmot" in it }
+            fun column(name: String) = lines[header].indexOf(name)
+            val setpoint = column("plsol_w").takeIf { it >= 0 } ?: column("plsol")
+            val columns = listOf("wdkba", "nmot", "ldtvm", "pvdks_w", "pus_w").map(::column) + setpoint
+            val relative = column("plsolr_w")
+            for (cells in lines.drop(header + 1)) {
+                val values = columns.map { cells.getOrNull(it)?.toDoubleOrNull() }
+                if (values.any { it == null }) continue
+                val (throttle, rpm, duty, pressure, ambient) = values.map { it!! }
+                val request = values[5]!!
+                if (throttle < 80 || request <= 0 || pressure <= ambient || abs(request - pressure) > 50) continue
+                val load = cells.getOrNull(relative)?.toDoubleOrNull() ?: (request - ambient)
+                val cell = nearest(speeds, rpm) to nearest(loads, load)
+                val asked = if (throughKfldrl) controllerDuty(rpm, duty) else duty
+                highest[cell] = maxOf(highest[cell] ?: 0.0, asked)
+                held++
+            }
+        }
+        assertTrue(held >= 10, "the logs hold $held rows on their request, too few to tune from")
+        val stockRows = imx.z.values(bin)
+        return List(ROWS) { row ->
+            List(IMX_COLS) { col -> highest[row to col]?.let { minOf(it * 1.08, 100.0) } ?: stockRows[row][col] }
+        }
+    }
+
+    /**
+     * On a car set up as 5120 the same words decide how the logs are read: at KFLDIMX's own scale the logged
+     * pressures are halved into the BIN's units, at SPL08LDUW's they are read as logged. So the choice has to read
+     * the logs again, not only re-derive the tables: with SPL08LDUW's scale the result is the one of
+     * `derive_ldrpid_w4.py`'s "551M stock MAP 5120 at SPL08LDUW scale".
+     */
+    @Test
+    fun `on a 5120 car the chosen scale is also the scale the logs are read at`() {
+        halvedCarAtSecondScale(duringReload = false)
+    }
+
+    @Test
+    fun `on a 5120 car the scale chosen while the logs reload is the scale they are read at`() {
+        halvedCarAtSecondScale(duringReload = true)
+    }
+
+    private fun halvedCarAtSecondScale(duringReload: Boolean) {
+        val pair = LdrpidW4.me7Pair(HALVED_BIN, "551M stock MAP 5120")
+        val expected = LdrpidW4.me7Pair(HALVED_BIN, "551M stock MAP 5120 at SPL08LDUW scale").expected
+        val axisHpa = expected.newImxX.map { twoDecimals(it * 0.078126) }
+        val gate = WorkGate()
+        withSession(pair, dispatchers = GatedDispatchers(gate), carIs5120 = true) { open ->
+            openView("KFLDIMX")
+            if (duringReload) {
+                gate.hold()
+                onNodeWithTag("tool-logs-reload").performClick()
+            }
+            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+            if (duringReload) gate.release()
+            waitUntil(timeoutMillis = 120_000) { exists("ldrpid-kfldimx-x_cell_0_0") }
+            waitForIdle()
+            openView("Measured")
+            for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
+            openView("KFLDIMX")
+            assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis at SPL08LDUW's scale")
+            assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX") }, "KFLDIMX write status")
+            val written = open.bytes()
+            assertEquals(expected.newImxX, words(written, pair.platform.imxX, IMX_COLS), "x words written")
+            for (word in expected.literalImx) {
+                assertEquals(
+                    word.word, words(written, pair.platform.imxZ + 2 * (word.row * IMX_COLS), IMX_COLS)[word.col],
+                    "KFLDIMX z row ${word.row} column ${word.col}"
+                )
+            }
+        }
+    }
+
+    /**
+     * PID gains reads the logs itself, and follows the same choice: on a 5120 car its boost over rpm is halved at
+     * KFLDIMX's own scale and as logged at SPL08LDUW's. The expected points are the means of pvdks_w - pus_w of the
+     * full-throttle rows with a request, at the nearest KFLDRL speed, in psi.
+     */
+    @Test
+    fun `PID gains reads the logs at the chosen KFLDIMX scale`() {
+        val pair = LdrpidW4.me7Pair(HALVED_BIN, "551M stock MAP 5120")
+        withSession(pair, carIs5120 = true) { open ->
+            val xdf = RawXdf(ReplayFixtures.file(pair.platform.xdf))
+            val speeds = xdf.tables.single { it.name == "KFLDRL" }.y!!.values(open.bytes()).flatten()
+            val logged = pair.platform.logs.map(ReplayFixtures::file).flatMap { log ->
+                val lines = log.readLines(Charsets.ISO_8859_1).map { line -> line.split(',').map(String::trim) }
+                val header = lines.indexOfFirst { "wdkba" in it && "nmot" in it }
+                val setpoint = lines[header].indexOf("plsol_w").takeIf { it >= 0 } ?: lines[header].indexOf("plsol")
+                val columns = listOf("wdkba", "nmot", "pvdks_w", "pus_w").map(lines[header]::indexOf) + setpoint
+                lines.drop(header + 1).mapNotNull { cells ->
+                    val values = columns.map { cells.getOrNull(it)?.toDoubleOrNull() ?: return@mapNotNull null }
+                    val (throttle, rpm, pressure, ambient, request) = values
+                    if (throttle < 80 || request <= 0) return@mapNotNull null
+                    speeds.indexOf(speeds.minWith(compareBy({ abs(it - rpm) }, { -it }))) to pressure - ambient
+                }
+            }.groupBy({ it.first }, { it.second }).toSortedMap()
+
+            fun loggedOnPidGains(): List<kotlin.Pair<Double, Double>> {
+                openView("PID gains")
+                waitUntil(timeoutMillis = 120_000) { exists("ldrpid-pid-chart") }
+                waitForIdle()
+                return onNode(
+                    SemanticsMatcher.keyIsDefined(ChartSeriesKey) and hasTestTag("ldrpid-pid-chart"),
+                    useUnmergedTree = true
+                ).fetchSemanticsNode().config[ChartSeriesKey].single { it.name == "Logged" }.points
+            }
+
+            fun assertMeans(points: List<kotlin.Pair<Double, Double>>, scale: Double, what: String) {
+                assertEquals(logged.keys.map { speeds[it] }, points.map { it.first }, "$what: the speeds drawn")
+                logged.values.zip(points).forEach { (rows, point) ->
+                    // 1 hPa = 0.0145038 psi.
+                    assertEquals(rows.average() * scale * 0.0145038, point.second, 0.001, "$what at ${point.first} rpm")
+                }
+            }
+
+            assertMeans(loggedOnPidGains(), 0.5, "at KFLDIMX's own scale")
+            openView("KFLDIMX")
+            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+            waitForIdle()
+            assertMeans(loggedOnPidGains(), 1.0, "at SPL08LDUW's scale")
+        }
+    }
+
+    private fun twoDecimals(value: Double): String =
+        DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(value)
+
     /** [count] little-endian words at [at]. */
     private fun words(image: ByteArray, at: Int, count: Int): List<Int> =
         List(count) { (image[at + 2 * it].toInt() and 0xFF) or ((image[at + 2 * it + 1].toInt() and 0xFF) shl 8) }
@@ -268,6 +493,7 @@ class LdrpidKfldimxScaleReplayTest {
         pair: LdrpidW4.Pair,
         file: (String) -> File = ReplayFixtures::file,
         dispatchers: DispatcherProvider = AppDispatchers,
+        carIs5120: Boolean = false,
         body: ComposeUiTest.(ReplaySession) -> Unit
     ) {
         var logs: File? = null
@@ -277,6 +503,7 @@ class LdrpidKfldimxScaleReplayTest {
             session = DraftSessions.open(xdf, file(pair.bin), family = pair.platform.ecu, dispatchers = dispatchers)
             assertTrue(session.xdfLoaded, "the app must load ${xdf.name}")
             applyProfile(pair)
+            if (carIs5120) session.fixture.settings.setHack5120(true)
             val directory = LdrpidW4Interactions.logDirectory(pair.platform.logs.map(file)).also { logs = it }
             val chooser = FakeFileChooser()
             runReplayUiTest(size = WINDOW, testTimeout = 15.minutes) {
@@ -295,6 +522,7 @@ class LdrpidKfldimxScaleReplayTest {
     }
 
     private companion object {
+        const val HALVED_BIN = "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin"
         val WINDOW = Size(2200f, 1500f)
         const val NOTICE = "ldrpid-kfldimx-axis-notice"
     }

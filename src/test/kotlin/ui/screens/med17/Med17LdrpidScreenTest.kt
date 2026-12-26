@@ -14,9 +14,9 @@ import kotlin.test.assertTrue
  *
  * Verifies:
  *  - Profile application resolves both KFLDRL and KFLDIMX calibration slots
- *  - Screen renders without "Not configured" when both maps are set
- *  - Write buttons (KFLDRL + KFLDIMX) are present
- *  - Unconfigured state correctly shows "Not configured"
+ *  - Screen renders without "not in this definition" when both maps are set
+ *  - The one write button for KFLDRL and KFLDIMX is present
+ *  - Unconfigured state says which map is not in the definition
  *
  * Note: LDRPID's canWrite requires nonLinearMap/linearMap to be computed from log data.
  * Without loading log data, the maps default from the BIN file, so write buttons may
@@ -44,41 +44,27 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        // When both KFLDRL and KFLDIMX are configured via profile,
-        // "Not configured" should NOT appear
-        onAllNodesWithText("Not configured").assertCountEquals(0)
+        onAllNodesWithText("is not in this definition", substring = true).assertCountEquals(0)
     }
 
     @Test
-    fun ldrpidScreenShowsWriteButtons() = runComposeUiTest {
+    fun ldrpidScreenShowsOneWriteButtonForBothMaps() = runComposeUiTest {
         setFixtureContent {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Write KFLDRL to Rev. 1").assertExists()
-        onNodeWithText("Write KFLDIMX to Rev. 1").assertExists()
+        onNodeWithText("KFLDRL · KFLDIMX").assertExists()
+        onNodeWithText("Write 2 maps to Rev. 1").assertExists()
     }
 
     @Test
-    fun ldrpidWriteKfldrlRequiresMeasuredLogData() = runComposeUiTest {
+    fun ldrpidWriteRequiresMeasuredLogData() = runComposeUiTest {
         setFixtureContent {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Write KFLDRL to Rev. 1").assertIsNotEnabled()
-        onAllNodesWithText("Are you sure you want to write KFLDRL to the binary?")
-            .assertCountEquals(0)
-    }
-
-    @Test
-    fun ldrpidWriteKfldimxRequiresMeasuredLogData() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.ldrpid.LdrpidScreen()
-        }
-
-        onNodeWithText("Write KFLDIMX to Rev. 1").assertIsNotEnabled()
-        onAllNodesWithText("Are you sure you want to write KFLDIMX to the binary?")
-            .assertCountEquals(0)
+        onNodeWithText("Write 2 maps to Rev. 1").assertIsNotEnabled()
+        onAllNodesWithText("Are you sure you want to write", substring = true).assertCountEquals(0)
     }
 
     @Test
@@ -90,11 +76,8 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        val notConfiguredNodes = onAllNodesWithText("Not configured").fetchSemanticsNodes()
-        assertTrue(
-            notConfiguredNodes.size >= 2,
-            "Should show 'Not configured' for both KFLDRL and KFLDIMX"
-        )
+        onNodeWithText("KFLDRL is not in this definition").assertExists()
+        onNodeWithText("KFLDIMX is not in this definition").assertExists()
     }
 
     @Test
@@ -114,7 +97,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Boost tables").assertExists()
+        onNodeWithText("Measured").assertExists()
         assertTrue(
             onAllNodesWithText("KFLDRL", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
@@ -167,10 +150,9 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
                 }
                 onNodeWithTag("ldrpid-nonlinear-cell-$row-$col")
                     .assertTextEquals("14.5")
-                onNodeWithTag("ldrpid-write-kfldrl").assertIsEnabled()
-                onNodeWithTag("ldrpid-write-kfldimx").assertIsEnabled()
+                onNodeWithText("Write 2 maps to Rev. 1").assertIsEnabled()
 
-                onNodeWithText("PID analysis").performClick()
+                onNodeWithText("Tracking").performClick()
                 waitForIdle()
                 val rpm = kfldrl.yAxis[row].toInt()
                 onNodeWithTag("ldrpid-diagnostic-$rpm-samples")
