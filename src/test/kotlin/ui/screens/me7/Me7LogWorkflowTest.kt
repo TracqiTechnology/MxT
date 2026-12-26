@@ -224,15 +224,25 @@ class Me7LogWorkflowTest : Me7TestBase() {
         assertNotNull(rpm, "Log should contain RPM data")
         assertTrue(rpm.isNotEmpty(), "RPM should not be empty")
 
-        // One achieved pressure ratio (pvdks / pus, #162: the ambient is the log's, not 1000 mbar) for every RPM bin.
-        // The per-bin statistic is pinned by ThrottleW10ReplayTest; this test checks the write path.
-        val pvdks = logData[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!
-        val pus = logData[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER]!!
-        val achievedRatio = Array(kfvpdksdMap.yAxis.size) { pvdks.max() / pus.average() }
-        assertTrue(achievedRatio.all { it > 1.0 }, "A boosted log reaches a ratio above 1")
+        // #295: exercise real Kfvpdksd.parseRatio against LOG_ALL (log_typical_20200825_141742.csv)
+        // and verify independently derived top-5% per-RPM-bin ratios from the CSV (wdkba > 80, pus_w > 0):
+        //   bin[3] 1500 rpm: n=70,  top 3 mean  = 1.140713
+        //   bin[5] 2000 rpm: n=88,  top 4 mean  = 1.211033
+        //   bin[6] 2500 rpm: n=381, top 19 mean = 1.460317
+        //   bin[7] 3500 rpm: n=125, top 6 mean  = 1.645070
+        //   bin[9] 5000 rpm: n=0                = 0.0
+        val achievedRatio = Kfvpdksd.parseRatio(logData, kfvpdksdMap.yAxis)
+        assertEquals(kfvpdksdMap.yAxis.size, achievedRatio.size)
+        assertEquals(1.140713, achievedRatio[3], 1e-4, "1500 rpm bin top-5% ratio")
+        assertEquals(1.211033, achievedRatio[5], 1e-4, "2000 rpm bin top-5% ratio")
+        assertEquals(1.460317, achievedRatio[6], 1e-4, "2500 rpm bin top-5% ratio")
+        assertEquals(1.645070, achievedRatio[7], 1e-4, "3500 rpm bin top-5% ratio")
+        assertEquals(0.0, achievedRatio[9], 1e-9, "unsampled 5000 rpm bin must stay 0.0")
 
-        // Generate KFVPDKSD output table
-        val result = Kfvpdksd.generate(achievedRatio, kfvpdksdMap.yAxis, kfvpdksdMap.xAxis)
+        // Generate KFVPDKSD output table, preserving unsampled RPM rows via keepCurrentRows
+        val unsampled = Kfvpdksd.rowsWithoutWotSamples(logData, kfvpdksdMap.yAxis)
+        val rawResult = Kfvpdksd.generate(achievedRatio, kfvpdksdMap.yAxis, kfvpdksdMap.xAxis)
+        val result = Kfvpdksd.keepCurrentRows(kfvpdksdDef, kfvpdksdMap, kfvpdksdMap.xAxis, rawResult, unsampled)
         assertTrue(result.kfvpdksd.isNotEmpty(), "KFVPDKSD output should not be empty")
 
         // Wrap into Map3d for writing

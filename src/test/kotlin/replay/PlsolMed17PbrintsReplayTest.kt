@@ -81,46 +81,38 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
                     waitForIdle()
                     val results = importOnTool(chooser, listOf(logFile))
                     assertTrue(results.any { it.startsWith("Imported ") }, "the log is imported: $results")
-                    assertTrue(waitFor(30_000) { chartSeries().size == 3 }, "the logged series never appeared")
+                    assertTrue(waitFor(30_000) { chartSeries().size == 2 }, "the logged series never appeared")
                     test()
                 }
             }
         }
 
-    /** The requested curves at loads 50, 100 and 150, in PSI or mbar, against the hand values [hpa]. */
-    private fun SkikoComposeUiTest.assertRequested(what: String, hpa: List<Double>, pu: Double, psi: Boolean) {
-        val unit = if (psi) 0.0145038 else 1.0
-        val tolerance = if (psi) 0.1 * 0.0145038 else 0.1
-        for ((name, offset) in listOf("Requested Absolute" to 0.0, "Requested Relative (Boost)" to pu)) {
-            val points = chartSeries().single { it.name == name }.points.toMap()
-            for ((load, expected) in listOf(50.0, 100.0, 150.0).zip(hpa)) {
-                val shown = points[load] ?: fail("$what: $name has no point at load $load")
-                assertEquals((expected - offset) * unit, shown, tolerance, "$what: $name at load $load")
-            }
+    /** The requested MED17 curve (`Boost for the load`, mbar absolute only) at loads 50, 100 and 150 against [hpa]. */
+    private fun SkikoComposeUiTest.assertRequested(what: String, hpa: List<Double>) {
+        val points = chartSeries().single { it.name == "Boost for the load" }.points.toMap()
+        for ((load, expected) in listOf(50.0, 100.0, 150.0).zip(hpa)) {
+            val shown = points[load] ?: fail("$what: Boost for the load has no point at load $load")
+            assertEquals(expected, shown, 0.1, "$what: Boost for the load at load $load")
         }
     }
 
     private fun SkikoComposeUiTest.requestedCurves() =
-        chartSeries().filter { it.name.startsWith("Requested") }.map { it.points }
+        chartSeries().filter { it.name == "Boost for the load" }.map { it.points }
 
     private fun SkikoComposeUiTest.holds(value: String) = runCatching { fieldHolding(value).assertExists() }.isSuccess
 
     @Test
     fun `MED17 PLSOL shows psrs_w from the logged fupsrls_w and pbrints_w and keeps them (#220)`() {
         session(log("2025-01-01_00.00.00_log.csv", withPbrints = true)) {
-            // The curve first: the FR's psrs_w, in both units, absolute and relative to the logged pu_w mean.
-            assertRequested("log means, PSI", WITH_PBRINTS, 1005.0, psi = true)
-            onNode(isToggleable()).performClick()
-            waitForIdle()
-            assertRequested("log means, mbar", WITH_PBRINTS, 1005.0, psi = false)
+            // The curve first: the FR's psrs_w in mbar absolute only (no PSI toggle on MED17).
+            assertTrue(!exists("plsol-unit-toggle"), "MED17 Boost Request is mbar absolute only")
+            assertRequested("log means, mbar absolute", WITH_PBRINTS)
 
             for (value in listOf("1005.0", "24.0", "0.1050", "40.0")) {
                 assertTrue(waitFor(10_000) { holds(value) }, "no field holds the WOT mean $value")
             }
             assertTrue(!exists("plsol-pbrints-note"), "pbrints_w was logged: no note about a missing one")
             assertTrue(!exists("plsol-pbrints-chart-note"), "pbrints_w was logged: no chart note about a missing one")
-            onNode(isToggleable()).performClick() // back to PSI, the unit a returning screen starts in
-            waitForIdle()
             val curves = requestedCurves()
 
             // Leaving the screen and coming back keeps the inputs and the curve.
@@ -132,14 +124,14 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
             // A typed pbrints_w moves the whole curve by the same hPa (no scaling term on it): 40 -> 60 adds 20.
             fieldHolding("40.0").performTextReplacement("60")
             waitForIdle()
-            assertRequested("pbrints typed 60", WITH_PBRINTS.map { it + 20.0 }, 1005.0, psi = true)
+            assertRequested("pbrints typed 60", WITH_PBRINTS.map { it + 20.0 })
         }
     }
 
     @Test
     fun `a log without pbrints_w leaves the field at 0 with a field note and a chart note, and a typed value replaces both (#220)`() {
         session(log("2025-01-02_00.00.00_log.csv", withPbrints = false)) {
-            assertRequested("no pbrints_w, PSI", WITHOUT_PBRINTS, 1005.0, psi = true)
+            assertRequested("no pbrints_w, mbar absolute", WITHOUT_PBRINTS)
             assertTrue(waitFor(10_000) { holds("0.1050") }, "fupsrls_w mean not filled in")
             assertTrue(holds("0.0"), "the pbrints_w field is not at 0")
             assertTrue(exists("plsol-pbrints-note"), "no note that pbrints_w was not logged")
@@ -152,7 +144,7 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
             // Typing a value replaces the warning with a statement that the entered value is in use, in both places.
             fieldHolding("0.0").performTextReplacement("340")
             waitForIdle()
-            assertRequested("pbrints typed 340", WITHOUT_PBRINTS.map { it + 340.0 }, 1005.0, psi = true)
+            assertRequested("pbrints typed 340", WITHOUT_PBRINTS.map { it + 340.0 })
             val typed = "pbrints_w entered by hand: using 340.0 hPa"
             assertEquals(typed, textUnderTag("plsol-pbrints-note"), "the note under the field after typing")
             assertEquals(typed, textUnderTag("plsol-pbrints-chart-note"), "the note on the chart after typing")
@@ -169,14 +161,14 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
 
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             openStep(CalibrationStepId.BOOST_REQUEST)
-            assertTrue(waitFor(30_000) { chartSeries().size == 3 }, "the logged series never came back")
+            assertTrue(waitFor(30_000) { chartSeries().size == 2 }, "the logged series never came back")
             waitForIdle()
             assertTrue(holds("340.0"), "the typed pbrints_w is kept")
             // 340 hPa is in the curve, so no note may say the curve reads low or ask for the value.
-            assertRequested("typed 340, after returning", WITHOUT_PBRINTS.map { it + 340.0 }, 1005.0, psi = true)
-            val saved = "pbrints_w is not in this log: using the saved 340.0 hPa"
-            assertEquals(saved, textUnderTag("plsol-pbrints-note"), "the note under the field after returning")
-            assertEquals(saved, textUnderTag("plsol-pbrints-chart-note"), "the note on the chart after returning")
+            assertRequested("typed 340, after returning", WITHOUT_PBRINTS.map { it + 340.0 })
+            val typed = "pbrints_w entered by hand: using 340.0 hPa"
+            assertEquals(typed, textUnderTag("plsol-pbrints-note"), "the note under the field after returning")
+            assertEquals(typed, textUnderTag("plsol-pbrints-chart-note"), "the note on the chart after returning")
         }
     }
 
@@ -199,9 +191,51 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
                     waitForIdle()
                     assertTrue(holds("340.0"), "the typed pbrints_w is kept")
                     assertEquals(
-                        "pbrints_w is not in this log: using the saved 340.0 hPa",
+                        "pbrints_w entered by hand: using 340.0 hPa",
                         textUnderTag("plsol-pbrints-note"),
                         "the note under the field after returning with no log loaded",
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a typed 0 pbrints_w stays entered by hand after leaving and returning and no-log notes omit log wording (#314)`() {
+        ClosedOpenLoopW8.onPlatform(EcuPlatform.MED17) {
+            LogsCar.install(EcuPlatform.MED17, bin, xdf).use { car ->
+                val chooser = FakeFileChooser()
+                val nav = NavigationState()
+                runReplayUiTest(size = Size(1800f, 1400f), testTimeout = 5.minutes) {
+                    showCarApp(chooser, nav, fixture = car.fixture)
+                    runOnUiThread { nav.openStep(CalibrationStepId.BOOST_REQUEST) }
+                    waitForIdle()
+
+                    val initialNote = textUnderTag("plsol-pbrints-note").orEmpty()
+                    assertTrue(
+                        "from the log" !in initialNote && "this log" !in initialNote,
+                        "No-log default note must not claim a log is missing pbrints_w: '$initialNote'"
+                    )
+                    assertTrue(
+                        "reads low" in initialNote,
+                        "Default 0.0 hPa must still warn that the curve reads low: '$initialNote'"
+                    )
+
+                    fieldHolding("0.0").performTextReplacement("0")
+                    waitForIdle()
+                    assertEquals(
+                        "pbrints_w entered by hand: using 0.0 hPa",
+                        textUnderTag("plsol-pbrints-note"),
+                        "Typing 0 marks pbrints_w as entered by hand"
+                    )
+
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+                    openStep(CalibrationStepId.BOOST_REQUEST)
+                    waitForIdle()
+                    assertEquals(
+                        "pbrints_w entered by hand: using 0.0 hPa",
+                        textUnderTag("plsol-pbrints-note"),
+                        "Returning to Boost Request must keep typed 0 as entered by hand (#314)"
                     )
                 }
             }

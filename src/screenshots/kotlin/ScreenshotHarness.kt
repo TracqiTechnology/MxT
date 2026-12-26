@@ -608,7 +608,7 @@ private fun captureMe7Documentation() {
         filename = "kfvpdksd_table.png",
         waitMs = 3500,
         interact = { scene, frame ->
-            scene.clickText("KFVPDKSD Table", frame)
+            scene.clickTag("kfvpdksd-pill-primary", frame)
             renderFor(scene, 600) { frame[0]++ }
         },
     ) {
@@ -651,19 +651,17 @@ private fun captureMe7Documentation() {
         AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
     }
 
-    // Intake Temp (Beta): the loads, the first map that follows and what holds each cell
+    // Intake Temp (Beta): the boost chart, loads/limits, and the four map panels
     captureScreenWithLogData("me7_intake_temp.png") { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
-    listOf("KFTARX", "Limits").forEach { view ->
-        captureInteractive(
-            filename = "me7_intake_temp_${view.lowercase()}.png",
-            waitMs = 3500,
-            interact = { scene, frame ->
-                scene.clickTextInTag("iat-views", view, frame)
-                renderFor(scene, 600) { frame[0]++ }
-            },
-        ) {
-            AppBehindDialog(CalibrationStepId.INTAKE_TEMP)
-        }
+    captureInteractive(
+        filename = "me7_intake_temp_limits.png",
+        waitMs = 3500,
+        interact = { scene, frame ->
+            scene.clickTextInTag("iat-views", "Limits", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.INTAKE_TEMP)
     }
 
     // Limits & MAP (Beta)
