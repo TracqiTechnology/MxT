@@ -181,6 +181,34 @@ class ClosedLoopLayoutAndStatesTest {
     }
 
     @Test
+    fun `the MLHFM tables stand beside the chart and their rows show without scrolling`(@TempDir dir: File) {
+        val bin = File(dir, "stock.bin").apply { writeBytes(ByteArray(256)) }
+        val mlhfm = mlhfmPair()
+        val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(mlhfm), binFile = bin, mapSource = bin))
+            .apply { assignSlot(CalibrationMapSlot.MLHFM, mlhfm) }
+        TestCarFixture(
+            root = File(dir, "store"),
+            dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
+            extraModules = listOf(module { single<CalibrationRepository> { cal } }),
+        ).use { fixture ->
+            fixture.openCar(family = EcuPlatform.ME7, bin = bin, openDraft = true)
+            replay.CarLogs.open(listOf(File("example/me7/logs/me7/log_typical_20200825_141742.csv")), fixture = fixture)
+
+            for (width in listOf(1100, 1280)) {
+                runDesktopComposeUiTest(width = width, height = 800) {
+                    setContent {
+                        fixture.ProvideKoin { MxTTheme(darkTheme = false) { InAppWindow { ClosedLoopScreen() } } }
+                    }
+                    waitUntil(timeoutMillis = 30_000) {
+                        onAllNodes(hasTestTag("mlhfm-calculated-cell-0-0")).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    assertMlhfmSideBySide(width, bandTag = "cl-write-band")
+                }
+            }
+        }
+    }
+
+    @Test
     fun `MED9 hides write band and disables Correction and Logs views`(@TempDir dir: File) {
         val bin = File(dir, "med9.bin").apply { writeBytes(ByteArray(256)) }
         TestCarFixture(

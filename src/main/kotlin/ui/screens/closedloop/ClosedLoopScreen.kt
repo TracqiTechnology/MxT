@@ -28,6 +28,7 @@ import ui.components.tq.TqViewPills
 import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
 import ui.screens.fueling.Med9MlhfmUnavailable
+import ui.screens.fueling.MlhfmChartAndTables
 import ui.screens.fueling.PolynomialFitBandControls
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogs
@@ -38,7 +39,6 @@ import ui.theme.chartBlue
 import ui.theme.chartGreen
 import ui.theme.chartRed
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToLong
 
 private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
@@ -367,34 +367,14 @@ private fun ClosedLoopMlhfmView(
         }
     }
 
-    Plate(modifier = Modifier.fillMaxWidth()) {
-        Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
-            LineChart(
-                series = series,
-                title = "MLHFM",
-                xAxisLabel = "Voltage",
-                yAxisLabel = "kg/hr",
-            )
-        }
-    }
-
-    Plate(modifier = Modifier.fillMaxWidth()) {
-        OriginalAndCalculated(
-            name = "MLHFM",
-            original = correction.inputMlhfm,
-            calculated = effective,
-            onEdited = onEdited,
-            onMapPasted = onMapPasted,
-            onReset = if (state.editedMlhfm != null) onResetEdited else null,
-            tag = "mlhfm",
-            modifier = Modifier.fillMaxWidth().height(360.dp),
-            ringed = { r, c ->
-                val orig = correction.inputMlhfm.zAxis.getOrNull(r)?.getOrNull(c)
-                val next = effective.zAxis.getOrNull(r)?.getOrNull(c)
-                orig != null && next != null && abs(next - orig) > 1e-4
-            },
-        )
-    }
+    MlhfmChartAndTables(
+        series = series,
+        original = correction.inputMlhfm,
+        calculated = effective,
+        onEdited = onEdited,
+        onMapPasted = onMapPasted,
+        onReset = if (state.editedMlhfm != null) onResetEdited else null,
+    )
 }
 
 @Composable

@@ -27,7 +27,6 @@ import org.apache.commons.math3.stat.descriptive.moment.Mean
 import ui.components.BinWriteStatus
 import ui.components.ChartSeries
 import ui.components.LineChart
-import ui.components.OriginalAndCalculated
 import ui.components.PageWithWriteBand
 import ui.components.ParameterField
 import ui.components.ScatterPlot
@@ -37,6 +36,7 @@ import ui.components.rememberWriteTarget
 import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
 import ui.screens.fueling.Med9MlhfmUnavailable
+import ui.screens.fueling.MlhfmChartAndTables
 import ui.screens.fueling.PolynomialFitBandControls
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogs
@@ -47,7 +47,6 @@ import ui.theme.TqTheme
 import ui.theme.chartBlue
 import ui.theme.chartGreen
 import ui.theme.chartRed
-import kotlin.math.abs
 
 private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
@@ -362,34 +361,14 @@ private fun OpenLoopMlhfmView(
         }
     }
 
-    ui.components.tq.Plate(modifier = Modifier.fillMaxWidth()) {
-        Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
-            LineChart(
-                series = allSeries,
-                title = "MLHFM",
-                xAxisLabel = "Voltage",
-                yAxisLabel = "kg/hr",
-            )
-        }
-    }
-
-    ui.components.tq.Plate(modifier = Modifier.fillMaxWidth()) {
-        OriginalAndCalculated(
-            name = "MLHFM",
-            original = correction.inputMlhfm,
-            calculated = effective,
-            onEdited = onEdited,
-            onMapPasted = onMapPasted,
-            onReset = if (state.editedMlhfm != null) onResetEdited else null,
-            tag = "mlhfm",
-            modifier = Modifier.fillMaxWidth().height(360.dp),
-            ringed = { r, c ->
-                val orig = correction.inputMlhfm.zAxis.getOrNull(r)?.getOrNull(c)
-                val next = effective.zAxis.getOrNull(r)?.getOrNull(c)
-                orig != null && next != null && abs(next - orig) > 1e-4
-            },
-        )
-    }
+    MlhfmChartAndTables(
+        series = allSeries,
+        original = correction.inputMlhfm,
+        calculated = effective,
+        onEdited = onEdited,
+        onMapPasted = onMapPasted,
+        onReset = if (state.editedMlhfm != null) onResetEdited else null,
+    )
 }
 
 @Composable
@@ -487,13 +466,22 @@ private fun LogBars(state: OpenLoopUiState, me7Logs: ToolLogs?, afrLogs: ToolLog
         Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        me7Logs?.let {
-            ToolLogsBar(logs = it, facts = null)
-            LoadedFile(state.me7FileNames, "ol-log-file")
+        me7Logs?.let { SourceBar("ME7", it, state.me7FileNames, "ol-log-file") }
+        afrLogs?.let { SourceBar("Zeitronix", it, state.afrFileNames, "ol-afr-log-file") }
+    }
+}
+
+/** A log bar behind the name of the logs it holds: two bars both reading "3 logs from Rev. 0" look the same. */
+@Composable
+private fun SourceBar(source: String, logs: ToolLogs, fileNames: List<String>, fileTag: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // With no logs the bar's own words already name Zeitronix.
+        Box(Modifier.width(96.dp).alignByBaseline()) {
+            if (source !in logs.label) ui.components.tq.Kicker(source)
         }
-        afrLogs?.let {
-            ToolLogsBar(logs = it, facts = null)
-            LoadedFile(state.afrFileNames, "ol-afr-log-file")
+        Column(Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ToolLogsBar(logs = logs, facts = null)
+            LoadedFile(fileNames, fileTag)
         }
     }
 }

@@ -3,6 +3,7 @@ package ui.screens.openloop
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
@@ -24,9 +25,13 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.io.TempDir
 import org.koin.dsl.module
 import support.TestCarFixture
+import ui.screens.closedloop.InAppWindow
+import ui.screens.closedloop.assertMlhfmSideBySide
+import ui.screens.closedloop.assertWhole
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class OpenLoopLayoutAndStatesTest {
@@ -123,6 +128,64 @@ class OpenLoopLayoutAndStatesTest {
                     onAllNodes(hasText("log_typical_20200825_141742.csv: ", substring = true)).fetchSemanticsNodes().isNotEmpty()
                 }
                 onNodeWithText("No usable log data in no_nmot.csv: it lacks nmot.", substring = true).assertExists()
+            }
+        }
+    }
+
+    private fun withLoadedLogs(dir: File, block: (TestCarFixture) -> Unit) {
+        val bin = File(dir, "stock.bin").apply { writeBytes(ByteArray(256)) }
+        val mlhfm = mlhfmPair()
+        val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(mlhfm), binFile = bin, mapSource = bin))
+            .apply { assignSlot(CalibrationMapSlot.MLHFM, mlhfm) }
+        TestCarFixture(
+            root = File(dir, "store"),
+            dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
+            extraModules = listOf(module { single<CalibrationRepository> { cal } }),
+        ).use { fixture ->
+            fixture.openCar(family = EcuPlatform.ME7, bin = bin, openDraft = true)
+            // Neutral names: the file name must not be what tells the two bars apart.
+            val first = File("example/me7/logs/me7/log_typical_20181230_101420.csv").copyTo(File(dir, "first.csv"))
+            val second = File("example/me7/logs/ziet/zeitronix.csv").copyTo(File(dir, "second.csv"))
+            replay.CarLogs.open(listOf(first, second), fixture = fixture)
+            block(fixture)
+        }
+    }
+
+    @Test
+    fun `the MLHFM tables stand beside the chart and their rows show without scrolling`(@TempDir dir: File) {
+        withLoadedLogs(dir) { fixture ->
+            for (width in listOf(1100, 1280)) {
+                runDesktopComposeUiTest(width = width, height = 800) {
+                    setContent {
+                        fixture.ProvideKoin { MxTTheme(darkTheme = false) { InAppWindow { OpenLoopScreen() } } }
+                    }
+                    waitUntil(timeoutMillis = 30_000) {
+                        onAllNodes(hasTestTag("mlhfm-calculated-cell-0-0")).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    onNodeWithTag("ol-log-problem").assertDoesNotExist()
+                    onNodeWithTag("ol-afr-log-problem").assertDoesNotExist()
+                    assertMlhfmSideBySide(width, bandTag = "ol-write-band")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `each loaded log bar says whether it holds ME7 or Zeitronix logs`(@TempDir dir: File) {
+        withLoadedLogs(dir) { fixture ->
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent { fixture.ProvideKoin { MxTTheme(darkTheme = true) { InAppWindow { OpenLoopScreen() } } } }
+                waitForIdle()
+                for ((name, countTag) in listOf("ME7" to "tool-logs-label", "Zeitronix" to "tool-logs-afr-label")) {
+                    onNodeWithText(name).assertWhole(name)
+                    val label = onNodeWithText(name).fetchSemanticsNode().boundsInRoot
+                    val count = onNodeWithTag(countTag).fetchSemanticsNode().boundsInRoot
+                    assertTrue(
+                        label.right <= count.left && label.center.y in count.top..count.bottom,
+                        "$name is not beside its own bar: label $label, bar $count",
+                    )
+                    onNodeWithTag(countTag).assertTextEquals("1 log from Rev. 0")
+                }
             }
         }
     }
