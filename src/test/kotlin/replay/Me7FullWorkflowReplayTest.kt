@@ -56,7 +56,7 @@ import java.io.File
 import kotlin.math.abs
 import replay.FuelingBandTestHelpers.bandBefore
 import replay.FuelingBandTestHelpers.bandHasText
-import replay.FuelingBandTestHelpers.clickBandWrite
+import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import replay.FuelingBandTestHelpers.krkteResultString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -303,7 +303,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from Rev. 0" }
                 openMlhfmTab("cl-tab-0")
                 val beforeCl = r1.readBytes()
-                clickBandWrite("cl-write-band")
+                clickFuelingBandWrite("cl-write-band")
                 click("cl-write-confirm-yes")
                 val afterCl = r1.readBytes()
                 assertEquals(
@@ -329,7 +329,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" }
                 openMlhfmTab("ol-tab-0")
                 val beforeOl = r1.readBytes()
-                clickBandWrite("ol-write-band")
+                clickFuelingBandWrite("ol-write-band")
                 val afterOl = r1.readBytes()
                 assertEquals(
                     OL_MLHFM_SHA256,

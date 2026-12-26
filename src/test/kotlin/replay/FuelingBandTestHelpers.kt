@@ -58,7 +58,7 @@ internal object FuelingBandTestHelpers {
     fun ComposeUiTest.isBandWriteEnabled(bandTag: String): Boolean =
         onAllNodes(writeButtonMatcher(bandTag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
 
-    fun ComposeUiTest.clickBandWrite(bandTag: String) {
+    fun ComposeUiTest.clickFuelingBandWrite(bandTag: String) {
         onNode(writeButtonMatcher(bandTag)).performClick()
         waitForIdle()
     }

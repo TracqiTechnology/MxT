@@ -41,7 +41,7 @@ import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import replay.FuelingBandTestHelpers.bandBefore
-import replay.FuelingBandTestHelpers.clickBandWrite
+import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import replay.FuelingBandTestHelpers.isBandWriteEnabled
 import replay.FuelingBandTestHelpers.krkteResultString
 import kotlin.test.Test
@@ -307,7 +307,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 assertFalse(exists("cl-fit-error"), "Degree $deg fit must not error on Closed Loop")
                 if (deg == 2 || deg == 8) {
-                    clickBandWrite("cl-write-band")
+                    clickFuelingBandWrite("cl-write-band")
                     onNodeWithText("Yes").performClick()
                     waitForIdle()
                     waitUntil(timeoutMillis = WAIT_MS) {
@@ -360,7 +360,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 assertFalse(exists("ol-fit-error"), "Degree $deg fit must not error on Open Loop")
             }
-            clickBandWrite("ol-write-band")
+            clickFuelingBandWrite("ol-write-band")
             waitUntil(timeoutMillis = WAIT_MS) { !r1.readBytes().contentEquals(beforeOlWrite) }
             // Verify live filter reactivity: raising maxAfr/minRpm filter recalculates Open Loop correction in place!
             val afterDefaultFilter = r1.readBytes()
@@ -378,7 +378,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForTag("ol-poly-degree")
             onNodeWithTag("ol-fit-mlhfm").performClick()
             waitForIdle()
-            clickBandWrite("ol-write-band")
+            clickFuelingBandWrite("ol-write-band")
             waitForIdle()
             waitUntil(timeoutMillis = WAIT_MS) { !r1.readBytes().contentEquals(afterDefaultFilter) }
         }

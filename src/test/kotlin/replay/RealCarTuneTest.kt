@@ -32,7 +32,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ArgumentsSource
 import replay.ComposeInteractions.editCell
 import replay.FuelingBandTestHelpers.bandHasText
-import replay.FuelingBandTestHelpers.clickBandWrite
+import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import replay.FuelingBandTestHelpers.isBandWriteEnabled
 import replay.FuelingBandTestHelpers.krkteBinNumber
 import replay.FuelingBandTestHelpers.krkteHasWritten
@@ -796,7 +796,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val table = table(slot)
             val before = bin()
             val shown = cells("mlhfm-calculated")
-            clickBandWrite("cl-write-band")
+            clickFuelingBandWrite("cl-write-band")
             click("cl-write-confirm-yes")
             waitUntil("$name: MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("cl-write-band", "Written successfully") }
             val after = bin()
@@ -816,7 +816,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val before = bin()
             proof.assertShows("FKKVS on opening", table.z, before, cells("fkkvs-original"))
             val shown = cells("fkkvs-calculated")
-            clickBandWrite("fkkvs-write-band")
+            clickFuelingBandWrite("fkkvs-write-band")
             confirmWrite()
             waitUntil("$name: FKKVS written", timeoutMillis = WAIT_MS) { bandHasText("fkkvs-write-band", "Written successfully") }
             val after = bin()
@@ -981,7 +981,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val table = table(slot)
             val before = bin()
             val shown = cells("mlhfm-calculated")
-            clickBandWrite("ol-write-band")
+            clickFuelingBandWrite("ol-write-band")
             if (onAllNodes(hasTestTag("write-confirm-yes") or hasTestTag("ol-write-confirm-yes")).fetchSemanticsNodes().isNotEmpty()) confirmWrite()
             waitUntil("$name: Open Loop MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("ol-write-band", "Written successfully") }
             val after = bin()

@@ -37,7 +37,7 @@ import replay.ClosedOpenLoopW8.textExists
 import replay.ClosedOpenLoopW8.waitFor
 import replay.ClosedOpenLoopW8.word
 import replay.FuelingBandTestHelpers.bandHasText
-import replay.FuelingBandTestHelpers.clickBandWrite
+import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import replay.FuelingBandTestHelpers.isBandWriteEnabled
 import ui.components.LocalFileChooser
 import ui.navigation.NavigationState
@@ -109,7 +109,7 @@ class ClosedOpenLoopW8ReplayTest {
                     assertCurve("stock", s, rows.map { it.stockWord })
 
                     // ── 2. Write it ──
-                    clickBandWrite("cl-write-band")
+                    clickFuelingBandWrite("cl-write-band")
                     onNodeWithText(WRITE_QUESTION).assertExists()
                     onNodeWithTag("cl-write-confirm-yes").performClick()
                     waitForIdle()
@@ -137,7 +137,7 @@ class ClosedOpenLoopW8ReplayTest {
                     openMlhfmTab("ol-tab-0")
                     awaitRows("open-loop corrected MLHFM on screen") { it.openShown }
 
-                    clickBandWrite("ol-write-band")
+                    clickFuelingBandWrite("ol-write-band")
                     afterOpenLoop = s.bytes()
                     assertWrite("open-loop write", afterClosedLoop, afterOpenLoop, ClosedOpenLoopW8.OPEN_WRITE)
 
@@ -184,7 +184,7 @@ class ClosedOpenLoopW8ReplayTest {
                     val mlhfm = s.fixture.findMap(CalibrationMapSlot.MLHFM)?.first ?: fail("the profile selected no MLHFM map")
                     onNodeWithTag("cl-tab-1").performClick()
                     waitForIdle()
-                    clickBandWrite("cl-write-band")
+                    clickFuelingBandWrite("cl-write-band")
                     onNodeWithTag("cl-write-confirm-yes").performClick()
                     waitForIdle()
                     afterClosedLoop = s.bytes()
@@ -213,7 +213,7 @@ class ClosedOpenLoopW8ReplayTest {
                         val mlhfm = second.fixture.findMap(CalibrationMapSlot.MLHFM)?.first ?: fail("the profile selected no MLHFM map")
                         onNodeWithTag("ol-tab-1").performClick()
                         waitForIdle()
-                        clickBandWrite("ol-write-band")
+                        clickFuelingBandWrite("ol-write-band")
                         afterOpenLoop = second.bytes()
                         assertWrite("open-loop Correction tab", afterClosedLoop, afterOpenLoop, ClosedOpenLoopW8.OPEN_WRITE)
                         second.awaitShownMatchesDisk(listOf(mlhfm))

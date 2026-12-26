@@ -53,7 +53,7 @@ import java.io.File
 import java.io.FileInputStream
 import kotlin.math.abs
 import replay.FuelingBandTestHelpers.bandHasText
-import replay.FuelingBandTestHelpers.clickBandWrite
+import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import replay.FuelingBandTestHelpers.krkteResultString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -349,7 +349,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 typeInto("cl-poly-degree", "6")
                 click("cl-fit-mlhfm")
                 val mlhfmBeforeCl = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.MLHFM, "MLHFM before CL")
-                clickBandWrite("cl-write-band")
+                clickFuelingBandWrite("cl-write-band")
                 click("cl-write-confirm-yes")
                 waitUntil(timeoutMillis = WAIT_MS) {
                     bandHasText("cl-write-band", "Written successfully")
@@ -378,7 +378,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 click("ol-filter-apply")
 
                 openMlhfmTab("ol-tab-0")
-                clickBandWrite("ol-write-band")
+                clickFuelingBandWrite("ol-write-band")
                 waitUntil(timeoutMillis = WAIT_MS) {
                     bandHasText("ol-write-band", "Written successfully")
                 }

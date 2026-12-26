@@ -25,7 +25,7 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import java.io.File
 import replay.FuelingBandTestHelpers.bandBefore
-import replay.FuelingBandTestHelpers.clickBandWrite
+import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import replay.FuelingBandTestHelpers.isBandWriteEnabled
 import replay.FuelingBandTestHelpers.krkteResultString
 import replay.FuelingBandTestHelpers.writeButtonMatcher
@@ -470,7 +470,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             with(RevisionLogsInteractions) { provideLogs(chooser, logDir.listFiles()!!.filter { it.isFile }) }
             openMlhfmTab("cl-tab-0")
             waitUntil(timeoutMillis = WAIT_MS) { isBandWriteEnabled("cl-write-band") }
-            clickBandWrite("cl-write-band")
+            clickFuelingBandWrite("cl-write-band")
             mainClock.autoAdvance = false
             onNodeWithTag("cl-write-confirm-yes").performClick()
             // Fast re-parse can briefly drop correction to null while rememberFuelingCalculation
@@ -515,7 +515,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             openMlhfmTab("ol-tab-0")
             waitUntil(timeoutMillis = WAIT_MS) { isBandWriteEnabled("ol-write-band") }
             onNode(writeButtonMatcher("ol-write-band")).assertTextEquals("Write MLHFM to Rev. 1")
-            clickBandWrite("ol-write-band")
+            clickFuelingBandWrite("ol-write-band")
             waitUntil(timeoutMillis = WAIT_MS) { !draft.readBytes().contentEquals(afterClosed) }
             waitForIdle()
             val afterOpen = draft.readBytes()
