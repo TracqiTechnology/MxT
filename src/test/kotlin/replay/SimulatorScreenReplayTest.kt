@@ -156,6 +156,20 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
             val diffText = textUnder("sim-changed-maps")
             assertTrue(diffText.contains("KFMIOP"), "Expected KFMIOP in changed maps diff, got: $diffText")
 
+            // The pull leads, and the draft against the revision it came from is its prediction
+            assertChartHasData("sim-chart-pull")
+            awaitTag("sim-prediction")
+            val predicted = textUnder("sim-prediction")
+            assertTrue("Rev. 0" in predicted && "Draft" in predicted, "prediction columns: $predicted")
+            assertTrue("Mean pressure error" in textUnder("sim-prediction-1"), predicted)
+
+            // Under conditions the logs were not recorded in, the comparison stands but is no prediction
+            typeInto("sim-iat-input", "60")
+            waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithTag("sim-prediction").fetchSemanticsNodes().isEmpty() }
+            assertChartHasData("sim-chart-pull")
+            typeInto("sim-iat-input", "")
+            awaitTag("sim-prediction", timeoutMs = 60_000)
+
             // 3) Tab 0 (Boost & Load) charts have plotted data
             assertChartHasData("sim-chart-boost")
             assertChartHasData("sim-chart-wgdc")

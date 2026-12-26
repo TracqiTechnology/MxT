@@ -282,11 +282,9 @@ internal object OptimizerDiagnostics {
 
         val predictedChainHealth = buildChainDiagnosis(predictedResults, calibration.ldrxn, kfurl)
 
-        val currentTotalError = abs(currentAvgLoadDeficit) + abs(currentAvgPressureError) / 10.0
-        val predictedTotalError = abs(predictedAvgLoadDeficit) + abs(predictedAvgPressureError) / 10.0
-        val improvement = if (currentTotalError > 0) {
-            (1.0 - predictedTotalError / currentTotalError) * 100.0
-        } else 0.0
+        val improvement = convergenceImprovement(
+            currentAvgLoadDeficit, currentAvgPressureError, predictedAvgLoadDeficit, predictedAvgPressureError
+        )
 
         return PredictionResult(
             predictedPressureSeries = predictedPressure,
@@ -296,8 +294,23 @@ internal object OptimizerDiagnostics {
             currentAvgPressureError = currentAvgPressureError,
             predictedAvgPressureError = predictedAvgPressureError,
             predictedChainHealth = predictedChainHealth,
-            convergenceImprovement = improvement.coerceIn(0.0, 100.0)
+            convergenceImprovement = improvement
         )
+    }
+
+    /**
+     * How much of the current error the predicted run removes, in percent from 0 to 100: the load deficit (%) plus a
+     * tenth of the pressure error (mbar), of one run against the other.
+     */
+    fun convergenceImprovement(
+        currentLoadDeficit: Double,
+        currentPressureError: Double,
+        predictedLoadDeficit: Double,
+        predictedPressureError: Double
+    ): Double {
+        val current = abs(currentLoadDeficit) + abs(currentPressureError) / 10.0
+        val predicted = abs(predictedLoadDeficit) + abs(predictedPressureError) / 10.0
+        return if (current > 0) ((1.0 - predicted / current) * 100.0).coerceIn(0.0, 100.0) else 0.0
     }
 
     /**

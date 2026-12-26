@@ -36,6 +36,7 @@ import ui.components.tq.Kicker
 import ui.components.tq.Plate
 import ui.components.tq.PlateVariant
 import ui.components.tq.TqSegmented
+import ui.screens.ldrpid.BoostDisplay
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
@@ -295,6 +296,9 @@ fun SimulatorScreen() {
 
         val cmp = comparison ?: return@Column
 
+        val display = if (state.absoluteBoost) BoostDisplay.MBAR_ABSOLUTE else BoostDisplay.PSI_OVER_AMBIENT
+        PullPlate(cmp, display)
+
         // ── Plant Calibration Warnings ───────────────────────────────────
         if (cmp.plant.summary.warnings.isNotEmpty()) {
             Plate(
@@ -352,6 +356,12 @@ fun SimulatorScreen() {
                     }
                 }
             }
+        }
+
+        val prediction = state.prediction
+        val from = baseChoice?.id?.removePrefix("rev-")?.toIntOrNull()
+        if (prediction != null && from != null) {
+            PredictionPlate(prediction, revLabel(from), "Draft", display)
         }
 
         // ── Executive KPI Delta Strip ────────────────────────────────────
