@@ -25,19 +25,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import di.rememberDualInjectionViewModel
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import kotlin.math.round
 import ui.components.ChartSeries
+import ui.components.LabelledCheckbox
 import ui.components.LineChart
 import ui.components.MapSwitchPicker
 import ui.components.MapTable
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
 import ui.components.parseDecimalOrNull
+import ui.components.isWritable
 import ui.components.rememberWriteTarget
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
@@ -135,6 +139,8 @@ fun Med17PfiShareScreen(
                     reason = writeReason,
                     status = split.splitWriteOutcome.toWriteStatus(),
                     modifier = Modifier.testTag("med17-pfi-share-write-band"),
+                    // On the left, so that what they say never moves the map switches or the button.
+                    controls = { if (writeReason == null && writeTarget.isWritable) PfiTablesToWrite(split, vm) },
                     options = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -467,3 +473,26 @@ private fun PfiShareDiChartPlate(
 
 /** On-times to 0.1 µs: a share solved back to the limit is a rounding error off it, which the axis would scale to. */
 private fun List<Pair<Double, Double>>.roundedMs() = map { (rpm, ms) -> rpm to round(ms * 10_000.0) / 10_000.0 }
+
+/** Which tables a write fills, and the choice that adds the average-temperature ones. */
+@Composable
+private fun PfiTablesToWrite(split: SplitCalculatorTabState, vm: DualInjectionViewModel) {
+    val tables = DualInjectionHelpers.pfiShareTablesText(split) ?: return
+    val style = TqTheme.typography.bodySmall
+    if (split.offersAverageTables) {
+        LabelledCheckbox(
+            "Average-temperature tables too",
+            split.averageTables,
+            vm::setPfiAverageTables,
+            Modifier.testTag("pfi-average-tables"),
+        )
+    }
+    Box {
+        if (split.offersAverageTables) {
+            // Keeps the room of the longer text, so that the tick stays where it is when it is clicked.
+            val longest = DualInjectionHelpers.pfiShareTablesText(split.copy(averageTables = true)).orEmpty()
+            Text(longest, style = style, modifier = Modifier.alpha(0f).clearAndSetSemantics {})
+        }
+        Text(tables, style = style, color = TqTheme.colors.text2, modifier = Modifier.testTag("pfi-write-tables"))
+    }
+}

@@ -476,15 +476,17 @@ internal object DualInjectionHelpers {
         return null
     }
 
-    fun resolvePfiShareWriteBatch(split: SplitCalculatorTabState): List<Pair<TableDefinition, Map3d>> {
+    /** The tables a write of PFI share fills. */
+    private fun pfiShareTargets(split: SplitCalculatorTabState): List<Pair<TableDefinition, Map3d>> {
         val catalog = split.pfiSplitCatalog
         val scope = when {
             !catalog.hasDs1Slots -> PfiShareCalculator.PfiWriteScope.NATIVE_ONLY
-            split.allSwitches -> PfiShareCalculator.PfiWriteScope.ALL_WARM_AND_AVG_TEMP
+            split.offersAverageTables && split.averageTables -> PfiShareCalculator.PfiWriteScope.ALL_WARM_AND_AVG_TEMP
+            split.allSwitches -> PfiShareCalculator.PfiWriteScope.ALL_WARM_SWITCHES
             else -> PfiShareCalculator.PfiWriteScope.ACTIVE_SWITCH
         }
         // Pass ethanolPercent = null on ACTIVE_SWITCH so "Map switch n" writes BOTH Gasoline n and Ethanol n.
-        val targets = PfiShareCalculator.resolvePfiWriteTargets(
+        return PfiShareCalculator.resolvePfiWriteTargets(
             catalog = catalog,
             scope = scope,
             mapSwitch = split.selectedSwitch,
@@ -492,6 +494,24 @@ internal object DualInjectionHelpers {
             includeNative = false,
             fallbackNative = split.pfiSplitWarmMap,
         )
+    }
+
+    /** What the write band says a write fills: "20 warm and 20 average-temperature tables". */
+    fun pfiShareTablesText(split: SplitCalculatorTabState): String? {
+        val catalog = split.pfiSplitCatalog
+        val average = (catalog.avgTempGasoline + catalog.avgTempEthanol).map { it.definition.zAxis.address }.toSet()
+        val (averageTables, warmTables) = pfiShareTargets(split).partition { (def, _) -> def.zAxis.address in average }
+        val warm = warmTables.size
+        return when {
+            warm == 0 -> null
+            averageTables.isNotEmpty() -> "$warm warm and ${averageTables.size} average-temperature tables"
+            warm == 1 -> "1 warm table"
+            else -> "$warm warm tables"
+        }
+    }
+
+    fun resolvePfiShareWriteBatch(split: SplitCalculatorTabState): List<Pair<TableDefinition, Map3d>> {
+        val targets = pfiShareTargets(split)
         val reverse = split.reverseResult
         val edited = split.suggestedTableMap
         return targets.mapNotNull { (def, binMap) ->

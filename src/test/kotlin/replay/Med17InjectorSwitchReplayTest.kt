@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import data.model.EcuPlatform
 import org.junit.jupiter.api.Tag
+import replay.ComposeInteractions.editCell
 import support.RequiresPrivateTestData
 import support.runReplayUiTest
 import ui.screens.dualinjection.Med17InjectorsScreen
@@ -22,6 +23,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -109,6 +111,52 @@ class Med17InjectorSwitchReplayTest {
             writeInjectorBand("PFI share") // the write reads the BIN again
             assertEquals("4.5", limit(), "a limit the tuner typed stays")
         }
+    }
+
+    @Test
+    fun `all map switches on PFI Share write the 20 warm tables and the 20 average-temperature ones only when ticked`() {
+        val xdf = FuelTrimW3.file(FuelTrimW3.XDF).readText()
+        val warm = pfiShareOffsets(xdf, "warm")
+        val average = pfiShareOffsets(xdf, "avg temp")
+        assertEquals(40, (warm + average).distinct().size, "PFI share tables in the XDF")
+        var pfiShare by mutableStateOf(false)
+        onStock404E(content = { if (pfiShare) Med17PfiShareScreen() else Med17InjectorsScreen() }) { open ->
+            pfiShare = true
+            waitForIdle()
+            val stock = open.bytes()
+            tickAllMapSwitches()
+
+            // The XDF's equation is X / 256: 50 % is stored as 128, 25 % as 64.
+            editCell("pfi-share-suggested-cell-0-0", "50")
+            writeInjectorBand("PFI share")
+            assertOneShareInEach(stock, open.bytes(), warm, first = 128)
+
+            onNodeWithTag("pfi-average-tables").performClick()
+            editCell("pfi-share-suggested-cell-0-0", "25")
+            writeInjectorBand("PFI share")
+            assertOneShareInEach(stock, open.bytes(), warm + average, first = 64)
+        }
+    }
+
+    /** Where the PFI share tables of the ten switches start in the file: XDF address minus its BASEOFFSET 0x980000. */
+    private fun pfiShareOffsets(xdf: String, temperature: String): List<Int> =
+        listOf("Gasoline", "Ethanol").flatMap { fuel -> (0..9).map { "PFI share normal op HOM $temperature $fuel $it" } }.map { title ->
+            val table = xdf.substringAfter("<title>$title</title>", "").substringBefore("</XDFTABLE>")
+            val z = table.substringAfter("<XDFAXIS id=\"z\"", "").substringAfter("mmedaddress=\"0x", "").substringBefore('"')
+            assertTrue(z.isNotEmpty(), "'$title' in the XDF")
+            z.toInt(16) - 0x980000
+        }
+
+    /**
+     * Each of [tables], 12 x 20 cells of one byte on the same axes, holds the same new share with [first] in its first
+     * cell, and every other byte of the file is as [before].
+     */
+    private fun assertOneShareInEach(before: ByteArray, after: ByteArray, tables: List<Int>, first: Int) {
+        val share = after.copyOfRange(tables.first(), tables.first() + 240)
+        assertEquals(first, share[0].toInt() and 0xFF, "the typed cell")
+        val expected = before.copyOf()
+        for (offset in tables) share.copyInto(expected, offset)
+        assertContentEquals(expected, after, "${tables.size} tables hold the share and nothing else changes")
     }
 
     private fun ComposeUiTest.pressRefused(map: String) {

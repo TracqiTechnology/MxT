@@ -160,6 +160,10 @@ pump and 5 ms for a DNWA.
 4. Compare **Suggested** with **In Rev. n** and **Change**, and edit or paste over the suggested cells if needed
 5. Pick the map switch (or all of them) and write
 
+A write fills the warm gasoline and ethanol table of each picked switch. With all switches picked, tick
+**Average-temperature tables too** to fill the average-temperature tables with the same share; the band says how many
+tables are written.
+
 The chart shows the logged and the suggested DI on-time at full load against the target.
 
 ### On-time...

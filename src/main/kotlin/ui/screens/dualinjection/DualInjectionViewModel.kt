@@ -59,6 +59,7 @@ class DualInjectionViewModel(
     private var loadedLogData: Map<Med17LogFileContract.Header, List<Double>>? = null
     private var lastProfileVersion: Int = session.settings.profileVersion.value
     private var loadedSignature: String? = null
+    private var lastBin: File? = session.calibration.state.value.mapSource?.canonicalFile
     private var lastBinIdentity: Pair<File?, Int> =
         session.calibration.state.value.mapSource?.canonicalFile to session.calibration.state.value.tables.size
 
@@ -77,7 +78,11 @@ class DualInjectionViewModel(
                 val identity = cal.mapSource?.canonicalFile to cal.tables.size
                 val binChanged = identity != lastBinIdentity
                 lastBinIdentity = identity
-                _uiState.update { current ->
+                // Not binChanged, which a second read of the same file after a write sets too.
+                val otherBin = identity.first != null && identity.first != lastBin
+                lastBin = identity.first ?: lastBin
+                _uiState.update { before ->
+                    val current = if (otherBin) before.copy(split = before.split.copy(averageTables = false)) else before
                     val cleaned = if (binChanged) {
                         current.copy(
                             port = current.port.copy(
@@ -450,7 +455,11 @@ class DualInjectionViewModel(
     }
 
     fun setAllPfiMapSwitches(all: Boolean) {
-        _uiState.update { it.copy(split = it.split.copy(allSwitches = all)) }
+        _uiState.update { it.copy(split = it.split.copy(allSwitches = all, averageTables = all && it.split.averageTables)) }
+    }
+
+    fun setPfiAverageTables(ticked: Boolean) {
+        _uiState.update { it.copy(split = it.split.copy(averageTables = ticked)) }
     }
 
     fun editPfiSuggestedMap(edited: Map3d) {

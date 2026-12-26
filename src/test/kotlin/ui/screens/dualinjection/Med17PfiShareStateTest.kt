@@ -6,6 +6,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.parser.xdf.TableDefinition
@@ -106,6 +111,91 @@ class Med17PfiShareStateTest {
         }
     }
 
+    private val warmTables = listOf("Ethanol 0", "Ethanol 1", "Gasoline 0", "Gasoline 1").map { "PFI share normal op HOM warm $it" }
+    private val averageTables = listOf("Ethanol 0", "Ethanol 1", "Gasoline 0", "Gasoline 1").map { "PFI share normal op HOM avg temp $it" }
+
+    private fun DualInjectionViewModel.writtenTables(writer: FakeBinWriteGateway): List<String> {
+        assertEquals(BinWriteOutcome.Success, writePfiShare())
+        return writer.writtenBatches.last().second.map { it.first.tableName }.sorted()
+    }
+
+    @Test
+    fun `all map switches write the warm pair of every switch and the average-temperature tables only when ticked`(@TempDir tmp: Path) =
+        withPage(tmp) { vm, writer ->
+            vm.selectPfiMapSwitch(1)
+            waitForIdle()
+            onAllNodesWithTag("pfi-average-tables").assertCountEquals(0)
+            onNodeWithTag("pfi-write-tables").assertTextEquals("2 warm tables")
+            assertEquals(listOf("PFI share normal op HOM warm Ethanol 1", "PFI share normal op HOM warm Gasoline 1"), vm.writtenTables(writer))
+
+            onNodeWithTag("map-switch-all").performClick()
+            onNodeWithTag("pfi-average-tables").assertIsOff()
+            onNodeWithTag("pfi-write-tables").assertTextEquals("4 warm tables")
+            assertEquals(warmTables, vm.writtenTables(writer))
+
+            onNodeWithTag("pfi-average-tables").performClick()
+            onNodeWithTag("pfi-average-tables").assertIsOn()
+            onNodeWithTag("pfi-write-tables").assertTextEquals("4 warm and 4 average-temperature tables")
+            assertEquals(averageTables + warmTables, vm.writtenTables(writer))
+        }
+
+    @Test
+    fun `the average-temperature tick is off again after all map switches is unticked`(@TempDir tmp: Path) = withPage(tmp) { vm, writer ->
+        onNodeWithTag("map-switch-all").performClick()
+        onNodeWithTag("pfi-average-tables").performClick()
+        onNodeWithTag("map-switch-all").performClick()
+        onAllNodesWithTag("pfi-average-tables").assertCountEquals(0)
+
+        onNodeWithTag("map-switch-all").performClick()
+        onNodeWithTag("pfi-average-tables").assertIsOff()
+        assertEquals(warmTables, vm.writtenTables(writer))
+    }
+
+    @Test
+    fun `the average-temperature tick is off again on another BIN and stays while the same one is read again`(@TempDir tmp: Path) =
+        withPage(tmp) { vm, writer ->
+            onNodeWithTag("map-switch-all").performClick()
+            onNodeWithTag("pfi-average-tables").performClick()
+
+            // A write reads the BIN again: its maps go and come back.
+            val loaded = calibration.state.value
+            calibration.updateState { it.copy(tables = emptyList()) }
+            waitForIdle()
+            calibration.updateState { loaded }
+            waitForIdle()
+            onNodeWithTag("pfi-average-tables").assertIsOn()
+
+            val other = tmp.resolve("other.bin").toFile().apply { writeBytes(ByteArray(2048)) }
+            writer.writeTarget = WriteTarget.ToDraft(Draft(carId = "c-pfi", number = 2, parent = 0, binFile = other, createdAt = Instant.EPOCH))
+            calibration.updateState { it.copy(binFile = other, mapSource = other) }
+            waitForIdle()
+            onNodeWithTag("pfi-average-tables").assertIsOff()
+            assertEquals(warmTables, vm.writtenTables(writer))
+        }
+
+    @Test
+    fun `the ticks in the write band stay where they are when they are clicked`(@TempDir tmp: Path) = listOf(860, 1100, 1500).forEach { width ->
+        withPage(tmp, width = width) { _, _ ->
+            fun place(tag: String) = onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            val all = place("map-switch-all")
+            onNodeWithTag("map-switch-all").performClick()
+            assertEquals(all, place("map-switch-all"), "All at $width px, after it was ticked")
+
+            val average = place("pfi-average-tables")
+            onNodeWithTag("pfi-average-tables").performClick()
+            assertEquals(average, place("pfi-average-tables"), "the average-temperature tick at $width px, after it was ticked")
+            assertEquals(all, place("map-switch-all"), "All at $width px, after the other was ticked")
+        }
+    }
+
+    @Test
+    fun `a file without average-temperature tables shows no tick for them`(@TempDir tmp: Path) = withPage(tmp, averageTables = false) { vm, writer ->
+        onNodeWithTag("map-switch-all").performClick()
+        onAllNodesWithTag("pfi-average-tables").assertCountEquals(0)
+        onNodeWithTag("pfi-write-tables").assertTextEquals("4 warm tables")
+        assertEquals(warmTables, vm.writtenTables(writer))
+    }
+
     @Test
     fun `the on-time chart draws a limit typed with a decimal comma`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
         vm.updateTargetDiOnTime("5,5")
@@ -144,8 +234,15 @@ class Med17PfiShareStateTest {
         Array(3) { Array(3) { 0.0 } },
     )
 
-    private fun withPage(tmp: Path, block: ComposeUiTest.(DualInjectionViewModel, FakeBinWriteGateway) -> Unit) =
-        runDesktopComposeUiTest(width = 1100, height = 800) {
+    private lateinit var calibration: FakeCalibrationRepository
+
+    private fun withPage(
+        tmp: Path,
+        averageTables: Boolean = true,
+        width: Int = 1100,
+        block: ComposeUiTest.(DualInjectionViewModel, FakeBinWriteGateway) -> Unit,
+    ) =
+        runDesktopComposeUiTest(width = width, height = 800) {
             val binFile: File = tmp.resolve("pfi.bin").toFile().apply { writeBytes(ByteArray(2048)) }
             var address = 0x100
             fun constant(name: String, value: Double): Pair<TableDefinition, Map3d> {
@@ -163,10 +260,22 @@ class Med17PfiShareStateTest {
                 constant("KRKATE Gasoline 1", 0.040),
                 share("PFI share normal op HOM warm Gasoline 0"),
                 share("PFI share normal op HOM warm Gasoline 1"),
-            )
+                share("PFI share normal op HOM warm Ethanol 0"),
+                share("PFI share normal op HOM warm Ethanol 1"),
+            ) + if (averageTables) {
+                listOf(
+                    share("PFI share normal op HOM avg temp Gasoline 0"),
+                    share("PFI share normal op HOM avg temp Gasoline 1"),
+                    share("PFI share normal op HOM avg temp Ethanol 0"),
+                    share("PFI share normal op HOM avg temp Ethanol 1"),
+                )
+            } else {
+                emptyList()
+            }
             val cal = FakeCalibrationRepository(
                 CalibrationState(tables = tables, tableDefinitions = tables.map { it.first }, binFile = binFile, mapSource = binFile),
             )
+            calibration = cal
             val draft = Draft(carId = "c-pfi", number = 1, parent = 0, binFile = binFile, createdAt = Instant.EPOCH)
             val writer = FakeBinWriteGateway(WriteTarget.ToDraft(draft))
             val settings = FakeCarSettingsRepository(

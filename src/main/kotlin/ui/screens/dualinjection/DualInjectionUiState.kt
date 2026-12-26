@@ -183,6 +183,8 @@ data class SplitCalculatorTabState(
     val switches: List<Int> = emptyList(),
     val selectedSwitch: Int = 0,
     val allSwitches: Boolean = false,
+    /** Ticked beside "All map switches": the average-temperature tables get the share too. */
+    val averageTables: Boolean = false,
     val loggedSwitch: Int? = null,
     val userOverrodeSwitch: Boolean = false,
     val binKrkateContext: BinKrkateContext? = null,
@@ -224,6 +226,7 @@ data class SplitCalculatorTabState(
     val calculatorError: String? = null,
 ) {
     val hasDefinition: Boolean get() = pfiSplitCatalog.hasDs1Slots || pfiSplitCatalog.nativeWarm != null || pfiSplitWarmMap != null
+    val offersAverageTables: Boolean get() = allSwitches && pfiSplitCatalog.avgTempSwitchCount > 0
     val hasLogError: Boolean get() = logError != null
     val logHasNoSplit: Boolean get() = logStatus?.startsWith("⚠ No PFI split data") == true
     val hasMeasured2dSurface: Boolean
