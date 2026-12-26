@@ -55,6 +55,8 @@ import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPillField
 import ui.components.tq.TqViewPills
+import ui.screens.logs.LogTool
+import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 import java.util.Locale
 import kotlin.math.abs
@@ -102,6 +104,11 @@ fun Med17InjectorsScreen(
     var selectedView by remember(initialView) { mutableStateOf(initialView) }
     // The picked view stays: while a BIN is read again there are no maps, and so no port views.
     val activeView = if (selectedView in availableViews) selectedView else availableViews.first()
+
+    val toolLogs = rememberToolLogs(LogTool.DUAL_INJECTION)
+    LaunchedEffect(vm, toolLogs?.signature) {
+        toolLogs?.let { vm.readLogsForMapSwitch(it.signature, it.files) }
+    }
 
     LaunchedEffect(state.port.writeOutcome) {
         if (state.port.writeOutcome is BinWriteOutcome.Success) {

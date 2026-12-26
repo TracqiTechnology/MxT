@@ -90,7 +90,7 @@ fun Med17PfiShareScreen(
         if (logs.files.isEmpty()) {
             vm.resetSplitToDefault(silent = true)
         } else {
-            vm.loadPfiLogs(logs.files)
+            vm.loadPfiLogs(logs.files, logs.signature)
         }
     }
     LaunchedEffect(split.splitWriteOutcome) {

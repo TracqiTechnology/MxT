@@ -16,12 +16,22 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import data.contract.Med17LogFileContract
+import data.logs.LogFacts
+import data.logs.LogKind
+import data.logs.LogOrigin
+import data.logs.StoredLog
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
+import data.project.Car
 import data.project.CarContext
+import data.project.Revision
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
+import di.FakeAppProjectRepository
 import di.FakeBinWriteGateway
+import di.FakeCarLogLibraryRepository
+import di.FakeLogSessionRepository
 import di.FakeCalibrationRepository
 import di.FakeCarSettingsRepository
 import di.LocalMxTKoin
@@ -33,9 +43,12 @@ import domain.math.map.Map3d
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
+import domain.port.CarLogLibraryRepository
 import domain.port.DualInjectionSettings
 import domain.port.PrimaryFuelingSettings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import java.io.File
@@ -335,6 +348,64 @@ class Med17InjectorsCapabilityAndWriteTest {
         }
     }
 
+    @Test
+    fun `the picker starts on the switch the logs ran on, but not over a tick the tuner set`(
+        @TempDir tempDir: Path,
+    ) = runDesktopComposeUiTest(width = 1100, height = 800) {
+        val binFile = tempDir.resolve("logged.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        fun slot(name: String, address: Int) = fakeTableDef(name, name, "ms/%", 1, 1, zAddress = address) to scalar(0.2384)
+        val tables = listOf(
+            slot("KRKATEPFI Gasoline 0", 0x110), slot("KRKATEPFI Ethanol 0", 0x120),
+            slot("KRKATEPFI Gasoline 1", 0x130), slot("KRKATEPFI Ethanol 1", 0x140),
+            slot("KRKATE Gasoline 0", 0x150), slot("KRKATE Ethanol 0", 0x160),
+            slot("KRKATE Gasoline 1", 0x170), slot("KRKATE Ethanol 1", 0x180),
+        )
+        val car = Car(
+            id = "c-page", customerId = "c", name = "RS3", family = EcuPlatform.MED17, createdAt = "2026-01-01T00:00:00Z",
+            revisions = listOf(Revision(0, "Stock", binFileName = "R0.bin", sourceFileName = "stock.bin", createdAt = "2026-01-01T00:00:00Z")),
+        )
+        val pull = StoredLog(
+            carId = car.id, revision = 0, file = tempDir.resolve("pull.csv").toFile().apply { writeText("") },
+            origin = LogOrigin.IMPORTED, originalName = "pull.csv", addedAt = null, sha256 = "a1", facts = LogFacts(LogKind.DS1_CSV),
+        )
+        val library = object : CarLogLibraryRepository by FakeCarLogLibraryRepository() {
+            override fun listCar(car: Car) = mapOf(0 to listOf(pull))
+        }
+        val read = CompletableDeferred<Unit>()
+        val logs = FakeLogSessionRepository().apply {
+            suspendGate = read
+            nextPfiSplitLogData = mapOf(Med17LogFileContract.Header.MAP_SWITCH_HEADER to listOf(1.0, 1.0, 1.0))
+        }
+        val dispatcher = StandardTestDispatcher()
+        withPage(
+            binFile, tables, DualInjectionSettings(portInjectorFlowRateCcMin = 440.0, directInjectorFlowRateCcMin = 1077.0),
+            projects = FakeAppProjectRepository(car), logLibrary = library, logs = logs, dispatcher = dispatcher,
+        ) { binWriter, _ ->
+            fun written() = binWriter.writtenBatches.last().second.map { it.first.tableName }
+            fun write(map: String) {
+                onNode(hasText("Write $map to Rev. 1") and hasClickAction()).performClick()
+                waitForIdle()
+            }
+            // Ticked while the log is still being read
+            onNodeWithTag("map-switch-all").performClick()
+            waitForIdle()
+
+            read.complete(Unit)
+            dispatcher.scheduler.advanceUntilIdle()
+            waitForIdle()
+
+            onNodeWithTag("map-switch-all").performClick()
+            waitForIdle()
+            write("KRKATE_PFI")
+            assertEquals(listOf("KRKATEPFI Gasoline 0", "KRKATEPFI Ethanol 0"), written())
+
+            onNodeWithTag("med17-injectors-view-direct").performClick()
+            waitForIdle()
+            write("KRKATE_GDI")
+            assertEquals(listOf("KRKATE Gasoline 1", "KRKATE Ethanol 1"), written())
+        }
+    }
+
     private fun scalar(value: Double) = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(value)))
 
     /** Med17 Injectors over [tables], with an open Rev. 1 draft. */
@@ -343,6 +414,10 @@ class Med17InjectorsCapabilityAndWriteTest {
         tables: List<Pair<TableDefinition, Map3d>>,
         dual: DualInjectionSettings,
         calibration: (FakeCalibrationRepository) -> Unit = {},
+        projects: FakeAppProjectRepository = FakeAppProjectRepository(),
+        logLibrary: CarLogLibraryRepository = FakeCarLogLibraryRepository(),
+        logs: FakeLogSessionRepository = FakeLogSessionRepository(),
+        dispatcher: TestDispatcher = StandardTestDispatcher(),
         block: ComposeUiTest.(FakeBinWriteGateway, FakeCarSettingsRepository) -> Unit,
     ) {
         val cal = FakeCalibrationRepository(
@@ -363,10 +438,13 @@ class Med17InjectorsCapabilityAndWriteTest {
         val koinApp = MxTKoin.createApplication(
             listOf(
                 fakeMxTModule(
-                    dispatchers = TestDispatcherProvider(StandardTestDispatcher()),
+                    dispatchers = TestDispatcherProvider(dispatcher),
                     calibration = cal,
                     binWriter = binWriter,
                     settings = settings,
+                    projects = projects,
+                    logLibrary = logLibrary,
+                    logsFactory = { logs },
                 ),
             ),
         )

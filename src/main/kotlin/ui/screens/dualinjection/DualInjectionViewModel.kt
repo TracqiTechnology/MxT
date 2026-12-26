@@ -58,6 +58,7 @@ class DualInjectionViewModel(
     private var pfiLogJob: Job? = null
     private var loadedLogData: Map<Med17LogFileContract.Header, List<Double>>? = null
     private var lastProfileVersion: Int = session.settings.profileVersion.value
+    private var loadedSignature: String? = null
     private var lastBinIdentity: Pair<File?, Int> =
         session.calibration.state.value.mapSource?.canonicalFile to session.calibration.state.value.tables.size
 
@@ -245,8 +246,9 @@ class DualInjectionViewModel(
         _uiState.update { projectCalibration(it.copy(port = it.port.copy(selectedSwitch = index, userPickedSwitch = true))) }
     }
 
+    /** A tick counts as a pick: a log read later does not move the switch under it. */
     fun setAllPortMapSwitches(all: Boolean) {
-        _uiState.update { it.copy(port = it.port.copy(allSwitches = all)) }
+        _uiState.update { it.copy(port = it.port.copy(allSwitches = all, userPickedSwitch = true)) }
     }
 
     fun writePortInjector(): BinWriteOutcome {
@@ -355,7 +357,7 @@ class DualInjectionViewModel(
     }
 
     fun setAllDirectMapSwitches(all: Boolean) {
-        _uiState.update { it.copy(direct = it.direct.copy(allSwitches = all)) }
+        _uiState.update { it.copy(direct = it.direct.copy(allSwitches = all, userPickedSwitch = true)) }
     }
 
     fun writeDirectInjector(): BinWriteOutcome {
@@ -491,6 +493,7 @@ class DualInjectionViewModel(
     }
 
     fun resetSplitToDefault(silent: Boolean = false) {
+        loadedSignature = null
         pfiLogGeneration.incrementAndGet()
         pfiLogJob?.cancel()
         pfiLogJob = null
@@ -526,11 +529,19 @@ class DualInjectionViewModel(
 
     fun loadPfiLog(logFile: File) = loadPfiLogs(listOf(logFile))
 
-    fun loadPfiLogs(files: List<File>) {
+    /** For a page without a logs bar: reads the logs picked for PFI Share, so its pickers start on their map switch. */
+    fun readLogsForMapSwitch(signature: String, files: List<File>) {
+        if (signature != loadedSignature) loadPfiLogs(files, signature)
+    }
+
+    /** [signature] names this set of logs ([ui.screens.logs.ToolLogs.signature]). */
+    fun loadPfiLogs(files: List<File>, signature: String? = null) {
         if (files.isEmpty()) {
             resetSplitToDefault(silent = true)
+            loadedSignature = signature
             return
         }
+        loadedSignature = signature
         val runId = pfiLogGeneration.incrementAndGet()
         pfiLogJob?.cancel()
         loadedLogData = null
