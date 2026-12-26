@@ -126,6 +126,12 @@ data class OptimizerSettings(
  * Domain port for per-car calibration settings and active profile updates.
  */
 interface CarSettingsRepository {
+    /** The tuner's choice of boost control for this car: Bosch PID until they pick Feed-forward. */
+    val feedForward: StateFlow<Boolean>
+
+    /** Saves the choice with the car; [feedForward] keeps its value if the save fails. */
+    fun setFeedForward(enabled: Boolean)
+
     val profileVersion: StateFlow<Int>
     /** ME7 5120-hack mode of the BIN that is open. Each revision has its own. */
     val hack5120: StateFlow<Boolean>

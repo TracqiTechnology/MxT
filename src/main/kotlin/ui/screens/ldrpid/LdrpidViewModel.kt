@@ -30,6 +30,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,6 +46,9 @@ internal const val LDRPID_NOTHING_TO_WRITE =
 
 internal const val LDRPID_NOTHING_ON_REQUEST =
     "no full-throttle row of these logs has a boost request to tune against."
+
+internal const val LDRPID_FEED_FORWARD_INAPPLICABLE =
+    "Feed-forward needs the same KFLDIMX at every rpm. Select Bosch PID."
 
 internal const val LDRPID_NOTHING_STEADY =
     "fewer than 10 full-throttle rows of these logs are on their boost request."
@@ -124,6 +128,10 @@ data class LdrpidUiState(
     val invertThroughKfldrl: Boolean = false,
     val kfldimxFromSteadyDuty: Boolean = false,
     val correctAt20C: Boolean = true,
+    /** The car's saved boost control choice: false is Bosch PID. */
+    val feedForward: Boolean = false,
+    /** KFLDIMX is the same at every rpm, the one shape Feed-forward applies to. */
+    val feedForwardOffered: Boolean = false,
     // Derived calculation outputs
     val proposal: BoostControlProposal.Proposal? = null,
     /** KFLDRL / KFLDIMX as the tuner typed over the proposal; null where it stands. */
@@ -156,6 +164,8 @@ data class LdrpidUiState(
     val kfldimxSampleCounts: Array<IntArray>? get() = proposal?.kfldimxSampleCounts
     val rowOutcomes: List<LdrpidCalculator.RowOutcome> get() = proposal?.measured?.rowOutcomes.orEmpty()
     val rowsWithoutTans: Int get() = proposal?.rowsWithoutTans ?: 0
+    /** The choice shows where the file can run Feed-forward, and wherever it is chosen so it can be taken back. */
+    val showsBoostStrategy: Boolean get() = feedForwardOffered || feedForward
     /** The maps are the linearization of the measured table, so what became of its rows is what the tuner sees. */
     val linearizes: Boolean
         get() = proposal?.strategy == BoostControlMode.BOSCH_LINEARIZED_PID &&
@@ -300,6 +310,21 @@ class LdrpidViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect {
                 onCalibrationChanged()
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.feedForward.drop(1).collect {
+                onCalibrationChanged()
+            }
+        }
+    }
+
+    fun setFeedForward(enabled: Boolean) {
+        try {
+            session.settings.setFeedForward(enabled)
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(writeOutcome = BinWriteOutcome.Error("The boost control choice was not saved: ${e.message}"))
             }
         }
     }
@@ -606,6 +631,8 @@ class LdrpidViewModel(
         val kfldrq2Pair: Pair<TableDefinition, Map3d>?,
         val conflicts: List<KfldimxAxisConflict>,
         val writeBlockReason: String?,
+        val feedForward: Boolean,
+        val feedForwardOffered: Boolean,
         val pairsChanged: Boolean,
         val sourcesChanged: Boolean
     )
@@ -644,10 +671,14 @@ class LdrpidViewModel(
         lastIdentity = identity
 
         val conflicts = kfldimxPair?.let { kfldimxAxisConflicts(cal.tables, it) } ?: emptyList()
+        val feedForward = session.settings.feedForward.value
+        val offered = kfldrlPair != null && kfldimxPair != null && OptimizerCalculator.detectBoostControlMode(
+            rpmRows(kfldimxPair.second), rpmRows(kfldrlPair.second)
+        ) == BoostControlMode.FEED_FORWARD_PRECONTROL
         val writeBlockReason = session.ecuModule.workflow.ldrpidWriteBlockedReason(
             kfldrlDef = kfldrlPair?.first,
             kfldimxDef = kfldimxPair?.first
-        )
+        ) ?: LDRPID_FEED_FORWARD_INAPPLICABLE.takeIf { feedForward && !offered && kfldrlPair != null && kfldimxPair != null }
         return CalibrationSnapshot(
             binLoaded = cal.binLoaded,
             binFileName = if (cal.binLoaded) cal.binFile?.name else null,
@@ -658,6 +689,8 @@ class LdrpidViewModel(
             kfldrq2Pair = kfldrq2Pair,
             conflicts = conflicts,
             writeBlockReason = writeBlockReason,
+            feedForward = feedForward,
+            feedForwardOffered = offered,
             pairsChanged = pairsChanged,
             sourcesChanged = sourcesChanged
         )
@@ -674,7 +707,9 @@ class LdrpidViewModel(
             kfldrq1Pair = snap.kfldrq1Pair,
             kfldrq2Pair = snap.kfldrq2Pair,
             kfldimxConflicts = snap.conflicts,
-            writeBlockReason = snap.writeBlockReason
+            writeBlockReason = snap.writeBlockReason,
+            feedForward = snap.feedForward,
+            feedForwardOffered = snap.feedForwardOffered
         )
         if (snap.pairsChanged || snap.sourcesChanged) {
             // A confirmation still open was built from the maps that are gone.
@@ -684,6 +719,9 @@ class LdrpidViewModel(
         if (snap.sourcesChanged) next = next.copy(writeOutcome = null)
         return clearStaleNothingToWriteRefusal(next)
     }
+
+    private fun rpmRows(map: Map3d): Map3d =
+        if (EcuCalibrationSnapshot.isRpmOnXAxis(map)) Map3d.transpose(map) else map
 
     private fun maybeTriggerLogLoad() {
         var toLaunch: LoadRequest? = null
@@ -701,7 +739,8 @@ class LdrpidViewModel(
                 state.parsedSpringPsi?.toString() ?: "auto",
                 state.invertThroughKfldrl.toString(),
                 state.kfldimxFromSteadyDuty.toString(),
-                state.correctAt20C.toString()
+                state.correctAt20C.toString(),
+                state.feedForward.toString()
             ).joinToString("|")
 
             if (triggerKey == lastLoadTriggerKey) return
@@ -774,6 +813,7 @@ class LdrpidViewModel(
                 invertThroughKfldrl = state.invertThroughKfldrl,
                 kfldimxFromSteadyDuty = state.kfldimxFromSteadyDuty,
                 correctAt20C = state.correctAt20C,
+                feedForward = state.feedForward,
                 carIs5120 = session.settings.hack5120.value
             )
         }
@@ -802,6 +842,7 @@ class LdrpidViewModel(
         val invertThroughKfldrl: Boolean,
         val kfldimxFromSteadyDuty: Boolean,
         val correctAt20C: Boolean,
+        val feedForward: Boolean,
         val carIs5120: Boolean
     )
 
@@ -849,8 +890,9 @@ class LdrpidViewModel(
                         kfldrl = drlWorking,
                         kfldimx = imxWorking,
                         options = BoostControlProposal.Options(
-                            // Not AUTO: the feed-forward KFLDRL can give the car less duty than the logs held (#439).
-                            mode = BoostControlMode.BOSCH_LINEARIZED_PID,
+                            // The tuner's choice, never AUTO: a KFLDIMX equal at every rpm only offers feed-forward (#439).
+                            mode = if (req.feedForward) BoostControlMode.FEED_FORWARD_PRECONTROL
+                            else BoostControlMode.BOSCH_LINEARIZED_PID,
                             invertThroughKfldrl = req.invertThroughKfldrl,
                             kfldimxFromSteadyDuty = req.kfldimxFromSteadyDuty,
                             correctTo20C = req.correctAt20C,

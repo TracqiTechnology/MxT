@@ -25,6 +25,7 @@ import ui.components.rememberWriteTarget
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqSegmented
 import ui.components.tq.TqViewPills
 import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
@@ -231,12 +232,25 @@ private fun Warning(text: String, modifier: Modifier = Modifier) {
 /** What the maps are read with: how KFLDRL takes the linearization, and which of the file's KFLDIMX axes holds. */
 @Composable
 private fun MapChoices(state: LdrpidUiState, vm: LdrpidViewModel) {
+    if (state.showsBoostStrategy) BoostStrategyChoice(state.feedForward, vm::setFeedForward, "ldrpid")
     LabelledCheckbox(
         "Invert through KFLDRL", state.invertThroughKfldrl, vm::setInvertThroughKfldrl,
         Modifier.testTag("ldrpid-invert-kfldrl")
     )
     SteadyDutyChoice(state, vm)
     KfldimxAxisChoice(state, vm::chooseKfldimxAxis)
+}
+
+/** The car's boost control: the tuner's choice, shared with Signal Chain. */
+@Composable
+internal fun BoostStrategyChoice(feedForward: Boolean, onSelect: (Boolean) -> Unit, tag: String) {
+    TqSegmented(
+        options = listOf(false, true),
+        selected = feedForward,
+        onSelect = onSelect,
+        label = { if (it) "Feed-forward" else "Bosch PID" },
+        optionTag = { "$tag-strategy-${if (it) "feed-forward" else "bosch-pid"}" },
+    )
 }
 
 /** KFLDIMX from the duty the pulls on target held, instead of the linearization. Off where it would change nothing. */

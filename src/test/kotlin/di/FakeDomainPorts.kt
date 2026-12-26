@@ -338,8 +338,13 @@ class FakeCarSettingsRepository(
     initialDualInjection: DualInjectionSettings = DualInjectionSettings(),
     initialOptimizer: OptimizerSettings = OptimizerSettings(),
     initialHack5120: Boolean = false,
-    initialWdkugdnHeaders: WdkugdnLogHeaders = WdkugdnLogHeaders()
+    initialWdkugdnHeaders: WdkugdnLogHeaders = WdkugdnLogHeaders(),
+    initialFeedForward: Boolean = false,
 ) : CarSettingsRepository {
+
+    private val _feedForward = MutableStateFlow(initialFeedForward)
+    override val feedForward: StateFlow<Boolean> = _feedForward.asStateFlow()
+    override fun setFeedForward(enabled: Boolean) { _feedForward.value = enabled }
 
     private val _profileVersion = MutableStateFlow(0)
     override val profileVersion: StateFlow<Int> = _profileVersion.asStateFlow()
