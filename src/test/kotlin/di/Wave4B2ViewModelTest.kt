@@ -144,6 +144,7 @@ class Wave4B2ViewModelTest {
             val logs = SignalChainLogs("rev0:pull.csv", "rev0:pull.csv", listOf(logFile), "1 log from Rev. 0")
 
             assertTrue(vm.uiState.value.kfurlDefinedTwice)
+            assertEquals(listOf("KFMIOP", "KFMIRL"), vm.uiState.value.missingMaps, "the maps this definition lacks")
 
             vm.onLogsChanged(logs)
             advanceUntilIdle()

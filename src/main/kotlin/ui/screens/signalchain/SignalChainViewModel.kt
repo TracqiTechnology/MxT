@@ -190,6 +190,7 @@ class SignalChainViewModel(
             val staticVe = !module.physics.usesAdaptiveVeModel
             val missing = if (tables.isEmpty() || !module.optimizer.supported) emptyList() else buildList {
                 if (find(CalibrationMapSlot.KFMIOP) == null) add(labels(SignalChain.MapKey.KFMIOP))
+                if (find(CalibrationMapSlot.KFMIRL) == null) add(labels(SignalChain.MapKey.KFMIRL))
                 if (staticVe && module.optimizer.hasStaticVeTab && find(CalibrationMapSlot.KFPBRK) == null) add("KFPBRK")
                 if (find(CalibrationMapSlot.KFLDRL) == null) add("KFLDRL")
                 if (find(CalibrationMapSlot.KFLDIMX) == null) add("KFLDIMX")
