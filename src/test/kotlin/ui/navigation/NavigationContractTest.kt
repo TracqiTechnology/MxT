@@ -260,10 +260,11 @@ class NavigationContractTest {
     }
 
     @Test
-    fun logToolStepMappingCoversAll14ToolsAndGroupsOnlyOpenLoopPair() {
+    fun logToolStepMappingCoversAll15ToolsAndGroupsOnlyOpenLoopPair() {
         val expected = mapOf(
             LogTool.LDRPID to CalibrationStepId.BOOST_CONTROL,
             LogTool.OPTIMIZER to CalibrationStepId.SIGNAL_CHAIN,
+            LogTool.VE_MODEL to CalibrationStepId.VE_MODEL,
             LogTool.FUEL_TRIM to CalibrationStepId.FUEL_TRIM,
             LogTool.PLSOL to CalibrationStepId.BOOST_REQUEST,
             LogTool.CLOSED_LOOP to CalibrationStepId.CLOSED_LOOP,
@@ -277,7 +278,7 @@ class NavigationContractTest {
             LogTool.INTAKE_TEMP to CalibrationStepId.INTAKE_TEMP,
             LogTool.SIMULATOR to null,
         )
-        assertEquals(14, LogTool.entries.size)
+        assertEquals(15, LogTool.entries.size)
         for (tool in LogTool.entries) {
             assertEquals(expected[tool], tool.step(), "LogTool.${tool.name}.step()")
         }

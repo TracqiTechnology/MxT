@@ -215,12 +215,20 @@ class EcuModuleArchitectureTest {
             assertEquals(expectedTools, actualTools, "ToolsTab mismatch for $platform")
 
             for (tool in LogTool.entries) {
+                // VE Model reads Optimizer logs but is a calibration step, which not every family has.
+                val offered = tool != LogTool.VE_MODEL ||
+                    module.workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps }
                 assertEquals(
-                    module.logs.supportsConsumer(tool.consumer),
+                    module.logs.supportsConsumer(tool.consumer) && offered,
                     tool.appliesTo(platform),
                     "LogTool.${tool.name} mismatch for $platform"
                 )
             }
+            assertEquals(
+                platform == EcuPlatform.ME7 || platform == EcuPlatform.MED9,
+                LogTool.VE_MODEL.appliesTo(platform),
+                "VE Model is an ME7 and MED9 tool: $platform"
+            )
         }
 
         // Exact calibration groups and steps per family (section 3.2)

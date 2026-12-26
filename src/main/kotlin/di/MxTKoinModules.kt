@@ -70,6 +70,8 @@ import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
+import ui.screens.vemodel.VeModelViewModel
+import ui.screens.vemodel.VeModelWrites
 import ui.screens.wdkugdn.WdkugdnViewModel
 
 /** Marker type for Koin's per-open-car scope (`AppScope -> CarScope`). */
@@ -130,6 +132,11 @@ private fun ScopeDSL.registerCarViewModels() {
     }
     factory { (carContext: CarContext) ->
         Me7ProtectionViewModel(session = get { parametersOf(carContext) })
+    }
+    // What VE Model has written stays with the open car: leaving the page must not offer it again.
+    scoped { (_: CarContext) -> VeModelWrites() }
+    factory { (carContext: CarContext) ->
+        VeModelViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
     }
     factory { (carContext: CarContext) ->
         WdkugdnViewModel(session = get { parametersOf(carContext) })

@@ -109,10 +109,11 @@ Note that a stock M-box has a maximum load request of 191%, but can be increased
 9. [KFVPDKSD (Throttle Transition)](#kfvpdksd-throttle-transition)
 10. [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
 11. [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
-12. [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
-13. [Intake Temp (Beta)](#intake-temp-beta)
-14. [Limits & MAP (Beta)](#limits--map-beta)
-15. [Optimizer](#optimizer)
+12. [VE Model](#ve-model)
+13. [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
+14. [Intake Temp (Beta)](#intake-temp-beta)
+15. [Limits & MAP (Beta)](#limits--map-beta)
+16. [Optimizer](#optimizer)
 
 ---
 
@@ -192,7 +193,7 @@ KFLF (Lambdakennfeld bei Teillast — "Lambda map at partial load") is **misname
 - **Changing injectors does NOT require alpha-n (msdk_w) recalibration** — injectors affect fueling, not air measurement
 - **Always update KRKTE** (via the KRKTE sub-tab) when changing injectors — KRKTE encodes the injector constant
 - **Always reset ECU adaptations** after flashing new injector calibration, then drive with the MAF connected to re-learn fuel trim adaptations
-- If the new injectors shift lambda enough to trigger O2 adaptation (KFKHFM), the MAF reading changes, which affects the msndko_w/fkmsdk_w learning — **verify alpha-n accuracy** with the Alpha-N Diagnostic (WDKUGDN tab) after re-learning
+- If the new injectors shift lambda enough to trigger O2 adaptation (KFKHFM), the MAF reading changes, which affects the msndko_w/fkmsdk_w learning — **verify alpha-n accuracy** with [MAF vs throttle model](#alpha-n-calibration--diagnostic-tool) on **Air Model → Alpha-N** after re-learning
 
 ### FKKVS (Beta)
 
@@ -788,26 +789,32 @@ wdkugd = KFWDKMSN(n, msndk)                                 [%]        FR l.1303
 
 KFURL, KFPRG and KFWDKMSN are read bilinearly and clamped at their axis ends (the 551M's KFURL starts at 680 rpm, so 240 and 520 rpm read that column). The result depends only on these maps and on WDKUGDN's own rpm axis, never on the values WDKUGDN holds now, so writing it twice changes nothing the second time.
 
-Where each input comes from, and what MxT does when it is missing (the WDKUGDN tab says which source it used):
+Where each input comes from, and what MxT does when it is missing (**Air Model → Alpha-N** says which source it used):
 
 | Input | Source | When missing or ambiguous |
 |-------|--------|---------------------------|
-| KFURL, KFPRG | The table the car's setup assigns, or the only one the definitions hold | Two definitions (the 551M XDF and KP hold both twice, scaled differently): the tab asks you to choose, and the choice is the car's setup assignment. None: not calculated, the tab names it |
+| KFURL, KFPRG | The table the car's setup assigns, or the only one the definitions hold | Two definitions (the 551M XDF and KP hold both twice, scaled differently): the page asks you to choose, and the choice is the car's setup assignment. None: not calculated, the page names it |
 | KUMSRL | The BIN, through the definition's kg/h constant (the second, litre view of the same byte is not used) | None, two, or a value of zero or less: not calculated |
 | KLAF | The curve of that name in the loaded definitions, read at 0.95 | None in the definitions: the isentropic curve of air (κ = 1.4, 1 below the critical ratio 0.528, 0.4493 at 0.95), named on screen. A curve whose axis does not reach 0.95, or whose value there is outside (0, 1]: not calculated |
-| Cam angle | The tool's logs, column *Intake Cam Angle* of Setup → Log Headers (default `wnwsrm_w`, °KW) | No log, or no full-throttle sample at a breakpoint: the first cam row of KFURL/KFPRG, and the tab lists the breakpoints. A log without the column: the tab refuses, naming the file |
+| Cam angle | The tool's logs, column *Intake Cam Angle* of Setup → Log Headers (default `wnwsrm_w`, °KW) | No log, or no full-throttle sample at a breakpoint: the first cam row of KFURL/KFPRG, and the page lists the breakpoints. A log without the column: the page refuses, naming the file |
 
-**Cam angle and WOT rule.** KFURL and KFPRG are addressed by the cam angle, which the ECU logs as `wnwsrm_w`. The column names come from Setup → Log Headers like every other log column (*Intake Cam Angle*, default `wnwsrm_w`): if you log `wnwi_w`, the actual angle, set it there; there is no automatic fallback. MxT reads every log of the WDKUGDN tool and keeps the full-throttle samples (`wdkba` at least 80, the same threshold as the Optimizer's default). Each sample belongs to the WDKUGDN breakpoint whose rpm bin holds it (bins end halfway between neighbouring breakpoints; the outer bins reach half a gap beyond the first and last), and a breakpoint's cam angle is the mean angle of its samples across all logs. KFURL and KFPRG are read at that mean angle. The tab shows the angle used at each breakpoint and the column it came from, and Write waits until the logs are read. If a loaded log lacks `nmot`, `wdkba` or the cam column, the tab does not calculate and names the file, the column and Setup → Log Headers.
+**Cam angle and WOT rule.** KFURL and KFPRG are addressed by the cam angle, which the ECU logs as `wnwsrm_w`. The column names come from Setup → Log Headers like every other log column (*Intake Cam Angle*, default `wnwsrm_w`): if you log `wnwi_w`, the actual angle, set it there; there is no automatic fallback. MxT reads every log picked on the page and keeps the full-throttle samples (`wdkba` at least 80, the same threshold as the Optimizer's default). Each sample belongs to the WDKUGDN breakpoint whose rpm bin holds it (bins end halfway between neighbouring breakpoints; the outer bins reach half a gap beyond the first and last), and a breakpoint's cam angle is the mean angle of its samples across all logs. KFURL and KFPRG are read at that mean angle. The page shows the angle used at each breakpoint and the column it came from, and Write waits until the logs are read. If a loaded log lacks `nmot`, `wdkba` or the cam column, the page does not calculate and names the file, the column and Setup → Log Headers.
 
 The calculation follows whatever the loaded definitions say. The bundled 2019 XDF and KP give KFURL and KUMSRL at Bosch's own scales (0.3/65536 and 1/128000), and the 6000 rpm value is about 58.6 % (58.2 % through the KP, which has no KLAF). The older XDFs and the KP hold KFURL rounded (0.000005, or 0.000003 for a 5120 hPa sensor); MxT puts Bosch's scale back when it reads them. The 2017 XDFs may list KFURL and KFPRG for the 5120 hPa sensor alone; for a file with the stock sensor MxT converts both. The 2017 XDF rounds KUMSRL too (0.000008), and MxT leaves that as it is.
 
-The stock 0002 holds 50.2 % at 6000 rpm: that map was tuned empirically, and MxT does not reproduce it. The earlier choked-flow model (0.528 of the upstream pressure, from the displacement) matched neither the stock BIN nor the Funktionsrahmen, and is gone; the displacement field of the tab went with it, because the BIN's own KUMSRL fixes the mass flow (the tab shows the displacement it implies).
+The stock 0002 holds 50.2 % at 6000 rpm: that map was tuned empirically, and MxT does not reproduce it. The earlier choked-flow model (0.528 of the upstream pressure, from the displacement) matched neither the stock BIN nor the Funktionsrahmen, and is gone; the displacement field went with it, because the BIN's own KUMSRL fixes the mass flow (the page shows the displacement it implies).
 
 ### Usage
 
-* Open the WDKUGDN tab with the car's logs imported (full-throttle pulls that carry `nmot`, `wdkba` and the cam angle column set in Setup → Log Headers, `wnwsrm_w` by default)
+* Open **Air Model → Alpha-N** with the car's logs imported (full-throttle pulls that carry `nmot`, `wdkba` and the cam angle column set in Setup → Log Headers, `wnwsrm_w` by default)
 * If the definitions hold KFURL or KFPRG twice, choose the one this car uses
-* Read the sources the tab names (KLAF, KUMSRL, cam angles), then **Write WDKUGDN to Rev. 1**
+* Where the definition has no KFURL, KFPRG, KUMSRL or KFWDKMSN, the file's WDKUGDN is shown read-only and nothing is calculated
+* The file's WDKUGDN stands beside the calculated one; ringed cells differ from the file. The calculated table can be edited or pasted over, and **Reset** puts the calculation back
+* Read the sources the page names (KLAF, KUMSRL, cam angles), then **Write WDKUGDN to Rev. 1**
+
+**KFMSNWDK and KFWDKMSN.** The same page shows the throttle flow map and its inverse, each only when the definition has it. Both are read-only: MxT has no calculator for the pair, and writing one without recomputing the other would leave the throttle model and the throttle command disagreeing.
+
+On Motronic the first view is named after KFTLWS. A definition that names the map only KFTLWS is shown read-only.
 
 ---
 
@@ -817,7 +824,7 @@ Alpha-N (speed-density) mode is what happens when the MAF gives up — or more p
 
 The catch: if `msdk_w` doesn't match reality when the MAF goes away, *everything* goes wrong — fueling, ignition timing, boost targets. The ECU's entire load model is built on an airflow signal that's now coming from a backup system that may never have been calibrated for your hardware.
 
-The Alpha-N Diagnostic Tool compares `mshfm_w` against `msdk_w` to assess how well your car will run with the MAF unplugged and identifies exactly which maps need calibrating.
+**MAF vs throttle model**, on **Air Model → Alpha-N**, compares `mshfm_w` against `msdk_w` to assess how well your car will run with the MAF unplugged.
 
 > **Important:** WDKUGDN defines the throttle body choke point — the angle at which airflow becomes unthrottled. **Do NOT adjust WDKUGDN to fix alpha-n accuracy.** WDKUGDN should only be changed if you have physically changed the throttle body diameter. See the [BGSRM VE Model](#bgsrm-ve-model--the-correct-maps-for-alpha-n) section below for the correct maps to modify.
 
@@ -894,14 +901,14 @@ The BGSRM formula and 6-component table above contain everything you need to dia
 
 ### Error Type Classification
 
-The diagnostic tool classifies the dominant error between `mshfm_w` and `msdk_w`:
+The diagnostic classifies the dominant error between `mshfm_w` and `msdk_w`:
 
-| Error Type | Pattern | Root Cause | Fix |
-|-----------|---------|------------|-----|
-| **ADDITIVE** | Constant offset regardless of airflow | msndko_w or MSLG wrong | Reset adaptations; check vacuum leaks |
-| **MULTIPLICATIVE** | Error scales with airflow | fkmsdk_w or KFMSNWDK wrong | Reset adaptations; re-calibrate KFMSNWDK if at limits |
-| **RPM_DEPENDENT** | Varies with RPM, not consistently with load | KFURL or KFPBRK wrong | Use Optimizer for per-RPM KFURL/KFPBRK correction |
-| **MIXED** | Combination of above | Multiple issues | Reset adaptations first, then investigate per-RPM |
+| Error Type | Pattern | Root Cause | What to do |
+|-----------|---------|------------|------------|
+| **Additive** | Constant offset regardless of airflow | msndko_w (learned leak air) or MSLG (static leak air) wrong | Reset adaptations and let msndko_w re-learn with the MAF connected. If it stays, check for vacuum leaks and MSLG |
+| **Multiplicative** | Error scales with airflow | fkmsdk_w (learned multiplier) or KFMSNWDK wrong | Reset adaptations and let fkmsdk_w re-learn. If it hits its limit (FKMSDKMX/FKMSDKMN), KFMSNWDK needs re-calibration |
+| **RPM-dependent** | Varies with RPM, not consistently with load | KFURL or KFPBRK wrong: cams, head or intake changed the filling at specific RPM | Fit KFURL and KFPBRK on [VE Model](#ve-model) |
+| **Mixed** | Combination of the above | Several causes | Reset adaptations first; if it stays, review KFMSNWDK and the VE maps |
 
 ### Usage
 
@@ -913,28 +920,42 @@ Log these channels simultaneously across various RPM and load conditions (idle, 
 * `mshfm_w` (MAF-measured mass flow, kg/h) — **required**
 * `msdk_w` (throttle-model-estimated mass flow, kg/h) — **required**
 * `wdkba` (throttle angle) — optional but recommended
-* `pvdks_w` (pre-throttle pressure, mbar) — optional, enables VE model solving
-* `pus_w` (barometric pressure) — optional, enables VE model solving
-* `rl_w` (relative load, %) — recommended for VE model accuracy
-
-> **Note on pvdks_w:** This is the pressure **before** the throttle valve (compressor outlet), NOT manifold pressure. At WOT, pvdks ≈ manifold pressure (throttle fully open). The VE solvers automatically filter to WOT samples for accuracy.
 
 #### Step 2: Load and Analyze
 
-1. Go to the **WDKUGDN** tab and select the **Alpha-N Diagnostic** sub-tab
-2. The sub-tab reads the revision's logs; use **Import logs into Rev. 0…** or **Change logs** in the logs bar to choose them
-3. Review the results
+1. Open **Air Model → Alpha-N**
+2. Use **Import logs into Rev. 0…** or **Change logs** in the logs bar to choose the logs
+3. **MAF vs throttle model** appears below the map
 
-<img src="/documentation/images/alpha_n.png" alt="Alpha-N Diagnostic: severity, error type and the error at each RPM" width="800">
+<img src="/documentation/images/alpha_n.png" alt="Alpha-N: WDKUGDN, and below it MAF vs throttle model with the severity, error type and error at each RPM" width="800">
 
 #### Step 3: Interpret Results
 
-The diagnostic provides:
-- **Severity rating:** GOOD (≤5%), WARNING (5–15%), or CRITICAL (>15%) average error
-- **Error type classification:** Identifies whether the error is additive, multiplicative, or RPM-dependent
-- **Per-RPM breakdown:** Shows error at each RPM bin to identify problem areas
-- **Estimated corrections:** Multiplicative factor or additive offset to apply
-- **Actionable recommendations:** Specific steps based on the error classification
+- **Severity:** Good (≤5 %), Warning (5–15 %) or Critical (>15 %) average error. Good means the car should run well with the MAF unplugged once msndko_w and fkmsdk_w are fully learned
+- **Error type:** additive, multiplicative, RPM-dependent or mixed (table above)
+- **Per-RPM table:** the error in each RPM bin
+- **Estimated corrections:** the multiplicative factor or additive offset
+
+---
+
+## VE Model
+
+**Air Model → VE Model** (ME7 and MED9) fits the BGSRM VE maps to the pressures in your logs. Log the Optimizer's signals, or `nmot`, `pvdks_w`, `pus_w`, `rl_w`, `mshfm_w` and `msdk_w`, ideally with `wdkba` and `tans`, over full-throttle pulls.
+
+- **Measured** counts the samples by RPM and manifold pressure. Pick an RPM to see its measured load against the line of the maps in the file and the fitted one
+- **KFURL**, **KFPRG** and **KFPBRK** show the file's map beside the calculated one, which can be edited or pasted over
+- One write, **KFURL · KFPRG · KFPBRK**, puts the maps that changed into the draft together
+- KFPRG is not offered when the fit ends at the 0–400 hPa limit of its search, over all rows or over some engine speeds with fewer than two others that fit: that is no fit, usually a sign the logs do not cover enough of the pressure range or that KFURL is far from the engine
+- KFPRG keeps the file's offsets between cam rows. Where that would put a cell below 0 hPa, KFPRG is not offered. Nothing is clamped: a cell the table cannot hold is refused at the write
+- KFURL is always the open file's. Without one there is no fit and no line on the chart
+- VE Model keeps its own choice of logs, apart from the Optimizer's
+- KFPRG is fitted to what is left after KFURL's shape over engine speed, and KFPBRK to what is left after the KFURL and KFPRG the write holds, so one write does not correct the same error twice. When boost tracks `pssol_w` within 30 mbar, only the matching samples correct KFPBRK and each map row within 2% of the file stays as it is. With no matching samples or no `pssol_w`, every sample is used and the whole map stays as it is if all corrections are within 2%
+- Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. A hand edit can still be written
+- A fit needs 20 usable samples
+- Logs from a 5120 hPa sensor put the page in 5120 mode, whatever the car's setting
+- Nothing is written while KFURL is defined twice; choose one in Setup
+
+The Optimizer's VE Model tab is still there and works from requested-pressure logs.
 
 ---
 
@@ -1060,17 +1081,22 @@ definition that points KFTARX anywhere else gets no proposal.
 
 ## Limits & MAP (Beta)
 
-Open **Limits & MAP** from **Calibration** on an ME7 car with a draft. The screen reads the
-values in the draft BIN and resolves maps against the car's active definition.
+Open **Air Model → MAP Sensor** on an ME7 car with a draft to linearize `DSLGRAD` and `DSLOFS`
+from two datasheet voltage/pressure points (`Stock`, `2.5 bar`, `3.0 bar`, `4.0 bar`, or custom
+coordinates) and compare the proposed curve against the open file and the ECU's `5,120 hPa` limit
+before writing both scalars atomically.
 
-<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 Limits & MAP on draft Rev. 1, with the MAP Sensor, Boost & Protection and WOT Fueling tabs">
+<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 MAP Sensor on draft Rev. 1, comparing the open file curve against the proposed sensor and 5,120 hPa limit">
 
-- **MAP Sensor** calculates DSLGRAD and DSLOFS from two voltage and pressure points. Review the calculated
-  linearization against the current values before writing the pair.
-- **Boost & Protection** groups boost ceilings and protection tables such as LDRXN and KFLDHBN. Select a
-  defined table to inspect its current axes and values.
-- **WOT Fueling** groups full-load fueling and enrichment tables such as LAMFA and KFLBTS. Select a defined
-  table to inspect it or edit the draft.
+### Limit Maps
+
+Raw boost/protection and WOT fueling table editors live under **Tools → Limit Maps**:
+
+- **Boost & Protection** exposes `LDRXN`, `LDRXNZK`, `KFLDHBN`, `KFDLULS`, `LDRQ0DY`, `LDRQ1DY`,
+  `LDRQ1ST`, `LDRQ0S`, and `KFLDRQ2`.
+- **WOT Fueling** exposes `LAMFA`, `KFLBTS`, and `TABGBTS`.
+- `DSLGRAD` and `DSLOFS` are calibrated on **Air Model → MAP Sensor**, `KFTARX` on **Boost →
+  Intake Temp**, and `KFMIZUFIL` on **Torque & Timing**.
 
 ## Optimizer
 

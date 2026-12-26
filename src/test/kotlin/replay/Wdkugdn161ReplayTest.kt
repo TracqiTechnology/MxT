@@ -206,7 +206,7 @@ class Wdkugdn161ReplayTest {
                 awaitScreen("cam 40.0 at 4000 rpm") { tagTextOrNull("wdkugdn-cam-9") == "4000: 40.0" }
                 assertTrue(tagText("wdkugdn-cam").startsWith("cam: wnwi_w"), tagText("wdkugdn-cam"))
                 // wnwi_w (40 °KW) gives 10.37 / 12.33 / 14.13 % at 4000 / 5000 / 6000 rpm (derive_wdkugdn_161.py, N-series at cam 40; #192).
-                val shown = grid("wdkugdn-output", 1, 12)[0].map { it.toDouble() }
+                val shown = grid("wdkugdn-calculated", 1, 12)[0].map { it.toDouble() }
                 assertTrue(shown[9] < R3[9] - 5 && shown[10] < R3[10] - 5 && shown[11] < R3[11] - 5, "wnwi_w gives a smaller angle: $shown")
             }
         }
@@ -258,7 +258,7 @@ class Wdkugdn161ReplayTest {
         app(s) {
             openWdkugdn()
             awaitScreen("the KFURL picker") { exists("wdkugdn-kfurl-picker") }
-            assertFalse(exists("wdkugdn-output-cell-0-0"), "no output is shown while KFURL is undecided")
+            assertFalse(exists("wdkugdn-calculated-cell-0-0"), "no output is shown while KFURL is undecided")
             onNodeWithText(WRITE).assertIsNotEnabled()
             val options = (0..1).map { tagText("wdkugdn-kfurl-option-$it") }
             assertTrue(options.any { "2x value" in it } && options.any { "2x value" !in it }, options.toString())
@@ -266,7 +266,7 @@ class Wdkugdn161ReplayTest {
             val plain = options.indexOfFirst { "2x value" !in it }
             onNodeWithTag("wdkugdn-kfurl-option-$plain").performClick()
             waitForIdle()
-            awaitScreen("the output once KFURL is chosen") { exists("wdkugdn-output-cell-0-11") }
+            awaitScreen("the output once KFURL is chosen") { exists("wdkugdn-calculated-cell-0-11") }
             assertFalse(exists("wdkugdn-kfurl-picker"))
             // #192: the plain KFURL is Bosch's 0.3/65536 (0.00000457763671875), not the rounded 0.000005
             assertTrue(s.fixture.findMap(CalibrationMapSlot.KFURL)!!.first.zAxis.equation.startsWith("0.0000045776"), "the car's KFURL assignment")
@@ -341,8 +341,8 @@ class Wdkugdn161ReplayTest {
 
     /** The output row as the screen shows it, against the script's values to the two decimals the grid shows. */
     private fun ComposeUiTest.assertOutput(what: String, expected: List<Double>) {
-        awaitScreen("the output table") { exists("wdkugdn-output-cell-0-11") }
-        val shown = grid("wdkugdn-output", 1, 12)[0].map { it.toDouble() }
+        awaitScreen("the output table") { exists("wdkugdn-calculated-cell-0-11") }
+        val shown = grid("wdkugdn-calculated", 1, 12)[0].map { it.toDouble() }
         expected.indices.forEach { assertEquals(expected[it], shown[it], 0.0051, "$what: ${RPM[it]} rpm (shown $shown)") }
     }
 
