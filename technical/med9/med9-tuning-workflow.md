@@ -65,7 +65,7 @@ Pick the definition for **every** slot yourself when the XDF holds several table
 
 MxT reads these log kinds for a MED9 car: **ME7Logger CSV**, **MxT Logger CSV** (header `; MxT Logger Export`) and **Zeitronix wideband CSV**. Formats are detected from the file content, not the extension. A VCDS export, a DS1 file or a file from another ECU is refused with a message that names what MxT found and what the car reads. There is no CCP parser.
 
-Logs are imported **into a revision** (Logger section, or *Import logs into R<n>…* on a tool's log bar) and each tool reads the revision's logs. There is no per-tab "Load Log" button. A tool's bar shows how many logs it reads and offers *Change logs*, *Reload* and *Open Logger*.
+Logs are imported **into a revision** (Logger section, or *Import logs into Rev. \<n\>…* on a tool's log bar). Boost Control, VE Model, Boost Request, Throttle Handoff and Intake Temp pool every revision whose measured WOT boost agrees with the revision on the car; other tools read the active revision. There is no per-tab "Load Log" button. A tool's bar shows how many logs and revisions it reads (plus any excluded revisions or missing channels) and opens *Change logs*, alongside *Reload* and *Open Logger*.
 
 The profile names the columns MxT expects. They are ME7Logger names: RPM is `nmot_w` (not `nmot`) and injector time is `ti_w`. Edit them in Setup if your log differs.
 

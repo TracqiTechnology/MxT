@@ -368,9 +368,7 @@ class Med17InjectorsCapabilityAndWriteTest {
             carId = car.id, revision = 0, file = tempDir.resolve("pull.csv").toFile().apply { writeText("") },
             origin = LogOrigin.IMPORTED, originalName = "pull.csv", addedAt = null, sha256 = "a1", facts = LogFacts(LogKind.DS1_CSV),
         )
-        val library = object : CarLogLibraryRepository by FakeCarLogLibraryRepository() {
-            override fun listCar(car: Car) = mapOf(0 to listOf(pull))
-        }
+        val library = FakeCarLogLibraryRepository().apply { putLogs(car.id, 0, listOf(pull)) }
         val read = CompletableDeferred<Unit>()
         val logs = FakeLogSessionRepository().apply {
             suspendGate = read

@@ -291,7 +291,8 @@ MxT uses a three-tier stability system. The app displays badges on affected feat
 | You see | What to do |
 |---|---|
 | **Fueling**, **Air Model**, **Torque & Timing**, **Boost** and **Simulate** are greyed out | Load the BIN and a definition in **Setup**, or add the definition from **Revisions**. |
-| *No logs in Rev. 0 yet* | Choose **Import logs into Rev. 0…** or **Open Logger** in the same bar. |
+| *No logs yet* | Choose **Import logs into Rev. 0…** or **Open Logger** in the same bar. |
+| *No logs selected* | Choose **Change logs** in the same bar and tick the logs to read. |
 | A tool says it reads none of the revision's logs | The logs are of a kind that tool does not read. The message names the kinds it does. |
 | *No revision is marked as on the car* in the Logger | Open **Revisions** and choose **Mark on the car** on the revision that is flashed. |
 | **… checksums to fix** in the draft bar (ME7) | Choose **Fix**. |

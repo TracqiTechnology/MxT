@@ -329,8 +329,7 @@ private fun ClosedLoopMlhfmView(
     if (correction == null || effective == null) {
         if (state.logProblem == null) {
             val emptyMessage = when {
-                toolLogs != null && toolLogs.logs.isEmpty() ->
-                    if (toolLogs.available.values.all { it.isEmpty() }) "No logs yet" else "No logs selected"
+                toolLogs != null && toolLogs.logs.isEmpty() -> toolLogs.label
                 else -> "No correction data available."
             }
             Plate(modifier = Modifier.fillMaxWidth()) {
@@ -442,11 +441,7 @@ private fun ClosedLoopLogsView(
             Text("Loaded logs", style = TqTheme.typography.titleMedium, color = tq.text)
             val logs = toolLogs?.logs.orEmpty()
             if (logs.isEmpty()) {
-                val emptyMessage = if (toolLogs != null && toolLogs.available.values.any { it.isNotEmpty() }) {
-                    "No logs selected"
-                } else {
-                    "No logs yet"
-                }
+                val emptyMessage = toolLogs?.label ?: "No logs yet"
                 Text(emptyMessage, style = TqTheme.typography.bodyMedium, color = tq.text2)
             } else {
                 Row(modifier = Modifier.fillMaxWidth()) {

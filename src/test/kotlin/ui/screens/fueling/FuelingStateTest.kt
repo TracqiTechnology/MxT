@@ -64,7 +64,7 @@ class FuelingStateTest : Me7TestBase() {
             customFixture.openCar(family = EcuPlatform.ME7, bin = binFile, openDraft = false)
             setContent { customFixture.ProvideKoin { ui.screens.closedloop.ClosedLoopScreen() } }
             onNodeWithText("MLHFM voltage breakpoints must be finite and strictly increasing. Check for missing XDF labels.").assertExists()
-            assertEquals("No logs in Rev. 0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
+            assertEquals("No logs yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
             onNodeWithText("Correction").assertIsNotEnabled()
         }
     }
@@ -72,7 +72,7 @@ class FuelingStateTest : Me7TestBase() {
     @Test
     fun `closed loop opens with a configured map before logs are loaded`() = runComposeUiTest {
         setFixtureContent { ui.screens.closedloop.ClosedLoopScreen() }
-        assertEquals("No logs in Rev. 0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
+        assertEquals("No logs yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
         onNodeWithTag("tool-logs-import").assertExists()
         onNodeWithText("Correction").assertIsNotEnabled()
     }

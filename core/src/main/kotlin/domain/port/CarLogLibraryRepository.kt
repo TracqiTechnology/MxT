@@ -1,6 +1,8 @@
 package domain.port
 
 import data.logger.LogSession
+import data.logs.CarLogAnalysisSnapshot
+import data.logs.CarLogListing
 import data.logs.ImportResult
 import data.logs.StoredLog
 import data.project.Car
@@ -18,12 +20,30 @@ interface CarLogLibraryRepository {
     val changes: StateFlow<Long>
 
     fun listCar(car: Car): Map<Int, List<StoredLog>>
+    /**
+     * [listCar] without reading any log's content, for a screen being composed. Implementations read the files left
+     * out in the background and bump [changes] when they are in.
+     */
+    fun listCarCached(car: Car): CarLogListing = CarLogListing(listCar(car))
+
     fun list(carId: String, revision: Int): List<StoredLog>
     fun count(carId: String, revision: Int): Int
     fun find(carId: String, logId: String): StoredLog?
 
     fun import(car: Car, revision: Int, files: List<File>): List<ImportResult>
     fun saveRecording(car: Car, revision: Int, session: LogSession, fileName: String): ImportResult
+
+    /** Moves [logId] into [targetRevision], remapping any [ToolLogChoice] referencing [logId]. */
+    fun moveToRevision(car: Car, logId: String, targetRevision: Int): StoredLog {
+        throw UnsupportedOperationException("moveToRevision is not supported by ${javaClass.simpleName}")
+    }
+
+    /**
+     * Non-blocking snapshot of cached per-log boost/contribution analysis and revision fueling
+     * fingerprints for [car]. Implementations schedule background work for cache misses and bump
+     * [changes] when ready.
+     */
+    fun analysisSnapshot(car: Car): CarLogAnalysisSnapshot = CarLogAnalysisSnapshot.EMPTY
 
     /** The revision marked on the car, or `null` when none is marked. */
     fun onTheCar(car: Car): Revision?

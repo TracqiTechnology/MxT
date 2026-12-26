@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 enum class LogOrigin { IMPORTED, RECORDED, UNKNOWN }
 
@@ -55,6 +56,12 @@ fun ImportResult.summary(revision: Int): String {
 }
 
 /**
+ * A car's logs as far as they are known without reading one: [unread] are the files no `logs.json` lists and
+ * nobody has read yet, which [byRevision] leaves out.
+ */
+data class CarLogListing(val byRevision: Map<Int, List<StoredLog>>, val unread: List<File> = emptyList())
+
+/**
  * The logs inside each revision's log folder (`ProjectStore.revisionLogDir`). A log is copied in byte for
  * byte (checksum-verified, then moved into place) and never changed afterwards. A `logs.json` beside the
  * files records where each came from and what the file stated about itself; a file in the folder that it
@@ -78,7 +85,7 @@ class RevisionLogStore(private val project: ProjectStore) {
     private val lock = Any()
 
     /** Detection results for files nobody registered, keyed by path, size and mtime. */
-    private val unindexed = HashMap<Triple<String, Long, Long>, Pair<String, LogFacts>>()
+    private val unindexed = ConcurrentHashMap<Triple<String, Long, Long>, Pair<String, LogFacts>>()
 
     private val _changes = MutableStateFlow(0L)
 
@@ -101,13 +108,35 @@ class RevisionLogStore(private val project: ProjectStore) {
     fun list(carId: String, revision: Int): List<StoredLog> = synchronized(lock) { listLocked(carId, revision) }
 
     /** The logs of every revision of [car] (plus any pre-BIN car logs), by revision number. */
-    fun listCar(car: Car): Map<Int, List<StoredLog>> = synchronized(lock) {
-        buildMap {
-            val unassigned = listLocked(car.id, UNASSIGNED_REVISION)
-            if (unassigned.isNotEmpty()) put(UNASSIGNED_REVISION, unassigned)
-            for (rev in car.revisions) {
-                put(rev.number, listLocked(car.id, rev.number))
-            }
+    fun listCar(car: Car): Map<Int, List<StoredLog>> = synchronized(lock) { listCarLocked(car, null) }
+
+    /** [listCar] for a caller that must not wait for a file to be read, such as a screen being composed. */
+    fun listCarNow(car: Car): CarLogListing = synchronized(lock) {
+        val unread = mutableListOf<File>()
+        CarLogListing(listCarLocked(car, unread), unread)
+    }
+
+    /** Reads [files] and remembers what they are, outside the store's lock so that no listing waits for it. */
+    fun detect(files: List<File>) {
+        for (file in files) {
+            val key = fileKey(file)
+            if (unindexed[key] == null) unindexed[key] = read(file)
+        }
+    }
+
+    private fun fileKey(file: File) = Triple(file.absolutePath, file.length(), file.lastModified())
+
+    private fun read(file: File): Pair<String, LogFacts> = try {
+        ProjectStore.sha256(file) to LogDetector.inspect(file)
+    } catch (e: Exception) {
+        "" to LogFacts(kind = LogKind.UNKNOWN, reason = "could not be read: ${e.message}")
+    }
+
+    private fun listCarLocked(car: Car, unread: MutableList<File>?): Map<Int, List<StoredLog>> = buildMap {
+        val unassigned = listLocked(car.id, UNASSIGNED_REVISION, unread)
+        if (unassigned.isNotEmpty()) put(UNASSIGNED_REVISION, unassigned)
+        for (rev in car.revisions) {
+            put(rev.number, listLocked(car.id, rev.number, unread))
         }
     }
 
@@ -119,18 +148,29 @@ class RevisionLogStore(private val project: ProjectStore) {
         return list(carId, revision).firstOrNull { it.id == id }
     }
 
-    private fun listLocked(carId: String, revision: Int): List<StoredLog> {
+    /** With [unread] given, a file that would have to be read is added to it instead of being read. */
+    private fun listLocked(carId: String, revision: Int, unread: MutableList<File>? = null): List<StoredLog> {
         val dir = dir(carId, revision)
-        val files = dir.listFiles { f -> f.isFile && f.name != INDEX && !f.name.endsWith(".tmp") && !f.name.startsWith(".") }
-            ?: return emptyList()
+        val files = dir.listFiles { f ->
+            f.isFile &&
+                f.name != INDEX &&
+                !f.name.endsWith(".tmp") &&
+                !f.name.endsWith(".ecu", ignoreCase = true) &&
+                !f.name.startsWith(".")
+        } ?: return emptyList()
         val byName = readIndex(dir).entries.associateBy { it.fileName }
         return files.mapNotNull { file ->
             val entry = byName[file.name]
             if (entry != null) {
                 StoredLog(carId, revision, file, entry.origin, entry.originalName, entry.addedAt, entry.sha256, entry.facts)
             } else {
-                val key = Triple(file.absolutePath, file.length(), file.lastModified())
-                val (sha, facts) = unindexed.getOrPut(key) { ProjectStore.sha256(file) to LogDetector.inspect(file) }
+                val key = fileKey(file)
+                val known = unindexed[key] ?: if (unread == null) read(file).also { unindexed[key] = it } else null
+                if (known == null) {
+                    unread?.add(file)
+                    return@mapNotNull null
+                }
+                val (sha, facts) = known
                 if (!facts.recognised) null
                 else StoredLog(carId, revision, file, LogOrigin.UNKNOWN, file.name, null, sha, facts)
             }
@@ -190,6 +230,87 @@ class RevisionLogStore(private val project: ProjectStore) {
         }
     }
 
+    /**
+     * Crash-safely moves [logId] into [targetRevision]: copies and SHA-256-verifies into the target
+     * revision's log folder and atomically writes the target `logs.json` BEFORE removing the entry
+     * from the source revision's `logs.json` and deleting the old file. The old file is deleted only
+     * after the file now in place has been read and has the bytes the old one has now; a checksum a
+     * `logs.json` recorded earlier proves neither.
+     */
+    fun moveToRevision(car: Car, logId: String, targetRevision: Int): StoredLog = synchronized(lock) {
+        require(targetRevision == UNASSIGNED_REVISION || car.revisions.any { it.number == targetRevision }) {
+            "${car.name} has no ${revLabel(targetRevision)}"
+        }
+        val prefix = logId.substringBefore('/')
+        val sourceRevision = if (prefix == "logs") UNASSIGNED_REVISION else prefix.removePrefix("R").toIntOrNull()
+            ?: throw IllegalArgumentException("Invalid log id: $logId")
+        val existing = listLocked(car.id, sourceRevision).firstOrNull { it.id == logId }
+            ?: throw IllegalArgumentException("Log not found: $logId")
+        if (existing.revision == targetRevision) return@synchronized existing
+
+        val sha = ProjectStore.sha256(existing.file)
+        val destDir = dir(car.id, targetRevision)
+        destDir.mkdirs()
+        // A move that stopped after its copy left the same bytes there: finish it, without a second file.
+        // A file that only claims to be this log (damaged since, or unreadable) is kept but loses its entry.
+        val (same, stale) = listLocked(car.id, targetRevision)
+            .filter { it.sha256 == existing.sha256 || it.sha256 == sha }
+            .partition { hasBytes(it.file, sha) }
+        val staleNames = stale.map { it.name }.toSet()
+        val copied = same.firstOrNull()?.file
+        val destFile = copied ?: freeName(destDir, existing.name).also { ProjectStore.copyVerified(existing.file, it) }
+        val addedAt = existing.addedAt ?: Instant.now().toString()
+        val movedEntry = IndexEntry(
+            fileName = destFile.name,
+            origin = existing.origin,
+            originalName = existing.originalName,
+            addedAt = addedAt,
+            sha256 = sha,
+            facts = existing.facts,
+        )
+        val others = readIndex(destDir).entries.filter { it.fileName != destFile.name && it.fileName !in staleNames }
+        try {
+            writeIndex(destDir, Index(entries = others + movedEntry))
+        } catch (e: Exception) {
+            if (copied == null) destFile.delete()
+            throw if (e is IOException) e else IOException(e.message, e)
+        }
+
+        // Copy companion ME7Logger .ecu definition if one sits beside the moved log.
+        copyCompanionEcu(existing.facts, existing.file, destDir)
+
+        if (!hasBytes(destFile, sha)) {
+            runCatching { writeIndex(destDir, Index(entries = others)) }
+            throw IOException("The copy of ${existing.name} does not match the original (checksum differs)")
+        }
+
+        // Destination is now safely committed; remove source entry and file.
+        val srcDir = dir(car.id, sourceRevision)
+        val srcIndex = readIndex(srcDir)
+        val filtered = srcIndex.entries.filter { it.fileName != existing.name }
+        if (filtered.size != srcIndex.entries.size) {
+            writeIndex(srcDir, Index(entries = filtered))
+        }
+        existing.file.delete()
+
+        val moved = StoredLog(
+            carId = car.id,
+            revision = targetRevision,
+            file = destFile,
+            origin = existing.origin,
+            originalName = existing.originalName,
+            addedAt = addedAt,
+            sha256 = sha,
+            facts = existing.facts,
+        )
+        _changes.value = _changes.value + 1
+        moved
+    }
+
+    /** Whether [file], read now, has the checksum [sha]; false when it cannot be read. */
+    private fun hasBytes(file: File, sha: String): Boolean =
+        runCatching { ProjectStore.sha256(file) == sha }.getOrDefault(false)
+
     /** Copies [source] into the folder under a name that is free, verifies it, records it. */
     private fun register(
         carId: String, revision: Int, source: File, originalName: String,
@@ -203,6 +324,7 @@ class RevisionLogStore(private val project: ProjectStore) {
             val index = readIndex(dir)
             val entry = IndexEntry(target.name, origin, originalName, Instant.now().toString(), sha, facts)
             writeIndex(dir, Index(entries = index.entries.filter { it.fileName != target.name } + entry))
+            copyCompanionEcu(facts, source, dir)
             val log = StoredLog(carId, revision, target, origin, originalName, entry.addedAt, sha, facts)
             _changes.value = _changes.value + 1
             return ImportResult.Imported(originalName, log)
@@ -210,6 +332,34 @@ class RevisionLogStore(private val project: ProjectStore) {
             target.delete()
             throw if (e is IOException) e else IOException(e.message, e)
         }
+    }
+
+    /**
+     * Issue #241 item 5: when importing an ME7Logger CSV that names `Used EcuDefinition file: <name>.ecu`,
+     * copy that `.ecu` beside the imported log if it sits next to [source] or in `../ecus/<name>.ecu`.
+     */
+    private fun copyCompanionEcu(facts: LogFacts, source: File, destDir: File) {
+        if (facts.kind != LogKind.ME7LOGGER_CSV) return
+        val ecuName = extractSafeEcuFileName(facts.headerLines) ?: return
+        val destEcu = File(destDir, ecuName)
+        if (destEcu.exists()) return
+        val candidates = listOfNotNull(
+            source.parentFile?.let { File(it, ecuName) },
+            source.parentFile?.parentFile?.let { File(File(it, "ecus"), ecuName) },
+        )
+        val found = candidates.firstOrNull { it.isFile } ?: return
+        runCatching { ProjectStore.copyVerified(found, destEcu) }
+    }
+
+    private fun extractSafeEcuFileName(headerLines: List<String>): String? {
+        val raw = headerLines.firstNotNullOfOrNull { line ->
+            val idx = line.indexOf("Used EcuDefinition file:", ignoreCase = true)
+            if (idx < 0) null else line.substring(idx + "Used EcuDefinition file:".length).trim().ifEmpty { null }
+        } ?: return null
+        val base = raw.replace('\\', '/').substringAfterLast('/').trim()
+        if (base.isEmpty() || !base.endsWith(".ecu", ignoreCase = true)) return null
+        if (".." in base || '/' in base || '\\' in base) return null
+        return base
     }
 
     /**
