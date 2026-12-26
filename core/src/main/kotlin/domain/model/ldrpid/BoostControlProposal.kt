@@ -64,7 +64,9 @@ object BoostControlProposal {
         val kfldrlSampleCounts: Array<IntArray>,
         val kfldimxSampleCounts: Array<IntArray>,
         val rowsWithoutTans: Int,
-        val correctedTo20C: Boolean
+        val correctedTo20C: Boolean,
+        /** Feed-forward is refused whole: the logs need a duty that cannot be stored. [kfldrlNote] says where. */
+        val kfldrlRefused: Boolean = false
     ) {
         /** Neither map has anything the logs support. */
         val nothingToWrite: Boolean get() = !proposesKfldrl && !proposesKfldimx
@@ -215,7 +217,8 @@ object BoostControlProposal {
                 kfldrlSampleCounts = delta.sampleCounts,
                 kfldimxSampleCounts = kept(kfldimx),
                 rowsWithoutTans = rowsWithoutTans,
-                correctedTo20C = correctedTo20C
+                correctedTo20C = correctedTo20C,
+                kfldrlRefused = delta.refusal != null
             )
         }
         if (!options.invertThroughKfldrl && !options.kfldimxFromSteadyDuty) {

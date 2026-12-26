@@ -102,6 +102,10 @@ data class VeModelUiState(
     val writeBatch: List<Pair<String, Pair<TableDefinition, Map3d>>> = emptyList(),
     val writeBandWhat: String = "3 maps",
     val writeBandReason: String? = null,
+    /** [writeBandReason] without what only the KFPRG view says: what Signal Chain goes by, whatever view was last open. */
+    val handoffReason: String? = null,
+    /** Why a map was left out of a write that goes ahead without it, each reason once. */
+    val leftOut: List<String> = emptyList(),
     val writeOutcome: BinWriteOutcome? = null,
     val pendingWrite: VeModelPendingWrite? = null
 ) {
@@ -318,8 +322,8 @@ class VeModelViewModel(
     /** What [requestWrite] would ask about and [confirmWrite] would write, for Signal Chain. */
     fun stepWrite(): StepWrite {
         val state = _uiState.value
-        if (state.writeBatch.isEmpty()) return StepWrite.Nothing(state.writeBandReason)
-        state.writeBandReason?.let { return StepWrite.Refused(it) }
+        if (state.writeBatch.isEmpty()) return StepWrite.Nothing(state.handoffReason)
+        state.handoffReason?.let { return StepWrite.Refused(it) }
         val names = state.writeBatch.map { it.first }
         val batch = state.writeBatch.map { it.second }
         val key = synchronized(stateLock) { parsedKey }
@@ -790,19 +794,28 @@ class VeModelViewModel(
             else -> "3 maps"
         }
 
-        val writeBandReason = when {
+        val cannotWrite = when {
             !cal.binLoaded -> "No BIN loaded"
             noKfurlReason != null -> noKfurlReason
             writeBatch.isEmpty() && !activeHasLogs -> "No logs yet"
             writeBatch.isEmpty() && logsLoading -> "Reading logs…"
             writeBatch.isEmpty() && logError != null -> "The logs could not be read"
-            working.selectedView == VeModelView.KFPRG && kfprgRefusal != null -> kfprgRefusal
-            writeBatch.isEmpty() && done.isNotEmpty() -> WRITTEN_REASON
-            // Too few samples to fit refuses all three with one reason.
-            writeBatch.isEmpty() && kfurlRefusal != null -> kfurlRefusal
-            writeBatch.isEmpty() && kfprgRefusal != null -> kfprgRefusal
             else -> null
         }
+        val nothingFits = when {
+            writeBatch.isNotEmpty() -> null
+            done.isNotEmpty() -> WRITTEN_REASON
+            // Too few samples to fit refuses all three with one reason.
+            else -> kfurlRefusal ?: kfprgRefusal
+        }
+        val handoffReason = cannotWrite ?: nothingFits
+        val writeBandReason = cannotWrite
+            ?: kfprgRefusal?.takeIf { working.selectedView == VeModelView.KFPRG }
+            ?: nothingFits
+        val leftOut = if (writeBatch.isEmpty()) emptyList() else listOfNotNull(
+            // A map the definition does not hold is named at the top of Signal Chain.
+            kfurlRefusal, kfprgRefusal, kfpbrkRefusal?.takeIf { kfpbrkPair != null }
+        ).distinct()
 
         return working.copy(
             binLoaded = cal.binLoaded,
@@ -827,7 +840,9 @@ class VeModelViewModel(
             kfpbrkRefusal = kfpbrkRefusal,
             writeBatch = writeBatch,
             writeBandWhat = writeBandWhat,
-            writeBandReason = writeBandReason
+            writeBandReason = writeBandReason,
+            handoffReason = handoffReason,
+            leftOut = leftOut
         )
     }
 

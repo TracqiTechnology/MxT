@@ -465,14 +465,21 @@ private fun ChainWriteBand(
                         )
                         Column {
                             Text(step.label, style = TqTheme.typography.labelLarge, color = colors.text)
-                            Text(step.maps.joinToString(" · "), style = TqTheme.typography.labelSmall, color = colors.text2,
-                                modifier = Modifier.testTag("sc-maps-${step.step.name}"))
+                            if (step.maps.isNotEmpty()) {
+                                Text(step.maps.joinToString(" · "), style = TqTheme.typography.labelSmall, color = colors.text2,
+                                    modifier = Modifier.testTag("sc-maps-${step.step.name}"))
+                            }
                             otherLogs[step.step]?.let {
                                 Text(it, style = TqTheme.typography.labelSmall, color = colors.text2,
                                     modifier = Modifier.testTag("sc-logs-${step.step.name}"))
                             }
                             step.reason?.let {
-                                Text(it, style = TqTheme.typography.labelSmall, color = colors.amber)
+                                Text(it, style = TqTheme.typography.labelSmall, color = colors.amber,
+                                    modifier = Modifier.testTag("sc-reason-${step.step.name}"))
+                            }
+                            step.notes.forEach {
+                                Text(it, style = TqTheme.typography.labelSmall, color = colors.amber,
+                                    modifier = Modifier.testTag("sc-note-${step.step.name}"))
                             }
                         }
                     }

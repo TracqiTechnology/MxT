@@ -25,6 +25,8 @@ data class BandStep(
     val maps: List<String>,
     val reason: String? = null,
     val ticked: Boolean = true,
+    /** Why the page left a map out of a row it can still write, in its own words. */
+    val notes: List<String> = emptyList(),
 ) {
     val writable: Boolean get() = reason == null && maps.isNotEmpty()
 }
@@ -67,11 +69,13 @@ class SignalChainBand(
     private var kfmiop: KfmiopHandoff? = null
     private var offersVeModel = false
     private var writesNothing = false
+    private var asked = emptySet<ChainStep>()
 
-    fun offer(kfmiop: KfmiopHandoff?, offersVeModel: Boolean, hasRows: Boolean) {
+    fun offer(kfmiop: KfmiopHandoff?, offersVeModel: Boolean, hasRows: Boolean, asked: Set<ChainStep> = emptySet()) {
         writesNothing = !hasRows
         this.kfmiop = kfmiop
         this.offersVeModel = offersVeModel
+        this.asked = asked
         refresh()
     }
 
@@ -83,9 +87,9 @@ class SignalChainBand(
         val steps = buildList {
             val own = torqueState.userActedOnKfmiop && torqueState.kfmiopWrite != null
             // A map handed over earlier counts only while these logs and settings still ask for it.
-            val asked = !torqueState.userActedOnKfmiop && !torqueState.keepKfmiop &&
+            val handedOver = !torqueState.userActedOnKfmiop && !torqueState.keepKfmiop &&
                 kfmiop?.let { it.map != it.source } == true
-            if (own || asked) {
+            if (own || handedOver) {
                 val inverse = session.calibration.findMap(CalibrationMapSlot.KFMIRL) != null
                 val labels = session.ecuModule.workflow.nomenclature
                 val maps = listOfNotNull(
@@ -93,10 +97,21 @@ class SignalChainBand(
                 )
                 add(BandStep(ChainStep.TORQUE, maps))
             }
+            // A step the chain asks for keeps its row, with its page's reason, when the page has nothing to write.
+            // A missing map is named at the top instead, and logs still being read give no reason yet.
             if (offersVeModel && veState.writeBatch.isNotEmpty()) {
-                add(BandStep(ChainStep.VE, veState.writeBatch.map { it.first }, veState.writeBandReason))
+                add(BandStep(ChainStep.VE, veState.writeBatch.map { it.first }, veState.handoffReason, notes = veState.leftOut))
+            } else if (offersVeModel && ChainStep.VE in asked && veState.hasLogs && !veState.logsLoading &&
+                veState.kfurlSelection.table != null && veState.kfpbrkPair != null
+            ) {
+                veState.handoffReason?.let { add(BandStep(ChainStep.VE, emptyList(), it)) }
             }
-            if (!boostState.nothingToWrite) {
+            if (boostState.nothingToWrite) {
+                // A refused Feed-forward is the tuner's own choice failing: said whatever the chain asks for.
+                if (ChainStep.BOOST in asked || boostState.feedForwardRefused) {
+                    add(BandStep(ChainStep.BOOST, emptyList(), boostState.nothingToWriteReason))
+                }
+            } else {
                 val maps = listOfNotNull("KFLDRL".takeIf { boostState.writesKfldrl }, "KFLDIMX".takeIf { boostState.writesKfldimx })
                 if (maps.isNotEmpty()) add(BandStep(ChainStep.BOOST, maps, boostState.writeBlockReason))
             }

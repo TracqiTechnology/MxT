@@ -168,6 +168,9 @@ data class LdrpidUiState(
     val linearizes: Boolean
         get() = proposal?.strategy == BoostControlMode.BOSCH_LINEARIZED_PID &&
             !invertThroughKfldrl && !kfldimxFromSteadyDuty
+    /** The chosen Feed-forward is refused whole, the logs need more than the duty KFLDRL can hold. */
+    val feedForwardRefused: Boolean
+        get() = proposal?.strategy == BoostControlMode.FEED_FORWARD_PRECONTROL && proposal.kfldrlRefused
     /** The inversion already starts from the steady duty, and a feed-forward tune keeps KFLDIMX. */
     val steadyDutyApplies: Boolean
         get() = !invertThroughKfldrl && proposal?.strategy != BoostControlMode.FEED_FORWARD_PRECONTROL

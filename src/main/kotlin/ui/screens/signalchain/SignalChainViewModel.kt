@@ -129,7 +129,13 @@ class SignalChainViewModel(
         val veOffered = workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps } &&
             workflow.offersStep(CalibrationStepId.VE_MODEL, tables)
         // With no WOT row the chain judges nothing, so it writes nothing.
-        writes.offer(_uiState.value.kfmiop, veOffered, _uiState.value.outcome !is SignalChain.Outcome.NoData)
+        val outcome = _uiState.value.outcome
+        // The steps the chain marks "Fix first" or "Then".
+        val asked = (outcome as? SignalChain.Outcome.Ready)?.chain?.links.orEmpty()
+            .filter { it.kicker != null }
+            .mapNotNull { link -> ChainStep.entries.find { it.name == link.id.name } }
+            .toSet()
+        writes.offer(_uiState.value.kfmiop, veOffered, outcome !is SignalChain.Outcome.NoData, asked)
     }
 
     /** The pages Signal Chain writes read their own logs; they are passed the ones each page would pass. */
