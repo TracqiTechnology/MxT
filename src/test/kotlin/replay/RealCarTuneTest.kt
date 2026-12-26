@@ -460,6 +460,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun writtenWithTarget(): List<RawXdf.Table> =
             listOf(CalibrationMapSlot.KFZWOP, CalibrationMapSlot.KFZW).filter { projectFixture!!.findMap(it) != null }.map { table(it) } +
                 proof.xdf.tables.filter { Regex("^KFZW(OP)?2(?![A-Z0-9_])").containsMatchIn(it.name) && proof.defines(it.name) } +
+                // MED9's KFZW is three switch maps, which the page writes together ("KFZW × 3"). Its definitions end a
+                // description of each with the DAMOS name.
+                proof.xdf.tables.filter { Regex("(?<![A-Z0-9])KFZW_[0-9]_A(?![A-Z0-9_])").containsMatchIn(it.name) } +
                 monitorCopies("KFMI_UM", "KFZW_UM")
 
         /** The torque monitor's maps of [names] that the definition gives the car: a write that moves what they stand for takes them along. */
