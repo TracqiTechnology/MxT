@@ -32,6 +32,7 @@ import replay.LdrpidW4Interactions.awaitCleared
 import replay.LdrpidW4Interactions.cells
 import replay.LdrpidW4Interactions.refusedWrite
 import replay.LdrpidW4Interactions.write as writeLdrpidMap
+import replay.OptimizerW9Interactions
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.offeredExports
@@ -596,7 +597,8 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 // ── STEP 10: Optimizer chained ON TOP OF evolved R1 BIN ───
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 keepOnly(wotLog1.name, wotLog2.name)
-                awaitAnalysis(584)
+                // Step 10 writes the KFLDIMX the logged steady duty asks for.
+                OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(584) }
                 openView("Signal chain")
                 // MED17 has 2 checked links (TORQUE, BOOST) and 2 ECU-adapted dashed steps (no PLSOL/VE cards)
                 assertTrue(!exists("opt-chain-link-PLSOL"), "MED17 has no PLSOL link card")

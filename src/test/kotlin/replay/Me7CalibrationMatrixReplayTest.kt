@@ -425,10 +425,11 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
 
                 // KFLDIMX overhead sweep: 0% vs 15% written to disk.
                 // Select BOOST link so we can observe opt-link-fix-KFLDIMX settle after each overhead change.
-                OptimizerW9Interactions.run { selectLink("BOOST") }
+                // The overhead applies to KFLDIMX from the logged steady duty, a tick the page forgets on leaving it.
+                OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(1488); selectLink("BOOST") }
                 val fixBefore0 = textUnder("opt-link-fix-KFLDIMX")
                 setInSetup("setup-kfldimx-overhead" to "0")
-                OptimizerW9Interactions.run { selectLink("BOOST") }
+                OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(1488); selectLink("BOOST") }
                 waitUntil(timeoutMillis = WAIT_MS) {
                     !exists("opt-export-status") && "kfldimx" in offeredExports() &&
                         textUnder("opt-link-fix-KFLDIMX") != fixBefore0
@@ -439,7 +440,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
 
                 val fixAt0 = textUnder("opt-link-fix-KFLDIMX")
                 setInSetup("setup-kfldimx-overhead" to "15")
-                OptimizerW9Interactions.run { selectLink("BOOST") }
+                OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(1488); selectLink("BOOST") }
                 waitUntil(timeoutMillis = WAIT_MS) {
                     !exists("opt-export-status") && "kfldimx" in offeredExports() &&
                         textUnder("opt-link-fix-KFLDIMX") != fixAt0

@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
+import replay.OptimizerW9Interactions
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.offeredExports
@@ -520,6 +521,8 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
 
                 // 4b. KFLDIMX Overhead sweep: write at 5% overhead, then write at 25% overhead
                 setInSetup("setup-kfldimx-overhead" to "5")
+                // The overhead applies to KFLDIMX from the logged steady duty, a tick the page forgets on leaving it.
+                OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(584) }
                 waitUntil(timeoutMillis = WAIT_MS) { !exists("opt-export-status") && "kfldimx" in offeredExports() }
                 for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
                 assertEquals(OptimizerW9.written(1), exportSelected(1), "Export KFLDIMX at 5% overhead")
@@ -527,6 +530,8 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
 
                 // Changing overhead 5% -> 25% must automatically re-run Optimizer and clear stale write status!
                 setInSetup("setup-kfldimx-overhead" to "25")
+                // The overhead applies to KFLDIMX from the logged steady duty, a tick the page forgets on leaving it.
+                OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(584) }
                 waitUntil(timeoutMillis = WAIT_MS) { !exists("opt-export-status") && "kfldimx" in offeredExports() }
                 for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
                 assertEquals(OptimizerW9.written(1), exportSelected(1), "Export KFLDIMX at 25% overhead")

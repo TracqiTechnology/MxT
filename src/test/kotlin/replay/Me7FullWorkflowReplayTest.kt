@@ -542,7 +542,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 // ── STEP 12: Optimizer chained ON TOP OF evolved R1 BIN ───
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 keepOnly(wotLog1.name, wotLog2.name)
-                awaitAnalysis(1488)
+                // Step 12 writes the KFLDIMX the logged steady duty asks for.
+                OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(1488) }
                 openView("Signal chain")
                 selectLink("BOOST")
                 val fixText = textUnder("opt-link-fix-KFLDIMX")
