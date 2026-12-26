@@ -96,9 +96,15 @@ fun TorqueTimingScreen(
 
     // Synchronize initial pill from explicit parameter or NavigationState.
     val navView = navState?.shownView(CalibrationStepId.TORQUE_TIMING)
+    // Once per request, as soon as its pill is offered: a reload changes which pills there are, and must not
+    // take the tuner back from the one they picked since.
+    var requestShown by remember(initialPill, navView) { mutableStateOf(false) }
     LaunchedEffect(initialPill, navView, state.visibleLeadingPills, state.showTorqueMonitorPill) {
-        val target = initialPill ?: pillFromViewLabel(navView, state)
-        if (target != null && target != state.activePill) {
+        val target = initialPill ?: pillFromViewLabel(navView, state) ?: return@LaunchedEffect
+        val offered = target in state.visibleLeadingPills ||
+            target == TorqueTimingPill.TORQUE_MONITOR && state.showTorqueMonitorPill
+        if (!requestShown && offered) {
+            requestShown = true
             vm.selectPill(target)
         }
     }

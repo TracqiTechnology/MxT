@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import data.model.EcuPlatform
+import domain.port.CalibrationMapSlot
 import domain.port.KfmiopSettings
 import org.junit.jupiter.api.Test
 import support.nodeText
@@ -274,5 +275,25 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             stock.copyOfRange(irl.first, irl.last + 1), after.copyOfRange(irl.first, irl.last + 1),
             "KFMIRL does not follow a resampled KFMIOP"
         )
+    }
+
+    /** A reload that takes a pill away for a moment (another BIN, another definition) must not undo the tuner's choice. */
+    @Test
+    fun `a change of the offered pills leaves the pill the tuner picked`() {
+        openMe7()
+
+        runReplayUiTest {
+            setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
+            waitForIdle()
+            onNodeWithTag("torque-timing-pill-kfmirl").performClick()
+            waitForIdle()
+            onNodeWithTag("torque-timing-pill-kfzwop2").assertExists()
+
+            fixture!!.clearMap(CalibrationMapSlot.KFZWOP)
+            waitForIdle()
+            onNodeWithTag("torque-timing-pill-kfzwop2").assertDoesNotExist()
+
+            onNodeWithTag("kfmirl-calculated-cell-3-4").assertExists()
+        }
     }
 }
