@@ -10,7 +10,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -28,6 +31,7 @@ import ui.screens.axisrescaler.InMemoryClipboard
 import ui.screens.vemodel.VeModelViewModel
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
@@ -48,6 +52,7 @@ class OptimizerKfurlTwiceReplayTest {
 
     private companion object {
         val WINDOW = Size(1800f, 2400f)
+        val KFURL_MAPS = setOf("kfurl", "kfprg", "kfpbrk")
     }
 
     @Test
@@ -60,6 +65,7 @@ class OptimizerKfurlTwiceReplayTest {
                 val open = DraftSessions.open(ReplayFixtures.file(pair.xdf), ReplayFixtures.file(pair.bin), family = pair.platform)
                     .also { session = it }
                 applyProfile(pair, assignKfurl = false)
+                val stock = open.bytes()
                 val directory = OptimizerW9Interactions.logDirectory(pair.logs.map { ReplayFixtures.file(it) }).also { logs = it }
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 runReplayUiTest(size = WINDOW, testTimeout = 20.minutes) {
@@ -78,15 +84,21 @@ class OptimizerKfurlTwiceReplayTest {
                     assertEquals(1, count("sc-kfurl-twice-link"), "Open Setup")
                     assertEquals(SignalChain.KFURL_DEFINED_TWICE, cardText("sc-ok-PLSOL"), "PLSOL card")
                     assertEquals(SignalChain.KFURL_DEFINED_TWICE, cardText("sc-ok-VE"), "VE card")
-                    assertTrue("kfpbrk" !in offeredExports(), "Signal Chain offers KFPBRK: ${offeredExports()}")
+                    assertEquals(emptyList(), offeredExports().filter { it in KFURL_MAPS }, "Signal Chain offers no filling map")
                     openStep(CalibrationStepId.VE_MODEL)
                     waitUntil(timeoutMillis = 120_000) {
                         screenText().contains(VeModelViewModel.KFURL_TWICE_REASON)
                     }
+                    assertEquals(0, onAllNodes(veModelWrite).fetchSemanticsNodes().size, "VE Model writes none of them")
+                    assertContentEquals(stock, open.bytes(), "nothing was written")
 
                     // ── Setup lists both tables ──
                     openRail("Setup")
                     onNodeWithTag("config-map-row-KFURL").performScrollTo()
+                    assertTrue(
+                        "Until then VE Model and Signal Chain do not offer KFURL, KFPRG or KFPBRK." in screenText(),
+                        "Setup says what waits for the choice"
+                    )
                     onNodeWithTag("config-map-select-KFURL").performScrollTo().performClick()
                     waitForIdle()
                     val items = allNodes("map-picker-item-KFURL").map { allText(it) }
@@ -111,7 +123,8 @@ class OptimizerKfurlTwiceReplayTest {
                     openStep(CalibrationStepId.SIGNAL_CHAIN)
                     awaitAnalysis(pair.wotRows)
                     assertEquals(0, count("sc-kfurl-twice"), "no warning once a KFURL is assigned")
-                    assertTrue("kfpbrk" in offeredExports(), "KFPBRK is offered: ${offeredExports()}")
+                    // KFPRG is listed twice too and waits for its own choice.
+                    assertEquals(setOf("kfurl", "kfpbrk"), offeredExports().filter { it in KFURL_MAPS }.toSet(), "offered: ${offeredExports()}")
                     assertEquals(OptimizerChain.ME7.plsolCard.replace("1488", "1,488"), cardText("sc-ok-PLSOL"), "PLSOL card")
                     assertEquals(OptimizerChain.ME7.veCard.replace("1488", "1,488"), cardText("sc-ok-VE"), "VE card")
                     selectLink("PLSOL")
@@ -119,6 +132,23 @@ class OptimizerKfurlTwiceReplayTest {
                     selectLink("PLSOL")
                     selectLink("VE")
                     assertEquals(OptimizerChain.ME7.veFinding, textOfTag("sc-finding"), "VE finding")
+                    openStep(CalibrationStepId.VE_MODEL)
+                    waitUntil("VE Model offers its write", timeoutMillis = 120_000) {
+                        onAllNodes(veModelWrite).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    waitUntil("VE Model offers KFURL and KFPBRK", timeoutMillis = 120_000) {
+                        veModelBand().let { "KFURL" in it && "KFPBRK" in it }
+                    }
+                    assertContentEquals(stock, open.bytes(), "nothing is written before the tuner asks")
+
+                    // ── KFPRG, listed twice too, once it is named ──
+                    val kfprg = open.fixture.tables.map { it.first }
+                        .single { it.tableName == "KFPRG" && "1/2 value" in it.tableDescription }
+                    open.fixture.selectMap(CalibrationMapSlot.KFPRG, kfprg)
+                    waitUntil("VE Model offers KFPRG", timeoutMillis = 120_000) { "KFPRG" in veModelBand() }
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
+                    awaitAnalysis(pair.wotRows)
+                    assertEquals(KFURL_MAPS, offeredExports().filter { it in KFURL_MAPS }.toSet(), "offered: ${offeredExports()}")
                 }
             }
         } finally {
@@ -131,6 +161,12 @@ class OptimizerKfurlTwiceReplayTest {
     }
 
     // ── helpers ──────────────────────────────────────────────────────────
+
+    private fun ComposeUiTest.veModelBand(): String = allNodes("vemodel-write-band").joinToString(" ") { allText(it) }
+
+    private val veModelWrite
+        get() = hasText("Write", substring = true) and hasClickAction() and isEnabled() and
+            hasAnyAncestor(hasTestTag("vemodel-write-band"))
 
     private fun ComposeUiTest.count(tag: String): Int =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
