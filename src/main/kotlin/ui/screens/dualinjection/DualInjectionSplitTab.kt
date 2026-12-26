@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import di.rememberDualInjectionViewModel
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
+import kotlin.math.round
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.MapSwitchPicker
@@ -390,7 +391,7 @@ private fun PfiShareDiChartPlate(
                 add(
                     ChartSeries(
                         name = "Logged",
-                        points = split.loggedDiPoints,
+                        points = split.loggedDiPoints.roundedMs(),
                         color = colors.text2,
                         dashed = true,
                         strokeWidth = 2.2f,
@@ -401,7 +402,7 @@ private fun PfiShareDiChartPlate(
                 add(
                     ChartSeries(
                         name = "Suggested",
-                        points = split.suggestedDiPoints,
+                        points = split.suggestedDiPoints.roundedMs(),
                         color = colors.violet,
                         dashed = false,
                         strokeWidth = 2.6f,
@@ -412,7 +413,7 @@ private fun PfiShareDiChartPlate(
                 add(
                     ChartSeries(
                         name = "Target",
-                        points = listOf(minRpm to targetMs, maxRpm to targetMs),
+                        points = listOf(minRpm to targetMs, maxRpm to targetMs).roundedMs(),
                         color = colors.amber,
                         dashed = true,
                         strokeWidth = 1.6f,
@@ -462,3 +463,6 @@ private fun PfiShareDiChartPlate(
         }
     }
 }
+
+/** On-times to 0.1 µs: a share solved back to the limit is a rounding error off it, which the axis would scale to. */
+private fun List<Pair<Double, Double>>.roundedMs() = map { (rpm, ms) -> rpm to round(ms * 10_000.0) / 10_000.0 }

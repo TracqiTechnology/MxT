@@ -4,6 +4,7 @@ package ui.screens.dualinjection
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -36,6 +37,8 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import ui.components.ChartSeriesKey
 
 /** Med17 PFI Share over two map switches whose KRKATE constants differ. */
 class Med17PfiShareStateTest {
@@ -83,6 +86,19 @@ class Med17PfiShareStateTest {
             waitForIdle()
             onAllNodesWithTag("pfi-target-di-ms").assertCountEquals(1)
             onAllNodesWithTag("map-switch-picker").assertCountEquals(1)
+        }
+    }
+
+    @Test
+    fun `the on-time chart does not scale its axis to rounding noise`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
+        // The share is solved back into a DI on-time, which lands a rounding error off the typed limit.
+        for (target in listOf("6.0", "5.7", "4.9", "3.3", "2.1", "7.7")) {
+            vm.updateTargetDiOnTime(target)
+            waitForIdle()
+            val chart = onNode(SemanticsMatcher.keyIsDefined(ChartSeriesKey), useUnmergedTree = true).fetchSemanticsNode()
+            val ms = chart.config[ChartSeriesKey].flatMap { it.points }.map { it.second }
+            val span = ms.max() - ms.min()
+            assertTrue(span == 0.0 || span > 1e-4, "limit $target ms: the axis spans $span ms")
         }
     }
 
