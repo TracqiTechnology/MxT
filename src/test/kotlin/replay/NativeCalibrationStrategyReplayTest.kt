@@ -117,7 +117,7 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
             assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(def, edit))
             assertEquals(17.toByte(), opened.draft!!.binFile.readBytes()[0x106])
             chooser.queueOpen(switched)
-            click("config-file-open-xdf")
+            click(setupOpenTag("xdf"))
             waitUntil(timeoutMillis = WAIT_MS) {
                 text("strategy-hint").contains("read-only") && !fixture.calibration.state.value.isReading
             }

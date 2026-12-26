@@ -72,11 +72,12 @@ class OptimizerUnitStringAndInverseReplayTest {
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 val settings = session.fixture.settings
                 settings.saveOptimizerSettings(settings.optimizerSettings.value.copy(kfldimxOverheadPercent = 0.0))
+                val screen = OptimizerWithSetup()
                 runReplayUiTest(testTimeout = 10.minutes) {
-                    setContent { session.fixture.ProvideKoin { ui.screens.optimizer.OptimizerScreen() } }
+                    setContent { session.fixture.ProvideKoin { screen.Content() } }
                     waitForIdle()
                     openSettings()
-                    typeInto("KFLDIMX Overhead (%)", "0")
+                    with(screen) { typeInSetup("setup-kfldimx-overhead", "0") }
                     awaitAnalysis(pair.wotRows)
                     block(session)
                 }

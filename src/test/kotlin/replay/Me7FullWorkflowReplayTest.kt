@@ -249,7 +249,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 // Create draft R1 from R0.
                 click("draft-create")
                 waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT · From Rev. 0"))
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 val r1 = draftBin(store, carId, 1)
                 assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
                 assertContentEquals(stockBytes, r1.readBytes(), "R1 starts as a copy of R0")

@@ -20,16 +20,23 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertAll
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import ui.screens.ldrpid.LDRPID_NOTHING_TO_WRITE
 import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.me7maps.LimitMapsGroup
+import ui.screens.me7maps.Me7ProtectionPendingWrite
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
 import java.io.File
 import java.time.Instant
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -108,6 +115,118 @@ class Wave4AViewModelTest {
             cal.updateState { it.copy(tables = listOf(dslgrad, dslofs, updatedLdrxn)) }
             assertEquals(210.0, vm.uiState.value.protectionEditor.editedMap!!.zAxis[0][0], 1e-6)
 
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `a sensor write still says it was written when the BIN is read again meanwhile`(@TempDir tmp: File) =
+        withMe7PageAndRereads(tmp) { vm, writer, whileRereading ->
+            vm.requestMapSensorWrite()
+            whileRereading { vm.confirmWrite() }
+
+            assertEquals(1, writer.writtenBatches.size)
+            assertEquals(BinWriteOutcome.Success, vm.uiState.value.mapSensorWriteOutcome)
+        }
+
+    @Test
+    fun `a confirmed write does not ask again when the BIN is read again meanwhile`(@TempDir tmp: File) =
+        withMe7PageAndRereads(tmp) { vm, writer, whileRereading ->
+            vm.requestMapSensorWrite()
+            whileRereading { vm.confirmWrite() }
+            assertNull(vm.uiState.value.pendingWrite, "MAP Sensor")
+            assertNull(vm.confirmWrite(), "a second tap has nothing to write")
+            assertEquals(1, writer.writtenBatches.size)
+
+            vm.requestTableWrite(isFuelingGroup = false)
+            whileRereading { vm.confirmWrite() }
+            assertNull(vm.uiState.value.pendingWrite, "Limit Maps")
+            assertNull(vm.confirmWrite(), "a second tap has nothing to write")
+            assertEquals(1, writer.writtenSingles.size)
+        }
+
+    @Test
+    fun `a choice on the MAP Sensor and Limit Maps pages stays when the BIN is read again meanwhile`(@TempDir tmp: File) =
+        withMe7PageAndRereads(tmp) { vm, _, whileRereading ->
+            val state = { vm.uiState.value }
+            assertAll(
+                { whileRereading { vm.setInitialTab(1) }; assertEquals(1, state().selectedTab, "tab") },
+                {
+                    whileRereading { vm.selectLimitGroup(LimitMapsGroup.FUELING) }
+                    assertEquals(LimitMapsGroup.FUELING, state().selectedLimitGroup, "limit group")
+                },
+                {
+                    whileRereading { vm.requestMapSensorWrite() }
+                    assertIs<Me7ProtectionPendingWrite.MapSensor>(state().pendingWrite, "MAP Sensor asks")
+                },
+                {
+                    vm.requestMapSensorWrite()
+                    whileRereading { vm.dismissWrite() }
+                    assertNull(state().pendingWrite, "cancelled")
+                },
+                {
+                    whileRereading { vm.requestTableWrite(isFuelingGroup = false) }
+                    assertIs<Me7ProtectionPendingWrite.TableMap>(state().pendingWrite, "Limit Maps asks")
+                },
+                {
+                    vm.requestMapSensorWrite()
+                    vm.confirmWrite()
+                    whileRereading { vm.clearMapSensorSuccessOutcome() }
+                    assertNull(state().mapSensorWriteOutcome, "message cleared")
+                },
+            )
+        }
+
+    /**
+     * Opens the page's view model on a draft and hands [check] a function that runs an action while the view model is
+     * halfway through taking over a BIN that was read again. The action either finishes first or waits for the
+     * view model; both orders have to end the same.
+     */
+    private fun withMe7PageAndRereads(
+        tmp: File,
+        check: (Me7ProtectionViewModel, FakeBinWriteGateway, whileRereading: (() -> Unit) -> Unit) -> Unit,
+    ) = runTest {
+        val bin = File(tmp, "s4.bin").apply { writeBytes(ByteArray(64)) }
+        val dslgradDef = fakeTableDef("DSLGRAD", "DSLGRAD slope", "hPa/V", rows = 1, cols = 1, zAddress = 0x100)
+        val dslofsDef = fakeTableDef("DSLOFS", "DSLOFS offset", "hPa", rows = 1, cols = 1, zAddress = 0x102)
+        val ldrxnDef = fakeTableDef("LDRXN", "Max specified load", "%", rows = 1, cols = 1, zAddress = 0x200)
+        fun value(v: Double) = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(v)))
+        val sensor = listOf(dslgradDef to value(500.0), dslofsDef to value(100.0))
+        var ldrxn = 150.0
+        val cal = FakeCalibrationRepository(
+            CalibrationState(sensor + (ldrxnDef to value(ldrxn)), listOf(dslgradDef, dslofsDef, ldrxnDef), binFile = bin, mapSource = bin)
+        )
+        // LDRXN's range is asked for between the view model's read of its state and its store.
+        val halfway = AtomicReference<() -> Unit> {}
+        val writer = FakeBinWriteGateway(
+            WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
+        ).apply {
+            encodableRangeResolver = { halfway.getAndSet({}).invoke(); 0.0..300.0 }
+        }
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, writer, FakeCarSettingsRepository()))
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "me7-reread")
+            val vm = scope.get<Me7ProtectionViewModel> { parametersOf(ctx) }
+            check(vm, writer) { action ->
+                var acting: Thread? = null
+                halfway.set {
+                    acting = thread {
+                        action()
+                    }.also { t ->
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                        while (t.isAlive && t.state != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.sleep(1)
+                    }
+                }
+                ldrxn += 1.0
+                cal.updateState { it.copy(tables = sensor + (ldrxnDef to value(ldrxn))) }
+                assertNotNull(acting, "the BIN was read again").join(10_000)
+            }
             vm.close()
             scope.close()
         } finally {

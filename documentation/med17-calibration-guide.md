@@ -14,11 +14,11 @@ The calibration tools in this guide are tabs of **Calibration** on a MED17 car's
 
 The tools share the same car, draft and logs:
 
-* **Setup holds the definitions.** The map each tool reads and writes is assigned in **Setup** under Map Definitions; **Quick Setup** applies the assignments bundled in a profile. DS1 logs need no log header setup.
+* **Setup holds the car.** Its name, customer, BIN, calibration strategy and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise). A profile under **Profiles** applies its assignments. DS1 logs need no log header setup.
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. Choose **Create draft from Rev. 0**, and write buttons name the draft, for example **Write KFLMIOP to Rev. 1**. Without a draft the tool disables writes and tells you to create one. MxT does not update MED17 checksums: your flashing tool has to.
 * **Tools read the revision's logs.** Logs are filed on the revision that was on the car when they were recorded. A tool that uses logs shows a logs bar that names them, for example *3 logs from Rev. 0*. **Import logs into Rev. 0…** adds more, **Change logs** picks which ones are read, and **Open Logger** takes you to the Logger when no logs are selected.
 
-When the draft is ready, choose **Finish Rev. 1**, then **Export…** in its row on **Revisions** to flash.
+When the draft is ready, choose **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to flash. **New car** takes a BIN, which decides the workflow and finds the definition beside it; a car can also be made without one and given a BIN later with **Import BIN**. If a draft's BIN is deleted or damaged outside MxT, the draft bar offers **Discard draft…**, which removes that draft only; finished revisions stay.
 
 To record with MxT instead of DS1, open the car's **Logger**. On **Standard UDS 0x22** it needs no `.ecu` file: **Edit signals** lists the channels it reads by identifier.
 
@@ -196,7 +196,7 @@ Log at a variety of RPM and load conditions — idle, cruise, part-throttle, lig
 
 ### Usage
 
-1. Select the `rk_w` map definition in **Setup** under Map Definitions
+1. Select the `rk_w` map definition in **Setup** under Maps in the definition
 2. Open the **Fuel Trim** tab (shown on MED17 cars)
 3. The tab reads the revision's DS1 logs; use **Import logs into Rev. 0…** or **Change logs** in the logs bar to choose them
 4. Review the per-bin average trims — look for systematic patterns (e.g., consistently rich at high RPM, lean at low load)
@@ -524,6 +524,10 @@ Get WOT pulls across the full RPM range. More data points produce better suggest
 1. Open **Setup**
 2. Select map definitions for KFLDRL and KFLDIMX
 3. DS1 logs need no log header setup: MxT matches the signal names from the CSV
+4. Under **Optimizer Parameters**, adjust if needed (each car keeps its own values):
+   * **MAP Tolerance (mbar):** How close actual boost must be to requested boost for a data point to count as "on-target" (default: 30 mbar)
+   * **KFLDIMX Overhead (%):** How much headroom above KFLDRL to give the PID I-limiter (default: 8%)
+   * **Min Throttle Angle:** Minimum throttle angle to qualify as WOT data (default: 80 degrees)
 
 #### Step 2: Collect WOT Logs
 
@@ -533,10 +537,8 @@ Log the signals listed above during WOT pulls with DS1. Get pulls across the ful
 
 1. Open **Optimizer** on the car's rail
 2. Open **Settings** and adjust the parameters if needed:
-   * **MAP Tolerance (mbar):** How close actual boost must be to requested boost for a data point to count as "on-target" (default: 30 mbar)
    * **Target Load (%):** Your maximum specified load target for the intervention check
-   * **KFLDIMX Overhead (%):** How much headroom above KFLDRL to give the PID I-limiter (default: 8%)
-   * **Min Throttle Angle:** Minimum throttle angle to qualify as WOT data (default: 80 degrees)
+   * MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Optimizer Parameters**
 3. The Optimizer reads the revision's WOT logs by itself. The logs bar names them; use **Import logs into Rev. 0…** or **Change logs** to choose others
 
 The Optimizer automatically detects the platform and uses the MED17 analyzer, which adapts the three-phase algorithm for MED17's signal names and adaptive VE model.

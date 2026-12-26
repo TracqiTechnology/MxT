@@ -75,7 +75,6 @@ class NewCarReplayTest : ProjectReplayTest() {
 
             // New car: choose the BIN, MxT detects
             click("customer-home-new-car")
-            assertEquals("Start from the stock BIN. MxT copies it in and never changes it.", text("new-car-lead"))
             chooser.queueOpen(bin)
             click("new-car-choose-bin")
             waitForTag("new-car-detection")
@@ -86,7 +85,6 @@ class NewCarReplayTest : ProjectReplayTest() {
                 "new-car-profile-line",
                 "Audi B5 S4 2.7T — MBox profile, with 8D0907551M-20190711.xdf found next to the BIN",
             )
-            assertEquals("It will show under ME7 for Customer B.", text("new-car-note"))
 
             // Create stays disabled until the car has a name
             assertEnabled("new-car-create", false)

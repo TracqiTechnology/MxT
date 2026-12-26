@@ -120,15 +120,6 @@ fun OptimizerScreen(initialTab: String? = null) {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     ParameterField(
-                        value = state.toleranceMbarText,
-                        onValueChange = vm::onToleranceMbarChanged,
-                        label = "MAP Tolerance (mbar)",
-                        tooltip = "Maximum allowed deviation between requested boost pressure (pssol) and actual boost pressure (pvdks_w). " +
-                            "Log entries within this tolerance are considered \"on-target\" and used for boost control and KFPBRK suggestions. " +
-                            "Typical values: 20\u201350 mbar. Lower = stricter matching, fewer data points.",
-                        modifier = Modifier.weight(1f)
-                    )
-                    ParameterField(
                         value = state.ldrxnTargetText,
                         onValueChange = vm::onLdrxnTargetChanged,
                         label = if (isAdaptiveVe) "Target Load (%)" else "LDRXN Target (%)",
@@ -140,24 +131,6 @@ fun OptimizerScreen(initialTab: String? = null) {
                                 "Used by the Intervention Watchdog to detect if rlsol is being capped below this value by torque limiters (KFMIOP/KFMIZUFIL). " +
                                 "Set this to match your KFMIRL maximum load axis value."
                         },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ParameterField(
-                        value = state.kfldimxOverheadText,
-                        onValueChange = vm::onKfldimxOverheadChanged,
-                        label = "KFLDIMX Overhead (%)",
-                        tooltip = "Percentage headroom added on top of the logged steady-state duty to derive KFLDIMX (the PID I-regulator limit). " +
-                            "This gives the PID controller room to make corrections without winding up. " +
-                            "Typical values: 5\u201310%. Higher = more PID authority, but risk of overshoot.",
-                        modifier = Modifier.weight(1f)
-                    )
-                    ParameterField(
-                        value = state.minThrottleAngleText,
-                        onValueChange = vm::onMinThrottleAngleChanged,
-                        label = "Min Throttle Angle",
-                        tooltip = "Minimum throttle plate angle (wdkba) to qualify a log entry as Wide-Open Throttle (WOT). " +
-                            "Only log rows above this threshold are used for analysis. " +
-                            "Typical value: 80\u00B0. Lower values include partial-throttle data which may skew results.",
                         modifier = Modifier.weight(1f)
                     )
                     if (!isAdaptiveVe) {

@@ -95,7 +95,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
             onNodeWithText("Write anyway").performClick()
             val draftBin = File(store.carDir(car.id), "draft/R1.bin")
             waitUntil(timeoutMillis = WAIT_MS) { readBinBytes(draftBin, editedOffset, 2).contentEquals(editedBytes) }
-            assertTrue(isFilledOn("draft-finish", "draft-banner"), "with R1 written to, Finish Rev. 1 is the filled action")
+            assertTrue(chroma(outlineOf("draft-finish")) > 60, "with R1 written to, Finish Rev. 1 is the amber-outlined primary action")
 
             chooser.queueSave(userBin)
             click("draft-export")

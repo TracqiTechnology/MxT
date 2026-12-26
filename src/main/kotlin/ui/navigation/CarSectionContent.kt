@@ -8,6 +8,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import data.project.Car
+import data.project.draft.DraftCar
+import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import di.rememberProjectWorkspace
 import ui.components.DraftBanner
@@ -20,6 +22,7 @@ import ui.screens.plotter.LogPlotterScreen
 import ui.screens.projects.CopyNotice
 import ui.screens.projects.RevisionsScreen
 import ui.screens.simulator.SimulatorScreen
+import java.io.File
 
 /**
  * What [section] of [car] shows. One branch per [CarSection], with no `else`: adding a section is adding
@@ -29,13 +32,18 @@ import ui.screens.simulator.SimulatorScreen
 fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
     val wsState by rememberProjectWorkspace().state.collectAsState()
     val calState by rememberCalibrationRepository().state.collectAsState()
+    val projects = rememberAppProjectRepository()
+    // Finishing a draft points the car at the revision's BIN and then removes the draft's. A redraw in between still has
+    // the draft's path in [wsState], so for a draft's BIN that is gone the file the car points at now decides.
+    val hasBin = wsState.binFile.isFile ||
+        DraftCar(car.id, projects.carDir(car.id)).isDraftBin(wsState.binFile) &&
+        projects.cars.value.firstOrNull { it.id == car.id }?.workingBin?.let(::File)?.isFile == true
     // Calibration groups and Simulate need a BIN and at least one definition source (XDF, A2L or WinOLS KP)
-    val isConfigured = wsState.binFile.isFile &&
+    val isConfigured = hasBin &&
         (wsState.xdfFile.isFile || calState.a2lDefinitions.isNotEmpty() || calState.kpDefinitions.isNotEmpty())
 
     when (section) {
-        // RevisionsScreen renders its own DraftBanner; wrapping it here would duplicate the banner.
-        CarSection.Revisions -> RevisionsScreen(nav)
+        CarSection.Revisions -> WithDraftBanner(nav) { RevisionsScreen(nav) }
         CarSection.Logger -> WithDraftBanner(nav) {
             LoggerScreen(
                 ecuPlatform = car.family,
@@ -43,13 +51,15 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
             )
         }
         is CarSection.Plotter -> WithDraftBanner(nav) { LogPlotterScreen(car, section.initialLogId) }
-        is CarSection.Calibration -> Column(modifier = Modifier.fillMaxSize()) {
-            CopyNotice(car)
-            WithDraftBanner(nav, modifier = Modifier.weight(1f)) {
-                if (isConfigured) {
-                    AutoApplyProfile(navState = nav, onlyWhenRecorded = true)
-                    CalibrationContent(navState = nav, group = section.group)
-                } else ConfigurationRequiredPlaceholder()
+        is CarSection.Calibration -> WithDraftBanner(nav) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                CopyNotice(car)
+                Box(modifier = Modifier.weight(1f)) {
+                    if (isConfigured) {
+                        AutoApplyProfile(navState = nav, onlyWhenRecorded = true)
+                        CalibrationContent(navState = nav, group = section.group)
+                    } else ConfigurationRequiredPlaceholder()
+                }
             }
         }
         CarSection.Simulate -> WithDraftBanner(nav) {

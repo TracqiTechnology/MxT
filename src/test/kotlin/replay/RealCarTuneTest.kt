@@ -300,7 +300,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             for ((row, bosch) in RealCars.picks(pair)) {
                 val wanted = proof.xdf.tables.filter { it.name == bosch || it.name.split(' ', '.').last() == bosch }
                 assertTrue(wanted.isNotEmpty(), "$name: ${pair.xdf.name} has no map called $bosch")
-                assertEquals("Undefined", textUnder("config-map-row-name-$row"), "$name: $row before it is picked")
+                assertEquals("Not found", textUnder("config-map-row-name-$row"), "$name: $row before it is picked")
                 press("config-map-select-$row")
                 onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement(bosch)
                 waitForTag("map-picker-item-${wanted.first().name}")

@@ -300,7 +300,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForTag("draft-bar")
                 click("draft-create")
                 waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT · From Rev. 0"))
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 val r1 = draftBin(store, carId, 1)
                 waitUntil(timeoutMillis = WAIT_MS) {
                     ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile &&
@@ -434,7 +434,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 // =================================================================
                 click("draft-create")
                 waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("Rev. 2 DRAFT · From Rev. 1"))
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 2 DRAFT from Rev. 1"))
                 val r2 = draftBin(store, carId, 2)
                 waitUntil(timeoutMillis = WAIT_MS) {
                     ReplayHarness.mapSource()?.value?.canonicalFile == r2.canonicalFile &&

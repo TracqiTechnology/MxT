@@ -113,9 +113,6 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
         waitForIdle()
     }
 
-    private fun SkikoComposeUiTest.fieldByLabel(label: String, occurrence: Int = 0) =
-        onAllNodes(hasSetTextAction() and hasText(label, substring = true))[occurrence]
-
     // ── 1. Fueling E85 / ID980 / ID1700x + Offset Slider + Dual Fuel + Dual Injection Pressure Matrix ──
 
     @Test
@@ -531,18 +528,12 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 importOnTool(chooser, listOf(wot1, wot2))
                 awaitAnalysis(584)
 
-                // Open Optimizer Parameters panel
-                click("opt-settings")
-                waitForIdle()
-
                 // 4a. WOT Throttle Angle sweep: 95% must select <= WOT rows than 70%
-                fieldByLabel("Min Throttle Angle").performTextReplacement("95")
-                waitForIdle()
+                setInSetup("setup-min-throttle" to "95")
                 waitUntil(timeoutMillis = WAIT_MS) { exists("opt-analysis-summary") }
                 val wot95 = Regex("""(\d+) WOT""").find(tagText("opt-analysis-summary"))!!.groupValues[1].toInt()
 
-                fieldByLabel("Min Throttle Angle").performTextReplacement("70")
-                waitForIdle()
+                setInSetup("setup-min-throttle" to "70")
                 waitUntil(timeoutMillis = WAIT_MS) {
                     val m = Regex("""(\d+) WOT""").find(tagText("opt-analysis-summary"))
                     m != null && m.groupValues[1].toInt() >= wot95
@@ -551,26 +542,20 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 assertTrue(wot70 >= wot95 && wot95 > 0, "70% TPS ($wot70) must include >= 95% TPS ($wot95)")
 
                 // Restore 80% TPS and sweep MAP Tolerance 20 -> 100 -> 50 mbar
-                fieldByLabel("Min Throttle Angle").performTextReplacement("80")
-                fieldByLabel("MAP Tolerance (mbar)").performTextReplacement("20")
-                waitForIdle()
-                fieldByLabel("MAP Tolerance (mbar)").performTextReplacement("100")
-                waitForIdle()
-                fieldByLabel("MAP Tolerance (mbar)").performTextReplacement("50")
-                waitForIdle()
+                setInSetup("setup-min-throttle" to "80", "setup-map-tolerance" to "20")
+                setInSetup("setup-map-tolerance" to "100")
+                setInSetup("setup-map-tolerance" to "50")
                 awaitAnalysis(584)
 
                 // 4b. KFLDIMX Overhead sweep: write at 5% overhead, then write at 25% overhead
-                fieldByLabel("KFLDIMX Overhead (%)").performTextReplacement("5")
-                waitForIdle()
+                setInSetup("setup-kfldimx-overhead" to "5")
                 waitUntil(timeoutMillis = WAIT_MS) { !exists("opt-export-status") && "kfldimx" in offeredExports() }
                 for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
                 assertEquals(OptimizerW9.written(1), exportSelected(1), "Export KFLDIMX at 5% overhead")
                 val wordsAt5 = List(16 * 8) { u16(r1.readBytes(), KFLDIMX_Z + it * 2) }
 
                 // Changing overhead 5% -> 25% must automatically re-run Optimizer and clear stale write status!
-                fieldByLabel("KFLDIMX Overhead (%)").performTextReplacement("25")
-                waitForIdle()
+                setInSetup("setup-kfldimx-overhead" to "25")
                 waitUntil(timeoutMillis = WAIT_MS) { !exists("opt-export-status") && "kfldimx" in offeredExports() }
                 for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
                 assertEquals(OptimizerW9.written(1), exportSelected(1), "Export KFLDIMX at 25% overhead")

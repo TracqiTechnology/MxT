@@ -44,7 +44,7 @@ class QuickCarStrategyTest {
             )
             override fun startCarFromBin(
                 bin: File, name: String, family: EcuPlatform, definitions: CarDefinitions,
-                profileName: String?, partNumber: String?, setup: CarSetup,
+                profileName: String?, partNumber: String?, setup: CarSetup, profileSource: String?,
             ): Car {
                 started += Started(setup, profileName, family)
                 return Car(id = "c1", customerId = "unfiled", name = name, family = family, createdAt = "2026-12-19T00:00:00Z", setup = setup)
