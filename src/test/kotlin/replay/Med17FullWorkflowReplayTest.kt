@@ -546,6 +546,8 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
                 // ── STEP 9: LDRPID (refusal before edit -> fix -> KFLDRL + KFLDIMX) ──
                 openStep(CalibrationStepId.BOOST_CONTROL)
+                // The boost literals below are the logged rows' means, so they are read as recorded, not at 20 °C.
+                with(LdrpidW4Interactions) { readBoostAsLogged() }
                 if (daza) {
                     // derive_ldrpid_w4.py and derive_ldrpid_pid.py, each WOT file separately.
                     // At 5000 rpm / 95% duty the first log has two positive boost samples,
