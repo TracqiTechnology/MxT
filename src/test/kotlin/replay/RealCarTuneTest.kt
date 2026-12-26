@@ -405,7 +405,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 return
             }
             torqueWrite?.let { (before, after) ->
-                proof.xdf.tables.first { it.name == "KFMI_UM" }.assertFollows(table(CalibrationMapSlot.KFMIOP), before, after, name)
+                val monitor = proof.xdf.tables.first { it.name == "KFMI_UM" }
+                monitor.assertFollows(table(CalibrationMapSlot.KFMIOP), before, after, name)
+                proof.saw("Torque monitor", "KFMI_UM", monitor.z.values(before).flatten().average(), monitor.z.values(after).flatten().average())
             }
             assertTrue(!exists("kfmiop-monitor-warning") || "KFMI_UM" !in textUnder("kfmiop-monitor-warning-text"), "$name: ${textUnder("kfmiop-monitor-warning-text")}")
             if (!exists("torque-timing-pill-torque_monitor")) return
