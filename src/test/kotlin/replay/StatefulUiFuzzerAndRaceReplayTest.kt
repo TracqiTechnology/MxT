@@ -26,6 +26,7 @@ import data.project.draft.DraftCar
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.keepOnly
 import replay.TunerSession404e.allTexts
 import replay.TunerSession404e.sha256
 import support.GatedDispatchers
@@ -482,16 +483,20 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             importOnTool(chooser, listOf(ds1Log1, ds1Log2, ds1Log3), revision = 0)
             // Wait for initial load so Reload link is present
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
-            showView("samples") // holds the "Processed" line the check below looks for
             // Finish R1 while the parse that Reload started is unfinished; then let it end and try to overwrite state!
-            reloadHeldUntil(gate) { finishDraftAndWait("R1 MidParse FT") }
-            assertFalse(
-                exists("fuel-trim-status") && text("fuel-trim-status").contains("Loaded", ignoreCase = true),
-                "RACE BUG: stale Fuel Trim IO callback overwrote 0-log R1 with '${if (exists("fuel-trim-status")) text("fuel-trim-status") else ""}'"
-            )
-            assertFalse(
-                onAllNodes(hasText("Processed ", substring = true)).fetchSemanticsNodes().isNotEmpty(),
-                "RACE BUG: stale Fuel Trim diagnostic banner reappeared on 0-log R1!"
+            // R1 has R0's fueling maps, so without a log of its own it reads R0's three. Supersede that set with one
+            // log while its parse is held: the late parse must not replace that log's analysis.
+            reloadHeldUntil(gate) {
+                finishDraftAndWait("R1 MidParse FT")
+                keepOnly(ds1Log1.name)
+                waitUntil(timeoutMillis = WAIT_MS) {
+                    exists("fuel-trim-status") && text("fuel-trim-status").startsWith("✓ Loaded 1 file(s)")
+                }
+                assertEquals("1 log from Rev. 0", text("tool-logs-label"))
+            }
+            assertTrue(
+                text("fuel-trim-status").startsWith("✓ Loaded 1 file(s)"),
+                "RACE BUG: stale Fuel Trim IO callback replaced the one log's analysis with '${text("fuel-trim-status")}'"
             )
 
             // ── Race B: LDRPID — import DS1 logs on R1 while editing R2, fire Reload and IMMEDIATELY Finish R2 ──
@@ -499,10 +504,18 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.BOOST_CONTROL)
             importOnTool(chooser, listOf(ds1Log2Rev1, ds1Log3Rev1), revision = 1)
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
-            reloadHeldUntil(gate) { finishDraftAndWait("R2 MidParse LDRPID") }
-            assertFalse(
-                exists("ldrpid-nonlinear-root"),
-                "RACE BUG: stale LDRPID IO callback re-populated ldrpid-nonlinear-root on 0-log R2!"
+            // Boost Control pools every revision that agrees, so R2, without a log of its own, reads the earlier ones.
+            // Supersede that set with one log while its parse is held: the late parse must not replace that log's rows.
+            var oneLog = ""
+            reloadHeldUntil(gate) {
+                finishDraftAndWait("R2 MidParse LDRPID")
+                keepOnly(ds1Log2Rev1.name)
+                waitUntil(timeoutMillis = WAIT_MS) { text("tool-logs-label").startsWith("1 log from Rev. 1 · ") }
+                oneLog = text("tool-logs-label")
+            }
+            assertEquals(
+                oneLog, text("tool-logs-label"),
+                "RACE BUG: stale LDRPID IO callback replaced the one log's rows with the superseded set's"
             )
 
             // ── Race C: Optimizer — rapid Reload + Finish R3 mid-analysis ──

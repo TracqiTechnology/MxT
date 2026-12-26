@@ -66,7 +66,7 @@ class LogDetailReplayTest : ReplayTestBase() {
         assertEquals("Imported into this car by you. ECU 8D0907551M · SW 0002 in this log", textUnderTag("log-linked-car-how"))
         assertEquals("Rev. 0", textUnderTag("log-linked-revision-value"))
         assertEquals("Filed into Rev. 0 by you. ME7Logger logs don't say which file was flashed", textUnderTag("log-linked-revision-how"))
-        assertEquals("This car's definitions", textUnderTag("log-linked-definitions-value"))
+        assertEquals("The set Rev. 0 was built with", textUnderTag("log-linked-definitions-value"))
         assertEquals(xdf.name, textUnderTag("log-linked-definitions-how"))
         // The test car has no part number on record: the ECU check says so, in amber. MxT made no other fact here.
         assertEquals("Not checked: this car has no part number on record", textUnderTag("log-linked-car-verdict"))
@@ -94,11 +94,14 @@ class LogDetailReplayTest : ReplayTestBase() {
             awaitTag("log-detail-title")
             assertDetailOfFirstLog(car)
 
-            // Used by: the tools that read all of R0's logs say how many others they read with it.
-            assertEquals("LDRPID — with 2 other logs →", textUnderTag("log-used-by-ldrpid"))
-            assertEquals("Optimizer — with 2 other logs →", textUnderTag("log-used-by-optimizer"))
-            assertEquals("Open loop — with 2 other logs →", textUnderTag("log-used-by-open-loop"))
-            assertEquals("VE Model — with 2 other logs →", textUnderTag("log-used-by-ve-model"))
+            // Used by: the tools that read all of R0's logs state what the log contributed and how many others they read with it.
+            waitUntil(timeoutMillis = 30_000) { textUnderTag("log-used-by-ldrpid") == "LDRPID0 WOT rows · with 2 other logs →" }
+            assertEquals("LDRPID0 WOT rows · with 2 other logs →", textUnderTag("log-used-by-ldrpid"))
+            // This log has plsol and no pssol_w, which the Optimizer cannot read without; its 60 rows are all Open loop claims.
+            assertEquals("OptimizerNo pssol_w · with 2 other logs →", textUnderTag("log-used-by-optimizer"))
+            assertEquals("Open loop60 rows read · with 2 other logs →", textUnderTag("log-used-by-open-loop"))
+            // VE Model reads it through the Alpha-N reader, which needs no requested pressure.
+            assertEquals("VE Model60 rows read · with 2 other logs →", textUnderTag("log-used-by-ve-model"))
 
             // Raw header and signals: the file's own text.
             onNodeWithTag("log-detail-raw-toggle").performClick()
@@ -275,7 +278,8 @@ class LogDetailReplayTest : ReplayTestBase() {
             waitUntil(timeoutMillis = 30_000) { textUnderTag("log-detail-title") == logs[0].name }
             assertEquals("ECU in the log is this car's", textUnderTag("log-linked-car-verdict"))
             assertEquals("lime", markUnderTag("log-linked-car-dot"))
-            assertEquals("LDRPID →", textUnderTag("log-used-by-ldrpid"))
+            waitUntil(timeoutMillis = 30_000) { textUnderTag("log-used-by-ldrpid") == "LDRPID0 WOT rows →" }
+            assertEquals("LDRPID0 WOT rows →", textUnderTag("log-used-by-ldrpid"))
 
             // The default "N logs from R0" leaves the MED9 log out; Change logs lists it, not ticked, with the reason.
             onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }
@@ -459,7 +463,7 @@ class LogDetailReplayTest : ReplayTestBase() {
     private class Ds1Screen(
         val carVerdict: String?, val carMark: String?, val carDot: String?,
         val revisionValue: String?, val revisionVerdict: String?, val revisionMark: String?, val revisionDot: String?,
-        val banner: String?, val screen: String,
+        val banner: String?, val addRevisionButton: String?, val screen: String,
     )
 
     private fun ds1Screen(prepare: (LogsCar, Ds1Facts, File) -> Unit, vin: String?): Ds1Screen {
@@ -483,7 +487,11 @@ class LogDetailReplayTest : ReplayTestBase() {
                     textUnderTag("log-linked-car-verdict"), markUnderTag("log-linked-car-verdict"), markUnderTag("log-linked-car-dot"),
                     textUnderTag("log-linked-revision-value"), textUnderTag("log-linked-revision-verdict"),
                     markUnderTag("log-linked-revision-value") ?: markUnderTag("log-linked-revision-verdict"), markUnderTag("log-linked-revision-dot"),
-                    textUnderTag("log-detail-banner-text"), screenText(),
+                    textUnderTag("log-detail-banner-text"),
+                    // The merged node's own text: the button draws its label in capitals under it.
+                    onAllNodesWithTag("log-detail-add-revision").fetchSemanticsNodes().firstOrNull()
+                        ?.config?.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text,
+                    screenText(),
                 )
             }
             out!!
@@ -531,6 +539,7 @@ class LogDetailReplayTest : ReplayTestBase() {
         assertEquals("coral", none.revisionMark)
         assertEquals("coral", none.revisionDot)
         assertEquals("Last-flashed file's name isn't one of this car's revisions", none.banner)
+        assertEquals("Add file as Rev. 1", none.addRevisionButton)
 
         val several = ds1Screen({ car, f, bin -> nameRevisions(car, bin, f.flashBase, second = true, namedNumbers = setOf(0, 1)) }, vin = null)
         assertEquals("Unknown: the name matches Rev. 0 and Rev. 1", several.revisionValue)

@@ -201,7 +201,13 @@ fun mxTStoreAppModule(
         val ctrl = get<AppProjectController>()
         StoreDraftRepository(ctrl.draftService, ctrl.logStore)
     }
-    single<CarLogLibraryRepository> { StoreCarLogLibraryRepository(get<AppProjectController>()) } onClose {
+    single<CarLogLibraryRepository> {
+        StoreCarLogLibraryRepository(
+            controller = get<AppProjectController>(),
+            dispatchers = get(),
+            calibrationState = { get<StoreCalibrationRepository>().state },
+        )
+    } onClose {
         (it as? StoreCarLogLibraryRepository)?.close()
     }
     single { LoggerConnections() }

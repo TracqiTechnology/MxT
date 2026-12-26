@@ -1,18 +1,30 @@
 package ui.screens.logs
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,40 +33,80 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import data.logs.ImportResult
+import data.logs.LogChannelCheck
 import data.logs.LogKind
-import data.logs.LogPolicy
+import data.logs.LogScope
 import data.logs.LogVerdicts
+import data.logs.RevisionLogStore
+import data.logs.StoredLog
 import data.logs.Tone
+import data.logs.summary
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
-import ecu.api.EcuLogAdapter.LogConsumer
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
-import ecu.registry.EcuModules
-import data.logs.StoredLog
-import data.logs.summary
 import data.project.Car
 import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberCarLogLibrary
 import domain.math.map.Map3d
 import domain.port.CarLogLibraryRepository
+import ecu.api.EcuLogAdapter.LogConsumer
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ecu.registry.EcuModules
 import ui.components.LocalFileChooser
+import ui.components.tq.Plate
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqLink
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqQuietLink
+import ui.components.tq.TqTableRowDivider
+import ui.components.tq.tqFocusRing
 import ui.navigation.CarSection
 import ui.navigation.DUAL_INJECTION_VIEW
 import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState
-import ui.screens.projects.LinkText
-import ui.screens.projects.ProjectType
-import ui.screens.projects.projectColors
+import ui.theme.TqTheme
 import java.io.File
 
-/** The logs a tool reads right now: "3 logs from Rev. 0". */
+/** Why a revision with eligible logs is excluded from a multi-revision tool's selection. */
+enum class ExclusionReason {
+    BOOST_DIFFERS,
+    FUEL_DIFFERS,
+    /** Logged at the other pressure scale: a 5120 sensor's halved signals against full ones. */
+    SCALE_DIFFERS,
+    LEFT_OUT,
+}
+
+data class ExcludedRevision(
+    val number: Int,
+    val reason: ExclusionReason,
+)
+
+private const val READING_LOGS = "Reading logs…"
+
+/** The logs a tool reads right now: "3 logs from Rev. 326" or "55 logs · 8 revisions". */
 class ToolLogs internal constructor(
     val car: Car,
     val tool: String,
@@ -66,7 +118,7 @@ class ToolLogs internal constructor(
     /** Every log of the car of a kind this tool reads, by revision. */
     internal val available: Map<Int, List<StoredLog>>,
     val customised: Boolean,
-    /** The tool reads one log: with several in the default revision none is read until one is picked. */
+    /** The tool reads one log: with several in the default scope none is read until one is picked. */
     val single: Boolean = false,
     /** The tool reads the logs of every revision unless the user picked some. */
     val everyRevision: Boolean = false,
@@ -78,7 +130,31 @@ class ToolLogs internal constructor(
     internal val unread: List<StoredLog> = emptyList(),
     /** The logs of the default revision this tool reads by kind but that name another ECU than the car's: not read unless ticked. */
     internal val otherEcu: List<StoredLog> = emptyList(),
+    /** Default revision-pooling scope of this tool. */
+    val scope: LogScope = LogScope.THIS_REVISION,
+    /** Revisions with eligible logs left out of [logs] on multi-revision scopes. */
+    val excludedRevisions: List<ExcludedRevision> = emptyList(),
+    /** Auto-exclusion reasons (`BOOST_DIFFERS` / `FUEL_DIFFERS` / `SCALE_DIFFERS`) keyed by revision number for dialog badges. */
+    internal val revisionExclusionReasons: Map<Int, ExclusionReason> = emptyMap(),
+    /** Missing channels per selected log, aggregated as `(channelName, missingLogCount)`. */
+    val missingChannelCounts: List<Pair<String, Int>> = emptyList(),
+    /** Missing channels per available log id, for per-log flags in `ChangeLogsDialog`. */
+    val missingChannelsByLogId: Map<String, List<String>> = emptyMap(),
+    /** The ids this tool would pick automatically when no manual `ToolLogChoice` is active. */
+    internal val defaultPickedIds: Set<String> = emptySet(),
+    /** Count of eligible logs in the default scope (for single-log "Pick one of ..." wording). */
+    private val defaultEligibleCount: Int = 0,
     private val onReload: () -> Unit = {},
+    /** The revision the pooling compares with: the one on the car, else [defaultRevision]. */
+    val referenceRevision: Int? = null,
+    /** Revisions whose fueling maps are byte-identical to [referenceRevision]'s, itself included. */
+    val sameFuelRevisions: Set<Int> = emptySet(),
+    /** Revisions still being read before the pool is known; 0 when nothing is waited for. */
+    val pendingRevisions: Int = 0,
+    /** Log files are still being read, so [logs] may not be all of them. */
+    val readingFiles: Boolean = false,
+    /** How many logs a single-log tool could take of the default revision; 0 when that revision is not pooled. */
+    private val ownEligibleCount: Int = 0,
 ) {
     fun reload() = onReload()
 
@@ -93,6 +169,19 @@ class ToolLogs internal constructor(
     /** Changes whenever the set of logs read (or any of their bytes) changes; screens reload on it. */
     val signature: String get() = reloads.toString() + "#" + logs.joinToString("|") { it.id + ":" + it.sha256 }
 
+    /** Inline warning badges shown beside the logs summary ("Rev. 312 left out", "5 without tans"). */
+    val leftOutBadges: List<String>
+        get() = buildList {
+            if (excludedRevisions.size == 1) {
+                add("${revLabel(excludedRevisions.single().number)} left out")
+            } else if (excludedRevisions.size > 1) {
+                add("${excludedRevisions.size} revisions left out")
+            }
+            for ((channel, count) in missingChannelCounts) {
+                add("$count without $channel")
+            }
+        }
+
     /** "zeitronix.csv (Zeitronix)", at most three files. */
     private fun unreadNames(): String =
         unread.take(3).joinToString(", ") { "${it.name} (${it.facts.kind.label})" } +
@@ -103,19 +192,24 @@ class ToolLogs internal constructor(
             val revisions = logs.map { it.revision }.distinct().sorted()
             val n = logs.size
             val noun = if (n == 1) "log" else "logs"
-            val waiting = defaultRevision?.let { available[it].orEmpty().count { log -> !LogVerdicts.otherEcu(car, log.facts) } } ?: 0
+            val waiting = defaultEligibleCount
             val where = defaultRevision?.let(::revLabel) ?: "this car"
             return when {
-                revisions.isEmpty() && single && waiting > 1 -> "Pick one of $where's $waiting logs"
+                revisions.isEmpty() && readingFiles -> READING_LOGS
+                revisions.isEmpty() && single && ownEligibleCount > 1 -> "Pick one of $where's $ownEligibleCount logs"
+                revisions.isEmpty() && single && waiting > 1 -> "Pick one of $waiting logs"
                 revisions.isEmpty() && unread.isNotEmpty() ->
                     "No logs in $where that $toolLabel reads. Not read: ${unreadNames()}. " +
                         "$toolLabel reads ${kinds.joinToString(", ") { it.label }}."
                 revisions.isEmpty() && otherEcu.isNotEmpty() ->
                     "No logs in $where for this car's ECU. Not read: " +
                         otherEcu.take(3).joinToString(", ") { it.name } + " (${LogVerdicts.OTHER_ECU})"
-                revisions.isEmpty() && everyRevision && defaultRevision != null -> "No ${kinds.joinToString(" or ") { it.label }} logs yet"
-                revisions.isEmpty() -> defaultRevision?.let { "No logs in ${revLabel(it)} yet" } ?: "No revision to read logs from"
-                else -> "$n $noun from ${revisions.joinToString(", ") { revLabel(it) }}"
+                revisions.isEmpty() && available.values.any { it.isNotEmpty() } -> "No logs selected"
+                revisions.isEmpty() && defaultRevision == null -> "No revision to read logs from"
+                revisions.isEmpty() && everyRevision -> "No ${kinds.joinToString(" or ") { it.label }} logs yet"
+                revisions.isEmpty() -> "No logs yet"
+                revisions.size == 1 -> "$n $noun from ${revLabel(revisions.single())}"
+                else -> "$n $noun · ${revisions.size} revisions"
             }
         }
 }
@@ -127,24 +221,30 @@ enum class LogTool(
     val consumer: LogConsumer,
     /** The tool reads one log, not all of a revision's (Dual Injection's PFI log). */
     val single: Boolean = false,
-    /** The tool reads its logs from every revision: a wideband log says nothing about the BIN it was recorded on. */
-    val everyRevision: Boolean = false,
+    /** The revisions the tool reads from until the user picks; see [scope] with a family for the one that differs. */
+    val scope: LogScope = LogScope.THIS_REVISION,
+    /** The tool's reader merges its files and takes one pressure scale for them all, so it pools one scale only. */
+    val oneScale: Boolean = false,
 ) {
-    LDRPID("ldrpid", "LDRPID", LogConsumer.LDRPID),
+    LDRPID("ldrpid", "LDRPID", LogConsumer.LDRPID, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
     OPTIMIZER("optimizer", "Optimizer", LogConsumer.OPTIMIZER),
-    VE_MODEL("ve-model", "VE Model", LogConsumer.OPTIMIZER),
-    FUEL_TRIM("fuel-trim", "Fuel trim", LogConsumer.FUEL_TRIM),
-    PLSOL("plsol", "PLSOL", LogConsumer.PLSOL),
+    VE_MODEL("ve-model", "VE Model", LogConsumer.OPTIMIZER, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
+    FUEL_TRIM("fuel-trim", "Fuel trim", LogConsumer.FUEL_TRIM, scope = LogScope.SINCE_FUEL_CHANGE),
+    PLSOL("plsol", "PLSOL", LogConsumer.PLSOL, scope = LogScope.AGREEING_REVISIONS),
     CLOSED_LOOP("closed-loop", "Closed loop", LogConsumer.CLOSED_LOOP),
     OPEN_LOOP("open-loop", "Open loop", LogConsumer.OPEN_LOOP),
-    OPEN_LOOP_AFR("open-loop-afr", "Open loop (Zeitronix)", LogConsumer.OPEN_LOOP_AFR, everyRevision = true),
-    KFVPDKSD("kfvpdksd", "KFVPDKSD/E", LogConsumer.KFVPDKSD),
+    // A wideband log says nothing about the BIN it was recorded on.
+    OPEN_LOOP_AFR("open-loop-afr", "Open loop (Zeitronix)", LogConsumer.OPEN_LOOP_AFR, scope = LogScope.EVERY_REVISION),
+    KFVPDKSD("kfvpdksd", "KFVPDKSD/E", LogConsumer.KFVPDKSD, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
     WDKUGDN("wdkugdn", "WDKUGDN", LogConsumer.WDKUGDN),
-    DUAL_INJECTION("dual-injection", "Dual injection", LogConsumer.DUAL_INJECTION, single = true),
+    DUAL_INJECTION("dual-injection", "Dual injection", LogConsumer.DUAL_INJECTION, single = true, scope = LogScope.SINCE_FUEL_CHANGE),
     FKKVS("fkkvs", "FKKVS Linearization", LogConsumer.FKKVS),
     KFZW("kfzw", "KFZW Knock Overlay", LogConsumer.KFZW_KNOCK),
-    INTAKE_TEMP("intake-temp", "Intake temperature", LogConsumer.INTAKE_TEMP),
+    INTAKE_TEMP("intake-temp", "Intake temperature", LogConsumer.INTAKE_TEMP, scope = LogScope.AGREEING_REVISIONS),
     SIMULATOR("simulator", "Simulate", LogConsumer.SIMULATOR);
+
+    /** The tool reads the logs of every revision unless the user picked some. */
+    val everyRevision: Boolean get() = scope == LogScope.EVERY_REVISION
 
     fun appliesTo(family: EcuPlatform): Boolean {
         val module = EcuModules.forPlatform(family)
@@ -156,6 +256,14 @@ enum class LogTool(
     /** The kinds this tool's parser reads for a car of [family]: delegated to the family's [ecu.api.EcuLogAdapter]. */
     fun kinds(family: EcuPlatform): Set<LogKind> =
         EcuModules.forPlatform(family).logs.supportedLogKinds(consumer)
+
+    /** [scope] on [family]: Boost Request follows the fuel maps where they are map-switched (MED17). */
+    fun scope(family: EcuPlatform): LogScope =
+        if (this == PLSOL && EcuModules.forPlatform(family).workflow.capabilities.hasDs1FlexMapSwitch) {
+            LogScope.SINCE_FUEL_CHANGE
+        } else {
+            scope
+        }
 
     /** The calibration step where this tool lives, or null when it lives in Simulate. */
     fun step(): CalibrationStepId? = when (this) {
@@ -202,25 +310,117 @@ fun resolveToolLogs(
     tool: LogTool,
     logLibrary: CarLogLibraryRepository,
 ): ToolLogs {
+    val scope = tool.scope(car.family)
+
     val kinds = tool.kinds(car.family)
     val default = logLibrary.defaultRevision(car)?.number
     val choice = logLibrary.getChoice(car.id, tool.key)?.takeIf { it.defaultRevision == default }
-    val all = logLibrary.listCar(car).mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
-    // A log that names another ECU than the car's is the car's, but no tool reads it until the user ticks it.
-    val ofThisEcu = default?.let { all[it] }.orEmpty().filterNot { LogVerdicts.otherEcu(car, it.facts) }
-    val selected = when {
-        choice != null -> all.values.flatten().filter { it.id in choice.ids }
-        tool.single -> ofThisEcu.takeIf { it.size == 1 }.orEmpty()
-        tool.everyRevision -> all.toSortedMap().values.flatten().filterNot { LogVerdicts.otherEcu(car, it.facts) }
-        else -> ofThisEcu
+    val listing = logLibrary.listCarCached(car)
+    val all = listing.byRevision.mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
+    val sameEcuByRev = all.mapValues { (_, list) -> list.filterNot { LogVerdicts.otherEcu(car, it.facts) } }
+
+    val snapshot = logLibrary.analysisSnapshot(car)
+
+    val autoExclusionReasons = LinkedHashMap<Int, ExclusionReason>()
+    val defaultRevisions: Set<Int> = when (scope) {
+        LogScope.THIS_REVISION -> setOfNotNull(default)
+        LogScope.EVERY_REVISION -> sameEcuByRev.keys
+        LogScope.AGREEING_REVISIONS -> {
+            if (!snapshot.ready) {
+                setOfNotNull(default)
+            } else {
+                val differs = snapshot.boostDiffersRevisions
+                for (rev in differs) {
+                    if (sameEcuByRev[rev].orEmpty().isNotEmpty()) {
+                        autoExclusionReasons[rev] = ExclusionReason.BOOST_DIFFERS
+                    }
+                }
+                val otherScale =
+                    if (tool.oneScale) otherScaleRevisions(car, default, sameEcuByRev, snapshot.halfScale) else emptySet()
+                for (rev in otherScale) autoExclusionReasons.putIfAbsent(rev, ExclusionReason.SCALE_DIFFERS)
+                // Logs filed before the car had a BIN belong to no revision: nothing says they agree.
+                sameEcuByRev.keys
+                    .filter { it != RevisionLogStore.UNASSIGNED_REVISION && it !in differs && it !in otherScale }
+                    .toSet()
+            }
+        }
+        LogScope.SINCE_FUEL_CHANGE -> {
+            val agreeing = if (snapshot.ready) snapshot.fuelAgreeingRevisions else null
+            if (agreeing == null) {
+                setOfNotNull(default)
+            } else {
+                for (rev in sameEcuByRev.keys) {
+                    if (rev !in agreeing && sameEcuByRev[rev].orEmpty().isNotEmpty()) {
+                        autoExclusionReasons[rev] = ExclusionReason.FUEL_DIFFERS
+                    }
+                }
+                sameEcuByRev.keys.filter { it in agreeing }.toSet()
+            }
+        }
     }
+
+    val defaultEligibleLogs = all.toSortedMap()
+        .filterKeys { it in defaultRevisions }
+        .values
+        .flatten()
+        .filterNot { LogVerdicts.otherEcu(car, it.facts) }
+    // A single-log tool reads the default revision's only log, else the only log of its pool; never one outside it.
+    val own = default?.takeIf { it in defaultRevisions }?.let { sameEcuByRev[it] }.orEmpty()
+    val defaultLogs = if (!tool.single) {
+        defaultEligibleLogs
+    } else {
+        own.ifEmpty { defaultEligibleLogs }.takeIf { it.size == 1 }.orEmpty()
+    }
+    val defaultPickedIds = defaultLogs.map { it.id }.toSet()
+
+    val selected = if (choice != null) all.toSortedMap().values.flatten().filter { it.id in choice.ids } else defaultLogs
+    val selectedIds = selected.mapTo(HashSet()) { it.id }
+
+    // A single-log tool reads one log whatever the scope, and before the analysis is in nothing is left out yet.
+    val pooled = scope == LogScope.AGREEING_REVISIONS || scope == LogScope.SINCE_FUEL_CHANGE
+    val excludedRevisions: List<ExcludedRevision> = if (pooled && !tool.single && (choice != null || snapshot.ready)) {
+        sameEcuByRev.entries
+            .filter { (rev, list) -> rev != RevisionLogStore.UNASSIGNED_REVISION && list.isNotEmpty() && list.none { it.id in selectedIds } }
+            .sortedByDescending { it.key }
+            .map { (rev, _) -> ExcludedRevision(rev, autoExclusionReasons[rev] ?: ExclusionReason.LEFT_OUT) }
+    } else {
+        emptyList()
+    }
+
+    val missingByLogId = LinkedHashMap<String, List<String>>()
+    for ((_, revLogs) in all) {
+        for (log in revLogs) {
+            val missing = if (tool == LogTool.VE_MODEL) {
+                LogChannelCheck.missingVeModelChannels(car, log)
+            } else {
+                LogChannelCheck.missingChannels(car, tool.consumer, log)
+            }
+            if (missing.isNotEmpty()) missingByLogId[log.id] = missing
+        }
+    }
+
+    val missingCountMap = LinkedHashMap<String, Int>()
+    for (log in selected) {
+        for (ch in missingByLogId[log.id].orEmpty()) {
+            missingCountMap[ch] = (missingCountMap[ch] ?: 0) + 1
+        }
+    }
+    val missingChannelCounts = missingCountMap.entries.map { it.key to it.value }
+
     val otherEcu = default?.let { all[it] }.orEmpty().filter { LogVerdicts.otherEcu(car, it.facts) }
-    // A log of a kind none of this screen's tools reads (a Zeitronix export on KFVPDKSD) is still the car's: say so.
+    val reference = logLibrary.onTheCar(car)?.number ?: default
+    val waiting = scope == LogScope.AGREEING_REVISIONS && !snapshot.ready ||
+        scope == LogScope.SINCE_FUEL_CHANGE && (!snapshot.ready || snapshot.definitionsPending)
+    val withLogs = sameEcuByRev.filter { (rev, list) -> rev != RevisionLogStore.UNASSIGNED_REVISION && list.isNotEmpty() }.keys
+    // Nothing to wait for when no other revision has a log to add.
+    val pendingRevisions = if (choice == null && waiting && withLogs.any { it != default }) withLogs.size else 0
+
     val screenKinds = LogTool.entries
         .filter { it == tool || (tool.step() != null && it.step() == tool.step()) }
         .filter { it.appliesTo(car.family) }
         .flatMapTo(HashSet()) { it.kinds(car.family) }
-    val unread = default?.let { rev -> logLibrary.list(car.id, rev).filter { it.facts.kind !in screenKinds } }.orEmpty()
+    val unread = default?.let { listing.byRevision[it] }.orEmpty().filter { it.facts.kind !in screenKinds }
+
     return ToolLogs(
         car = car,
         tool = tool.key,
@@ -235,8 +435,38 @@ fun resolveToolLogs(
         toolLabel = tool.label,
         unread = unread,
         otherEcu = otherEcu,
+        scope = scope,
+        excludedRevisions = excludedRevisions,
+        revisionExclusionReasons = autoExclusionReasons,
+        missingChannelCounts = missingChannelCounts,
+        missingChannelsByLogId = missingByLogId,
+        defaultPickedIds = defaultPickedIds,
+        defaultEligibleCount = defaultEligibleLogs.size,
         onReload = { logLibrary.bumpReload(car.id, tool.key) },
+        referenceRevision = reference,
+        sameFuelRevisions = snapshot.fuelAgreeingRevisions.orEmpty() + listOfNotNull(reference),
+        pendingRevisions = pendingRevisions,
+        readingFiles = listing.unread.isNotEmpty(),
+        ownEligibleCount = own.size,
     )
+}
+
+/**
+ * The revisions with a log at another pressure scale than [default]'s. A scale is what the files themselves tell
+ * ([halfScale]); a revision whose files do not tell has its 5120 setting's.
+ */
+private fun otherScaleRevisions(
+    car: Car,
+    default: Int?,
+    logsByRevision: Map<Int, List<StoredLog>>,
+    halfScale: Map<String, Boolean>,
+): Set<Int> {
+    val own = default?.let { logsByRevision[it] }.orEmpty().mapNotNull { halfScale[it.id] }
+    val half = if (own.isEmpty()) car.hack5120For(default) else own.count { it } * 2 > own.size
+    return logsByRevision.filter { (revision, logs) ->
+        revision != default && logs.isNotEmpty() &&
+            logs.mapNotNull { halfScale[it.id] }.ifEmpty { listOf(car.hack5120For(revision)) }.any { it != half }
+    }.keys
 }
 
 /** [rememberToolLogs] for [tool] with the kinds it reads for the open car's family. */
@@ -256,12 +486,14 @@ fun rememberToolLogs(tool: LogTool): ToolLogs? {
 }
 
 /**
- * "3 logs from Rev. 0 · <facts>" and the "Change logs" link. With no log in the default revision it says so and
- * offers the import. [facts] is only what the tool itself computed from the logs it loaded.
+ * "3 logs from Rev. 326 · <facts>" or "55 logs · 8 revisions" plus what was left out and why
+ * ("Rev. 312 left out", "5 without tans"). Clicking the summary or "Change logs" opens [ChangeLogsDialog];
+ * "Import logs into Rev. n…" stays beside it.
  */
 @Composable
 fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = null) {
-    val c = projectColors()
+    val colors = TqTheme.colors
+    val typo = TqTheme.typography
     val logLibrary = rememberCarLogLibrary()
     var changing by remember { mutableStateOf(false) }
     val chooser = LocalFileChooser.current
@@ -270,6 +502,7 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
     val revision = logs.defaultRevision
     // Open Loop shows two bars (ME7 log, Zeitronix log): the second has its own tags.
     val tag = if (logs.tool == LogTool.OPEN_LOOP_AFR.key) "tool-logs-afr" else "tool-logs"
+    val hasAnyAvailable = logs.logs.isNotEmpty() || logs.available.values.any { it.isNotEmpty() }
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FlowRow(
@@ -277,13 +510,92 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
             verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                logs.label + (facts?.let { " · $it" } ?: ""),
-                style = ProjectType.body(), color = c.text,
-                modifier = Modifier.testTag("$tag-label"),
-            )
-            if (logs.logs.isNotEmpty() || logs.available.values.any { it.isNotEmpty() }) {
-                LinkText("Change logs", { changing = true }, Modifier.testTag("$tag-change"))
+            val summaryText = logs.label + (facts?.let { " · $it" } ?: "")
+            if (hasAnyAvailable) {
+                val summaryInteraction = remember { MutableInteractionSource() }
+                val summaryHovered by summaryInteraction.collectIsHoveredAsState()
+                val summaryFocused by summaryInteraction.collectIsFocusedAsState()
+                Box(
+                    modifier = Modifier
+                        .testTag("$tag-label")
+                        .heightIn(min = 24.dp)
+                        .tqFocusRing(focused = summaryFocused, color = colors.text, cornerRadius = 4.dp)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = summaryInteraction,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = { changing = true },
+                        )
+                        .padding(vertical = 2.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = summaryText,
+                        style = typo.bodyMedium,
+                        color = if (summaryHovered) colors.text else colors.text2,
+                    )
+                }
+            } else {
+                Text(
+                    text = summaryText,
+                    style = typo.bodyMedium,
+                    color = colors.text2,
+                    modifier = Modifier.testTag("$tag-label"),
+                )
+            }
+
+            // With no log to show yet, the summary itself says the files are being read.
+            val pending = when {
+                logs.readingFiles -> READING_LOGS.takeIf { logs.logs.isNotEmpty() }
+                logs.pendingRevisions > 0 ->
+                    "Reading ${logs.pendingRevisions} ${if (logs.pendingRevisions == 1) "revision" else "revisions"}…"
+                else -> null
+            }
+            if (pending != null) {
+                Text(
+                    text = pending,
+                    style = typo.bodySmall,
+                    color = colors.text3,
+                    modifier = Modifier.testTag("$tag-pending"),
+                )
+            }
+
+            logs.leftOutBadges.forEachIndexed { idx, badge ->
+                val warnInteraction = remember { MutableInteractionSource() }
+                val warnHovered by warnInteraction.collectIsHoveredAsState()
+                val warnFocused by warnInteraction.collectIsFocusedAsState()
+                Row(
+                    modifier = Modifier
+                        .testTag("$tag-warning-$idx")
+                        .heightIn(min = 24.dp)
+                        .tqFocusRing(focused = warnFocused, color = colors.text, cornerRadius = 4.dp)
+                        .then(if (hasAnyAvailable) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                        .then(
+                            if (hasAnyAvailable) {
+                                Modifier.clickable(
+                                    interactionSource = warnInteraction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = { changing = true },
+                                )
+                            } else Modifier
+                        )
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StatusDot(StatusKind.Warn, size = 7.dp)
+                    Text(
+                        text = badge,
+                        style = typo.bodySmall,
+                        color = if (warnHovered && hasAnyAvailable) colors.text else colors.text2,
+                    )
+                }
+            }
+
+            if (hasAnyAvailable) {
+                TqLink("Change logs", onClick = { changing = true }, modifier = Modifier.testTag("$tag-change"))
             }
             if (revision != null) {
                 val import = {
@@ -293,22 +605,30 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
                         importMessages = results.map { it.summary(revision) }
                     }
                 }
-                // With nothing to read yet, importing is the one thing to do here: the bar's filled action.
-                if (logs.logs.isEmpty() && logs.available.values.all { it.isEmpty() }) {
-                    TqPrimaryButton("Import logs into ${revLabel(revision)}…", onClick = import, small = true, modifier = Modifier.testTag("$tag-import"))
+                if (!hasAnyAvailable) {
+                    TqPrimaryButton(
+                        text = "Import logs into ${revLabel(revision)}…",
+                        onClick = import,
+                        small = true,
+                        modifier = Modifier.testTag("$tag-import"),
+                    )
                 } else {
-                    LinkText("Import logs into ${revLabel(revision)}…", import, Modifier.testTag("$tag-import"))
+                    TqLink(
+                        text = "Import logs into ${revLabel(revision)}…",
+                        onClick = import,
+                        modifier = Modifier.testTag("$tag-import"),
+                    )
                 }
             }
             if (logs.logs.isNotEmpty()) {
-                LinkText("Reload", { logs.reload() }, Modifier.testTag("$tag-reload"))
+                TqQuietLink("Reload", onClick = { logs.reload() }, modifier = Modifier.testTag("$tag-reload"))
             }
             if (logs.logs.isEmpty() && nav != null) {
-                LinkText("Open Logger", { nav.openCarSection(CarSection.Logger) }, Modifier.testTag("$tag-open-logger"))
+                TqLink("Open Logger", onClick = { nav.openCarSection(CarSection.Logger) }, modifier = Modifier.testTag("$tag-open-logger"))
             }
         }
         importMessages.forEach {
-            Text(it, style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("$tag-import-result"))
+            Text(it, style = typo.bodySmall, color = colors.text2, modifier = Modifier.testTag("$tag-import-result"))
         }
     }
 
@@ -331,7 +651,9 @@ internal fun importInto(
     val results = logLibrary.import(logs.car, revision, files)
     val choice = logLibrary.getChoice(logs.car.id, logs.tool)
     if (choice != null && !logs.single) {
-        val added = results.filterIsInstance<ImportResult.Imported>().filterNot { LogVerdicts.otherEcu(logs.car, it.log.facts) }.map { it.log.id }
+        val added = results.filterIsInstance<ImportResult.Imported>()
+            .filterNot { LogVerdicts.otherEcu(logs.car, it.log.facts) }
+            .map { it.log.id }
         logLibrary.setChoice(logs.car.id, logs.tool, choice.copy(ids = choice.ids + added))
     }
     return results
@@ -339,110 +661,482 @@ internal fun importInto(
 
 @Composable
 internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
-    val c = projectColors()
+    val colors = TqTheme.colors
+    val typo = TqTheme.typography
     val nav = LocalNavigationState.current
     val chooser = LocalFileChooser.current
     val logLibrary = rememberCarLogLibrary()
-    var picked by remember { mutableStateOf(logs.logs.map { it.id }.toSet()) }
+    // What the tool reads now, which grows while revisions are still being read, with the user's own ticks over it.
+    val current = logs.logs.map { it.id }.toSet()
+    var ticks by remember { mutableStateOf(emptyMap<String, Boolean>()) }
+    val ticked = ticks.filterValues { it }.keys
+    // A single-log tool's pick replaces what it would read.
+    val picked = if (logs.single && ticks.isNotEmpty()) ticked else current.filter { ticks[it] != false }.toSet() + ticked
+    fun pick(next: Set<String>) {
+        ticks = ticks + (next - picked).associateWith { true } + (picked - next).associateWith { false }
+    }
     var messages by remember { mutableStateOf<List<String>>(emptyList()) }
     val changes by logLibrary.changes.collectAsState()
     val car = logs.car
+
     // Re-read after an import made inside the dialog.
-    val listing = remember(changes) {
-        logLibrary.listCar(car).mapValues { (_, v) -> v.filter { it.facts.kind in logs.kinds } }
+    val listing = remember(changes, car, logs.kinds) {
+        logLibrary.listCarCached(car).byRevision.mapValues { (_, v) -> v.filter { it.facts.kind in logs.kinds } }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Change logs") },
-        text = {
-            Column(
-                Modifier.widthIn(min = 460.dp, max = 640.dp).heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                car.revisions.sortedByDescending { it.number }.forEach { rev ->
-                    val revLogs = listing[rev.number].orEmpty()
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            "${revLabel(rev.number)} · ${rev.name}", style = ProjectType.title(), color = c.text,
-                            modifier = Modifier.weight(1f),
-                        )
-                        LinkText("Import logs into ${revLabel(rev.number)}…", {
-                            val files = chooser.openMultiple("Import logs into ${revLabel(rev.number)}")
-                            if (files.isNotEmpty()) {
-                                val results = logLibrary.import(car, rev.number, files)
-                                messages = results.map { it.summary(rev.number) }
-                                if (!logs.single) {
-                                    picked = picked + results.filterIsInstance<ImportResult.Imported>()
-                                        .filterNot { LogVerdicts.otherEcu(car, it.log.facts) }.map { it.log.id }
-                                }
-                            }
-                        }, Modifier.testTag("change-logs-import-${rev.number}"))
-                    }
-                    if (revLogs.isEmpty()) {
-                        Text("No logs", style = ProjectType.small(), color = c.text3)
-                    }
-                    revLogs.forEach { log ->
-                        Row(
-                            Modifier.fillMaxWidth().testTag("change-logs-row-${log.id}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(
-                                checked = log.id in picked,
-                                onCheckedChange = { on ->
-                                    picked = when {
-                                        !on -> picked - log.id
-                                        logs.single -> setOf(log.id)
-                                        else -> picked + log.id
-                                    }
-                                },
-                                modifier = Modifier.testTag("change-logs-check-${log.id}"),
-                            )
-                            Column(Modifier.weight(1f)) {
-                                Text(log.name, style = ProjectType.mono(), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(logLine(log), style = ProjectType.small(), color = c.text2)
-                                if (LogVerdicts.otherEcu(car, log.facts)) {
-                                    Text(
-                                        LogVerdicts.OTHER_ECU, style = ProjectType.small(), color = verdictColor(Tone.BAD),
-                                        modifier = Modifier.testTag("change-logs-other-ecu-${log.id}").marked(Tone.BAD),
-                                    )
-                                }
-                            }
-                            if (nav != null) {
-                                LinkText("Details", {
-                                    onDismiss()
-                                    nav.openCarSection(CarSection.LogDetail(log.id))
-                                }, Modifier.testTag("change-logs-detail-${log.id}"))
-                            }
+    val allRevsDesc = remember(car.revisions) { car.revisions.sortedByDescending { it.number } }
+    val visibleRevisions = remember(allRevsDesc, listing, logs.defaultRevision) {
+        val withLogs = allRevsDesc.filter { listing[it.number].orEmpty().isNotEmpty() }
+        if (withLogs.isNotEmpty()) withLogs
+        else listOfNotNull(allRevsDesc.firstOrNull { it.number == logs.defaultRevision } ?: allRevsDesc.firstOrNull())
+    }
+
+    // Initial expansion: expand single-revision dialogs, partially ticked revisions, or unpicked single-log tools.
+    var expandedRevs by remember {
+        mutableStateOf(
+            buildSet {
+                if (visibleRevisions.size == 1) {
+                    add(visibleRevisions.single().number)
+                } else {
+                    for (rev in visibleRevisions) {
+                        val revLogs = listing[rev.number].orEmpty()
+                        val tickedInRev = revLogs.count { it.id in picked }
+                        if ((tickedInRev in 1 until revLogs.size) || (logs.single && picked.isEmpty())) {
+                            add(rev.number)
                         }
                     }
                 }
+            }
+        )
+    }
+
+    val visibleLogs = visibleRevisions.flatMap { listing[it.number].orEmpty() }
+    val totalCount = visibleLogs.size
+    val pickedCount = visibleLogs.count { it.id in picked }
+    val selectableAllIds = remember(visibleLogs, car) {
+        val sameEcu = visibleLogs.filterNot { LogVerdicts.otherEcu(car, it.facts) }.map { it.id }.toSet()
+        sameEcu.ifEmpty { visibleLogs.map { it.id }.toSet() }
+    }
+    val allState = when {
+        totalCount == 0 || pickedCount == 0 -> ToggleableState.Off
+        selectableAllIds.isNotEmpty() && selectableAllIds.all { it in picked } && pickedCount >= selectableAllIds.size -> ToggleableState.On
+        else -> ToggleableState.Indeterminate
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Plate(
+            modifier = Modifier
+                .padding(16.dp)
+                .widthIn(min = 320.dp, max = 560.dp)
+                .fillMaxWidth()
+                .testTag("change-logs-dialog"),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 22.dp),
+        ) {
+            Text(
+                text = "Change logs",
+                style = typo.titleLarge,
+                color = colors.text,
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+
+            if (!logs.single && visibleRevisions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .testTag("change-logs-all"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RevisionCheckbox(
+                        state = allState,
+                        onClick = {
+                            pick(if (allState == ToggleableState.On) emptySet() else selectableAllIds)
+                        },
+                        contentDescription = "All revisions",
+                        modifier = Modifier.testTag("change-logs-all-check"),
+                    )
+                    Text(
+                        text = "All revisions",
+                        style = typo.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.text,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "$pickedCount of $totalCount ${if (totalCount == 1) "log" else "logs"}",
+                        style = typo.labelMedium,
+                        color = colors.text2,
+                        modifier = Modifier.testTag("change-logs-count"),
+                    )
+                    Spacer(Modifier.width(28.dp))
+                }
+                TqTableRowDivider()
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                visibleRevisions.forEach { rev ->
+                    val revLogs = listing[rev.number].orEmpty()
+                    val tickedCount = revLogs.count { it.id in picked }
+                    val revState = when {
+                        revLogs.isEmpty() || tickedCount == 0 -> ToggleableState.Off
+                        tickedCount == revLogs.size -> ToggleableState.On
+                        else -> ToggleableState.Indeterminate
+                    }
+                    val isExpanded = rev.number in expandedRevs
+                    val exclReason = logs.revisionExclusionReasons[rev.number]
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .testTag("change-logs-rev-${rev.number}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RevisionCheckbox(
+                            state = revState,
+                            onClick = {
+                                if (logs.single) {
+                                    if (revLogs.size == 1) {
+                                        val id = revLogs.single().id
+                                        pick(if (id in picked) emptySet() else setOf(id))
+                                    } else {
+                                        expandedRevs = if (isExpanded) expandedRevs - rev.number else expandedRevs + rev.number
+                                    }
+                                } else {
+                                    val allIds = revLogs.map { it.id }.toSet()
+                                    val sameEcu = revLogs.filterNot { LogVerdicts.otherEcu(car, it.facts) }.map { it.id }.toSet()
+                                    val tickable = sameEcu.ifEmpty { allIds }
+                                    pick(if (picked.containsAll(tickable)) picked - allIds else picked + tickable)
+                                }
+                            },
+                            contentDescription = "${revLabel(rev.number)}, ${revLogs.size} ${if (revLogs.size == 1) "log" else "logs"}",
+                            modifier = Modifier.testTag("change-logs-rev-check-${rev.number}"),
+                        )
+
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = revLabel(rev.number),
+                                style = typo.monoNumbers.copy(fontWeight = FontWeight.Bold),
+                                color = colors.text,
+                            )
+                            if (rev.name.isNotBlank()) {
+                                Text(
+                                    text = rev.name,
+                                    style = typo.bodyMedium,
+                                    color = colors.text2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (rev.onTheCar) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    StatusDot(StatusKind.Ok, size = 7.dp)
+                                    Text("On the car", style = typo.bodySmall, color = colors.text2)
+                                }
+                            }
+                            val why = when (exclReason) {
+                                ExclusionReason.BOOST_DIFFERS -> "Boost differs"
+                                ExclusionReason.FUEL_DIFFERS -> "Fuel differs"
+                                ExclusionReason.SCALE_DIFFERS -> "5120 differs"
+                                ExclusionReason.LEFT_OUT, null -> null
+                            }
+                            if (why != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    StatusDot(StatusKind.Warn, size = 7.dp)
+                                    Text(why, style = typo.bodySmall, color = colors.text2)
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "${revLogs.size} ${if (revLogs.size == 1) "log" else "logs"}",
+                            style = typo.labelMedium,
+                            color = colors.text2,
+                        )
+
+                        ExpandChevronButton(
+                            expanded = isExpanded,
+                            contentDescription = if (isExpanded) "Hide ${revLabel(rev.number)}'s logs" else "Show ${revLabel(rev.number)}'s logs",
+                            onClick = {
+                                expandedRevs = if (isExpanded) expandedRevs - rev.number else expandedRevs + rev.number
+                            },
+                            modifier = Modifier.testTag("change-logs-expand-${rev.number}"),
+                        )
+                    }
+
+                    if (isExpanded) {
+                        revLogs.forEach { log ->
+                            val logChecked = log.id in picked
+                            val missing = logs.missingChannelsByLogId[log.id].orEmpty()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 26.dp)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("change-logs-row-${log.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                RevisionCheckbox(
+                                    state = if (logChecked) ToggleableState.On else ToggleableState.Off,
+                                    onClick = {
+                                        pick(
+                                            when {
+                                                logChecked -> picked - log.id
+                                                logs.single -> setOf(log.id)
+                                                else -> picked + log.id
+                                            },
+                                        )
+                                    },
+                                    contentDescription = log.name,
+                                    modifier = Modifier.testTag("change-logs-check-${log.id}"),
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = log.name,
+                                        style = typo.labelMedium,
+                                        color = colors.text,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        itemVerticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(logLine(log), style = typo.bodySmall, color = colors.text2)
+                                        missing.forEach { ch ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .semantics(mergeDescendants = true) {}
+                                                    .testTag("change-logs-missing-${log.id}"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                StatusDot(StatusKind.Warn, size = 7.dp)
+                                                Text("No $ch", style = typo.bodySmall, color = colors.text2)
+                                            }
+                                        }
+                                    }
+                                    if (LogVerdicts.otherEcu(car, log.facts)) {
+                                        Text(
+                                            text = LogVerdicts.OTHER_ECU,
+                                            style = typo.bodySmall,
+                                            color = verdictColor(Tone.BAD),
+                                            modifier = Modifier.testTag("change-logs-other-ecu-${log.id}").marked(Tone.BAD),
+                                        )
+                                    }
+                                }
+                                if (nav != null) {
+                                    TqQuietLink(
+                                        text = "Details",
+                                        onClick = {
+                                            onDismiss()
+                                            nav.openCarSection(CarSection.LogDetail(log.id))
+                                        },
+                                        underline = true,
+                                        modifier = Modifier.testTag("change-logs-detail-${log.id}"),
+                                    )
+                                }
+                            }
+                        }
+
+                        TqLink(
+                            text = "Import logs into ${revLabel(rev.number)}…",
+                            onClick = {
+                                val files = chooser.openMultiple("Import logs into ${revLabel(rev.number)}")
+                                if (files.isNotEmpty()) {
+                                    val results = logLibrary.import(car, rev.number, files)
+                                    messages = results.map { it.summary(rev.number) }
+                                    if (!logs.single) {
+                                        pick(
+                                            picked + results.filterIsInstance<ImportResult.Imported>()
+                                                .filterNot { LogVerdicts.otherEcu(car, it.log.facts) }
+                                                .map { it.log.id },
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .padding(start = 62.dp, top = 2.dp, bottom = 8.dp)
+                                .testTag("change-logs-import-${rev.number}"),
+                        )
+                    }
+                }
+
                 messages.forEach {
-                    Text(it, style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("change-logs-import-result"))
+                    Text(
+                        text = it,
+                        style = typo.bodySmall,
+                        color = colors.text2,
+                        modifier = Modifier.padding(top = 4.dp).testTag("change-logs-import-result"),
+                    )
                 }
                 if (picked.isEmpty()) {
-                    Text("Tick at least one log to read.", style = ProjectType.small(), color = c.text3, modifier = Modifier.testTag("change-logs-none"))
+                    Text(
+                        text = "Tick at least one log to read.",
+                        style = typo.bodySmall,
+                        color = colors.text3,
+                        modifier = Modifier.padding(top = 6.dp).testTag("change-logs-none"),
+                    )
                 }
             }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (logs.customised) {
-                    TqOutlineButton(if (logs.everyRevision) "Use every log" else "Use ${logs.defaultRevision?.let(::revLabel) ?: "this car"}'s logs", {
-                        logLibrary.resetChoice(car.id, logs.tool)
-                        onDismiss()
-                    }, modifier = Modifier.testTag("change-logs-reset"))
+                    TqQuietLink(
+                        text = when (logs.scope) {
+                            LogScope.THIS_REVISION -> "Use ${logs.defaultRevision?.let(::revLabel) ?: "this car"}'s logs"
+                            LogScope.EVERY_REVISION -> "Use every log"
+                            LogScope.AGREEING_REVISIONS, LogScope.SINCE_FUEL_CHANGE -> "Use the default logs"
+                        },
+                        onClick = {
+                            logLibrary.resetChoice(car.id, logs.tool)
+                            onDismiss()
+                        },
+                        underline = true,
+                        modifier = Modifier.testTag("change-logs-reset"),
+                    )
+                    Spacer(Modifier.weight(1f))
                 }
-                // A tool with no log keeps the results of the logs it read: at least one log has to be ticked.
-                TqPrimaryButton("Apply", {
-                    val default = logs.defaultRevision
-                    if (default != null) logLibrary.setChoice(car.id, logs.tool, CarLogLibraryRepository.ToolLogChoice(default, picked))
-                    onDismiss()
-                }, modifier = Modifier.testTag("change-logs-apply"), enabled = picked.isNotEmpty())
+                TqOutlineButton(
+                    text = "Cancel",
+                    onClick = onDismiss,
+                    size = TqButtonSize.LARGE,
+                    modifier = Modifier.testTag("change-logs-cancel"),
+                )
+                TqPrimaryButton(
+                    text = "Apply",
+                    onClick = {
+                        val default = logs.defaultRevision
+                        // Nothing changed: leave the choice as it was, so a tool keeps pooling on its own.
+                        if (default != null && picked != current) {
+                            if (picked == logs.defaultPickedIds) {
+                                logLibrary.resetChoice(car.id, logs.tool)
+                            } else {
+                                logLibrary.setChoice(
+                                    car.id,
+                                    logs.tool,
+                                    CarLogLibraryRepository.ToolLogChoice(default, picked),
+                                )
+                            }
+                        }
+                        onDismiss()
+                    },
+                    size = TqButtonSize.LARGE,
+                    enabled = picked.isNotEmpty(),
+                    modifier = Modifier.testTag("change-logs-apply"),
+                )
             }
-        },
-        dismissButton = { TqOutlineButton("Cancel", onDismiss, modifier = Modifier.testTag("change-logs-cancel")) },
+        }
+    }
+}
+
+/** Material's three-state checkbox in the theme's colours, with the kit's keyboard focus ring. */
+@Composable
+private fun RevisionCheckbox(
+    state: ToggleableState,
+    onClick: () -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = TqTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    TriStateCheckbox(
+        state = state,
+        onClick = onClick,
+        interactionSource = interactionSource,
+        colors = CheckboxDefaults.colors(
+            checkedColor = colors.violet,
+            checkmarkColor = colors.onAccent,
+            uncheckedColor = colors.outlineBorder,
+        ),
+        modifier = modifier
+            .tqFocusRing(focused = isFocused, color = colors.text, cornerRadius = 4.dp)
+            .semantics { this.contentDescription = contentDescription },
     )
+}
+
+@Composable
+private fun ExpandChevronButton(
+    expanded: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = TqTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val strokeColor = if (isHovered) colors.text else colors.text3
+
+    Box(
+        modifier = modifier
+            .size(32.dp)
+            .tqFocusRing(focused = isFocused, color = colors.text, cornerRadius = 6.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isHovered) colors.controlHover else Color.Transparent)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .semantics {
+                this.contentDescription = contentDescription
+                this.stateDescription = if (expanded) "expanded" else "collapsed"
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(14.dp)) {
+            val path = Path().apply {
+                if (expanded) {
+                    moveTo(size.width * 0.20f, size.height * 0.65f)
+                    lineTo(size.width * 0.50f, size.height * 0.35f)
+                    lineTo(size.width * 0.80f, size.height * 0.65f)
+                } else {
+                    moveTo(size.width * 0.20f, size.height * 0.35f)
+                    lineTo(size.width * 0.50f, size.height * 0.65f)
+                    lineTo(size.width * 0.80f, size.height * 0.35f)
+                }
+            }
+            drawPath(
+                path = path,
+                color = strokeColor,
+                style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        }
+    }
 }
 
 /** "ME7Logger · 2018-07-22 13:10 · 6:00" - what the file states, parts it lacks left out. */

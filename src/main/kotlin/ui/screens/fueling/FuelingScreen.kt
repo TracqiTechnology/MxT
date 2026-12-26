@@ -1139,9 +1139,8 @@ private fun TqFkkvsView(
                 val baseMap = state.fkkvsPair.second
                 val effective = state.effectiveFkkvs
                 if (toolLogs != null && toolLogs.logs.isEmpty()) {
-                    val emptyText = if (toolLogs.available.values.all { it.isEmpty() }) "No logs yet" else "No logs selected"
                     Plate(modifier = Modifier.fillMaxWidth()) {
-                        Text(emptyText, style = TqTheme.typography.bodyMedium, color = tq.text2)
+                        Text(toolLogs.label, style = TqTheme.typography.bodyMedium, color = tq.text2)
                     }
                 }
                 Plate(modifier = Modifier.fillMaxWidth()) {

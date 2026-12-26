@@ -75,15 +75,22 @@ fun FuelTrimScreen(
     val logRevisions = remember(toolLogs) { toolLogs?.logs?.map { it.revision }?.toSet().orEmpty() }
     val logSignature = toolLogs?.signature
     val hasLogs = toolLogs?.logs?.isNotEmpty() == true
+    val sameFuelRevisions = toolLogs?.sameFuelRevisions.orEmpty()
+    val referenceRevision = toolLogs?.referenceRevision
 
-    LaunchedEffect(toolLogs?.car?.id, logSignature, logRevisions, hasLogs, writeTarget, state.rkwPair != null) {
+    LaunchedEffect(
+        toolLogs?.car?.id, logSignature, logRevisions, hasLogs, writeTarget, state.rkwPair != null,
+        sameFuelRevisions, referenceRevision,
+    ) {
         vm.syncToolContext(
             carId = toolLogs?.car?.id,
             logSignature = logSignature,
             logFiles = toolLogs?.files.orEmpty(),
             logRevisions = logRevisions,
             hasLogs = hasLogs,
-            writeTarget = writeTarget
+            writeTarget = writeTarget,
+            sameFuelRevisions = sameFuelRevisions,
+            referenceRevision = referenceRevision,
         )
     }
     LaunchedEffect(state.writeOutcome) {

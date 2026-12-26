@@ -63,7 +63,7 @@ class LogsRevisionReplayTest : ReplayTestBase() {
         val chooser = FakeFileChooser()
         run(chooser, nav) {
             onUi { nav.openStep(CalibrationStepId.BOOST_CONTROL) }
-            awaitLabel("No logs in Rev. 0 yet")
+            awaitLabel("No logs yet")
 
             val results = importOnTool(chooser, me7Logs)
             assertEquals(me7Logs.map { "Imported ${it.name} into Rev. 0" }.sorted(), results.sorted(), "what the import said")
@@ -125,7 +125,7 @@ class LogsRevisionReplayTest : ReplayTestBase() {
             val reason = importOnTool(chooser, listOf(ds1)).single()
             assertTrue(reason.startsWith("Refused ${ds1.name}: a Dyno Spectrum DS1 log (MED17)."), reason)
             assertTrue("This car is MED9; it reads ME7Logger CSV" in reason, reason)
-            awaitLabel("No logs in Rev. 0 yet")
+            awaitLabel("No logs yet")
             assertEquals(0, car.fixture.logLibrary.count(car.id, 0), "a refused log is not stored")
         }
     }
@@ -142,7 +142,7 @@ class LogsRevisionReplayTest : ReplayTestBase() {
         val chooser = FakeFileChooser()
         run(chooser, nav) {
             onUi { nav.openStep(CalibrationStepId.OPEN_LOOP) }
-            awaitLabel("No logs in Rev. 0 yet")
+            awaitLabel("No logs yet")
             awaitLabel("No Zeitronix logs yet", "tool-logs-afr")
             val results = importOnTool(chooser, listOf(me7Logs[0], zeitronix))
             assertEquals(2, results.count { it.startsWith("Imported ") }, "import results $results")
@@ -162,13 +162,13 @@ class LogsRevisionReplayTest : ReplayTestBase() {
         val chooser = FakeFileChooser()
         run(chooser, nav) {
             onUi { nav.openStep(CalibrationStepId.FUEL_TRIM) }
-            awaitLabel("No logs in Rev. 0 yet")
+            awaitLabel("No logs yet")
             val refused = importOnTool(chooser, listOf(me7Logs[0])).single()
             assertEquals(
                 "Refused ${me7Logs[0].name}: a ME7Logger CSV file. This car is MED17; it reads Dyno Spectrum DS1, MxT Logger CSV.",
                 refused
             )
-            awaitLabel("No logs in Rev. 0 yet")
+            awaitLabel("No logs yet")
 
             val results = importOnTool(chooser, ds1)
             assertEquals(ds1.size, results.count { it.startsWith("Imported ") }, "import results $results")

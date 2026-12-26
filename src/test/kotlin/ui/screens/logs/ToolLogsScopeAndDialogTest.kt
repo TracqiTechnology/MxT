@@ -1,0 +1,812 @@
+package ui.screens.logs
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
+import data.logs.CarLogAnalysisSnapshot
+import data.logs.CarLogListing
+import data.logs.ImportResult
+import data.logs.halved5120
+import data.logs.withoutColumn
+import data.logs.LogFacts
+import data.logs.LogKind
+import data.logs.LogOrigin
+import data.logs.LogScope
+import data.logs.StoredLog
+import data.model.EcuPlatform
+import data.project.Car
+import data.project.CarDefinitions
+import data.project.ProjectStore
+import data.project.Revision
+import data.repository.AppProjectController
+import data.repository.StoreCarLogLibraryRepository
+import di.FakeCarLogLibraryRepository
+import di.LocalMxTKoin
+import di.fakeMxTModule
+import domain.port.CarLogLibraryRepository
+import domain.port.DefaultDispatcherProvider
+import domain.port.DispatcherProvider
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.koin.dsl.koinApplication
+import ui.theme.MxTTheme
+import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.coroutines.CoroutineContext
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+class ToolLogsScopeAndDialogTest {
+
+    private fun rev(n: Int, name: String, onTheCar: Boolean = false) = Revision(
+        number = n,
+        name = name,
+        parent = if (n > 0) n - 1 else null,
+        binFileName = "R$n.bin",
+        sourceFileName = "R$n.bin",
+        flashedOn = null,
+        onTheCar = onTheCar,
+        createdAt = "2026-11-01T00:00:00Z",
+    )
+
+    private fun me7Log(carId: String, revNum: Int, name: String, hasTans: Boolean = true): StoredLog {
+        val signals = buildList {
+            add("TIME"); add("nmot"); add("wdkba"); add("ldtvm"); add("pvdks_w"); add("pus_w"); add("rl_w"); add("gangi")
+            if (hasTans) add("tans")
+        }
+        return StoredLog(
+            carId = carId,
+            revision = revNum,
+            file = File("R$revNum/$name"),
+            origin = LogOrigin.IMPORTED,
+            originalName = name,
+            addedAt = "2026-11-02T13:10:00Z",
+            sha256 = "$revNum-$name",
+            facts = LogFacts(
+                kind = LogKind.ME7LOGGER_CSV,
+                startedAt = "2026-11-02T13:10:00",
+                durationSeconds = 360.0,
+                rows = 1200,
+                signals = signals,
+            ),
+        )
+    }
+
+    private fun ds1Log(carId: String, revNum: Int, name: String): StoredLog = StoredLog(
+        carId = carId,
+        revision = revNum,
+        file = File("R$revNum/$name"),
+        origin = LogOrigin.IMPORTED,
+        originalName = name,
+        addedAt = "2026-11-02T13:10:00Z",
+        sha256 = "$revNum-$name",
+        facts = LogFacts(
+            kind = LogKind.DS1_CSV,
+            startedAt = "2026-11-02T13:10:00",
+            durationSeconds = 60.0,
+            rows = 400,
+            signals = listOf("Time(s)", "Eng spd(nmot_w)", "Throttle(wdkba)", "Load(rl_w)", "PFI(InjSys_facPrtnPfiTar)"),
+        ),
+    )
+
+    @Test
+    fun `every LogTool resolves the required LogScope across all four ECU families`() {
+        for (family in EcuPlatform.entries) {
+            assertEquals(LogScope.AGREEING_REVISIONS, LogTool.LDRPID.scope(family))
+            assertEquals(LogScope.AGREEING_REVISIONS, LogTool.VE_MODEL.scope(family))
+            assertEquals(LogScope.AGREEING_REVISIONS, LogTool.KFVPDKSD.scope(family))
+            assertEquals(LogScope.AGREEING_REVISIONS, LogTool.INTAKE_TEMP.scope(family))
+            assertEquals(LogScope.THIS_REVISION, LogTool.OPTIMIZER.scope(family))
+            assertEquals(LogScope.SINCE_FUEL_CHANGE, LogTool.FUEL_TRIM.scope(family))
+            assertEquals(LogScope.SINCE_FUEL_CHANGE, LogTool.DUAL_INJECTION.scope(family))
+            assertEquals(LogScope.EVERY_REVISION, LogTool.OPEN_LOOP_AFR.scope(family))
+            assertEquals(LogScope.THIS_REVISION, LogTool.CLOSED_LOOP.scope(family))
+            assertEquals(LogScope.THIS_REVISION, LogTool.OPEN_LOOP.scope(family))
+            assertEquals(LogScope.THIS_REVISION, LogTool.WDKUGDN.scope(family))
+            assertEquals(LogScope.THIS_REVISION, LogTool.FKKVS.scope(family))
+            assertEquals(LogScope.THIS_REVISION, LogTool.KFZW.scope(family))
+            assertEquals(LogScope.THIS_REVISION, LogTool.SIMULATOR.scope(family))
+        }
+        assertEquals(LogScope.AGREEING_REVISIONS, LogTool.PLSOL.scope(EcuPlatform.ME7))
+        assertEquals(LogScope.AGREEING_REVISIONS, LogTool.PLSOL.scope(EcuPlatform.MED9))
+        assertEquals(LogScope.AGREEING_REVISIONS, LogTool.PLSOL.scope(EcuPlatform.MOTRONIC))
+        assertEquals(LogScope.SINCE_FUEL_CHANGE, LogTool.PLSOL.scope(EcuPlatform.MED17))
+    }
+
+    @Test
+    fun `a single-log tool reads the default revision's only log, else the pool's only log, else asks`() {
+        val car = twoRevisionCar("pfi").copy(family = EcuPlatform.MED17)
+        fun resolve(vararg logsPerRevision: Pair<Int, List<String>>): ToolLogs {
+            val lib = FakeCarLogLibraryRepository().apply {
+                for ((rev, names) in logsPerRevision) putLogs(car.id, rev, names.map { ds1Log(car.id, rev, it) })
+                snapshotProvider = { CarLogAnalysisSnapshot(ready = true, fuelAgreeingRevisions = setOf(1, 2)) }
+            }
+            return resolveToolLogs(car, LogTool.DUAL_INJECTION, lib)
+        }
+
+        val own = resolve(1 to listOf("a.csv", "b.csv"), 2 to listOf("own.csv"))
+        assertEquals(listOf("R2/own.csv"), own.logs.map { it.id })
+        assertEquals("1 log from Rev. 2", own.label)
+
+        val older = resolve(1 to listOf("a.csv"), 2 to emptyList())
+        assertEquals(listOf("R1/a.csv"), older.logs.map { it.id })
+
+        val twoOwn = resolve(1 to listOf("a.csv"), 2 to listOf("b.csv", "c.csv"))
+        assertEquals(emptyList(), twoOwn.logs)
+        assertEquals("Pick one of Rev. 2's 2 logs", twoOwn.label)
+
+        val twoOlder = resolve(1 to listOf("a.csv", "b.csv"), 2 to emptyList())
+        assertEquals(emptyList(), twoOlder.logs)
+        assertEquals("Pick one of 2 logs", twoOlder.label)
+    }
+
+    @Test
+    fun `PFI Share never takes a log of a revision outside the fuel pool, not even the open one's only log`() {
+        // Rev. 2 is open, Rev. 1 is on the car, and the fueling maps changed between them.
+        val car = twoRevisionCar("pfi-boundary").copy(
+            family = EcuPlatform.MED17,
+            revisions = listOf(rev(1, "v1.0", onTheCar = true), rev(2, "v1.1")),
+            activeRevision = 2,
+        )
+        fun resolve(vararg logsPerRevision: Pair<Int, List<String>>): ToolLogs {
+            val lib = FakeCarLogLibraryRepository().apply {
+                for ((rev, names) in logsPerRevision) putLogs(car.id, rev, names.map { ds1Log(car.id, rev, it) })
+                snapshotProvider = { CarLogAnalysisSnapshot(ready = true, fuelAgreeingRevisions = setOf(1)) }
+            }
+            return resolveToolLogs(car, LogTool.DUAL_INJECTION, lib)
+        }
+
+        val pooled = resolve(1 to listOf("a.csv"), 2 to listOf("own.csv"))
+        assertEquals(listOf("R1/a.csv"), pooled.logs.map { it.id })
+        assertEquals("1 log from Rev. 1", pooled.label)
+
+        val onlyExcluded = resolve(1 to emptyList(), 2 to listOf("own.csv"))
+        assertEquals(emptyList(), onlyExcluded.logs)
+        assertEquals("No logs selected", onlyExcluded.label)
+
+        val twoEligible = resolve(1 to listOf("a.csv", "b.csv"), 2 to listOf("own.csv"))
+        assertEquals(emptyList(), twoEligible.logs)
+        assertEquals("Pick one of 2 logs", twoEligible.label)
+
+        val twoExcluded = resolve(1 to listOf("a.csv"), 2 to listOf("b.csv", "c.csv"))
+        assertEquals(listOf("R1/a.csv"), twoExcluded.logs.map { it.id })
+    }
+
+    @Test
+    fun `an empty line says whether the car has no log at all or only none selected`() {
+        val car = twoRevisionCar("empty")
+        val lib = FakeCarLogLibraryRepository()
+        assertEquals("No logs yet", resolveToolLogs(car, LogTool.CLOSED_LOOP, lib).label)
+
+        lib.putLogs(car.id, 1, listOf(me7Log(car.id, 1, "r1.csv")))
+        assertEquals("No logs selected", resolveToolLogs(car, LogTool.CLOSED_LOOP, lib).label)
+    }
+
+    @Test
+    fun `while the other revisions are read the default's logs show and a separate line says so`() {
+        val car = twoRevisionCar("pending")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(me7Log(car.id, 1, "r1.csv")))
+            putLogs(car.id, 2, listOf(me7Log(car.id, 2, "r2.csv")))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = false) }
+        }
+        withDialog(lib, car) {
+            onNodeWithTag("tool-logs-label").assertTextEquals("1 log from Rev. 2")
+            onNodeWithTag("tool-logs-pending").assertTextEquals("Reading 2 revisions…")
+
+            lib.snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+            lib.putLogs(car.id, 1, listOf(me7Log(car.id, 1, "r1.csv")))
+            waitForIdle()
+
+            onNodeWithTag("tool-logs-label").assertTextEquals("2 logs · 2 revisions")
+            onNodeWithTag("tool-logs-pending").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `the reference revision is the one on the car and always shares its own fueling maps`() {
+        val car = twoRevisionCar("reference")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 2, listOf(me7Log(car.id, 2, "r2.csv")))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = false) }
+        }
+
+        val unread = resolveToolLogs(car, LogTool.FUEL_TRIM, lib)
+
+        assertEquals(2, unread.referenceRevision)
+        assertEquals(setOf(2), unread.sameFuelRevisions)
+    }
+
+    @Test
+    fun `a choice can be given up in the dialog`() {
+        val car = twoRevisionCar("reset")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(me7Log(car.id, 1, "r1.csv")))
+            putLogs(car.id, 2, listOf(me7Log(car.id, 2, "r2.csv")))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+            setChoice(car.id, LogTool.LDRPID.key, CarLogLibraryRepository.ToolLogChoice(2, setOf("R2/r2.csv")))
+        }
+        withDialog(lib, car) {
+            onNodeWithTag("tool-logs-change").performClick()
+            waitForIdle()
+            onNodeWithTag("change-logs-reset").performClick()
+            waitForIdle()
+
+            assertNull(lib.getChoice(car.id, LogTool.LDRPID.key))
+        }
+    }
+
+    @Test
+    fun `ToolLogsBar and ChangeLogsDialog support revision pooling, three-state ticks, left-out badges, and choice lifecycle`() {
+        val car323 = Car(
+            id = "s4",
+            customerId = "u1",
+            name = "2001 Audi S4",
+            family = EcuPlatform.ME7,
+            revisions = listOf(
+                rev(310, "v2.8.0"), // 0 logs -> hidden
+                rev(312, "v2.9.1"), // 2 logs, boost differs -> excluded
+                rev(322, "v3.1.4"), // 4 logs, agrees
+                rev(323, "v3.2.0", onTheCar = true), // 3 logs, 1 missing tans
+            ),
+            createdAt = "2026-11-01T00:00:00Z",
+        )
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(
+                car323.id, 323,
+                listOf(
+                    me7Log(car323.id, 323, "wot_3rd.csv", hasTans = true),
+                    me7Log(car323.id, 323, "wot_4th.csv", hasTans = true),
+                    me7Log(car323.id, 323, "highway.csv", hasTans = false),
+                ),
+            )
+            putLogs(
+                car323.id, 322,
+                (1..4).map { me7Log(car323.id, 322, "r322_$it.csv", hasTans = true) },
+            )
+            putLogs(
+                car323.id, 312,
+                listOf(me7Log(car323.id, 312, "old_1.csv"), me7Log(car323.id, 312, "old_2.csv")),
+            )
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true, boostDiffersRevisions = setOf(312)) }
+        }
+
+        val koinApp = koinApplication {
+            modules(fakeMxTModule(dispatchers = DefaultDispatcherProvider, logLibrary = lib))
+        }
+        try {
+            var activeCar by mutableStateOf(car323)
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        MxTTheme(darkTheme = true) {
+                            val changes = lib.changes.value
+                            val resolved = resolveToolLogs(activeCar, LogTool.LDRPID, lib)
+                            Box(Modifier.fillMaxSize().padding(16.dp)) {
+                                ToolLogsBar(resolved, facts = "1,488 WOT rows")
+                            }
+                            // Keep recomposition tied to changes
+                            changes.toString()
+                        }
+                    }
+                }
+                waitForIdle()
+
+                // Summary reads "7 logs · 2 revisions · 1,488 WOT rows" with two inline warnings.
+                onNodeWithTag("tool-logs-label").assertTextContains("7 logs · 2 revisions · 1,488 WOT rows")
+                onNodeWithTag("tool-logs-warning-0").assertTextContains("Rev. 312 left out")
+                onNodeWithTag("tool-logs-warning-1").assertTextContains("1 without tans")
+
+                // Clicking the summary label opens ChangeLogsDialog.
+                onNodeWithTag("tool-logs-label").performClick()
+                waitForIdle()
+
+                // Empty Rev. 310 is hidden.
+                assertTrue(onAllNodesWithTag("change-logs-rev-310").fetchSemanticsNodes().isEmpty())
+
+                // "All revisions" shows Indeterminate and "7 of 9 logs".
+                val allState = onNodeWithTag("change-logs-all-check").fetchSemanticsNode()
+                    .config.getOrNull(SemanticsProperties.ToggleableState)
+                assertEquals(ToggleableState.Indeterminate, allState)
+                onNodeWithTag("change-logs-count").assertTextContains("7 of 9 logs")
+
+                // Rev. 323 is On with "On the car"; Rev. 312 is Off with "Boost differs".
+                onNodeWithTag("change-logs-rev-check-323").assertIsOn()
+                onNode(hasAnyAncestor(hasTestTag("change-logs-rev-323")) and hasText("On the car")).assertExists()
+                onNodeWithTag("change-logs-rev-check-312").assertIsOff()
+                onNode(hasAnyAncestor(hasTestTag("change-logs-rev-312")) and hasText("Boost differs")).assertExists()
+
+                // Expand Rev. 323 -> shows all 3 logs and flags highway.csv with "No tans".
+                onNodeWithTag("change-logs-expand-323").performClick()
+                waitForIdle()
+                onNodeWithTag("change-logs-missing-R323/highway.csv").assertTextContains("No tans")
+
+                // Untick highway.csv -> Rev. 323 becomes Indeterminate and count becomes "6 of 9 logs".
+                onNodeWithTag("change-logs-check-R323/highway.csv").performClick()
+                waitForIdle()
+                val rev323State = onNodeWithTag("change-logs-rev-check-323").fetchSemanticsNode()
+                    .config.getOrNull(SemanticsProperties.ToggleableState)
+                assertEquals(ToggleableState.Indeterminate, rev323State)
+                onNodeWithTag("change-logs-count").assertTextContains("6 of 9 logs")
+
+                // Cancel discards the edit.
+                onNodeWithTag("change-logs-cancel").performClick()
+                waitForIdle()
+                assertNull(lib.getChoice(car323.id, LogTool.LDRPID.key))
+
+                // Reopen, untick highway.csv, and Apply -> persists ToolLogChoice for defaultRevision=323.
+                onNodeWithTag("tool-logs-change").performClick()
+                waitForIdle()
+                onNodeWithTag("change-logs-expand-323").performClick()
+                waitForIdle()
+                onNodeWithTag("change-logs-check-R323/highway.csv").performClick()
+                waitForIdle()
+                onNodeWithTag("change-logs-apply").performClick()
+                waitForIdle()
+
+                val savedChoice = lib.getChoice(car323.id, LogTool.LDRPID.key)
+                assertEquals(323, savedChoice?.defaultRevision)
+                assertEquals(6, savedChoice?.ids?.size)
+                assertFalse("R323/highway.csv" in savedChoice!!.ids)
+
+                // Advancing onTheCar to Rev. 324 drops the stale Rev. 323 choice and pools agreeing revisions fresh.
+                val car324 = car323.copy(
+                    revisions = car323.revisions.map { it.copy(onTheCar = false) } + rev(324, "v3.2.1", onTheCar = true),
+                )
+                lib.putLogs(car324.id, 324, listOf(me7Log(car324.id, 324, "r324_pull.csv")))
+                val afterAdvance = resolveToolLogs(car324, LogTool.LDRPID, lib)
+                assertFalse(afterAdvance.customised, "stale choice from Rev. 323 must drop when defaultRevision advances to 324")
+                assertEquals(8, afterAdvance.logs.size, "should pool Rev. 324 (1) + Rev. 323 (3) + Rev. 322 (4) while excluding Rev. 312")
+                assertEquals("8 logs · 3 revisions", afterAdvance.label)
+            }
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `ToolLogsBar and ChangeLogsDialog render cleanly at 1100x800 in both light and dark themes`() {
+        val car = Car(
+            id = "theme-car",
+            customerId = "u1",
+            name = "2001 Audi S4",
+            family = EcuPlatform.ME7,
+            revisions = listOf(rev(1, "v1.0"), rev(2, "v1.1", onTheCar = true)),
+            createdAt = "2026-11-01T00:00:00Z",
+        )
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(me7Log(car.id, 1, "very_long_highway_wot_log_file_name_for_wrapping_check.csv", hasTans = false)))
+            putLogs(car.id, 2, listOf(me7Log(car.id, 2, "pull_on_car.csv", hasTans = true)))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true, boostDiffersRevisions = setOf(1)) }
+        }
+        val koinApp = koinApplication {
+            modules(fakeMxTModule(dispatchers = DefaultDispatcherProvider, logLibrary = lib))
+        }
+        try {
+            for (dark in listOf(true, false)) {
+                runDesktopComposeUiTest(width = 1100, height = 800) {
+                    setContent {
+                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                            MxTTheme(darkTheme = dark) {
+                                val resolved = resolveToolLogs(car, LogTool.LDRPID, lib)
+                                Box(Modifier.fillMaxSize().padding(16.dp)) {
+                                    ToolLogsBar(resolved, facts = "778 WOT rows")
+                                }
+                            }
+                        }
+                    }
+                    waitForIdle()
+                    val labelBounds = onNodeWithTag("tool-logs-label").fetchSemanticsNode().boundsInWindow
+                    assertTrue(labelBounds.width > 0f && labelBounds.right <= 1100f, "dark=$dark label fits 1100px: $labelBounds")
+
+                    onNodeWithTag("tool-logs-change").performClick()
+                    waitForIdle()
+                    val dialogBounds = onNodeWithTag("change-logs-dialog").fetchSemanticsNode().boundsInWindow
+                    assertTrue(dialogBounds.width in 320f..600f && dialogBounds.right <= 1100f, "dark=$dark dialog fits 1100px: $dialogBounds")
+                    val cancelBounds = onNodeWithTag("change-logs-cancel").fetchSemanticsNode().boundsInWindow
+                    val applyBounds = onNodeWithTag("change-logs-apply").fetchSemanticsNode().boundsInWindow
+                    assertTrue(cancelBounds.right <= applyBounds.left, "dark=$dark Cancel and Apply must not overlap")
+                    onNodeWithTag("change-logs-cancel").performClick()
+                }
+            }
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    private fun twoRevisionCar(id: String) = Car(
+        id = id,
+        customerId = "u1",
+        name = "S4",
+        family = EcuPlatform.ME7,
+        revisions = listOf(rev(1, "v1.0"), rev(2, "v1.1", onTheCar = true)),
+        createdAt = "2026-11-01T00:00:00Z",
+    )
+
+    @Test
+    fun `fuel trim pools the revisions with its fueling maps and names the one left out`() {
+        val two = twoRevisionCar("trim")
+        val car = two.copy(family = EcuPlatform.MED17, revisions = two.revisions + rev(3, "v1.2"))
+        val lib = FakeCarLogLibraryRepository().apply {
+            for (rev in 1..3) putLogs(car.id, rev, listOf(ds1Log(car.id, rev, "r$rev.csv")))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true, fuelAgreeingRevisions = setOf(1, 2)) }
+        }
+
+        val resolved = resolveToolLogs(car, LogTool.FUEL_TRIM, lib)
+
+        assertEquals(listOf("R1/r1.csv", "R2/r2.csv"), resolved.logs.map { it.id })
+        assertEquals("Rev. 3 left out", resolved.leftOutBadges.first())
+        assertEquals(listOf(ExcludedRevision(3, ExclusionReason.FUEL_DIFFERS)), resolved.excludedRevisions)
+        assertEquals(setOf(1, 2), resolved.sameFuelRevisions)
+        assertEquals(2, resolved.referenceRevision)
+    }
+
+    @Test
+    fun `a single-log tool and a car still being analysed claim nothing was left out`() {
+        val car = twoRevisionCar("quiet")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(me7Log(car.id, 1, "r1.csv")))
+            putLogs(car.id, 2, listOf(me7Log(car.id, 2, "r2.csv")))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = false) }
+        }
+        assertEquals(emptyList(), resolveToolLogs(car, LogTool.LDRPID, lib).leftOutBadges)
+
+        lib.snapshotProvider = { CarLogAnalysisSnapshot(ready = true, fuelAgreeingRevisions = setOf(1, 2)) }
+        assertEquals(emptyList(), resolveToolLogs(car, LogTool.DUAL_INJECTION, lib).leftOutBadges)
+    }
+
+    @Test
+    fun `logs filed before the car had a BIN are not pooled into a revision's logs`() {
+        val car = twoRevisionCar("unassigned")
+        val lib = object : CarLogLibraryRepository by FakeCarLogLibraryRepository() {
+            override fun listCar(car: Car): Map<Int, List<StoredLog>> = mapOf(
+                -1 to listOf(me7Log(car.id, -1, "before_bin.csv")),
+                1 to listOf(me7Log(car.id, 1, "r1.csv")),
+                2 to listOf(me7Log(car.id, 2, "r2.csv")),
+            )
+
+            override fun listCarCached(car: Car) = CarLogListing(listCar(car))
+
+            override fun analysisSnapshot(car: Car) = CarLogAnalysisSnapshot(ready = true)
+        }
+
+        val resolved = resolveToolLogs(car, LogTool.LDRPID, lib)
+
+        assertEquals(listOf("R1/r1.csv", "R2/r2.csv"), resolved.logs.map { it.id })
+    }
+
+    private fun withDialog(lib: FakeCarLogLibraryRepository, car: Car, block: ComposeUiTest.() -> Unit) {
+        val koinApp = koinApplication { modules(fakeMxTModule(dispatchers = DefaultDispatcherProvider, logLibrary = lib)) }
+        try {
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        MxTTheme(darkTheme = true) {
+                            val changes by lib.changes.collectAsState()
+                            val resolved = remember(changes) { resolveToolLogs(car, LogTool.LDRPID, lib) }
+                            ToolLogsBar(resolved)
+                        }
+                    }
+                }
+                waitForIdle()
+                block()
+            }
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `Apply without a change keeps the tool pooling on its own`() {
+        val car = twoRevisionCar("apply")
+        var ready = false
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(me7Log(car.id, 1, "r1.csv")))
+            putLogs(car.id, 2, listOf(me7Log(car.id, 2, "r2.csv")))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = ready) }
+        }
+        withDialog(lib, car) {
+            onNodeWithTag("tool-logs-change").performClick()
+            waitForIdle()
+            onNodeWithTag("change-logs-count").assertTextEquals("1 of 2 logs")
+            // The analysis finishes while the dialog is open: ticks nobody touched follow it.
+            ready = true
+            lib.putLogs(car.id, 2, listOf(me7Log(car.id, 2, "r2.csv")))
+            waitForIdle()
+            onNodeWithTag("change-logs-count").assertTextEquals("2 of 2 logs")
+            onNodeWithTag("change-logs-rev-check-1").assertIsOn()
+            onNodeWithTag("change-logs-apply").performClick()
+            waitForIdle()
+
+            assertNull(lib.getChoice(car.id, LogTool.LDRPID.key))
+            assertEquals(
+                listOf("R1/r1.csv", "R2/r2.csv"),
+                resolveToolLogs(car, LogTool.LDRPID, lib).logs.map { it.id },
+            )
+        }
+    }
+
+    @Test
+    fun `a tick the user changed while revisions were read is kept when the rest arrive`() {
+        val car = twoRevisionCar("edit-pending")
+        var ready = false
+        val r2 = listOf(me7Log(car.id, 2, "a.csv"), me7Log(car.id, 2, "b.csv"))
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(me7Log(car.id, 1, "r1.csv")))
+            putLogs(car.id, 2, r2)
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = ready) }
+        }
+        withDialog(lib, car) {
+            onNodeWithTag("tool-logs-change").performClick()
+            waitForIdle()
+            onNodeWithTag("change-logs-expand-2").performClick()
+            waitForIdle()
+            onNodeWithTag("change-logs-check-R2/b.csv").performClick()
+            waitForIdle()
+            onNodeWithTag("change-logs-count").assertTextEquals("1 of 3 logs")
+
+            ready = true
+            lib.putLogs(car.id, 2, r2)
+            waitForIdle()
+            onNodeWithTag("change-logs-count").assertTextEquals("2 of 3 logs")
+            onNodeWithTag("change-logs-rev-check-1").assertIsOn()
+            onNodeWithTag("change-logs-check-R2/b.csv").assertIsOff()
+            onNodeWithTag("change-logs-apply").performClick()
+            waitForIdle()
+
+            assertEquals(setOf("R1/r1.csv", "R2/a.csv"), lib.getChoice(car.id, LogTool.LDRPID.key)?.ids)
+        }
+    }
+
+    /** Runs nothing until [runAll]: what a screen shows before then, it showed without the background work. */
+    private class HeldDispatcher : CoroutineDispatcher() {
+        private val queue = ConcurrentLinkedQueue<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            queue.add(block)
+        }
+
+        fun runAll() {
+            while (true) (queue.poll() ?: return).run()
+        }
+    }
+
+    @Test
+    fun `a log file no index lists is read in the background, not while the line is composed`(@TempDir dir: File) {
+        val store = ProjectStore(File(dir, "store"))
+        val customer = store.addCustomer("You")
+        val car0 = store.createCar(
+            customer.id, "S4", EcuPlatform.ME7, File("example/me7/bin/8D0907551M-0002.bin"), CarDefinitions(), null, null,
+        )
+        store.importRevision(car0.id, File("example/me7/bin/8D0907551M-0002.bin"), "Second", null, onTheCar = true)
+        // Copied into the older revision's folder by hand: no logs.json knows it.
+        val logDir = store.revisionLogDir(car0.id, 0).apply { mkdirs() }
+        File("example/me7/logs/me7/log_typical_20200825_141742.csv").copyTo(File(logDir, "by_hand.csv"))
+
+        val io = HeldDispatcher()
+        val dispatchers = object : DispatcherProvider {
+            override val main: CoroutineDispatcher = Dispatchers.Unconfined
+            override val io: CoroutineDispatcher = io
+            override val default: CoroutineDispatcher = io
+        }
+        val controller = AppProjectController(store, dispatchers = dispatchers)
+        controller.openCar(car0.id)
+        val lib = StoreCarLogLibraryRepository(controller, dispatchers = dispatchers)
+        val koinApp = koinApplication { modules(fakeMxTModule(dispatchers = dispatchers, projects = controller, logLibrary = lib)) }
+        try {
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        MxTTheme(darkTheme = true) {
+                            val changes by lib.changes.collectAsState()
+                            val car by controller.openCar.collectAsState()
+                            val resolved = remember(changes, car) { resolveToolLogs(car!!, LogTool.OPEN_LOOP_AFR, lib) to
+                                resolveToolLogs(car!!, LogTool.LDRPID, lib) }
+                            ToolLogsBar(resolved.second)
+                        }
+                    }
+                }
+                waitForIdle()
+                onNodeWithTag("tool-logs-label").assertTextEquals("Reading logs\u2026")
+
+                repeat(5) {
+                    io.runAll()
+                    waitForIdle()
+                }
+                onNodeWithTag("tool-logs-label").assertTextEquals("1 log from Rev. 0")
+                onNodeWithTag("tool-logs-pending").assertDoesNotExist()
+            }
+        } finally {
+            koinApp.close()
+            lib.close()
+            controller.close()
+        }
+    }
+
+    @Test
+    fun `a log Open Loop cannot read for want of requested lambda says so on the line and in the picker`(@TempDir dir: File) {
+        val store = ProjectStore(File(dir, "store"))
+        val customer = store.addCustomer("You")
+        val car0 = store.createCar(
+            customer.id, "S4", EcuPlatform.ME7, File("example/me7/bin/8D0907551M-0002.bin"), CarDefinitions(), null, null,
+        )
+        val noLambda = File(dir, "no_lambda.csv").apply {
+            writeBytes(withoutColumn(File("example/me7/logs/me7/log_typical_20200825_141742.csv"), "lamsbg_w"))
+        }
+        val immediate = object : DispatcherProvider {
+            override val main: CoroutineDispatcher = Dispatchers.Unconfined
+            override val io: CoroutineDispatcher = Dispatchers.Unconfined
+            override val default: CoroutineDispatcher = Dispatchers.Unconfined
+        }
+        val controller = AppProjectController(store, dispatchers = immediate)
+        controller.openCar(car0.id)
+        val lib = StoreCarLogLibraryRepository(controller, dispatchers = immediate)
+        assertIs<ImportResult.Imported>(lib.import(controller.openCar.value!!, 0, listOf(noLambda)).single())
+        val koinApp = koinApplication { modules(fakeMxTModule(dispatchers = immediate, projects = controller, logLibrary = lib)) }
+        try {
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        MxTTheme(darkTheme = true) {
+                            val changes by lib.changes.collectAsState()
+                            val resolved = remember(changes) { resolveToolLogs(controller.openCar.value!!, LogTool.OPEN_LOOP, lib) }
+                            ToolLogsBar(resolved)
+                        }
+                    }
+                }
+                waitForIdle()
+                onNodeWithTag("tool-logs-warning-0").assertTextContains("1 without lamsbg_w")
+
+                onNodeWithTag("tool-logs-change").performClick()
+                waitForIdle()
+                onNodeWithTag("change-logs-missing-R0/no_lambda.csv").assertTextContains("No lamsbg_w")
+            }
+        } finally {
+            koinApp.close()
+            lib.close()
+            controller.close()
+        }
+    }
+
+    @Test
+    fun `tools that merge their logs before picking a pressure scale pool one scale only`(@TempDir dir: File) {
+        val store = ProjectStore(File(dir, "store"))
+        val customer = store.addCustomer("You")
+        val bin = File("example/me7/bin/8D0907551M-0002.bin")
+        val car0 = store.createCar(customer.id, "S4", EcuPlatform.ME7, bin, CarDefinitions(), null, null)
+        store.importRevision(car0.id, bin, "5120", null, onTheCar = true)
+        store.updateCar(car0.id) { car ->
+            car.copy(activeRevision = 1, revisions = car.revisions.map { it.copy(hack5120 = it.number == 1) })
+        }
+        // One pull, logged on the stock sensor and as the 5120 sensor's halved signals: the boost agrees exactly.
+        val pull = File("example/me7/logs/me7/log_typical_20200825_141742.csv")
+        val halved = File(dir, "halved.csv").apply { writeBytes(halved5120(pull)) }
+        val immediate = object : DispatcherProvider {
+            override val main: CoroutineDispatcher = Dispatchers.Unconfined
+            override val io: CoroutineDispatcher = Dispatchers.Unconfined
+            override val default: CoroutineDispatcher = Dispatchers.Unconfined
+        }
+        val controller = AppProjectController(store, dispatchers = immediate)
+        controller.openCar(car0.id)
+        val lib = StoreCarLogLibraryRepository(controller, dispatchers = immediate)
+        val car = controller.openCar.value!!
+        assertIs<ImportResult.Imported>(lib.import(car, 0, listOf(pull)).single())
+        assertIs<ImportResult.Imported>(lib.import(car, 1, listOf(halved)).single())
+        fun ids(tool: LogTool): List<String> {
+            resolveToolLogs(car, tool, lib) // the first call schedules the analysis
+            return resolveToolLogs(car, tool, lib).logs.map { it.id }
+        }
+        val koinApp = koinApplication { modules(fakeMxTModule(dispatchers = immediate, projects = controller, logLibrary = lib)) }
+        try {
+            for (tool in listOf(LogTool.LDRPID, LogTool.VE_MODEL, LogTool.KFVPDKSD)) {
+                assertEquals(listOf("R1/halved.csv"), ids(tool), "${tool.label} reads the default revision's scale only")
+                assertEquals(listOf("Rev. 0 left out"), resolveToolLogs(car, tool, lib).leftOutBadges, tool.label)
+            }
+            // These two take the scale file by file.
+            for (tool in listOf(LogTool.PLSOL, LogTool.INTAKE_TEMP)) {
+                assertEquals(listOf("R0/${pull.name}", "R1/halved.csv"), ids(tool), tool.label)
+            }
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        MxTTheme(darkTheme = true) {
+                            val changes by lib.changes.collectAsState()
+                            val resolved = remember(changes) { resolveToolLogs(car, LogTool.LDRPID, lib) }
+                            ToolLogsBar(resolved)
+                        }
+                    }
+                }
+                waitForIdle()
+                onNodeWithTag("tool-logs-change").performClick()
+                waitForIdle()
+                onNode(hasText("5120 differs") and hasAnyAncestor(hasTestTag("change-logs-rev-0"))).assertExists()
+                onNodeWithTag("change-logs-rev-check-0").assertIsOff()
+                onNodeWithTag("change-logs-rev-check-1").assertIsOn()
+                onNodeWithTag("change-logs-count").assertTextEquals("1 of 2 logs")
+            }
+        } finally {
+            koinApp.close()
+            lib.close()
+            controller.close()
+        }
+    }
+
+    @Test
+    fun `VE Model flags a log only when neither of its two readers can take it`() {
+        val car = twoRevisionCar("ve-channels")
+        fun log(name: String, vararg signals: String) = me7Log(car.id, 2, name).let {
+            it.copy(facts = it.facts.copy(signals = listOf("TIME", "nmot", "pvdks_w", "pus_w", "rl_w", "tans") + signals))
+        }
+        // The Alpha-N reader's columns, the Optimizer's, and too few for either.
+        val alphaN = log("alpha_n.csv", "mshfm_w", "msdk_w")
+        val optimizer = log("optimizer.csv", "wdkba", "ldtvm", "pssol_w", "rlsol_w")
+        val neither = log("neither.csv", "mshfm_w")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 2, listOf(alphaN, optimizer, neither))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+        }
+
+        val veModel = resolveToolLogs(car, LogTool.VE_MODEL, lib)
+
+        assertEquals(mapOf("R2/neither.csv" to listOf("msdk_w")), veModel.missingChannelsByLogId)
+        assertEquals(listOf("1 without msdk_w"), veModel.leftOutBadges)
+        // The Optimizer has one reader only.
+        assertTrue("pssol_w" in resolveToolLogs(car, LogTool.OPTIMIZER, lib).missingChannelsByLogId.getValue("R2/alpha_n.csv"))
+    }
+
+    @Test
+    fun `a revision holding another ECU's log can still be unticked by its own tick`() {
+        val car = twoRevisionCar("otherecu").copy(partNumber = "8D0907551M")
+        val own = me7Log(car.id, 2, "own.csv")
+        val foreign = me7Log(car.id, 2, "foreign.csv").let { it.copy(facts = it.facts.copy(partNumber = "1K0907115A")) }
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(me7Log(car.id, 1, "r1.csv")))
+            putLogs(car.id, 2, listOf(own, foreign))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+        }
+        withDialog(lib, car) {
+            onNodeWithTag("tool-logs-change").performClick()
+            waitForIdle()
+            onNodeWithTag("change-logs-count").assertTextContains("2 of 3 logs")
+            onNodeWithTag("change-logs-rev-check-2").performClick()
+            waitForIdle()
+            onNodeWithTag("change-logs-count").assertTextContains("1 of 3 logs")
+        }
+    }
+
+    @Test
+    fun `a knock log lacking only load is not said to lack knock channels`() {
+        val log = me7Log("kfzw", 1, "r1.csv")
+        assertEquals("No rl_w →", formatContribution(LogTool.KFZW, log, null, listOf("rl_w"), others = 0))
+        assertEquals("No knock channels →", formatContribution(LogTool.KFZW, log, null, listOf("dwkrz"), others = 0))
+    }
+}
