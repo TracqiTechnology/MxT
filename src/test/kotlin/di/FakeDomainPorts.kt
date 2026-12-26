@@ -301,6 +301,7 @@ class FakeBinWriteGateway(
     }
 
     override fun checkBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
+        failBatchWith?.let { throw it }
         val bad = writes.firstOrNull { it.first.tableName in failingTableNames }
         if (bad != null) throw IllegalArgumentException("Out of range on ${bad.first.tableName}")
     }

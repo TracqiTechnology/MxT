@@ -151,6 +151,8 @@ object IntakeTempCalibrator {
     private const val RPM_WINDOW = 400.0
     /** A sample counts for the engine speed it is nearest to, but no further away than half the widest gap in KFTARX. */
     private const val LOGGED_RPM_WINDOW = 500.0
+    private const val CHART_RPM = 4000.0
+    private const val CHART_RPM_WINDOW = 250.0
     private const val WARM_COOLANT_C = 90.0
     private const val STANDARD_PRESSURE = 1013.0
     private const val MAX_LDIATA_TRIM_PCT = 15.0
@@ -405,7 +407,7 @@ object IntakeTempCalibrator {
 
     /**
      * Builds the `Boost against intake temperature` chart data from [calibration] and [rows]:
-     * full-pedal logged boost `(iatC, pvdks - baro)` points and the theoretical `sqrt(T_ref / T)`
+     * full-pedal logged boost `(iatC, pvdks - baro)` points within 250 rpm of 4000 and the theoretical `sqrt(T_ref / T)`
      * density curve anchored at 4000 rpm target boost (or median logged boost near [referenceC]
      * when `LDRXN` is absent).
      */
@@ -414,16 +416,16 @@ object IntakeTempCalibrator {
         rows: List<IntakeTempRow>,
         referenceC: Double = REFERENCE_C,
     ): BoostVsIatChartData {
-        val logged = rows.map { it.sample }
+        val samples = rows.map { it.sample }
             .filter { s ->
                 s.iatLogged && isFullPedal(s) && s.rpm >= 2500.0 &&
                     s.baroMbar > 0.0 && s.actualMapMbar.isFinite()
             }
-            .map { s -> s.iatC to (s.actualMapMbar - s.baroMbar) }
+        val logged = samples.map { s -> s.iatC to (s.actualMapMbar - s.baroMbar) }
 
-        val calRefBoost = calibration.ldrxnAt(4000.0)?.let { load ->
-            val factor = calibration.kftarxAt(4000.0, referenceC) ?: 1.0
-            (pressure(calibration, 4000.0, load * factor, referenceC) - STANDARD_PRESSURE)
+        val calRefBoost = calibration.ldrxnAt(CHART_RPM)?.let { load ->
+            val factor = calibration.kftarxAt(CHART_RPM, referenceC) ?: 1.0
+            (pressure(calibration, CHART_RPM, load * factor, referenceC) - STANDARD_PRESSURE)
                 .takeIf { it.isFinite() && it > 0.0 }
         }
         val refBoost = calRefBoost ?: logged
@@ -444,7 +446,7 @@ object IntakeTempCalibrator {
         return BoostVsIatChartData(
             referenceC = referenceC,
             referenceBoostMbar = refBoost,
-            loggedPointsMbar = logged,
+            loggedPointsMbar = logged.filterIndexed { i, _ -> abs(samples[i].rpm - CHART_RPM) <= CHART_RPM_WINDOW },
             densityCurveMbar = curve,
         )
     }

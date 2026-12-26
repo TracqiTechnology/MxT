@@ -291,6 +291,52 @@ class IntakeTempViewModelTest {
         assertNull(state.pendingWrite)
     }
 
+    @Test
+    fun `a pasted map edit survives a calculation already in progress`(@TempDir tmp: File) = onStock(tmp) {
+        writer.encodableRangeResolver = { 0.0..1.99 }
+        val map = IntakeTempMap.KFTARX
+        val edited = Map3d(state.effectiveProposed(map)!!).also { it.zAxis[6][0] = 9.99 }
+        duringAnalysis {
+            assertNull(vm.pasteMap(map, edited))
+        }
+
+        assertTrue(state.isMapEdited(map))
+        assertEquals(9.99, state.effectiveProposed(map)!!.zAxis[6][0])
+        assertTrue("9.99" in state.writeBlockedReason(map).orEmpty())
+    }
+
+    @Test
+    fun `a reset map edit stays reset after a calculation already in progress`(@TempDir tmp: File) = onStock(tmp) {
+        val map = IntakeTempMap.KFTARX
+        val original = state.effectiveProposed(map)!!.zAxis[6][0]
+        val edited = Map3d(state.effectiveProposed(map)!!).also { it.zAxis[6][0] = 9.99 }
+        vm.editMap(map, edited)
+        assertTrue(state.isMapEdited(map))
+
+        duringAnalysis { vm.resetMapEdit(map) }
+
+        assertFalse(state.isMapEdited(map))
+        assertEquals(original, state.effectiveProposed(map)!!.zAxis[6][0])
+        assertTrue(state.canWrite(map))
+    }
+
+    private fun Car.duringAnalysis(action: () -> Unit) {
+        // Quantization is called after the job captures the map edits and before it publishes its result.
+        var called = false
+        writer.storedValueResolver = { _, value ->
+            if (!called) {
+                called = true
+                assertTrue(state.isAnalyzing)
+                action()
+            }
+            value
+        }
+        vm.updatePeakLoad("")
+        settle()
+        assertTrue(called)
+        assertFalse(state.isAnalyzing)
+    }
+
     /** #294: the writer's own batch check, not only the cell encoding, is asked before the button is offered. */
     @Test
     fun `a proposal the writer would refuse disables its own panel only, before the button`(@TempDir tmp: File) = onStock(tmp) {

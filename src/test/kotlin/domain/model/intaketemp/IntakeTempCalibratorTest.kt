@@ -453,6 +453,31 @@ class IntakeTempCalibratorTest {
     }
 
     @Test
+    fun `boost against intake temperature plots only full pedal within 250 rpm of 4000`(@TempDir tmp: File) {
+        val log = File(tmp, "rpm-band.csv").apply {
+            writeText(
+                """
+                TimeStamp,nmot,rl_w,tans,pvdks_w,pus_w,wped_w,wdkba
+                0.00,3749,130,10,1700,1000,100,100
+                0.05,3750,130,12,1750,1000,100,100
+                0.10,4000,130,15,1810,1010,100,100
+                0.15,4250,130,18,1920,1020,100,100
+                0.20,4251,130,21,1950,1000,100,100
+                0.25,4000,130,23,1350,1000,50,50
+                """.trimIndent()
+            )
+        }
+        val rows = IntakeTempLogs.load(listOf(log)) { false }
+        val chart = IntakeTempCalibrator.boostVsIatChart(stock, rows)
+        assertEquals(listOf(12.0 to 750.0, 15.0 to 800.0, 18.0 to 900.0), chart.loggedPointsMbar)
+
+        val outsideBand = rows.filter { it.sample.rpm == 3749.0 || it.sample.rpm == 4251.0 }
+        val curveOnly = IntakeTempCalibrator.boostVsIatChart(stock, outsideBand)
+        assertTrue(curveOnly.loggedPointsMbar.isEmpty())
+        assertTrue(curveOnly.densityCurveMbar.isNotEmpty())
+    }
+
+    @Test
     fun `boostVsIatChart densityCurve follows sqrt of absolute temperature ratio`() {
         // Independent hand calculation at T_ref = 20 C (293.15 K), B_ref = 1000.0 mbar:
         //   T = 20 C -> 1000.000 mbar

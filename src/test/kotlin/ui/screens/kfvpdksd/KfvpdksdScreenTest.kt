@@ -341,6 +341,13 @@ class KfvpdksdScreenTest {
             assertEquals(false, state.canWrite)
             vm.requestWrite()
             assertEquals(null, vm.uiState.value.pendingWrite)
+            // A batch validation failure can mention a table whose name includes the legacy KP phrase.
+            writer.failingTableNames.clear()
+            val writerRefusal = "Refusing to write 'guessing its layout': tables partly overlap."
+            writer.failBatchWith = IllegalArgumentException(writerRefusal)
+            vm.loadLogFiles(listOf(File("base_run.csv")), "Rev. 0")
+            assertEquals(writerRefusal, vm.uiState.value.writeBlockedReason)
+            assertEquals(false, vm.uiState.value.canWrite)
             vm.close()
         } finally {
             scope.close()

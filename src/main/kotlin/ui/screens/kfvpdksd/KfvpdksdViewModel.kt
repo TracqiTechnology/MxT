@@ -592,28 +592,23 @@ class KfvpdksdViewModel(
             }
             val impacts = SharedAxisQuery.affectedTables(definitionsInBin, tableDef, proposedMap, currentMap)
             val batch = runCatching {
-                val raw = SharedAxisBatch.build(
+                SharedAxisBatch.build(
                     primary = tableDef to proposedMap,
                     siblings = SharedAxisWritePlanner.siblingPairs(impacts, tables),
                     currentPrimary = currentMap,
                 )
-                SharedAxisWritePlanner.refuseUnreliableKpResample(raw, listOf(tableDef))
+            }.getOrElse {
+                return it.message.orEmpty().ifBlank { "Refusing to write '${tableDef.tableName}'." }
             }
-            val batchErr = batch.exceptionOrNull()
-            if (batchErr != null) {
-                val msg = batchErr.message.orEmpty()
-                // Legacy KP unreliable-sharer refusal stays routed through the confirmation dialog (KpOnlyWriteGuardsReplayTest).
-                if ("guessing its layout" !in msg) {
-                    return msg.ifBlank { "Refusing to write '${tableDef.tableName}'." }
-                }
-            } else {
-                val checkErr = runCatching { session.binWriter.checkBatch(binFile, batch.getOrThrow()) }.exceptionOrNull()
-                if (checkErr != null) {
-                    val msg = checkErr.message.orEmpty()
-                    if ("guessing its layout" !in msg) {
-                        return msg.ifBlank { "Refusing to write '${tableDef.tableName}'." }
-                    }
-                }
+            try {
+                SharedAxisWritePlanner.refuseUnreliableKpResample(batch, listOf(tableDef))
+            } catch (_: IllegalArgumentException) {
+                // The confirmation dialog shows why a guessed KP layout cannot be resampled.
+                return null
+            }
+            val checkErr = runCatching { session.binWriter.checkBatch(binFile, batch) }.exceptionOrNull()
+            if (checkErr != null) {
+                return checkErr.message.orEmpty().ifBlank { "Refusing to write '${tableDef.tableName}'." }
             }
         }
         return null

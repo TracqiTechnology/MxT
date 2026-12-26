@@ -683,14 +683,6 @@ private fun MapPanelPlate(
                 }
             }
         } else {
-            if (changed == 0) {
-                Text(
-                    text = table.note,
-                    style = TqTheme.typography.bodySmall,
-                    color = tq.text2,
-                    modifier = Modifier.padding(bottom = 8.dp).testTag("iat-view-note-${map.name}"),
-                )
-            }
             val decimals = if (table.current.zAxis.all { row -> row.all { it in 0.0..3.0 } }) 4 else 2
             val tableHeight = mapPanelTableHeight(table.current.zAxis.size)
             Row(

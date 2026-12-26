@@ -219,6 +219,7 @@ class IntakeTempViewModel(
                 pendingWrite = prev.pendingWrite?.takeUnless { it.map == map },
             )
         }
+        if (_uiState.value.isAnalyzing) recalculate()
     }
 
     /** Direct clipboard paste onto one of the four calculated map panels. */
@@ -255,6 +256,7 @@ class IntakeTempViewModel(
                 pendingWrite = prev.pendingWrite?.takeUnless { it.map == map },
             )
         }
+        if (_uiState.value.isAnalyzing) recalculate()
     }
 
     /** Why the writer would refuse hand-edited [values]: the cell it cannot store, else its [batchRefusal]. */

@@ -6,7 +6,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -103,6 +105,11 @@ class IntakeTempScreenTest {
                 onNode(hasText("Write LDIATA to Rev. 1") and hasClickAction()).assertIsEnabled()
                 onNode(hasText("Write FWFTBRTA to Rev. 1") and hasClickAction()).assertIsNotEnabled()
                 onNode(hasText("Write KFLDRL to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+
+                val unchanged = vm.uiState.value.writeBlockedReason(IntakeTempMap.FWFTBRTA)!!
+                val panelNote = hasText(unchanged) and hasAnyAncestor(hasTestTag("iat-panel-FWFTBRTA"))
+                assertEquals(1, onAllNodes(panelNote).fetchSemanticsNodes().size)
+                onNode(panelNote and hasAnyAncestor(hasTestTag("iat-band-FWFTBRTA"))).assertExists()
 
                 // Editing a KFTARX cell to 9.99 (unencodable) disables KFTARX WriteBand with reason,
                 // leaving LDIATA WriteBand enabled and unaffected!

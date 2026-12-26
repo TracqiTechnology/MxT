@@ -844,7 +844,11 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 if (!offered(map)) {
                     assertTrue(map != "KFTARX", "$name: cold air changes nothing: ${textUnder("iat-note")}")
                     if (!proof.defines(map)) continue
-                    val reason = textUnder("iat-view-note-$map")
+                    val reason = onAllNodes(
+                        hasTestTag("write-target-reason") and hasAnyAncestor(hasTestTag("iat-band-$map")),
+                        useUnmergedTree = true,
+                    ).fetchSemanticsNodes().singleOrNull()?.config?.getOrNull(SemanticsProperties.Text)
+                        ?.joinToString(" ") { it.text }.orEmpty()
                     println("    $name: $map stays: $reason")
                     assertTrue(reason.startsWith("Unchanged: "), "$name: $map cannot be written, and the page gives the reason '$reason'")
                     if (map == "LDIATA") oracle.noDutyInMildAir(proof.xdf.tables.first { it.name == "KFTARX" }, bin())
