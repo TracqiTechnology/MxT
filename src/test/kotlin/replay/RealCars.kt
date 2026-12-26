@@ -139,7 +139,7 @@ object RealCars {
     /**
      * The tunes whose torque limit allows as much load as their temperature limit or more, so that no logged row is short
      * of its target because of torque, and Signal Chain asks for no KFMIOP. LogOracle counted each from the BIN and the logs.
-     * Car by car: any other car that loses its KFMIOP proposal fails.
+     * Car by car: any other car that loses its KFMIOP proposal fails. The corpus names the definition after a comma.
      */
     private val notHeldByTorque = setOf(
         "404A OTS stage-2-850cc", "404A OTS stage-2-980cc", "404A OTS stage-2x-980cc",
@@ -159,7 +159,7 @@ object RealCars {
         // A staged tune can have its torque rows so high that KFMIOP cannot hold more; the Optimizer then says so instead.
         // With LDRXN lowered the 551M's logs raise KFMIOP's 6520 rpm row alone. KFMIRL has rows at 6000 and 7000 rpm, and the
         // last one, past KFMIOP's speeds, is the file's own: nothing in it changes, and Signal Chain must not write it.
-        val torque = if (pair.label in notHeldByTorque) listOf("no row held back by torque")
+        val torque = if (pair.label.substringBefore(", ") in notHeldByTorque) listOf("no row held back by torque")
             else if (pair.platform == "ME7" && tune == Tune.LESS) listOf("KFMIOP (Optimizer)", "KFMIOP rows no KFMIRL speed reads")
             else listOf("KFMIOP (Optimizer) | KFMIOP rows at their ceiling", "KFMIRL (Optimizer) | KFMIOP rows at their ceiling")
         val optimizer = torque + listOf("KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", "KFLDRL (Optimizer)")
