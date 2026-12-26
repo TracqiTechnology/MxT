@@ -776,6 +776,15 @@ private fun captureLoggerTab(filename: String, vararg tags: String) {
     println(" done")
 }
 
+/** Ends the recording and waits for its file. The recorder writes it in the background, and a late one would join the next log list. */
+private fun endRecording(mock: MockLoggerProcess) {
+    runBlocking {
+        harnessRecorder.stopAndSaveAll()?.let { error("The recording was not saved: $it") }
+        mock.disconnect()
+    }
+    harnessRecorder.reset()
+}
+
 /** Records briefly with MockLoggerProcess into R0 on the open 551M car, then restores R0's exact log list. */
 private fun captureWorkflowLogger(carId: String, restoreLogs: List<File>) {
     print("Capturing workflow/me7-logger.png (live recording)...")
@@ -799,8 +808,7 @@ private fun captureWorkflowLogger(carId: String, restoreLogs: List<File>) {
     val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode workflow/me7-logger.png")
     writeImage("workflow/me7-logger.png", data.bytes)
     scene.close()
-    runBlocking { mock.disconnect() }
-    harnessRecorder.reset()
+    endRecording(mock)
     // Keep R0 strictly at the 3 workflow logs.
     useLogs(restoreLogs)
     check(harnessLogs.list(carId, 0).size == restoreLogs.size)
@@ -1458,8 +1466,7 @@ private fun captureLogsAndLogger() {
         Thread.sleep(2500)
         shot("logs/logger_saved_$size.png")
         scene.close()
-        runBlocking { mock.disconnect() }
-        harnessRecorder.reset()
+        endRecording(mock)
     }
 
     val recorded = harnessLogs.list(car.id, revision).last { it.origin == data.logs.LogOrigin.RECORDED }
