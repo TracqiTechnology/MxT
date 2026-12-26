@@ -1,12 +1,19 @@
 package replay
 
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.runtime.remember
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ui.navigation.NavigationState
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.jupiter.api.Tag
-import replay.LdrpidW4Interactions.exists
+import replay.LdrpidW4Interactions.pressWrite
+import replay.LdrpidW4Interactions.writeStatus
+import replay.OptimizerW9Interactions.askWrite
+import replay.OptimizerW9Interactions.confirmWrite
 import replay.LdrpidW4Interactions.textUnder
 import replay.OptimizerW9Interactions.openView
 import replay.OptimizerW9Interactions.applyProfile
@@ -14,10 +21,8 @@ import replay.OptimizerW9Interactions.assertKfldimxAxes
 import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
 import replay.OptimizerW9Interactions.offeredExports
-import replay.OptimizerW9Interactions.openSettings
 import replay.OptimizerW9Interactions.suggestedDuty
 import replay.OptimizerW9Interactions.uncheckExport
-import replay.OptimizerW9Interactions.writeKfldimx
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,7 +32,7 @@ import support.runReplayUiTest
 
 /**
  * #317: every 551M XDF reads the words at 0x12B26 twice: as KFLDIMX's own load axis (0.039063 * X) and as the
- * table SPL08LDUW (0.078126 * X). The Optimizer must detect that like LDRPID does (#173), bin and write by the
+ * table SPL08LDUW (0.078126 * X). Signal Chain must detect that like LDRPID does (#173), bin and write by the
  * scale the tuner chose, KFLDIMX's own being the default, and name the choice in the write confirmation.
  *
  * `8D0907551M-0002 (stock MAP 5120).bin` holds words 3200 3840 4480 5120 7040 8960 10880 12800 there
@@ -67,12 +72,13 @@ class OptimizerKfldimxAxisReplayTest {
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 val settings = session.fixture.settings
                 settings.saveOptimizerSettings(settings.optimizerSettings.value.copy(kfldimxOverheadPercent = 0.0))
-                val screen = OptimizerWithSetup()
                 runReplayUiTest(testTimeout = 10.minutes) {
-                    setContent { session.fixture.ProvideKoin { screen.Content() } }
-                    waitForIdle()
-                    openSettings()
-                    with(screen) { typeInSetup("setup-kfldimx-overhead", "0") }
+                    setContent {
+                        val navigation = remember { NavigationState(initialEcuPlatform = pair.platform, initialCarOpen = true) }
+                        MxTAppWithCar(navigation, fixture = session.fixture)
+                    }
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
+                    setInSetup("setup-kfldimx-overhead" to "0")
                     awaitSteadyDutyAnalysis(pair.wotRows)
                     block(session)
                 }
@@ -86,14 +92,25 @@ class OptimizerKfldimxAxisReplayTest {
         }
     }
 
-    /** SPL08LDUW's reading of the load axis: the second choice. */
+    private fun ComposeUiTest.openBoostKfldimx() {
+        openStep(CalibrationStepId.BOOST_CONTROL)
+        openView("KFLDIMX")
+    }
+
+    /** SPL08LDUW's reading of the load axis: the second choice. Leaves Signal Chain open, judged again. */
     private fun ComposeUiTest.chooseSpl08lduw() {
-        onNodeWithTag("opt-kfldimx-axis-choice-1", useUnmergedTree = true).performScrollTo().performClick()
+        openBoostKfldimx()
+        with(OptimizerW9Interactions) { onNodeWithTag("ldrpid-options-toggle").scrolledToIfScrollable() }.performClick()
         waitForIdle()
-        // The analysis runs again with the chosen scale (its summary line reads the same): wait for its table
+        with(OptimizerW9Interactions) { onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).scrolledToIfScrollable() }.performClick()
+        waitForIdle()
+        with(OptimizerW9Interactions) { onNodeWithTag("ldrpid-options-toggle").scrolledToIfScrollable() }.performClick()
+        waitForIdle()
+        // The analysis runs again with the chosen scale: wait for its table
         waitUntil(timeoutMillis = 180_000) {
-            textUnder("opt-kfldimx-suggested-x-0")?.toDoubleOrNull()?.let { kotlin.math.abs(it - 250.0) < 0.1 } == true
+            textUnder("$SUGGESTED-x-0")?.toDoubleOrNull()?.let { kotlin.math.abs(it - 250.0) < 0.1 } == true
         }
+        openStep(CalibrationStepId.SIGNAL_CHAIN)
         awaitSteadyDutyAnalysis(ownScale.wotRows)
     }
 
@@ -102,14 +119,14 @@ class OptimizerKfldimxAxisReplayTest {
     @Test
     fun `Boost Control on the 5120 BIN says SPL08LDUW reads the load axis twice as large and bins by KFLDIMX's own axis`() {
         session {
-            openView("Boost Control")
+            openBoostKfldimx()
             val notice = textUnder(NOTICE)
             assertTrue(notice != null, "Boost Control must say that SPL08LDUW reads the same words at another scale")
             for (part in listOf("0x12B26", "'SPL08LDUW'", "125–500 hPa", "250–1000 hPa")) {
                 assertTrue(part in notice, "the notice must contain $part, it reads: $notice")
             }
-            assertKfldimxAxes("opt-kfldimx-suggested", ownScale)
-            assertKfldimxCells("suggested at 0 % overhead, KFLDIMX's own axis", "opt-kfldimx-suggested", ownScale) {
+            assertKfldimxAxes(SUGGESTED, ownScale)
+            assertKfldimxCells("suggested at 0 % overhead, KFLDIMX's own axis", SUGGESTED, ownScale) {
                 suggestedDuty(it, 0.0)
             }
         }
@@ -118,10 +135,10 @@ class OptimizerKfldimxAxisReplayTest {
     @Test
     fun `choosing SPL08LDUW's scale bins the suggestion on 250 to 1000 hPa`() {
         session {
-            openView("Boost Control")
             chooseSpl08lduw()
-            assertKfldimxAxes("opt-kfldimx-suggested", spl08lduwScale)
-            assertKfldimxCells("suggested at 0 % overhead, SPL08LDUW's scale", "opt-kfldimx-suggested", spl08lduwScale) {
+            openBoostKfldimx()
+            assertKfldimxAxes(SUGGESTED, spl08lduwScale)
+            assertKfldimxCells("suggested at 0 % overhead, SPL08LDUW's scale", SUGGESTED, spl08lduwScale) {
                 suggestedDuty(it, 0.0)
             }
         }
@@ -130,25 +147,18 @@ class OptimizerKfldimxAxisReplayTest {
     @Test
     fun `Signal chain write on SPL08LDUW's scale names it and leaves the x axis words as they are`() {
         session { open ->
-            openView("Boost Control")
             chooseSpl08lduw()
             val before = open.bytes()
             val pair = spl08lduwScale
-            openView("Signal chain")
             val offered = offeredExports()
-            assertTrue("kfldimx" in offered, "maps Export offers: $offered")
+            assertTrue("kfldimx" in offered, "maps the band offers: $offered")
             for (map in offered - "kfldimx") uncheckExport(map)
-            onNodeWithTag("opt-export-write").performScrollTo().performClick()
-            waitForIdle()
-            val warning = textUnder("opt-export-kfldimx-axis-warning")
+            val warning = askWrite()
             assertTrue(warning != null, "the confirmation must name the other definition of the load axis")
             for (part in listOf("'SPL08LDUW'", "0x12B26", "breakpoints on 'SPL08LDUW' scale (250–1000 hPa)")) {
                 assertTrue(part in warning, "the confirmation must contain $part, it reads: $warning")
             }
-            onNodeWithTag("opt-export-confirm").performClick()
-            waitForIdle()
-            waitUntil(timeoutMillis = 30_000) { textUnder("opt-export-status")?.contains("written") == true }
-            assertEquals(OptimizerW9.written(1), textUnder("opt-export-status"), "Export status")
+            assertEquals(OptimizerW9.written(1), confirmWrite(), "write status")
             assertWrittenAs(pair, before, open.bytes())
         }
     }
@@ -156,13 +166,17 @@ class OptimizerKfldimxAxisReplayTest {
     @Test
     fun `Boost Control write on SPL08LDUW's scale writes the same bytes`() {
         session { open ->
-            openView("Boost Control")
             chooseSpl08lduw()
             val before = open.bytes()
-            assertTrue(exists("opt-kfldimx-axis-warning"), "Boost Control names the scale it writes")
-            val warning = textUnder("opt-kfldimx-axis-warning")!!
+            openBoostKfldimx()
+            pressWrite("KFLDIMX")
+            val warning = textUnder("ldrpid-kfldimx-write-axis-warning")
+            assertTrue(warning != null, "Boost Control names the scale it writes")
             assertTrue("breakpoints on 'SPL08LDUW' scale (250–1000 hPa)" in warning, "Boost Control warns: $warning")
-            writeKfldimx()
+            onNodeWithText("Yes").performClick()
+            waitForIdle()
+            waitUntil(timeoutMillis = 30_000) { writeStatus() != null }
+            assertEquals("Written", writeStatus())
             assertWrittenAs(spl08lduwScale, before, open.bytes())
         }
     }
@@ -171,17 +185,12 @@ class OptimizerKfldimxAxisReplayTest {
     fun `the default write names KFLDIMX's own axis scale and writes the cells of the 125 to 500 hPa columns`() {
         session { open ->
             val before = open.bytes()
-            openView("Signal chain")
             val offered = offeredExports()
             for (map in offered - "kfldimx") uncheckExport(map)
-            onNodeWithTag("opt-export-write").performScrollTo().performClick()
-            waitForIdle()
-            val warning = textUnder("opt-export-kfldimx-axis-warning")
+            val warning = askWrite()
             assertTrue(warning != null, "the confirmation must name the other definition of the load axis")
             assertTrue("KFLDIMX's own axis scale (125–500 hPa)" in warning, "the confirmation reads: $warning")
-            onNodeWithTag("opt-export-confirm").performClick()
-            waitForIdle()
-            waitUntil(timeoutMillis = 30_000) { textUnder("opt-export-status")?.contains("written") == true }
+            assertEquals(OptimizerW9.written(1), confirmWrite(), "write status")
             val after = open.bytes()
             val pair = ownScale
             assertEquals(pair.xWords, words(after, pair.xAxisAt, OptimizerW9.COLS), "x words stay as the BIN has them")
@@ -212,6 +221,7 @@ class OptimizerKfldimxAxisReplayTest {
     }
 
     private companion object {
-        const val NOTICE = "opt-kfldimx-axis-notice"
+        const val NOTICE = "ldrpid-kfldimx-axis-notice"
+        const val SUGGESTED = "ldrpid-kfldimx-calculated"
     }
 }

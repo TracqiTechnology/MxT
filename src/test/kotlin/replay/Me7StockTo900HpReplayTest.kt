@@ -35,7 +35,7 @@ import replay.ComposeInteractions.editCell
 import replay.LdrpidW4Interactions.awaitCleared
 import replay.LdrpidW4Interactions.cells
 import replay.LdrpidW4Interactions.write as writeLdrpidMap
-import replay.OptimizerW9Interactions.awaitAnalysis
+import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
 import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.selectLink
@@ -614,8 +614,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 // ── R2 Step 15: Optimizer multi-log ALL 4 Links + Export ALL VE/Boost Maps ─
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 keepOnly(logWot1.name, logWot3.name)
-                awaitAnalysis(1488)
-                openView("Signal chain")
+                awaitSteadyDutyAnalysis(1488)
                 for (link in listOf("TORQUE", "PLSOL", "BOOST", "VE")) {
                     selectLink(link)
                 }

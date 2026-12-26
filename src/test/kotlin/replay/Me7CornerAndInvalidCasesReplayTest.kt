@@ -367,10 +367,10 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 // C. Missing pssol_w real public log (log_typical_20190105_094614.csv) -> Optimizer refuses clearly & names pssol_w
                 importOnTool(chooser, listOf(missingPssolLog))
                 keepOnly(missingPssolLog.name)
-                waitUntil(timeoutMillis = WAIT_MS) { exists("opt-log-problem") }
+                waitUntil(timeoutMillis = WAIT_MS) { exists("sc-log-problem") }
                 assertTrue(
-                    "pssol_w" in tagText("opt-log-problem"),
-                    "ME7 Optimizer must explain missing pssol_w column: '${tagText("opt-log-problem")}'"
+                    "pssol_w" in tagText("sc-log-problem"),
+                    "ME7 Signal Chain must explain missing pssol_w column: '${tagText("sc-log-problem")}'"
                 )
                 assertContentEquals(stockBytes, r1.readBytes(), "No corner-case log may modify R1.bin")
                 assertContentEquals(stockBytes, r0.readBytes(), "R0.bin must stay untouched")

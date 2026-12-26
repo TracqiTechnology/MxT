@@ -128,7 +128,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     }
 
     /**
-     * The Optimizer's KFLDIMX: where the logs held a boost request steadily, the highest duty that held it plus 8 %,
+     * Signal Chain's KFLDIMX: where the logs held a boost request steadily, the highest duty that held it plus 8 %,
      * its margin on screen. With [throughKfldrl] that is the controller's own duty, which KFLDRL turns into the logged
      * one. Returns how many cells the logs reach.
      */
@@ -146,12 +146,12 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             val want = minOf(asked.max() * 1.08, 100.0)
             // The ECU reads the first of equal breakpoints below them and the last above: the duty belongs in every one.
             for (same in new.x.indices) if (new.x[same] == new.x[c]) {
-                assertEquals(want, new.z[r][same], 0.02 + new.count, "$who: the Optimizer's KFLDIMX at ${new.rpm[r]} rpm and ${new.x[c]} hPa (column $same), from ${samples.size} steady rows")
+                assertEquals(want, new.z[r][same], 0.02 + new.count, "$who: Signal Chain's KFLDIMX at ${new.rpm[r]} rpm and ${new.x[c]} hPa (column $same), from ${samples.size} steady rows")
             }
             checked++
         }
         // MED9's logs name these signals differently.
-        assertTrue(checked > 0 || proof.pair.platform == "MED9", "$who: the logs reach no KFLDIMX cell, but the Optimizer changed the map")
+        assertTrue(checked > 0 || proof.pair.platform == "MED9", "$who: the logs reach no KFLDIMX cell, but Signal Chain changed the map")
         return checked
     }
 
@@ -166,7 +166,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             val held = rows.filter { it.askedLoad != null && abs(it.rpm - speed) < 250 && it.rpm >= 3500 && it.askedLoad < target * 0.95 }.map { it.askedLoad!! }
             val asked = if (held.isEmpty()) 1.0 else minOf(1.30, target / held.average())
             val factor = if (asked <= 1.005 || old.z[r].max() * asked > iop.z.largest()) 1.0 else asked
-            for (c in old.x.indices) assertEquals(old.z[r][c] * factor, new.z[r][c], old.count * 1.01 + old.z[r][c] * 1e-3, "$who: the Optimizer's KFMIOP at $speed rpm and ${old.x[c]} % load, from ${held.size} held-back rows")
+            for (c in old.x.indices) assertEquals(old.z[r][c] * factor, new.z[r][c], old.count * 1.01 + old.z[r][c] * 1e-3, "$who: Signal Chain's KFMIOP at $speed rpm and ${old.x[c]} % load, from ${held.size} held-back rows")
         }
     }
 
@@ -194,11 +194,11 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             val near = rows.filter { it.load != null && it.load > 0 && it.askedPressure != null && abs(it.rpm - speed) < 200 && abs(it.pressure - it.askedPressure) <= 30 * pressureUnit }
             val want = if (near.isEmpty()) 1.0 else near.map { it.load!! / model(it) }.average()
             val got = new.z[r].sum() / old.z[r].sum()
-            assertEquals(want, got, 0.002 * want, "$who: the Optimizer's KFPBRK at $speed rpm, from ${near.size} logged rows")
-            for (c in old.x.indices) assertEquals(old.z[r][c] * got, new.z[r][c], old.count * 2.01, "$who: the Optimizer's KFPBRK at $speed rpm: every load by one factor")
+            assertEquals(want, got, 0.002 * want, "$who: Signal Chain's KFPBRK at $speed rpm, from ${near.size} logged rows")
+            for (c in old.x.indices) assertEquals(old.z[r][c] * got, new.z[r][c], old.count * 2.01, "$who: Signal Chain's KFPBRK at $speed rpm: every load by one factor")
             if (near.isNotEmpty()) checked++
         }
-        assertTrue(checked > 0, "$who: the logs reach no KFPBRK row, but the Optimizer changed the map")
+        assertTrue(checked > 0, "$who: the logs reach no KFPBRK row, but Signal Chain changed the map")
     }
 
     /**
@@ -359,7 +359,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     }
 
     /**
-     * The Optimizer's KFLDRL in its feed-forward mode. The logs must prove no duty over 100 %. Each reading of rows on
+     * Signal Chain's KFLDRL in its feed-forward mode. The logs must prove no duty over 100 %. Each reading of rows on
      * their request is met within their scatter, or its speed is one the screen [named]. A cell that under one row
      * reads stays within 15 % of the file's value unless the order of duties holds it to a neighbour. The new table
      * reads the logs closer than the old one, keeps every speed non-decreasing within 0..100 % and 0 % at 0 %, and

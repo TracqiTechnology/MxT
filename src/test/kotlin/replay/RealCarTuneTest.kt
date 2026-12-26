@@ -1,5 +1,6 @@
 package replay
 
+import domain.model.optimizer.OptimizerCalculator
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -65,7 +66,7 @@ import kotlin.test.fail
 
 /**
  * One complete tune of one real car, through the screens a tuner uses: choose the BIN and its definition, read
- * the stock values off the screen, change injectors, fuel, boost, load and ignition, run the Optimizer on real
+ * the stock values off the screen, change injectors, fuel, boost, load and ignition, run Signal Chain on real
  * logs, write each result, simulate the tune against stock, finish and export it, and open it again after a restart.
  *
  * Runs for every car of [RealCars] in both directions, more and less. What the screen showed is compared with
@@ -80,8 +81,6 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         const val LOGS_MS = 30_000L
         const val DIALOG_MS = 15_000L
 
-        /** The Optimizer's maps with a write button on a tab of their own. */
-        val OWN_TAB = mapOf("kfldimx" to "Boost Control", "kfpbrk" to "VE Model")
 
         /** Real pulls for each ECU family, as a tuner would log them. */
         fun logsOf(platform: String): List<File> = when (platform) {
@@ -212,7 +211,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("Simulate the tune") { simulate() }
                     step("boost control") { boostControl() }
                     step("boost control gains") { boostGains() }
-                    step("Optimizer") { optimize() }
+                    step("Signal Chain") { optimize() }
                     val fitted = "KFLDRL" in proof.maps // MED9's logs hold too little boost data for LDRPID
                     step("Simulate the result") { simulate(calibrated = fitted) }
                     step("open loop") { if (openLoop()) simulate(calibrated = fitted, mixtureMoved = true) }
@@ -1138,164 +1137,153 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.speedsWithoutBoost(): List<Int> =
             boostNotes().split(" | ").flatMap { note -> Regex("\\d+").findAll(note.substringAfterLast(":")).map { it.value.toInt() } }
 
-        /** The Optimizer reads the same logs, and what it suggests for the draft is written and checked in the file. */
+        /** Signal Chain reads the same logs, and what its steps offer for the draft is written and checked in the file. */
         private fun SkikoComposeUiTest.optimize() {
             if (!offersSignalChain()) return
             openStep(CalibrationStepId.SIGNAL_CHAIN)
             if (!imported) useLogs()
             if (projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) {
-                waitUntil("$name: the Optimizer names the missing map", timeoutMillis = LOGS_MS) { allTexts().any { "KFLDRL" in it && "not assigned in Setup" in it } }
+                waitUntil("$name: Signal Chain names the missing map", timeoutMillis = LOGS_MS) { exists("sc-missing-KFLDRL") }
                 return
             }
-            waitUntil(timeoutMillis = LOGS_MS) { exists("opt-analysis-summary") && "WOT" in textUnder("opt-analysis-summary") && idle() }
-            // The steady-duty KFLDIMX is the tuner's option now; Bosch PID alone linearizes as Boost Control does.
-            if (!exists("opt-steady-duty")) press("opt-settings")
-            press("opt-steady-duty")
-            waitUntil(timeoutMillis = LOGS_MS) { !exists("opt-analysis-running") && exists("opt-analysis-summary") && "WOT" in textUnder("opt-analysis-summary") && idle() }
+            chainJudged()
+            // The steady-duty KFLDIMX is the tuner's option on Boost Control; Bosch PID alone linearizes.
+            openStep(CalibrationStepId.BOOST_CONTROL)
+            useLogs()
+            with(OptimizerW9Interactions) { steadyDutyOnBoostControl() }
             if (tune == Tune.MORE) { // the option for a car whose KFLDRL is linearized, as this one's is now
-                if (!exists("opt-invert-kfldrl")) press("opt-settings")
-                press("opt-invert-kfldrl")
-                waitUntil(timeoutMillis = LOGS_MS) { exists("opt-analysis-summary") && "WOT" in textUnder("opt-analysis-summary") && idle() }
+                press("ldrpid-options-toggle")
+                press("ldrpid-invert-kfldrl")
+                press("ldrpid-options-toggle")
             }
-            openView("Signal chain")
+            openStep(CalibrationStepId.SIGNAL_CHAIN)
+            chainJudged()
             val offered = offeredExports()
-            assertTrue(offered.isNotEmpty(), "$name: the Optimizer has nothing to write from ${logs.size} real logs: ${textUnder("opt-changes-empty")}")
+            assertTrue(offered.isNotEmpty(), "$name: Signal Chain has nothing to write from ${logs.size} real logs: ${allTexts()}")
             val throughKfldrl = tune == Tune.MORE
             val overlap = offered.map { table(CalibrationMapSlot.valueOf(it.uppercase())) }.let { t -> t.indices.any { i -> t.indices.any { j -> i < j && t[i].z.bytes!!.intersect(t[j].z.bytes!!).isNotEmpty() } } }
             if (overlap) { // a definition that lists two maps in one place: writing both would leave one of them wrong
                 val before = bin()
-                val status = exportSelected(offered.size, draftNumber = 1)
-                assertTrue("No maps written" in status && "conflicting bytes" in status, "$name: two of $offered share bytes in the definition, and the Optimizer said '$status'")
-                assertContentEquals(before, bin(), "$name: a refused Optimizer write must leave the BIN alone")
+                onNode(bandWriteButton("sc-write-band")).performClick()
+                waitForIdle()
+                val starts = offered.map { table(CalibrationMapSlot.valueOf(it.uppercase())).z.bytes!!.first() }
+                // Two maps at one address are named by the band; a partial overlap is the writer's refusal.
+                val expected = if (starts.distinct().size < starts.size) "would write different values at" else "conflicting bytes"
+                val status = textUnder("sc-write-band")
+                assertTrue(expected in status, "$name: two of $offered share bytes in the definition, and Signal Chain said '$status'")
+                assertContentEquals(before, bin(), "$name: a refused Signal Chain write must leave the BIN alone")
                 return
             }
-            // One of the two tunes writes the boost and filling maps with their own tabs' buttons, the other all at once.
-            val alone = if (tune == Tune.MORE) offered.filter { it in OWN_TAB } else emptyList()
-            for (key in alone) {
-                optimizerTab(OWN_TAB.getValue(key))
-                waitUntil("$name: the Optimizer's ${OWN_TAB[key]} tab", timeoutMillis = LOGS_MS) { exists("opt-$key-write") && idle() }
-                val before = bin()
-                val shown = cells("opt-$key-suggested")
-                press("opt-$key-write")
-                awaitWritten("opt-$key-write-status")
-                val after = bin()
-                val map = table(CalibrationMapSlot.valueOf(key.uppercase()))
-                proof.wrote("Optimizer, ${OWN_TAB[key]}", "${key.uppercase()} (Optimizer)", map, before, after, shown, direction = 0)
-                fromLogs(mapOf(key.uppercase() to map), before, after, throughKfldrl)
-                awaitApp(CalibrationMapSlot.valueOf(key.uppercase()))
-            }
+            // One of the two tunes writes KFLDIMX with Boost Control's own button, the other with everything else.
+            val alone = if (tune == Tune.MORE) offered.filter { it == "kfldimx" } else emptyList()
             if (alone.isNotEmpty()) {
-                optimizerTab("Signal chain")
-                waitUntil("$name: the Optimizer works on what was written", timeoutMillis = LOGS_MS) { exists("opt-changes-title") && idle() }
+                openStep(CalibrationStepId.BOOST_CONTROL)
+                openView("KFLDIMX")
+                waitUntil("$name: Boost Control proposes KFLDIMX", timeoutMillis = LOGS_MS) { exists("ldrpid-write-kfldimx-tick") && idle() }
+                val before = bin()
+                val shown = cells("ldrpid-kfldimx-calculated")
+                assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX") }, "$name: Boost Control's write")
+                val after = bin()
+                val map = table(CalibrationMapSlot.KFLDIMX)
+                proof.wrote("Signal Chain's Boost Control", "KFLDIMX (Signal Chain)", map, before, after, shown, direction = 0)
+                fromLogs(mapOf("KFLDIMX" to map), before, after, throughKfldrl)
+                awaitApp(CalibrationMapSlot.KFLDIMX)
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
+                chainJudged()
                 for (key in offeredExports()) if (key in alone) uncheckExport(key)
             }
             val before = bin()
             val together = offeredExports() - alone.toSet()
-            assertEquals(offered - alone.toSet(), together, "$name: writing $alone alone changed what else the Optimizer offers")
+            assertEquals(offered - alone.toSet(), together, "$name: writing $alone alone changed what else Signal Chain offers")
             if (together.isEmpty()) return torqueAtItsCeiling(before)
-            // Each line reads "KFMIRL", why, "31 cells", in the order of the checkboxes.
-            val announced = allTexts().let { t -> t.indices.filter { Regex("\\d+ cells").matches(t[it]) }.associate { t[it - 2].uppercase().replace("KFLMI", "KFMI") to number(t[it]).toInt() } }
             val status = exportSelected(together.size, draftNumber = 1)
-            assertTrue(status.startsWith("Written") || status.startsWith("✓") || "written" in status.lowercase(), "$name: the Optimizer's write: $status")
+            assertTrue(status.startsWith("Written") || status.startsWith("✓") || "written" in status.lowercase(), "$name: Signal Chain's write: $status")
             val after = bin()
             val tables = together.map { table(CalibrationMapSlot.valueOf(it.uppercase())) }
             val changed = together.zip(tables).filter { (_, t) -> t.z.values(before) != t.z.values(after) }
-            assertEquals(together, changed.map { it.first }, "$name: the Optimizer said '$status', but not every map it offered changed in the BIN")
+            assertEquals(together, changed.map { it.first }, "$name: Signal Chain said '$status', but not every map it offered changed in the BIN")
             for ((key, t) in changed) {
-                proof.wrote("Optimizer", "${key.uppercase()} (Optimizer)", t, before, after, direction = 0, shares = tables)
-                val cells = t.z.values(before).flatten().zip(t.z.values(after).flatten()).count { (a, b) -> a != b }
-                // Fewer when a suggested change is smaller than one count of the map.
-                val promised = announced[key.uppercase()] ?: fail("$name: the Optimizer wrote ${key.uppercase()} but announced only $announced")
-                assertTrue(cells <= promised, "$name: the Optimizer announced $promised changed cells of ${key.uppercase()} and changed $cells")
+                proof.wrote("Signal Chain", "${key.uppercase()} (Signal Chain)", t, before, after, direction = 0, shares = tables)
                 awaitApp(CalibrationMapSlot.valueOf(key.uppercase()))
             }
             val maps = changed.associate { (key, t) -> key.uppercase() to t }
-            val target = Regex("of the (\\d+(?:\\.\\d+)?) % target").let { r -> allTexts().firstNotNullOfOrNull { r.find(it) } }?.groupValues?.get(1)?.toDouble() ?: fail("$name: the Optimizer names no target load")
-            if (pair.platform == "MED9") maps["KFMIOP"]?.let { proof.assertRowsScaled("Optimizer", it, before, after) } // its logs name the requested load differently
+            val target = Regex("of the (\\d+(?:\\.\\d+)?) % target").let { r -> allTexts().firstNotNullOfOrNull { r.find(it) } }?.groupValues?.get(1)?.toDouble() ?: fail("$name: Signal Chain names no target load")
+            if (pair.platform == "MED9") maps["KFMIOP"]?.let { proof.assertRowsScaled("Signal Chain", it, before, after) } // its logs name the requested load differently
             else if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) oracle.raisedTorque(table(CalibrationMapSlot.KFMIOP), before, after, target)
             fromLogs(maps, before, after, throughKfldrl)
-            maps["KFMIOP"]?.let { proof.assertRowsScaled("Optimizer", it, before, after) } ?: torqueAtItsCeiling(before)
-            maps["KFMIRL"]?.let { proof.inverse("Optimizer", it, table(CalibrationMapSlot.KFMIOP), after, before) }
+            maps["KFMIOP"]?.let { proof.assertRowsScaled("Signal Chain", it, before, after) } ?: torqueAtItsCeiling(before)
+            maps["KFMIRL"]?.let { proof.inverse("Signal Chain", it, table(CalibrationMapSlot.KFMIOP), after, before) }
         }
 
-        /** What the Optimizer wrote into its boost and filling [maps] is what the logs say. */
+        /** What Signal Chain wrote into the boost and filling [maps] is what the logs say. */
         private fun fromLogs(maps: Map<String, RawXdf.Table>, before: ByteArray, after: ByteArray, throughKfldrl: Boolean) {
             // Not picked in Setup: the listing in the ECU's own scale, not the smaller one for a doubled sensor.
             val slope = if (projectFixture!!.findMap(CalibrationMapSlot.KFURL) != null) table(CalibrationMapSlot.KFURL) else proof.xdf.tables.filter { it.name == "KFURL" }.maxByOrNull { it.z.oneCount(before) }
             maps["KFPBRK"]?.let { oracle.filling(it, slope ?: fail("$name: KFPBRK is corrected without a KFURL"), before, after) }
-            maps["KFLDIMX"]?.let { proof.saw("Optimizer", "KFLDIMX cells the logs reach", 0.0, oracle.steadyDuty(it, table(CalibrationMapSlot.KFLDRL), before, after, throughKfldrl).toDouble()) }
+            maps["KFLDIMX"]?.let { proof.saw("Signal Chain", "KFLDIMX cells the logs reach", 0.0, oracle.steadyDuty(it, table(CalibrationMapSlot.KFLDRL), before, after, throughKfldrl).toDouble()) }
         }
 
+        /** The chain has judged the logs on the open tool and nothing is being read. */
+        private fun SkikoComposeUiTest.chainJudged() =
+            waitUntil("$name: Signal Chain judges the logs", timeoutMillis = LOGS_MS) { exists("sc-headline") && !exists("sc-analysing") && idle() }
+
         /**
-         * The Optimizer's other boost strategy, for a tune that uses KFLDIMX as a fixed boost-to-duty map: it corrects
+         * Boost Control's other strategy, for a tune that uses KFLDIMX as a fixed boost-to-duty map: it corrects
          * KFLDRL. Last, because the two strategies exclude each other: the simulator has judged LDRPID's by now.
          */
         private fun SkikoComposeUiTest.feedForward() {
             if (pair.platform != "ME7" && !med17 || !offersSignalChain() || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
-            openStep(CalibrationStepId.SIGNAL_CHAIN)
+            openStep(CalibrationStepId.BOOST_CONTROL)
             useLogs()
-            waitUntil(timeoutMillis = LOGS_MS) { exists("opt-analysis-summary") && "WOT" in textUnder("opt-analysis-summary") && idle() }
-            openView("Boost Control")
             val before = bin()
-            press("opt-boost-mode-feed_forward_precontrol")
-            waitForIdle()
-            waitUntil("$name: the Optimizer's feed-forward analysis", timeoutMillis = LOGS_MS) { !exists("opt-analysis-running") && idle() }
+            with(OptimizerW9Interactions) { selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL) }
+            openView("KFLDRL")
+            waitUntil("$name: Boost Control's feed-forward proposal", timeoutMillis = LOGS_MS) {
+                idle() && (exists("ldrpid-write-kfldrl-tick") || "more than 100 % duty" in textUnder("ldrpid-kfldrl-note"))
+            }
             val beyond = oracle.feedForwardBeyond(table(CalibrationMapSlot.KFLDRL), table(CalibrationMapSlot.KFLDIMX), before)
-            if (!exists("opt-kfldrl-write")) { // refused whole: the duty these logs need cannot be stored
-                openView("Details")
-                waitUntil("$name: the refusal names speeds and cells", timeoutMillis = LOGS_MS) {
-                    allTexts().any { "No feed-forward KFLDRL: the logs need more than 100 % duty at " in it && " rpm (" in it }
-                }
+            if (!exists("ldrpid-write-kfldrl-tick")) { // refused whole: the duty these logs need cannot be stored
+                val said = textUnder("ldrpid-kfldrl-note")
+                assertTrue("No feed-forward KFLDRL: the logs need more than 100 % duty at " in said && " rpm (" in said, "$name: the refusal names speeds and cells: $said")
                 assertTrue(beyond.isNotEmpty(), "$name: MxT refused the feed-forward KFLDRL, but no row on its request needs more than 100 % duty")
                 assertContentEquals(before, bin(), "$name: a refused feed-forward must not change the BIN")
-                proof.saw("Optimizer, feed-forward", "feed-forward refused", 0.0, 0.0)
+                proof.saw("Boost Control, feed-forward", "feed-forward refused", 0.0, 0.0)
                 return
             }
             val table = table(CalibrationMapSlot.KFLDRL)
-            val shown = cells("opt-kfldrl-suggested")
+            val shown = cells("ldrpid-kfldrl-calculated")
             // The speeds the screen names as ones the table does not serve as the logs ask.
-            openView("Details")
-            val named = allTexts().filter { "KFLDRL misses the logged duty" in it }
-                .flatMap { Regex("(\\d+) rpm").findAll(it.substringAfter("KFLDRL misses").substringBefore("KFLDRL cells kept")).map { m -> m.groupValues[1].toDouble() } }.toSet()
-            openView("Boost Control")
-            press("opt-kfldrl-write")
-            awaitWritten("opt-kfldrl-write-status")
+            val note = if (exists("ldrpid-kfldrl-note")) textUnder("ldrpid-kfldrl-note") else ""
+            val named = Regex("(\\d+) rpm").findAll(note.substringAfter("KFLDRL misses", "").substringBefore("KFLDRL cells kept"))
+                .map { it.groupValues[1].toDouble() }.toSet()
+            assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDRL") }, "$name: the feed-forward write")
             val after = bin()
-            proof.wrote("Optimizer, feed-forward", "KFLDRL (Optimizer)", table, before, after, shown, direction = 0)
+            proof.wrote("Boost Control, feed-forward", "KFLDRL (Signal Chain)", table, before, after, shown, direction = 0)
             oracle.feedForward(table, table(CalibrationMapSlot.KFLDIMX), before, after, named)
             awaitApp(CalibrationMapSlot.KFLDRL)
         }
 
-        /** The Optimizer's pages are long: back up to its tabs with the mouse wheel first. */
-        private fun SkikoComposeUiTest.optimizerTab(title: String) {
-            waitUntil("$name: the Optimizer's tabs", timeoutMillis = WAIT_MS) {
-                onNode(hasAnyAncestor(hasTestTag("step-content")) and hasText(title) and hasClickAction()).fetchSemanticsNode().boundsInRoot.height > 0f || false.also { onRoot().performMouseInput { moveTo(center); scroll(-10f) } }
-            }
-            openView(title)
-        }
-
         /**
-         * The Optimizer offers no KFMIOP when every torque row it would raise already is so high that the map cannot hold
-         * the result. Then it must say so, row by row, with numbers that fit the BIN.
+         * Signal Chain offers no KFMIOP when every torque row it would raise already is so high that the map cannot hold
+         * the result. Torque & Timing, followed from the chain's link, then names those rows and KFMIOP's maximum.
          */
         private fun SkikoComposeUiTest.torqueAtItsCeiling(bin: ByteArray) {
-            optimizerTab("Details")
-            waitUntil("$name: the Optimizer's Details tab", timeoutMillis = WAIT_MS) { !exists("opt-changes-title") && idle() }
-            val said = Regex("KFMIOP row ([\\d.]+) rpm left unchanged: the logs ask for x([\\d.]+), which would take its largest torque to ([\\d.]+) %")
-            val rows = allTexts().mapNotNull { said.find(it)?.groupValues?.drop(1)?.map(String::toDouble) }
-            if (rows.isEmpty()) return // RealCars.required decides whether this car may do without
+            openStep(CalibrationStepId.SIGNAL_CHAIN)
+            chainJudged()
+            press("sc-link-TORQUE")
+            waitUntil("$name: Torque & Timing opens from the chain", timeoutMillis = WAIT_MS) { exists("torque-timing-page") && idle() }
+            if (!exists("torque-timing-kept-rows")) return // RealCars.required decides whether this car may do without
+            val said = textUnder("torque-timing-kept-rows")
             val torque = table(CalibrationMapSlot.KFMIOP)
-            val sideways = torque.speedAxis(bin) === torque.x
             val speeds = torque.speedAxis(bin)!!.values(bin).flatten()
-            val most = torque.z.largest()
-            for ((rpm, factor, peak) in rows) {
-                val r = speeds.indices.minBy { abs(speeds[it] - rpm) }
-                assertEquals(rpm, speeds[r], 0.51, "$name: the Optimizer names a KFMIOP row the BIN does not have")
-                val top = torque.z.values(bin).let { v -> if (sideways) v.maxOf { it[r] } else v[r].max() }
-                assertEquals(top * factor, peak, 0.06 + top * 0.0006, "$name: KFMIOP at $rpm rpm x $factor")
-                assertTrue(top * factor > most, "$name: the Optimizer left KFMIOP at $rpm rpm alone, but x $factor fits: ${top * factor} of $most")
+            val rows = said.substringBefore(" rpm keep").split(", ").map { it.toDouble() }
+            for (rpm in rows) {
+                val nearest = speeds.minBy { abs(it - rpm) }
+                assertEquals(rpm, nearest, 0.51, "$name: Torque & Timing names a KFMIOP row the BIN does not have")
             }
-            proof.saw("Optimizer", "KFMIOP rows at their ceiling", 0.0, rows.size.toDouble())
+            val most = Regex("maximum of ([\\d.]+) %").find(said)?.groupValues?.get(1)?.toDouble() ?: fail("$name: no KFMIOP maximum in '$said'")
+            assertEquals(torque.z.largest(), most, 0.001, "$name: KFMIOP's maximum")
+            proof.saw("Signal Chain", "KFMIOP rows at their ceiling", 0.0, rows.size.toDouble())
         }
 
         /**

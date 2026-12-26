@@ -126,7 +126,7 @@ fun SignalChainScreen(viewModel: SignalChainViewModel? = null) {
     ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         toolLogs?.let {
-            ToolLogsBar(it, facts = chain?.let { c -> "${grouped(c.wotRows)} WOT rows" })
+            ToolLogsBar(it, facts = chain?.let(::rowFacts))
         }
         state.problem?.let {
             Text(it, style = TqTheme.typography.bodyMedium, color = TqTheme.colors.coral,
@@ -149,8 +149,8 @@ fun SignalChainScreen(viewModel: SignalChainViewModel? = null) {
             else -> "No logs selected"
         }
         if (shape == null) {
-            (outcome as? SignalChain.Outcome.Unsupported)?.let {
-                Text(it.reason, style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text)
+            state.unsupported?.let {
+                Text(it, style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text)
             }
         } else {
             ChainPlate(
@@ -510,5 +510,8 @@ private fun ChainWriteQuestion(pending: PendingChainWrite, target: WriteTarget, 
         },
     )
 }
+
+private fun rowFacts(chain: SignalChain.Chain): String = "${grouped(chain.wotRows)} WOT rows" +
+    (chain.wotRpm?.let { " · ${grouped(it.first)}–${grouped(it.last)} rpm" } ?: "")
 
 private fun grouped(count: Int): String = String.format(Locale.ROOT, "%,d", count)

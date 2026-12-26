@@ -266,7 +266,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         }
     }
 
-    /** The Optimizer raises a whole engine speed of the torque map by one factor, so its shape over load stays. */
+    /** Signal Chain raises a whole engine speed of the torque map by one factor, so its shape over load stays. */
     fun assertRowsScaled(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray) {
         val sideways = table.speedAxis(before) === table.x
         fun rows(b: ByteArray) = table.z.values(b).let { v -> if (sideways) List(v[0].size) { c -> List(v.size) { r -> v[r][c] } } else v }
@@ -335,7 +335,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
     }
 
     /**
-     * No value of [table] that changed went below [low] or above [high] times what it was. The Optimizer starts a
+     * No value of [table] that changed went below [low] or above [high] times what it was. Signal Chain starts a
      * D gain of 0 at a quarter of its neighbours' mean.
      */
     fun assertBounded(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, low: Double, high: Double) {

@@ -2,8 +2,8 @@
 
 ## Building a screen
 
-- Compose from `ui.components.tq` ([components.md](components.md)). `OptimizerStyle.kt`
-  (`src/main/kotlin/ui/screens/optimizer/`) is the model: its screen defines no token, font or component of its own.
+- Compose from `ui.components.tq` ([components.md](components.md)). `SignalChainScreen.kt`
+  (`src/main/kotlin/ui/screens/signalchain/`) is the model: it defines no token, font or component of its own.
 - Read colours and type through `TqTheme.colors` and `TqTheme.typography`
   ([tokens.md](tokens.md)). In `remember {}` blocks, `DrawScope` lambdas and non-composable helpers, capture
   `val tq = TqTheme.colors` and use the `TqColors` extension properties from `ChartColors.kt`.

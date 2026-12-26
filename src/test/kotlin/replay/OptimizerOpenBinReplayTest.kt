@@ -1,18 +1,19 @@
 package replay
 
+import androidx.compose.runtime.remember
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
+import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.openView
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
 import support.TestCarFixture
-import ui.screens.optimizer.OptimizerScreen
+import ui.navigation.NavigationState
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -23,7 +24,7 @@ import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
 
 /**
- * #201: the Optimizer's results belong to the BIN they were made from. File > Open Bin on the Optimizer screen
+ * #201: Signal Chain's results belong to the BIN they were made from. File > Open Bin on its screen
  * (`controller.setWorkingBin`, as Main.kt's menu does) must not leave the previous BIN's results up.
  *
  * The session starts on the stock 551M BIN and its logs (1488 WOT rows); KFLDIMX's suggested cells are the
@@ -35,6 +36,10 @@ import support.runReplayUiTest
 @Tag("replay")
 @OptIn(ExperimentalTestApi::class)
 class OptimizerOpenBinReplayTest {
+
+    private companion object {
+        const val SUGGESTED = "ldrpid-kfldimx-calculated"
+    }
 
     private val stock = OptimizerW9.me7Pairs.single { it.label == "551M stock" }
     private val fiveK = OptimizerW9.me7Pairs.single { it.label == "551M nyet 5120" }
@@ -53,9 +58,7 @@ class OptimizerOpenBinReplayTest {
                 mainClock.autoAdvance = true
             }
             waitForIdle()
-            awaitSteadyDutyAnalysis(fiveK.wotRows)
-            openView("Boost Control")
-            assertKfldimxCells("Suggested KFLDIMX of the opened BIN", "opt-kfldimx-suggested", fiveK) { it.raw8 * OptimizerW9.Z_FACTOR }
+            assertOpenedResult()
         }
     }
 
@@ -72,27 +75,49 @@ class OptimizerOpenBinReplayTest {
                 waitForIdle()
                 Thread.sleep(500)
                 waitForIdle()
-                assertEquals(0, count("opt-analysis-summary"), "the previous BIN's analysis is still on screen while ${second.name} is read")
-                assertEquals(0, onAllNodes(hasText("Boost Control") and hasClickAction()).fetchSemanticsNodes().size, "the tab strip")
+                assertEquals(0, count("sc-headline"), "the previous BIN's analysis is still on screen while ${second.name} is read")
+                assertEquals(0, count("sc-write-band"), "the previous BIN's write is still offered")
+                for (map in listOf("KFLDRL", "KFLDIMX")) {
+                    assertEquals(0, count("sc-missing-$map"), "$map is called missing while the BIN is read (#325)")
+                }
             } finally {
                 if (held) mutex.unlock()
                 held = false
             }
-            awaitSteadyDutyAnalysis(fiveK.wotRows)
-            openView("Boost Control")
-            assertKfldimxCells("Suggested KFLDIMX of the opened BIN", "opt-kfldimx-suggested", fiveK) { it.raw8 * OptimizerW9.Z_FACTOR }
+            assertOpenedResult()
         }
     }
 
     // ── helpers ──────────────────────────────────────────────────────────
 
-    /** The Optimizer on the stock BIN: its analysis and the suggested KFLDIMX cells, as derived for that BIN. */
+    /** Signal Chain on the stock BIN, after Boost Control showed the suggested KFLDIMX derived for that BIN. */
     private fun ComposeUiTest.showStockResult(open: ReplaySession) {
-        setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
-        waitForIdle()
+        setContent {
+            val navigation = remember { NavigationState(initialEcuPlatform = stock.platform, initialCarOpen = true) }
+            MxTAppWithCar(navigation, fixture = open.fixture)
+        }
+        openStep(CalibrationStepId.SIGNAL_CHAIN)
         awaitSteadyDutyAnalysis(stock.wotRows)
-        openView("Boost Control")
-        assertKfldimxCells("Suggested KFLDIMX of the stock BIN", "opt-kfldimx-suggested", stock) { it.raw8 * OptimizerW9.Z_FACTOR }
+        openStep(CalibrationStepId.BOOST_CONTROL)
+        openView("KFLDIMX")
+        assertKfldimxCells("Suggested KFLDIMX of the stock BIN", SUGGESTED, stock) { it.raw8 * OptimizerW9.Z_FACTOR }
+        openStep(CalibrationStepId.SIGNAL_CHAIN)
+        awaitAnalysis(stock.wotRows)
+    }
+
+    /** The chain judges the opened BIN, and Boost Control proposes from it. */
+    private fun ComposeUiTest.assertOpenedResult() {
+        awaitAnalysis(fiveK.wotRows)
+        openStep(CalibrationStepId.BOOST_CONTROL)
+        openView("KFLDIMX")
+        runCatching {
+            waitUntil(timeoutMillis = 180_000) {
+                runCatching {
+                    assertKfldimxCells("opened", SUGGESTED, fiveK) { it.raw8 * OptimizerW9.Z_FACTOR }
+                }.isSuccess
+            }
+        }
+        assertKfldimxCells("Suggested KFLDIMX of the opened BIN", SUGGESTED, fiveK) { it.raw8 * OptimizerW9.Z_FACTOR }
     }
 
     /** Waits on the test thread until the app's parser has published [file]'s maps (not the emptied list). */

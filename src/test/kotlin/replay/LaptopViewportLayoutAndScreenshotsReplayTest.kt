@@ -310,9 +310,9 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
                 projectFixture!!.tables.isNotEmpty() &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) != null &&
-                    exists("opt-chain-headline")
+                    exists("sc-headline")
             }
-            captureAndAudit("me7_17_optimizer")
+            captureAndAudit("me7_17_signal_chain")
 
             openSection("Simulate")
             waitForTag("sim-plant-status", timeoutMs = WAIT_MS)
@@ -394,8 +394,8 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             captureAndAudit("med17_12_ldrpid")
 
             openStep(CalibrationStepId.SIGNAL_CHAIN)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("opt-chain-headline") }
-            captureAndAudit("med17_13_optimizer")
+            waitUntil(timeoutMillis = WAIT_MS) { exists("sc-headline") }
+            captureAndAudit("med17_13_signal_chain")
 
             openSection("Simulate")
             waitForTag("sim-plant-status", timeoutMs = WAIT_MS)
@@ -461,8 +461,8 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             captureAndAudit("light_1440_med17_fuel_trim")
 
             openStep(CalibrationStepId.SIGNAL_CHAIN)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("opt-chain-headline") }
-            captureAndAudit("light_1440_med17_optimizer")
+            waitUntil(timeoutMillis = WAIT_MS) { exists("sc-headline") }
+            captureAndAudit("light_1440_med17_signal_chain")
         }
     }
 

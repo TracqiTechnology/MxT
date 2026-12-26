@@ -1,4 +1,4 @@
-package ui.screens.optimizer
+package ui.screens.ldrpid
 
 import agent.MxTAgentEngine
 import data.contract.Me7LogFileContract
@@ -39,19 +39,20 @@ import kotlinx.serialization.json.add
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
-import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.signalchain.StepWrite
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
 import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Boost Control, the Optimizer and `optimize` / `mxt_optimize` must give one KFLDRL and one KFLDIMX for the same file
+ * Boost Control (whose proposal Signal Chain writes) and `optimize` / `mxt_optimize` must give one KFLDRL and one KFLDIMX for the same file
  * and log, under Bosch PID when nobody chose otherwise, and the headless route says where its strategy came from.
  */
 class BoostControlOneProposalTest {
@@ -84,7 +85,7 @@ class BoostControlOneProposalTest {
     )
 
     @Test
-    fun `the page, the Optimizer, the CLI and the agent propose the same KFLDRL and KFLDIMX on an ME7 car`(
+    fun `the page, the CLI and the agent propose the same KFLDRL and KFLDIMX on an ME7 car`(
         @TempDir tmp: File,
     ) = assertOneProposal(s4, tmp)
 
@@ -150,15 +151,11 @@ class BoostControlOneProposalTest {
         try {
             val context = data.project.CarContext.forPlatform(car.family)
             val (scope, _) = MxTKoin.openCarScope(app.koin, context, "unreadable-boost-logs")
-            val optimizer = scope.get<OptimizerViewModel> { parametersOf(context) }
-            optimizer.onToolLogsChanged(OptimizerToolLogsInput("rev0:pull", logFiles, label))
-            val result = assertNotNull(optimizer.uiState.value.result, optimizer.uiState.value.logProblem)
-            assertNull(result.suggestedKfldrl, "KFLDRL offered from rows Boost Control never read")
-            assertNull(result.suggestedKfldimx, "KFLDIMX offered from rows Boost Control never read")
-            assertEquals(
-                "Boost Control cannot read these logs. No usable log data in $label: no throttle column.",
-                result.kfldimxNote,
-            )
+            val page = scope.get<LdrpidViewModel> { parametersOf(context) }
+            page.onToolLogsChanged("rev0:pull", logFiles, label, hasLogs = true)
+            assertNull(page.uiState.value.kfldrlMap, "KFLDRL offered from rows Boost Control never read")
+            assertNull(page.uiState.value.kfldimxMap, "KFLDIMX offered from rows Boost Control never read")
+            assertIs<StepWrite.Nothing>(page.stepWrite(), "Signal Chain writes a boost step from unreadable logs")
             scope.close()
         } finally {
             app.close()
@@ -268,18 +265,8 @@ class BoostControlOneProposalTest {
             assertEquals(car.linearizes && !steady, pageDrl.zAxis.differsFrom(drl.second), "whether these logs move KFLDRL")
             if (steady) assertTrue(pageImx.zAxis.differsFrom(imx.second), "the steady duty must move KFLDIMX")
 
-            val optimizer = scope.get<OptimizerViewModel> { parametersOf(context) }
-            optimizer.onKfldimxFromSteadyDutyChanged(steady)
-            optimizer.onToolLogsChanged(OptimizerToolLogsInput("rev0:pull", logFiles, label))
-            val result = assertNotNull(optimizer.uiState.value.result, optimizer.uiState.value.logProblem)
-            assertEquals(BoostControlMode.BOSCH_LINEARIZED_PID, result.boostControlMode)
+            assertEquals(BoostControlMode.BOSCH_LINEARIZED_PID, shown.proposal?.strategy)
 
-            // A map a route does not offer is one it leaves as the file has it.
-            assertSame("Optimizer KFLDRL", pageDrl, (result.suggestedKfldrl?.zAxis ?: drl.second.zAxis).rows())
-            assertSame("Optimizer KFLDIMX", pageImx, (result.suggestedKfldimx?.zAxis ?: imx.second.zAxis).rows())
-            assertEquals(
-                pageImx.xAxis.toList(), (result.suggestedKfldimx ?: imx.second).xAxis.toList(), "KFLDIMX load axis"
-            )
             for ((route, headless) in results) {
                 assertEquals("BOSCH_LINEARIZED_PID", headless["boost_control_mode"]!!.jsonPrimitive.content, route)
                 assertEquals("default", headless["boost_control_mode_source"]!!.jsonPrimitive.content, route)

@@ -65,8 +65,10 @@ class SignalChainBand(
     private val unticked = mutableSetOf<ChainStep>()
     private var kfmiop: KfmiopHandoff? = null
     private var offersVeModel = false
+    private var writesNothing = false
 
-    fun offer(kfmiop: KfmiopHandoff?, offersVeModel: Boolean) {
+    fun offer(kfmiop: KfmiopHandoff?, offersVeModel: Boolean, hasRows: Boolean) {
+        writesNothing = !hasRows
         this.kfmiop = kfmiop
         this.offersVeModel = offersVeModel
         refresh()
@@ -98,7 +100,8 @@ class SignalChainBand(
                 if (maps.isNotEmpty()) add(BandStep(ChainStep.BOOST, maps, boostState.writeBlockReason))
             }
         }
-        _state.update { state -> state.copy(steps = steps.map { it.copy(ticked = it.step !in unticked) }) }
+        val offered = if (writesNothing) emptyList() else steps
+        _state.update { state -> state.copy(steps = offered.map { it.copy(ticked = it.step !in unticked) }) }
     }
 
     fun tick(step: ChainStep, ticked: Boolean) {

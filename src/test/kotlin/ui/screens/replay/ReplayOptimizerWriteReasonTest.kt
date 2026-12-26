@@ -1,13 +1,22 @@
 package ui.screens.replay
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import domain.port.CalibrationMapSlot
+import replay.OptimizerW9Interactions
+import replay.ComposeInteractions.bandWriteButton
+import replay.LdrpidW4Interactions
+import replay.OptimizerW9
+import ui.screens.ldrpid.LdrpidScreen
+import ui.screens.vemodel.VeModelScreen
 import org.junit.jupiter.api.Tag
 import support.Me7RealWiringTestBase
 import java.io.File
@@ -19,16 +28,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Bug #15 follow-up: the Optimizer's three single-map write buttons called
- * BinWriter.write with no catch, so a refusal was thrown out of the onClick and
- * the user saw nothing. Each must show the writer's reason and leave the BIN
- * byte-identical. Real wiring on ME7 551M, a real committed ME7 log loaded
- * through the screen's preloadedLogDir seam, production buttons found by text.
+ * Bug #15 follow-up: a map write button that the writer refuses must show the writer's reason and leave the BIN
+ * byte-identical. Real wiring on ME7 551M, a real committed ME7 log in the car, the Boost Control and VE Model
+ * pages' own write bands.
  *
- * Refusals: the temp BIN is cut to 4096 bytes after the analysis, so KFLDIMX
- * (z 0x1D65C) and KFPBRK lie outside the file. KFLDRL has no button: its x axis
- * is the controller duty (x units "%" in 8D0907551M-20190711.xdf), which WOT
- * logs cannot calibrate (ME7 FR, me7-raw.txt :144430-144442).
+ * Refusals: the draft BIN is cut to 4096 bytes after the analysis, so KFLDIMX (z 0x1D65C) and the VE maps lie
+ * outside the file. KFLDRL is not offered: its x axis is the controller duty (x units "%" in
+ * 8D0907551M-20190711.xdf), which WOT logs cannot calibrate (ME7 FR, me7-raw.txt :144430-144442).
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -62,52 +68,68 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
     }
 
     @Test
-    fun refusedKfldimxWriteShowsTheWritersReason() = assertTruncatedBinReason("Boost Control", "KFLDIMX")
-
-    @Test
-    fun noKfldrlWriteIsOfferedForADutyAxis() = onOptimizerTab("Boost Control") {
-        onAllNodes(hasText("Write KFLDRL to Rev. 1") and hasClickAction()).fetchSemanticsNodes()
-            .let { assertTrue(it.isEmpty(), "a KFLDRL write is offered although KFLDRL's x axis is the controller duty") }
-        onNode(hasText("No KFLDRL suggestion: its x axis is the controller duty ldtvr_w (%)", substring = true))
-            .assertExists()
+    fun refusedKfldimxWriteShowsTheWritersReason() = onPage({ LdrpidScreen() }) {
+        with(LdrpidW4Interactions) {
+            waitUntil(timeoutMillis = 45_000) { exists("ldrpid-write-kfldimx-tick") }
+            RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
+            val truncated = sha256(tempBinFile)
+            // Without the fix the writer's exception escapes the click; swallow it so the failure reported is the
+            // missing reason on screen.
+            runCatching {
+                pressWrite("KFLDIMX")
+                onNodeWithText("Yes").performClick()
+                waitForIdle()
+            }
+            assertReason("Refusing to write 'KFLDIMX'", "outside the 4096-byte BIN")
+            assertEquals(truncated, sha256(tempBinFile), "a refused write must not touch the file")
+        }
     }
 
     @Test
-    fun refusedKfpbrkWriteShowsTheWritersReason() = assertTruncatedBinReason("VE Model", "KFPBRK")
-
-    private fun assertTruncatedBinReason(tab: String, table: String) {
-        var truncated = ""
-        onOptimizerTab(tab) {
-            RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
-            truncated = sha256(tempBinFile)
-            clickAndExpectReason("Write $table to Rev. 1", "Refusing to write '$table'", "outside the 4096-byte BIN")
+    fun noKfldrlWriteIsOfferedForADutyAxis() = onPage({ LdrpidScreen() }) {
+        with(LdrpidW4Interactions) {
+            waitUntil(timeoutMillis = 45_000) { exists("ldrpid-write-kfldimx-tick") }
+            with(OptimizerW9Interactions) { steadyDutyOnBoostControl() }
+            waitUntil(timeoutMillis = 45_000) { exists("ldrpid-write-kfldimx-tick") }
+            assertTrue(!exists("ldrpid-write-kfldrl-tick"), "a KFLDRL write is offered although KFLDRL's x axis is the controller duty")
+            onNode(hasText("KFLDRL") and hasClickAction()).performClick()
+            waitForIdle()
+            assertEquals(OptimizerW9.NO_KFLDRL_SUGGESTION, textUnder("ldrpid-kfldrl-note"))
         }
+    }
+
+    @Test
+    fun refusedKfpbrkWriteShowsTheWritersReason() = onPage({ VeModelScreen() }) {
+        val write = bandWriteButton("vemodel-write-band") and isEnabled()
+        waitUntil(timeoutMillis = 45_000) { onAllNodes(write).fetchSemanticsNodes().isNotEmpty() }
+        RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
+        val truncated = sha256(tempBinFile)
+        runCatching {
+            onNode(write).performClick()
+            waitForIdle()
+            onNodeWithTag("write-confirm-yes").performClick()
+            waitForIdle()
+        }
+        assertReason("Refusing to write 'KFPBRK'", "outside the 4096-byte BIN")
         assertEquals(truncated, sha256(tempBinFile), "a refused write must not touch the file")
     }
 
-    private fun onOptimizerTab(tab: String, block: ComposeUiTest.() -> Unit) =
+    private fun onPage(page: @Composable () -> Unit, block: ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(width = 1600, height = 1600) {
             replay.CarLogs.open(logDir.listFiles()!!.filter { it.isFile }.sortedBy { it.name }, fixture = fixture)
-            setFixtureContent { ui.screens.optimizer.OptimizerScreen() }
-            val tabMatcher = hasText(tab) and hasClickAction()
-            waitUntil(timeoutMillis = 45_000) { onAllNodes(tabMatcher).fetchSemanticsNodes().isNotEmpty() }
-            onNode(tabMatcher).performClick()
-            waitForIdle()
+            setFixtureContent(page)
             block()
         }
 
-    private fun ComposeUiTest.clickAndExpectReason(button: String, vararg reason: String) {
-        onNode(hasText(button) and hasClickAction()).assertExists("premise: the '$button' button is on screen")
-        // Without the fix the writer's exception escapes the onClick and can
-        // come back out of performClick/waitForIdle; swallow it here so the
-        // failure reported is the missing reason on screen.
+    /** The band shows the writer's reason once. */
+    private fun ComposeUiTest.assertReason(vararg reason: String) {
         runCatching {
-            onNode(hasText(button) and hasClickAction()).performScrollTo().performClick()
-            waitForIdle()
+            waitUntil(timeoutMillis = 30_000) {
+                onAllNodes(hasText(reason.first(), substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
         }
-        val shown = onAllNodes(hasText(reason.first(), substring = true), useUnmergedTree = true)
-            .fetchSemanticsNodes()
-        assertEquals(1, shown.size, "after '$button' the screen must show the reason \"${reason.first()}\"")
+        val shown = onAllNodes(hasText(reason.first(), substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals(1, shown.size, "the screen must show the reason \"${reason.first()}\"")
         for (part in reason) {
             onAllNodes(hasText(part, substring = true), useUnmergedTree = true).fetchSemanticsNodes()
                 .let { assertTrue(it.isNotEmpty(), "reason must contain \"$part\"") }

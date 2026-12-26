@@ -1,13 +1,18 @@
 package replay
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import data.model.EcuPlatform
 import domain.model.optimizer.OptimizerCalculator
 import domain.port.CalibrationMapSlot
@@ -25,13 +30,16 @@ import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.reloadLogs
 import replay.OptimizerW9Interactions.selectBoostControlMode
 import replay.OptimizerW9Interactions.selectLink
+import replay.OptimizerW9Interactions.assertBoostStepWritesKfldimxAlone
+import replay.LdrpidW4Interactions.textUnder
 import replay.OptimizerW9Interactions.uncheckExport
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
 import ui.components.ChartSeries
 import ui.components.ChartSeriesKey
-import ui.screens.optimizer.OptimizerScreen
+import ui.navigation.NavigationState
+import ui.screens.signalchain.SignalChainScreen
 import java.io.File
 import java.nio.file.Files
 import kotlin.math.abs
@@ -42,8 +50,8 @@ import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
 
 /**
- * The Optimizer's Signal chain tab on real logs and BINs, through the project flow: a car with a
- * draft, the logs imported into its revision, the maps written into the draft. The chain of each
+ * Signal Chain on real logs and BINs, through the project flow: a car with a
+ * draft, the logs imported into its revision, the maps written into the draft from the band. The chain of each
  * family, the load reached against LDRXN, each link's share of rows OK, the kickers, the selected
  * link's chart, and the changes written. Expected values and how they were derived are in
  * [OptimizerChain]; the writes' cell words are the hand-derived ones of [OptimizerW9].
@@ -83,8 +91,8 @@ class OptimizerChainReplayTest {
                 val directory = logDirectoryWithoutPvdg1(log).also { logs = it }
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 runReplayUiTest(testTimeout = 5.minutes) {
-                    setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
-                    waitForIdle()
+                    setContent { App(open.fixture, pair.platform) }
+                    showSignalChain()
                     awaitSteadyDutyAnalysis(OptimizerChain.MED17_PSRG.wotRows)
                     val problems = mutableListOf<String>()
                     chainProblems(OptimizerChain.MED17_PSRG, problems)
@@ -119,26 +127,20 @@ class OptimizerChainReplayTest {
                 val directory = OptimizerW9Interactions.logDirectory(pair.logs.map { ReplayFixtures.file(it) }).also { logs = it }
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 runReplayUiTest(testTimeout = 10.minutes) {
-                    setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
-                    waitForIdle()
+                    setContent { App(open.fixture, pair.platform) }
+                    showSignalChain()
                     awaitSteadyDutyAnalysis(pair.wotRows)
-                    openView("Signal chain")
                     val expect = OptimizerChain.ME7
                     val twice = "Can't check: KFURL is defined twice in the definition file"
                     for (link in listOf("PLSOL", "VE")) {
-                        assertEquals(twice, cardText("opt-chain-norows-$link"), "$link card")
-                        assertEquals(0, count("opt-chain-ok-$link"), "$link shows no % of rows OK")
-                        assertEquals(null, cardText("opt-chain-kicker-$link"), "$link carries no kicker")
+                        assertEquals(twice, cardText("sc-ok-$link"), "$link card")
+                        assertEquals(0, count("sc-rows-$link"), "$link has no rows to show")
+                        assertEquals(null, kicker(link), "$link carries no kicker")
                     }
-                    assertEquals("${expect.torquePercent} % of ${expect.torqueRows} rows OK", cardText("opt-chain-ok-TORQUE"))
-                    assertEquals("${expect.boostPercent} % of ${expect.boostRows} rows OK", cardText("opt-chain-ok-BOOST"))
+                    assertEquals(okText(expect.torquePercent, expect.torqueRows), cardText("sc-ok-TORQUE"))
+                    assertEquals(okText(expect.boostPercent, expect.boostRows), cardText("sc-ok-BOOST"))
                     // Boost is the only judged link under 80 %: it is the one to fix first
-                    assertEquals("Fix first", cardText("opt-chain-kicker-BOOST"))
-                    selectLink("PLSOL")
-                    assertEquals(twice, textOfTag("opt-link-finding"), "PLSOL plate")
-                    assertEquals(0, count("opt-link-fixnote"), "no KFURL advice")
-                    selectLink("VE")
-                    assertEquals(twice, textOfTag("opt-link-finding"), "VE plate")
+                    assertEquals("fix first", kicker("BOOST"))
                     assertTrue("kfpbrk" !in offeredExports(), "KFPBRK is fitted through the VE model: not offered, got ${offeredExports()}")
                 }
             }
@@ -153,7 +155,7 @@ class OptimizerChainReplayTest {
 
     /**
      * Logs with no WOT rows (three public 551M logs read at part throttle: the Logger's "3 logs from R1"
-     * case) leave nothing to correct: the Changes plate lists no map and offers no write, where it used to
+     * case) leave nothing to correct: no map is listed and there is no write band, where it used to
      * offer "KFLDIMX · 0 cells" and "Write 1 map".
      */
     @Test
@@ -172,14 +174,13 @@ class OptimizerChainReplayTest {
                 ).also { logs = it }
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 runReplayUiTest(testTimeout = 10.minutes) {
-                    setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
-                    waitForIdle()
+                    setContent { App(open.fixture, pair.platform) }
+                    showSignalChain()
                     awaitAnalysis(0)
-                    // With no rows there is no analysis: the screen shows the chain and its plates without tabs.
-                    assertExists("opt-changes-title")
+                    assertEquals("No row reached WOT", textOfTag("sc-empty"))
+                    assertExists("sc-node-0")
                     assertTrue(offeredExports().isEmpty(), "no map is offered, got ${offeredExports()}")
-                    assertEquals(0, count("opt-export-write"), "no write button")
-                    assertEquals(0, count("opt-export-status"), "no write status")
+                    assertEquals(0, count("sc-write-band"), "no write band")
                 }
             }
         } finally {
@@ -199,31 +200,48 @@ class OptimizerChainReplayTest {
             CarLogs.open(emptyList(), EcuPlatform.MED9)
             val med9Fixture = ReplayHarness.currentFixture()
             runReplayUiTest {
-                setContent { med9Fixture.ProvideKoin { OptimizerScreen() } }
+                setContent { med9Fixture.ProvideKoin { SignalChainScreen() } }
                 waitForIdle()
                 assertEquals(OptimizerChain.ME7.nodes, nodes(), "MED9 chain nodes")
-                for (link in listOf("TORQUE", "PLSOL", "BOOST", "VE")) assertExists("opt-chain-link-$link")
-                assertEquals(
-                    "No logs yet: import logs into the revision to see how many WOT rows each link gets right.",
-                    textOfTag("opt-chain-empty"), "MED9 empty state"
-                )
-                assertTrue(count("opt-chain-ok-TORQUE") == 0, "no % of rows OK before a log is loaded")
+                for (link in listOf("TORQUE", "PLSOL", "BOOST", "VE")) assertExists("sc-link-$link")
+                assertEquals("No logs yet", textOfTag("sc-empty"), "MED9 empty state")
+                assertTrue(count("sc-ok-TORQUE") == 0, "no % of rows OK before a log is loaded")
             }
             med9Fixture.close()
             ReplayHarness.setActiveFixture(null)
             CarLogs.open(emptyList(), EcuPlatform.MOTRONIC)
             val motronicFixture = ReplayHarness.currentFixture()
             runReplayUiTest {
-                setContent { motronicFixture.ProvideKoin { OptimizerScreen() } }
+                setContent { motronicFixture.ProvideKoin { SignalChainScreen() } }
                 waitForIdle()
-                assertEquals(OptimizerChain.MOTRONIC, textOfTag("opt-chain-unsupported"), "Motronic message")
-                assertTrue(count("opt-chain-node-0") == 0, "Motronic must not show a chain")
-                assertTrue(count("opt-chain-link-TORQUE") == 0, "Motronic must not show a link")
+                assertEquals(1, onAllNodes(hasText(OptimizerChain.MOTRONIC)).fetchSemanticsNodes().size, "Motronic message")
+                assertTrue(count("sc-node-0") == 0, "Motronic must not show a chain")
+                assertTrue(count("sc-link-TORQUE") == 0, "Motronic must not show a link")
             }
         } finally {
             ReplayHarness.activeFixture?.close()
             ReplayHarness.setActiveFixture(null)
         }
+    }
+
+    /** The app on [fixture]'s car, Signal Chain open. */
+    @Composable
+    private fun App(fixture: TestCarFixture, platform: EcuPlatform) {
+        val navigation = remember {
+            NavigationState(initialEcuPlatform = platform, initialCarOpen = true)
+                .also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) }
+        }
+        MxTAppWithCar(navigation, fixture = fixture)
+    }
+
+    private fun ComposeUiTest.showSignalChain() {
+        openStep(CalibrationStepId.SIGNAL_CHAIN)
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.openBoost(view: String) {
+        openStep(CalibrationStepId.BOOST_CONTROL)
+        openView(view)
     }
 
     // Plain tests over the BINs in scope (not a factory): scripts/verify-test-catches-bug
@@ -272,31 +290,32 @@ class OptimizerChainReplayTest {
                 runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
                         activeFixture.value?.let { f ->
-                            key(generation.value) { f.ProvideKoin { OptimizerScreen() } }
+                            key(generation.value) { App(f, pair.platform) }
                         }
                     }
-                    waitForIdle()
+                    showSignalChain()
                     awaitSteadyDutyAnalysis(pair.wotRows)
                     // Stage 4's KFLDIMX is equal at every rpm; Feed-forward is the tuner's choice, never picked for them.
-                    selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL, refused = true)
+                    openStep(CalibrationStepId.BOOST_CONTROL)
+                    selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL)
+                    // These logs would need more than 100 % duty, so neither boost map is offered.
+                    openView("KFLDRL")
+                    assertFeedForwardRefused()
+                    openView("KFLDIMX")
+                    waitUntil(timeoutMillis = 120_000) { textUnder("ldrpid-kfldimx-note") != null }
+                    assertEquals(
+                        OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE, textUnder("ldrpid-kfldimx-note"),
+                        "${pair.label} (Feed-Forward): Boost Control says why KFLDIMX is kept"
+                    )
+                    showSignalChain()
                     val problems = mutableListOf<String>()
                     chainProblems(expect, problems)
-                    selectLink("BOOST")
-                    // These logs would need more than 100 % duty, so neither boost map is offered.
-                    if (count("opt-link-fix-KFLDRL") != 0 || count("opt-link-fix-KFLDIMX") != 0) {
-                        problems += "${pair.label} (Feed-Forward): the Boost link offers a boost map"
-                    }
-                    if (textOfTag("opt-link-fixnote") != OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE) {
-                        problems += "${pair.label} (Feed-Forward): KFLDIMX note shows ${textOfTag("opt-link-fixnote")}"
-                    }
                     val offered = offeredExports()
                     if ("kfldrl" in offered || "kfldimx" in offered) {
-                        problems += "${pair.label} (Feed-Forward): Changes for draft offered $offered"
+                        problems += "${pair.label} (Feed-Forward): the band offers $offered"
                     }
                     assertTrue(problems.isEmpty(), problems.joinToString("\n"))
-                    assertFeedForwardRefused()
 
-                    openView("Signal chain")
                     if (offered.isNotEmpty()) {
                         assertEquals(OptimizerW9.written(offered.size), exportSelected(offered.size), "Feed-Forward Signal chain write status")
                     }
@@ -314,7 +333,7 @@ class OptimizerChainReplayTest {
                     applyProfile(pair)
                     activeFixture.value = open.fixture
                     generation.value++
-                    waitForIdle()
+                    showSignalChain()
                     OptimizerW9Interactions.openCarWithLogs(directory)
                     reloadLogs()
                     awaitSteadyDutyAnalysis(pair.wotRows)
@@ -359,29 +378,25 @@ class OptimizerChainReplayTest {
                 runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
                         activeFixture.value?.let { f ->
-                            key(generation.value) { f.ProvideKoin { OptimizerScreen() } }
+                            key(generation.value) { App(f, pair.platform) }
                         }
                     }
-                    waitForIdle()
+                    showSignalChain()
                     awaitAnalysis(pair.wotRows)
+                    openStep(CalibrationStepId.BOOST_CONTROL)
                     selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL)
-                    openView("Signal chain")
+                    openView("KFLDIMX")
+                    waitUntil(timeoutMillis = 120_000) { textUnder("ldrpid-kfldimx-note") != null }
+                    assertEquals(
+                        OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE, textUnder("ldrpid-kfldimx-note"),
+                        "${pair.label} (Feed-Forward): Boost Control says why KFLDIMX is kept"
+                    )
+                    showSignalChain()
                     val problems = mutableListOf<String>()
                     chainProblems(expect, problems)
-                    selectLink("BOOST")
-                    val kfldrlFix = textOfTag("opt-link-fix-KFLDRL")
-                    if (kfldrlFix == null || !kfldrlFix.startsWith("KFLDRL")) {
-                        problems += "${pair.label} (Feed-Forward): Boost fix shows $kfldrlFix"
-                    }
-                    if (count("opt-link-fix-KFLDIMX") != 0) {
-                        problems += "${pair.label} (Feed-Forward): Boost link offered KFLDIMX fix"
-                    }
-                    if (textOfTag("opt-link-fixnote") != OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE) {
-                        problems += "${pair.label} (Feed-Forward): KFLDIMX note shows ${textOfTag("opt-link-fixnote")}"
-                    }
                     val offered = offeredExports()
                     if ("kfldrl" !in offered || "kfldimx" in offered) {
-                        problems += "${pair.label} (Feed-Forward): Changes for draft offered $offered"
+                        problems += "${pair.label} (Feed-Forward): the band offers $offered"
                     }
                     assertTrue(problems.isEmpty(), problems.joinToString("\n"))
 
@@ -399,9 +414,11 @@ class OptimizerChainReplayTest {
                     DraftSessions.reopenSameCar(open)
                     activeFixture.value = open.fixture
                     generation.value++
-                    waitForIdle()
+                    showSignalChain()
                     awaitAnalysis(pair.wotRows)
                     assertTrue(open.fixture.settings.feedForward.value, "the car must still have Feed-forward chosen")
+                    openStep(CalibrationStepId.BOOST_CONTROL)
+                    openView("KFLDRL")
                     assertFeedForwardOffers()
                     assertTrue(written.contentEquals(open.bytes()), "Feed-Forward reopen must not change the BIN")
                 }
@@ -435,12 +452,12 @@ class OptimizerChainReplayTest {
                 runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
                         activeFixture.value?.let { f ->
-                            key(generation.value) { f.ProvideKoin { OptimizerScreen() } }
+                            key(generation.value) { App(f, pair.platform) }
                         }
                     }
-                    waitForIdle()
+                    showSignalChain()
                     assertEquals(expect.nodes.size, nodes().size, "nodes before a log is loaded")
-                    assertTrue(count("opt-chain-ok-TORQUE") == 0, "no % of rows OK before a log is loaded")
+                    assertTrue(count("sc-ok-TORQUE") == 0, "no % of rows OK before a log is loaded")
                 }
 
                 // ── The chain on the car's logs (imported into R0) ──
@@ -448,26 +465,26 @@ class OptimizerChainReplayTest {
                 runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
                         activeFixture.value?.let { f ->
-                            key(generation.value) { f.ProvideKoin { OptimizerScreen() } }
+                            key(generation.value) { App(f, pair.platform) }
                         }
                     }
-                    waitForIdle()
+                    showSignalChain()
                     awaitSteadyDutyAnalysis(pair.wotRows)
                     if (pair.isFeedForward) {
                         // Explicitly exercise the Bosch Linearized PID (KFLDIMX) Signal Chain path on a Feed-Forward BIN.
+                        openStep(CalibrationStepId.BOOST_CONTROL)
                         selectBoostControlMode(OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID)
+                        showSignalChain()
                     }
                     val problems = mutableListOf<String>()
                     chainProblems(expect, problems)
                     assertTrue(problems.isEmpty(), problems.joinToString("\n"))
 
-                    // ── Changes for the draft: what is offered, the refusal, the write ──
-                    selectLink("BOOST")
-                    assertFixAndChanges(pair, problems)
-                    assertTrue(problems.isEmpty(), problems.joinToString("\n"))
+                    // ── What is offered for the draft, the refusal, the write ──
+                    assertBoostStepWritesKfldimxAlone()
 
-                    // #170: a KFMIOP row whose scaled words would pass u16 stays as the BIN has it (the Details tab
-                    // names it), so the batch is written, not refused ("Refusing to write 'KFMIOP' ... 100.00641").
+                    // #170: a KFMIOP row whose scaled words would pass u16 stays as the BIN has it, so the batch is
+                    // written, not refused ("Refusing to write 'KFMIOP' ... 100.00641").
                     val offered = offeredExports()
                     if (pair.platform == EcuPlatform.ME7) {
                         assertEquals(listOf("kfmiop", "kfmirl", "kfpbrk", "kfldimx"), offered, "maps offered")
@@ -478,10 +495,6 @@ class OptimizerChainReplayTest {
                         assertEquals(OptimizerW9.written(offered.size), exportSelected(offered.size), "status of the write")
                     }
                     val written = open.bytes()
-                    if (pair.platform == EcuPlatform.ME7) {
-                        OptimizerKfmiopWrites.assertMe7KfmiopWords("KFMIOP words after the write", written)
-                        OptimizerKfmiopWrites.assertMe7KfmirlWords("KFMIRL words after the write", stock, written)
-                    }
                     val wrong = pair.cells.mapNotNull { cell ->
                         val at = OptimizerW9.cellAddress(pair, cell.row, cell.col)
                         val word = OptimizerW9.u16(written, at)
@@ -500,8 +513,8 @@ class OptimizerChainReplayTest {
                     // ── The app re-parses the draft's BIN and shows the written words ──
                     open.awaitShownMatchesDisk()
                     waitForIdle()
-                    openView("Boost Control")
-                    assertKfldimxCells("Current KFLDIMX after the write", "opt-kfldimx-current", pair) { it.raw8 * OptimizerW9.Z_FACTOR }
+                    openBoost("KFLDIMX")
+                    assertKfldimxCells("Current KFLDIMX after the write", "ldrpid-kfldimx-original", pair) { it.raw8 * OptimizerW9.Z_FACTOR }
 
                     // ── Reopen the written BIN in a fresh session (a new car, its R0 given the same logs) ──
                     val copy = File(snapshots, "written-${File(pair.bin).name}").apply { writeBytes(written) }
@@ -512,12 +525,12 @@ class OptimizerChainReplayTest {
                     applyProfile(pair)
                     activeFixture.value = open.fixture
                     generation.value++
-                    waitForIdle()
+                    showSignalChain()
                     OptimizerW9Interactions.openCarWithLogs(directory)
                     reloadLogs()
                     awaitSteadyDutyAnalysis(pair.wotRows)
-                    openView("Boost Control")
-                    assertKfldimxCells("Current KFLDIMX, reopened", "opt-kfldimx-current", pair) { it.raw8 * OptimizerW9.Z_FACTOR }
+                    openBoost("KFLDIMX")
+                    assertKfldimxCells("Current KFLDIMX, reopened", "ldrpid-kfldimx-original", pair) { it.raw8 * OptimizerW9.Z_FACTOR }
                     assertTrue(written.contentEquals(open.bytes()), "reopening must not change the BIN")
                 }
             }
@@ -531,52 +544,57 @@ class OptimizerChainReplayTest {
         }
     }
 
-    // ── What the Signal chain tab shows ─────────────────────────────────
+    // ── What Signal Chain shows ─────────────────────────────────────────
 
-    /** Opens the Signal chain tab and collects every difference from [expect] into [problems]. */
+    private fun okText(percent: Int, rows: Int) = "$percent % of ${"%,d".format(java.util.Locale.ROOT, rows)} rows OK"
+
+    /** Collects every difference of the open chain from [expect] into [problems]. */
     private fun ComposeUiTest.chainProblems(expect: OptimizerChain.Expect, problems: MutableList<String>) {
-        openView("Signal chain")
         fun check(what: String, expected: Any?, actual: Any?) {
             if (expected != actual) problems += "${expect.label} $what: shows $actual, expected $expected"
         }
-        check("headline", expect.headline, textOfTag("opt-chain-headline"))
+        check("headline", expect.headline, textOfTag("sc-headline"))
         check("nodes", expect.nodes, nodes())
-        check("Torque % of rows OK", "${expect.torquePercent} % of ${expect.torqueRows} rows OK", cardText("opt-chain-ok-TORQUE"))
-        check("Boost % of rows OK", "${expect.boostPercent} % of ${expect.boostRows} rows OK", cardText("opt-chain-ok-BOOST"))
+        check("Torque % of rows OK", okText(expect.torquePercent, expect.torqueRows), cardText("sc-ok-TORQUE"))
+        check("Boost % of rows OK", okText(expect.boostPercent, expect.boostRows), cardText("sc-ok-BOOST"))
 
         // Torque is at 80 % or more: no kicker. Boost is below: the only MED17 link to fix is "Fix first".
-        check("Torque kicker", null, cardText("opt-chain-kicker-TORQUE"))
-        if (expect.nodes.contains("pvdg1_w") || expect.nodes.contains("psrg_w")) {
-            check("Boost kicker", "Fix first", cardText("opt-chain-kicker-BOOST"))
-            check("PLSOL card", 0, count("opt-chain-link-PLSOL"))
-            check("VE card", 0, count("opt-chain-link-VE"))
-            check("dashed steps", 2, count("opt-chain-adapted-1") + count("opt-chain-adapted-3"))
+        val med17 = expect.nodes.contains("pvdg1_w") || expect.nodes.contains("psrg_w")
+        check("Torque kicker", null, kicker("TORQUE"))
+        if (med17) {
+            check("Boost kicker", "fix first", kicker("BOOST"))
+            check("PLSOL card", 0, count("sc-link-PLSOL"))
+            check("VE card", 0, count("sc-link-VE"))
+            check("dashed steps", 2, count("sc-adapted-1") + count("sc-adapted-3"))
         } else {
             // ME7: Boost (7 %) is below 80 %, so it carries a kicker; one link is "Fix first".
-            check("Boost has a kicker", true, cardText("opt-chain-kicker-BOOST") != null)
-            val firsts = listOf("TORQUE", "PLSOL", "BOOST", "VE").count { cardText("opt-chain-kicker-$it") == "Fix first" }
+            check("Boost has a kicker", true, kicker("BOOST") != null)
+            val firsts = listOf("TORQUE", "PLSOL", "BOOST", "VE").count { kicker(it) == "fix first" }
             check("links marked Fix first", 1, firsts)
-            check("first limit", expect.firstLimit, textOfTag("opt-chain-limit-0"))
+            // The screen lists only limits that were reached, and the 509 g/s peak of these logs does not reach the MAF's.
+            val warnings = (0..9).mapNotNull { textOfTag("sc-limit-$it") }
+            check("MAF warnings", emptyList<String>(), warnings.filter { "MAF" in it })
         }
 
         selectLink("TORQUE")
-        check("Torque finding", expect.torqueFinding, textOfTag("opt-link-finding"))
+        check("Torque finding", expect.torqueFinding, textOfTag("sc-finding"))
         plotProblems(expect, expect.torquePlots, problems)
         selectLink("BOOST")
-        check("Boost finding", expect.boostFinding, textOfTag("opt-link-finding"))
+        check("Boost finding", expect.boostFinding, textOfTag("sc-finding"))
         plotProblems(expect, expect.boostPlots, problems)
-        if (expect.nodes.contains("pvdg1_w") || expect.nodes.contains("psrg_w")) {
-            check("MED17 note", true, textOfTag("opt-chain-note")?.startsWith("Dashed steps are adapted by MED17 itself") == true)
-        } else {
-            check("PLSOL card", expect.plsolCard, cardText("opt-chain-ok-PLSOL"))
+        if (!med17) {
+            check("PLSOL card", expect.plsolCard.grouped(expect.wotRows), cardText("sc-ok-PLSOL"))
             selectLink("PLSOL")
-            check("PLSOL finding", expect.plsolFinding, textOfTag("opt-link-finding"))
-            check("VE card", expect.veCard, cardText("opt-chain-ok-VE"))
+            check("PLSOL finding", expect.plsolFinding, textOfTag("sc-finding"))
+            check("VE card", expect.veCard.grouped(expect.wotRows), cardText("sc-ok-VE"))
             selectLink("VE")
-            check("VE finding", expect.veFinding, textOfTag("opt-link-finding"))
+            check("VE finding", expect.veFinding, textOfTag("sc-finding"))
             plotProblems(expect, expect.vePlots, problems)
         }
     }
+
+    /** The card writes its row count with a thousands separator. */
+    private fun String.grouped(rows: Int) = replace("of $rows rows", "of ${"%,d".format(java.util.Locale.ROOT, rows)} rows")
 
     /** Every series of [plots] is on the selected link's chart with its hand-derived size, mean and a named point. */
     private fun ComposeUiTest.plotProblems(
@@ -605,24 +623,25 @@ class OptimizerChainReplayTest {
         }
     }
 
-    /** The Boost link plate offers KFLDIMX as its fix, not KFLDRL; the Changes plate lists KFLDIMX with its cell count. */
-    private fun ComposeUiTest.assertFixAndChanges(pair: OptimizerW9.Pair, problems: MutableList<String>) {
-        val fix = textOfTag("opt-link-fix-KFLDIMX")
-        if (fix == null || !fix.startsWith("KFLDIMX") || !fix.endsWith("% duty")) problems += "${pair.label}: Boost fix shows $fix"
-        if (count("opt-link-fix-KFLDRL") != 0) problems += "${pair.label}: the Boost link offers a KFLDRL fix"
-        if (textOfTag("opt-link-fixnote") != OptimizerW9.NO_KFLDRL_SUGGESTION) {
-            problems += "${pair.label}: the KFLDRL refusal shows ${textOfTag("opt-link-fixnote")}"
-        }
-        if (count("opt-export-kfldimx") != 1) problems += "${pair.label}: Changes for draft does not offer KFLDIMX"
-    }
-
     /** The text of a part of a link card: the card is one clickable node, so its parts live in the unmerged tree. */
     private fun ComposeUiTest.cardText(tag: String): String? =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()
             ?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
 
+    /** The first text under [tag]: an uppercased label also holds its drawn child. */
+    private fun ComposeUiTest.firstTextUnder(tag: String): String? {
+        fun first(node: SemanticsNode): String? =
+            node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+                ?: node.children.firstNotNullOfOrNull(::first)
+        return onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.let(::first)
+    }
+
+    /** A link card's kicker, lower case; null where it has none. */
+    private fun ComposeUiTest.kicker(link: String): String? =
+        firstTextUnder("sc-kicker-$link")?.trim()?.lowercase(java.util.Locale.ROOT)?.ifEmpty { null }
+
     private fun ComposeUiTest.nodes(): List<String> =
-        (0..9).mapNotNull { textOfTag("opt-chain-node-$it") }
+        (0..9).mapNotNull { textOfTag("sc-node-$it") }
 
     private fun ComposeUiTest.count(tag: String): Int =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size

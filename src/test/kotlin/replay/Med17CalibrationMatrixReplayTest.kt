@@ -502,15 +502,10 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
 
                 // 4a. WOT Throttle Angle sweep: 95% must select <= WOT rows than 70%
                 setInSetup("setup-min-throttle" to "95")
-                waitUntil(timeoutMillis = WAIT_MS) { exists("opt-analysis-summary") }
-                val wot95 = Regex("""(\d+) WOT""").find(tagText("opt-analysis-summary"))!!.groupValues[1].toInt()
+                val wot95 = OptimizerW9Interactions.run { settledWotRows() }
 
                 setInSetup("setup-min-throttle" to "70")
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    val m = Regex("""(\d+) WOT""").find(tagText("opt-analysis-summary"))
-                    m != null && m.groupValues[1].toInt() >= wot95
-                }
-                val wot70 = Regex("""(\d+) WOT""").find(tagText("opt-analysis-summary"))!!.groupValues[1].toInt()
+                val wot70 = OptimizerW9Interactions.run { settledWotRows() }
                 assertTrue(wot70 >= wot95 && wot95 > 0, "70% TPS ($wot70) must include >= 95% TPS ($wot95)")
 
                 // Restore 80% TPS and sweep MAP Tolerance 20 -> 100 -> 50 mbar
@@ -523,7 +518,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 setInSetup("setup-kfldimx-overhead" to "5")
                 // The overhead applies to KFLDIMX from the logged steady duty, a tick the page forgets on leaving it.
                 OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(584) }
-                waitUntil(timeoutMillis = WAIT_MS) { !exists("opt-export-status") && "kfldimx" in offeredExports() }
+                waitUntil(timeoutMillis = WAIT_MS) { "kfldimx" in offeredExports() }
                 for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
                 assertEquals(OptimizerW9.written(1), exportSelected(1), "Export KFLDIMX at 5% overhead")
                 val wordsAt5 = List(16 * 8) { u16(r1.readBytes(), KFLDIMX_Z + it * 2) }
@@ -532,7 +527,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 setInSetup("setup-kfldimx-overhead" to "25")
                 // The overhead applies to KFLDIMX from the logged steady duty, a tick the page forgets on leaving it.
                 OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(584) }
-                waitUntil(timeoutMillis = WAIT_MS) { !exists("opt-export-status") && "kfldimx" in offeredExports() }
+                waitUntil(timeoutMillis = WAIT_MS) { "kfldimx" in offeredExports() }
                 for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
                 assertEquals(OptimizerW9.written(1), exportSelected(1), "Export KFLDIMX at 25% overhead")
                 val wordsAt25 = List(16 * 8) { u16(r1.readBytes(), KFLDIMX_Z + it * 2) }

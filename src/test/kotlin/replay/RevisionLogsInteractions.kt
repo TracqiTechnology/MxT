@@ -226,10 +226,10 @@ object RevisionLogsInteractions {
     private fun ComposeUiTest.tickOnly(vararg names: String): DialogRow? {
         // A tool screen that scrolls (Fuel Trim) may have its logs bar out of view.
         runCatching { onNodeWithTag("tool-logs-change").performScrollTo() }
-        // The Optimizer puts its analysis result in front of the link when it ends, which moves the link between the
+        // Signal Chain puts its analysis result in front of the link when it ends, which moves the link between the
         // press and the release of a click that was made while it was still loading (#365): wait for the bar to be the
         // settled one, then click the control as it is now.
-        awaitSettledControl("tool-logs-change", noProgress = tagExists("opt-title"))
+        awaitSettledControl("tool-logs-change", noProgress = tagExists("signalchain-screen"))
         onNodeWithTag("tool-logs-change").performClick()
         waitForIdle()
         var rows = emptyList<DialogRow>()

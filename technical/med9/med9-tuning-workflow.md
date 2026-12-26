@@ -26,7 +26,7 @@ MED9 follows ME7's torque-based structure and most of its map names, so MxT reus
 | VE Model | Fits KFURL from logs; only maps the definition has can be written. |
 | LDRPID | Works. |
 
-Dual Injection and Fuel Trim are MED17-only and do not appear. The Optimizer is a separate section of the car, not a calibration tab; see [Optimizer](#optimizer).
+Dual Injection and Fuel Trim are MED17-only and do not appear. Signal Chain is the first screen of Boost; see [Optimizer](#optimizer).
 
 The labels on MED9: the KFVPDKSD tab reads **KFVPDKLD**, KFMIOP and KFMIRL keep their ME7 names, and Fueling's tooltip reads "KRKATE Calculator & Injector Scaling".
 
@@ -75,9 +75,9 @@ The profile names the columns MxT expects. They are ME7Logger names: RPM is `nmo
 | KFVPDKSD / KFVPDKLD | `TIME`, RPM, `wdkba`, `pus_w`, `pvdks_w` |
 | PLSOL | `TIME`, `rl_w`, `pvdks_w`, `pus_w`, `wdkba` |
 | LDRPID | `TIME`, RPM, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `gangi`; the boost setpoint is `plsol_w`, else `plsol` (never `pssol_w`) |
-| Optimizer | `TIME`, RPM, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w`, `rl_w` |
+| Signal Chain | `TIME`, RPM, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w`, `rl_w` |
 
-`example/med9/logs/` holds three ME7Logger-format samples (closed loop, open loop, LDRPID). The LDRPID sample has no `pssol_w`, so it is not an Optimizer log.
+`example/med9/logs/` holds three ME7Logger-format samples (closed loop, open loop, LDRPID). The LDRPID sample has no `pssol_w`, so it is not a Signal Chain log.
 
 ## Fueling (KRKATE and injector scaling)
 
@@ -185,13 +185,14 @@ After a turbo or wastegate change the stock KFLDRL no longer matches the hardwar
 
 ## Optimizer
 
-The Optimizer is its own section of the car (it needs a BIN and one definition source). It reads the revision's logs and, for MED9, runs the ME7 analysis path. Tabs: **Signal chain**, **Details**, **Boost Control**, **Calibration**, **Prediction**, **Pulls** and **Export** (plus **VE Model** when a KFPBRK is assigned, which MED9 does not offer).
+What the Optimizer screen did is now **Signal Chain**, the first screen of **Boost**. It reads the revision's logs and shows
+the four links (torque, PLSOL, boost, VE), also before any log is loaded. Its write band ticks the steps to write (KFMIOP and
+KFMIRL from Torque & Timing, KFLDRL or KFLDIMX from Boost Control) and writes them into the draft in one batch. Each map is
+the step page's own calculation. MED9 offers no KFPBRK. MAP tolerance, KFLDIMX overhead and the throttle threshold are on
+**Setup**; the load target is the file's LDRXN.
 
-- The **Signal chain** shows four links (torque, PLSOL, boost, VE) and a *Changes for R<n> draft* plate that lists each proposed change (KFMIOP, KFMIRL, KFPBRK, KFLDRL or KFLDIMX) with a checkbox. *Write N maps to R<n> draft* writes the ticked maps in one batch. On MED9 the chain shows even before any log is loaded.
-- **Settings** exposes MAP tolerance (mbar), the LDRXN target (%), the KFLDIMX overhead (%), the minimum throttle angle and KFURL.
-- **Export** offers an XDF patch and an HTML report.
-
-Unverified on MED9: the Optimizer's KFMIOP suggestion reads KFMIOP with RPM on y, the ME7 orientation, and the KFMIRL suggestion is built from it. The tab normalizes MED9's axes and the Optimizer does not, and no MED9 test covers it. Review those two tables against stock before you accept them. The boost control (KFLDRL, KFLDIMX) path is the one to rely on.
+Unverified on MED9: no MED9 test covers the KFMIOP and KFMIRL the logs ask for. Review those two against stock before you
+accept them. The boost control (KFLDRL, KFLDIMX) path is the one to rely on.
 
 ## Tools
 
@@ -228,7 +229,7 @@ For a turbo upgrade on MED9, in the order that respects the tools' dependencies:
 5. **KFMIRL:** compute and compare with stock before writing (see the caveat).
 6. **KFZWOP, then KFZW:** rescale onto the new axes.
 7. **LDRPID:** log WOT pulls, generate KFLDRL and KFLDIMX, write, re-log and repeat.
-8. **Optimizer:** use its boost control results; review KFMIOP and KFMIRL suggestions as above.
+8. **Signal Chain:** use its Boost Control step; review KFMIOP and KFMIRL as above.
 9. Validate AFR, rail pressure and knock in your own logs.
 
 ## Where this is defined

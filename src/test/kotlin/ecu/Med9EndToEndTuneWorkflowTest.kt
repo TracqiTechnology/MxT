@@ -23,6 +23,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.FileInputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -415,7 +416,7 @@ class Med9EndToEndTuneWorkflowTest {
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
-    fun `MED9 transposed KFLDRL, KFLDIMX, KFMIRL, and PID maps round-trip through LdrpidViewModel, mxt_optimize, and OptimizerViewModel`(
+    fun `MED9 transposed KFLDRL, KFLDIMX, KFMIRL, and PID maps round-trip through LdrpidViewModel, mxt_optimize, and Signal Chain's boost step`(
         @TempDir tmp: File
     ) {
         assertTrue(MED9_BIN.isFile, "BIN not found: ${MED9_BIN.path}")
@@ -518,7 +519,7 @@ class Med9EndToEndTuneWorkflowTest {
         assertEquals(16, optDisk["Specified Load (KFMIRL)"]!!.second.xAxis.size)
         assertEquals(12, optDisk["Specified Load (KFMIRL)"]!!.second.yAxis.size)
 
-        // 3. Desktop UI LdrpidViewModel + OptimizerViewModel on MED9 transposed maps (10x16 KFLDRL, 8x16 KFLDIMX, 12x16 KFMIRL)!
+        // 3. Desktop UI LdrpidViewModel and the chain's boost step on MED9 transposed maps (10x16 KFLDRL, 8x16 KFLDIMX, 12x16 KFMIRL)!
         val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
         val uiBin = MED9_BIN.copyTo(File(tmp, "med9_ui_ldr_opt.bin"), overwrite = true)
         val uiTables = FileInputStream(uiBin).use { BinParser.parseToList(it, defs) }
@@ -614,23 +615,17 @@ class Med9EndToEndTuneWorkflowTest {
             ldrVm.requestWriteKfldimx()
             assertEquals(domain.port.BinWriteOutcome.Success, ldrVm.confirmWrite(), "LdrpidViewModel MED9 KFLDIMX write failed")
 
-            // Also run OptimizerViewModel on MED9 and write selected changes (KFMIRL + KFLDIMX)!
-            val optVm = scope.get<ui.screens.optimizer.OptimizerViewModel> { org.koin.core.parameter.parametersOf(ctx) }
-            optVm.onLdrxnTargetChanged("210.0")
-            optVm.onToolLogsChanged(ui.screens.optimizer.OptimizerToolLogsInput("rev0:wot", listOf(highTargetWotLog), highTargetWotLog.name))
-            val optRes = assertNotNull(optVm.uiState.value.result, "OptimizerViewModel must produce analysis result on MED9: ${optVm.uiState.value.logProblem}")
-            val imxDelta = assertNotNull(optRes.suggestedMaps.kfldimx, "Expected KFLDIMX suggestion on MED9")
-            assertEquals(8, imxDelta.suggested.zAxis.size, "Denormalized OptimizerViewModel KFLDIMX must have 8 rows (native MED9 storage)")
-            assertEquals(16, imxDelta.suggested.zAxis[0].size, "Denormalized OptimizerViewModel KFLDIMX must have 16 cols (native MED9 storage)")
-            assertEquals(8, imxDelta.sampleCounts.size, "Denormalized OptimizerViewModel KFLDIMX sampleCounts must have 8 rows")
-            val changes = domain.model.optimizer.SignalChain.changes(optRes)
-            val writeStatus = optVm.writeSelectedChanges(changes, optRes.kfldimxAxis)
-            assertTrue(writeStatus.startsWith("OK:"), "OptimizerViewModel.writeSelectedChanges on MED9 failed: $writeStatus")
-
-            // Bug 4: the Optimizer's KFLDRL keeps the native MED9 10x16 shape (10 duty rows by 16 RPM columns).
-            val drlDelta = assertNotNull(optRes.suggestedMaps.kfldrl, "Expected KFLDRL suggestion on MED9")
-            assertEquals(10, drlDelta.suggested.zAxis.size, "Optimizer KFLDRL on MED9 must keep 10 duty rows (native storage), not 16 RPM rows")
-            assertEquals(16, drlDelta.suggested.zAxis[0].size, "Optimizer KFLDRL on MED9 must keep 16 RPM cols (native storage), not 10 duty cols")
+            // Signal Chain writes this step's batch: the maps keep the file's native MED9 shapes.
+            val step = assertIs<ui.screens.signalchain.StepWrite.Ready>(ldrVm.stepWrite())
+            fun written(definition: data.parser.xdf.TableDefinition) =
+                assertNotNull(step.batch.firstOrNull { it.first.tableName == definition.tableName }, definition.tableName).second
+            val imx = written(imxPair.first)
+            assertEquals(8, imx.zAxis.size, "KFLDIMX must have 8 rows (native MED9 storage)")
+            assertEquals(16, imx.zAxis[0].size, "KFLDIMX must have 16 cols (native MED9 storage)")
+            val drl = written(drlPair.first)
+            assertEquals(10, drl.zAxis.size, "KFLDRL on MED9 must keep 10 duty rows (native storage), not 16 RPM rows")
+            assertEquals(16, drl.zAxis[0].size, "KFLDRL on MED9 must keep 16 RPM cols (native storage), not 10 duty cols")
+            assertEquals(domain.port.BinWriteOutcome.Success, realGateway.writeBatchToDraft(step.batch))
 
             scope.close()
         } finally {
@@ -640,7 +635,7 @@ class Med9EndToEndTuneWorkflowTest {
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
-    fun `transposed RPM-on-X PID denormalization in LdrpidViewModel, square NxN sampleCounts in OptimizerViewModel, and Setup KFLDRL slot override in AgentOptimizerRunner`(
+    fun `transposed RPM-on-X PID denormalization in LdrpidViewModel, square NxN sampleCounts in LdrpidViewModel, and Setup KFLDRL slot override in AgentOptimizerRunner`(
         @TempDir tmp: File
     ) {
         val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
@@ -694,7 +689,7 @@ class Med9EndToEndTuneWorkflowTest {
         val uiDraft = data.project.draft.Draft("med9-pid-ui", 1, 0, uiBin, java.time.Instant.EPOCH)
         val fakeWriter = di.FakeBinWriteGateway(data.project.draft.WriteTarget.ToDraft(uiDraft))
 
-        // Also prepare square 8x8 RPM-on-X KFLDIMX for OptimizerViewModel sampleCounts test!
+        // Also prepare square 8x8 RPM-on-X KFLDIMX for the sampleCounts check.
         val sqImxDef = imxPair.first.copy(
             tableName = "KFLDIMX_SQ8",
             xAxis = imxPair.first.xAxis?.copy(indexCount = 8),
@@ -755,17 +750,16 @@ class Med9EndToEndTuneWorkflowTest {
             assertEquals(4, q0Delta.sampleCounts.size, "kfldrq0Delta.sampleCounts must have 4 rows")
             assertEquals(16, q0Delta.sampleCounts[0].size, "kfldrq0Delta.sampleCounts must have 16 cols")
 
-            // Switch KFLDIMX slot to square 8x8 RPM-on-X and run OptimizerViewModel -> sampleCounts[7][2] > 0, sampleCounts[2][7] == 0!
+            // Switch KFLDIMX slot to square 8x8 RPM-on-X and the page counts RPM row 2 (3000), pressure column 7 (1250 mbar)
             cal.updateState { it.copy(tables = it.tables + (sqImxDef to sqImxMap), tableDefinitions = it.tableDefinitions + sqImxDef) }
             cal.assignSlot(domain.port.CalibrationMapSlot.KFLDIMX, sqImxDef to sqImxMap)
-            val optVm = scope.get<ui.screens.optimizer.OptimizerViewModel> { org.koin.core.parameter.parametersOf(ctx) }
-            optVm.onKfldimxFromSteadyDutyChanged(true)
-            // These logs have no gear column, so the Optimizer's own rows are what the proposal reads.
+            // These logs have no gear column, so the page reads the same rows the chain does.
             fakeLogs.nextLdrpidLogs = ecu.api.EcuLogAdapter.ParsedLdrpidLogs(fakeLogs.nextOptimizerLogs.me7FormatValues)
-            optVm.onToolLogsChanged(ui.screens.optimizer.OptimizerToolLogsInput("rev0:sq8", listOf(singlePointWotLog), singlePointWotLog.name))
-            val sqDelta = assertNotNull(optVm.uiState.value.result?.suggestedMaps?.kfldimx, "Expected square 8x8 KFLDIMX delta")
-            assertTrue(sqDelta.sampleCounts[7][2] > 0, "Square 8x8 transposed KFLDIMX sampleCounts[row=7 (1250 mbar)][col=2 (3000 RPM)] must be > 0, got ${sqDelta.sampleCounts[7][2]} (untransposed [2][7]=${sqDelta.sampleCounts[2][7]})")
-            assertEquals(0, sqDelta.sampleCounts[2][7], "Square 8x8 transposed KFLDIMX sampleCounts[2][7] must be 0 after transposition")
+            ldrVm.setKfldimxFromSteadyDuty(true)
+            ldrVm.onToolLogsChanged("rev0:sq8", listOf(singlePointWotLog), singlePointWotLog.name, hasLogs = true)
+            val counts = assertNotNull(ldrVm.uiState.value.kfldimxSampleCounts, "Expected square 8x8 KFLDIMX sample counts")
+            assertTrue(counts[2][7] > 0, "Square 8x8 transposed KFLDIMX counts [3000 RPM][1250 mbar] must be > 0, got ${counts[2][7]} (untransposed [7][2]=${counts[7][2]})")
+            assertEquals(0, counts[7][2], "Square 8x8 transposed KFLDIMX counts [7][2] must be 0 after transposition")
 
             scope.close()
         } finally {

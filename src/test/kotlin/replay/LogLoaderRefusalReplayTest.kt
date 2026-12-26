@@ -46,7 +46,7 @@ import support.runReplayUiTest
  *
  *  | log                | has                                           | lacks (of the tool's columns)  |
  *  |--------------------|-----------------------------------------------|--------------------------------|
- *  | ldrpid_log.csv     | all of LDRPID's and PLSOL's, not pssol_w      | Optimizer: pssol_w             |
+ *  | ldrpid_log.csv     | all of LDRPID's and PLSOL's, not pssol_w      | Signal Chain: pssol_w             |
  *  | closed_loop_log.csv| TIME nmot_w wdkba pus_w rl_w (no pvdks, ldtvm)| LDRPID: ldtvm, pvdks_w; PLSOL: pvdks_w |
  *  | open_loop_log.csv  | all nine of the Optimizer's                   | nothing                        |
  */
@@ -71,7 +71,7 @@ class LogLoaderRefusalReplayTest {
     // ── Optimizer ─────────────────────────────────────────────────────────
 
     @Test
-    fun `Optimizer names the column a MED9 log lacks, shows no result and writes nothing`() {
+    fun `Signal Chain names the column a MED9 log lacks, shows no result and writes nothing`() {
         val reason = reason("ldrpid_log.csv", "pssol_w")
         onMed9 { s, chooser ->
             val stock = s.bytes()
@@ -79,16 +79,16 @@ class LogLoaderRefusalReplayTest {
             app(chooser) {
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 importOnTool(chooser, listOf(log))
-                assertRefused("Optimizer", "opt", reason)
-                assertTrue(!exists("opt-analysis-summary"), "no analysis of a log that was not read")
-                assertTrue(!exists("opt-kfldimx-write") && !exists("opt-export-write"), "nothing to write")
+                assertRefused("Signal Chain", "sc", reason)
+                assertTrue(!exists("sc-headline"), "no analysis of a log that was not read")
+                assertTrue(!exists("sc-write-band"), "nothing to write")
             }
             assertContentEquals(stock, s.bytes(), "nothing was written")
         }
     }
 
     @Test
-    fun `Optimizer drops the result of an earlier good log when the next one lacks a column`() {
+    fun `Signal Chain drops the result of an earlier good log when the next one lacks a column`() {
         val reason = reason("ldrpid_log.csv", "pssol_w")
         onMed9 { s, chooser ->
             val stock = s.bytes()
@@ -97,13 +97,13 @@ class LogLoaderRefusalReplayTest {
             app(chooser) {
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 importOnTool(chooser, listOf(good))
-                assertTrue(waitFor(60_000) { exists("opt-analysis-summary") }, "the usable log gave no analysis")
-                assertTrue(!exists("opt-log-problem"), "a usable log carries no refusal")
+                assertTrue(waitFor(60_000) { exists("sc-headline") }, "the usable log gave no analysis")
+                assertTrue(!exists("sc-log-problem"), "a usable log carries no refusal")
 
                 importOnTool(chooser, listOf(wrong))
                 keepOnly(wrong.name)
-                assertRefused("Optimizer, the wrong log after a good one", "opt", reason)
-                assertTrue(!exists("opt-analysis-summary"), "the earlier analysis is gone")
+                assertRefused("Signal Chain, the wrong log after a good one", "sc", reason)
+                assertTrue(!exists("sc-headline"), "the earlier analysis is gone")
             }
             assertContentEquals(stock, s.bytes(), "nothing was written")
         }
@@ -111,14 +111,14 @@ class LogLoaderRefusalReplayTest {
 
     // Verify-Guard: pins that the column lists accept the same logs as before (a log with every column reads)
     @Test
-    fun `Optimizer reads a MED9 log that has every column it needs`() {
+    fun `Signal Chain reads a MED9 log that has every column it needs`() {
         onMed9 { _, chooser ->
             val good = ClosedOpenLoopW8.logCopy(OPEN_LOOP_LOG)
             app(chooser) {
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 importOnTool(chooser, listOf(good))
-                assertTrue(waitFor(60_000) { exists("opt-analysis-summary") }, "the usable log gave no analysis")
-                assertTrue(!exists("opt-log-problem"), "a usable log carries no refusal")
+                assertTrue(waitFor(60_000) { exists("sc-headline") }, "the usable log gave no analysis")
+                assertTrue(!exists("sc-log-problem"), "a usable log carries no refusal")
             }
         }
     }

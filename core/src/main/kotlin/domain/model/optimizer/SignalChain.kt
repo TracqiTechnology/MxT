@@ -132,7 +132,9 @@ object SignalChain {
         /** ME7/MED9: every mechanical limit checked. MED17: only the ones the logs hit. */
         val limits: List<Limit>,
         val adaptedNote: String?,
-        val wotRows: Int
+        val wotRows: Int,
+        /** The lowest and highest engine speed of those rows. */
+        val wotRpm: IntRange? = null
     ) {
         val links: List<Link> get() = steps.filterIsInstance<Step.Checked>().map { it.link }
     }
@@ -156,6 +158,9 @@ object SignalChain {
         "Dashed steps are adapted by MED17 itself (no KFURL or KFPBRK), so only torque and boost are checked."
 
     const val KFURL_DEFINED_TWICE = "Can't check: KFURL is defined twice in the definition file"
+
+    private fun rpmRange(entries: List<OptimizerCalculator.WotLogEntry>) =
+        entries.minOf { it.rpm }.toInt()..entries.maxOf { it.rpm }.toInt()
 
     /**
      * [kfurlDefinedTwice]: the definition file holds KFURL twice and the car's setup assigns none
@@ -198,7 +203,7 @@ object SignalChain {
                 ),
                 steps = listOf(Step.Checked(torque), Step.Adapted, Step.Checked(boost), Step.Adapted),
                 limits = limits(result, adaptedVe).filterNot { it.ok }, adaptedNote = MED17_ADAPTED_NOTE,
-                wotRows = entries.size
+                wotRows = entries.size, wotRpm = rpmRange(entries)
             )
         } else {
             Chain(
@@ -213,7 +218,7 @@ object SignalChain {
                     Step.Checked(boost),
                     Step.Checked(if (kfurlDefinedTwice) notJudged(veLink(result, mapLabel)) else veLink(result, mapLabel))
                 ),
-                limits = limits(result, adaptedVe), adaptedNote = null, wotRows = entries.size
+                limits = limits(result, adaptedVe), adaptedNote = null, wotRows = entries.size, wotRpm = rpmRange(entries)
             )
         }
         return Outcome.Ready(withKickers(chain, result.chainDiagnosis.dominantError))

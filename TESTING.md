@@ -32,9 +32,9 @@ definitions, and tunes it up ("more") or down ("less"):
 2. On each tab the session reads the values on screen and compares them with the BIN, changes them, writes them, and
    compares the new BIN with the screen: injectors, dead times, port and direct injection with the DS1 copies, fuel
    trims, MAF, throttle, boost sensor, boost ceiling and load axis, load request, limits (knock, exhaust temperature
-   and intake temperature ones too), full-load fuel, ignition, boost control, Optimizer. The Optimizer's maps are
-   written with the buttons on its tabs as well as with its export. What the calculators make of the logs (MAF, fuel
-   supply, LDRPID, Optimizer, throttle) is worked out again from the CSV files by `LogOracle`, which shares no code
+   and intake temperature ones too), full-load fuel, ignition, boost control, Signal Chain. Signal Chain's steps
+   are written with its write band and with the buttons on their own pages. What the calculators make of the logs (MAF, fuel
+   supply, LDRPID, Signal Chain, throttle) is worked out again from the CSV files by `LogOracle`, which shares no code
    with MxT.
 3. The simulator runs the tune against stock: it must list the changed maps, and boost and load must follow the tune.
    "More" on a staged tune, whose request is at its ceiling already, and on MED9, whose load limit MxT has no screen
@@ -52,7 +52,7 @@ Rules for changing it:
 - A step passes over a map the definition does not have. `RealCars.required` lists what each family's sessions must
   have written, so a map that goes missing fails. When you add a step, add its maps there.
 - Where the app cannot do a step on a car, the session checks that it says so and writes nothing: the small S4 KPs and
-  the nyet XDF hold at most the boost sensor's maps, and most big MED17 XDFs have no KFLDRL for LDRPID and the Optimizer. The
+  the nyet XDF hold at most the boost sensor's maps, and most big MED17 XDFs have no KFLDRL for LDRPID and Signal Chain. The
   big XDFs' maps are picked by hand in Setup, by the names in `RealCars.picks`.
 - A new BIN or definition goes into `BinSweepPairs` (or the corpus manifest) and is tuned from then on.
   `RealCarsInventoryTest` fails on a file no session loads, unless `RealCars.leftOut` says why.

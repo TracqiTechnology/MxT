@@ -60,7 +60,7 @@ Changing profiles or definitions leaves the confirmed strategy in place. Existin
 
 The 2.5T cars make insane power very easily and get into high load territory fast. The EA855 EVO responds aggressively to bolt-on modifications — a downpipe and tune can push you well past the stock load range. It's the kind of engine that rewards bolt-ons so generously that people forget to recalibrate the ECU until something stops adding up. Once you're running aftermarket turbos, you'll need to rescale KFLMIOP/KFLMIRL and redo the entire PID setup (KFLDRL + every table in the PID chain) because the stock PID was linearized for a turbo that doesn't exist on your car anymore.
 
-**When you need the Optimizer only (no calibration):**
+**When you need Signal Chain only (no calibration):**
 - Stock or lightly modified turbo (stock frame turbo with tune)
 - Stock MAP sensor range is adequate
 - Boost and load are within the stock table axes
@@ -468,60 +468,39 @@ The 2.5T with aftermarket turbos is where LDRPID really earns its keep. The stoc
 
 ## Optimizer (MED17)
 
-The Optimizer is where MxT goes from "useful calculator" to "how did we live without this."
+What the Optimizer screen did is now **Signal Chain**, the first screen of **Boost** on the car's rail. Each map it used to
+write belongs to its own step page, and Signal Chain writes what those pages calculate, together.
 
-It's a suggestion engine that analyzes WOT (Wide Open Throttle) logs and recommends corrections to the boost control maps so that **actual pressure tracks requested pressure** and **actual load tracks the maximum specified load target**.
+It reads the revision's WOT logs and shows the chain from load request to boost. MED17 has two checked links, each with a
+card for its step, and two steps the ECU adapts itself, drawn dashed:
 
-The core philosophy is that the ECU's internal physical model — converting between pressure and load — is mathematically sound. If the base maps are calibrated correctly, the ECU's requested values should match reality (barring mechanical limitations such as turbo overspooling, knock limiting, boost leaks, etc.). When there is a discrepancy, the Optimizer identifies exactly *where* the error is and suggests specific map changes to fix it.
+| Link | Step | Maps |
+|------|------|------|
+| Torque | **Torque & Timing** | KFLMIOP, KFLMIRL |
+| Boost | **Boost Control** | KFLDRL or KFLDIMX |
+
+There is no VE link: the adaptive `fupsrls_w` handles it, so a load that stays off with boost on target points to hardware
+(boost leak, wastegate, turbo) rather than to a map.
+
+Each card says how many WOT rows were on target, and the link to work on is marked **Fix first**. **Show rows** draws
+requested against actual over engine speed. The load target is the file's **LDRXN** at each engine speed; it is not typed.
+A warning appears only for what the logs reached, including direct injectors past their window.
 
 ### Prerequisites
 
-Before using the Optimizer, you should have already:
+Before using Signal Chain, you should have already:
 
-1. **Calibrated KRKATE_PFI and KRKATE_GDI** (Dual Injection tab) for both injector banks
+1. **Calibrated KRKATE_PFI and KRKATE_GDI** (Fuel → Injectors) for both injector banks
 2. **Defined KFLMIOP/KFLMIRL** (torque and load tables) scaled for your hardware
-3. **Rough KFLDRL baseline** from the LDRPID tool or manual tuning
+3. **Rough KFLDRL baseline** from Boost Control or manual tuning
 
-MED17's adaptive VE model (`fupsrls_w`) eliminates the need for manual MAF scaling — one less thing to worry about.
+MED17's adaptive VE model (`fupsrls_w`) eliminates the need for manual MAF scaling.
 
 ### How It Works
 
-The Optimizer evaluates MED17's **2-link calibratable signal chain** (`TORQUE` → `BOOST`, since MED17 uses an adaptive VE model rather than a static `KFPBRK` map) alongside adaptive VE convergence and WOT fueling/HPFP health checks. Each phase builds on the last — don't skip ahead.
-
-#### Phase 1: Boost Control (requested pressure vs. actual pressure -> KFLDRL / KFLDIMX)
-
-Before load can be accurate, the turbo must hit the pressure the ECU is requesting. If `psrg_w` (actual pressure) does not equal `pvds_w` (requested pressure), the wastegate pre-control (KFLDRL / KFLDIMX) needs adjustment.
-
-**Algorithm:**
-
-1. Filter WOT data (throttle angle >= minimum threshold, default 80 degrees)
-2. For each RPM breakpoint in KFLDRL, find log rows where the PID successfully matched actual boost to requested boost (within the MAP tolerance, default +/-30 mbar)
-3. At those stable-boost data points, capture the average WGDC (`ldtvm_w`, or `tvldste_w` in a log without it) the ECU was actually outputting
-4. Suggest replacing each KFLDRL cell with that observed WGDC
-5. Derive KFLDIMX by multiplying the suggested KFLDRL values by (1 + overhead%), default 108%, giving the PID room to operate
-
-**Interpretation:** "At 4000 RPM, you requested 2200 mbar. To hit that, the ECU ultimately used 65% WGDC. The suggested KFLDRL at 4000 RPM is 65%."
-
-#### Phase 2: VE Model (actual load vs. requested load)
-
-Once Phase 1 is complete (actual pressure tracks requested pressure), the Optimizer evaluates whether the load is correct. If actual load (`rl_w`) consistently misses requested load (`rlsol_w`), there may be a calibration or mechanical issue.
-
-**Algorithm:**
-
-1. Prerequisite: Only analyze data points where boost is on-target (`|psrg_w - pvds_w| <= tolerance`)
-2. At each RPM breakpoint, compute the load ratio: `requestedLoad / actualLoad`
-
-MED17 does not use a static KFPBRK VE model — the adaptive `fupsrls_w` replaces it. Phase 2 on MED17 still analyzes the load ratio but focuses on validating that the adaptive model is converging correctly. If the load ratio is persistently off, it may indicate a mechanical issue rather than a calibration problem.
-
-#### Phase 3: Intervention Check (Torque Limiters)
-
-Sometimes the maximum load target won't be reached because a torque monitor or intervention is secretly capping the request before it ever reaches the boost controller. These are the invisible walls that make you think your boost control is broken when it's actually working perfectly — it's just being told to target less than you think.
-
-**Algorithm:**
-
-1. Compare `rlsol_w` (the final load request) against the configured LDRXN target
-2. If `rlsol_w < LDRXN * 0.95` during WOT, flag **Torque Intervention Detected**
-3. If `psrg_w` consistently falls more than 50 mbar below `pvds_w`, flag a **Boost Target Not Reached** warning
+Each map comes from its step page's own calculation: [KFLMIOP](#kflmiop-loadfill-to-torque),
+[KFLMIRL](#kflmirl-torque-to-loadfill) and [LDRPID](#ldrpid-feed-forward-pid). A KFLMIOP row whose new torque the map
+cannot store stays as the BIN has it and is named.
 
 ### What to Log (DS1)
 
@@ -538,70 +517,22 @@ Sometimes the maximum load target won't be reached because a torque monitor or i
 | `fupsrls_w` / `pbrints_w` | Live adaptive VE factor and residual-gas partial pressure |
 | `ti_l` / `InjSys_facPrtnPfiTar` / `mapswitch` / `ethanolpercent` | Optional WOT DI on-time, PFI split, and DS1 fuel/slot diagnostics |
 
-Get WOT pulls across the full RPM range. More data points produce better suggestions. DS1 logs work identically to ME7Logger logs — load a single file or a directory.
+Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT matches the signal names from the CSV.
 
 ### Usage
 
-#### Step 1: Configure Maps and Parameters
+1. Open **Signal Chain** under **Boost**
+2. Import the logs or pick them with **Change logs**. Each step reads its own page's choice of logs; where it differs, the
+   step says which
+3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Signal Chain Parameters**
+4. In the write band, tick the steps to write and press **Write**. All of it goes into the draft in one write, or nothing
+   does
+5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets
+6. Flash, log again, and work on the next link
 
-1. Open **Setup**
-2. Select map definitions for KFLDRL and KFLDIMX
-3. DS1 logs need no log header setup: MxT matches the signal names from the CSV
-4. Under **Optimizer Parameters**, adjust if needed (each car keeps its own values):
-   * **MAP Tolerance (mbar):** How close actual boost must be to requested boost for a data point to count as "on-target" (default: 30 mbar)
-   * **KFLDIMX Overhead (%):** How much headroom above KFLDRL to give the PID I-limiter (default: 8%)
-   * **Min Throttle Angle:** Minimum throttle angle to qualify as WOT data (default: 80 degrees)
+<img src="/documentation/images/med17/optimizer_med17.png" alt="MED17 Signal Chain" width="800">
 
-#### Step 2: Collect WOT Logs
-
-Log the signals listed above during WOT pulls with DS1. Get pulls across the full RPM range — more data points produce better suggestions.
-
-#### Step 3: Load and Analyze
-
-1. Open **Optimizer** on the car's rail
-2. Open **Settings** and adjust the parameters if needed:
-   * **Target Load (%):** Your maximum specified load target for the intervention check
-   * MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Optimizer Parameters**
-3. The Optimizer reads the revision's WOT logs by itself. The logs bar names them; use **Import logs into Rev. 0…** or **Change logs** to choose others
-
-The Optimizer automatically detects the platform and uses the MED17 analyzer, which adapts the three-phase algorithm for MED17's signal names and adaptive VE model.
-
-#### Step 4: Review Results
-
-**Signal chain:** Draws the chain the ECU follows from load request to boost, with the maps behind each link. Each link says how many WOT rows were on target, and the link to work on is marked **Fix first**.
-
-**Details:** The diagnosis in words, mechanical limits, sensor saturation, environmental conditions, transient and safety-mode events, and MED17 fueling, PFI and rail health.
-
-**Boost Control:** Shows the current KFLDRL and KFLDIMX maps side-by-side with the suggested corrections. If the suggestions look reasonable, write them into the draft with **Write KFLDRL to Rev. 1** and **Write KFLDIMX to Rev. 1**.
-
-There is no VE Model tab on MED17: the adaptive `fupsrls_w` handles VE correction internally, so persistent load ratio errors at this stage typically point to a mechanical issue (boost leak, wastegate issue, turbo limitation) rather than a map that needs editing.
-
-**Calibration:** Every suggested map with the link of the chain it belongs to, how many cells it changes, its coverage, and the current, suggested and delta tables.
-
-**Prediction:** What the corrections are expected to do: predicted boost pressure and load against their targets.
-
-**Pulls:** Every WOT pull found in the logs, judged Good, Noisy, Short or Incomplete.
-
-**Export:** **Export XDF Patch** saves the corrections as an XDF; **Export HTML Report** saves the analysis.
-
-The Optimizer lists warnings with the results:
-
-* **Torque Intervention Detected:** `rlsol_w` is significantly below the LDRXN target, meaning a torque limiter (KFLMIOP, etc.) is capping the load request before it reaches the boost controller. You need to scale your torque maps higher.
-* **Boost Target Not Reached:** Actual pressure is consistently below requested pressure. This may indicate a mechanical limitation (turbo spool, wastegate, boost leak) or an incorrect KFLDRL base duty cycle.
-
-<img src="/documentation/images/med17/optimizer_med17.png" alt="MED17 Optimizer, Signal chain" width="800">
-
-<img src="/documentation/images/med17/optimizer_med17_boost.png" alt="MED17 Optimizer, Boost Control, with Import from LDRPID" width="800">
-
-#### Step 5: Iterate
-
-The Optimizer is designed for iterative use. Rome wasn't built in one WOT pull.
-
-1. **First pass:** Fix boost control (Phase 1). Write the suggested KFLDRL and KFLDIMX, then take new logs.
-2. **Second pass:** With boost on-target, verify the load ratio (Phase 2). If the adaptive VE model is converging, you're done. If not, investigate mechanical causes — persistent load ratio errors on MED17 point to hardware problems, not map problems. The adaptive model is doing its job; something in the real world isn't.
-3. **Verify:** On the final pass, both pressure and load charts should show tight tracking between requested and actual values. Warnings should be clear.
-
-If the maps are calibrated correctly, requested pressure should match actual pressure and requested load should match actual load — the ECU's physical model just works. That's the whole point. The ECU was right all along — you just had to give it the right numbers.
+`mxt-cli optimize` and the MCP tool `mxt_optimize` run the same analysis headless.
 
 ---
 

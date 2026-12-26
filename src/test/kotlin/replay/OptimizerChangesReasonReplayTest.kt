@@ -1,12 +1,15 @@
 package replay
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import ui.navigation.LocalNavigationState
+import ui.navigation.NavigationState
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
-import replay.OptimizerW9Interactions.awaitAnalysis
-import ui.screens.optimizer.OptimizerScreen
+import ui.screens.signalchain.SignalChainScreen
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,42 +26,42 @@ class OptimizerChangesReasonReplayTest {
 
     private val pair = OptimizerW9.me7Pairs.single { it.label == "551M nyet 5120" }
 
-    /** Three public 551M logs read at part throttle: no WOT row, so there is nothing to write and the plate says so. */
+    /** Three public 551M logs read at part throttle: no WOT row, so there is nothing to write and the chain says so. */
     @Test
-    fun `logs with no WOT rows say so in the empty Changes plate`() = session(
+    fun `logs with no WOT rows say so and offer no write`() = session(
         listOf("log_typical_20190714_085416.csv", "log_typical_20200829_210803.csv", "log_typical_20200906_111205.csv")
             .map { File("example/me7/logs/me7/$it") },
         unassignKfldimx = false
     ) { open ->
         runReplayUiTest(testTimeout = 10.minutes) {
-            setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
+            setContent { open.fixture.ProvideKoin { SignalChainScreen() } }
             waitForIdle()
-            awaitAnalysis(0)
-            val reason = textOfTag("opt-changes-empty")
-            assertTrue(reason != null && "no WOT rows" in reason, "the plate says the logs have no WOT rows, got: $reason")
-            assertTrue("Configuration" !in reason, "the plate sends the user to a tab that is called Setup now: $reason")
+            waitUntil(timeoutMillis = 120_000) { textOfTag("sc-empty") != null }
+            assertEquals("No row reached WOT", textOfTag("sc-empty"))
+            assertEquals(0, onAllNodes(hasTestTag("sc-write-band")).fetchSemanticsNodes().size, "nothing to write")
         }
     }
 
-    /** Logs are there, but KFLDIMX is not assigned in Setup: the analysis cannot run, and the screen names why. */
+    /** Logs are there, but KFLDIMX is not assigned in Setup: the screen names it and offers no write of it. */
     @Test
     fun `logs with KFLDIMX not assigned name KFLDIMX and Setup instead of saying there are no logs`() = session(
         pair.logs.map { ReplayFixtures.file(it) }, unassignKfldimx = true
     ) { open ->
         runReplayUiTest(testTimeout = 10.minutes) {
-            setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
-            waitForIdle()
-            try {
-                waitUntil(timeoutMillis = 60_000) { textOfTag("opt-changes-empty") != null }
-            } catch (_: Throwable) {
-                // reported by the assertions below, with what the screen shows
+            setContent {
+                CompositionLocalProvider(LocalNavigationState provides remember { NavigationState() }) {
+                    open.fixture.ProvideKoin { SignalChainScreen() }
+                }
             }
-            val plate = textOfTag("opt-changes-empty")
-            assertTrue(plate != null && "KFLDIMX" in plate && "Setup" in plate, "the Changes plate names the unassigned map and Setup, got: $plate")
-            val chain = textOfTag("opt-chain-empty")
-            assertTrue(chain != null && "KFLDIMX" in chain && "Setup" in chain, "the chain says why it has no numbers, got: $chain")
-            assertTrue(!chain.startsWith("No logs yet"), "the chain says there are no logs although the car has them: $chain")
-            assertEquals(0, onAllNodes(hasTestTag("opt-analysis-summary")).fetchSemanticsNodes().size, "no analysis runs without KFLDIMX")
+            waitForIdle()
+            waitUntil(timeoutMillis = 120_000) { textOfTag("sc-headline") != null }
+            assertEquals("KFLDIMX is not in this definition", textOfTag("sc-missing-KFLDIMX"))
+            assertEquals(1, onAllNodes(hasTestTag("sc-missing-KFLDIMX-link")).fetchSemanticsNodes().size, "Open Setup")
+            assertTrue(textOfTag("sc-empty")?.startsWith("No logs yet") != true, "the car has its logs")
+            assertTrue(
+                textOfTag("sc-maps-BOOST")?.contains("KFLDIMX") != true,
+                "an unassigned KFLDIMX is offered for writing: ${textOfTag("sc-maps-BOOST")}"
+            )
         }
     }
 

@@ -29,9 +29,10 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
 import support.runReplayUiTest
-import ui.screens.optimizer.OptimizerScreen
-import ui.screens.optimizer.OptimizerToolLogsInput
-import ui.screens.optimizer.OptimizerViewModel
+import domain.model.optimizer.SignalChain
+import ui.screens.signalchain.SignalChainLogs
+import ui.screens.signalchain.SignalChainScreen
+import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.simulator.SimulatorScreen
 import ui.screens.simulator.SimulatorToolLogsInput
 import ui.screens.simulator.SimulatorViewModel
@@ -52,7 +53,7 @@ import kotlin.test.assertTrue
  *     all 20 DS1 switch slots (`Gasoline 0..9` and `Ethanol 0..9`) in the UI.
  *  2. MED17 Optimizer fueling-health analysis enforces DNWA's `5.0 ms` HPFP DI on-time ceiling on `404H`
  *     DNWA cars (`1333 cc/min` GDI / `GDI+-PFI` definitions) while preserving DAZA's `6.0 ms` ceiling on
- *     `404E` DAZA cars, across both [OptimizerViewModel] and headless [MxTAgentEngine].
+ *     `404E` DAZA cars, across both [SignalChainViewModel] and headless [MxTAgentEngine].
  */
 @OptIn(ExperimentalTestApi::class)
 @RequiresPrivateTestData
@@ -218,7 +219,7 @@ class Med17Ds1ReleasePolishTddTest {
     }
 
     @Test
-    fun `MED17 Optimizer enforces 5_0 ms DNWA HPFP DI on-time ceiling on 404H while keeping 6_0 ms DAZA ceiling on 404E`(
+    fun `MED17 Signal Chain enforces 5_0 ms DNWA HPFP DI on-time ceiling on 404H while keeping 6_0 ms DAZA ceiling on 404E`(
         @TempDir dir: File
     ) {
         val xdf404h = PrivateTestData.file("example/med17/404H/404H_normal.xdf").copyTo(File(dir, "404H_normal.xdf"))
@@ -243,23 +244,21 @@ class Med17Ds1ReleasePolishTddTest {
             val ctx = CarContext.forCar(fx.openCar!!)
             val (scope, _) = MxTKoin.openCarScope(fx.koin, ctx, "opt-dnwa-test")
             try {
-                val vm = scope.get<OptimizerViewModel> { parametersOf(ctx) }
-                vm.onToolLogsChanged(OptimizerToolLogsInput(signature = "dnwa-545", files = listOf(log545ms), label = log545ms.name))
-                val fh = assertNotNull(vm.uiState.value.result?.med17FuelingHealth, "DNWA Optimizer must produce fueling health")
-                assertTrue(fh.diOverSixMsCount > 0, "DNWA at 5.45 ms DI must count samples over 5.0 ms ceiling")
+                val vm = scope.get<SignalChainViewModel> { parametersOf(ctx) }
+                vm.onLogsChanged(SignalChainLogs("dnwa-545", "dnwa-545", listOf(log545ms), log545ms.name))
+                val alert = assertNotNull(vm.directInjectorLimit(), "DNWA at 5.45 ms DI must be a limit")
                 assertTrue(
-                    fh.alerts.any { it.contains("5.0 ms") && it.contains("DNWA") },
-                    "DNWA at 5.45 ms DI must warn against 5.0 ms DNWA HPFP ceiling, got: ${fh.alerts}"
+                    alert.startsWith("Direct injectors past 5 ms in "),
+                    "DNWA at 5.45 ms DI must warn against the 5.0 ms DNWA HPFP ceiling, got: $alert"
                 )
 
                 // Custom GDI datasheet flow (e.g. 1150 cc/min @ 100 bar) on a 404H DNWA XDF must retain DNWA's 5.0 ms HPFP ceiling
                 fx.settings.saveDualInjectionSettings(
                     fx.settings.loadDualInjectionSettings().copy(directInjectorFlowRateCcMin = 1150.0)
                 )
-                val fhCustomDnwa = assertNotNull(vm.uiState.value.result?.med17FuelingHealth)
-                assertTrue(
-                    fhCustomDnwa.alerts.any { it.contains("5.0 ms") && it.contains("DNWA") },
-                    "404H DNWA with custom GDI flow setting must retain 5.0 ms DNWA ceiling, got: ${fhCustomDnwa.alerts}"
+                assertEquals(
+                    alert, vm.directInjectorLimit(),
+                    "404H DNWA with custom GDI flow setting must retain 5.0 ms DNWA ceiling"
                 )
             } finally {
                 scope.close()
@@ -300,30 +299,24 @@ class Med17Ds1ReleasePolishTddTest {
             val ctx = CarContext.forCar(fx.openCar!!)
             val (scope, _) = MxTKoin.openCarScope(fx.koin, ctx, "opt-daza-test")
             try {
-                val vm = scope.get<OptimizerViewModel> { parametersOf(ctx) }
-                vm.onToolLogsChanged(OptimizerToolLogsInput(signature = "daza-545", files = listOf(log545ms), label = log545ms.name))
-                val fhSafe = assertNotNull(vm.uiState.value.result?.med17FuelingHealth)
-                assertEquals(0, fhSafe.diOverSixMsCount, "DAZA at 5.45 ms DI is below 6.0 ms ceiling")
-                assertFalse(
-                    fhSafe.alerts.any { it.contains("HPFP ceiling") },
-                    "DAZA at 5.45 ms DI must not emit HPFP ceiling alert, got: ${fhSafe.alerts}"
-                )
+                val vm = scope.get<SignalChainViewModel> { parametersOf(ctx) }
+                vm.onLogsChanged(SignalChainLogs("daza-545", "daza-545", listOf(log545ms), log545ms.name))
+                assertNotNull(vm.uiState.value.chain(), "the DAZA pull is judged")
+                assertEquals(null, vm.directInjectorLimit(), "DAZA at 5.45 ms DI is below 6.0 ms ceiling")
 
-                vm.onToolLogsChanged(OptimizerToolLogsInput(signature = "daza-635", files = listOf(log635ms), label = log635ms.name))
-                val fhOver = assertNotNull(vm.uiState.value.result?.med17FuelingHealth)
-                assertTrue(fhOver.diOverSixMsCount > 0)
+                vm.onLogsChanged(SignalChainLogs("daza-635", "daza-635", listOf(log635ms), log635ms.name))
+                val over = assertNotNull(vm.directInjectorLimit(), "DAZA at 6.35 ms DI must be a limit")
                 assertTrue(
-                    fhOver.alerts.any { it.contains("6.0 ms") && it.contains("DAZA") },
-                    "DAZA at 6.35 ms DI must emit 6.0 ms DAZA HPFP ceiling alert, got: ${fhOver.alerts}"
+                    over.startsWith("Direct injectors past 6 ms in "),
+                    "DAZA at 6.35 ms DI must emit 6.0 ms DAZA HPFP ceiling alert, got: $over"
                 )
 
                 // Upgraded GDI injectors (1333 cc/min) on a 404E DAZA XDF must retain DAZA's 6.0 ms HPFP cam ceiling
                 fx.settings.saveDualInjectionSettings(
                     fx.settings.loadDualInjectionSettings().copy(directInjectorFlowRateCcMin = 1333.0)
                 )
-                vm.onToolLogsChanged(OptimizerToolLogsInput(signature = "daza-upg-545", files = listOf(log545ms), label = log545ms.name))
-                val fhUpgDaza = assertNotNull(vm.uiState.value.result?.med17FuelingHealth)
-                assertEquals(0, fhUpgDaza.diOverSixMsCount, "Upgraded-GDI 404E DAZA at 5.45 ms must retain 6.0 ms DAZA ceiling")
+                vm.onLogsChanged(SignalChainLogs("daza-upg-545", "daza-upg-545", listOf(log545ms), log545ms.name))
+                assertEquals(null, vm.directInjectorLimit(), "Upgraded-GDI 404E DAZA at 5.45 ms must retain 6.0 ms DAZA ceiling")
             } finally {
                 scope.close()
             }
@@ -392,7 +385,7 @@ class Med17Ds1ReleasePolishTddTest {
     }
 
     @Test
-    fun `Optimizer Details shows each MED17 fueling alert once`(@TempDir dir: File) {
+    fun `Signal Chain shows the direct injector limit once`(@TempDir dir: File) {
         val xdf404h = PrivateTestData.file("example/med17/404H/404H_normal.xdf").copyTo(File(dir, "404H_normal.xdf"))
         val bin404h = PrivateTestData.file("example/med17/404H/ots/ots-stage-2x-980cc.bin").copyTo(File(dir, "404H_st2x.bin"))
 
@@ -415,28 +408,32 @@ class Med17Ds1ReleasePolishTddTest {
                     MxTTheme {
                         fx.ProvideKoin {
                             ProvideCarScope(CarContext.forCar(fx.openCar!!), "opt-details-scope") {
-                                OptimizerScreen()
+                                SignalChainScreen()
                             }
                         }
                     }
                 }
                 waitUntil(timeoutMillis = 15_000L) {
-                    onAllNodes(hasText("Details"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-                }
-                onNode(hasText("Details")).performClick()
-                waitUntil(timeoutMillis = 15_000L) {
-                    onAllNodesWithTag("opt-med17-fueling-health", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                    onAllNodesWithTag("sc-limit-0", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
                 waitForIdle()
                 assertEquals(
                     1,
-                    onAllNodes(hasText("5.0 ms DNWA HPFP ceiling", substring = true), useUnmergedTree = true)
+                    onAllNodes(hasText("Direct injectors past 5 ms", substring = true), useUnmergedTree = true)
                         .fetchSemanticsNodes().size,
-                    "The DI on-time alert belongs in the fueling health card only"
+                    "The DI on-time alert is said once"
                 )
             }
         }
     }
+
+    private fun domain.model.optimizer.SignalChain.Outcome?.ready() = (this as? SignalChain.Outcome.Ready)?.chain
+
+    private fun ui.screens.signalchain.SignalChainUiState.chain() = outcome.ready()
+
+    /** What Signal Chain says of the direct injectors' on-time, or null where it is no limit. */
+    private fun SignalChainViewModel.directInjectorLimit(): String? =
+        uiState.value.chain()?.limits?.singleOrNull { it.kind == SignalChain.LimitKind.DIRECT_INJECTORS }?.message
 
     private fun writeDs1WotLog(dir: File, name: String, peakDiMs: Double): File = File(dir, name).apply {
         val sb = StringBuilder()

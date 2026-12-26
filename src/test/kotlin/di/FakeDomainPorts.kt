@@ -135,7 +135,7 @@ import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.openloop.OpenLoopViewModel
-import ui.screens.optimizer.OptimizerViewModel
+import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
@@ -729,6 +729,9 @@ class FakeLogSessionRepository : LogSessionRepository {
         return nextLdrpidLogs
     }
 
+    /** Answers per selection, where a test holds one read and not the next. */
+    var optimizerLogsFor: (suspend (String) -> EcuLogAdapter.ParsedOptimizerLogs)? = null
+
     override suspend fun parseOptimizerLogs(
         ecuModule: EcuModule,
         files: List<File>,
@@ -737,7 +740,7 @@ class FakeLogSessionRepository : LogSessionRepository {
     ): EcuLogAdapter.ParsedOptimizerLogs {
         optimizerParseCalls++
         suspendGate?.await()
-        return nextOptimizerLogs
+        return optimizerLogsFor?.invoke(label) ?: nextOptimizerLogs
     }
 }
 
@@ -1382,7 +1385,12 @@ fun fakeMxTModule(
             SimulatorViewModel(session = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
-            OptimizerViewModel(session = get { parametersOf(carContext) })
+            SignalChainViewModel(
+                session = get { parametersOf(carContext) },
+                torque = get { parametersOf(carContext) },
+                veModel = get { parametersOf(carContext) },
+                boost = get { parametersOf(carContext) },
+            )
         }
         factory { (carContext: CarContext) ->
             LogPlotterViewModel(session = get { parametersOf(carContext) })

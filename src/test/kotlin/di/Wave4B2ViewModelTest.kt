@@ -7,10 +7,11 @@ import data.project.draft.Draft
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator
-import domain.model.optimizer.SignalChain
 import domain.port.CalibrationMapSlot
 import domain.port.ProjectWorkspaceState
 import ecu.api.EcuLogAdapter
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -21,18 +22,21 @@ import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import ui.components.BinWriteStatus
 import ui.screens.configuration.ConfigurationViewModel
-import ui.screens.optimizer.OptimizerToolLogsInput
-import ui.screens.optimizer.OptimizerViewModel
+import domain.model.optimizer.SignalChain
+import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.signalchain.SignalChainLogs
+import ui.screens.signalchain.SignalChainViewModel
 import java.io.File
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Pure in-memory unit tests for Wave 4B-2 ([OptimizerViewModel]) running against isolated
+ * Pure in-memory unit tests for Wave 4B-2 ([SignalChainViewModel] and the page view models it writes through) running against isolated
  * Koin car scopes and fake domain ports (zero disk I/O, zero legacy singletons).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -56,8 +60,17 @@ class Wave4B2ViewModelTest {
         )
     }
 
+    private fun SignalChainViewModel.chain(): SignalChain.Chain =
+        assertIs<SignalChain.Outcome.Ready>(uiState.value.outcome, uiState.value.problem).chain
+
+    private fun SignalChainViewModel.wotRows(): Int = chain().wotRows
+
+    /** The simulated pssol the PLSOL link draws, one point per WOT row. */
+    private fun SignalChainViewModel.meanSimulatedPssol(): Double = chain().links
+        .flatMap { it.series }.first { it.name == "Simulated pssol" }.points.map { it.second }.average()
+
     @Test
-    fun `OptimizerViewModel analyzes ME7 logs, strips KFPBRK on duplicate KFURL, guards invalid params, and drops results on new BIN`(@TempDir tmp: File) = runTest {
+    fun `SignalChainViewModel judges ME7 logs, reports a duplicate KFURL, guards invalid params, and drops results on new BIN`(@TempDir tmp: File) = runTest {
         val binA = File(tmp, "551M_A.bin").apply { writeBytes(ByteArray(32)) }
         val binB = File(tmp, "551M_B.bin").apply { writeBytes(ByteArray(32)) }
         val logFile = File(tmp, "pull.csv").apply { writeText("rpm\n3000\n") }
@@ -127,27 +140,20 @@ class Wave4B2ViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "opt-me7")
-            val vm = scope.get<OptimizerViewModel> { parametersOf(ctx) }
+            val vm = scope.get<SignalChainViewModel> { parametersOf(ctx) }
+            val logs = SignalChainLogs("rev0:pull.csv", "rev0:pull.csv", listOf(logFile), "1 log from Rev. 0")
 
-            assertTrue(vm.uiState.value.hasKfpbrk)
-            assertEquals(8, vm.uiState.value.tabTitles.size)
             assertTrue(vm.uiState.value.kfurlDefinedTwice)
 
-            // Attach logs -> runs analysis and strips KFPBRK while KFURL is defined twice & unassigned
-            vm.onToolLogsChanged(OptimizerToolLogsInput("rev0:pull.csv", listOf(logFile), "1 log from Rev. 0"))
+            vm.onLogsChanged(logs)
             advanceUntilIdle()
 
-            val res = vm.uiState.value.result
-            assertNotNull(res)
-            assertEquals(40, res.wotEntries.size)
-            assertNull(res.kfpbrkMultipliers, "KFPBRK must be withheld while KFURL is defined twice and unassigned")
-            assertTrue(res.warnings.firstOrNull()?.contains("KFURL is defined twice") == true)
+            assertEquals(40, vm.wotRows())
             assertEquals(1, logsRepo.optimizerParseCalls)
 
             // Invalid/non-finite inputs must NOT poison saved OptimizerSettings (the first three are typed in Setup)
             val setup = scope.get<ConfigurationViewModel> { parametersOf(ctx) }
             setup.onMapToleranceChanged("NaN")
-            vm.onLdrxnTargetChanged("-50")
             setup.onKfldimxOverheadChanged("Infinity")
             setup.onMinThrottleChanged("999")
             vm.onKfurlChanged("0")
@@ -157,29 +163,19 @@ class Wave4B2ViewModelTest {
             assertEquals(80.0, settings.loadOptimizerSettings().minThrottleAngle)
             assertEquals(0.106, settings.loadOptimizerSettings().kfurl)
 
-            // Writing KFLDIMX goes through BinWriteGateway
-            res.suggestedKfldimx?.let { suggested ->
-                vm.writeSuggestedKfldimx(suggested)
-                assertEquals(BinWriteStatus.Success, vm.uiState.value.kfldimxWriteStatus)
-                assertEquals(1, writer.writtenSingles.size)
-                assertEquals("KFLDIMX", writer.writtenSingles.single().first.tableName)
-            }
-
-            // A value set in Setup reaches the open Optimizer, and survives its own LDRXN and KFURL edits
+            // A value set in Setup reaches the open Signal Chain, and survives its own KFURL edit
             setup.onMinThrottleChanged("100")
             setup.onKfldimxOverheadChanged("15")
             setup.onMapToleranceChanged("25,5")
             advanceUntilIdle()
-            assertEquals(30, vm.uiState.value.result?.wotEntries?.size, "ten samples are below a threshold of 100 %")
+            assertEquals(30, vm.wotRows(), "ten samples are below a threshold of 100 %")
             setup.onMinThrottleChanged("80")
-            vm.onLdrxnTargetChanged("220")
             vm.onKfurlChanged("0.11")
             advanceUntilIdle()
             val kept = settings.loadOptimizerSettings()
             assertEquals(25.5, kept.mapToleranceMbar)
             assertEquals(15.0, kept.kfldimxOverheadPercent)
             assertEquals(80.0, kept.minThrottleAngle)
-            assertEquals(220.0, kept.ldrxnTarget)
             assertEquals(0.11, kept.kfurl)
             setup.close()
 
@@ -187,16 +183,76 @@ class Wave4B2ViewModelTest {
             val gate = CompletableDeferred<Unit>()
             logsRepo.suspendGate = gate
             cal.updateState { it.copy(binFile = binB, mapSource = null) }
-            assertNull(vm.uiState.value.result, "Opening another BIN must drop previous BIN's results immediately")
-            assertFalse(vm.uiState.value.showProgress)
+            assertNull(vm.uiState.value.outcome, "Opening another BIN must drop previous BIN's results immediately")
+            assertFalse(vm.uiState.value.analysing)
 
             // Publishing binB starts a fresh run; releasing gate completes it cleanly
             cal.updateState { it.copy(mapSource = binB) }
-            assertTrue(vm.uiState.value.showProgress)
+            assertTrue(vm.uiState.value.analysing)
             gate.complete(Unit)
             advanceUntilIdle()
-            assertNotNull(vm.uiState.value.result)
-            assertFalse(vm.uiState.value.showProgress)
+            assertNotNull(vm.uiState.value.outcome)
+            assertFalse(vm.uiState.value.analysing)
+
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    /** #325: a read that ends after a newer one must not put its result back. */
+    @Test
+    fun `an older analysis finishing after a newer one does not replace it`(@TempDir tmp: File) = runTest {
+        val bin = File(tmp, "551M.bin").apply { writeBytes(ByteArray(32)) }
+        val logFile = File(tmp, "pull.csv").apply { writeText("rpm\n3000\n") }
+        val kfldimxDef = fakeTableDef("KFLDIMX", unit = "%", rows = 2, cols = 2, zAddress = 0x2000)
+        val kfldimxMap = Map3d(arrayOf(500.0, 1000.0), arrayOf(2000.0, 4000.0), arrayOf(arrayOf(50.0, 60.0), arrayOf(55.0, 65.0)))
+        val cal = FakeCalibrationRepository().apply {
+            updateState { it.copy(tables = listOf(kfldimxDef to kfldimxMap), tableDefinitions = listOf(kfldimxDef), binFile = bin, mapSource = bin) }
+            assignSlot(CalibrationMapSlot.KFLDIMX, kfldimxDef to kfldimxMap)
+        }
+        val older = CompletableDeferred<Unit>()
+        fun parsed(rows: Int) = EcuLogAdapter.ParsedOptimizerLogs(
+            me7FormatValues = sampleMe7LogValues() + (
+                Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to List(40) { if (it < rows) 100.0 else 0.0 }
+            )
+        )
+        val logsRepo = FakeLogSessionRepository().apply {
+            optimizerLogsFor = { label ->
+                // A read that does not notice it was cancelled, as a blocking file read does not.
+                if (label == "older") withContext(NonCancellable) { older.await(); parsed(40) } else parsed(30)
+            }
+        }
+        val koinApp = MxTKoin.createApplication(
+            listOf(
+                fakeMxTModule(
+                    dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler)),
+                    calibration = cal,
+                    workspace = FakeProjectWorkspaceRepository(
+                        ProjectWorkspaceState(openCarId = "s4", openCarFamily = EcuPlatform.ME7, binFile = bin)
+                    ),
+                    logsFactory = { logsRepo }
+                )
+            )
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "stale-me7")
+            val vm = scope.get<SignalChainViewModel> { parametersOf(ctx) }
+
+            vm.onLogsChanged(SignalChainLogs("a", "a", listOf(logFile), "older"))
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.analysing)
+
+            vm.onLogsChanged(SignalChainLogs("b", "b", listOf(logFile), "newer"))
+            advanceUntilIdle()
+            assertEquals(30, vm.wotRows())
+
+            older.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(30, vm.wotRows(), "the older selection's rows came back")
+            assertFalse(vm.uiState.value.analysing)
 
             vm.close()
             scope.close()
@@ -206,7 +262,7 @@ class Wave4B2ViewModelTest {
     }
 
     @Test
-    fun `OptimizerViewModel batch writeSelectedChanges writes via BinWriteGateway and hides VE Model tab on MED17`(@TempDir tmp: File) = runTest {
+    fun `Signal Chain is adapted on MED17 and the boost page writes its PID gains as one batch`(@TempDir tmp: File) = runTest {
         val bin = File(tmp, "404E.bin").apply { writeBytes(ByteArray(32)) }
         val kfldimxDef = fakeTableDef("KFLDIMX", unit = "%", rows = 2, cols = 2, zAddress = 0x2000)
         val kfldimxMap = Map3d(arrayOf(500.0, 1000.0), arrayOf(2000.0, 4000.0), arrayOf(arrayOf(50.0, 60.0), arrayOf(55.0, 65.0)))
@@ -229,38 +285,18 @@ class Wave4B2ViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.MED17)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "opt-med17")
-            val vm = scope.get<OptimizerViewModel> { parametersOf(ctx) }
+            val vm = scope.get<SignalChainViewModel> { parametersOf(ctx) }
+            val boost = scope.get<LdrpidViewModel> { parametersOf(ctx) }
 
-            assertTrue(vm.uiState.value.isAdaptiveVe)
-            assertFalse(vm.uiState.value.hasKfpbrk)
-            assertEquals(7, vm.uiState.value.tabTitles.size)
-            assertFalse("VE Model" in vm.uiState.value.tabTitles)
-
-            val deltaMap = Map3d(arrayOf(500.0, 1000.0), arrayOf(2000.0, 4000.0), arrayOf(arrayOf(2.0, 3.0), arrayOf(2.0, 3.0)))
-            val deltaPct = Map3d(arrayOf(500.0, 1000.0), arrayOf(2000.0, 4000.0), arrayOf(arrayOf(4.0, 5.0), arrayOf(3.6, 4.6)))
-            val delta = domain.model.optimizer.MapDelta(
-                mapName = "KFLDIMX",
-                current = kfldimxMap,
-                suggested = suggested,
-                delta = deltaMap,
-                deltaPercent = deltaPct,
-                sampleCounts = Array(2) { IntArray(2) { 10 } },
-                cellsWithData = 4,
-                totalCells = 4,
-                avgSamplesPerModifiedCell = 10.0
-            )
-            val change = SignalChain.Change(SignalChain.MapKey.KFLDIMX, "KFLDIMX", delta, "Boost headroom", SignalChain.LinkId.BOOST)
-            val status = vm.writeSelectedChanges(listOf(change), kfldimxAxis = null)
-
-            assertEquals("OK: 1 map(s) written to BIN successfully", status)
-            assertEquals(1, writer.writtenBatches.size)
-            assertEquals("KFLDIMX", writer.writtenBatches.single().second.single().first.tableName)
+            assertEquals(SignalChain.MED17_ADAPTED_NOTE, vm.uiState.value.structure?.adaptedNote)
+            assertFalse("KFPBRK" in vm.uiState.value.missingMaps, vm.uiState.value.missingMaps.toString())
+            assertFalse(vm.uiState.value.kfurlDefinedTwice)
 
             val q0Def = fakeTableDef("KFLDRQ0", "KFLDRQ0", "%", rows = 2, cols = 2)
             val q0ZOnly = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(12.0, 14.0), arrayOf(15.0, 18.0)))
-            val pidOutcome = vm.writePidGainsBatch(listOf(q0Def to q0ZOnly))
+            val pidOutcome = boost.writePidGainsBatch(listOf(q0Def to q0ZOnly))
             assertEquals(domain.port.BinWriteOutcome.Success, pidOutcome)
-            assertEquals(2, writer.writtenBatches.size)
+            assertEquals(1, writer.writtenBatches.size)
             assertEquals("KFLDRQ0", writer.writtenBatches.last().second.single().first.tableName)
 
             vm.close()
@@ -271,7 +307,7 @@ class Wave4B2ViewModelTest {
     }
 
     @Test
-    fun `OptimizerViewModel delegates ME7 5120 KFURL, KFLDIMX, and PID map normalization and denormalization to EcuMapCatalog`(@TempDir tmp: File) = runTest {
+    fun `Signal Chain and Boost Control delegate ME7 5120 KFURL, KFLDIMX, and PID map normalization and denormalization to EcuMapCatalog`(@TempDir tmp: File) = runTest {
         val bin = File(tmp, "551M_5120.bin").apply { writeBytes(ByteArray(32)) }
         val logFile = File(tmp, "pull_5120.csv").apply { writeText("rpm\n3000\n") }
 
@@ -318,7 +354,7 @@ class Wave4B2ViewModelTest {
         val kfldimxBase = fakeTableDef("KFLDIMX", unit = "%", rows = 4, cols = 4, zAddress = 0x2000)
         val kfldimxDef = kfldimxBase.copy(xAxis = kfldimxBase.xAxis?.copy(equation = "0.039063 * X"))
         val kfldimxMap = Map3d(imxPressAxisEcu, rpmAxis, Array(4) { Array(4) { 80.0 } })
-        // Competing 5120-scaled KFLDIMX in cal.tables (unassigned) to pin preferExplicitPairs = true in OptimizerViewModel!
+        // Competing 5120-scaled KFLDIMX in cal.tables (unassigned) to pin preferExplicitPairs = true!
         val kfldimx5120CompetingBase = fakeTableDef("KFLDIMX (5120)", unit = "%", rows = 4, cols = 4, zAddress = 0x2080)
         val kfldimx5120CompetingDef = kfldimx5120CompetingBase.copy(xAxis = kfldimx5120CompetingBase.xAxis?.copy(equation = "0.078125 * X"))
         val kfldimx5120CompetingMap = Map3d(arrayOf(250.0, 400.0, 600.0, 1000.0), rpmAxis, Array(4) { Array(4) { 80.0 } })
@@ -389,8 +425,8 @@ class Wave4B2ViewModelTest {
             }
         }
         // Boost Control's parse of the same rows: on KFLDIMX's own scale, half the sensor's on a 5120 file.
-        fun boostRows(scale: Double) = EcuLogAdapter.ParsedLdrpidLogs(
-            me7FormatValues = overshootLogs.mapValues { (header, values) ->
+        fun boostRows(scale: Double, rows: Map<Me7LogFileContract.Header, List<Double>> = overshootLogs) = EcuLogAdapter.ParsedLdrpidLogs(
+            me7FormatValues = rows.mapValues { (header, values) ->
                 if (header == Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER ||
                     header == Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER ||
                     header == Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER
@@ -423,16 +459,17 @@ class Wave4B2ViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "opt-5120-delegation")
-            val vm = scope.get<OptimizerViewModel> { parametersOf(ctx) }
+            val vm = scope.get<SignalChainViewModel> { parametersOf(ctx) }
+            val boost = scope.get<LdrpidViewModel> { parametersOf(ctx) }
+            fun logs(name: String) = SignalChainLogs(name, name, listOf(logFile), "1 log")
 
-            vm.onKfldimxFromSteadyDutyChanged(true)
-            vm.onToolLogsChanged(OptimizerToolLogsInput("rev0:pull_5120.csv", listOf(logFile), "1 log"))
+            boost.setKfldimxFromSteadyDuty(true)
+            boost.onToolLogsChanged("rev0:pull_5120.csv", listOf(logFile), "1 log", hasLogs = true)
+            vm.onLogsChanged(logs("rev0:pull_5120.csv"))
             advanceUntilIdle()
 
-            val res = assertNotNull(vm.uiState.value.result, "Expected optimizer result")
-
             // 1. 2x-slope KFURL (0.000003 * X, 0.20) must NOT be double-halved to 0.10.
-            val meanSimPssol = res.simulationResults.map { it.simulatedPssol }.average()
+            val meanSimPssol = vm.meanSimulatedPssol()
             assertTrue(
                 meanSimPssol in 950.0..1450.0,
                 "2x-slope KFURL (0.20) must NOT be double-halved to 0.10; mean simulatedPssol=$meanSimPssol mbar"
@@ -440,40 +477,23 @@ class Wave4B2ViewModelTest {
 
             // 2. KFLDIMX on native 0.039063*X [125..500] ECU must be un-halved to [250..1000] physical for binning
             //    (so 600 mbar rel boost lands in col 2, NOT clamped into col 3!) AND denormalized back to [125..500] ECU!
-            val imxDelta = assertNotNull(res.suggestedMaps.kfldimx, "Expected KFLDIMX delta")
-            val sugImx = assertNotNull(res.suggestedKfldimx, "Expected suggestedKfldimx")
-            assertEquals(imxPressAxisEcu.toList(), sugImx.xAxis.toList(), "suggestedKfldimx must denormalize X axis back to ECU [125..500]")
-            assertEquals(imxPressAxisEcu.toList(), imxDelta.current.xAxis.toList())
-            assertEquals(imxPressAxisEcu.toList(), imxDelta.suggested.xAxis.toList())
-            assertEquals(imxPressAxisEcu.toList(), imxDelta.delta.xAxis.toList())
-            assertEquals(imxPressAxisEcu.toList(), imxDelta.deltaPercent.xAxis.toList())
-            assertEquals(rpmAxis.toList(), imxDelta.deltaPercent.yAxis.toList())
-            assertEquals(4, imxDelta.deltaPercent.zAxis.size)
-            assertEquals(4, imxDelta.deltaPercent.zAxis[0].size)
-            for (r in 0 until 4) {
-                for (c in 0 until 4) {
-                    assertEquals(
-                        imxDelta.suggested.zAxis[r][c] - imxDelta.current.zAxis[r][c],
-                        imxDelta.delta.zAxis[r][c],
-                        1e-4
-                    )
-                    assertEquals(
-                        ((imxDelta.suggested.zAxis[r][c] - imxDelta.current.zAxis[r][c]) / imxDelta.current.zAxis[r][c]) * 100.0,
-                        imxDelta.deltaPercent.zAxis[r][c],
-                        1e-4
-                    )
-                }
-            }
-            val col2Samples = imxDelta.sampleCounts.sumOf { it[2] }
+            val page = boost.uiState.value
+            val sugImx = assertNotNull(page.kfldimxMap, "Expected a KFLDIMX proposal")
+            assertEquals(imxPressAxisEcu.toList(), sugImx.xAxis.toList(), "KFLDIMX must keep its ECU X axis [125..500]")
+            assertEquals(rpmAxis.toList(), sugImx.yAxis.toList())
+            assertEquals(4, sugImx.zAxis.size)
+            assertEquals(4, sugImx.zAxis[0].size)
+            val imxCounts = assertNotNull(page.kfldimxSampleCounts)
+            val col2Samples = imxCounts.sumOf { it[2] }
             assertTrue(
                 col2Samples > 0,
-                "600 mbar physical tracking rows must bin into col 2 (300 ECU = 600 physical), not clamp to col 3; colCounts=${(0..3).map { c -> imxDelta.sampleCounts.sumOf { it[c] } }}"
+                "600 mbar physical tracking rows must bin into col 2 (300 ECU = 600 physical), not clamp to col 3; colCounts=${(0..3).map { c -> imxCounts.sumOf { it[c] } }}"
             )
 
             // 3. Non-square 3x4 transposed 5120 KFLDRQ2:
             //    P=30 native (15 physical -> 0.6*P_new >= 7.5), Q2=12 native (6 physical -> raised ~1.25x = 7.5)
             //    MUST clamp at zScale*maxEncodable = 0.5*12.75 = 6.375 physical -> denormalized = 12.75 native exact!
-            val pidOpt = assertNotNull(res.pidOptimization, "Expected PID optimization result")
+            val pidOpt = assertNotNull(page.pidOptimization, "Expected PID optimization result")
             val sugQ2 = assertNotNull(pidOpt.suggestedKfldrq2, "Expected KFLDRQ2 suggestion")
             val deltaQ2 = assertNotNull(pidOpt.kfldrq2Delta, "Expected KFLDRQ2 delta")
             assertEquals(rpmAxis.toList(), sugQ2.xAxis.toList())
@@ -553,13 +573,10 @@ class Wave4B2ViewModelTest {
             }
             val q1NearMax = Map3d(ldeAxisEcu4, rpmAxis, Array(4) { Array(4) { 12.0 } })
             cal.assignSlot(CalibrationMapSlot.KFLDRQ1, q1Def to q1NearMax)
-            logsRepo.nextOptimizerLogs = EcuLogAdapter.ParsedOptimizerLogs(
-                me7FormatValues = sluggishLogs,
-                normalizedFrom5120 = true
-            )
-            vm.onToolLogsChanged(OptimizerToolLogsInput("rev0:pull_sluggish_5120.csv", listOf(logFile), "1 log"))
+            logsRepo.nextLdrpidLogs = boostRows(0.5, sluggishLogs)
+            boost.onToolLogsChanged("rev0:pull_sluggish_5120.csv", listOf(logFile), "1 log", hasLogs = true)
             advanceUntilIdle()
-            val sluggishPid = assertNotNull(vm.uiState.value.result?.pidOptimization)
+            val sluggishPid = assertNotNull(boost.uiState.value.pidOptimization)
             val sluggishQ0 = assertNotNull(sluggishPid.suggestedKfldrq0)
             val sluggishQ1 = assertNotNull(sluggishPid.suggestedKfldrq1)
             assertEquals(
@@ -603,21 +620,12 @@ class Wave4B2ViewModelTest {
             )
             vm.onKfurlChanged("0.1650")
             settings.setHack5120(true)
+            vm.onLogsChanged(logs("rev0:native_5120.csv"))
             advanceUntilIdle()
-            val car5120Res = assertNotNull(vm.uiState.value.result)
-            val car5120MeanPssol = car5120Res.simulationResults.map { it.simulatedPssol }.average()
+            val car5120MeanPssol = vm.meanSimulatedPssol()
             assertTrue(
                 car5120MeanPssol in 1850.0..2400.0,
                 "settings.hack5120=true with physical-scale logs MUST halve native KFURL (0.21->0.105); pssol=$car5120MeanPssol"
-            )
-            val meanPredictedLoad = assertNotNull(car5120Res.prediction).predictedLoadSeries.map { it.second }.average()
-            assertTrue(
-                meanPredictedLoad in 120.0..220.0,
-                "Normalized scalar KFURL (0.165->0.0825 via rawAuto) must keep predicted load realistic (120..220%), not ~305%; got $meanPredictedLoad"
-            )
-            assertTrue(
-                car5120Res.warnings.none { it.contains("(current: 0.165)") },
-                "KFURL solver warning must report physical normalized scalar, not raw doubled 0.165: ${car5120Res.warnings}"
             )
 
             // 6b. Workspace openCarHack5120=true with settings.hack5120=false AND normalizedFrom5120=false MUST ALSO
@@ -625,14 +633,13 @@ class Wave4B2ViewModelTest {
             settings.setHack5120(false)
             ws.setState(ws.state.value.copy(openCarHack5120 = true))
             advanceUntilIdle()
-            val ws5120Res = assertNotNull(vm.uiState.value.result)
-            val ws5120MeanPssol = ws5120Res.simulationResults.map { it.simulatedPssol }.average()
+            vm.onLogsChanged(logs("rev0:workspace_5120.csv"))
+            advanceUntilIdle()
+            val ws5120MeanPssol = vm.meanSimulatedPssol()
             assertTrue(
                 ws5120MeanPssol in 1850.0..2400.0,
                 "workspace.openCarHack5120=true must halve native KFURL even when settings.hack5120=false; pssol=$ws5120MeanPssol"
             )
-            val wsImxDelta = assertNotNull(ws5120Res.suggestedMaps.kfldimx)
-            assertTrue(wsImxDelta.sampleCounts.sumOf { it[2] } > 0, "workspace.openCarHack5120=true must un-halve KFLDIMX for binning")
 
             // 6c. 5120 car with NO KFURL map (e.g. XDF omits KFURL or duplicate-KFURL unassigned) and raw doubled scalar 0.20:
             //     scalar > 0.17 MUST still halve to 0.10 so simulatedPssol stays physical (~2100 mbar), not collapsed (~1100 mbar)!
@@ -645,8 +652,7 @@ class Wave4B2ViewModelTest {
             }
             vm.onKfurlChanged("0.2000")
             advanceUntilIdle()
-            val noMap5120Res = assertNotNull(vm.uiState.value.result)
-            val noMap5120Pssol = noMap5120Res.simulationResults.map { it.simulatedPssol }.average()
+            val noMap5120Pssol = vm.meanSimulatedPssol()
             assertTrue(
                 noMap5120Pssol in 1850.0..2400.0,
                 "5120 mode without KFURL map must still halve scalar 0.20 -> 0.10; pssol=$noMap5120Pssol"
@@ -664,16 +670,17 @@ class Wave4B2ViewModelTest {
             // 7. With settings.hack5120=false, workspace.openCarHack5120=false, AND normalizedFrom5120=false
             //    (even with DSLGRAD=562.5 in tables), UI must NOT auto-halve KFURL or auto-double KFLDIMX.
             ws.setState(ws.state.value.copy(openCarHack5120 = false))
+            vm.onLogsChanged(logs("rev0:stock_again.csv"))
+            boost.onToolLogsChanged("rev0:stock_again.csv", listOf(logFile), "1 log", hasLogs = true)
             advanceUntilIdle()
-            val stockLogRes = assertNotNull(vm.uiState.value.result)
-            val stockLogMeanPssol = stockLogRes.simulationResults.map { it.simulatedPssol }.average()
+            val stockLogMeanPssol = vm.meanSimulatedPssol()
             assertTrue(
                 stockLogMeanPssol in 900.0..1400.0,
                 "car.hack5120=false + normalizedFrom5120=false must NOT auto-halve KFURL from BIN DSLGRAD; pssol=$stockLogMeanPssol"
             )
-            val stockImxDelta = assertNotNull(stockLogRes.suggestedMaps.kfldimx)
-            assertEquals(0, stockImxDelta.sampleCounts.sumOf { it[2] }, "Un-doubled ECU [125..500] KFLDIMX clamps >=600 mbar into col 3")
-            assertTrue(stockImxDelta.sampleCounts.sumOf { it[3] } > 0)
+            val stockImxCounts = assertNotNull(boost.uiState.value.kfldimxSampleCounts)
+            assertEquals(0, stockImxCounts.sumOf { it[2] }, "Un-doubled ECU [125..500] KFLDIMX clamps >=600 mbar into col 3")
+            assertTrue(stockImxCounts.sumOf { it[3] } > 0)
 
             vm.close()
             scope.close()

@@ -599,15 +599,12 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 keepOnly(wotLog1.name, wotLog2.name)
                 // Step 10 writes the KFLDIMX the logged steady duty asks for.
                 OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(584) }
-                openView("Signal chain")
                 // MED17 has 2 checked links (TORQUE, BOOST) and 2 ECU-adapted dashed steps (no PLSOL/VE cards)
-                assertTrue(!exists("opt-chain-link-PLSOL"), "MED17 has no PLSOL link card")
-                assertTrue(!exists("opt-chain-link-VE"), "MED17 has no VE link card")
-                assertTrue(exists("opt-chain-adapted-1") && exists("opt-chain-adapted-3"), "MED17 dashed adapted steps")
+                assertTrue(!exists("sc-link-PLSOL"), "MED17 has no PLSOL link card")
+                assertTrue(!exists("sc-link-VE"), "MED17 has no VE link card")
+                assertTrue(exists("sc-adapted-1") && exists("sc-adapted-3"), "MED17 dashed adapted steps")
                 selectLink("BOOST")
-                val fixText = textUnder("opt-link-fix-KFLDIMX")
-                assertTrue(fixText.startsWith("KFLDIMX") && fixText.endsWith("% duty"), "Step 10 Boost offers KFLDIMX: $fixText")
-                assertEquals(OptimizerW9.NO_KFLDRL_SUGGESTION, textUnder("opt-link-fixnote"), "Step 10 KFLDRL refusal")
+                OptimizerW9Interactions.run { assertBoostStepWritesKfldimxAlone() }
 
                 val offered = offeredExports()
                 assertTrue("kfldimx" in offered, "Step 10 Optimizer must offer KFLDIMX, got $offered")

@@ -2728,12 +2728,11 @@ class EcuModuleArchitectureTest {
             "domain/model/simulator/plant/ClosedLoopEngineSimulator.kt",
             "domain/model/simulator/plant/EnginePlantModel.kt",
             "domain/model/optimizer/SignalChain.kt",
-            "ui/screens/optimizer/SignalChainView.kt",
-            "ui/screens/optimizer/OptimizerScreen.kt",
-            "ui/screens/optimizer/OptimizerOverviewTab.kt",
-            "ui/screens/optimizer/OptimizerBoostVeTabs.kt",
-            "ui/screens/optimizer/OptimizerAnalysisTabs.kt",
-            "ui/screens/optimizer/OptimizerSharedUi.kt",
+            "ui/screens/signalchain/SignalChainScreen.kt",
+            "ui/screens/signalchain/SignalChainBand.kt",
+            "ui/screens/signalchain/SignalChainViewModel.kt",
+            "ui/screens/signalchain/StepWrite.kt",
+            "ui/screens/simulator/SimulatorPull.kt",
             "ui/screens/simulator/SimulatorScreen.kt",
             "ui/screens/configuration/ConfigurationScreen.kt",
             "ui/screens/logger/LoggerScreen.kt",
@@ -2744,7 +2743,6 @@ class EcuModuleArchitectureTest {
             "domain/model/simulator/plant/EcuCalibrationSnapshot.kt",
             "domain/model/simulator/plant/EnginePlantCalibrator.kt",
             "domain/model/logplotter/LogPlotterModel.kt",
-            "ui/screens/optimizer/OptimizerViewModel.kt",
             "agent/MxTAgentCalibrators.kt"
         )
         val branchPattern = Regex(

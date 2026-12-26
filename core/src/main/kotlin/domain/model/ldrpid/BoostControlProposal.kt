@@ -236,7 +236,7 @@ object BoostControlProposal {
             kfldimx = if (supported) delta!!.suggested else kfldimx,
             proposesKfldrl = false,
             proposesKfldimx = supported,
-            kfldrlNote = OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL.takeIf { inverted },
+            kfldrlNote = OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL,
             kfldimxNote = OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE.takeIf { zeroDuty },
             kfldrlSampleCounts = kept(kfldrl),
             kfldimxSampleCounts = if (supported) delta!!.sampleCounts else kept(kfldimx),

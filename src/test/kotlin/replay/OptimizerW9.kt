@@ -28,9 +28,8 @@ import data.model.EcuPlatform
  *                         scales them for 2550 hPa, so the ECU reads them as twice
  *                         that, 250 .. 1000 hPa (the 20190711 XDF's standalone table
  *                         SPL08LDUW reads the same address as 0.078126 * X).
- *                         #173: the Optimizer still bins KFLDIMX by that linked axis, so
- *                         what it shows here is read at 2550 scale; LDRPID now offers
- *                         SPL08LDUW's reading ([LdrpidKfldimxScaleReplayTest]).
+ *                         Boost Control bins KFLDIMX by that linked axis unless
+ *                         SPL08LDUW's reading is chosen ([LdrpidKfldimxScaleReplayTest]).
  * The 256 z bytes are identical in the three BINs.
  *
  * ── KFLDIMX, 404E (404E_normal.xdf, BASEOFFSET 0x980000 subtracted) ─────────
@@ -70,27 +69,13 @@ import data.model.EcuPlatform
  * only in a log that has no pvdg1_w. The screen names the channel.
  * DS1 headers: "Pres pre throt(pvdg1_w)(hPa)", "Pres intake manifold abs(psrg_w)(hPa)".
  *
- * ── Export ──────────────────────────────────────────────────────────────────
+ * ── KFMIOP ──────────────────────────────────────────────────────────────────
  * 404E: "Opt eng tq" (KFMIOP) z at file 0x4FCFA (XDF 0x9CFCFA less BASEOFFSET
  * 0x980000), 16 rows x 14, u16 LE, 0.00152587890625 * X, so the largest value it
- * holds is 65535 * 0.00152587890625 = 99.998 %. The Optimizer suggests a KFMIOP
- * row only with a factor above 1.005. xxd row maxima: stock 44813 .. 63907 (up
- * to 6000 rpm), 64686 (6500), 65441 (7000 rpm = 99.855 %): the 7000 rpm row
- * overflows at any suggested factor (65441 * 1.005 = 65768), 6500 only above
- * 1.0131. Every OTS tune ends all 16 rows at 65535, so any scaled row overflows.
- * The writer must refuse the whole batch. Which rows the logs scale is read from
- * the Calibration delta table as an input; whether they overflow comes from the
- * BIN's words. Unchecked KFMIOP and KFMIRL, the rest is written.
- *
- * 551M: KFPBRK is left unchecked (its suggestion comes from Me7Simulator; there
- * is no independent oracle). KFMIOP z 0x16186 (16 x 11, 0.001526 * X) holds at
- * most 65535 * 0.001526 = 100.00641 %. xxd row maxima of 0002 and nyet 5120 (the
- * same bytes) are 36537 .. 58859 (55.755 .. 89.819 %), so no row overflows at the
- * smallest factor and the row's scale is needed too: it is read from the
- * Calibration delta table as an input (1 + delta / stock value at the row's
- * largest word), and the row's xxd maximum times that scale must exceed
- * 100.00641. The writer then refuses the whole batch (#145: refuse, never clamp).
- * With KFMIOP and its inverse KFMIRL unchecked, KFLDIMX is written.
+ * holds is 65535 * 0.00152587890625 = 99.998 %. 551M: z 0x16186 (16 x 11,
+ * 0.001526 * X) holds at most 65535 * 0.001526 = 100.00641 %. A row whose new
+ * torque the map cannot store stays as the BIN has it (#170). KFPBRK has no
+ * independent oracle here.
  *
  * ── KFLDRL ──────────────────────────────────────────────────────────────────
  * Its x axis is the controller duty ldtvr_w in % (551M x units "%", 404E linked
@@ -102,7 +87,7 @@ import data.model.EcuPlatform
  * with the duty steered by CWMDAPP at fully open throttle: pvdkds = f(ldtvm), a
  * line through the 0 % and 95 % points, and the ldtvm read at each grid duty is
  * entered into KFLDRL. A WOT log under closed-loop boost control has no such
- * sweep, so the Optimizer must offer no KFLDRL, and a KFLDIMX cell no log row
+ * sweep, so KFLDIMX from steady duty keeps KFLDRL, and a KFLDIMX cell no log row
  * reaches keeps the BIN's value.
  * z: 551M 0x1D7AE (16 x 10), 404E 0x4D7B8 (16 x 10), both 0.005 * X.
  *
@@ -147,24 +132,10 @@ object OptimizerW9 {
     val ME7_KFMIOP = Table("kfmiop", 0x16186, 16, 11, 0.001526)
     val MED17_KFMIOP = Table("kfmiop", 0x4FCFA, 16, 14, 0.00152587890625)
 
-    /** The smallest row factor the Optimizer suggests KFMIOP with. */
+    /** The smallest row factor the analysis suggests KFMIOP with. */
     const val KFMIOP_MIN_FACTOR = 1.005
 
-    /** How the screen starts the reason for the refused 404E batch (its "ERROR:" tag shows as an icon). */
-    const val KFMIOP_REFUSAL = "No maps written — Refusing to write 'Opt eng tq'"
-    const val ME7_KFMIOP_REFUSAL = "No maps written — Refusing to write 'KFMIOP'"
-
-    /** The writer's reason after the table name: the value it refused, and the most the word holds. */
-    fun refusalReason(maximum: String) = Regex(
-        ": Value ([0-9.]+) encodes to [0-9.]+, outside 16-bit unsigned range for 'z'; " +
-            "the maximum encodable value is ${Regex.escape(maximum)}[0-9]* \\(minimum 0\\.0\\)"
-    )
-
-    /** 65535 * 0.001526 and 65535 * 0.00152587890625. */
-    const val ME7_KFMIOP_MAXIMUM = "100.00641"
-    const val MED17_KFMIOP_MAXIMUM = "99.998474"
-
-    fun written(maps: Int) = "$maps map(s) written to BIN successfully"
+    fun written(maps: Int): String = "Written successfully".also { require(maps > 0) }
 
     const val NO_KFLDRL_SUGGESTION =
         "No KFLDRL suggestion: its x axis is the controller duty ldtvr_w (%), not boost pressure. " +

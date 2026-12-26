@@ -1,37 +1,31 @@
 package replay
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import data.model.EcuPlatform
 import domain.model.optimizer.OptimizerCalculator
-import ecu.shared.OptimizerBoostMaps
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
-import replay.OptimizerW9Interactions.openView
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertBoostChannel
-import replay.OptimizerW9Interactions.assertCalibrationWithoutKfldrl
-import replay.OptimizerW9Interactions.assertExportWithoutKfldrl
-import replay.OptimizerW9Interactions.assertFeedForwardBoostMode
 import replay.OptimizerW9Interactions.assertFeedForwardOffers
 import replay.OptimizerW9Interactions.assertFeedForwardRefused
 import replay.OptimizerW9Interactions.assertKfldimxAxes
 import replay.OptimizerW9Interactions.assertKfldimxCells
+import replay.OptimizerW9Interactions.assertLogsBar
 import replay.OptimizerW9Interactions.assertNoKfldrlSuggestion
-import replay.OptimizerW9Interactions.assertBoostLinkWithoutKfldrlCorrection
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
-import replay.OptimizerW9Interactions.calibrationValues
-import replay.OptimizerW9Interactions.kfmiopSuggestionShown
 import replay.OptimizerW9Interactions.exportSelected
-import replay.OptimizerW9Interactions.kfldimxTexts
-import replay.OptimizerW9Interactions.assertLogsBar
-import replay.OptimizerW9Interactions.reloadLogs
 import replay.OptimizerW9Interactions.logDirectoryWithoutPvdg1
 import replay.OptimizerW9Interactions.offeredExports
-import replay.OptimizerW9Interactions.openSettings
+import replay.OptimizerW9Interactions.openView
+import replay.OptimizerW9Interactions.reloadLogs
 import replay.OptimizerW9Interactions.selectBoostControlMode
 import replay.OptimizerW9Interactions.suggestedDuty
 import replay.OptimizerW9Interactions.uncheckExport
@@ -40,7 +34,7 @@ import replay.OptimizerW9Interactions.writeKfldrl
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
-import ui.screens.optimizer.OptimizerScreen
+import ui.navigation.NavigationState
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -50,13 +44,18 @@ import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
 
 /**
- * Workflow 9, the Optimizer, as a tuner runs it: load a directory of WOT logs, read
+ * Workflow 9, Signal Chain and the pages it writes through, as a tuner runs it: load a directory of WOT logs, read
  * the suggested KFLDIMX, write it, run again with more overhead on the written BIN,
  * and reopen. Expected values and their derivations are in [OptimizerW9].
  */
 @Tag("replay")
 @OptIn(ExperimentalTestApi::class)
 class OptimizerW9ReplayTest {
+
+    private companion object {
+        const val CURRENT = "ldrpid-kfldimx-original"
+        const val SUGGESTED = "ldrpid-kfldimx-calculated"
+    }
 
     @Test
     fun `optimizer session on the 551M - run, accept, write, export, reopen`() {
@@ -86,14 +85,13 @@ class OptimizerW9ReplayTest {
                 val stock = open.bytes()
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 runReplayUiTest(testTimeout = 5.minutes) {
-                    setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
-                    waitForIdle()
+                    showSignalChain(open)
                     awaitSteadyDutyAnalysis(OptimizerW9.PVDG1_LOG_WOT_ROWS)
                     assertLogsBar(1, OptimizerW9.PVDG1_LOG_WOT_ROWS)
                     assertBoostChannel(OptimizerW9.BOOST_FROM_PSRG)
-                    openView("Boost Control")
+                    openBoostKfldimx()
                     val rowE = pair.copy(cells = pair.cells.filter { it.row == 10 && it.col == 6 })
-                    assertKfldimxCells("row E without pvdg1_w", "opt-kfldimx-suggested", rowE) {
+                    awaitKfldimxCells("row E without pvdg1_w", SUGGESTED, rowE) {
                         it.stockRaw * OptimizerW9.Z_FACTOR
                     }
                 }
@@ -147,20 +145,16 @@ class OptimizerW9ReplayTest {
                 val directory = OptimizerW9Interactions.logDirectory(pair.logs.map(file)).also { logs = it }
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 runReplayUiTest(testTimeout = 10.minutes) {
-                    setContent {
-                        open.fixture.ProvideKoin { OptimizerScreen() }
-                    }
-                    waitForIdle()
+                    showSignalChain(open)
                     awaitAnalysis(pair.wotRows)
                     assertLogsBar(pair.logs.size, pair.wotRows)
                     // The logs' requests lie between the first two KFLDIMX columns: the duty that held them would need
                     // more than 100 % there, so nothing is offered and the BIN stays as it is.
-                    // Auto is Bosch PID on a car nobody chose for, and only says the maps read as feed-forward.
-                    openView("Boost Control")
-                    awaitTag("opt-boost-mode-auto", 180_000) { "Feed-Forward" in it }
+                    openStep(CalibrationStepId.BOOST_CONTROL)
                     // Bosch PID linearizes, and no rpm row of these logs can be: nothing of either boost map is offered.
-                    awaitTag("opt-kfldrl-refusal", 180_000) { it == OptimizerBoostMaps.NO_LINEARIZABLE_ROW }
-                    selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL, refused = true)
+                    selectBoostControlMode(OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID)
+                    waitForIdle()
+                    selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL)
                     assertFeedForwardRefused()
                     assertTrue(stock.contentEquals(open.bytes()), "a refused Feed-Forward must not change the BIN")
                 }
@@ -204,15 +198,15 @@ class OptimizerW9ReplayTest {
 
                 runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
-                        activeFixture.value?.let { f ->
-                            key(generation.value) { f.ProvideKoin { OptimizerScreen() } }
-                        }
+                        activeFixture.value?.let { f -> key(generation.value) { AppOn(f, pair) } }
                     }
-                    waitForIdle()
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
                     awaitAnalysis(pair.wotRows)
                     assertLogsBar(pair.logs.size, pair.wotRows)
-                    selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL)
-                    assertFeedForwardBoostMode(expectAutoDetected = false)
+                    val offered = offeredExports()
+                    assertTrue("kfldrl" in offered && "kfldimx" !in offered, "Signal Chain writes KFLDRL alone: $offered")
+                    openStep(CalibrationStepId.BOOST_CONTROL)
+                    assertFeedForwardOffers()
 
                     // Write suggested KFLDRL to the draft and verify strictly KFLDRL Z bytes changed (KFLDIMX untouched).
                     writeKfldrl()
@@ -232,8 +226,10 @@ class OptimizerW9ReplayTest {
                     activeFixture.value = open.fixture
                     generation.value++
                     waitForIdle()
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
                     awaitAnalysis(pair.wotRows)
                     assertTrue(open.fixture.settings.feedForward.value, "the car must still have Feed-forward chosen")
+                    openStep(CalibrationStepId.BOOST_CONTROL)
                     assertFeedForwardOffers()
                     assertTrue(written.contentEquals(open.bytes()), "Feed-Forward reopen must not mutate the BIN")
                 }
@@ -269,88 +265,66 @@ class OptimizerW9ReplayTest {
                 open.fixture.settings.saveOptimizerSettings(
                     open.fixture.settings.optimizerSettings.value.copy(kfldimxOverheadPercent = 0.0)
                 )
-                val screen = OptimizerWithSetup()
                 runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
-                        activeFixture.value?.let { f ->
-                            key(generation.value) { f.ProvideKoin { screen.Content() } }
-                        }
+                        activeFixture.value?.let { f -> key(generation.value) { AppOn(f, pair) } }
                     }
                     waitForIdle()
 
                     // ── 1. Overhead 0: the suggestion is the logged steady-state duty ──
-                    openSettings()
-                    with(screen) { typeInSetup("setup-kfldimx-overhead", "0") }
+                    setInSetup("setup-kfldimx-overhead" to "0")
                     awaitSteadyDutyAnalysis(pair.wotRows)
                     assertLogsBar(pair.logs.size, pair.wotRows)
-                    openView("Boost Control")
-                    if (pair.isFeedForward) {
-                        // Also exercise the manual Bosch PID (KFLDIMX) override on a Feed-Forward BIN.
-                        selectBoostControlMode(OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID)
-                    } else if (pair.label == "551M stock" || pair.label == "404E Stage 1") {
-                        // Also exercise manual Feed-Forward toggle and return to Auto (Bosch PID) on a PID BIN.
-                        selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL)
-                        assertFeedForwardBoostMode(expectAutoDetected = false)
-                        selectBoostControlMode(
-                            OptimizerCalculator.BoostControlMode.AUTO,
-                            expectedEffective = OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID,
-                        )
-                    }
+                    openBoostKfldimx()
                     assertNoKfldrlSuggestion()
-                    assertKfldimxAxes("opt-kfldimx-current", pair)
+                    assertKfldimxAxes(CURRENT, pair)
                     assertShownRaws("stock", pair) { it.stockRaw }
-                    assertKfldimxAxes("opt-kfldimx-suggested", pair)
-                    assertKfldimxCells("suggested at 0 % overhead", "opt-kfldimx-suggested", pair) { suggestedDuty(it, 0.0) }
+                    assertKfldimxAxes(SUGGESTED, pair)
+                    awaitKfldimxCells("suggested at 0 % overhead", SUGGESTED, pair) { suggestedDuty(it, 0.0) }
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
+                    awaitAnalysis(pair.wotRows)
                     assertBoostChannel(pair.boostChannel)
-                    assertCalibrationWithoutKfldrl()
-                    assertExportWithoutKfldrl()
-                    assertBoostLinkWithoutKfldrlCorrection()
-                    openView("Boost Control")
+                    val offered = offeredExports()
+                    assertTrue("kfldimx" in offered && "kfldrl" !in offered, "Signal Chain writes KFLDIMX and no KFLDRL: $offered")
 
                     // ── 2. Write it ──
+                    openBoostKfldimx()
                     writeKfldimx()
                     val first = open.bytes()
                     assertWrittenWords("write at 0 %", pair, first) { it.raw0 }
                     assertOnlyKfldimx("write at 0 %", pair, stock, first)
                     open.awaitShownMatchesDisk()
-                    waitForIdle()
-                    assertShownRaws("after the write at 0 %", pair) { it.raw0 }
+                    reloadLogs()
+                    awaitShownRaws("after the write at 0 %", pair) { it.raw0 }
 
                     // ── 3. Run again on the written BIN, with 8 % overhead ──
-                    val before = kfldimxTexts("opt-kfldimx-suggested")
-                    with(screen) { typeInSetup("setup-kfldimx-overhead", "8") }
+                    setInSetup("setup-kfldimx-overhead" to "8")
+                    openBoostKfldimx()
                     reloadLogs()
-                    waitUntil(timeoutMillis = 180_000) {
-                        val now = kfldimxTexts("opt-kfldimx-suggested")
-                        now.all { it != null } && now != before
-                    }
-                    awaitSteadyDutyAnalysis(pair.wotRows)
-                    assertKfldimxCells("suggested at 8 % overhead", "opt-kfldimx-suggested", pair) { suggestedDuty(it, 8.0) }
+                    awaitKfldimxCells("suggested at 8 % overhead", SUGGESTED, pair) { suggestedDuty(it, 8.0) }
                     writeKfldimx()
                     val second = open.bytes()
                     assertWrittenWords("write at 8 %", pair, second) { it.raw8 }
                     assertOnlyKfldimx("write at 8 %", pair, stock, second)
                     open.awaitShownMatchesDisk()
-                    waitForIdle()
-                    assertShownRaws("after the write at 8 %", pair) { it.raw8 }
-
-                    // ── 4. The suggestion at 0 % again, written from the Signal chain tab's Changes for draft ──
-                    val at8 = kfldimxTexts("opt-kfldimx-suggested")
-                    with(screen) { typeInSetup("setup-kfldimx-overhead", "0") }
                     reloadLogs()
-                    waitUntil(timeoutMillis = 180_000) {
-                        val now = kfldimxTexts("opt-kfldimx-suggested")
-                        now.all { it != null } && now != at8
-                    }
-                    awaitSteadyDutyAnalysis(pair.wotRows)
+                    awaitShownRaws("after the write at 8 %", pair) { it.raw8 }
+
+                    // ── 4. The suggestion at 0 % again, written from Signal Chain's band ──
+                    setInSetup("setup-kfldimx-overhead" to "0")
+                    openBoostKfldimx()
+                    reloadLogs()
+                    awaitKfldimxCells("suggested at 0 % again", SUGGESTED, pair) { suggestedDuty(it, 0.0) }
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
+                    awaitAnalysis(pair.wotRows)
                     val exported = if (pair.platform == EcuPlatform.MED17) export404E(pair, open)
                     else export551M(pair, open)
                     assertWrittenWords("export", pair, exported) { it.raw0 }
                     assertOnlyKfldimxAndTorque("stock to export", pair, stock, exported)
                     open.awaitShownMatchesDisk()
-                    waitForIdle()
-                    openView("Boost Control")
-                    assertShownRaws("after the export", pair) { it.raw0 }
+                    openBoostKfldimx()
+                    reloadLogs()
+                    awaitShownRaws("after the export", pair) { it.raw0 }
 
                     // ── 5. Reopen the BIN as it was after each write, in a fresh session ──
                     val writes: List<Triple<String, ByteArray, (OptimizerW9.Cell) -> Int>> = listOf(
@@ -365,15 +339,15 @@ class OptimizerW9ReplayTest {
                         open.close()
                         open = DraftSessions.open(xdf, copy, family = pair.platform).also { session = it }
                         applyProfile(pair)
+                        // A fresh session is a new car: its R0 gets the same logs, read again with this BIN
+                        OptimizerW9Interactions.openCarWithLogs(directory)
                         activeFixture.value = open.fixture
                         generation.value++
                         waitForIdle()
-                        // A fresh session is a new car: its R0 gets the same logs, read again with this BIN
-                        OptimizerW9Interactions.openCarWithLogs(directory)
-                        reloadLogs()
+                        openStep(CalibrationStepId.SIGNAL_CHAIN)
                         awaitSteadyDutyAnalysis(pair.wotRows)
-                        openView("Boost Control")
-                        assertShownRaws("$label reopened", pair, raw)
+                        openBoostKfldimx()
+                        awaitShownRaws("$label reopened", pair, raw)
                         assertTrue(image.contentEquals(open.bytes()), "$label: reopening must not change the BIN")
                     }
                 }
@@ -389,10 +363,8 @@ class OptimizerW9ReplayTest {
     }
 
     /**
-     * 404E, #170 (private data, not run locally): a KFMIOP row the logs scale is offered only when its words times
-     * the factor stay within u16; a row whose largest word times even the smallest factor 1.005 passes 65535 is
-     * never scaled (stock 7000 rpm 65441; every OTS row 65535), so the OTS BINs offer neither KFMIOP nor KFMIRL.
-     * The rows left as they are are named on the Details tab. It was a refusal of the whole batch before.
+     * 404E, #170: a KFMIOP row whose largest word times even the smallest factor 1.005 passes 65535 is never scaled
+     * (stock 7000 rpm 65441; every OTS row 65535), so the OTS BINs offer neither KFMIOP nor KFMIRL.
      */
     private fun ComposeUiTest.export404E(pair: OptimizerW9.Pair, open: ReplaySession): ByteArray {
         val before = open.bytes()
@@ -401,53 +373,39 @@ class OptimizerW9ReplayTest {
             rowMaximum(before, kfmiop, it).second * OptimizerW9.KFMIOP_MIN_FACTOR > 65535
         }
         assertTrue(stuck.isNotEmpty(), "the BIN has a KFMIOP row no scale can raise")
-        openView("Calibration")
-        // When every row is stuck (OTS) the screen offers no KFMIOP suggestion at all: no table, nothing raised.
-        val delta = if (kfmiopSuggestionShown(kfmiop)) calibrationValues(kfmiop, "delta") else List(kfmiop.rows) { List(kfmiop.cols) { 0.0 } }
-        for (row in stuck) assertTrue(delta[row].all { it == 0.0 }, "KFMIOP row $row cannot be raised and shows ${delta[row]}")
-        val named = with(OptimizerKfmiopWrites) { rowsNamedUnchanged() }
-        assertTrue(named.isNotEmpty(), "the logs ask to scale a row that does not fit: the Details tab names none")
-        for ((rpm, line) in named) {
-            val reach = Regex("to ([0-9.]+) %, above the maximum encodable ([0-9.]+) %").find(line)
-            assertTrue(reach != null && reach.groupValues[1].toDouble() > reach.groupValues[2].toDouble(), "$rpm rpm: $line")
-        }
 
-        openView("Signal chain")
         val offered = offeredExports()
-        val raised = (0 until kfmiop.rows).filter { row -> delta[row].any { it != 0.0 } }
-        assertEquals(raised.isNotEmpty(), "kfmiop" in offered, "KFMIOP is offered exactly when a row is raised: $offered")
         assertEquals("kfmiop" in offered, "kfmirl" in offered, "KFMIRL follows KFMIOP: $offered")
-        assertTrue("kfldimx" in offered, "maps Export offers: $offered")
-        assertEquals(OptimizerW9.written(offered.size), exportSelected(offered.size), "Export status")
+        assertTrue("kfldimx" in offered, "maps the band offers: $offered")
+        assertEquals(OptimizerW9.written(offered.size), exportSelected(offered.size), "write status")
         val after = open.bytes()
         for (row in 0 until kfmiop.rows) {
             val words = (0 until kfmiop.cols).map { OptimizerW9.u16(after, kfmiop.z + (row * kfmiop.cols + it) * 2) }
             val was = (0 until kfmiop.cols).map { OptimizerW9.u16(before, kfmiop.z + (row * kfmiop.cols + it) * 2) }
-            if (row !in raised) assertEquals(was, words, "KFMIOP row $row was not raised and must keep its words")
-            else assertTrue(words.indices.all { words[it] >= was[it] }, "KFMIOP row $row was raised: $words, the BIN had $was")
+            if (row in stuck) assertEquals(was, words, "KFMIOP row $row cannot be raised and must keep its words")
+            else assertTrue(words.indices.all { words[it] >= was[it] }, "KFMIOP row $row: $words, the BIN had $was")
         }
         assertOnlyKfldimxAndTorque("export", pair, before, after)
         return after
     }
 
     /**
-     * 551M: KFPBRK unchecked. #170: KFMIOP rows the logs scale and whose words times the factor stay within
-     * u16 are offered and written; the rows that would not fit stay as the BIN has them and the Details tab
-     * names them, so the batch is no longer refused (it was, with "Refusing to write 'KFMIOP' ... 100.00641").
+     * 551M: VE Model unticked. #170: the KFMIOP rows the logs scale and that fit u16 are written and the others stay
+     * as the BIN has them. The exact words are SignalChainWriteReplayTest's (the file's LDRXN) and
+     * OptimizerKfmiopLiteralsTest's (a flat 191 % target).
      */
     private fun ComposeUiTest.export551M(pair: OptimizerW9.Pair, open: ReplaySession): ByteArray {
         val before = open.bytes()
-        assertTrue(OptimizerKfmiopWrites.scaledAndFit.isNotEmpty(), "the oracle scales a KFMIOP row that fits")
-        assertTrue(OptimizerKfmiopWrites.scaledNotFit.isNotEmpty(), "the oracle scales a KFMIOP row that does not fit")
-        with(OptimizerKfmiopWrites) { assertNamedRowsAreTheOnesThatDoNotFit() }
-
-        openView("Signal chain")
-        assertEquals(listOf("kfmiop", "kfmirl", "kfpbrk", "kfldimx"), offeredExports(), "maps Export offers")
+        assertEquals(listOf("kfmiop", "kfmirl", "kfpbrk", "kfldimx"), offeredExports(), "maps the band offers")
         uncheckExport("kfpbrk")
-        assertEquals(OptimizerW9.written(3), exportSelected(3), "Export status")
+        assertEquals(OptimizerW9.written(3), exportSelected(3), "write status")
         val after = open.bytes()
-        OptimizerKfmiopWrites.assertMe7KfmiopWords("KFMIOP words after the export", after)
-        OptimizerKfmiopWrites.assertMe7KfmirlWords("KFMIRL words after the export", before, after)
+        val kfmiop = OptimizerW9.ME7_KFMIOP
+        for (at in 0 until kfmiop.rows * kfmiop.cols) {
+            val word = OptimizerW9.u16(after, kfmiop.z + at * 2)
+            val was = OptimizerW9.u16(before, kfmiop.z + at * 2)
+            assertTrue(word >= was, "KFMIOP cell $at was lowered from $was to $word")
+        }
         assertOnlyKfldimxAndTorque("export", pair, before, after)
         return after
     }
@@ -458,17 +416,42 @@ class OptimizerW9ReplayTest {
             .map { it to OptimizerW9.u16(bytes, table.z + (row * table.cols + it) * 2) }
             .maxBy { it.second }
 
-    /** The Export status is the writer's refusal of a value above [maximum], the most the word holds. */
-    private fun assertRefusal(status: String, prefix: String, maximum: String) {
-        assertTrue(status.startsWith(prefix), "Export status: $status")
-        val reason = OptimizerW9.refusalReason(maximum).matchEntire(status.removePrefix(prefix))
-        assertTrue(reason != null, "Export status: $status")
-        assertTrue(reason!!.groupValues[1].toDouble() > maximum.toDouble(), "Export status: $status")
+    /** The whole app on the open car of [fixture]. */
+    @Composable
+    private fun AppOn(fixture: TestCarFixture, pair: OptimizerW9.Pair) {
+        val navigation = remember { NavigationState(initialEcuPlatform = pair.platform, initialCarOpen = true) }
+        MxTAppWithCar(navigation, fixture = fixture)
     }
 
-    /** The Current KFLDIMX table shows the asserted cells' words as % duty. */
+    private fun ComposeUiTest.showSignalChain(open: ReplaySession) {
+        setContent {
+            val navigation = remember { NavigationState(initialEcuPlatform = open.fixture.openCar!!.family, initialCarOpen = true) }
+            MxTAppWithCar(navigation, fixture = open.fixture)
+        }
+        openStep(CalibrationStepId.SIGNAL_CHAIN)
+    }
+
+    private fun ComposeUiTest.openBoostKfldimx() {
+        openStep(CalibrationStepId.BOOST_CONTROL)
+        openView("KFLDIMX")
+    }
+
+    /** The Original KFLDIMX table shows the asserted cells' words as % duty. */
     private fun ComposeUiTest.assertShownRaws(what: String, pair: OptimizerW9.Pair, raw: (OptimizerW9.Cell) -> Int) {
-        assertKfldimxCells("Current KFLDIMX, $what", "opt-kfldimx-current", pair) { raw(it) * OptimizerW9.Z_FACTOR }
+        assertKfldimxCells("Original KFLDIMX, $what", CURRENT, pair) { raw(it) * OptimizerW9.Z_FACTOR }
+    }
+
+    private fun ComposeUiTest.awaitShownRaws(what: String, pair: OptimizerW9.Pair, raw: (OptimizerW9.Cell) -> Int) {
+        awaitKfldimxCells("Original KFLDIMX, $what", CURRENT, pair) { raw(it) * OptimizerW9.Z_FACTOR }
+    }
+
+    private fun ComposeUiTest.awaitKfldimxCells(
+        what: String, prefix: String, pair: OptimizerW9.Pair, expected: (OptimizerW9.Cell) -> Double
+    ) {
+        runCatching {
+            waitUntil(timeoutMillis = 180_000) { runCatching { assertKfldimxCells(what, prefix, pair, expected) }.isSuccess }
+        }
+        assertKfldimxCells(what, prefix, pair, expected)
     }
 
     /** The BIN holds the hand-derived KFLDIMX axis and cell words before anything is written. */

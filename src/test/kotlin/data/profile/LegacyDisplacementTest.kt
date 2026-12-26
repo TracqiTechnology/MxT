@@ -113,8 +113,8 @@ class LegacyDisplacementTest {
         // RS3: 2.48 dm3 over 5 cylinders = 0.496 dm3 per cylinder (Funktionsrahmen Vhzyl).
         val fixture = restartOverCarWith(EcuPlatform.MED17, settings(0.496, 5))
         runComposeUiTest {
-            setContent { fixture.ProvideKoin { ui.screens.krkte.KrkteScreen() } }
-            onNodeWithTag("krkte-cylinder-displacement").assertTextEquals("0.496")
+            setContent { fixture.ProvideKoin { ui.screens.dualinjection.Med17InjectorsScreen() } }
+            onNodeWithTag("med17-cylinder-displacement").assertTextEquals("0.496")
         }
         assertEquals("2.48", fixture.settings.loadPrimaryFuelingSettings().displacement.toString())
     }

@@ -140,15 +140,15 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 val r1 = draftBin(store, car.id, 1)
 
                 // A. Alone in R0: ds1_missing_rlsol.csv lacks both rlsol_w and rlmds_w!
-                // Must NOT crash/hang forever: must display opt-log-problem naming rlsol_w & the file, and offer no writes!
+                // Must NOT crash/hang forever: must display sc-log-problem naming rlsol_w & the file, and offer no writes!
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 val importA = importOnTool(chooser, listOf(noReqLoadLog))
                 assertTrue(importA.any { it.startsWith("Imported ") }, "DS1 log must import into R0: $importA")
-                waitUntil(timeoutMillis = WAIT_MS) { exists("opt-log-problem") }
-                val aloneProblem = text("opt-log-problem")
+                waitUntil(timeoutMillis = WAIT_MS) { exists("sc-log-problem") }
+                val aloneProblem = text("sc-log-problem")
                 assertTrue(
                     "rlsol_w" in aloneProblem && noReqLoadLog.name in aloneProblem,
-                    "Optimizer must report missing rlsol_w and filename, got: '$aloneProblem'"
+                    "Signal Chain must report missing rlsol_w and filename, got: '$aloneProblem'"
                 )
                 assertTrue(offeredExports().isEmpty(), "Incomplete log alone must offer no exports")
 
@@ -156,8 +156,8 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 // Must analyze all 208 WOT rows (wdkba >= 80%) of 2023-05-19_21.31.12_log.csv AND report the skipped incomplete file!
                 importOnTool(chooser, listOf(validWotLog))
                 awaitSteadyDutyAnalysis(208)
-                waitUntil(timeoutMillis = WAIT_MS) { exists("opt-log-problem") }
-                val mixedNotice = text("opt-log-problem")
+                waitUntil(timeoutMillis = WAIT_MS) { exists("sc-log-problem") }
+                val mixedNotice = text("sc-log-problem")
                 assertTrue(
                     noReqLoadLog.name in mixedNotice && "rlsol_w" in mixedNotice,
                     "Mixed logs must still note skipped file '${noReqLoadLog.name}', got: '$mixedNotice'"
@@ -165,11 +165,11 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 assertTrue("kfldimx" in offeredExports(), "Valid WOT log must still produce KFLDIMX suggestion")
 
                 // C. Real corpus 2026-03-22_18.13.11_log.csv (lacks rlsol_w, uses rlmds_w alt requested-load channel):
-                // Must analyze cleanly with 138 WOT rows (wdkba >= 80%) and no opt-log-problem!
+                // Must analyze cleanly with 138 WOT rows (wdkba >= 80%) and no sc-log-problem!
                 importOnTool(chooser, listOf(rlmdsFallbackLog))
                 keepOnly(rlmdsFallbackLog.name)
                 awaitSteadyDutyAnalysis(138)
-                assertFalse(exists("opt-log-problem"), "rlmds_w fallback log must analyze without opt-log-problem")
+                assertFalse(exists("sc-log-problem"), "rlmds_w fallback log must analyze without sc-log-problem")
                 assertContentEquals(stockBytes, r1.readBytes())
             }
         }
@@ -532,10 +532,10 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-write-band") }
                 assertTrue(!with(LdrpidW4Interactions) { ldrpidWriteOffered() }, "no full-throttle row, so nothing to write")
 
-                // On Optimizer: cold/zero-WOT log has 0 WOT rows and offers no maps
+                // On Signal Chain: cold/zero-WOT log has 0 WOT rows and offers no maps
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 awaitAnalysis(0)
-                assertTrue(offeredExports().isEmpty(), "Zero-WOT MED17 Optimizer must offer no maps")
+                assertTrue(offeredExports().isEmpty(), "Zero-WOT MED17 Signal Chain must offer no maps")
 
                 // C. KFZWOP non-monotonic load axis refusal at BOTH UI (MapAxis) and binary-quantization (BinWriter) layers
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")

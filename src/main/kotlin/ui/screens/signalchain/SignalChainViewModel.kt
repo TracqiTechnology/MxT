@@ -57,6 +57,8 @@ data class SignalChainUiState(
     val kfmiop: KfmiopHandoff? = null,
     /** The typed KFURL, asked for only where the definition has none; null where the file's is read. */
     val typedKfurl: String? = null,
+    /** Why this family has no chain. */
+    val unsupported: String? = null,
 )
 
 /**
@@ -121,7 +123,8 @@ class SignalChainViewModel(
         val tables = session.calibration.state.value.tables
         val veOffered = workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps } &&
             workflow.offersStep(CalibrationStepId.VE_MODEL, tables)
-        writes.offer(_uiState.value.kfmiop, veOffered)
+        // With no WOT row the chain judges nothing, so it writes nothing.
+        writes.offer(_uiState.value.kfmiop, veOffered, _uiState.value.outcome !is SignalChain.Outcome.NoData)
     }
 
     /** The pages Signal Chain writes read their own logs; they are passed the ones each page would pass. */
@@ -182,6 +185,7 @@ class SignalChainViewModel(
                 it.copy(
                     platform = platform,
                     structure = SignalChain.structure(platform, labels),
+                    unsupported = SignalChain.MOTRONIC_UNSUPPORTED.takeIf { !module.optimizer.supported },
                     missingMaps = missing,
                     kfurlDefinedTwice = staticVe && kfurl.definedTwice,
                     typedKfurl = if (noKfurl) it.typedKfurl ?: settings.kfurl.toString() else null,

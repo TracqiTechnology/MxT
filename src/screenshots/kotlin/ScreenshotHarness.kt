@@ -252,7 +252,7 @@ private fun captureQuickCar() {
 /**
  * Every ME7 documentation screenshot (README walkthrough + ME7 Calibration Guide + Setup + Tools)
  * uses the single ME7 example car ("2000 Audi S4 551M" under "You"), with draft R1 open for every
- * Calibration and Optimizer capture and R0's logs read wherever a tool uses logs.
+ * Calibration capture and R0's logs read wherever a tool uses logs.
  */
 private fun captureMe7Documentation() {
     println("\n--- ME7 Documentation Screenshots ---")
@@ -358,7 +358,7 @@ private fun captureMe7Documentation() {
         MxTApp(navState)
     }
 
-    // --- Open draft R1: every Calibration & Optimizer capture shows R1 DRAFT and Write ... to R1 ---
+    // --- Open draft R1: every Calibration capture shows R1 DRAFT and Write ... to R1 ---
     val draft = openDraft()
 
     // Fueling: KRKTE (550 cc/min on 2.7 L V6), Injector Scaling (calculated), FKKVS (with R0's logs)
@@ -671,38 +671,8 @@ private fun captureMe7Documentation() {
     captureScreen("tools/limit_maps.png") {
         MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.LIMIT_MAPS) })
     }
-    // Optimizer (Signal chain, Boost Control, VE Model, Pulls — all with R0's logs)
+    // Signal Chain, with R0's logs
     captureScreenWithLogData("workflow/me7-optimizer.png") {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
-    }
-    captureInteractive(
-        filename = "optimizer_me7_boost.png",
-        waitMs = 4500,
-        interact = { scene, frame ->
-            scene.clickTextInTag("step-content", "Boost Control", frame)
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
-    }
-    captureInteractive(
-        filename = "optimizer_me7_ve.png",
-        waitMs = 4500,
-        interact = { scene, frame ->
-            scene.clickTextInTag("step-content", "VE Model", frame)
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
-    }
-    captureInteractive(
-        filename = "optimizer_me7_pulls.png",
-        waitMs = 4500,
-        interact = { scene, frame ->
-            scene.clickText("Pulls", frame)
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
     }
 
@@ -946,7 +916,7 @@ private fun captureMe7TestSuite() {
 
 /**
  * Every MED17 documentation screenshot uses the single MED17 example car ("MED17 404E" under "You"),
- * with DS1 calibration strategy confirmed and draft R1 open for every Calibration and Optimizer capture.
+ * with DS1 calibration strategy confirmed and draft R1 open for every Calibration capture.
  */
 private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
     println("\n--- MED17 Screenshots ---")
@@ -1024,7 +994,7 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
         AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFZW")
     }
 
-    // WOT DS1 logs: PFI Share + PLSOL (Load, Airflow, Power) + Optimizer (Signal chain & Boost Control)
+    // WOT DS1 logs: PFI Share + PLSOL (Load, Airflow, Power) + Signal Chain
     val med17LogDir = File("example/med17/logs/aggressive-tune")
     val med17WotLogs = logFiles(med17LogDir.path)
     useLogs(med17WotLogs)
@@ -1054,16 +1024,6 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
         MxTApp(navState)
     }
     captureScreenWithLogData("med17/optimizer_med17.png") {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
-    }
-    captureInteractive(
-        filename = "med17/optimizer_med17_boost.png",
-        waitMs = 4500,
-        interact = { scene, frame ->
-            scene.clickTextInTag("step-content", "Boost Control", frame)
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
     }
     captureScreenWithLogData("draft/optimizer_med17_draft.png", height = 1400) {
