@@ -1,15 +1,19 @@
 package replay
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
 import support.runReplayUiTest
-import ui.navigation.CalibrationGroupId
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState
@@ -45,8 +49,8 @@ class SignalChainScreenReplayTest {
                 assertEquals(
                     listOf("LDRXN", "rlsol", "pssol", "pvdks_w", "rl_w"), (0..4).map { textOfTag("sc-node-$it") }
                 )
-                assertEquals("99 % of 456 rows OK", textOfTag("sc-ok-TORQUE"))
-                assertEquals("7 % of 1,488 rows OK", textOfTag("sc-ok-BOOST"))
+                assertEquals("99 % of 456 rows OK", textIn("sc-ok-TORQUE"))
+                assertEquals("7 % of 1,488 rows OK", textIn("sc-ok-BOOST"))
 
                 onNodeWithTag("sc-rows-TORQUE").performScrollTo().performClick()
                 waitForIdle()
@@ -69,6 +73,11 @@ class SignalChainScreenReplayTest {
             assertEquals(0, onAllNodes(hasTestTag("sc-ok-BOOST")).fetchSemanticsNodes().size)
         }
     }
+
+    /** The text of a node inside a clickable card, which merges its texts into one node. */
+    private fun ComposeUiTest.textIn(tag: String): String? =
+        onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()
+            ?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
 
     private fun session(logFiles: List<File>, test: (ReplaySession) -> Unit) {
         var logs: File? = null
