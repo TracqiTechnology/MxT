@@ -742,7 +742,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 writeInjectorBand("KRKATE_${if (port) "PFI" else "GDI"}")
                 val after = bin()
                 proof.injectorWrite("Port and direct injectors", native, table, before, after, e0, e100, direction = (table.z.values(after)[0][0] - held).sign.toInt())
-                assertEquals(-tune.sign, (table.z.values(after)[0][0] - held).sign.toInt(), "$name: a bigger injector needs a smaller ${table.name}")
+                assertEquals(e0, table.z.values(after)[0][0], table.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${table.name} holds the value the page offers")
                 awaitApp(slot)
                 if (port) med17DeadTimes(0.05)
             }
