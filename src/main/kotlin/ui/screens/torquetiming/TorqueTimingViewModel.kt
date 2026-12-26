@@ -233,6 +233,8 @@ class TorqueTimingViewModel(
     private var passedToKfzwop: Any? = null
     private var passedToKfzw: Any? = null
     private var propagatedTarget = false
+    /** Why the timing maps did not take KFMIOP's target: see [splitTimingAxis]. */
+    private var splitAxisNote: String? = null
     /** The files the open question was worked out from. */
     private var pendingTables: Any? = null
     private var writeOutcome: BinWriteOutcome? = null
@@ -465,6 +467,7 @@ class TorqueTimingViewModel(
             st.kfmiopPair?.first?.let { kfmiop.asStored(KfmiopAxisConvention.denormalize(map, st.storedRpmOnX), it, st.storedRpmOnX) } ?: map
         }
         passKfmiopAxes(st, out)
+        splitAxisNote = null
         if (!passes) {
             if (propagatedTarget) revertPropagatedTargetLoad()
             return
@@ -475,7 +478,8 @@ class TorqueTimingViewModel(
             val fileMax = st.normalizedKfmiop?.xAxis?.lastOrNull()
             out?.xAxis?.lastOrNull()?.takeIf { fileMax == null || abs(it - fileMax) > 1e-6 }
         }
-        if (targetMaxLoad == null) {
+        if (targetMaxLoad != null) splitAxisNote = splitTimingAxis()
+        if (targetMaxLoad == null || splitAxisNote != null) {
             if (propagatedTarget) revertPropagatedTargetLoad()
             return
         }
@@ -494,6 +498,24 @@ class TorqueTimingViewModel(
                 vm.applyTargetLoad(targetMaxLoad)
             }
         }
+    }
+
+    /**
+     * Two timing maps on one load axis that the definition reads with different point counts cannot follow a target: each
+     * would calculate its own breakpoints for the same bytes. Both keep the axis, and the sentence says so.
+     */
+    private fun splitTimingAxis(): String? {
+        val timing = kfzw?.uiState?.value
+        val switches = timing?.switchMaps.orEmpty().mapNotNull { it.second?.first }
+        val maps = listOfNotNull(kfzwop?.uiState?.value?.kfzwopPair?.first) +
+            if (timing?.useMultiSwitchMode == true) switches else listOfNotNull(timing?.kfzwPair?.first)
+        for (map in maps) {
+            val axis = map.xAxis?.takeIf { it.address != 0 } ?: continue
+            val other = maps.firstOrNull { it.xAxis?.address == axis.address && it.xAxis?.indexCount != axis.indexCount } ?: continue
+            return "The timing maps keep their load axis: ${map.tableName} reads it with ${axis.indexCount} points " +
+                "and ${other.tableName} with ${other.xAxis?.indexCount}."
+        }
+        return null
     }
 
     private fun forgetPropagatedTarget() {
@@ -1193,7 +1215,7 @@ class TorqueTimingViewModel(
         }
 
         val untouchedNote = buildList {
-            listOfNotNull(opState.loadAxisNote, zwState.loadAxisNote).forEach(::add)
+            listOfNotNull(splitAxisNote, opState.loadAxisNote, zwState.loadAxisNote).forEach(::add)
             if (opState.switched != null && !switchedKfzwopChanged && kfzwopChangedLabels.isNotEmpty()) {
                 add("KFZWOP2 stays as it is.")
             }

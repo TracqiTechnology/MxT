@@ -341,6 +341,30 @@ class TimingPageViewModelTest {
     }
 
     @Test
+    fun `a target leaves a load axis that two timing maps read with different lengths, and KFMIOP is still written`(@TempDir tmp: File) {
+        // One definition of an MED9 reads the 12 points of an axis with 11 for KFZWOP: each map would follow the target
+        // by its own calculation into the same bytes.
+        val kfzwop = table("KFZWOP", atRest, 0x120)
+        val longer = arrayOf(50.0, 100.0, 150.0, 170.0)
+        val kfzw: Table = fakeTableDef("KFZW", "KFZW", "deg", rows = 2, cols = 4, xAddress = 0x100, yAddress = 0x110, zAddress = 0x140) to
+            Map3d(longer, rpm, Array(2) { Array(4) { 10.0 } })
+        page(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.ME7, kfzwop, kfzw, torqueLimit) { ttVm ->
+            cal.assignSlot(CalibrationMapSlot.KFZW, kfzw)
+            scope.advanceUntilIdle()
+            ttVm.updateEditedScalarValue("300")
+            scope.advanceUntilIdle()
+            assertEquals(load.toList(), ttVm.kfzwop!!.uiState.value.outputKfzwop!!.xAxis.toList())
+            assertEquals(longer.toList(), ttVm.kfzw!!.uiState.value.outputKfzw!!.xAxis.toList())
+
+            ttVm.requestWrite()
+            val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
+            assertTrue("KFZWOP reads it with 3 points and KFZW with 4" in pending.toString(), pending.toString())
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            assertEquals(listOf("KFMIOP"), writer.writtenBatches.last().second.map { it.first.tableName })
+        }
+    }
+
+    @Test
     fun `ds1 switch maps stand on the file's axis under a single-value KFMIOP, and knock moves none`(@TempDir tmp: File) =
         page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, ds1Gas, ds1Ethanol, torqueLimit) { ttVm ->
             val vm = ttVm.kfzw!!
