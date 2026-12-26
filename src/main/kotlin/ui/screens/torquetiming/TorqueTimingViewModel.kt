@@ -1320,7 +1320,10 @@ class TorqueTimingViewModel(
     /** A question worked out from a file that has changed since is taken back. */
     private fun dropStaleQuestion() {
         if (lastPending == null && _uiState.value.pendingWrite == null) return
-        if (session.calibration.state.value.tables == pendingTables) return
+        val now = session.calibration.state.value
+        // No maps and no error is a file still being read (Finish rereads the same bytes): judge it once read.
+        if (now.tables.isEmpty() && now.binParseError == null) return
+        if (now.tables == pendingTables) return
         lastPending = null
         _uiState.update { it.copy(pendingWrite = null) }
     }
