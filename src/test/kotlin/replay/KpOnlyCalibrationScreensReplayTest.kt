@@ -673,13 +673,12 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     fun `KP only - KFVPDKSD is selected on its own screen`() = kpOnly {
         app {
             openStep(CalibrationStepId.THROTTLE_HANDOFF)
-            openView("KFVPDKSD Table")
-            assertTrue(count("Not configured") > 0, "nothing is selected yet")
+            assertTrue(exists("kfvpdksd-missing-map"), "nothing is selected yet")
             pick(0, "Select KFVPDKSD Map", "KFVPDKSD")
             // CSV row "KFVPDKSD (AR 1565C, RS4 15704)": z 0x1546a.
             assertSelected(CalibrationMapSlot.KFVPDKSD, "KFVPDKSD", 0x1546A)
             // #211: the screen follows the pick without re-entering the tab (it used to read it only on re-entry).
-            assertEquals(0, count("Not configured"), "the screen counts the map as configured")
+            assertTrue(!exists("kfvpdksd-missing-map"), "the screen counts the map as configured")
             assertTrue(count("KFVPDKSD") > 0, "the screen names the map")
         }
     }
@@ -798,19 +797,21 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFVPDKSD)))
                 waitForIdle()
-                openView("KFVPDKSD Table")
-                assertEquals("1.05", tagText("kfvpdksd-current-x-0"), "re-read first ratio breakpoint")
-                assertEquals("3.92", tagText("kfvpdksd-current-x-11"), "re-read top ratio breakpoint")
+                onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                waitForIdle()
+                assertEquals("1.05", tagText("kfvpdksd-original-x-0"), "re-read first ratio breakpoint")
+                assertEquals("3.92", tagText("kfvpdksd-original-x-11"), "re-read top ratio breakpoint")
             }
             reopened(s) { fresh ->
                 app {
                     openStep(CalibrationStepId.THROTTLE_HANDOFF)
-                    openView("KFVPDKSD Table")
-                    assertEquals("1.05", tagText("kfvpdksd-current-x-0"), "first ratio breakpoint after reopening")
-                    assertEquals("3.92", tagText("kfvpdksd-current-x-11"), "top ratio breakpoint after reopening")
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
+                    assertEquals("1.05", tagText("kfvpdksd-original-x-0"), "first ratio breakpoint after reopening")
+                    assertEquals("3.92", tagText("kfvpdksd-original-x-11"), "top ratio breakpoint after reopening")
                     assertEquals(
                         ThrottleW10.suggestedText(9, 11, 0.003053),
-                        tagText("kfvpdksd-current-cell-9-11"),
+                        tagText("kfvpdksd-original-cell-9-11"),
                         "5000 rpm top ratio cell after reopening"
                     )
                 }

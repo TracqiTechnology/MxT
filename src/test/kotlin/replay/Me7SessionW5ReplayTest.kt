@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -186,10 +187,16 @@ class Me7SessionW5ReplayTest {
     }
 
     private fun ComposeUiTest.assertPlsolCurve(what: String, hpa: List<Double>) {
+        if (onAllNodes(hasTestTag("plsol-source-by-load")).fetchSemanticsNodes().isNotEmpty()) {
+            onNodeWithTag("plsol-source-by-load").performClick()
+            waitForIdle()
+        }
         for (value in listOf("1013.0", "20.0", "0.1037")) {
             assertTrue(runCatching { InjectionW7.run { fieldHolding(value).assertExists() } }.isSuccess, "$what: no field holds $value")
         }
         for (psi in listOf(true, false)) {
+            onNodeWithTag(if (psi) "plsol-unit-psi" else "plsol-unit-mbar").performClick()
+            waitForIdle()
             val unit = if (psi) 0.0145038 else 1.0
             for ((name, offset) in listOf("Requested Absolute" to 0.0, "Requested Relative (Boost)" to 1013.0)) {
                 val points = InjectionW7.run { chartSeries() }.single { it.name == name }.points.toMap()
@@ -198,12 +205,8 @@ class Me7SessionW5ReplayTest {
                     assertEquals((expected - offset) * unit, shown, 0.1 * unit, "$what: $name at load $load, ${if (psi) "PSI" else "mbar"}")
                 }
             }
-            if (psi) {
-                onNode(androidx.compose.ui.test.isToggleable()).performClick()
-                waitForIdle()
-            }
         }
-        onNode(androidx.compose.ui.test.isToggleable()).performClick()
+        onNodeWithTag("plsol-unit-psi").performClick()
         waitForIdle()
     }
 

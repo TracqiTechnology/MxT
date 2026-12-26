@@ -345,15 +345,9 @@ private fun captureMe7Documentation() {
     captureScreen("configuration.png") {
         MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) })
     }
-    captureScreen("tools/logger_connection.png") {
-        MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) })
-    }
-    captureScreen("tools/a2l_generator.png") {
-        MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.A2L_GENERATOR) })
-    }
-    captureScreen("tools/ram_sniffer.png") {
-        MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.RAM_SNIFFER) })
-    }
+    captureLoggerTab("tools/logger_connection.png", "logger-open-connection")
+    captureLoggerTab("tools/a2l_generator.png", "logger-edit-signals", "logger-ecu-from-a2l")
+    captureLoggerTab("tools/ram_sniffer.png", "logger-edit-signals", "logger-ecu-from-bin")
     val rescalerMap = harnessCalibration.state.value.tables.firstOrNull {
         it.first.tableName.equals("KFLDRL", ignoreCase = true)
     }?.second
@@ -614,7 +608,7 @@ private fun captureMe7Documentation() {
         filename = "kfvpdksd_table.png",
         waitMs = 3500,
         interact = { scene, frame ->
-            scene.clickText("KFVPDKSD Table", frame)
+            scene.clickTag("kfvpdksd-pill-primary", frame)
             renderFor(scene, 600) { frame[0]++ }
         },
     ) {
@@ -657,19 +651,17 @@ private fun captureMe7Documentation() {
         AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
     }
 
-    // Intake Temp (Beta): the loads, the first map that follows and what holds each cell
+    // Intake Temp (Beta): the boost chart, loads/limits, and the four map panels
     captureScreenWithLogData("me7_intake_temp.png") { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
-    listOf("KFTARX", "Limits").forEach { view ->
-        captureInteractive(
-            filename = "me7_intake_temp_${view.lowercase()}.png",
-            waitMs = 3500,
-            interact = { scene, frame ->
-                scene.clickTextInTag("iat-views", view, frame)
-                renderFor(scene, 600) { frame[0]++ }
-            },
-        ) {
-            AppBehindDialog(CalibrationStepId.INTAKE_TEMP)
-        }
+    captureInteractive(
+        filename = "me7_intake_temp_limits.png",
+        waitMs = 3500,
+        interact = { scene, frame ->
+            scene.clickTextInTag("iat-views", "Limits", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.INTAKE_TEMP)
     }
 
     // Limits & MAP (Beta)
@@ -752,6 +744,34 @@ private fun captureMe7Documentation() {
         MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) })
     }
     println("All ME7 documentation screenshots generated.\n")
+}
+
+/**
+ * The Logger after pressing [tags] in turn. It goes back to the Logger page afterwards, because the car remembers where
+ * the Logger was and the later captures start there.
+ */
+private fun captureLoggerTab(filename: String, vararg tags: String) {
+    print("Capturing $filename...")
+    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+        CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
+            MxTTheme(darkTheme = darkTheme) { MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) }) }
+        }
+    }
+    val frame = intArrayOf(0)
+    fun press(tag: String) {
+        renderFor(scene, 600) { frame[0]++ }
+        scene.clickTag(tag, frame)
+    }
+    tags.forEach(::press)
+    renderFor(scene, 1200) { frame[0]++ }
+    val image = scene.render(800_000_000L + frame[0] * 16_000_000L)
+    val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename")
+    writeImage(filename, data.bytes)
+    if ("logger-ecu-from-a2l" in tags || "logger-ecu-from-bin" in tags) press("variables-back")
+    press("logger-back")
+    renderFor(scene, 600) { frame[0]++ }
+    scene.close()
+    println(" done")
 }
 
 /** Records briefly with MockLoggerProcess into R0 on the open 551M car, then restores R0's exact log list. */

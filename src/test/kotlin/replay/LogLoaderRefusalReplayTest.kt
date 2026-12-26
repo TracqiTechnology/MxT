@@ -230,6 +230,50 @@ class LogLoaderRefusalReplayTest {
         }
     }
 
+    @Test
+    fun `PLSOL clears plotted MED9 WOT points when switching to a refused log (#303)`() {
+        val reason = reason("closed_loop_log.csv", "pvdks_w")
+        val wotLog = java.nio.file.Files.createTempDirectory("mxt-med9-wot-").toFile().also { it.deleteOnExit() }
+            .let { dir ->
+                File(dir, "med9_wot_95pct.csv").apply {
+                    writeText(
+                        listOf(
+                            "TIME,nmot_w,rl_w,pvdks_w,wdkba,tans,pus_w",
+                            "sec.ms,1/min,%,hPa,% DK,Grad C,hPa",
+                            "\"TIME\",\"EngineSpeed\",\"EngineLoad\",\"BoostPressureActual\",\"ThrottlePlateAngle\",\"IntakeAirTemperature\",\"AtmosphericPressure\"",
+                            "0.00,3000.0,170.0,2050.0,95.0,24.0,1000.0",
+                            "0.10,3500.0,185.0,2150.0,96.0,25.0,1000.0",
+                            "0.20,4000.0,192.0,2200.0,98.0,25.0,1000.0",
+                            "0.30,4500.0,190.0,2180.0,99.0,26.0,1000.0",
+                            "0.40,5000.0,182.0,2100.0,97.0,26.0,1000.0",
+                        ).joinToString("\n") + "\n"
+                    )
+                    deleteOnExit()
+                }
+            }
+        onMed9 { _, chooser ->
+            val wrong = ClosedOpenLoopW8.logCopy(CLOSED_LOOP_LOG)
+            app(chooser) {
+                openStep(CalibrationStepId.BOOST_REQUEST)
+                importOnTool(chooser, listOf(wotLog))
+                assertTrue(
+                    waitFor(30_000) {
+                        val logged = InjectionW7.run { chartSeries() }.firstOrNull { it.name == LOGGED_LEGEND }
+                        logged != null && logged.points.size == 5
+                    },
+                    "Expected 5 plotted WOT points from MED9 >90% throttle log"
+                )
+
+                importOnTool(chooser, listOf(wrong))
+                keepOnly(wrong.name)
+                assertRefused("PLSOL refused after MED9 WOT", "plsol", reason)
+                assertTrue(!textExists(LOGGED_LEGEND), "Stale MED9 WOT points must be cleared on refusal (#303)")
+                val loggedAfter = InjectionW7.run { chartSeries() }.firstOrNull { it.name == LOGGED_LEGEND }
+                assertTrue(loggedAfter == null || loggedAfter.points.isEmpty(), "Logged series must be empty after refusal")
+            }
+        }
+    }
+
     // ── helpers ───────────────────────────────────────────────────────────
 
     /** The reason is on screen under [prefix]-log-problem. */

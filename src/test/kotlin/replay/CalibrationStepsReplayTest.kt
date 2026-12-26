@@ -76,7 +76,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.ALPHA_N -> inStepContent(hasText("WDKUGDN (Output)"))
                 CalibrationStepId.TORQUE_TIMING -> inStepContent(hasTestTag("torque-timing-page"))
                 CalibrationStepId.SIGNAL_CHAIN -> inStepContent(hasTestTag("opt-title"))
-                CalibrationStepId.BOOST_REQUEST -> inStepContent(hasText("PLSOL", substring = true) or hasText("Requested Boost", substring = true))
+                CalibrationStepId.BOOST_REQUEST -> inStepContent(hasTestTag("plsol-view-pills") or hasText("Request"))
                 CalibrationStepId.THROTTLE_HANDOFF -> inStepContent(hasText("Boost Chart"))
                 CalibrationStepId.BOOST_CONTROL -> inStepContent(hasTestTag("ldrpid-title") or hasTestTag("ldrpid-platform-unsupported"))
                 CalibrationStepId.INTAKE_TEMP -> inStepContent(hasTestTag("iat-title"))

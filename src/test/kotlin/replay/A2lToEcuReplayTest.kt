@@ -1,14 +1,24 @@
 package replay
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import data.fixtures.ContributedFixtures
 import data.model.EcuPlatform
+import data.project.CarContext
+import replay.LoggerInteractions.tableRow
+import replay.RevisionLogsInteractions.tagExists
+import replay.RevisionLogsInteractions.textUnderTag
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import support.PrivateTestData
 import support.RequiresPrivateTestData
-import ui.screens.a2lecu.A2lToEcuScreen
+import ui.navigation.LocalCarContext
 import ui.screens.logger.LoggerScreen
 import java.io.File
+import java.util.Locale
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -61,24 +71,66 @@ class A2lToEcuReplayTest : ReplayTestBase() {
 
     private val a2lSource get() = PrivateTestData.file("example/med9/a2l/D915A_N43J050.A2L")
 
-    private fun androidx.compose.ui.test.ComposeUiTest.loadA2l() {
-        click("Load A2L")
-        awaitText("OK: Parsed 620 COMPU_METHODs, 15282 MEASUREMENTs", timeoutMs = 120_000)
+    private fun androidx.compose.ui.test.ComposeUiTest.press(tag: String) {
+        onNodeWithTag(tag).performClick()
+        waitForIdle()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.awaitTag(tag: String, text: String, timeoutMs: Long = 30_000L) {
+        waitUntil(timeoutMillis = timeoutMs) { textUnderTag(tag) == text }
+        assertEquals(text, textUnderTag(tag), tag)
+    }
+
+    /** The MED9 Logger, then Edit signals and "Make from an A2L". */
+    private fun androidx.compose.ui.test.ComposeUiTest.openA2lPage(chooser: FakeFileChooser) {
+        setContentWithChooser(chooser) {
+            CompositionLocalProvider(LocalCarContext provides CarContext.forPlatform(EcuPlatform.MED9, null)) {
+                LoggerScreen(EcuPlatform.MED9)
+            }
+        }
+        press("logger-edit-signals")
+        press("logger-ecu-from-a2l")
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.chooseA2l() {
+        press("a2l-ecu-source")
+        press("a2l-ecu-source-choose")
+    }
+
+    /** Chooses the A2L and waits for the page's count of what it read. */
+    private fun androidx.compose.ui.test.ComposeUiTest.loadA2l(compuMethods: String = "620", measurements: String = "15,282") {
+        chooseA2l()
+        awaitTag("a2l-ecu-parsed", "$compuMethods COMPU_METHODs · $measurements MEASUREMENTs", timeoutMs = 120_000)
     }
 
     /** Name, Alias, Address, Size, Unit, Factor, Description of a signal's row. */
     private fun androidx.compose.ui.test.ComposeUiTest.signalRow(name: String): List<String> {
-        typeInto("Filter signals", name)
-        return rowTexts(name, cells = 7)
+        onNodeWithTag("a2l-ecu-filter").performTextReplacement(name)
+        waitForIdle()
+        return tableRow("a2l-ecu-row-$name")
+    }
+
+    /** Name, Alias, Address, Size, Unit of a variable's row in the Logger. */
+    private fun androidx.compose.ui.test.ComposeUiTest.loggerRow(name: String): List<String> {
+        onNodeWithTag("logger-variables-filter").performTextReplacement(name)
+        waitForIdle()
+        return tableRow("logger-variable-$name").take(5)
+    }
+
+    private fun cfgNames(cfg: File): List<String> {
+        assertTrue(cfg.isFile, "${cfg.name} missing")
+        return cfg.readLines(Charsets.ISO_8859_1).dropWhile { it.trim() != "[LogVariables]" }.drop(1)
+            .filter { it.isNotBlank() && !it.startsWith(";") }.map { it.trim().split(Regex("[\\s;]"))[0] }
     }
 
     @Test
     fun loadingTheA2lListsEverySignalWithItsAddressAndConversion() {
         val a2l = tempCopy(a2lSource, ".A2L")
         runReplayUiTest(testTimeout = 5.minutes) {
-            setContentWithChooser(FakeFileChooser(openAnswers = listOf(a2l))) { A2lToEcuScreen() }
+            openA2lPage(FakeFileChooser(openAnswers = listOf(a2l)))
             loadA2l()
-            assertShows("OK: Generated 14971 .ecu entries (filtered to 1-2 byte variables)")
+            // 14,971 of them are 1-2 byte variables, the ones that go into an .ecu.
+            assertEquals("14,971 variables", textUnderTag("a2l-ecu-count"))
 
             val nmot = signalRow("nmot_w")
             assertEquals(listOf("nmot_w", "0x7FD82C", "2", "1/min", "0.25", "Motordrehzahl"),
@@ -110,12 +162,12 @@ class A2lToEcuReplayTest : ReplayTestBase() {
         val ecuOut = File(outDir, "MED9_0261S02469.ecu")
         val chooser = FakeFileChooser(openAnswers = listOf(a2l), saveAnswers = listOf(ecuOut))
         runReplayUiTest(testTimeout = 5.minutes) {
-            setContentWithChooser(chooser) { A2lToEcuScreen() }
+            openA2lPage(chooser)
             loadA2l()
-            click("Save .ecu + .cfg")
-            awaitText("OK: Wrote 14971 entries to MED9_0261S02469.ecu")
-            assertShows("OK: Wrote MED9_0261S02469_basic.cfg (18 vars)")
-            assertShows("OK: Wrote MED9_0261S02469_ldrpid.cfg (13 vars)")
+            // Save writes the files and goes back to Variables, which lists the new .ecu with its _basic.cfg ticked.
+            press("a2l-ecu-save")
+            awaitTag("logger-variables-count", "14,971 variables · 18 logged", timeoutMs = 120_000)
+            assertEquals(listOf("nmot_w", "EngineSpeed", "0x7FD82C", "2", "1/min"), loggerRow("nmot_w"))
         }
 
         // On disk: entry lines are `name, {alias}, 0xADDR, size, 0xMASK, {unit}, signed, inverse, factor, offset, {comment}`.
@@ -130,24 +182,10 @@ class A2lToEcuReplayTest : ReplayTestBase() {
         // FLOAT32_IEEE measurements (nmot_f, seglcnvf_f in the A2L) are 4 bytes: ME7-Logger cannot log them.
         assertTrue("nmot_f" !in lines && "seglcnvf_f" !in lines, "4-byte floats leaked into the .ecu")
 
-        // Generate, then open it in the app.
-        val cfg = File(outDir, "MED9_0261S02469_basic.cfg")
-        assertTrue(cfg.isFile, "_basic.cfg missing")
-        val cfgNames = cfg.readLines(Charsets.ISO_8859_1).dropWhile { it.trim() != "[LogVariables]" }.drop(1)
-            .filter { it.isNotBlank() && !it.startsWith(";") }.map { it.trim().split(Regex("[\\s;]"))[0] }
-        assertEquals(18, cfgNames.size, "variables in the generated _basic.cfg")
-        assertTrue("nmot_w" in cfgNames && "rl_w" in cfgNames, "basic.cfg names: $cfgNames")
-
-        runReplayUiTest {
-            setContentWithChooser(FakeFileChooser()) { LoggerScreen(EcuPlatform.MED9) }
-            typeInto(".ecu File", ecuOut.absolutePath)
-            typeInto(".cfg File", cfg.absolutePath)
-            click("Variables")
-            awaitText("18 of 14971 selected")
-            typeInto("Filter variables", "nmot_w")
-            val row = rowTexts("nmot_w", cells = 5)
-            assertEquals(listOf("nmot_w", "EngineSpeed", "0x7FD82C", "2", "1/min"), row)
-        }
+        val basic = cfgNames(File(outDir, "MED9_0261S02469_basic.cfg"))
+        assertEquals(18, basic.size, "variables in the generated _basic.cfg")
+        assertTrue("nmot_w" in basic && "rl_w" in basic, "basic.cfg names: $basic")
+        assertEquals(13, cfgNames(File(outDir, "MED9_0261S02469_ldrpid.cfg")).size, "variables in the generated _ldrpid.cfg")
     }
 
     @Test
@@ -157,10 +195,11 @@ class A2lToEcuReplayTest : ReplayTestBase() {
         val kp = File(PROJECT_ROOT, "example/me7/kp/8D0907551M-20190711.kp")
         val disguised = tempCopy(kp, ".a2l")
         runReplayUiTest {
-            setContentWithChooser(FakeFileChooser(openAnswers = listOf(disguised))) { A2lToEcuScreen() }
-            click("Load A2L")
-            awaitText("ERROR: This is a WinOLS KP file, not an A2L. Import it through the KP map-pack workflow.")
-            assertNotShown("OK: Parsed")
+            openA2lPage(FakeFileChooser(openAnswers = listOf(disguised)))
+            chooseA2l()
+            awaitTag("a2l-ecu-error", "This is a WinOLS KP file, not an A2L. Import it through the KP map-pack workflow.")
+            assertTrue(!tagExists("a2l-ecu-parsed"))
+            onNodeWithTag("a2l-ecu-save").assertIsNotEnabled()
         }
     }
 
@@ -184,17 +223,23 @@ class A2lToEcuReplayTest : ReplayTestBase() {
             val stem = "MED9_" + File(c.file).nameWithoutExtension
             val outDir = tempDir()
             val ecuOut = File(outDir, "$stem.ecu")
+            var logged = -1
             runReplayUiTest(testTimeout = 5.minutes) {
-                setContentWithChooser(FakeFileChooser(openAnswers = listOf(a2l), saveAnswers = listOf(ecuOut))) { A2lToEcuScreen() }
-                click("Load A2L")
-                awaitText("OK: Parsed ${c.compu} COMPU_METHODs, ${c.meas} MEASUREMENTs", timeoutMs = 120_000)
-                assertShows("OK: Generated ${c.entries} .ecu entries (filtered to 1-2 byte variables)")
+                openA2lPage(FakeFileChooser(openAnswers = listOf(a2l), saveAnswers = listOf(ecuOut)))
+                loadA2l("%,d".format(Locale.US, c.compu), "%,d".format(Locale.US, c.meas))
+                val entries = "%,d".format(Locale.US, c.entries)
+                assertEquals("$entries variables", textUnderTag("a2l-ecu-count"))
                 assertEquals(listOf(c.nmot, "2", "1/min", "0.25"), signalRow("nmot_w").slice(2..5), "${c.file} nmot_w")
                 assertEquals(listOf(c.tmot, "1", "Grad C", "0.75"), signalRow("tmot").slice(2..5), "${c.file} tmot")
                 assertEquals(listOf(c.ub, "1", "V"), signalRow("ub").slice(2..4), "${c.file} ub")
 
-                click("Save .ecu + .cfg")
-                awaitText("OK: Wrote ${c.entries} entries to $stem.ecu")
+                press("a2l-ecu-save")
+                waitUntil(timeoutMillis = 120_000) {
+                    val count = textUnderTag("logger-variables-count")
+                    count != null && count.startsWith("$entries variables") && !count.endsWith("· 0 logged")
+                }
+                logged = textUnderTag("logger-variables-count")!!.substringAfter("· ").substringBefore(" ").toInt()
+                assertEquals(listOf("nmot_w", "EngineSpeed", c.nmot, "2", "1/min"), loggerRow("nmot_w"), "${c.file} Variables row")
             }
 
             // On disk: entry lines `name, {alias}, 0xADDR, size, 0xMASK, {unit}, signed, inverse, factor, offset, {comment}`.
@@ -205,23 +250,10 @@ class A2lToEcuReplayTest : ReplayTestBase() {
             assertEquals(listOf(c.nmot.removePrefix("0x"), "2", "1/min", "0", "0", "0.25", "0"), fields("nmot_w"), "${c.file} nmot_w on disk")
             assertEquals(listOf(c.tmot.removePrefix("0x"), "1", "Grad C", "0", "0", "0.75", "48"), fields("tmot"), "${c.file} tmot on disk")
 
-            // The _basic.cfg is read as text: its [LogVariables] names are what the Logger must preselect.
-            val cfg = File(outDir, "${stem}_basic.cfg")
-            assertTrue(cfg.isFile, "${cfg.name} missing")
-            val cfgNames = cfg.readLines(Charsets.ISO_8859_1).dropWhile { it.trim() != "[LogVariables]" }.drop(1)
-                .filter { it.isNotBlank() && !it.startsWith(";") }.map { it.trim().split(Regex("[\\s;]"))[0] }
-            assertTrue(cfgNames.isNotEmpty() && "nmot_w" in cfgNames, "${cfg.name} names: $cfgNames")
-
-            // Generate, then open it in the app.
-            runReplayUiTest {
-                setContentWithChooser(FakeFileChooser()) { LoggerScreen(EcuPlatform.MED9) }
-                typeInto(".ecu File", ecuOut.absolutePath)
-                typeInto(".cfg File", cfg.absolutePath)
-                click("Variables")
-                awaitText("${cfgNames.size} of ${c.entries} selected")
-                typeInto("Filter variables", "nmot_w")
-                assertEquals(listOf("nmot_w", "EngineSpeed", c.nmot, "2", "1/min"), rowTexts("nmot_w", cells = 5), "${c.file} Variables row")
-            }
+            // The _basic.cfg is read as text: its [LogVariables] names are what the Logger ticks.
+            val names = cfgNames(File(outDir, "${stem}_basic.cfg"))
+            assertTrue("nmot_w" in names, "${c.file} basic.cfg names: $names")
+            assertEquals(names.size, logged, "${c.file}: the Logger ticks what the _basic.cfg names")
         }
     }
 
@@ -231,10 +263,11 @@ class A2lToEcuReplayTest : ReplayTestBase() {
         assumeTrue(BinSweepPairs.full, "full scope only (-PsweepScope=full)")
         val disguised = tempCopy(contributedA2l("med9/D915C_N46A510.a2l"), ".a2l")
         runReplayUiTest {
-            setContentWithChooser(FakeFileChooser(openAnswers = listOf(disguised))) { A2lToEcuScreen() }
-            click("Load A2L")
-            awaitText("ERROR: This is a WinOLS KP file, not an A2L. Import it through the KP map-pack workflow.")
-            assertNotShown("OK: Parsed")
+            openA2lPage(FakeFileChooser(openAnswers = listOf(disguised)))
+            chooseA2l()
+            awaitTag("a2l-ecu-error", "This is a WinOLS KP file, not an A2L. Import it through the KP map-pack workflow.")
+            assertTrue(!tagExists("a2l-ecu-parsed"))
+            onNodeWithTag("a2l-ecu-save").assertIsNotEnabled()
         }
     }
 }

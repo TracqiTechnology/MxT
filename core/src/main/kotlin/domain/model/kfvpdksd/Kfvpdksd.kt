@@ -116,6 +116,35 @@ data class Kfvpdksd(val kfvpdksd: Array<Array<Double>>) {
             if (counts < 1 || counts > 65535) {
                 return Pspvdkug.Unreadable("PSPVDKUG cannot be read: its value ($value) is not a stored count. No suggestion is calculated and nothing is written.")
             }
+            if (counts >= OPEN_COUNTS) {
+                return Pspvdkug.Unreadable(
+                    "PSPVDKUG cannot be read: its value ($value) is 1.0 or above; below the base boost ratio " +
+                        "KFVPDKSD transitions from PSPVDKUG < 1.0 up to 1.0. No suggestion is calculated and nothing is written."
+                )
+            }
+            return Pspvdkug.Found(counts.toInt())
+        }
+
+        /**
+         * Parses a user-entered `PSPVDKUG` pressure ratio when the loaded definitions do not name `PSPVDKUG` (#293).
+         * Blank input returns [Pspvdkug.Missing] (falling back to the FR's 0.95 / [FR_THROTTLED_COUNTS]);
+         * any value outside `0 < v < 1.0` or non-numeric input returns [Pspvdkug.Unreadable].
+         */
+        fun parseManualPspvdkug(text: String): Pspvdkug {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return Pspvdkug.Missing
+            val v = trimmed.replace(',', '.').toDoubleOrNull()
+            if (v == null || !v.isFinite()) {
+                return Pspvdkug.Unreadable(
+                    "Entered PSPVDKUG '$trimmed' is not a valid pressure ratio between 0.0 and 1.0."
+                )
+            }
+            val counts = (v / RATIO_PER_COUNT).roundToLong()
+            if (counts < 2 || counts >= OPEN_COUNTS) {
+                return Pspvdkug.Unreadable(
+                    "Entered PSPVDKUG ($trimmed) must be strictly between 0.0 and 1.0 (below $OPEN_COUNTS counts)."
+                )
+            }
             return Pspvdkug.Found(counts.toInt())
         }
 
@@ -226,19 +255,27 @@ data class Kfvpdksd(val kfvpdksd: Array<Array<Double>>) {
 
         /**
          * Why no ratio axis can be derived from [achievedRatio], or null when one can: the axis is rescaled to end
-         * at the highest achieved ratio, which has to lie above its first breakpoint.
+         * at the highest achieved ratio, which has to lie above its first breakpoint and within [maxStorableRatio] (#294).
          */
         fun ratioAxisProblem(
             achievedRatio: Array<Double>,
             ratioAxis: Array<Double>,
             throttleColumn: String = Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER.defaultHeader,
+            maxStorableRatio: Double? = null,
+            tableName: String = "KFVPDKSD",
         ): String? {
-            if (ratioAxis.isEmpty()) return "No suggestion: KFVPDKSD ratio axis is empty."
+            if (ratioAxis.isEmpty()) return "No suggestion: $tableName ratio axis is empty."
             val highest = achievedRatio.maxOrNull() ?: 0.0
-            if (highest > ratioAxis.first()) return null
-            return "No suggestion: these logs hold no WOT sample " +
-                "($throttleColumn above 80) with a pressure ratio above " +
-                "${DecimalFormat("#.##", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(ratioAxis.first())}, the first ratio breakpoint of KFVPDKSD."
+            if (highest <= ratioAxis.first()) {
+                return "No suggestion: these logs hold no WOT sample " +
+                    "($throttleColumn above 80) with a pressure ratio above " +
+                    "${DecimalFormat("#.##", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(ratioAxis.first())}, the first ratio breakpoint of $tableName."
+            }
+            if (maxStorableRatio != null && maxStorableRatio.isFinite() && highest > maxStorableRatio) {
+                val fmt = DecimalFormat("0.####", java.text.DecimalFormatSymbols(java.util.Locale.ROOT))
+                return "No suggestion: highest achieved pressure ratio ${fmt.format(highest)} exceeds '$tableName' ratio axis maximum storable value of ${fmt.format(maxStorableRatio)}."
+            }
+            return null
         }
 
         /**

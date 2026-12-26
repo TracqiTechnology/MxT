@@ -18,10 +18,14 @@ class Med17PlsolScreenTest : Med17ScreenTestBase() {
             ui.screens.plsol.PlsolScreen()
         }
 
-        // Three tabs
-        onNodeWithText("Load").assertExists()
+        // Three pills: Request, Airflow, Horsepower
+        onNodeWithText("Request").assertExists()
         onNodeWithText("Airflow").assertExists()
-        onNodeWithText("Power").assertExists()
+        onNodeWithText("Horsepower").assertExists()
+        assertTrue(
+            onAllNodesWithTag("plsol-unit-toggle").fetchSemanticsNodes().isEmpty(),
+            "MED17 Boost Request must be mbar absolute only with no PSI toggle"
+        )
     }
 
     @Test
@@ -56,16 +60,16 @@ class Med17PlsolScreenTest : Med17ScreenTestBase() {
             ui.screens.plsol.PlsolScreen()
         }
 
-        // Click Airflow tab
+        // Click Airflow pill
         onNodeWithText("Airflow").performClick()
         waitForIdle()
 
-        // Click Power tab
-        onNodeWithText("Power").performClick()
+        // Click Horsepower pill
+        onNodeWithText("Horsepower").performClick()
         waitForIdle()
 
-        // Click Load tab (back to start)
-        onNodeWithText("Load").performClick()
+        // Click Request pill (back to start)
+        onNodeWithText("Request").performClick()
         waitForIdle()
     }
 

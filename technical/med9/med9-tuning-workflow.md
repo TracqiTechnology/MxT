@@ -111,7 +111,7 @@ To correct MSHFMTPH (*MAF Mass Flow vs Period*, 256 points in the example XDF) u
 
 ## PLSOL (pressure to load)
 
-PLSOL converts between manifold pressure and relative load. Inputs: barometric pressure, intake air temperature, KFURL, displacement and RPM. Sub-tabs: **Load**, **Airflow** and **Power**. A WOT log from the revision overlays the chart. Use it as a sanity check before you change the load axes of KFMIOP, KFMIRL, KFZWOP and KFZW.
+**Boost Request** converts between manifold pressure and relative load. Pills: **Request**, **Airflow**, and **Horsepower**, in **psi over ambient** or **mbar**. When `Max Load (LDXRN)` is loaded from the open calibration, Boost Request plots the requested curve over RPM alongside full-throttle (`wdkba > 90 %`) log points and a read-only `LDRXN · % load` row; switch to **By load** for the classic load-to-pressure curve. Inputs: barometric pressure, intake air temperature, KFURL, displacement, RPM, and target load.
 
 The bundled profile sets KFURL to 0.1037; change it if your engine's measured value differs.
 
@@ -160,9 +160,7 @@ MxT rescales the axes. It does not tune the ignition values: validate timing wit
 
 ## KFVPDKLD (max permissible pressure ratio)
 
-On MED9 the KFVPDKSD tab is labelled **KFVPDKLD**, the equivalent of ME7's KFVPDKSD. With the bundled XDF it **refuses**: *Max Permissible Pressure Ratio (KFVPDKLD)* stores 8-bit values (x 0.015625, 10 by 12 cells), while the KFVPDKSD calculation expects unsigned 16-bit pressure ratios. The tab says so ("not a KFVPDKSD layout … No suggestion is calculated and nothing is written"), the write button is disabled and the BIN is unchanged (replay test `MED9 KFVPDKLD is refused as not a KFVPDKSD layout and cannot be written`).
-
-The inner sub-tabs and button still say KFVPDKSD (**Boost Chart**, **KFVPDKSD Table**, *Write KFVPDKSD to R<n>*).
+On MED9, **Throttle Handoff** uses **KFVPDKLD**, the equivalent of ME7's KFVPDKSD (pills **Boost Chart** and **KFVPDKLD**, pinned write band *Write KFVPDKLD to Rev. `<n>`*). With the bundled XDF it **refuses**: *Max Permissible Pressure Ratio (KFVPDKLD)* stores 8-bit values (x 0.015625, 10 by 12 cells), while the KFVPDKSD calculation expects unsigned 16-bit pressure ratios. The write band states the refusal ("not a KFVPDKSD layout … No suggestion is calculated and nothing is written"), the write button is disabled and the BIN is unchanged (replay test `MED9 KFVPDKLD is refused as not a KFVPDKSD layout and cannot be written`). The boost chart needs logs; without a full-throttle row at 0 % wastegate duty the page shows **Needs the 0 % run**, and **Use these logs** draws the chart from boosted ones.
 
 Edit KFVPDKLD outside MxT. When you raise boost, check the related limiters in the XDF too: *Max Compressor Pressure Ratio (KFLDHBN)*, *Max Load (LDXRN)* and *Boost Altitude Correction (KFDPLGU)*. MxT has no screen for them.
 
@@ -200,9 +198,9 @@ Unverified on MED9: the Optimizer's KFMIOP suggestion reads KFMIOP with RPM on y
 | Tool | Notes on MED9 |
 |---|---|
 | **Data Logger** | ME7Logger.exe wrapper (Windows; needs the program path, an `.ecu` and a `.cfg`) or **Native KWP** (K-line over a serial port; needs an `.ecu` and a COM port, the `.cfg` is optional). Native UDS over CAN is MED17-only. *Export CSV* saves the session, and Ctrl+Shift+D starts a demo mode that replays the example logs in `example/med9/logs/`. |
-| **A2L → ECU Generator** | Writes the `.ecu` and `.cfg` files from a DAMOS A2L. See [A2L → ECU Pipeline](../a2l-ecu-pipeline.md). |
+| **Make from an A2L** | Under the Logger's **Variables**: writes the `.ecu` and `.cfg` files from a DAMOS A2L. See [A2L → ECU Pipeline](../a2l-ecu-pipeline.md). |
 | **A2L → XDF Generator** | MED9 only. Generates a TunerPro XDF from MED9.1 A2L CHARACTERISTIC blocks (PowerPC big-endian, no base offset). |
-| **RAM Sniffer** | Finds relocated RAM addresses in another software version's binary. MED9 uses 4-byte addresses and the RAM range `0x7F0000` to `0x7FFFFF`. |
+| **Find addresses in a BIN** | Under the Logger's **Variables**: finds relocated RAM addresses in another software version's binary. MED9 uses 4-byte addresses and the RAM range `0x7F0000` to `0x7FFFFF`. |
 | **Axis Rescaler** | Stable. Paste a map, edit its axes and rescale it (bilinear or monotone cubic interpolation); *Copy to Clipboard* returns the result. It does not write the BIN. |
 
 ## Maps that MxT does not edit on MED9

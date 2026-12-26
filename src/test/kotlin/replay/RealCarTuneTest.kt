@@ -762,13 +762,13 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.throttleRatio() {
             if (pair.platform != "ME7" || !proof.defines("KFVPDKSD")) return
             tab("KFVPDKSD")
-            openView("KFVPDKSD Table")
+            click("kfvpdksd-pill-primary")
             useLogs()
-            waitUntil("$name: a suggested KFVPDKSD", timeoutMillis = LOGS_MS) { exists("kfvpdksd-suggested-cell-11-11") && idle() }
+            waitUntil("$name: a suggested KFVPDKSD", timeoutMillis = LOGS_MS) { exists("kfvpdksd-calculated-cell-11-11") && idle() }
             val table = proof.xdf.tables.first { it.name == "KFVPDKSD" }
             val before = bin()
-            proof.assertShows("KFVPDKSD on opening", table.z, before, cells("kfvpdksd-current"))
-            val shown = cells("kfvpdksd-suggested")
+            proof.assertShows("KFVPDKSD on opening", table.z, before, cells("kfvpdksd-original"))
+            val shown = cells("kfvpdksd-calculated")
             clickText("Write KFVPDKSD", startsWith = true)
             val listed = confirmWrite()
             awaitWritten("kfvpdksd-write-status")
@@ -831,7 +831,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             tab("INTAKE_TEMP")
             useLogs()
             val maps = listOf("FWFTBRTA", "KFTARX", "KFLDRL", "LDIATA")
-            fun offered(map: String) = onAllNodes(hasTestTag("iat-write-$map") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            fun offered(map: String) = onAllNodes(hasText("Write $map to Rev.", substring = true) and hasClickAction() and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             waitUntil("$name: the load in cold air is worked out", timeoutMillis = LOGS_MS) { exists("iat-target-cell-0-0") && idle() }
             val target = cells("iat-target")
             fun header(axis: String, i: Int) = number(textUnder("iat-target-$axis-$i"))
@@ -845,16 +845,18 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
 
             val limits = mutableMapOf<Double, List<String>>()
             for (map in maps) {
-                val view = "iat-view-${listOf("KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA").indexOf(map) + 1}"
                 if (!offered(map)) {
                     assertTrue(map != "KFTARX", "$name: cold air changes nothing: ${textUnder("iat-note")}")
                     if (!proof.defines(map)) continue
-                    click(view)
-                    val reason = textUnder("iat-view-note")
+                    val reason = onAllNodes(
+                        hasTestTag("write-target-reason") and hasAnyAncestor(hasTestTag("iat-band-$map")),
+                        useUnmergedTree = true,
+                    ).fetchSemanticsNodes().singleOrNull()?.config?.getOrNull(SemanticsProperties.Text)
+                        ?.joinToString(" ") { it.text }.orEmpty()
                     println("    $name: $map stays: $reason")
                     assertTrue(reason.startsWith("Unchanged: "), "$name: $map cannot be written, and the page gives the reason '$reason'")
                     if (map == "LDIATA") oracle.noDutyInMildAir(proof.xdf.tables.first { it.name == "KFTARX" }, bin())
-                    if (exists("iat-$map-proposed-cell-0-0")) assertEquals(cells("iat-$map-current"), cells("iat-$map-proposed"), "$name: $map changes and cannot be written")
+                    if (exists("iat-$map-calculated-cell-0-0")) assertEquals(cells("iat-$map-original"), cells("iat-$map-calculated"), "$name: $map changes and cannot be written")
                     continue
                 }
                 if (map == "KFTARX") {
@@ -864,11 +866,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     oracle.coldRequests(proof.xdf.tables.first { it.name == "KFTARX" }, bin(), asked)
                     byTag(Regex("iat-limit-(\\d+)-(\\d+)")).entries.groupBy({ it.key.first.toDouble() }, { it.key.second to it.value }).mapValuesTo(limits) { (_, v) -> v.sortedBy { it.first }.map { it.second } }
                 }
-                click(view)
                 val before = bin()
-                val table = proof.shownTable(map, before, cells("iat-$map-current"))
-                val shown = cells("iat-$map-proposed")
-                press("iat-write-$map")
+                val table = proof.shownTable(map, before, cells("iat-$map-original"))
+                val shown = cells("iat-$map-calculated")
+                clickText("Write $map to Rev.", startsWith = true)
                 confirmWrite()
                 awaitWritten("iat-write-status-$map", "$map written")
                 proof.wrote("Cold air", map, table, before, bin(), shown, direction = 0)
