@@ -1,16 +1,15 @@
 package ui.navigation
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarContext
-import data.project.draft.DraftCar
-import data.project.draft.ParentLogs
 import di.ProvideCarScope
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -18,163 +17,101 @@ import support.TestCarFixture
 import support.onAllNodesWithTagExists
 import ui.theme.MxTTheme
 import java.io.File
-import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+/** What the page of an open car shows while its BIN is being switched, and when the BIN is missing. */
 @OptIn(ExperimentalTestApi::class)
 class CarSectionContentDraftFinishTest {
-    private lateinit var root: File
     private lateinit var fixture: TestCarFixture
     private lateinit var carId: String
-    private lateinit var draftCar: DraftCar
 
     @BeforeTest
     fun setUp() {
-        root = Files.createTempDirectory("car_section_finish_").toFile()
-        val projectRoot = File("").absoluteFile
-        val srcBin = File(projectRoot, "example/me7/bin/8D0907551M-0002.bin")
-        val srcXdf = File(projectRoot, "example/me7/xdf/8D0907551M-20190711.xdf")
-        assertTrue(srcBin.isFile, "Missing public ME7 BIN fixture: ${srcBin.absolutePath}")
-        assertTrue(srcXdf.isFile, "Missing public ME7 XDF fixture: ${srcXdf.absolutePath}")
-        val bin = File(root, srcBin.name).also { srcBin.copyTo(it, overwrite = true) }
-        val xdf = File(root, srcXdf.name).also { srcXdf.copyTo(it, overwrite = true) }
-
-        fixture = TestCarFixture.unconfined()
-        fixture.controller.draftService.parentLogs = ParentLogs.Unavailable
-        val opened = fixture.openCar(
+        fixture = TestCarFixture()
+        carId = fixture.openCar(
             family = EcuPlatform.ME7,
-            bin = bin,
-            xdf = xdf,
-            carName = "me7-finish-race",
+            bin = copyOf("example/me7/bin/8D0907551M-0002.bin"),
+            xdf = copyOf("example/me7/xdf/8D0907551M-20190711.xdf"),
+            carName = "S4",
             openDraft = true,
-        )
-        carId = opened.car.id
-        draftCar = DraftCar(carId, fixture.store.carDir(carId))
+        ).car.id
     }
 
     @AfterTest
-    fun tearDown() {
-        if (::fixture.isInitialized) fixture.close()
-        if (::root.isInitialized) root.deleteRecursively()
+    fun tearDown() = fixture.close()
+
+    private fun copyOf(path: String): File {
+        val source = File(path)
+        assertTrue(source.isFile, "missing fixture ${source.absolutePath}")
+        return source.copyTo(File(fixture.root, source.name))
     }
 
-    @Test
-    fun `deleting draft BIN before workspace switches path keeps calibration page and remembered state alive`() =
-        runComposeUiTest {
-            val nav = NavigationState().apply {
-                syncEcuFamily(EcuPlatform.ME7)
-                syncCar(carId)
-                syncOpen(hasCustomer = true, hasCar = true)
-                openCarSection(CarSection.Calibration(CalibrationGroupId.FUELING))
-                selectStep(CalibrationGroupId.FUELING, CalibrationStepId.FUEL_TRIM)
-            }
-            val openDraftBin = fixture.workspace.state.value.binFile
-            assertTrue(openDraftBin.isFile, "Draft BIN should exist before simulated finish")
-
-            setContent {
-                val activeCar = fixture.store.car(carId)
-                val ctx = CarContext.forCar(activeCar)
-                MxTTheme {
-                    fixture.ProvideKoin {
-                        CompositionLocalProvider(
-                            LocalNavigationState provides nav,
-                            LocalCarContext provides ctx,
-                        ) {
-                            ProvideCarScope(carContext = ctx, scopeKey = "car-$carId") {
-                                CarSectionContent(
-                                    section = CarSection.Calibration(CalibrationGroupId.FUELING),
-                                    car = activeCar,
-                                    nav = nav,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            waitUntil(timeoutMillis = 15_000L) { onAllNodesWithTagExists("step-content") }
-            waitUntil(timeoutMillis = 15_000L) {
-                onAllNodesWithText("Filter settings").fetchSemanticsNodes().isNotEmpty()
-            }
-            assertEquals(0, onAllNodesWithText("Setup Required").fetchSemanticsNodes().size)
-
-            // Expand a section whose open/closed flag lives only in remembered UI state.
-            onNodeWithText("Filter settings").performClick()
-            waitForIdle()
-            assertTrue(
-                onAllNodesWithText("Hide").fetchSemanticsNodes().isNotEmpty() ||
-                    onAllNodesWithText("Min RPM").fetchSemanticsNodes().isNotEmpty(),
-                "Expected Filter settings panel to expand before simulated finish",
-            )
-
-            // Simulate DraftService.finish interleaving on IO:
-            // 1. Register revision (which triggers workspace state updates keeping old draft BIN path).
-            val rev1 = fixture.store.addRevision(carId, "Rev 1", parent = 0, binFile = openDraftBin)
-            // 2. Delete the draft folder before the new revision path arrives in workspace state.
-            assertTrue(openDraftBin.delete(), "Expected draft BIN deletion to succeed")
-            // 3. Cause a workspace state emission while binFile still points to the deleted draft path.
-            fixture.workspace.setVin("WAUZZZ8D0XA000001")
-            waitForIdle()
-
-            // Must NOT tear down the calibration page into Setup Required.
-            assertEquals(
-                0,
-                onAllNodesWithText("Setup Required").fetchSemanticsNodes().size,
-                "CarSectionContent disposed the calibration page during draft finish window",
-            )
-
-            // 4. Switch workspace path to the newly registered revision.
-            fixture.workspace.selectBinFile(rev1.binFile)
-            waitForIdle()
-            assertEquals(0, onAllNodesWithText("Setup Required").fetchSemanticsNodes().size)
-            assertTrue(
-                onAllNodesWithText("Hide").fetchSemanticsNodes().isNotEmpty() ||
-                    onAllNodesWithText("Min RPM").fetchSemanticsNodes().isNotEmpty(),
-                "Expected expanded Filter settings state to survive draft finish path switch",
-            )
-        }
-
-    @Test
-    fun `opening a car whose BIN is missing still shows Setup Required`() = runComposeUiTest {
-        val missingBin = File(root, "does-not-exist.bin")
-        assertFalse(missingBin.exists())
-        fixture.workspace.selectBinFile(missingBin)
-
+    private fun ComposeUiTest.showInjectors() {
         val nav = NavigationState().apply {
             syncEcuFamily(EcuPlatform.ME7)
             syncCar(carId)
             syncOpen(hasCustomer = true, hasCar = true)
             openCarSection(CarSection.Calibration(CalibrationGroupId.FUELING))
+            selectStep(CalibrationGroupId.FUELING, CalibrationStepId.INJECTORS)
         }
-
+        val car = fixture.openCar!!
         setContent {
-            val activeCar = fixture.store.car(carId)
-            val ctx = CarContext.forCar(activeCar)
             MxTTheme {
                 fixture.ProvideKoin {
-                    CompositionLocalProvider(
-                        LocalNavigationState provides nav,
-                        LocalCarContext provides ctx,
-                    ) {
-                        ProvideCarScope(carContext = ctx, scopeKey = "car-$carId") {
-                            CarSectionContent(
-                                section = CarSection.Calibration(CalibrationGroupId.FUELING),
-                                car = activeCar,
-                                nav = nav,
-                            )
+                    CompositionLocalProvider(LocalNavigationState provides nav, LocalCarContext provides CarContext.forCar(car)) {
+                        ProvideCarScope(carContext = CarContext.forCar(car), scopeKey = "car-$carId") {
+                            CarSectionContent(CarSection.Calibration(CalibrationGroupId.FUELING), car, nav)
                         }
                     }
                 }
             }
         }
+    }
 
-        waitUntil(timeoutMillis = 5_000L) {
-            onAllNodesWithText("Setup Required").fetchSemanticsNodes().isNotEmpty()
+    private fun ComposeUiTest.pageShown() =
+        onAllNodesWithText("Apply Fuel Preset").fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.setupRequiredShown() =
+        onAllNodesWithText("Setup Required").fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun `the open page keeps its state when it redraws between a finished draft's removal and the switch to its revision`() =
+        runComposeUiTest {
+            showInjectors()
+            waitUntil(timeoutMillis = 15_000) { pageShown() }
+            // Only the page itself remembers that its blend slider was opened.
+            onNodeWithText("Apply Fuel Preset").performScrollTo().performClick()
+            onNodeWithText("Ethanol Blend", substring = true).performClick()
+            waitForIdle()
+            assertTrue(onAllNodesWithTagExists("krkte-expert-toggle"), "the blend slider is open")
+
+            // Finish runs off the UI thread: it registers the revision, points the car at it and removes the draft.
+            // The page redraws for the first step only after the draft's file is gone.
+            val draftBin = fixture.workspace.state.value.binFile
+            val finished = fixture.store.importRevision(carId, draftBin, "Stage 1", null, onTheCar = false, parent = 0)
+            assertTrue(draftBin.delete(), "the draft's BIN is removed")
+            waitForIdle()
+            fixture.store.updateCar(carId) {
+                it.copy(workingBin = fixture.store.revisionBin(carId, finished.number).absolutePath)
+            }
+            waitForIdle()
+
+            assertTrue(!setupRequiredShown(), "the revision's BIN is there")
+            assertTrue(onAllNodesWithTagExists("krkte-expert-toggle"), "the blend slider is still open")
         }
+
+    @Test
+    fun `a car whose BIN is missing says that Setup is required, and shows the page once a BIN is open`() = runComposeUiTest {
+        val present = fixture.workspace.state.value.binFile
+        fixture.workspace.selectBinFile(File(fixture.root, "gone.bin"))
+        showInjectors()
+        waitUntil(timeoutMillis = 5_000) { setupRequiredShown() }
+
+        fixture.workspace.selectBinFile(present)
+        waitUntil(timeoutMillis = 15_000) { pageShown() }
+        assertTrue(!setupRequiredShown())
     }
 }

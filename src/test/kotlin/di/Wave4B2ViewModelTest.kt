@@ -101,7 +101,12 @@ class Wave4B2ViewModelTest {
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binA, createdAt = Instant.EPOCH))
         )
         val logsRepo = FakeLogSessionRepository().apply {
-            nextOptimizerLogs = EcuLogAdapter.ParsedOptimizerLogs(me7FormatValues = sampleMe7LogValues())
+            // The first ten samples are above the default threshold of 80 % and below one of 100 %.
+            nextOptimizerLogs = EcuLogAdapter.ParsedOptimizerLogs(
+                me7FormatValues = sampleMe7LogValues() + (
+                    Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to List(40) { if (it < 10) 90.0 else 100.0 }
+                )
+            )
         }
         val ws = FakeProjectWorkspaceRepository(
             ProjectWorkspaceState(openCarId = "s4", openCarFamily = EcuPlatform.ME7, binFile = binA)
@@ -165,7 +170,7 @@ class Wave4B2ViewModelTest {
             setup.onKfldimxOverheadChanged("15")
             setup.onMapToleranceChanged("25,5")
             advanceUntilIdle()
-            assertEquals(40, vm.uiState.value.result?.wotEntries?.size, "throttle 100 % meets a threshold of 100")
+            assertEquals(30, vm.uiState.value.result?.wotEntries?.size, "ten samples are below a threshold of 100 %")
             setup.onMinThrottleChanged("80")
             vm.onLdrxnTargetChanged("220")
             vm.onKfurlChanged("0.11")
