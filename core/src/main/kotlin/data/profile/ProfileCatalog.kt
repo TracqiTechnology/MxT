@@ -102,11 +102,7 @@ class ProfileCatalog(
             car: Car,
             defaults: List<ConfigurationProfile>,
             users: List<ConfigurationProfile>,
-        ): ConfigurationProfile? = when (val name = car.profileName) {
-            null -> defaults.firstOrNull { it.ecuPlatform == car.family.name }
-            Car.NO_PROFILE -> null
-            else -> (defaults + users).firstOrNull { it.name == name && it.ecuPlatform == car.family.name }
-        }
+        ): ConfigurationProfile? = car.profileFrom(defaults, users)
 
         /**
          * Resolves a profile [ref] against [tableDefs] using 5-tier Bosch-aware matching.

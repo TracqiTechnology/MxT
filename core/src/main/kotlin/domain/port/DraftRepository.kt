@@ -35,6 +35,7 @@ interface DraftRepository {
     fun open(car: DraftCar): Draft?
     fun finish(car: DraftCar, name: String): DraftRevision
     fun discard(car: DraftCar): Draft?
+    fun discardUnreadable(carId: String): Boolean = false
     fun markFlashed(car: DraftCar, number: Int, on: LocalDate = LocalDate.now())
     fun lockedReason(file: File): String?
 

@@ -57,7 +57,7 @@ You need the car's stock BIN. A definition file for it (XDF, WinOLS KP or A2L) i
 2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **Rev. 0**, starts draft Rev. 1 and opens **Fueling**. If it needs a definition, add one from **Revisions**. Your own file is never changed.
 3. In a tool's logs bar choose **Import logs into Rev. 0…**. To record using **Logger**, mark Rev. 0 on the car first.
 4. Work through the groups in the rail (**Fueling**, **Air Model**, **Torque & Timing**, **Boost**). Write buttons such as **Write KFMIOP + KFMIRL to Rev. 1** target the draft.
-5. **Finish Rev. 1**, then **Export…** in its row on **Revisions** to get the BIN to flash. After flashing, choose **Mark Rev. 1 flashed** so that new recordings are filed on Rev. 1.
+5. **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to get the BIN to flash. After flashing, choose **Mark Rev. 1 flashed** so that new recordings are filed on Rev. 1.
 
 <table>
   <tr>
@@ -145,7 +145,7 @@ Tools that read logs show a logs bar, for example *3 logs from Rev. 0*, with **C
   </tr>
 </table>
 
-On ME7, the chip in the draft bar shows the BIN's checksums, for example **CS 68/68 OK** on the 551M. MxT recalculates them on each write to a supported ME7 BIN; if they are ever wrong, **Fix CS** repairs them. For MED17, MED9 and Motronic, MxT does not update checksums: let your flashing tool correct them.
+On ME7, the draft bar shows the BIN's checksums: **Checksums OK**, or for example **2 of 68 checksums to fix · Fix**. MxT recalculates them on each write to a supported ME7 BIN; if they are ever wrong, **Fix** repairs them. For MED17, MED9 and Motronic, MxT does not update checksums: let your flashing tool correct them.
 
 ### 5. Optimize from WOT logs
 
@@ -173,7 +173,7 @@ Choose **Finish Rev. 1** and name the revision. It is frozen from then on, and t
 
 <img src="/documentation/images/workflow/me7-finish.png" alt="Finish Rev. 1: name the revision; ME7 checksums valid">
 
-**Export…** in the Rev. 1 row saves a copy of the BIN to flash with your own tool. Once it is on the car, choose **Mark Rev. 1 flashed**, so that the Logger files new logs on Rev. 1. Then **Create draft from Rev. 1** to start another pass.
+**Export Rev. 1…** in the Rev. 1 row saves a copy of the BIN to flash with your own tool. Once it is on the car, choose **Mark Rev. 1 flashed**, so that the Logger files new logs on Rev. 1. Then **Create draft from Rev. 1** to start another pass.
 
 <img src="/documentation/images/workflow/me7-revisions.png" alt="Revisions: Rev. 1 finished from Rev. 0, with Rev. 0 still locked">
 
@@ -269,7 +269,7 @@ The **Tools** rail item contains **Axis Rescaler** (move a pasted map onto new a
 
 - **Load Files** shows the car's BIN and its XDF, A2L and WinOLS KP files.
 - **Quick Setup** applies the map and log-header assignments bundled in a profile.
-- **Map Definitions** lists each map a tool needs and the definition assigned to it. Many XDFs define the same map several times in different units. ***Pay attention to the units!*** Picking the wrong one is the most common setup mistake, and MxT cannot save you from it. [Unit assumptions](#unit-assumptions) lists what MxT expects.
+- **Maps in the definition** lists each map a tool needs and the definition assigned to it. Many XDFs define the same map several times in different units. ***Pay attention to the units!*** Picking the wrong one is the most common setup mistake, and MxT cannot save you from it. [Unit assumptions](#unit-assumptions) lists what MxT expects.
 - **Log Headers** maps MxT's signals to the column names in your logs. Dyno Spectrum (DS1) logs are detected automatically and need no header setup.
 
 **Fueling**, **Air Model**, **Torque & Timing**, **Boost** and **Simulate** require a BIN and a loaded definition. Assign any missing map in **Setup** before using the affected calculator.
@@ -295,9 +295,9 @@ MxT uses a three-tier stability system. The app displays badges on affected feat
 | *No logs selected* | Choose **Change logs** in the same bar and tick the logs to read. |
 | A tool says it reads none of the revision's logs | The logs are of a kind that tool does not read. The message names the kinds it does. |
 | *No revision is marked as on the car* in the Logger | Open **Revisions** and choose **Mark on the car** on the revision that is flashed. |
-| **CS … bad** in the draft bar (ME7) | Choose **Fix CS**. |
+| **… checksums to fix** in the draft bar (ME7) | Choose **Fix**. |
 | *ME7 checksums NOT auto-updated* | MxT could not update this image's checksums and says why. Run ME7Sum on the exported BIN before flashing. |
-| A map shows values that make no sense | Check its definition and units in **Setup → Map Definitions**. |
+| A map shows values that make no sense | Check its definition and units in **Setup → Maps in the definition**. |
 | Windows says *"Windows protected your PC"* | **More info → Run anyway**. Builds are unsigned for now. |
 | *"A Java Exception has occurred"* when starting the `.jar` | Your Java is older than 17. Use the native package instead. |
 
@@ -441,7 +441,7 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 <details>
 <summary>The units MxT expects from each map definition</summary>
 
-In **Setup → Map Definitions** you tell MxT what definition you want to use for *all* fields, unless a profile has already assigned them. This is necessary because many XDF files have multiple definitions for the same map using different units. ***Pay attention to the units!*** Seriously — picking the wrong unit definition is the single most common setup mistake, and MxT cannot save you from it.
+In **Setup → Maps in the definition** you tell MxT what definition you want to use for *all* fields, unless a profile has already assigned them. This is necessary because many XDF files have multiple definitions for the same map using different units. ***Pay attention to the units!*** Seriously — picking the wrong unit definition is the single most common setup mistake, and MxT cannot save you from it.
 
 MxT makes the following assumptions about units:
 

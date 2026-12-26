@@ -125,6 +125,11 @@ data class Car(
      * "No profile" explicitly, so nothing is auto-applied.
      */
     val profileName: String? = null,
+    /**
+     * Which of two profiles of one name [profileName] means: [BUNDLED_PROFILE] or [USER_PROFILE] (#331). null =
+     * not recorded (no profile, or a car saved before this was kept), and the bundled one of the name is taken.
+     */
+    val profileSource: String? = null,
     /** Only when detected from the BIN. */
     val partNumber: String? = null,
     /** Typed in the car's Setup; trimmed and upper-cased, never validated. null = none entered. */
@@ -149,9 +154,30 @@ data class Car(
      */
     val copyNoticePending: Boolean = false,
 ) {
+    /** The profile recorded on this car among [bundled] and [users]; the family's first bundled one when none is. */
+    fun profileFrom(
+        bundled: List<data.profile.ConfigurationProfile>,
+        users: List<data.profile.ConfigurationProfile>,
+    ): data.profile.ConfigurationProfile? = when (profileName) {
+        null -> bundled.firstOrNull { it.ecuPlatform == family.name }
+        NO_PROFILE -> null
+        else -> when (profileSource) {
+            BUNDLED_PROFILE -> bundled
+            USER_PROFILE -> users
+            else -> bundled + users
+        }.firstOrNull { it.name == profileName && it.ecuPlatform == family.name }
+    }
+
     companion object {
         /** [profileName] of a car whose user chose "No profile". */
         const val NO_PROFILE = ""
+
+        const val BUNDLED_PROFILE = "bundled"
+        const val USER_PROFILE = "user"
+
+        /** The [profileSource] to record for [profile], given the [bundled] ones. */
+        fun sourceOf(profile: data.profile.ConfigurationProfile, bundled: List<data.profile.ConfigurationProfile>): String =
+            if (profile in bundled) BUNDLED_PROFILE else USER_PROFILE
 
         /** Synthetic ID used when projecting legacy cars whose [definitionLibrary] is empty. */
         const val LEGACY_DEFINITION_ID = "default"

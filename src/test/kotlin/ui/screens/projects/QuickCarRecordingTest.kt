@@ -75,7 +75,7 @@ class QuickCarRecordingTest {
             )
             override fun startCarFromBin(
                 bin: File, name: String, family: EcuPlatform, definitions: CarDefinitions,
-                profileName: String?, partNumber: String?, setup: CarSetup,
+                profileName: String?, partNumber: String?, setup: CarSetup, profileSource: String?,
             ): Car { binCars += name; return car(name) }
             override fun inspectLog(log: File) = LogGuess(
                 LogFacts(kind = LogKind.MXT_LOGGER_CSV, rows = 10, signals = listOf("nmot")), listOf(EcuPlatform.ME7),

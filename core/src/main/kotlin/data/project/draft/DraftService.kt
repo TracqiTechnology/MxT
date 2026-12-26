@@ -73,8 +73,16 @@ class StoreBackedDraftProjects(
         store.setActiveRevision(carId, number)
     }
 
-    override fun addRevision(carId: String, name: String, parent: Int, bin: File): DraftRevision {
+    override fun addRevision(carId: String, name: String, parent: Int, bin: File): DraftRevision =
+        addRevision(carId, name, parent, bin, definitionId = null)
+
+    override fun addRevision(carId: String, name: String, parent: Int, bin: File, definitionId: String?): DraftRevision {
         val car = carOrNull(carId)
+        // With the draft open the definition in use is its own, and what the tuner sees (a draft from before choices
+        // were recorded included). Otherwise the one in use is the viewed revision's, and draft.json has the draft's.
+        val draftIsOpen = car?.workingBin?.takeIf { it.isNotEmpty() }
+            ?.let { runCatching { File(it).canonicalFile == bin.canonicalFile }.getOrDefault(false) } ?: false
+        val drafted = car?.effectiveLibrary().orEmpty().firstOrNull { it.id == definitionId }?.takeUnless { draftIsOpen }
         val activeNorm = car?.definitions?.normalized()
         val activeDefId = if (car != null && activeNorm != null && activeNorm.hasDefinitionSource) {
             car.definitionLibrary.firstOrNull { it.definitions.normalized() == activeNorm }?.id
@@ -89,8 +97,18 @@ class StoreBackedDraftProjects(
             flashedOn = null,
             onTheCar = false,
             parent = parent,
-            definitionId = activeDefId,
+            definitionId = drafted?.id ?: activeDefId,
         )
+        // The new revision is about to be the open BIN, so its definition is the one in use. Done on the store,
+        // because the headless agent has no screen to apply it through.
+        if (drafted != null) {
+            store.updateCar(carId) {
+                it.copy(
+                    definitions = drafted.definitions,
+                    setup = it.setup.copy(maps = drafted.maps, kfzwSwitchMaps = drafted.kfzwSwitchMaps),
+                )
+            }
+        }
         return revision(carId, added)
     }
 
@@ -101,6 +119,10 @@ class StoreBackedDraftProjects(
 
     override fun draftStarting(carId: String, parent: Int) {
         store.startDraftHack5120(carId, parent)
+    }
+
+    override fun clearDraftHack5120(carId: String) {
+        store.updateCar(carId) { it.copy(draftHack5120 = null) }
     }
 
     override fun setWorkingBin(carId: String, bin: File) {
@@ -152,7 +174,7 @@ class DraftService(
 ) : Closeable {
 
     companion object {
-        private const val DRAFT_DIR = "draft"
+        internal const val DRAFT_DIR = "draft"
         private const val DRAFT_JSON = "draft.json"
         private const val DELETE_BUDGET_MS = 1_000L
         private const val DELETE_RETRY_MS = 25L
@@ -189,7 +211,7 @@ class DraftService(
         refresh()
     }
 
-    private fun refresh() {
+    internal fun refresh() {
         tick.value = tick.value + 1
     }
 
@@ -388,6 +410,19 @@ class DraftService(
         return draft
     }
 
+    /**
+     * Records [definitionId] as the open draft's definition, so reopening or finishing it keeps it. Writes nothing and
+     * returns false unless the draft is Open: [removeAttempt] knows the folder it is removing by draft.json's text.
+     * The caller refreshes.
+     */
+    internal fun recordDefinition(car: DraftCar, definitionId: String?): Boolean = folderLock.withLock {
+        if (stateOf(car) !is DraftState.Open) return false
+        val dir = File(car.dir, DRAFT_DIR)
+        val draft = json.decodeFromString<DraftJson>(readText(File(dir, DRAFT_JSON)))
+        writeJson(dir, draft.copy(definitionId = definitionId))
+        true
+    }
+
     fun finish(car: DraftCar, name: String): DraftRevision {
         if (name.isBlank()) throw DraftRefused("Name the revision to finish it")
         val draft = when (val s = stateOf(car)) {
@@ -396,7 +431,7 @@ class DraftService(
             is DraftState.Lost -> throw DraftRefused(s.reason)
             DraftState.None -> throw DraftRefused("This car has no draft to finish")
         }
-        val registered = projects.value.addRevision(car.id, name.trim(), draft.parent, draft.binFile)
+        val registered = projects.value.addRevision(car.id, name.trim(), draft.parent, draft.binFile, draft.definitionId)
         folderLock.withLock {
             runCatching { File(File(car.dir, DRAFT_DIR), FINISHED_MARKER).writeText(registered.number.toString()) }
         }
@@ -429,6 +464,59 @@ class DraftService(
         projects.value.changed()
         refresh()
         return draft
+    }
+
+    /**
+     * Explicitly discards an unreadable/corrupt draft folder (`DraftState.Unreadable`) after user
+     * confirmation (#271). Clears read-only flags on any files in `<carDir>/draft/`, removes the
+     * folder, clears `draftHack5120`, restores the working BIN to the car's active/on-car/latest
+     * revision, and refreshes draft state. Returns `false` if the car is not in `Unreadable` state.
+     */
+    fun discardUnreadable(car: DraftCar): Boolean {
+        if (stateOf(car) !is DraftState.Unreadable) return false
+        val dir = File(car.dir, DRAFT_DIR)
+        if (!forceRemoveDraftDir(dir)) return false
+        projects.value.clearDraftHack5120(car.id)
+        val fallback = resolvedActiveRevision(car)
+        if (fallback != null) {
+            val targetDefId = projects.value.definitionIdForRevision(car.id, fallback.number)
+            projects.value.applyDefinition(car.id, targetDefId)
+            projects.value.setWorkingBin(car.id, fallback.binFile)
+            pointOpenBinAt(car, fallback.binFile)
+        }
+        projects.value.changed()
+        refresh()
+        return true
+    }
+
+    fun discardUnreadable(carId: String): Boolean =
+        projects.value.car(carId)?.let(::discardUnreadable) ?: false
+
+    private fun resolvedActiveRevision(car: DraftCar): DraftRevision? {
+        val revisions = projects.value.revisions(car.id)
+        val active = projects.value.activeRevision(car.id)
+        val onCar = projects.value.onTheCar(car.id)
+        return active?.let { n -> revisions.firstOrNull { it.number == n } }
+            ?: onCar?.let { n -> revisions.firstOrNull { it.number == n } }
+            ?: revisions.maxByOrNull { it.number }
+    }
+
+    private fun forceRemoveDraftDir(dir: File): Boolean = folderLock.withLock {
+        if (!dir.exists()) return@withLock true
+        val jsonFile = File(dir, DRAFT_JSON)
+        if (jsonFile.exists()) {
+            jsonFile.setWritable(true)
+            if (!jsonFile.delete()) return@withLock false
+        }
+        dir.walkBottomUp()
+            .filter { it != dir }
+            .forEach { f ->
+                f.setWritable(true)
+                f.delete()
+            }
+        dir.setWritable(true)
+        dir.delete()
+        !jsonFile.exists()
     }
 
     private fun removeDraftDir(dir: File) {

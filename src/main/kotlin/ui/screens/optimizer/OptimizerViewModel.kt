@@ -82,11 +82,8 @@ data class OptimizerUiState(
     val kfurlDefinedTwice: Boolean = false,
     val unassignedMaps: List<SignalChain.MapKey> = emptyList(),
     val blockingMaps: List<SignalChain.MapKey> = emptyList(),
-    // Editable parameter inputs
-    val toleranceMbarText: String = "30.0",
+    // Editable parameter inputs (MAP tolerance, KFLDIMX overhead, and min throttle live in Setup)
     val ldrxnTargetText: String = "191.0",
-    val kfldimxOverheadText: String = "8.0",
-    val minThrottleAngleText: String = "80.0",
     val kfurlText: String = "0.106",
     val invertThroughKfldrl: Boolean = false,
     val boostControlMode: OptimizerCalculator.BoostControlMode = OptimizerCalculator.BoostControlMode.AUTO,
@@ -139,7 +136,6 @@ class OptimizerViewModel(
     )
     private val stateLock = Any()
 
-    private var savedSettings: OptimizerSettings = session.settings.loadOptimizerSettings()
     private var toolLogsInput: OptimizerToolLogsInput? = null
     private var toolLogsReady = false
 
@@ -153,14 +149,13 @@ class OptimizerViewModel(
     private var analysisJob: Job? = null
 
     private val _uiState = MutableStateFlow(
-        OptimizerUiState(
-            platform = currentPlatform(),
-            toleranceMbarText = savedSettings.mapToleranceMbar.toString(),
-            ldrxnTargetText = savedSettings.ldrxnTarget.toString(),
-            kfldimxOverheadText = savedSettings.kfldimxOverheadPercent.toString(),
-            minThrottleAngleText = savedSettings.minThrottleAngle.toString(),
-            kfurlText = savedSettings.kfurl.toString()
-        )
+        session.settings.loadOptimizerSettings().let { initial ->
+            OptimizerUiState(
+                platform = currentPlatform(),
+                ldrxnTargetText = initial.ldrxnTarget.toString(),
+                kfurlText = initial.kfurl.toString()
+            )
+        }
     )
     val uiState: StateFlow<OptimizerUiState> = _uiState.asStateFlow()
 
@@ -178,6 +173,9 @@ class OptimizerViewModel(
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.dualInjectionSettings.collect { recomputeAndMaybeAnalyze() }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.optimizerSettings.collect { recomputeAndMaybeAnalyze() }
         }
     }
 
@@ -217,52 +215,12 @@ class OptimizerViewModel(
         }
     }
 
-    fun onToleranceMbarChanged(text: String) {
-        var toSave: OptimizerSettings? = null
-        synchronized(stateLock) {
-            _uiState.update { it.copy(toleranceMbarText = text) }
-            text.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { v ->
-                savedSettings = savedSettings.copy(mapToleranceMbar = v)
-                toSave = savedSettings
-            }
-        }
-        toSave?.let { session.settings.saveOptimizerSettings(it) }
-        recomputeAndMaybeAnalyze()
-    }
-
     fun onLdrxnTargetChanged(text: String) {
         var toSave: OptimizerSettings? = null
         synchronized(stateLock) {
             _uiState.update { it.copy(ldrxnTargetText = text) }
-            text.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { v ->
-                savedSettings = savedSettings.copy(ldrxnTarget = v)
-                toSave = savedSettings
-            }
-        }
-        toSave?.let { session.settings.saveOptimizerSettings(it) }
-        recomputeAndMaybeAnalyze()
-    }
-
-    fun onKfldimxOverheadChanged(text: String) {
-        var toSave: OptimizerSettings? = null
-        synchronized(stateLock) {
-            _uiState.update { it.copy(kfldimxOverheadText = text) }
-            text.parseDecimalOrNull()?.takeIf { it >= 0.0 }?.let { v ->
-                savedSettings = savedSettings.copy(kfldimxOverheadPercent = v)
-                toSave = savedSettings
-            }
-        }
-        toSave?.let { session.settings.saveOptimizerSettings(it) }
-        recomputeAndMaybeAnalyze()
-    }
-
-    fun onMinThrottleAngleChanged(text: String) {
-        var toSave: OptimizerSettings? = null
-        synchronized(stateLock) {
-            _uiState.update { it.copy(minThrottleAngleText = text) }
-            text.parseDecimalOrNull()?.takeIf { it in 0.0..100.0 }?.let { v ->
-                savedSettings = savedSettings.copy(minThrottleAngle = v)
-                toSave = savedSettings
+            text.parseDecimalOrNull()?.takeIf { it.isFinite() && it > 0.0 }?.let { v ->
+                toSave = session.settings.loadOptimizerSettings().copy(ldrxnTarget = v)
             }
         }
         toSave?.let { session.settings.saveOptimizerSettings(it) }
@@ -273,9 +231,8 @@ class OptimizerViewModel(
         var toSave: OptimizerSettings? = null
         synchronized(stateLock) {
             _uiState.update { it.copy(kfurlText = text) }
-            text.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { v ->
-                savedSettings = savedSettings.copy(kfurl = v)
-                toSave = savedSettings
+            text.parseDecimalOrNull()?.takeIf { it.isFinite() && it > 0.0 }?.let { v ->
+                toSave = session.settings.loadOptimizerSettings().copy(kfurl = v)
             }
         }
         toSave?.let { session.settings.saveOptimizerSettings(it) }
@@ -516,28 +473,26 @@ class OptimizerViewModel(
                 nextShowProgress = false
             }
 
+            val currentSettings = session.settings.optimizerSettings.value
+
             // Auto-populate KFURL from BIN on first load (matches original LaunchedEffect(autoKfurl))
             var nextKfurlText = prev.kfurlText
             if (autoKfurl != lastAutoKfurl) {
                 lastAutoKfurl = autoKfurl
                 if (autoKfurl != null && autoKfurl.isFinite() && autoKfurl > 0.0 && nextKfurlText == "0.106") {
                     nextKfurlText = String.format(Locale.ROOT, "%.4f", autoKfurl)
-                    savedSettings = savedSettings.copy(kfurl = autoKfurl)
-                    settingsToSave = savedSettings
+                    settingsToSave = currentSettings.copy(kfurl = autoKfurl)
                 }
             }
 
             val params = OptimizerParamValues(
-                toleranceMbar = prev.toleranceMbarText.parseDecimalOrNull()?.takeIf { it > 0.0 }
-                    ?: savedSettings.mapToleranceMbar,
-                ldrxnTarget = prev.ldrxnTargetText.parseDecimalOrNull()?.takeIf { it > 0.0 }
-                    ?: savedSettings.ldrxnTarget,
-                kfldimxOverhead = prev.kfldimxOverheadText.parseDecimalOrNull()?.takeIf { it >= 0.0 }
-                    ?: savedSettings.kfldimxOverheadPercent,
-                minThrottleAngle = prev.minThrottleAngleText.parseDecimalOrNull()?.takeIf { it in 0.0..100.0 }
-                    ?: savedSettings.minThrottleAngle,
-                kfurl = nextKfurlText.parseDecimalOrNull()?.takeIf { it > 0.0 }
-                    ?: savedSettings.kfurl
+                toleranceMbar = currentSettings.mapToleranceMbar,
+                ldrxnTarget = prev.ldrxnTargetText.parseDecimalOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+                    ?: currentSettings.ldrxnTarget,
+                kfldimxOverhead = currentSettings.kfldimxOverheadPercent,
+                minThrottleAngle = currentSettings.minThrottleAngle,
+                kfurl = nextKfurlText.parseDecimalOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+                    ?: (settingsToSave?.kfurl ?: currentSettings.kfurl)
             )
 
             val isAdaptiveVe = ecuModule.physics.usesAdaptiveVeModel

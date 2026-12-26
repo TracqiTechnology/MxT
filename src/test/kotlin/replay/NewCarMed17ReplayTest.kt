@@ -86,7 +86,7 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.calibration.selectedMapAssignments()[CalibrationMapSlot.KFMIOP.storageKey]?.title == "Opt eng tq"
             }
-            assertEquals(xdfSource.name, text("config-file-name-xdf"))
+            assertEquals(xdfSource.name, text(setupFileNameTag("xdf")))
 
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5500.00" }.getOrDefault(false) }

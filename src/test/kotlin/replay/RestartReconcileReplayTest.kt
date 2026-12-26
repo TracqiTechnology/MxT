@@ -77,8 +77,8 @@ class RestartReconcileReplayTest : ProjectReplayTest() {
         app(FakeFileChooser()) {
             assertText("revisions-title", "Test car 551M")
             openSection("Setup")
-            assertEquals(xdf.name, text("config-file-name-xdf"))
-            assertEquals(bin.name, text("config-file-name-bin"))
+            assertEquals(xdf.name, text(setupFileNameTag("xdf")))
+            assertEquals(bin.name, text(setupFileNameTag("bin")))
         }
     }
 
