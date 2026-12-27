@@ -223,7 +223,8 @@ class FuelTrimStretchedAxisTest {
     /**
      * The trim of the cell at [row], [column] on the new axes, from the log's columns: the mean of fr_w × fra_w over
      * the samples around it, each weighted by how near it is. Holds only for a cell all of whose samples are closed
-     * loop at stoichiometry and within the outlier tolerance of each other; both are asserted.
+     * loop at stoichiometry and within the outlier tolerance of each other; both are asserted. As the analysis does,
+     * it leaves out a row the engine speed reached faster than 1000 rpm/s; this log writes milliseconds under Time(s).
      */
     private fun trimAt(log: File, rpm: List<Double>, load: List<Double>, row: Int, column: Int): Double {
         val lines = log.readLines()
@@ -231,6 +232,7 @@ class FuelTrimStretchedAxisTest {
         fun column(signal: String) = header.indexOfFirst { "($signal)" in it }
         val (nmot, rl) = column("nmot_w") to column("rl_w")
         val (fr, fra, lambda) = Triple(column("frm_w"), column("fra_w"), column("lamsbg_w"))
+        val time = header.indexOf("Time(s)")
         fun weight(axis: List<Double>, value: Double, index: Int): Double {
             val (at, t) = place(axis, value)
             return when (index) {
@@ -239,9 +241,14 @@ class FuelTrimStretchedAxisTest {
                 else -> 0.0
             }
         }
-        val samples = lines.drop(2).mapNotNull { line ->
-            val values = line.split(",")
-            if (values.size <= maxOf(nmot, rl, fr, fra, lambda)) return@mapNotNull null
+        val rows = lines.drop(2).map { it.split(",") }.filter { it.size > maxOf(time, nmot, rl, fr, fra, lambda) }
+        val samples = rows.indices.mapNotNull { i ->
+            val values = rows[i]
+            if (i > 0) {
+                val seconds = (values[time].toDouble() - rows[i - 1][time].toDouble()) / 1000
+                val moved = abs(values[nmot].toDouble() - rows[i - 1][nmot].toDouble())
+                if (seconds > 0 && moved / seconds > 1000) return@mapNotNull null
+            }
             val w = weight(rpm, values[nmot].toDouble(), row) * weight(load, values[rl].toDouble(), column)
             if (w <= 1e-9) return@mapNotNull null
             assertTrue(abs(values[lambda].toDouble() - 1.0) < 0.02, "a sample of the cell is not at stoichiometry")
@@ -312,7 +319,7 @@ class FuelTrimStretchedAxisTest {
             val table = viewModel.uiState.value.rkwPair!!.first
             val load = axis(corrected, table.xAxis!!)
             val rpm = axis(corrected, table.yAxis!!)
-            listOf(7 to 7, 8 to 8).forEach { (row, column) ->
+            listOf(7 to 7, 10 to 8).forEach { (row, column) ->
                 assertTrue(load[column] !in axis(stock, table.xAxis!!), "($row,$column) is on a new load breakpoint")
                 val trim = trimAt(log, rpm, load, row, column)
                 val expected = carried(table, corrected, row, column) * (1 + trim / 100)
