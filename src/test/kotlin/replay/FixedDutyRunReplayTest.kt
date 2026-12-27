@@ -31,6 +31,7 @@ import di.rememberLdrpidViewModel
 import domain.port.BinWriteOutcome
 import support.runReplayUiTest
 import ui.components.LocalFileChooser
+import ui.screens.ldrpid.BoostMap
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.theme.MxTTheme
@@ -133,6 +134,15 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             onNodeWithText("KFDLULS").performClick()
             onNodeWithTag("ldrpid-kfdluls-calculated-root").assertIsDisplayed()
             capture("kfdluls-dark")
+            onNodeWithText("Write 3 maps to Rev. 3").performClick()
+            val uncommitted = finish.binFile.readBytes()
+            val changedBatch = runOnIdle {
+                viewModel.tick(BoostMap.KFLDIMX, false)
+                viewModel.confirmSweepWrite()
+            }
+            assertEquals(BinWriteOutcome.Error("The page changed while the question was open. Nothing was written."), changedBatch)
+            assertContentEquals(uncommitted, finish.binFile.readBytes())
+            runOnIdle { viewModel.tick(BoostMap.KFLDIMX, true) }
             onNodeWithText("Write 3 maps to Rev. 3").performClick()
             onNode(hasText("Yes") or hasText("Write anyway")).performClick()
             val finalBytes = finish.binFile.readBytes()

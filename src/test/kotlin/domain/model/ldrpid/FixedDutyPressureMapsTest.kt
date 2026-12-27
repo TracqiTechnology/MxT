@@ -21,6 +21,10 @@ class FixedDutyPressureMapsTest {
         assertEquals(listOf(400.0, 500.0), change.table.zAxis.single().toList())
         assertEquals(350.0, change.beforeHpa)
         assertEquals(400.0, change.afterHpa)
+        val repeat = assertNotNull(
+            OverboostCut.forRun(10, measured, arrayOf(intArrayOf(3, 3)), request, sweep, original, change.table) { it }
+        )
+        assertEquals(listOf(350.0, 500.0), repeat.table.zAxis.single().toList())
         assertNull(OverboostCut.forRun(0, measured, arrayOf(intArrayOf(3, 3)), request, sweep, original) {
             error("A baseline run never needs a raised cut")
         })

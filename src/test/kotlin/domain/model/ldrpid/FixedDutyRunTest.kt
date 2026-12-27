@@ -2,9 +2,12 @@ package domain.model.ldrpid
 
 import data.parser.bin.BinParser
 import data.parser.xdf.XdfParser
+import data.writer.BinWriter
 import domain.math.map.Map3d
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -12,9 +15,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FixedDutyRunTest {
+    private val bin = File("example/me7/bin/8D0907551M-0002.bin")
     private val tables by lazy {
         val xdf = File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")
-        val bin = File("example/me7/bin/8D0907551M-0002.bin")
         assertTrue(xdf.isFile && bin.isFile, "The public 551M definition and stock BIN are required")
         val definitions = xdf.inputStream().use { XdfParser.parseToList(it).second }
         bin.inputStream().use { BinParser.parseToList(it, definitions) }
@@ -48,6 +51,23 @@ class FixedDutyRunTest {
     }
 
     @Test
+    fun `every offered sweep step on the stock map can be planned`() {
+        val dutyAxis = Array(20) { it * 5.0 }
+        val measured = intArrayOf(3, 3, 3)
+        for (reach in -5..50 step 5) {
+            val runs = (0..reach step 5).associateWith { measured }
+            for (olderDuty in 10..60 step 5) {
+                val older = IntArray(dutyAxis.size).also { it[olderDuty / 5] = 3 }
+                val state = FixedDutySweep.of(runs, older, dutyAxis)
+                if (state.complete) continue
+                for (duty in state.lo..state.hi step 5) {
+                    assertIs<FixedDutyRun.RunPlan.Write>(FixedDutyRun.plan(duty, state, maps) { null })
+                }
+            }
+        }
+    }
+
+    @Test
     fun `zero duty plan holds every cell and leaves the cut out of the batch`() {
         val plan = assertIs<FixedDutyRun.RunPlan.Write>(
             FixedDutyRun.plan(0, sweep(-1), maps, cutChange = { error("Computed a cut for 0 %") }) { null }
@@ -64,6 +84,33 @@ class FixedDutyRunTest {
     fun `validation refusal is returned for the whole batch`() {
         val refusal = FixedDutyRun.plan(10, sweep(0), maps) { "Refusing to write 'KFLDRL'. Value outside range." }
         assertEquals("Refusing to write 'KFLDRL'. Value outside range.", assertIs<FixedDutyRun.RunPlan.Refused>(refusal).reason)
+    }
+
+    @Test
+    fun `an unstorable predicted cut refuses the batch without changing the BIN`() {
+        val cut = assertNotNull(maps.cut).table
+        val measured = Map3d(arrayOf(0.0, 10.0), arrayOf(3000.0), arrayOf(arrayOf(2100.0, 2500.0)))
+        val sweep = FixedDutySweep.State(10, 50, false, listOf(0, 10), mapOf(0 to 0, 10 to 1), 15, 20, 20)
+        val request = listOf(BoostTracking.Row(3000.0, 200.0, null, 1000.0))
+        val draft = Files.createTempFile("fixed-duty-cut", ".bin").toFile()
+        try {
+            val before = bin.readBytes()
+            draft.writeBytes(before)
+            val result = FixedDutyRun.plan(20, sweep, maps, cutChange = {
+                val change = assertNotNull(OverboostCut.forRun(
+                    20, measured, arrayOf(intArrayOf(3, 3)), request, sweep, cut.second
+                ) { BinWriter.storedValue(cut.first.zAxis, it) })
+                // 2900 hPa predicted - 200 hPa requested + 150 hPa margin = 2850 hPa.
+                assertEquals(2850.0, change.afterHpa)
+                change
+            }) { batch ->
+                runCatching { BinWriter.checkBatch(draft, batch, tables.map { it.first }) }.exceptionOrNull()?.message
+            }
+            assertTrue(assertIs<FixedDutyRun.RunPlan.Refused>(result).reason.contains("KFDLULS"))
+            assertContentEquals(before, draft.readBytes())
+        } finally {
+            Files.deleteIfExists(draft.toPath())
+        }
     }
 
     @Test
