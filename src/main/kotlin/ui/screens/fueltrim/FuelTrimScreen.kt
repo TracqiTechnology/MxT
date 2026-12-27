@@ -34,6 +34,7 @@ import ui.components.tq.Plate
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqButtonSize
+import ui.components.tq.TqLink
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqViewPills
 import ui.screens.dualinjection.DialogField
@@ -64,6 +65,7 @@ private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
 fun FuelTrimScreen(
     viewModel: FuelTrimViewModel? = null,
     onOpenSetup: (() -> Unit)? = null,
+    onOpenRange: (() -> Unit)? = null,
 ) {
     val vm = viewModel ?: rememberFuelTrimViewModel()
     val state by vm.uiState.collectAsState()
@@ -123,6 +125,7 @@ fun FuelTrimScreen(
                         ?: "The selected tables are erased flash".takeIf { tables == 0 && state.selectedTables.isNotEmpty() && state.baseProblem == null && state.trimResult != null },
                     status = state.writeOutcome.toWriteStatus(),
                     modifier = Modifier.testTag("fuel-trim-write-band"),
+                    controls = { state.loadAxisTheLogsRunPast?.let { if (onOpenRange != null) AxisEndNote(it, onOpenRange) } },
                     options = {
                         ChangedCells(state)
                         if (state.bulkApplyRunning) {
@@ -279,6 +282,26 @@ fun FuelTrimScreen(
                 FuelTrimAnalysisDetails(state)
             }
         }
+    }
+}
+
+/** The rk_w load axis ends below what the logs reached; Range stretches it. */
+private val FuelTrimUiState.loadAxisTheLogsRunPast: Double?
+    get() {
+        val top = rkwPair?.second?.xAxis?.lastOrNull() ?: return null
+        val logged = loadedLogData?.get(Med17LogFileContract.Header.ENGINE_LOAD_HEADER).orEmpty()
+        return top.takeIf { logged.any { it > top } }
+    }
+
+@Composable
+private fun AxisEndNote(top: Double, onOpenRange: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Load axis ends at ${CellReason.plain(top)} %",
+            style = TqTheme.typography.bodySmall, color = TqTheme.colors.warn,
+            modifier = Modifier.testTag("fuel-trim-axis-end"),
+        )
+        TqLink("Open Range", onClick = onOpenRange, modifier = Modifier.testTag("fuel-trim-open-range"))
     }
 }
 

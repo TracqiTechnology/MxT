@@ -49,6 +49,7 @@ import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
+import ui.screens.range.RangeViewModel
 import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
@@ -180,6 +181,10 @@ fun rememberOpenLoopViewModel(): OpenLoopViewModel =
 @Composable
 fun rememberFuelTrimViewModel(): FuelTrimViewModel =
     rememberCarScopedViewModel("standalone-ft")
+
+@Composable
+fun rememberRangeViewModel(): RangeViewModel =
+    rememberCarScopedViewModel("standalone-range")
 
 @Composable
 fun rememberKfmiopViewModel(): KfmiopViewModel =

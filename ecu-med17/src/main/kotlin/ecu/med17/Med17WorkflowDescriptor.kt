@@ -4,6 +4,7 @@ import data.model.EcuPlatform
 import data.model.StabilityLevel
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.range.RangeSpec
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
@@ -65,6 +66,10 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val calibrationGroups: List<CalibrationGroup> = listOf(
         CalibrationGroup(
+            CalibrationGroupId.RANGE,
+            listOf(CalibrationStepId.RANGE)
+        ),
+        CalibrationGroup(
             CalibrationGroupId.FUELING,
             listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM)
         ),
@@ -92,7 +97,10 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         }
     }
 
+    override val range: RangeSpec get() = Med17Range.spec
+
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/med17-calibration-guide.md" + when (step) {
+        CalibrationStepId.RANGE -> "#range-stretch-the-axes-the-logs-run-past"
         CalibrationStepId.INJECTORS ->
             if (view.equals("Dual Injection", ignoreCase = true)) "#dual-injection-krkate_pfi--krkate_gdi"
             else "#fueling-krkate--injector-scaling"

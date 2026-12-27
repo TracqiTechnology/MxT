@@ -216,8 +216,13 @@ class EcuModuleArchitectureTest {
 
             for (tool in LogTool.entries) {
                 // VE Model reads Optimizer logs but is a calibration step, which not every family has.
-                val offered = tool != LogTool.VE_MODEL ||
-                    module.workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps }
+                // Range reads PLSOL logs and is a calibration step of the same kind.
+                val step = when (tool) {
+                    LogTool.VE_MODEL -> CalibrationStepId.VE_MODEL
+                    LogTool.RANGE -> CalibrationStepId.RANGE
+                    else -> null
+                }
+                val offered = step == null || module.workflow.calibrationGroups.any { step in it.steps }
                 assertEquals(
                     module.logs.supportsConsumer(tool.consumer) && offered,
                     tool.appliesTo(platform),
@@ -229,6 +234,7 @@ class EcuModuleArchitectureTest {
                 LogTool.VE_MODEL.appliesTo(platform),
                 "VE Model is an ME7 and MED9 tool: $platform"
             )
+            assertEquals(platform == EcuPlatform.MED17, LogTool.RANGE.appliesTo(platform), "Range is a MED17 tool: $platform")
         }
 
         // Exact calibration groups and steps per family (section 3.2)
@@ -243,6 +249,7 @@ class EcuModuleArchitectureTest {
         )
         assertEquals(
             listOf(
+                CalibrationGroup(CalibrationGroupId.RANGE, listOf(CalibrationStepId.RANGE)),
                 CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
                 CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)),
@@ -273,10 +280,10 @@ class EcuModuleArchitectureTest {
         for (platform in EcuPlatform.entries) {
             val module = EcuModules.forPlatform(platform)
             val groups = module.workflow.calibrationGroups
-            assertFalse(groups.any { it.id == CalibrationGroupId.RANGE }, "$platform must not list RANGE group")
+            assertEquals(platform == EcuPlatform.MED17, groups.any { it.id == CalibrationGroupId.RANGE }, "$platform RANGE group")
             val allSteps = groups.flatMap { it.steps }
             assertEquals(allSteps.size, allSteps.toSet().size, "$platform lists a step more than once")
-            assertFalse(CalibrationStepId.RANGE in allSteps, "$platform must not list RANGE step")
+            assertEquals(platform == EcuPlatform.MED17, CalibrationStepId.RANGE in allSteps, "$platform RANGE step")
             assertFalse(CalibrationStepId.PRESSURE_SENSORS in allSteps, "$platform must not list PRESSURE_SENSORS step")
             assertEquals(
                 module.workflow.capabilities.supportsOptimizer,

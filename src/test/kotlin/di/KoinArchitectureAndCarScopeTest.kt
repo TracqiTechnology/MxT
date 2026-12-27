@@ -26,6 +26,7 @@ import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
+import ui.screens.range.RangeViewModel
 import ui.screens.intaketemp.IntakeTempViewModel
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfvpdksd.KfvpdksdViewModel
@@ -98,6 +99,7 @@ class KoinArchitectureAndCarScopeTest {
                 val plotterVm = me7Scope.get<LogPlotterViewModel> { parametersOf(me7Ctx) }
                 val loggerVm = me7Scope.get<LoggerViewModel> { parametersOf(me7Ctx) }
                 val ftVm = med17Scope.get<FuelTrimViewModel> { parametersOf(med17Ctx) }
+                val rangeVm = med17Scope.get<RangeViewModel> { parametersOf(med17Ctx) }
                 val med17PlsolVm = med17Scope.get<PlsolViewModel> { parametersOf(med17Ctx) }
                 val med17KfzwVm = med17Scope.get<KfzwViewModel> { parametersOf(med17Ctx) }
                 val med17KrkteVm = med17Scope.get<KrkteViewModel> { parametersOf(med17Ctx) }
@@ -132,6 +134,7 @@ class KoinArchitectureAndCarScopeTest {
                 assertTrue(med17CfgVm.uiState.value.usesAutoDetectedLogs)
                 assertFalse(simVm.uiState.value.supportsMapSwitching)
                 assertTrue(med17SimVm.uiState.value.supportsMapSwitching)
+                assertEquals(4, rangeVm.uiState.value.rows.size)
                 assertEquals(null, chainVm.uiState.value.structure?.adaptedNote)
                 assertEquals(SignalChain.MED17_ADAPTED_NOTE, med17ChainVm.uiState.value.structure?.adaptedNote)
                 assertTrue(plotterVm.uiState.value.etRanges.isNotEmpty())
@@ -162,6 +165,7 @@ class KoinArchitectureAndCarScopeTest {
                 plotterVm.close()
                 loggerVm.close()
                 ftVm.close()
+                rangeVm.close()
                 med17PlsolVm.close()
                 med17KfzwVm.close()
                 med17KrkteVm.close()
@@ -238,7 +242,7 @@ class KoinArchitectureAndCarScopeTest {
     }
 
     @Test
-    fun `pure store-backed Koin module resolves all app ports, isolated CarScopes, and all 21 ViewModels`() {
+    fun `pure store-backed Koin module resolves all app ports, isolated CarScopes, and all 22 ViewModels`() {
         val tmpDir = kotlin.io.path.createTempDirectory("mxt-store-koin").toFile()
         try {
             val controller = AppProjectController(ProjectStore(tmpDir))
@@ -291,6 +295,7 @@ class KoinArchitectureAndCarScopeTest {
                 )
                 val med17Vms = listOf(
                     med17Scope.get<FuelTrimViewModel> { parametersOf(med17Ctx) },
+                    med17Scope.get<RangeViewModel> { parametersOf(med17Ctx) },
                     med17Scope.get<DualInjectionViewModel> { parametersOf(med17Ctx) },
                 )
                 (me7Vms + med17Vms).forEach { it.close() }

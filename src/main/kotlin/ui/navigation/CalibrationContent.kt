@@ -40,6 +40,7 @@ import ui.screens.me7maps.Me7ProtectionScreen
 import ui.screens.openloop.OpenLoopScreen
 import ui.screens.signalchain.SignalChainScreen
 import ui.screens.plsol.PlsolScreen
+import ui.screens.range.RangeScreen
 import ui.screens.torquetiming.TorqueTimingScreen
 import ui.screens.vemodel.VeModelScreen
 import ui.screens.wdkugdn.WdkugdnScreen
@@ -100,6 +101,8 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                     )
                     CalibrationStepId.FUEL_TRIM -> FuelTrimScreen(
                         onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                        onOpenRange = { navState.openStep(CalibrationStepId.RANGE); Unit }
+                            .takeIf { workflow.calibrationGroups.any { CalibrationStepId.RANGE in it.steps } },
                     )
                     CalibrationStepId.CLOSED_LOOP -> ClosedLoopScreen(
                         initialTab = navState.closedLoopTab,
@@ -121,7 +124,10 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                     CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()
                     CalibrationStepId.BOOST_CONTROL -> LdrpidScreen()
                     CalibrationStepId.INTAKE_TEMP -> IntakeTempScreen()
-                    CalibrationStepId.RANGE, CalibrationStepId.PRESSURE_SENSORS -> Unit
+                    CalibrationStepId.RANGE -> RangeScreen(
+                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                    )
+                    CalibrationStepId.PRESSURE_SENSORS -> Unit
                 }
             }
         }

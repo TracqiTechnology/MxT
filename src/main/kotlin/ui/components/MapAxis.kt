@@ -16,11 +16,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -41,7 +45,9 @@ fun MapAxis(
     data: Array<Array<Double>>,
     editable: Boolean = true,
     onDataChanged: ((Array<Array<Double>>) -> Unit)? = null,
-    testTagPrefix: String = "axis"
+    testTagPrefix: String = "axis",
+    /** Breakpoints in these columns are ringed, as [MapTable] rings a cell. */
+    ringed: ((col: Int) -> Boolean)? = null
 ) {
     if (data.isEmpty() || data[0].isEmpty()) return
 
@@ -205,13 +211,28 @@ fun MapAxis(
                 // #159: a row wider than its window scrolls; the selected cell (Tab, click) is brought fully into view.
                 val bringIntoView = remember { BringIntoViewRequester() }
                 LaunchedEffect(isSelected) { if (isSelected) bringIntoView.bringIntoView() }
+                val isRinged = ringed?.invoke(c) == true
 
                 Box(
                     modifier = Modifier
                         .size(AXIS_CELL_WIDTH, AXIS_CELL_HEIGHT)
                         .bringIntoViewRequester(bringIntoView)
                         .testTag("${testTagPrefix}_cell_${r}_${c}")
-                        .drawBehind { drawRect(bgColor) }
+                        .semantics { if (isRinged) set(MapCellRingedKey, true) }
+                        .drawBehind {
+                            drawRect(bgColor)
+                            if (isRinged && !isSelected) {
+                                val borderPx = 1.dp.toPx()
+                                val strokePx = 1.5.dp.toPx()
+                                val inset = borderPx + strokePx / 2f
+                                drawRect(
+                                    color = colors.cellChanged,
+                                    topLeft = Offset(inset, inset),
+                                    size = Size(size.width - inset * 2f, size.height - inset * 2f),
+                                    style = Stroke(width = strokePx),
+                                )
+                            }
+                        }
                         .border(1.dp, colors.bg)
                         .then(if (isSelected) Modifier.border(2.dp, selectedRing) else Modifier)
                         .focusProperties { canFocus = false }

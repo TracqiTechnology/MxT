@@ -4,6 +4,7 @@ import data.model.EcuPlatform
 import data.model.StabilityLevel
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.range.RangeSpec
 
 /**
  * UI-framework-agnostic description of an ECU family's calibration workflow, tools,
@@ -139,6 +140,9 @@ interface EcuWorkflowDescriptor {
 
     /** The ways this family's `.ecu` can be made from the Logger's Variables, in menu order. */
     val ecuFileSources: List<EcuFileSource>
+
+    /** The axes the Range step stretches, or null for a family without it. */
+    val range: RangeSpec? get() = null
 
     /** False hides a listed step for this file (e.g., PFI Share without port injection). Default true. */
     fun offersStep(step: CalibrationStepId, tables: List<Pair<TableDefinition, Map3d>>): Boolean = true
