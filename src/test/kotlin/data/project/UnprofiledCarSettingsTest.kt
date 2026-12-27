@@ -3,12 +3,12 @@ package data.project
 import data.model.EcuPlatform
 import data.repository.AppProjectController
 import data.repository.StoreCarSettingsRepository
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import support.RequiresPrivateTestData
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -68,12 +68,22 @@ class UnprofiledCarSettingsTest {
     }
 
     @Test
-    @RequiresPrivateTestData
+    @Tag("internal-fixture")
     fun `a full S6 read cannot inherit the RS3 profile or engine defaults`(@TempDir directory: File) {
-        val root = System.getProperty("mxt.internal.fixtures")?.let(::File)
-        val source = root?.resolve("med17/4.0T-S6-4G0906014C/pcmflash_4G0906014C__0006.bin")
-        assumeTrue(source?.isFile == true, "Private 4G0906014C full read is unavailable")
-        val bin = requireNotNull(source).copyTo(File(directory, "S6.bin"))
+        val relativeFolder = "med17/4.0T-S6-4G0906014C"
+        val fixtureFolder = assertNotNull(
+            listOfNotNull(
+                System.getProperty("mxt.internal.fixtures")?.let { File(it, relativeFolder) },
+                File("../me7-internal", relativeFolder),
+                File("../../me7-internal", relativeFolder),
+            ).firstOrNull(File::isDirectory),
+            "Private 4G0906014C fixture directory missing under mxt.internal.fixtures",
+        )
+        val source = assertNotNull(
+            File(fixtureFolder, "pcmflash_4G0906014C__0006.bin").takeIf(File::isFile),
+            "Private 4G0906014C full read 0006 is missing",
+        )
+        val bin = source.copyTo(File(directory, "S6.bin"))
         val store = ProjectStore(File(directory, "projects"))
         val customer = store.addCustomer("Workshop")
 
