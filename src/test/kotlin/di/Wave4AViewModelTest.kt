@@ -52,21 +52,21 @@ class Wave4AViewModelTest {
     // ── Me7ProtectionViewModel ────────────────────────────────────────────
 
     @Test
-    fun `Me7ProtectionViewModel computes 5120 MAP sensor wizard, writes DSLGRAD and DSLOFS atomically, and scales LDRXN`(
+    fun `Me7ProtectionViewModel computes 5120 MAP sensor wizard, writes DSLGRAD and DSLOFS atomically, and scales LDRQ0DY`(
         @TempDir tmp: File
     ) = runTest {
         val bin = File(tmp, "s4.bin").apply { writeBytes(ByteArray(64)) }
         val dslgradDef = fakeTableDef("DSLGRAD", "DSLGRAD slope", "hPa/V", rows = 1, cols = 1, zAddress = 0x100)
         val dslofsDef = fakeTableDef("DSLOFS", "DSLOFS offset", "hPa", rows = 1, cols = 1, zAddress = 0x102)
-        val ldrxnDef = fakeTableDef("LDRXN", "Max specified load", "%", rows = 1, cols = 4, zAddress = 0x200)
+        val q0Def = fakeTableDef("LDRQ0DY", "Q0 gain", "%", rows = 1, cols = 4, zAddress = 0x200)
         val dslgrad = dslgradDef to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(500.0)))
         val dslofs = dslofsDef to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(100.0)))
-        val ldrxn = ldrxnDef to Map3d(arrayOf(2000.0, 3000.0, 4500.0, 6000.0), emptyArray(), arrayOf(arrayOf(150.0, 170.0, 175.0, 160.0)))
+        val q0 = q0Def to Map3d(arrayOf(2000.0, 3000.0, 4500.0, 6000.0), emptyArray(), arrayOf(arrayOf(150.0, 170.0, 175.0, 160.0)))
 
         val cal = FakeCalibrationRepository(
             CalibrationState(
-                tables = listOf(dslgrad, dslofs, ldrxn),
-                tableDefinitions = listOf(dslgradDef, dslofsDef, ldrxnDef),
+                tables = listOf(dslgrad, dslofs, q0),
+                tableDefinitions = listOf(dslgradDef, dslofsDef, q0Def),
                 binFile = bin,
                 mapSource = bin
             )
@@ -100,19 +100,19 @@ class Wave4AViewModelTest {
             assertEquals(1, writer.writtenBatches.size)
             assertEquals(listOf("DSLGRAD", "DSLOFS"), writer.writtenBatches.single().second.map { it.first.tableName })
 
-            // Protection editor: select LDRXN, scale by 1.10, and write Z-only
-            vm.selectSpec(isFuelingGroup = false, spec = Me7MapSpec.LDRXN)
+            // Protection editor: select LDRQ0DY, scale by 1.10, and write Z-only
+            vm.selectSpec(isFuelingGroup = false, spec = Me7MapSpec.LDRQ0DY)
             vm.updateScaleFactorText(isFuelingGroup = false, text = "1.10")
             vm.applyScaleTable(isFuelingGroup = false)
             assertEquals(165.0, vm.uiState.value.protectionEditor.editedMap!!.zAxis[0][0], 1e-6)
             vm.requestTableWrite(isFuelingGroup = false)
             assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
-            assertEquals("LDRXN", writer.writtenSingles.single().first.tableName)
+            assertEquals("LDRQ0DY", writer.writtenSingles.single().first.tableName)
             assertEquals(165.0, writer.writtenSingles.single().second.zAxis[0][0], 1e-6)
 
             // Post-write BIN re-read projects synchronously before advanceUntilIdle()
-            val updatedLdrxn = ldrxnDef to Map3d(ldrxn.second.xAxis, emptyArray(), arrayOf(arrayOf(210.0, 210.0, 210.0, 210.0)))
-            cal.updateState { it.copy(tables = listOf(dslgrad, dslofs, updatedLdrxn)) }
+            val updatedQ0 = q0Def to Map3d(q0.second.xAxis, emptyArray(), arrayOf(arrayOf(210.0, 210.0, 210.0, 210.0)))
+            cal.updateState { it.copy(tables = listOf(dslgrad, dslofs, updatedQ0)) }
             assertEquals(210.0, vm.uiState.value.protectionEditor.editedMap!!.zAxis[0][0], 1e-6)
 
             vm.close()
@@ -192,14 +192,14 @@ class Wave4AViewModelTest {
         val bin = File(tmp, "s4.bin").apply { writeBytes(ByteArray(64)) }
         val dslgradDef = fakeTableDef("DSLGRAD", "DSLGRAD slope", "hPa/V", rows = 1, cols = 1, zAddress = 0x100)
         val dslofsDef = fakeTableDef("DSLOFS", "DSLOFS offset", "hPa", rows = 1, cols = 1, zAddress = 0x102)
-        val ldrxnDef = fakeTableDef("LDRXN", "Max specified load", "%", rows = 1, cols = 1, zAddress = 0x200)
+        val q0Def = fakeTableDef("LDRQ0DY", "Q0 gain", "%", rows = 1, cols = 1, zAddress = 0x200)
         fun value(v: Double) = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(v)))
         val sensor = listOf(dslgradDef to value(500.0), dslofsDef to value(100.0))
-        var ldrxn = 150.0
+        var q0 = 150.0
         val cal = FakeCalibrationRepository(
-            CalibrationState(sensor + (ldrxnDef to value(ldrxn)), listOf(dslgradDef, dslofsDef, ldrxnDef), binFile = bin, mapSource = bin)
+            CalibrationState(sensor + (q0Def to value(q0)), listOf(dslgradDef, dslofsDef, q0Def), binFile = bin, mapSource = bin)
         )
-        // LDRXN's range is asked for between the view model's read of its state and its store.
+        // LDRQ0DY's range is asked for between the view model's read of its state and its store.
         val halfway = AtomicReference<() -> Unit> {}
         val writer = FakeBinWriteGateway(
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
@@ -223,8 +223,8 @@ class Wave4AViewModelTest {
                         while (t.isAlive && t.state != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.sleep(1)
                     }
                 }
-                ldrxn += 1.0
-                cal.updateState { it.copy(tables = sensor + (ldrxnDef to value(ldrxn))) }
+                q0 += 1.0
+                cal.updateState { it.copy(tables = sensor + (q0Def to value(q0))) }
                 assertNotNull(acting, "the BIN was read again").join(10_000)
             }
             vm.close()

@@ -117,7 +117,10 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                     CalibrationStepId.ALPHA_N -> WdkugdnScreen()
                     CalibrationStepId.TORQUE_TIMING -> TorqueTimingScreen(navState = navState)
                     CalibrationStepId.SIGNAL_CHAIN -> SignalChainScreen()
-                    CalibrationStepId.BOOST_REQUEST -> PlsolScreen(initialTab = navState.plsolTab)
+                    CalibrationStepId.BOOST_REQUEST -> PlsolScreen(
+                        initialTab = navState.plsolTab,
+                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                    )
                     CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()
                     CalibrationStepId.BOOST_CONTROL -> LdrpidScreen()
                     CalibrationStepId.INTAKE_TEMP -> IntakeTempScreen()

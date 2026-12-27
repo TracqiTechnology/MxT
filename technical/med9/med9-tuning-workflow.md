@@ -112,9 +112,11 @@ To correct MSHFMTPH (*MAF Mass Flow vs Period*, 256 points in the example XDF) u
 
 ## PLSOL (pressure to load)
 
-**Boost Request** converts between manifold pressure and relative load. Pills: **Request**, **Airflow**, and **Horsepower**, in **psi over ambient** or **mbar**. When `Max Load (LDXRN)` is loaded from the open calibration, Boost Request plots the requested curve over RPM alongside full-throttle (`wdkba > 90 %`) log points and a read-only `LDRXN · % load` row; switch to **By load** for the classic load-to-pressure curve. Inputs: barometric pressure, intake air temperature, KFURL, displacement, RPM, and target load.
+**Boost Request** converts between manifold pressure and relative load. Pills: **Request**, **Airflow**, and **Horsepower**, in **psi over ambient** or **mbar**. When `Max Load (LDXRN)` is loaded from the open calibration, Boost Request plots the requested curve over RPM alongside full-throttle (`wdkba > 90 %`) log points; switch to **By load** for the classic load-to-pressure curve. Inputs: barometric pressure, intake air temperature, KFURL, displacement, RPM, and target load.
 
 The bundled profile sets KFURL to 0.1037; change it if your engine's measured value differs.
+
+**Boost Request** also writes *Max Load (LDXRN)* (typed as boost or as % load) and the ceiling *Max Compressor Pressure Ratio (KFLDHBN)* in one batch. The example XDF has no knock-limit companion, so none is written. A load past the end of KFMIOP's load axis is refused with that number.
 
 ## KFMIOP (optimal torque)
 
@@ -163,7 +165,7 @@ MxT rescales the axes. It does not tune the ignition values: validate timing wit
 
 On MED9, **Throttle Handoff** uses **KFVPDKLD**, the equivalent of ME7's KFVPDKSD (pills **Boost Chart** and **KFVPDKLD**, pinned write band *Write KFVPDKLD to Rev. `<n>`*). With the bundled XDF it **refuses**: *Max Permissible Pressure Ratio (KFVPDKLD)* stores 8-bit values (x 0.015625, 10 by 12 cells), while the KFVPDKSD calculation expects unsigned 16-bit pressure ratios. The write band states the refusal ("not a KFVPDKSD layout … No suggestion is calculated and nothing is written"), the write button is disabled and the BIN is unchanged (replay test `MED9 KFVPDKLD is refused as not a KFVPDKSD layout and cannot be written`). The boost chart needs logs; without a full-throttle row at 0 % wastegate duty the page shows **Needs the 0 % run**, and **Use these logs** draws the chart from boosted ones.
 
-Edit KFVPDKLD outside MxT. When you raise boost, check the related limiters in the XDF too: *Max Compressor Pressure Ratio (KFLDHBN)*, *Max Load (LDXRN)* and *Boost Altitude Correction (KFDPLGU)*. MxT has no screen for them.
+Edit KFVPDKLD outside MxT. When you raise boost, check the related limiters too: *Max Compressor Pressure Ratio (KFLDHBN)* and *Max Load (LDXRN)* on **Boost Request**, and *Boost Altitude Correction (KFDPLGU)*, which MxT has no screen for.
 
 ## WDKUGDN (throttle angle without restriction)
 
@@ -225,8 +227,8 @@ These exist in the example XDF and have no MxT screen or slot. Edit them in Tune
 For a turbo upgrade on MED9, in the order that respects the tools' dependencies:
 
 1. **Fueling:** KRKATE for the new injectors; scale injectors with the rail pressure of their data sheet.
-2. **Outside MxT:** MSHFMTPH for a changed MAF, and the pressure and load limiters (KFVPDKLD, KFLDHBN, LDXRN) for the new boost.
-3. **PLSOL:** check pressure against load at the new boost target.
+2. **Outside MxT:** MSHFMTPH for a changed MAF, and KFVPDKLD for the new boost.
+3. **Boost Request:** set LDXRN and KFLDHBN for the new boost target.
 4. **KFMIOP:** rescale the axes, then write.
 5. **KFMIRL:** compute and compare with stock before writing (see the caveat).
 6. **KFZWOP, then KFZW:** rescale onto the new axes.

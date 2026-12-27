@@ -1,0 +1,152 @@
+package domain.model.boostrequest
+
+import data.writer.BinWriter
+import data.model.EcuPlatform
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The ME7 and MED9 request on the repository's own files. Expected loads are worked by hand from the
+ * Funktionsrahmen relation (me7-raw.txt l.54322, l.130334-130343) and the definition's scaling.
+ */
+class LoadRequestCalculatorTest {
+
+    private val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+    private val bin = File("example/me7/bin/8D0907551M-0002.bin")
+    private val tables = readTables(xdf, bin)
+    private val file = LoadRequestFile.resolve(EcuPlatform.ME7, tables, emptyMap(), false)
+
+    private val conditions = RequestConditions(baroMbar = 1013.0, intakeC = 20.0, kfurl = 0.1, useTableKfurl = true)
+
+    private fun propose(edits: LoadRequestEdits, using: LoadRequestFile = file) =
+        LoadRequestCalculator.propose(using, edits, conditions, writerStorage)
+
+    private fun boost(rpm: Double, mbar: Double) = LoadRequestEdits(ldrxn = mapOf(rpm to PrimaryEdit.Boost(mbar)))
+    private fun load(vararg cells: Pair<Double, Double>) =
+        LoadRequestEdits(ldrxn = cells.associate { it.first to PrimaryEdit.Load(it.second) })
+
+    private fun ldrxn(proposal: LoadRequestProposal, rpm: Double): Double =
+        proposal.ldrxn!!.let { it.values[it.curve.rpm.indexOf(rpm)] }
+
+    private fun knock(proposal: LoadRequestProposal, rpm: Double): Double =
+        proposal.knock!!.let { it.values[it.curve.rpm.indexOf(rpm)] }
+
+    @Test
+    fun `an untouched file proposes its own values and writes nothing`() {
+        val proposal = propose(LoadRequestEdits())
+
+        assertEquals(139.011, ldrxn(proposal, 3000.0), 0.001)
+        assertEquals(99.002, knock(proposal, 3000.0), 0.001)
+        assertTrue(proposal.writes.isEmpty())
+        assertNull(proposal.refusal)
+    }
+
+    @Test
+    fun `boost becomes LDRXN and the knock limit follows 15 percent below`() {
+        // rl = (2000 * 1.016 - 35) * 0.0950042724609375 * 273/294.52 * 693.425/731.334 = 166.745
+        val proposal = propose(boost(3000.0, 987.0))
+
+        assertEquals(166.745, ldrxn(proposal, 3000.0), 0.02)
+        assertEquals(141.733, knock(proposal, 3000.0), 0.02)
+
+        val written = File.createTempFile("mxt-boost-", ".bin").apply { deleteOnExit() }
+        bin.copyTo(written, overwrite = true)
+        BinWriter.writeBatch(written, proposal.writes)
+        val bytes = written.readBytes()
+        // Raw 7114 and 6047, least significant byte first, at the eighth cell of each curve.
+        assertContentEquals(byteArrayOf(0xCA.toByte(), 0x1B), bytes.copyOfRange(0x1DD02, 0x1DD04))
+        assertContentEquals(byteArrayOf(0x9F.toByte(), 0x17), bytes.copyOfRange(0x1DD44, 0x1DD46))
+        val before = bin.readBytes()
+        assertContentEquals(before.copyOfRange(0x1DCF4, 0x1DD02), bytes.copyOfRange(0x1DCF4, 0x1DD02))
+        assertContentEquals(before.copyOfRange(0x1DD04, 0x1DD14), bytes.copyOfRange(0x1DD04, 0x1DD14))
+    }
+
+    @Test
+    fun `the knock limit interpolates the proposed LDRXN onto its own engine speeds`() {
+        // LDRXNZK has a column at 5400 rpm and LDRXN does not: 150 to 160 over 5000 to 5500 is 158 there.
+        val proposal = propose(load(5000.0 to 150.0, 5500.0 to 160.0))
+
+        assertEquals(134.3, knock(proposal, 5400.0), 0.03)
+    }
+
+    @Test
+    fun `a typed knock limit stays put and a knock-only entry writes only LDRXNZK`() {
+        // 99.01 % is between raw 4224 and 4225; the writer stores the lower one, the file's own 99.002.
+        val both = propose(boost(3000.0, 987.0).copy(knock = mapOf(3000.0 to 99.01)))
+        assertEquals(99.002, knock(both, 3000.0), 0.001)
+
+        val only = propose(LoadRequestEdits(knock = mapOf(3000.0 to 120.0)))
+        assertEquals(listOf("LDRXNZK"), only.writes.map { it.first.tableName })
+        assertEquals(139.011, ldrxn(only, 3000.0), 0.001)
+    }
+
+    @Test
+    fun `a load past the end of KFMIOP's load axis is refused with that number, never clamped`() {
+        val refused = propose(load(3000.0 to 192.0))
+
+        val reason = assertNotNull(refused.refusal)
+        assertTrue("3000 rpm" in reason && "191.3" in reason, reason)
+        assertEquals(192.0, ldrxn(refused, 3000.0), 0.03)
+        assertNull(propose(load(3000.0 to 191.0)).refusal)
+        // The same through boost: 1300 mbar is past 191 % here.
+        assertNotNull(propose(boost(3000.0, 1300.0)).refusal)
+    }
+
+    @Test
+    fun `KFLDHBN names the engine speeds where it holds the request back`() {
+        // At 4000 rpm and 20 degrees the stored ratio is 1.9684: 1994 mbar at 1013, so 981 mbar of boost.
+        assertEquals(listOf(4000.0), propose(boost(4000.0, 987.0)).cappedRpm)
+        assertEquals(emptyList(), propose(boost(4000.0, 975.0)).cappedRpm)
+        // At 3000 rpm it is 2.25.
+        assertEquals(emptyList(), propose(boost(3000.0, 987.0)).cappedRpm)
+    }
+
+    @Test
+    fun `a ceiling entry writes only KFLDHBN and lifts the warning`() {
+        val ceiling = mapOf((0.0 to 4000.0) to 2.0, (20.25 to 4000.0) to 2.0)
+        val alone = propose(LoadRequestEdits(ceiling = ceiling))
+        assertEquals(listOf("KFLDHBN"), alone.writes.map { it.first.tableName })
+
+        val raised = propose(boost(4000.0, 987.0).copy(ceiling = ceiling))
+        assertEquals(emptyList(), raised.cappedRpm)
+    }
+
+    @Test
+    fun `without LDRXN the page has nothing to write`() {
+        val bare = LoadRequestFile.resolve(
+            EcuPlatform.ME7, tables.filterNot { it.first.tableName.startsWith("LDRXN") }, emptyMap(), false
+        )
+
+        assertEquals(Resolved.Absent, bare.ldrxn)
+        assertTrue(propose(boost(3000.0, 987.0), bare).writes.isEmpty())
+    }
+
+    @Test
+    fun `MED9 reads LDXRN and its KFLDHBN stored with engine speed across, and has no knock companion`() {
+        val med9 = File("binaries/med9/1K0907115S_STOCK.bin")
+        val resolved = LoadRequestFile.resolve(
+            EcuPlatform.MED9, readTables(File("binaries/med9/1K0907115S.xdf"), med9), emptyMap(), false
+        )
+        assertEquals(Resolved.Absent, resolved.knock)
+        val ceiling = assertNotNull(resolved.ceiling.valueOrNull())
+        // Raw 160, 151, 141 ... at the coldest temperature, falling along engine speed.
+        assertEquals(1520.0, ceiling.rpm.first(), 0.01)
+        assertEquals(2.5, ceiling.ratios[0][0], 0.001)
+        assertEquals(2.359, ceiling.ratios[0][1], 0.001)
+
+        val proposal = propose(load(3000.0 to 150.0).copy(ceiling = mapOf((-20.25 to 2000.0) to 2.0)), resolved)
+        val written = File.createTempFile("mxt-boost-med9-", ".bin").apply { deleteOnExit() }
+        med9.copyTo(written, overwrite = true)
+        BinWriter.writeBatch(written, proposal.writes)
+        val bytes = written.readBytes()
+        // 150 % is raw 6400, most significant byte first, in the eighth cell of LDXRN.
+        assertContentEquals(byteArrayOf(0x19, 0x00), bytes.copyOfRange(0x1CF338, 0x1CF33A))
+        // 2.0 is raw 128: coldest row, second engine speed.
+        assertEquals(128.toByte(), bytes[0x1CF2C9])
+    }
+}

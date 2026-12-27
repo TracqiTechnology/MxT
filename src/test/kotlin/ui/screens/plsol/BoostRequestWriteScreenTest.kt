@@ -1,0 +1,330 @@
+package ui.screens.plsol
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import data.model.EcuPlatform
+import data.parser.bin.BinParser
+import data.parser.xdf.XdfParser
+import data.writer.BinWriter
+import domain.math.map.Map3d
+import replay.ComposeInteractions.bandWriteButton
+import replay.ComposeInteractions.clickBandWrite
+import replay.ComposeInteractions.editCell
+import support.PrivateTestData
+import support.RequiresPrivateTestData
+import support.TestCarFixture
+import ui.components.BinWriteStatus
+import ui.theme.MxTTheme
+import java.io.File
+import java.io.FileInputStream
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** Boost Request as the tuner uses it, on the real definitions: what is typed is what the draft holds. */
+@OptIn(ExperimentalTestApi::class)
+class BoostRequestWriteScreenTest {
+
+    private val bin551m = File("example/me7/bin/8D0907551M-0002.bin")
+    private val xdf551m = File("example/me7/xdf/8D0907551M-20190711.xdf")
+
+    private fun onBoostRequest(
+        family: EcuPlatform,
+        bin: File,
+        xdf: File,
+        test: SkikoComposeUiTest.(draft: File) -> Unit,
+    ) {
+        TestCarFixture.unconfined().use { car ->
+            val opened = car.openCar(family = family, bin = bin, xdf = xdf, openDraft = true)
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen() } } }
+                waitForIdle()
+                test(opened.draft!!.binFile)
+            }
+        }
+    }
+
+    private fun SkikoComposeUiTest.text(tag: String): String =
+        onNodeWithTag(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)
+            ?.joinToString("") { it.text }.orEmpty()
+
+    private fun SkikoComposeUiTest.retype(cellTag: String, value: String) {
+        onNodeWithTag(cellTag).performClick()
+        waitForIdle()
+        onNodeWithTag(cellTag).performClick()
+        waitForIdle()
+        val editor = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cellTag)))
+        editor.performTextReplacement("")
+        editor.performTextReplacement(value)
+        editor.performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+    }
+
+    private fun SkikoComposeUiTest.writeButton() = onNode(bandWriteButton("plsol-write-band"))
+
+    private fun SkikoComposeUiTest.confirm() {
+        onNodeWithTag("write-confirm-yes").performClick()
+        waitForIdle()
+    }
+
+    private fun SkikoComposeUiTest.click(tag: String) {
+        runCatching { onNodeWithTag(tag).performScrollTo() }
+        onNodeWithTag(tag).performClick()
+        waitForIdle()
+    }
+
+    @Test
+    fun `boost typed on ME7 writes LDRXN and its knock limit into the draft`() =
+        onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { draft ->
+            writeButton().assertIsNotEnabled()
+            click("plsol-unit-mbar")
+            editCell("plsol-boost-cell-0-7", "987")
+
+            assertEquals("166.7", text("plsol-ldrxn-cell-0-7"))
+            assertEquals("141.7", text("plsol-ldrxnzk-cell-0-7"))
+            assertEquals("139.0", text("plsol-ldrxn-inrev-7"), "the file's LDRXN stays under it")
+
+            clickBandWrite("plsol-write-band")
+            confirm()
+
+            val bytes = draft.readBytes()
+            assertContentEquals(byteArrayOf(0xCA.toByte(), 0x1B), bytes.copyOfRange(0x1DD02, 0x1DD04))
+            assertContentEquals(byteArrayOf(0x9F.toByte(), 0x17), bytes.copyOfRange(0x1DD44, 0x1DD46))
+            // The page reads the draft again and has nothing left to write.
+            assertEquals("166.7", text("plsol-ldrxn-inrev-7"))
+            writeButton().assertIsNotEnabled()
+        }
+
+    @Test
+    fun `typing back what the file gives writes nothing`() =
+        onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { _ ->
+            click("plsol-unit-mbar")
+            val fileBoost = text("plsol-boost-inrev-7")
+            editCell("plsol-boost-cell-0-7", "987")
+            writeButton().assertIsEnabled()
+
+            editCell("plsol-boost-cell-0-7", fileBoost)
+
+            assertEquals("139", text("plsol-ldrxn-cell-0-7"))
+            writeButton().assertIsNotEnabled()
+            onNodeWithTag("plsol-ldrxnzk-scroll").performScrollTo()
+            retype("plsol-ldrxnzk-cell-0-7", "99")
+            assertEquals("99", text("plsol-ldrxnzk-cell-0-7"))
+            writeButton().assertIsNotEnabled()
+        }
+
+    @Test
+    fun `a knock limit typed at its 15 percent default stays when LDRXN changes again`() =
+        onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { _ ->
+            click("plsol-unit-mbar")
+            editCell("plsol-boost-cell-0-7", "987")
+            onNodeWithTag("plsol-ldrxnzk-scroll").performScrollTo()
+            assertEquals("141.7", text("plsol-ldrxnzk-cell-0-7"))
+            retype("plsol-ldrxnzk-cell-0-7", "141.7")
+
+            onNodeWithTag("plsol-ldrxn-scroll").performScrollTo()
+            editCell("plsol-boost-cell-0-7", "1100")
+
+            // (2113 * 1.016 - 35) * 0.083498 = 176.3 % load for 1100 mbar.
+            assertEquals("176.3", text("plsol-ldrxn-cell-0-7"))
+            assertEquals("141.7", text("plsol-ldrxnzk-cell-0-7"))
+        }
+
+    @Test
+    fun `a load past KFMIOP's axis is refused with that number and Reset takes it back`() =
+        onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { draft ->
+            val before = draft.readBytes()
+            editCell("plsol-ldrxn-cell-0-7", "200")
+
+            writeButton().assertIsNotEnabled()
+            assertEquals("200", text("plsol-ldrxn-cell-0-7"), "never clamped")
+            assertTrue("191.3" in bandText(), bandText())
+
+            click("plsol-reset")
+            assertEquals("139", text("plsol-ldrxn-cell-0-7"))
+            assertContentEquals(before, draft.readBytes())
+        }
+
+    @Test
+    fun `entries survive a change of pill and unit`() =
+        onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { _ ->
+            editCell("plsol-ldrxn-cell-0-7", "150")
+            click("plsol-pill-AIRFLOW")
+            click("plsol-unit-mbar")
+            click("plsol-pill-REQUEST")
+
+            assertEquals("150", text("plsol-ldrxn-cell-0-7"))
+        }
+
+    @Test
+    fun `a confirmation does not write once the request behind it has changed`() {
+        TestCarFixture.unconfined().use { car ->
+            val draft = car.openCar(family = EcuPlatform.ME7, bin = bin551m, xdf = xdf551m, openDraft = true).draft!!
+            val before = draft.binFile.readBytes()
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                lateinit var vm: PlsolViewModel
+                setContent {
+                    MxTTheme(darkTheme = false) {
+                        car.ProvideKoin {
+                            vm = di.rememberPlsolViewModel()
+                            PlsolScreen(viewModel = vm)
+                        }
+                    }
+                }
+                waitForIdle()
+                editCell("plsol-boost-cell-0-7", "14.3")
+                clickBandWrite("plsol-write-band")
+                onNodeWithTag("write-confirm-yes").assertExists()
+
+                vm.updateBarometricPressure("900")
+                waitForIdle()
+                confirm()
+
+                assertContentEquals(before, draft.binFile.readBytes())
+                assertTrue(vm.uiState.value.writeStatus is BinWriteStatus.Blocked, "${vm.uiState.value.writeStatus}")
+            }
+        }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a DS1 boost limit is written to the picked map switch, then to all ten`() {
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        val definitions = FileInputStream(xdf).use { XdfParser.parseToList(it).second }
+        fun ratios(bin: File, fuel: String, switch: Int) = FileInputStream(bin).use { BinParser.parseToList(it, definitions) }
+            .single { it.first.tableDescription.startsWith("KFVNTUXS $fuel $switch ") }.second.zAxis
+
+        onBoostRequest(EcuPlatform.MED17, stock, xdf) { draft ->
+            click("plsol-switch-3")
+            // The third engine speed, at the page's 1013 mbar of ambient pressure.
+            editCell("plsol-ds1-boost-cell-0-2", "2400")
+            clickBandWrite("plsol-write-band")
+            confirm()
+
+            for (fuel in listOf("Gasoline", "Ethanol")) {
+                val written = ratios(draft, fuel, 3)
+                assertTrue(written.any { row -> row.all { kotlin.math.abs(it - 2400.0 / 1013.0) < 0.001 } }, "$fuel 3")
+                assertTrue(ratios(stock, fuel, 2).contentDeepEquals(ratios(draft, fuel, 2)), "$fuel 2 is left alone")
+            }
+
+            click("plsol-all-switches")
+            editCell("plsol-ds1-boost-cell-0-2", "2350")
+            clickBandWrite("plsol-write-band")
+            confirm()
+
+            for (fuel in listOf("Gasoline", "Ethanol")) for (switch in 0..9) {
+                assertTrue(
+                    ratios(draft, fuel, switch).any { row -> row.all { kotlin.math.abs(it - 2350.0 / 1013.0) < 0.001 } },
+                    "$fuel $switch"
+                )
+            }
+        }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a DS1 request above the ceiling raises it, says so, and keeps a ceiling typed back`() {
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        onBoostRequest(EcuPlatform.MED17, stock, xdf) { _ ->
+            onNodeWithTag("plsol-ds1-ceiling").performScrollTo()
+            val held = onNodeWithTag("plsol-ds1-ceiling").fieldText()
+            onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
+            editCell("plsol-ds1-boost-cell-0-3", (held.toInt() + 200).toString())
+
+            assertTrue("rises from $held" in bandText())
+            assertTrue(onNodeWithTag("plsol-ds1-ceiling").fieldText().toInt() >= held.toInt() + 200)
+
+            onNodeWithTag("plsol-ds1-ceiling").performScrollTo()
+            onNodeWithTag("plsol-ds1-ceiling").performTextReplacement("")
+            assertEquals("", onNodeWithTag("plsol-ds1-ceiling").fieldText(), "it can be retyped")
+            onNodeWithTag("plsol-ds1-ceiling").performTextReplacement(held)
+            waitForIdle()
+
+            assertTrue("rises from" !in bandText())
+            assertTrue("caps the" in bandText())
+        }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a DS1 cell typed as gasoline shows it is written to ethanol and leaves gasoline's bytes`() {
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        val definitions = FileInputStream(xdf).use { XdfParser.parseToList(it).second }
+        fun tables(bin: File) = FileInputStream(bin).use { BinParser.parseToList(it, definitions) }
+        fun table(bin: File, description: String) =
+            tables(bin).single { it.first.tableDescription.startsWith(description) }
+
+        // The two fuels of this file ask for the same, so ethanol is first set 10 % lower.
+        val differing = File.createTempFile("mxt-fuels-", ".bin").apply { deleteOnExit() }
+        stock.copyTo(differing, overwrite = true)
+        BinWriter.writeBatch(differing, listOf("KFVNTUXS Ethanol 0 ", "KFRLXTSRN Ethanol 0 ").map { name ->
+            val (definition, map) = table(differing, name)
+            definition to Map3d(map.xAxis, map.yAxis, Array(map.zAxis.size) { r ->
+                Array(map.zAxis[r].size) { c -> map.zAxis[r][c] * 0.9 }
+            })
+        })
+        fun bytes(bin: File, description: String): ByteArray {
+            val axis = table(bin, description).first.zAxis
+            val length = table(bin, description).second.zAxis.sumOf { it.size } * axis.sizeBits / 8
+            return bin.readBytes().copyOfRange(axis.address, axis.address + length)
+        }
+
+        onBoostRequest(EcuPlatform.MED17, differing, xdf) { draft ->
+            onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
+            retype("plsol-ds1-boost-cell-0-3", text("plsol-ds1-boost-cell-0-3"))
+            onNodeWithTag("plsol-ds1-load-root").performScrollTo()
+            retype("plsol-ds1-load-cell-3-5", text("plsol-ds1-load-cell-3-5"))
+            clickBandWrite("plsol-write-band")
+            confirm()
+
+            for (name in listOf("KFVNTUXS", "KFRLXTSRN")) {
+                assertTrue(
+                    bytes(draft, "$name Gasoline 0 ").contentEquals(bytes(differing, "$name Gasoline 0 ")),
+                    "$name Gasoline keeps its bytes"
+                )
+                assertTrue(
+                    !bytes(draft, "$name Ethanol 0 ").contentEquals(bytes(differing, "$name Ethanol 0 ")),
+                    "$name Ethanol takes the typed cell"
+                )
+            }
+        }
+    }
+
+    private fun SemanticsNodeInteraction.fieldText(): String {
+        fun find(node: SemanticsNode): String? =
+            node.config.getOrNull(SemanticsProperties.EditableText)?.text ?: node.children.firstNotNullOfOrNull(::find)
+        return find(fetchSemanticsNode()).orEmpty()
+    }
+
+    private fun SkikoComposeUiTest.bandText(): String {
+        val found = StringBuilder()
+        fun walk(node: SemanticsNode) {
+            node.config.getOrNull(SemanticsProperties.Text)?.forEach { found.append(it.text).append('\n') }
+            node.children.forEach(::walk)
+        }
+        walk(onNodeWithTag("plsol-write-band", useUnmergedTree = true).fetchSemanticsNode())
+        return found.toString()
+    }
+}

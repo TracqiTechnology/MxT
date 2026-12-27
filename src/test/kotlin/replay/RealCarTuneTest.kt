@@ -35,6 +35,8 @@ import org.junit.jupiter.params.provider.ArgumentsSource
 import replay.ComposeInteractions.bandWriteButton
 import replay.ComposeInteractions.clickBandWrite
 import replay.ComposeInteractions.editCell
+import domain.model.me7.Me7ProtectionMaps
+import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
 import replay.FuelingBandTestHelpers.bandHasText
 import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import replay.FuelingBandTestHelpers.isBandWriteEnabled
@@ -56,6 +58,7 @@ import ui.components.ChartSeriesKey
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.sign
 import kotlin.math.sqrt
 import kotlin.test.assertContentEquals
@@ -195,9 +198,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("boost ceiling") { boostTorque() }
                     step("load request") { loadRequest() }
                     step("the monitor follows the torque model") { torqueMonitor() }
-                    step("requested load limit") { limit("LDRXN", "protection", "me7-prot", 1 + tune.by(0.15), tune.sign) }
-                    step("pressure ratio limit") { limit("KFLDHBN", "protection", "me7-prot", 1 + tune.by(0.10), tune.sign) }
-                    step("load limit under knock") { limit("LDRXNZK", "protection", "me7-prot", 1 + tune.by(0.15), tune.sign) }
+                    step("requested load limit") { requestLimit(Me7MapSpec.LDRXN, "plsol-ldrxn", 1 + tune.by(0.15), tune.sign) }
+                    step("pressure ratio limit") { requestLimit(Me7MapSpec.KFLDHBN, "plsol-ceiling", 1 + tune.by(0.10), tune.sign) }
+                    step("load limit under knock") { requestLimit(Me7MapSpec.LDRXNZK, "plsol-ldrxnzk", 1 + tune.by(0.15), tune.sign) }
                     step("overboost limit") { limit("KFDLULS", "protection", "me7-prot", 1 + tune.by(0.10), tune.sign) }
                     step("load and boost in cold air") { coldAir() }
                     step("full-load fuel") { limit("LAMFA", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
@@ -608,6 +611,101 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             assertEquals(1, changed, "$name: only the typed load request changes")
             awaitApp(CalibrationMapSlot.KFMIRL)
             click("kfmiop-keep")
+        }
+
+        /**
+         * The listing of [spec] the app reads; null only where the definition has none. The 551M's XDFs list LDRXN
+         * as LDRXN_1_A.
+         */
+        private fun limitTable(spec: Me7MapSpec): RawXdf.Table? {
+            if (!proof.defines(spec.name) && !proof.defines("${spec.name}_1_A")) return null
+            val def = Me7ProtectionMaps.resolve(projectFixture!!.tables, spec)?.first
+                ?: fail("$name: the definition has ${spec.name} and the app finds no map for it")
+            assertTrue(def.tableName.contains(spec.name, ignoreCase = true), "$name: ${spec.name} is taken from the table '${def.tableName}'")
+            val listed = proof.xdf.tables.filter { !pair.isKp && it.title == def.tableName && it.z.address == def.zAxis.address }
+            return listed.firstOrNull { it.z.equation == def.zAxis.equation } ?: proof.table(def.tableName, def.zAxis.address)
+        }
+
+        /**
+         * Boost Request: every cell of [spec] is typed at [factor] times what the BIN holds. LDRXN takes LDRXNZK
+         * with it in the same write. Cells that would pass what the map stores, or for a load the end of KFMIOP's
+         * load axis, are refused first and then typed at the largest value that fits.
+         */
+        private fun SkikoComposeUiTest.requestLimit(spec: Me7MapSpec, prefix: String, factor: Double, direction: Int) {
+            if (pair.platform != "ME7") return
+            val table = limitTable(spec) ?: return
+            val knock = if (spec == Me7MapSpec.LDRXN) limitTable(Me7MapSpec.LDRXNZK) else null
+            openStep(CalibrationStepId.BOOST_REQUEST)
+            waitUntil("$name: $spec is on Boost Request", timeoutMillis = WAIT_MS) { exists("$prefix-cell-0-0") }
+            // The curves sit in one sideways scroll of their own; the ceiling is a table by itself.
+            onNodeWithTag(if (spec == Me7MapSpec.KFLDHBN) "$prefix-root" else "$prefix-scroll").performScrollTo()
+            val before = bin()
+            val stored = table.z.values(before)
+            // The page shows engine speed across; ME7 stores KFLDHBN with it down.
+            val curve = spec != Me7MapSpec.KFLDHBN
+            val acrossAlready = curve || table.speedAxis(before) === table.x
+            fun <T> turned(values: List<List<T>>) = if (acrossAlready) values else List(values[0].size) { c -> List(values.size) { r -> values[r][c] } }
+            val old = if (curve) listOf(stored.flatten()) else turned(stored)
+
+            val step = table.z.oneCount(before)
+            val zero = table.z.value(0.0)
+            fun asWritten(value: Double) = zero + floor((value - zero) / step + 1e-6) * step
+            val most = table.z.largest()
+            val axisEnd = if (spec == Me7MapSpec.KFLDHBN || projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) == null) null
+            else table(CalibrationMapSlot.KFMIOP).otherAxis(before).values(before).flatten().max()
+            val limit = minOf(most, axisEnd ?: most)
+            fun typedValue(value: Double) = "%.3f".format(Locale.ROOT, value * factor)
+            fun past(was: Double) = typedValue(was).toDouble().let { it > most + 1e-6 || (it > limit + 1e-6 && it > was) }
+            val endHolds = axisEnd != null && axisEnd < most
+
+            val over = mutableListOf<Pair<Int, Int>>()
+            old.forEachIndexed { r, row ->
+                row.forEachIndexed { c, value ->
+                    if (past(value)) over += r to c
+                    editCell("$prefix-cell-$r-$c", typedValue(value))
+                }
+            }
+            if (over.isNotEmpty()) {
+                val named = "%.${if (spec == Me7MapSpec.KFLDHBN) 2 else 1}f".format(Locale.ROOT, limit)
+                val refusal = textUnder("plsol-write-band")
+                assertTrue(onAllNodes(bandWriteButton("plsol-write-band") and isEnabled()).fetchSemanticsNodes().isEmpty(), "$name: $spec past $named can be written")
+                assertTrue(named in refusal, "$name: the refusal of $spec does not name $named: $refusal")
+                if (endHolds) assertTrue("KFMIOP" in refusal, "$name: the refusal of $spec does not name KFMIOP: $refusal")
+                assertContentEquals(before, bin(), "$name: a refused $spec changed the file")
+                for ((r, c) in over) editCell("$prefix-cell-$r-$c", "%.6f".format(Locale.ROOT, maxOf(old[r][c], asWritten(limit))))
+            }
+            val shown = turned(cells(prefix))
+            writeBand("plsol-write-band", "plsol-write-band")
+            val after = bin()
+            proof.wrote(
+                "${spec.name} x ${"%.2f".format(Locale.ROOT, factor)}", spec.name, table, before, after, shown,
+                direction, shares = listOfNotNull(knock)
+            )
+            if (over.isEmpty() || !endHolds) proof.assertScaled(spec.name, table, before, after, factor)
+            else {
+                // Held at the load axis' end, below what the map stores: assertScaled knows only the latter. A load
+                // is one row on the page and in [old], in the order the file stores it.
+                println("$name: ${spec.name} held at the end of KFMIOP's load axis in ${over.size} cells")
+                val held = over.map { it.second }.toSet()
+                val new = table.z.values(after).flatten()
+                val last = (1L shl (table.z.bits - if (table.z.signed) 1 else 0)) - 1
+                val columns = stored[0].size
+                stored.flatten().forEachIndexed { i, was ->
+                    val cell = "$name: ${table.name}[$i], $was x $factor"
+                    if (i in held) {
+                        if (was > axisEnd!!) assertEquals(was, new[i], 1e-9, "$cell: above the axis end already, so kept")
+                        else assertTrue(new[i] <= axisEnd + 1e-9 && axisEnd - new[i] <= step + 1e-9, "$cell: not at the axis end $axisEnd, ${new[i]}")
+                    } else {
+                        val want = was * factor
+                        val full = table.z.raw(after, i / columns, i % columns) == last && table.z.value(last.toDouble()) < want
+                        if (!full) assertEquals(want, new[i], step * 1.01 + abs(want) * 0.002, cell)
+                    }
+                }
+            }
+            waitUntil("$name: the app reads the written $spec", timeoutMillis = WAIT_MS) {
+                !projectFixture!!.calibration.state.value.let { it.isReading || it.isRereadPending }
+            }
+            waitForIdle()
         }
 
         /** Tools -> Limit Maps: the table behind [spec] is scaled by [factor], or typed in where it is one value. */

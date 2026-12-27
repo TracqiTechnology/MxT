@@ -480,6 +480,24 @@ Despite the simplicity, this model is remarkably consistent with real-world resu
 
 You can edit barometric pressure, intake air temperature, and the pressure-to-load conversion to see how the ECU would respond to these parameters changing in the real world.
 
+#### Writing the boost limits (DS1)
+
+On a DS1 file, **Boost Request** writes the limits of each map switch. Pick the **Map switch**, then:
+
+- **Boost limit** (`KFVNTUXS`): type mbar absolute per engine speed. It is stored as a pressure ratio over every
+  ambient pressure column of that speed, for both fuels, from the ambient pressure on the page; a fuel that already
+  asks for exactly the typed boost keeps what it holds. The load row beside
+  it is `(boost - pbrints_w) * fupsrls_w`; without a `pbrints_w` no load is shown.
+- **Load limit** (`KFRLXTSRN`, % over engine speed and intake temperature): a typed cell goes to both fuels. Cells
+  below the load the boost takes are marked.
+- **Boost ceiling** (`PVDSRXABS`, mbar absolute): raised to the first value it can store when the request is above
+  it; a value you type stays.
+
+**All 10 map switches** puts the picked switch's changed rows and cells on every switch. It is refused unless all
+twenty tables are there on the same axes. The band writes one batch to the draft. The compressor outlet temperature
+limit (`KFVVTVATU`) can still hold boost below these; MxT does not write it. A file without DS1 map switches gets
+the calculator only.
+
 MED17's **Boost Request** page displays **mbar absolute** only (pills **Request**, **Airflow**, and **Horsepower**). It keeps **Boost for the load** (`psrs_w = rlsol / fupsrls_w + pbrints_w`) with a **Target Load (%)** calculator underneath. `fupsrls_w` defaults to **0.1037 %/hPa** when no log is loaded and is automatically extracted from WOT DS1 logs; `pbrints_w` defaults to **0.0 hPa** with a warning that the curve reads low until logged or entered by hand.
 
 #### Log Overlay

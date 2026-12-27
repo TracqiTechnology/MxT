@@ -428,8 +428,8 @@ before writing both scalars atomically.
 
 Raw boost/protection and WOT fueling table editors live under **Tools → Limit Maps**:
 
-- **Boost & Protection** exposes `LDRXN`, `LDRXNZK`, `KFLDHBN`, `KFDLULS`, `LDRQ0DY`, `LDRQ1DY`,
-  `LDRQ1ST`, `LDRQ0S`, and `KFLDRQ2`.
+- **Boost & Protection** exposes `KFDLULS`, `LDRQ0DY`, `LDRQ1DY`, `LDRQ1ST`, `LDRQ0S`, and `KFLDRQ2`.
+  `LDRXN`, `LDRXNZK` and `KFLDHBN` are written on **Boost → [Boost Request](#writing-the-boost-request)**.
 - **WOT Fueling** exposes `LAMFA`, `KFLBTS`, and `TABGBTS`.
 - `DSLGRAD` and `DSLOFS` are calibrated on **Air Model → MAP Sensor**, `KFTARX` on **Boost →
   Intake Temp**, and `KFMIZUFIL` on **Torque & Timing**.
@@ -1064,11 +1064,32 @@ Note that for 2.7L of displacement to approach 900 horsepower, the pressure requ
 
 #### Log Overlay & KFURL Auto-Fill
 
-**Boost Request** (pills **Request**, **Airflow**, and **Horsepower**) plots your calibration's `LDRXN` (and `LDRXNZK`, when defined) request curve over RPM in **psi over ambient** or **mbar** against full-throttle (`wdkba > 90 %`) log points from the revision's logs, with a **By load** view for the classic load-to-pressure curve and a read-only `LDRXN · % load` table underneath. Its logs bar names the logs it read, and **Change logs** picks others.
+**Boost Request** (pills **Request**, **Airflow**, and **Horsepower**) plots your calibration's `LDRXN` (and `LDRXNZK`, when defined) request curve over RPM in **psi over ambient** or **mbar** against full-throttle (`wdkba > 90 %`) log points from the revision's logs, with a **By load** view for the classic load-to-pressure curve. Its logs bar names the logs it read, and **Change logs** picks others.
 
 When WOT log data is loaded, MxT uses `KfurlSolver.solveFromActuals()` to back-solve an optimal KFURL value from the logged load, pressure, and barometric data. This auto-fills the KFURL field so you don't have to guess. If sufficient per-RPM data exists, the solver also reports per-RPM KFURL variation (typical range: 0.105–0.142 %/hPa) — useful for diagnosing whether your VE model needs a flat correction or an RPM-dependent one.
 
 <img src="/documentation/images/plsol.png" alt="PLSOL, Load: requested pressure over load with the logged WOT points" width="800">
+
+#### Writing the boost request
+
+Under the chart, **Boost Request** writes the request itself. Type or paste either row, engine speed across:
+
+- **Boost** (over the ambient pressure on the page, in the unit of the toggle) becomes `LDRXN` load with the
+  relation above, at the page's ambient pressure and intake temperature and the file's `KFURL` and `KFPRG` (your
+  own KFURL once you type one).
+- **LDRXN · % load** is stored as typed.
+
+`LDRXNZK`, the load allowed under continuous knock, follows 15 % below the proposed `LDRXN` at its own engine
+speeds; a value typed in **Under knock** stays as typed. The rows marked **In Rev. n** are what the file holds, and
+**Most logged** is the highest boost any full-load sample reached near that engine speed.
+
+The **boost ceiling** `KFLDHBN` is a pressure ratio over engine speed and intake temperature: ratio times ambient
+pressure is the highest boost allowed. It starts from the file. MxT has no compressor maps and does not suggest
+a turbo's limit line. A request above the ceiling says so before the write.
+
+The band writes every changed map to the draft in one batch. A load past the end of `KFMIOP`'s load axis
+(191 % on a stock M-box file; a rescaled definition takes more) or past what the map stores is refused with that
+number, never clamped.
 
 #### PLSOL -> Airflow (Pressure to Airflow)
 

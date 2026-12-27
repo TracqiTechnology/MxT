@@ -7,6 +7,8 @@ import domain.model.plsol.LoggedWotRpmPoint
 import domain.model.plsol.Plsol
 import domain.model.plsol.PlsolRpmCalculator
 import domain.model.plsol.RpmBoostRequestCurve
+import domain.model.boostrequest.CurveProposal
+import domain.model.load.EngineLoad
 import domain.port.PlsolSettings
 import domain.session.CarSession
 import ecu.api.EcuWorkflowDescriptor
@@ -23,6 +25,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import data.project.draft.WriteTarget
+import ui.components.BinWriteStatus
+import ui.components.MapCellCommit
 import ui.components.parseDecimalOrNull
 import java.io.Closeable
 import java.io.File
@@ -59,6 +64,7 @@ class PlsolSessionState {
     var showMbar: Boolean = false
     var selectedRequestSource: String? = null
     var kfurlEditedByUser: Boolean = false
+    val request = BoostRequestEdits()
 }
 
 /** Layer-mapped log header diagnostics so presentation code never references `Med17LogParser`. */
@@ -109,7 +115,14 @@ data class PlsolUiState(
     val showProgress: Boolean = false,
     val logDirName: String = "No Directory Selected",
     val logProblem: String? = null,
-    val parseDiagnostics: PlsolLogDiagnostics? = null
+    val parseDiagnostics: PlsolLogDiagnostics? = null,
+    val kfurlEditedByUser: Boolean = false,
+    /** What the page would write; null on a family whose limits it does not write. */
+    val request: BoostRequestWrite? = null,
+    /** The request's curves as the file holds them, to draw beside [rpmCurves]. */
+    val fileCurves: Map<String, RpmBoostRequestCurve> = emptyMap(),
+    val pendingWrite: PendingBoostWrite? = null,
+    val writeStatus: BinWriteStatus = BinWriteStatus.Idle,
 ) {
     val activeRpmCurve: RpmBoostRequestCurve?
         get() = if (usesAdaptiveVe) null else rpmCurves[activeRequestSource]
@@ -243,6 +256,7 @@ class PlsolViewModel(
     private val loadGeneration = AtomicLong(0L)
     private var loadJob: Job? = null
     private var lastProfileVersion: Int = session.settings.profileVersion.value
+    private val editor = BoostRequestEditor(session, sessionState.request)
 
     private val _uiState: MutableStateFlow<PlsolUiState>
     val uiState: StateFlow<PlsolUiState>
@@ -279,6 +293,65 @@ class PlsolViewModel(
                 _uiState.update { current -> recomputeChart(current, fallback) }
             }
         }
+    }
+
+    // ── Boost request entries and write ───────────────────────────────────
+
+    fun enterBoost(cells: List<MapCellCommit>) = entered {
+        val state = _uiState.value
+        state.request?.load?.let { editor.enterBoost(cells, state.showMbar, it) }
+    }
+
+    fun enterLoad(cells: List<MapCellCommit>) =
+        entered { _uiState.value.request?.load?.let { editor.enterLoad(cells, it) } }
+
+    fun enterKnockLoad(cells: List<MapCellCommit>) =
+        entered { _uiState.value.request?.load?.let { editor.enterKnockLoad(cells, it) } }
+
+    fun enterCeiling(cells: List<MapCellCommit>) =
+        entered { _uiState.value.request?.load?.let { editor.enterCeiling(cells, it) } }
+
+    fun enterSwitchBoost(cells: List<MapCellCommit>) =
+        entered { _uiState.value.request?.ds1?.let { editor.enterSwitchBoost(cells, it) } }
+
+    fun enterSwitchLoad(cells: List<MapCellCommit>) =
+        entered { _uiState.value.request?.ds1?.let { editor.enterSwitchLoad(cells, it) } }
+
+    fun enterCeilingPressure(text: String) = entered { editor.enterCeilingPressure(text) }
+    fun selectMapSwitch(mapSwitch: Int) = entered { sessionState.request.mapSwitch = mapSwitch }
+    fun setAllMapSwitches(all: Boolean) = entered { sessionState.request.allSwitches = all }
+    fun resetRequest() = entered { editor.reset() }
+
+    private fun entered(change: () -> Unit) {
+        change()
+        val fallback = session.settings.plsolSettings.value
+        _uiState.update {
+            recomputeChart(it.copy(pendingWrite = null, writeStatus = BinWriteStatus.Idle), fallback)
+        }
+    }
+
+    fun bandTitle(write: BoostRequestWrite): String = editor.bandTitle(write)
+    fun writeName(write: BoostRequestWrite): String = editor.titleOf(write)
+
+    fun requestWrite(target: WriteTarget = session.binWriter.resolveWriteTarget()) {
+        val write = _uiState.value.request ?: return
+        val (pending, status) = editor.confirmation(write, target)
+        _uiState.update { it.copy(pendingWrite = pending, writeStatus = status) }
+    }
+
+    fun dismissWrite() = _uiState.update { it.copy(pendingWrite = null) }
+
+    /** Writes the confirmed batch once, after working it out again from the file as it is now. */
+    fun confirmWrite() {
+        var taken: PendingBoostWrite? = null
+        _uiState.update {
+            taken = it.pendingWrite
+            it.copy(pendingWrite = null)
+        }
+        val pending = taken ?: return
+        val status = editor.write(pending, editor.evaluate(_uiState.value))
+        val fallback = session.settings.plsolSettings.value
+        _uiState.update { recomputeChart(it.copy(writeStatus = status), fallback) }
     }
 
     fun setShowMbar(showMbar: Boolean) {
@@ -637,7 +710,10 @@ class PlsolViewModel(
         val kfurlVal = state.kfurl.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: fallback.kfurl
         val dispVal = state.displacement.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: fallback.displacement
 
-        val rpmCurves = if (usesAdaptiveVe) {
+        val evaluated = state.copy(kfurlEditedByUser = sessionState.kfurlEditedByUser)
+        val request = editor.evaluate(evaluated)
+
+        val extracted = if (usesAdaptiveVe) {
             emptyMap()
         } else {
             PlsolRpmCalculator.extractLdrxnCurves(
@@ -648,6 +724,20 @@ class PlsolViewModel(
                 displacementLiters = dispVal,
                 useTableKfurl = !sessionState.kfurlEditedByUser,
             )
+        }
+        val load = request?.load
+        val rpmCurves = LinkedHashMap(extracted)
+        val fileCurves = LinkedHashMap<String, RpmBoostRequestCurve>()
+        if (load != null) {
+            // What the page writes is what it draws: the same KFURL and KFPRG, and the entries in it.
+            listOf("LDRXN" to load.proposal.ldrxn, "LDRXNZK" to load.proposal.knock).forEach { (source, proposal) ->
+                if (proposal != null) {
+                    val baro = load.conditions.baroMbar
+                    rpmCurves[source] = curveOf(source, proposal, proposal.values, proposal.boostGaugeMbar, baro, dispVal)
+                    fileCurves[source] =
+                        curveOf(source, proposal, proposal.curve.values, proposal.fileBoostGaugeMbar, baro, dispVal)
+                }
+            }
         }
         val activeSource = resolveActiveRequestSource(rpmCurves, sessionState.selectedRequestSource)
         return state.copy(
@@ -662,6 +752,9 @@ class PlsolViewModel(
                 fallback = fallback
             ),
             rpmCurves = rpmCurves,
+            fileCurves = fileCurves,
+            request = request,
+            kfurlEditedByUser = sessionState.kfurlEditedByUser,
             activeRequestSource = activeSource,
             targetBoostMbarAbs = PlsolUiMapper.computeTargetBoostMbarAbs(
                 targetLoad = state.targetLoad,
@@ -672,6 +765,27 @@ class PlsolViewModel(
                 usesAdaptiveVe = state.usesAdaptiveVe,
                 fallback = fallback,
             ),
+        )
+    }
+
+    private fun curveOf(
+        source: String,
+        proposal: CurveProposal,
+        loads: List<Double>,
+        boostGaugeMbar: List<Double>,
+        baroMbar: Double,
+        displacement: Double,
+    ): RpmBoostRequestCurve {
+        val rpm = proposal.curve.rpm
+        val airflow = rpm.indices.map { EngineLoad.getAirflow(loads[it] * 0.01, rpm[it], displacement) }
+        return RpmBoostRequestCurve(
+            sourceName = source,
+            rpmAxis = rpm,
+            loadPct = loads,
+            requestedAbsoluteMbar = boostGaugeMbar.map { it + baroMbar },
+            requestedBaroMbar = baroMbar,
+            requestedAirflowGs = airflow,
+            requestedHorsepower = airflow.map { it / 0.75 },
         )
     }
 }
