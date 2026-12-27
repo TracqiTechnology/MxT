@@ -1,0 +1,40 @@
+<!-- @dsCard group="Containers" height=560 width=1000 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>FieldList</title></head>
+<body>
+<div id="root" class="mx-pad" style="display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start">
+  <section class="mx-plate" style="flex:1 1 300px;min-width:0;padding:20px 22px">
+    <div class="mx-plate-head" style="padding-bottom:10px"><h3 class="mx-plate-title">Engine</h3></div>
+    <div class="mx-field"><span class="mx-field-label">Air Density</span><output>1.2929</output><span class="mx-field-unit">g/dm³</span></div>
+    <div class="mx-field"><label class="mx-field-label" for="f1">Engine Displacement</label><input class="mx-input is-small" id="f1" value="2.671"><span class="mx-field-unit">dm³</span></div>
+    <div class="mx-field"><label class="mx-field-label" for="f2">Number of Cylinders</label><input class="mx-input is-small" id="f2" value="6"><span class="mx-field-unit"></span></div>
+    <div class="mx-field"><span class="mx-field-label">Cylinder Displacement</span><output id="f3">0.445</output><span class="mx-field-unit">dm³</span></div>
+  </section>
+  <section class="mx-plate" style="flex:1 1 300px;min-width:0;padding:20px 22px">
+    <div class="mx-plate-head" style="padding-bottom:10px"><h3 class="mx-plate-title">On the car</h3></div>
+    <div class="mx-field"><label class="mx-field-label" for="f4">Injectors</label><input class="mx-input is-small" id="f4" value="349"><span class="mx-field-unit">cc/min</span></div>
+    <div class="mx-field"><span class="mx-field-label">MAF housing</span><button class="mx-pick">Stock 62 mm<svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><span class="mx-field-unit"></span></div>
+    <div class="mx-field"><span class="mx-field-label">MAP sensor</span><button class="mx-pick">Stock<svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><span class="mx-field-unit"></span></div>
+  </section>
+  <section class="mx-plate" style="flex:1 1 300px;min-width:0;padding:20px 22px">
+    <div class="mx-plate-head" style="padding-bottom:10px"><h3 class="mx-plate-title">Rev limit</h3></div>
+    <div class="mx-field"><label class="mx-field-label" for="f5">Rev limit</label><input class="mx-input is-small is-typed" id="f5" value="7200"><span class="mx-field-unit">rpm</span></div>
+    <div class="mx-field"><span class="mx-field-label">Cut by</span><span class="mx-seg is-small" role="radiogroup" aria-label="Cut by"><button role="radio" aria-checked="true">Torque</button><button role="radio" aria-checked="false">Ignition</button></span><span class="mx-field-unit"></span></div>
+    <div class="mx-field"><span class="mx-field-label">Overspeed fault at</span><output>7,500</output><span class="mx-field-unit">rpm</span></div>
+  </section>
+  <section class="mx-plate" style="flex:1 1 300px;min-width:0;padding:20px 22px">
+    <div class="mx-plate-head" style="padding-bottom:10px"><h3 class="mx-plate-title">Launch control</h3></div>
+    <div class="mx-field"><span class="mx-field-label">Launch control</span><button class="mx-switch is-typed" role="switch" aria-checked="true" aria-label="Launch control"></button><span class="mx-field-unit"></span></div>
+    <div class="mx-field"><label class="mx-field-label" for="f6">Launch at</label><input class="mx-input is-small" id="f6" value="4500"><span class="mx-field-unit">rpm</span></div>
+    <div class="mx-field"><span class="mx-field-label">Longest stretch above launch rpm</span><output>10:55</output><span class="mx-field-unit">min</span></div>
+  </section>
+</div>
+<script>
+document.querySelectorAll('.mx-switch').forEach(function (b) { b.addEventListener('click', function () { b.setAttribute('aria-checked', b.getAttribute('aria-checked') === 'true' ? 'false' : 'true'); }); });
+var d = document.getElementById('f1'), n = document.getElementById('f2'), o = document.getElementById('f3');
+function calc() { var a = parseFloat(d.value), b = parseFloat(n.value); o.textContent = a > 0 && b > 0 ? (a / b).toFixed(3) : '—'; }
+d.addEventListener('input', calc); n.addEventListener('input', calc);
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+<!-- @dsCard group="Actions" height=96 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Stepper</title></head>
+<body>
+<div id="root" class="mx-pad mx-row" style="gap:18px">
+  <span class="mx-stepper" role="group" aria-label="Duty of the next run">
+    <button id="less" aria-label="Less duty">−</button><output id="v">30 %</output><button id="more" aria-label="More duty">+</button>
+  </span>
+  <button class="mx-btn is-primary" id="go">Write 30 % run to R6</button>
+</div>
+<script>
+var duty = 30, v = document.getElementById('v'), go = document.getElementById('go'), less = document.getElementById('less'), more = document.getElementById('more');
+function show() { v.textContent = duty + ' %'; go.textContent = 'Write ' + duty + ' % run to R6'; less.disabled = duty <= 0; more.disabled = duty >= 80; }
+less.addEventListener('click', function () { duty = Math.max(0, duty - 10); show(); });
+more.addEventListener('click', function () { duty = Math.min(80, duty + 10); show(); });
+show();
+</script>
+</body>
+</html>
