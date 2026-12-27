@@ -8,7 +8,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -718,6 +718,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
         // =================================================================
         val restartedStore = restart(storeRoot)
         val persistedR2File = restartedStore.revisionBin(carId, 2)
+        assertNotWritable(persistedR2File)
         assertContentEquals(stockBytes, restartedStore.revisionBin(carId, 0).readBytes(), "R0 untouched after restart")
         assertContentEquals(r1FinishedBytes, restartedStore.revisionBin(carId, 1).readBytes(), "R1 untouched after restart")
         assertContentEquals(r2FinishedBytes, persistedR2File.readBytes(), "R2 survives restart byte-for-byte")
@@ -737,11 +738,11 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
         r2KfurlAfterAlphaNOrOpt?.let { assertMapClose("Final KFURL", it, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFURL, "KFURL"), 0.002) }
         r2KfpbrkAfterAlphaNOrOpt?.let { assertMapClose("Final KFPBRK", it, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFPBRK, "KFPBRK"), 0.005) }
 
-        // Restart UI and confirm R2 reloads read-only with 900 HP 4500/4200 mbar KFMIOP & E85 KRKTE!
+        // Restart UI on Rev. 2 and verify its values and the next write target.
         app(FakeFileChooser(), window = WINDOW) {
             awaitMapParsed { it.any { (d, _) -> d.tableName == "KRKTE" } }
             openStep(CalibrationStepId.INJECTORS)
-            onNode(hasText("Write KRKTE") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KRKTE to Rev. 3") and hasClickAction()).assertIsEnabled()
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             assertEquals(listOf("4500", "4200"), analyzedPressures(), "900 HP 4500/4200 mbar KFMIOP survives restart")
         }

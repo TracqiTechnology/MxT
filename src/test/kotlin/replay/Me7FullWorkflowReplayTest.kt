@@ -6,7 +6,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -19,6 +18,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import data.parser.xdf.TableDefinition
 import data.project.ProjectStore
+import data.project.draft.WriteTarget
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.assertGrid
@@ -563,11 +563,12 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
                 val finishedR1 = store.revisionBin(carId, 1)
                 assertTrue(finishedR1.isFile, "Finished R1.bin must exist")
-                assertTrue(
-                    projectFixture!!.drafts.resolveWriteTarget() is data.project.draft.WriteTarget.Refused,
-                    "Finished R1 must refuse writes until a new draft is created"
+                assertEquals(
+                    WriteTarget.ToNewDraft(carId, 2, 1), projectFixture!!.drafts.resolveWriteTarget(),
+                    "The first write from finished Rev. 1 opens draft Rev. 2"
                 )
                 assertNotWritable(r0)
+                assertNotWritable(finishedR1)
                 finalR1Bytes = finishedR1.readBytes()
                 assertContentEquals(afterOpt, finalR1Bytes, "Finished R1.bin must equal the draft after Step 12")
                 assertContentEquals(stockBytes, r0.readBytes(), "R0.bin must remain 100% byte-identical to stock")
@@ -579,6 +580,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
         // ── STEP 14: Full app restart from disk ───────────────────────────
         val restartedStore = restart(storeRoot)
+        assertNotWritable(restartedStore.revisionBin(carId, 1))
         assertContentEquals(finalR1Bytes, restartedStore.revisionBin(carId, 1).readBytes(), "R1 survives restart")
         assertContentEquals(stockBytes, restartedStore.revisionBin(carId, 0).readBytes(), "R0 untouched after restart")
         assertAll12Me7StepsIntact(
@@ -604,9 +606,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 headers("kfvpdksd-original-x-", 12),
                 "KFVPDKSD ratio axis survives restart"
             )
-            // Verify R1 is read-only after restart until a new draft is created
+            // After restart the write still targets the next draft.
             openStep(CalibrationStepId.INJECTORS)
-            onNode(hasText("Write KRKTE") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KRKTE to Rev. 2") and hasClickAction()).assertIsEnabled()
         }
     }
 

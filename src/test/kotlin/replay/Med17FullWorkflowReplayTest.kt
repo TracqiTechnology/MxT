@@ -5,7 +5,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import data.parser.xdf.TableDefinition
 import data.project.ProjectStore
+import data.project.draft.WriteTarget
 import domain.model.fueltrim.FuelTrimBulkApply
 import domain.port.CalibrationMapSlot
 import ecu.api.CalibrationStrategy
@@ -247,7 +248,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                         projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null
                 }
 
-                // Verify R0 read-only guard before draft creation
+                // Rev. 0 stays read-only while the first write targets draft Rev. 1.
                 openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
                 val r1 = draftBin(store, carId, 1)
@@ -626,11 +627,12 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
                 val finishedR1 = store.revisionBin(carId, 1)
                 assertTrue(finishedR1.isFile, "$pairLabel: Finished R1.bin must exist")
-                assertTrue(
-                    projectFixture!!.drafts.resolveWriteTarget() is data.project.draft.WriteTarget.Refused,
-                    "$pairLabel: Finished R1 must refuse writes until a new draft is created"
+                assertEquals(
+                    WriteTarget.ToNewDraft(carId, 2, 1), projectFixture!!.drafts.resolveWriteTarget(),
+                    "$pairLabel: The first write from finished Rev. 1 opens draft Rev. 2"
                 )
                 assertNotWritable(r0)
+                assertNotWritable(finishedR1)
                 finalR1Bytes = finishedR1.readBytes()
                 assertContentEquals(afterOpt, finalR1Bytes, "$pairLabel: Finished R1 must match final draft")
                 assertContentEquals(stockBytes, r0.readBytes(), "$pairLabel: R0 must stay 100% untouched")
@@ -644,6 +646,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
         // ── STEP 12: Full app restart from disk ───────────────────────────
         val restarted = restart(storeRoot)
+        assertNotWritable(restarted.revisionBin(carId, 1))
         assertContentEquals(finalR1Bytes, restarted.revisionBin(carId, 1).readBytes(), "$pairLabel: R1 survives restart")
         assertContentEquals(stockBytes, restarted.revisionBin(carId, 0).readBytes(), "$pairLabel: R0 untouched after restart")
         assertAll10Med17StepsIntact(
@@ -656,11 +659,11 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             awaitMapParsed { list -> list.any { it.first.zAxis.address == InjectionW7.KRKTE_PFI } }
             openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").firstOrNull() == "0.039385" }
-            onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KRKATE_PFI to Rev. 2") and hasClickAction()).assertIsEnabled()
             assertTrue("E0 IN REV. 1" in writeBandTexts("med17-port-write-band"), "the values shown are Rev. 1's, without a draft too")
             showInjectorsView("direct")
             waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-direct-write-band").firstOrNull() == "0.021458" }
-            onNode(hasText("Write KRKATE_GDI") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KRKATE_GDI to Rev. 2") and hasClickAction()).assertIsEnabled()
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             assertEquals(listOf("5200", "5200"), analyzedPressures(), "$pairLabel: KFLMIOP analyzed pressures survive restart")
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")

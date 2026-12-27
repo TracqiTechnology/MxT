@@ -8,7 +8,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -874,6 +874,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
         // =================================================================
         val restartedStore = restart(storeRoot)
         val persistedR2 = restartedStore.revisionBin(carId, 2)
+        assertNotWritable(persistedR2)
         assertContentEquals(stockBytes, restartedStore.revisionBin(carId, 0).readBytes(), "R0 untouched after restart")
         assertContentEquals(r1FinishedBytes, restartedStore.revisionBin(carId, 1).readBytes(), "R1 untouched after restart")
         assertContentEquals(r2FinishedBytes, persistedR2.readBytes(), "R2 survives restart byte-for-byte")
@@ -895,11 +896,11 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
         assertMapClose("Final KFLDRL", r2KfldrlWritten, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFLDRL, "KFLDRL"), 0.1)
         assertMapClose("Final KFLDIMX", r2KfldimxAfterOpt, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFLDIMX, "KFLDIMX"), 0.1)
 
-        // Restart UI and confirm R2 reloads read-only with 5200/5200 mbar KFLMIOP & 2000cc PFI / 650cc GDI!
+        // Restart UI on Rev. 2 and verify its values and the next write target.
         app(FakeFileChooser(), window = WINDOW) {
             awaitMapParsed { it.any { (d, _) -> d.tableName == "KFLMIOP" || d.tableName.contains("Opt eng tq") } }
             openStep(CalibrationStepId.INJECTORS)
-            onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KRKATE_PFI to Rev. 3") and hasClickAction()).assertIsEnabled()
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             assertEquals(listOf("5200", "5200"), analyzedPressures(), "900 HP 5200/5200 mbar KFLMIOP survives restart")
         }
