@@ -2,19 +2,21 @@ package ui.screens.med17
 
 import androidx.compose.ui.test.*
 import domain.port.CalibrationMapSlot
+import ui.screens.dualinjection.Med17InjectorsScreen
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * End-to-end Compose UI test for the KRKTE screen on MED17.
+ * End-to-end Compose UI test for KRKATE on the MED17 Injectors page.
  *
  * Verifies:
  *  - Profile application resolves KRKTE_PFI calibration slot
  *  - Screen renders without "Not configured" when profile is applied
  *  - Write button is enabled when prerequisites are met
- *  - Clicking Write + Yes writes to BIN and changes bytes
- *  - Unconfigured state correctly shows "Not configured"
+ *
+ * The bytes a write stores, and a definition without the injector constant, are Med17InjectorsCapabilityAndWriteTest's
+ * and Med17InjectorSwitchReplayTest's.
  */
 @OptIn(ExperimentalTestApi::class)
 class Med17KrkteScreenTest : Med17ScreenTestBase() {
@@ -31,90 +33,40 @@ class Med17KrkteScreenTest : Med17ScreenTestBase() {
 
     @Test
     fun krkteScreenConfiguredShowsNoNotConfigured() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.krkte.KrkteScreen()
-        }
+        setFixtureContent { Med17InjectorsScreen() }
 
-        // "Not configured" should NOT appear when profile is applied
         onAllNodesWithText("Not configured").assertCountEquals(0)
+        onAllNodesWithTag("med17-missing-definition").assertCountEquals(0)
 
-        // Map name should appear in the prerequisites
-        onAllNodesWithText(KRKTE_PFI_TITLE, substring = true)
-            .fetchSemanticsNodes().let { nodes ->
-                assertTrue(nodes.isNotEmpty(), "KRKTE PFI map name should appear in UI")
-            }
+        // The map the profile resolved is the one the page's band names and writes.
+        onNode(hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()).assertExists()
     }
 
     @Test
     fun krkteWriteButtonIsEnabledWhenConfigured() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.krkte.KrkteScreen()
-        }
+        setFixtureContent { Med17InjectorsScreen() }
 
-        onNodeWithText("Write KRKATE to Rev. 1").assertIsEnabled()
-    }
-
-    @Test
-    fun krkteWriteProducesValidBinaryOutput() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.krkte.KrkteScreen()
-        }
-
-        val krktePair = selectedMap(CalibrationMapSlot.KRKTE_PFI)!!
-
-        // Click Write KRKATE button
-        onNodeWithText("Write KRKATE to Rev. 1").performScrollTo().performClick()
-        onNodeWithText("Are you sure you want to write KRKATE to the binary?").assertExists()
-        onNodeWithText("Yes").performClick()
-        waitForIdle()
-
-        // Binary diff: only KRKTE address range should be modified
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(
-            stockBinCopy, tempBinFile, krktePair.first
-        )
-    }
-
-    @Test
-    fun krkteScreenUnconfiguredShowsNotConfigured() = runComposeUiTest {
-        // Clear the KRKTE preference to simulate unconfigured state
-        clearMap(CalibrationMapSlot.KRKTE_PFI)
-
-        setFixtureContent {
-            ui.screens.krkte.KrkteScreen()
-        }
-
-        // "Not configured" should appear
-        onNodeWithText("Not configured").assertExists()
-
-        // Write button should be disabled
-        onNodeWithText("Write KRKATE to Rev. 1").assertIsNotEnabled()
+        onNode(hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()).assertIsEnabled()
     }
 
     @Test
     fun krkteScreenShowsCalculatedValue() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.krkte.KrkteScreen()
-        }
+        setFixtureContent { Med17InjectorsScreen() }
 
-        // Result card should show the calculated KRKATE on MED17
-        onNodeWithText("Calculated KRKATE").assertExists()
-        onNodeWithText("ms/%").assertExists()
+        onAllNodesWithText("ms/%", substring = true)[0].assertExists()
 
-        // Engine parameters should show profile values
-        onNodeWithText("Engine Parameters").assertExists()
-        onNodeWithText("Fuel Properties").assertExists()
-        onNodeWithText("Fuel Injector").assertExists()
+        // Engine, fuel and injector inputs carry the profile's values
+        onNodeWithText("Engine").assertExists()
+        onNodeWithTag("med17-cylinder-displacement").assertExists()
+        onNodeWithText("Fuel").assertExists()
+        onNodeWithTag("med17-injector-flow").assertExists()
     }
 
     @Test
-    fun fuelingScreenShowsKrkateTabOnMed17() = runComposeUiTest {
-        // Platform is MED17 (set by Med17ScreenTestBase)
-        setFixtureContent {
-            ui.screens.fueling.FuelingScreen()
-        }
+    fun injectorsPageOffersThePortAndDirectInjectorOnMed17() = runComposeUiTest {
+        setFixtureContent { Med17InjectorsScreen() }
 
-        // On MED17, the tab should say "KRKATE" not "KRKTE"
-        onNodeWithText("KRKATE").assertExists()
-        onNodeWithText("Injector Scaling").assertExists()
+        onNodeWithTag("med17-injectors-view-port").assertExists()
+        onNodeWithTag("med17-injectors-view-direct").assertExists()
     }
 }

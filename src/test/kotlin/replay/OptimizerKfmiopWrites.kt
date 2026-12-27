@@ -1,13 +1,10 @@
 package replay
 
-import androidx.compose.ui.test.ComposeUiTest
-import androidx.compose.ui.test.ExperimentalTestApi
 import kotlin.math.abs
-import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * #170, what the Optimizer's KFMIOP and KFMIRL leave on the 551M BIN's disk and on its Details tab. The expected
+ * #170, what a flat 191 % target's KFMIOP and KFMIRL leave on the 551M BIN's disk. The expected
  * words are [OptimizerKfmiopLiterals] (src/test/resources/optimizer/derive_kfmiop_rows.py: it reads the CSV rows, the
  * XDF text and the BIN bytes): a row the logs scale and whose largest word times the factor is at most 65535 is
  * written as its words times the factor with the fraction dropped, every other row keeps the BIN's words.
@@ -69,26 +66,5 @@ object OptimizerKfmiopWrites {
             }
         }
         assertTrue(wrong.isEmpty(), "$what:\n${wrong.take(12).joinToString("\n")}")
-    }
-
-    /** The rpm of every KFMIOP row the Details tab says it left unchanged. */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.rowsNamedUnchanged(): List<Pair<Double, String>> {
-        openView("Details")
-        return Regex("KFMIOP row ([0-9.]+) rpm left unchanged[^\\n]*").findAll(screenText())
-            .map { it.groupValues[1].toDouble() to it.value }.toList()
-    }
-
-    /** The Details tab names exactly the oracle's scaled rows that do not fit, with the maximum 100.006. */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.assertNamedRowsAreTheOnesThatDoNotFit() {
-        val named = rowsNamedUnchanged()
-        assertEquals(
-            scaledNotFit.map { it.rpm }, named.map { it.first },
-            "KFMIOP rows the Details tab says it left unchanged"
-        )
-        for ((rpm, line) in named) {
-            assertTrue("100.006" in line, "$rpm rpm: the maximum encodable value is named: $line")
-        }
     }
 }

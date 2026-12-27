@@ -650,6 +650,9 @@ class CliContext(
               calibrate-me7 <calc> [--key val ...] [--dry-run] [--apply]
               calibrate-med17 <calc> [--key val ...] [--dry-run] [--apply]
               optimize [--ldrxn V] [--targets KFLDRL,KFLDIMX] [--dry-run] [--apply]
+                       [--boost-control-mode BOSCH|FEED_FORWARD]     Default: the car's saved choice, else BOSCH
+                       [--kfldimx-from-steady-duty]                  KFLDIMX from the steady duty, KFLDRL kept (BOSCH only)
+                       [--invert-through-kfldrl]                     KFLDIMX upstream of the file's KFLDRL (BOSCH only)
               simulate [plant|static|pid] [--rpm R] [--load L] [--target P]
               write-map <name> [--scalar V] [--scale F] [--offset D] [--dry-run]
               checksum <verify|fix> [in.bin] [out.bin] [--out out.bin]
@@ -672,7 +675,8 @@ class CliContext(
             "apply", "apply_to_draft", "append", "curves", "include_curves",
             "confirm_shared_axes", "confirm", "wideband", "wot_wideband",
             "include_wot_wideband", "json", "help", "h", "open_draft", "load_logs",
-            "include_values", "replace",
+            "include_values", "replace", "kfldimx_from_steady_duty",
+            "invert_through_kfldrl",
         )
 
         fun tokenize(line: String): Array<String> {

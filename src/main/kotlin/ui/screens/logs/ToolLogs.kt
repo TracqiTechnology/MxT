@@ -166,6 +166,9 @@ class ToolLogs internal constructor(
             list.filterNot { LogVerdicts.otherEcu(car, it.facts) }
         }
 
+    /** Which logs, by content: the same for every screen that reads this selection. */
+    val selection: String get() = logs.joinToString("|") { it.id + ":" + it.sha256 }
+
     /** Changes whenever the set of logs read (or any of their bytes) changes; screens reload on it. */
     val signature: String get() = reloads.toString() + "#" + logs.joinToString("|") { it.id + ":" + it.sha256 }
 
@@ -227,7 +230,7 @@ enum class LogTool(
     val oneScale: Boolean = false,
 ) {
     LDRPID("ldrpid", "LDRPID", LogConsumer.LDRPID, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
-    OPTIMIZER("optimizer", "Optimizer", LogConsumer.OPTIMIZER),
+    OPTIMIZER("optimizer", "Signal Chain", LogConsumer.OPTIMIZER),
     VE_MODEL("ve-model", "VE Model", LogConsumer.OPTIMIZER, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
     FUEL_TRIM("fuel-trim", "Fuel trim", LogConsumer.FUEL_TRIM, scope = LogScope.SINCE_FUEL_CHANGE),
     PLSOL("plsol", "PLSOL", LogConsumer.PLSOL, scope = LogScope.AGREEING_REVISIONS),

@@ -47,9 +47,9 @@ import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.openloop.OpenLoopViewModel
-import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
+import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
@@ -227,7 +227,7 @@ fun rememberMe7ProtectionViewModel(): Me7ProtectionViewModel =
 
 @Composable
 fun rememberVeModelViewModel(): VeModelViewModel =
-    rememberCarScopedViewModel("standalone-vemodel")
+    rememberCarScopedViewModel("standalone-vemodel", closeOnDispose = false)
 
 @Composable
 fun rememberWdkugdnViewModel(): WdkugdnViewModel =
@@ -235,7 +235,7 @@ fun rememberWdkugdnViewModel(): WdkugdnViewModel =
 
 @Composable
 fun rememberLdrpidViewModel(): LdrpidViewModel =
-    rememberCarScopedViewModel("standalone-ldrpid")
+    rememberCarScopedViewModel("standalone-ldrpid", closeOnDispose = false)
 
 @Composable
 fun rememberPidGainsViewModel(): PidGainsViewModel =
@@ -254,8 +254,8 @@ fun rememberSimulatorViewModel(): SimulatorViewModel =
     rememberCarScopedViewModel("standalone-sim")
 
 @Composable
-fun rememberOptimizerViewModel(): OptimizerViewModel =
-    rememberCarScopedViewModel("standalone-opt")
+fun rememberSignalChainViewModel(): SignalChainViewModel =
+    rememberCarScopedViewModel("standalone-chain")
 
 @Composable
 fun rememberLogPlotterViewModel(): LogPlotterViewModel =

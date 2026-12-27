@@ -58,7 +58,7 @@ import support.runReplayUiTest
  *     crashing the Compose UI thread.
  *  4. `DualInjectionScreen` zero/negative pressure and Infinity flow must be refused (never
  *     enabling Write with Infinity/NaN).
- *  5. `PlsolScreen` and `OptimizerScreen` invalid/non-finite inputs (NaN, Infinity, 0, -500) must
+ *  5. `PlsolScreen` and Setup invalid/non-finite inputs (NaN, Infinity, 0, -500) must
  *     never poison saved preferences or crash charts.
  *  6. `LdrpidScreen` on MED17 with 1 valid DS1 log + 1 incomplete CSV must skip the incomplete log
  *     and still compute KFLDRL/KFLDIMX instead of aborting the whole load.
@@ -310,10 +310,10 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
         }
     }
 
-    // ── UI Break 5: PlsolScreen & OptimizerScreen poisoned non-finite inputs ──
+    // ── UI Break 5: PlsolScreen & Setup poisoned non-finite inputs ──
 
     @Test
-    fun `PlsolScreen and OptimizerScreen ignore NaN, Infinity, and negative values without poisoning preferences`() {
+    fun `PlsolScreen and Setup ignore NaN, Infinity, and negative values without poisoning preferences`() {
         val bin = prepareMe7CarFiles("mxt-adv-poison-car")
         val storeRoot = tempDir("mxt-adv-poison-store")
         firstStart(storeRoot)
@@ -341,21 +341,12 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             assertTrue(plsol.displacement.isFinite() && plsol.displacement > 0.0)
             assertTrue(plsol.rpm > 0)
 
-            // MAP tolerance, KFLDIMX overhead and the throttle threshold are typed in Setup, LDRXN and KFURL in the Optimizer
+            // MAP tolerance, KFLDIMX overhead and the throttle threshold are typed in Setup
             setInSetup(
                 "setup-map-tolerance" to "NaN",
                 "setup-kfldimx-overhead" to "Infinity",
                 "setup-min-throttle" to "999",
             )
-            waitForTag("opt-settings")
-            click("opt-settings")
-            waitForIdle()
-
-            val optInputs = onAllNodes(hasSetTextAction())
-            optInputs[0].performTextReplacement("-100")
-            optInputs[1].performTextReplacement("0")
-            waitForIdle()
-
             val opt = projectFixture!!.settings.loadOptimizerSettings()
             assertTrue(opt.mapToleranceMbar.isFinite() && opt.mapToleranceMbar > 0.0)
             assertTrue(opt.ldrxnTarget.isFinite() && opt.ldrxnTarget > 0.0)

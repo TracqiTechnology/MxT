@@ -318,7 +318,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     val chosen = projectFixture!!.logLibrary.getChoice(car.id, ui.screens.logs.LogTool.OPTIMIZER.key)
                     val chosenNames = projectFixture!!.logLibrary.list(car.id, 0).filter { it.id in chosen!!.ids }.map { it.name }
                     assertEquals(picks.sorted(), chosenNames.sorted(), "the Optimizer reads exactly the four picked logs")
-                    waitUntil(timeoutMillis = 60_000L) { exists("opt-analysis-summary") && "WOT" in tagText("opt-analysis-summary") }
+                    waitUntil(timeoutMillis = 60_000L) { exists("sc-headline") && !exists("sc-analysing") }
                 }
             }
         } finally {
@@ -773,17 +773,19 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 keepOnly(logWot1.name, logWot2.name, logAgg1.name, logAgg2.name)
                 waitUntil(timeoutMillis = 60_000L) {
-                    exists("opt-analysis-summary") && "WOT" in tagText("opt-analysis-summary")
+                    exists("sc-headline") && !exists("sc-analysing")
                 }
-                openView("Signal chain")
-                assertTrue(exists("opt-chain-adapted-1") && exists("opt-chain-adapted-3"), "MED17 adapted chain steps")
+                assertTrue(exists("sc-adapted-1") && exists("sc-adapted-3"), "MED17 adapted chain steps")
                 selectLink("TORQUE")
                 selectLink("BOOST")
+
+                openStep(CalibrationStepId.BOOST_CONTROL)
+                with(OptimizerW9Interactions) { steadyDutyOnBoostControl() }
 
                 // Sweep KFLDIMX overhead to 15% and export KFLDIMX to R2 draft!
                 setInSetup("setup-kfldimx-overhead" to "15")
                 waitUntil(timeoutMillis = 60_000L) {
-                    exists("opt-analysis-summary") && "WOT" in tagText("opt-analysis-summary")
+                    exists("sc-headline") && !exists("sc-analysing")
                 }
                 waitUntil(timeoutMillis = WAIT_MS) { "kfldimx" in offeredExports() }
                 for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)

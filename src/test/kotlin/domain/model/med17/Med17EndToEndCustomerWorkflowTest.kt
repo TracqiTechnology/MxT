@@ -28,6 +28,7 @@ import support.TestCarFixture
 import ui.screens.fueltrim.FuelTrimViewModel
 import java.io.File
 import java.io.FileInputStream
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -353,8 +354,18 @@ class Med17EndToEndCustomerWorkflowTest {
                 "404H OTS repeated-breakpoint ldrpid write must succeed: $ldr404H"
             )
 
+            // These logs linearize no rpm row: without the steady duty asked for, neither boost map is offered or written.
+            val before404H = draft404H.readBytes()
+            val plain404H = engine.callTool("mxt_optimize", buildJsonObject { put("apply_to_draft", true) })
+            assertTrue(
+                plain404H["ok"]!!.jsonPrimitive.boolean && plain404H["suggested_maps"]?.jsonArray?.isEmpty() == true,
+                "404H mxt_optimize must offer what Boost Control offers on these logs, which is nothing: $plain404H"
+            )
+            assertContentEquals(before404H, draft404H.readBytes(), "404H: an optimize that offers nothing must not write")
+
             val opt404H = engine.callTool("mxt_optimize", buildJsonObject {
                 put("apply_to_draft", true)
+                put("kfldimx_from_steady_duty", true)
             })
             assertTrue(
                 opt404H["ok"]!!.jsonPrimitive.boolean &&
@@ -400,8 +411,18 @@ class Med17EndToEndCustomerWorkflowTest {
                 ldr404L["ok"]!!.jsonPrimitive.boolean && ldr404L["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean,
                 "404L OTS repeated-breakpoint ldrpid write must succeed: $ldr404L"
             )
+            // These logs linearize no rpm row: without the steady duty asked for, neither boost map is offered or written.
+            val before404L = draft404L.readBytes()
+            val plain404L = engine.callTool("mxt_optimize", buildJsonObject { put("apply_to_draft", true) })
+            assertTrue(
+                plain404L["ok"]!!.jsonPrimitive.boolean && plain404L["suggested_maps"]?.jsonArray?.isEmpty() == true,
+                "404L mxt_optimize must offer what Boost Control offers on these logs, which is nothing: $plain404L"
+            )
+            assertContentEquals(before404L, draft404L.readBytes(), "404L: an optimize that offers nothing must not write")
+
             val opt404L = engine.callTool("mxt_optimize", buildJsonObject {
                 put("apply_to_draft", true)
+                put("kfldimx_from_steady_duty", true)
             })
             assertTrue(
                 opt404L["ok"]!!.jsonPrimitive.boolean &&

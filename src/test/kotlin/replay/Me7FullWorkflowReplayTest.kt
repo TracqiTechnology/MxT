@@ -542,12 +542,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 // ── STEP 12: Optimizer chained ON TOP OF evolved R1 BIN ───
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 keepOnly(wotLog1.name, wotLog2.name)
-                awaitAnalysis(1488)
-                openView("Signal chain")
+                // Step 12 writes the KFLDIMX the logged steady duty asks for.
+                OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(1488) }
                 selectLink("BOOST")
-                val fixText = textUnder("opt-link-fix-KFLDIMX")
-                assertTrue(fixText.startsWith("KFLDIMX") && fixText.endsWith("% duty"), "Step 12 Boost offers KFLDIMX: $fixText")
-                assertEquals(OptimizerW9.NO_KFLDRL_SUGGESTION, textUnder("opt-link-fixnote"), "Step 12 KFLDRL duty-axis refusal")
+                OptimizerW9Interactions.run { assertBoostStepWritesKfldimxAlone() }
 
                 // Uncheck any non-KFLDIMX offered exports so we preserve Steps 5–6's rescaled KFMIOP/KFMIRL
                 // while verifying Optimizer's exact KFLDIMX calculation on LDRPID's newly written x-axis!

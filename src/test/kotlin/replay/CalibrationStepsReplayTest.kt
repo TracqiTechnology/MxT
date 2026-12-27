@@ -31,7 +31,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * End-to-end verification of the rail groups, step tabs, screen routing, Optimizer initial tabs,
+ * End-to-end verification of the rail groups, step tabs, screen routing, Signal Chain's page,
  * PFI Share gating, and single draft-bar placement across every section of an open car.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -78,7 +78,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.VE_MODEL -> inStepContent(hasTestTag("vemodel-write-band"))
                 CalibrationStepId.ALPHA_N -> inStepContent(hasTestTag("alphan-write-band"))
                 CalibrationStepId.TORQUE_TIMING -> inStepContent(hasTestTag("torque-timing-page"))
-                CalibrationStepId.SIGNAL_CHAIN -> inStepContent(hasTestTag("opt-title"))
+                CalibrationStepId.SIGNAL_CHAIN -> inStepContent(hasTestTag("signalchain-screen"))
                 CalibrationStepId.BOOST_REQUEST -> inStepContent(hasTestTag("plsol-view-pills") or hasText("Request"))
                 CalibrationStepId.THROTTLE_HANDOFF -> inStepContent(hasText("Boost Chart"))
                 CalibrationStepId.BOOST_CONTROL -> inStepContent(hasTestTag("ldrpid-views") or hasTestTag("ldrpid-platform-unsupported"))
@@ -152,7 +152,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `VE Model opens its own page and Signal Chain the Optimizer on its inner tab`() {
+    fun `VE Model and Signal Chain each open their own page`() {
         LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
             car.fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
             val nav = NavigationState()
@@ -161,24 +161,20 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 showCarApp(chooser, nav)
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 importOnTool(chooser, me7WotLogs)
-                waitUntil("Optimizer analysis with WOT rows", timeoutMillis = 30_000) {
-                    inStepContent(hasText("VE Model"))
+                waitUntil("Signal Chain's analysis of the WOT rows", timeoutMillis = 30_000) {
+                    inStepContent(hasTestTag("sc-headline"))
                 }
 
-                // VE Model is a page of its own; the Optimizer keeps its VE Model tab.
                 openStep(CalibrationStepId.VE_MODEL)
                 assertStepSelected(CalibrationStepId.VE_MODEL)
                 waitUntil("the VE Model page", timeoutMillis = 30_000) {
-                    inStepContent(hasTestTag("vemodel-screen")) && !inStepContent(hasTestTag("opt-title"))
+                    inStepContent(hasTestTag("vemodel-screen")) && !inStepContent(hasTestTag("signalchain-screen"))
                 }
 
-                // Opening Signal Chain afterwards selects the "Signal chain" inner tab.
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 assertStepSelected(CalibrationStepId.SIGNAL_CHAIN)
-                waitUntil("Signal chain inner tab selected", timeoutMillis = 30_000) {
-                    onAllNodes(hasAnyAncestor(hasTestTag("step-content")) and hasText("Signal chain"))
-                        .fetchSemanticsNodes()
-                        .any { it.config.getOrNull(SemanticsProperties.Selected) == true }
+                waitUntil("Signal Chain again", timeoutMillis = 30_000) {
+                    inStepContent(hasTestTag("signalchain-screen")) && !inStepContent(hasTestTag("vemodel-screen"))
                 }
             }
         }

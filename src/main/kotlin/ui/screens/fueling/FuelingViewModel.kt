@@ -95,6 +95,8 @@ data class FuelingUiState(
     val teminPair: Pair<TableDefinition, Map3d>? = null,
     val teminVaPair: Pair<TableDefinition, Map3d>? = null,
     val currentBinKrkte: Double? = null,
+    /** FGAT0 as the BIN has it, where the platform scales injectors with it and the definition lists it. Read only. */
+    val currentBinFgat0: Double? = null,
     val currentTeminMs: Double? = null,
     val currentTeminVaMs: Double? = null,
     val idleLoadText: String = "20.0",
@@ -629,6 +631,11 @@ class FuelingViewModel(
             ?: FuelingUiMapper.findTableInBin(tables, "KRKTE", "KRKATE")
                 ?.second?.zAxis?.firstOrNull()?.firstOrNull()
 
+        val currentBinFgat0 = if (!state.usesFgat0) null else
+            (session.calibration.findMap(CalibrationMapSlot.KRKTE) ?: FuelingUiMapper.findTableInBin(tables, "FGAT0"))
+                ?.takeIf { it.first.tableName == "FGAT0" }
+                ?.second?.zAxis?.firstOrNull()?.firstOrNull()
+
         val currentTeminMs = teminPair?.second?.zAxis?.firstOrNull()?.firstOrNull()
         val currentTeminVaMs = teminVaPair?.second?.zAxis?.firstOrNull()?.firstOrNull()
 
@@ -658,6 +665,7 @@ class FuelingViewModel(
             teminVaPair = teminVaPair,
             fkkvsPair = fkkvsPair,
             currentBinKrkte = currentBinKrkte,
+            currentBinFgat0 = currentBinFgat0,
             currentTeminMs = currentTeminMs,
             currentTeminVaMs = currentTeminVaMs,
             targetTeminText = targetTeminText,

@@ -39,109 +39,45 @@ internal object OptimizerMapSuggesters {
     }
 
     /**
-     * Suggest KFLDRL feed-forward corrections by mapping each WOT sample's requested boost
-     * (`plsolr_w`, hPa) through `KFLDIMX(nmot, plsolr_w)` → controller duty `ldtvr_w` (%), which
-     * is KFLDRL's true X-axis in ME7/MED17.
+     * Suggest KFLDRL feed-forward corrections. Each full-throttle row asks KFLDIMX for the controller duty
+     * `ldtvr_w` of its requested boost (`plsolr_w`, hPa), and the ECU reads KFLDRL there between its
+     * breakpoints, in both directions. The cells are solved so that this reading gives the duty the row needs:
      *
-     * For each `(rpmIdx, dutyIdx)` bin:
-     * - Tracking samples (`|actual - requested| <= toleranceMbar`) supply the exact steady-state
-     *   WGDC (`ldtvm`) needed to hold target boost.
-     * - Bins with only off-target samples take a bounded proportional WGDC step
-     *   (`±0.04 %/mbar`, clamped to `±25%` per iteration and `[0, 95]%`) in the direction of the
-     *   boost error, so even a zeroed KFLDRL or underboosting pull converges safely without jumping
-     *   straight to 95%.
-     * - Column 0 (`ldtvr_w ≈ 0%`) is preserved at 0% when already 0%, and unmeasured columns move with the
-     *   measured cells on either side so that a row never falls.
+     * - Rows on their request (`|actual - requested| <= toleranceMbar`, in the entries' own pressures, of which
+     *   [pressureUnit] make a real hPa) need the duty they held (`ldtvm`).
+     *   Where an engine-speed and duty interval holds none, the other rows take a bounded proportional step
+     *   (`±0.04 %/mbar`, clamped to `±25%`) towards the request. A step the table cannot hold leaves its cells
+     *   as the file has them and names the speed ([MapDelta.note]).
+     * - The whole proposal is refused ([MapDelta.refusal]) only where rows on their request read more than
+     *   0.5 % less than they held even with every cell they read at 100 %.
+     * - The cells fit the rows in the least squares. Each is held to the file's value as strongly as the rows
+     *   scatter, so that noise cannot throw a cell few rows read. An interval missed by more than its rows
+     *   scatter names the speed.
+     * - The `0% -> 0%` spring anchor stays, equal breakpoints hold one value, and no duty falls along a
+     *   speed the logs reach. Cells the logs do not reach keep the file's values where that allows.
      */
     fun suggestKfldrlFeedForwardDelta(
         wotEntries: List<WotLogEntry>,
         kfldrlMap: Map3d,
         kfldimxMap: Map3d,
-        toleranceMbar: Double = 30.0
+        toleranceMbar: Double = 30.0,
+        pressureUnit: Double = 1.0
     ): MapDelta {
-        val rpmAxis = kfldrlMap.yAxis
-        val dutyAxis = kfldrlMap.xAxis
-        val rows = rpmAxis.size
-        val cols = dutyAxis.size
-        val suggested = Array(rows) { r -> Array(cols) { c -> kfldrlMap.zAxis[r][c] } }
-        val sampleCounts = Array(rows) { IntArray(cols) }
-
-        val trackingSum = Array(rows) { DoubleArray(cols) }
-        val trackingCount = Array(rows) { IntArray(cols) }
-        val offTargetSum = Array(rows) { DoubleArray(cols) }
-        val offTargetCount = Array(rows) { IntArray(cols) }
-
-        val boostEntries = wotEntries.filter { it.relativeBoostPsi > 0.0 }
-
-        for (entry in boostEntries) {
+        val samples = wotEntries.filter { it.relativeBoostPsi > 0.0 }.map { entry ->
             val ldtvr = OptimizerLogFilter.lookupMap2d(kfldimxMap, entry.rpm, entry.relativeRequestedMbar).coerceIn(0.0, 100.0)
-            val rpmIdx = Index.getInsertIndex(rpmAxis.toList(), entry.rpm)
-            val dutyIdx = Index.equalBreakpoints(dutyAxis, Index.getInsertIndex(dutyAxis.toList(), ldtvr)).first
-            // Keep 0% controller duty anchored to wastegate spring when already 0%
-            if (dutyAxis[dutyIdx] <= 0.5 && kfldrlMap.zAxis[rpmIdx][dutyIdx] <= 0.5) continue
-
             val errorMbar = entry.requestedMap - entry.actualMap
-            if (abs(errorMbar) <= toleranceMbar) {
-                trackingSum[rpmIdx][dutyIdx] += entry.wgdc.coerceIn(0.0, 95.0)
-                trackingCount[rpmIdx][dutyIdx]++
-            } else {
-                val step = (errorMbar * FEED_FORWARD_ERROR_GAIN_PCT_PER_MBAR)
+            val onTarget = abs(errorMbar) <= toleranceMbar
+            val duty = if (onTarget) entry.wgdc.coerceIn(0.0, 100.0) else {
+                // The gain is per hPa of real pressure, the entries' own are [pressureUnit] of one.
+                val step = (errorMbar / pressureUnit * FEED_FORWARD_ERROR_GAIN_PCT_PER_MBAR)
                     .coerceIn(-FEED_FORWARD_MAX_STEP_PCT, FEED_FORWARD_MAX_STEP_PCT)
-                val targetWgdc = (entry.wgdc + step).coerceIn(0.0, 95.0)
-                offTargetSum[rpmIdx][dutyIdx] += targetWgdc
-                offTargetCount[rpmIdx][dutyIdx]++
+                entry.wgdc + step
             }
-            sampleCounts[rpmIdx][dutyIdx]++
+            FeedForwardKfldrlSolver.Sample(entry.rpm, ldtvr, duty, onTarget)
         }
-
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                suggested[r][c] = when {
-                    trackingCount[r][c] > 0 -> trackingSum[r][c] / trackingCount[r][c]
-                    offTargetCount[r][c] > 0 -> offTargetSum[r][c] / offTargetCount[r][c]
-                    else -> kfldrlMap.zAxis[r][c]
-                }
-            }
-
-            // Enforce non-decreasing monotonicity across measured columns before cubic smoothing
-            val measured = (0 until cols).filter { sampleCounts[r][it] > 0 }
-            for (k in 1 until measured.size) {
-                val prev = measured[k - 1]
-                val cur = measured[k]
-                if (suggested[r][cur] < suggested[r][prev]) {
-                    suggested[r][cur] = suggested[r][prev]
-                }
-            }
-
-            if (measured.size >= 3) {
-                val knownX = measured.map { dutyAxis[it] }.toDoubleArray()
-                val knownY = measured.map { suggested[r][it] }.toDoubleArray()
-                for (c in measured) {
-                    suggested[r][c] = MonotoneCubicInterpolator.interpolate(knownX, knownY, dutyAxis[c]).coerceIn(0.0, 95.0)
-                }
-            }
-
-            copyToRepeatedBreakpoints(dutyAxis, suggested[r], sampleCounts[r])
-
-            // Unmeasured columns follow the measured ones, so that the duty never falls as the controller asks for more:
-            // down to the next measured cell on their right, then up to the one on their left
-            val firstMeasured = measured.firstOrNull()
-            if (firstMeasured != null) {
-                for (c in measured.last() - 1 downTo 0) {
-                    if (sampleCounts[r][c] == 0 && suggested[r][c] > suggested[r][c + 1]) {
-                        suggested[r][c] = suggested[r][c + 1]
-                    }
-                }
-                for (c in (firstMeasured + 1) until cols) {
-                    if (sampleCounts[r][c] == 0 && suggested[r][c] < suggested[r][c - 1]) {
-                        suggested[r][c] = suggested[r][c - 1]
-                    }
-                }
-            }
-        }
-
-        val suggestedMap = Map3d(dutyAxis, rpmAxis, suggested)
-        return MapDelta.build("KFLDRL", kfldrlMap, suggestedMap, sampleCounts)
+        val solved = FeedForwardKfldrlSolver.solve(kfldrlMap, samples)
+        val suggested = Map3d(kfldrlMap.xAxis, kfldrlMap.yAxis, solved.values)
+        return MapDelta.build("KFLDRL", kfldrlMap, suggested, solved.sampleCounts).copy(refusal = solved.refusal, note = solved.note)
     }
 
 
@@ -519,9 +455,12 @@ internal object OptimizerMapSuggesters {
         kfmiopMap: Map3d,
         ldrxnTarget: Double,
         rpmTolerance: Double = 250.0,
-        maxEncodable: Double? = null
+        maxEncodable: Double? = null,
+        /** Scale each row to the target of its own capped samples, not to [ldrxnTarget]. */
+        useRowTargets: Boolean = false
     ): KfmiopSuggestion {
         val leftUnchanged = mutableListOf<String>()
+        val keptRpm = mutableListOf<Double>()
         val rpmAxis = kfmiopMap.yAxis
         val xAxis = kfmiopMap.xAxis
         val suggested = Array(rpmAxis.size) { r -> Array(xAxis.size) { c -> kfmiopMap.zAxis[r][c] } }
@@ -547,7 +486,8 @@ internal object OptimizerMapSuggesters {
             if (avgRlsol <= 0) continue
 
             // Scale so the peak torque supports LDRXN instead of just avgRlsol
-            val scaleFactor = ldrxnTarget / avgRlsol
+            val target = if (useRowTargets) capped.map { it.ldrxnTarget }.average() else ldrxnTarget
+            val scaleFactor = target / avgRlsol
             // Safety cap: don't scale more than 30%
             val safeFactor = scaleFactor.coerceAtMost(1.30)
 
@@ -556,6 +496,7 @@ internal object OptimizerMapSuggesters {
                 // #170: the scaled row would pass the largest value the map stores. Never clamp (#145) and
                 // never scale down to fit: the row stays as it is and the tuner is told why.
                 leftUnchanged += torqueRowAboveMaximum(rpmTarget, safeFactor, peak * safeFactor, maxEncodable)
+                keptRpm += rpmTarget
                 for (xIdx in xAxis.indices) {
                     sampleCounts[rpmIdx][xIdx] = nearBy.size
                 }
@@ -572,9 +513,9 @@ internal object OptimizerMapSuggesters {
             }
         }
 
-        if (!hasChanges) return KfmiopSuggestion(null, leftUnchanged)
+        if (!hasChanges) return KfmiopSuggestion(null, leftUnchanged, keptRpm)
         val suggestedMap = Map3d(xAxis, rpmAxis, suggested)
-        return KfmiopSuggestion(MapDelta.build("KFMIOP", kfmiopMap, suggestedMap, sampleCounts), leftUnchanged)
+        return KfmiopSuggestion(MapDelta.build("KFMIOP", kfmiopMap, suggestedMap, sampleCounts), leftUnchanged, keptRpm)
     }
 
     /**

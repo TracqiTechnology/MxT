@@ -43,7 +43,7 @@ internal fun groupOfStep(step: CalibrationStepId): CalibrationGroupId = when (st
 
 /**
  * Opens calibration [step] through the real rail and step tabs, and optionally selects [view] inside it.
- * Keeps the Optimizer wait (#365) for [CalibrationStepId.SIGNAL_CHAIN],
+ * Keeps the Signal Chain wait (#365) for [CalibrationStepId.SIGNAL_CHAIN],
  * and returns after the rail click when "Setup Required" is showing.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -74,7 +74,7 @@ internal fun ComposeUiTest.openStep(step: CalibrationStepId, view: String? = nul
 
     if (step == CalibrationStepId.SIGNAL_CHAIN) {
         waitUntil(timeoutMillis = STEP_WAIT_MS) {
-            (onAllNodesWithTag("opt-title").fetchSemanticsNodes().isNotEmpty() ||
+            (onAllNodesWithTag("signalchain-screen").fetchSemanticsNodes().isNotEmpty() ||
                 onAllNodes(hasText("Setup Required")).fetchSemanticsNodes().isNotEmpty()) &&
                 onAllNodes(SemanticsMatcher("an LDRPID control") {
                     it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("ldrpid-") == true

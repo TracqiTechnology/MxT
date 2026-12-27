@@ -1,6 +1,7 @@
 package replay
 
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -17,7 +18,12 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
 
     /** One full-throttle row: engine speed, pressure before the throttle, ambient, the two duties and the requested boost over ambient. */
     private class Row(val rpm: Double, val pressure: Double, val ambient: Double, val duty: Double?, val steadyDuty: Double?, val request: Double?,
-        val load: Double?, val askedLoad: Double?, val askedPressure: Double?, val intake: Double?)
+        /** rl, a byte in steps of 0.75 %, and the word of it, which VE Model reads: rl_w where it is logged. */
+        val load: Double?, val fineLoad: Double?, val askedLoad: Double?, val askedPressure: Double?, val intake: Double?,
+        /** ME7 only: the boost controller's own setpoint (plsol_w, else plsol) and plsolr_w where it is logged. */
+        val setpoint: Double?, val loggedRequest: Double?,
+        /** MED17 only: the gear, and the map switch slot the row ran with the fuel its log held. */
+        val gear: Double?, val slot: Pair<String, Int>?)
 
     private val med17 = proof.pair.platform == "MED17"
     private val who = "${proof.pair} ${proof.tune.word}"
@@ -35,13 +41,23 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             .map { column(lines[header].split(','), it) }
         val more = listOf("rl", "rl_w", "rlsol_w", if (med17) "pvds_w" else "pssol_w", "tans").map { column(lines[header].split(','), it) }
         val direct = if (med17) -1 else column(lines[header].split(','), "plsolr_w")
+        val plsol = listOf("plsol_w", "plsol").map { column(lines[header].split(','), it) }.firstOrNull { it >= 0 } ?: -1
+        // MED17 logs ldtvm_w and, one sample later, tvldste_w: the duty of both pages is ldtvm_w, and tvldste_w
+        // only for a log without the column. A row with a blank ldtvm_w has no duty.
+        val duties = if (at[4] < 0) listOf(5, 5) else listOf(4, 4)
+        val torqueColumns = listOf("gangi", "mapswitch", "ethanolpercent").map { if (med17) column(lines[header].split(','), it) else -1 }
+        // MED17's bank is chosen by the fuel of the whole log: Ethanol where its median content is 50 % or more.
+        val ethanol = lines.drop(header + 1).mapNotNull { it.split(',').getOrNull(torqueColumns[2])?.trim()?.toDoubleOrNull() }.sorted()
+        val bank = if (ethanol.isNotEmpty() && ethanol[ethanol.size / 2] >= 50) "Ethanol" else "Gasoline"
         lines.drop(header + 1).mapNotNull { line ->
             val cells = line.split(',')
             fun value(i: Int) = if (i < 0) null else cells.getOrNull(i)?.trim()?.toDoubleOrNull()
             val v = at.map(::value)
             if ((v[0] ?: 0.0) < 80 || v[1] == null || v[2] == null || v[3] == null) null
-            else Row(v[1]!!, v[2]!! * pressureUnit, v[3]!! * pressureUnit, v[4], v[5], (value(direct) ?: v[6]?.let { it - v[3]!! })?.let { it * pressureUnit },
-                value(more[0]) ?: value(more[1]), value(more[2]), value(more[3])?.let { it * pressureUnit }, value(more[4]))
+            else Row(v[1]!!, v[2]!! * pressureUnit, v[3]!! * pressureUnit, v[duties[0]], v[duties[1]], (value(direct) ?: v[6]?.let { it - v[3]!! })?.let { it * pressureUnit },
+                value(more[0]) ?: value(more[1]), value(more[1]) ?: value(more[0]), value(more[2]), value(more[3])?.let { it * pressureUnit }, value(more[4]),
+                value(plsol)?.let { it * pressureUnit }, value(direct)?.let { it * pressureUnit },
+                value(torqueColumns[0]), value(torqueColumns[1])?.let { bank to it.toInt() })
         }
     }
 
@@ -125,7 +141,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     }
 
     /**
-     * The Optimizer's KFLDIMX: where the logs held a boost request steadily, the highest duty that held it plus 8 %,
+     * Signal Chain's KFLDIMX: where the logs held a boost request steadily, the highest duty that held it plus 8 %,
      * its margin on screen. With [throughKfldrl] that is the controller's own duty, which KFLDRL turns into the logged
      * one. Returns how many cells the logs reach.
      */
@@ -143,59 +159,140 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             val want = minOf(asked.max() * 1.08, 100.0)
             // The ECU reads the first of equal breakpoints below them and the last above: the duty belongs in every one.
             for (same in new.x.indices) if (new.x[same] == new.x[c]) {
-                assertEquals(want, new.z[r][same], 0.02 + new.count, "$who: the Optimizer's KFLDIMX at ${new.rpm[r]} rpm and ${new.x[c]} hPa (column $same), from ${samples.size} steady rows")
+                assertEquals(want, new.z[r][same], 0.02 + new.count, "$who: Signal Chain's KFLDIMX at ${new.rpm[r]} rpm and ${new.x[c]} hPa (column $same), from ${samples.size} steady rows")
             }
             checked++
         }
         // MED9's logs name these signals differently.
-        assertTrue(checked > 0 || proof.pair.platform == "MED9", "$who: the logs reach no KFLDIMX cell, but the Optimizer changed the map")
+        assertTrue(checked > 0 || proof.pair.platform == "MED9", "$who: the logs reach no KFLDIMX cell, but Signal Chain changed the map")
         return checked
     }
 
+    /** The load a row is meant to reach, and whether torque is what keeps it from a lower ask. */
+    private class Target(val row: Row, val load: Double, val torqueHolds: Boolean)
+
     /**
-     * KFMIOP: where full-throttle rows at 3500 rpm or more ask for under 95 % of the [target] load, torque holds them back.
-     * Their speed's row is raised by target over what they ask on average, 30 % at most. A row that would pass the largest
-     * value the map can store stays, and so does every other.
+     * Each full-throttle row's target from the file in [bin], at the row's engine speed. ME7: LDRXN in its % listing.
+     * MED17: the lower of the torque limit (KLMDMXNMOT and KFMDRLMXNMOT, the lower where both exist, turned into load by [irl]) and
+     * KFRLXTSRN of the slot the logs ran, both with the row's gear and intake temperature; LDRXN only where the file
+     * has neither. Torque holds a row back only where its limit is below 96 % of KFRLXTSRN.
      */
-    fun raisedTorque(iop: RawXdf.Table, before: ByteArray, after: ByteArray, target: Double) {
-        val old = Upright(iop, before); val new = Upright(iop, after)
-        for ((r, speed) in old.rpm.withIndex()) {
-            val held = rows.filter { it.askedLoad != null && abs(it.rpm - speed) < 250 && it.rpm >= 3500 && it.askedLoad < target * 0.95 }.map { it.askedLoad!! }
-            val asked = if (held.isEmpty()) 1.0 else minOf(1.30, target / held.average())
-            val factor = if (asked <= 1.005 || old.z[r].max() * asked > iop.z.largest()) 1.0 else asked
-            for (c in old.x.indices) assertEquals(old.z[r][c] * factor, new.z[r][c], old.count * 1.01 + old.z[r][c] * 1e-3, "$who: the Optimizer's KFMIOP at $speed rpm and ${old.x[c]} % load, from ${held.size} held-back rows")
+    private fun targets(bin: ByteArray, irl: RawXdf.Table?): List<Target> {
+        val wot = rows.filter { it.askedLoad != null && it.load != null && it.askedPressure != null }
+        fun named(name: String) = proof.xdf.tables.filter { t ->
+            listOf(t.name, t.description).any { it == name || it.startsWith("$name ") || it.startsWith("$name[") || it.endsWith(" $name") || it.endsWith("_$name") }
+        }
+        fun table(name: String) = named(name).firstOrNull()
+        /** A curve over engine speed, whichever axis lists it. */
+        fun curve(t: RawXdf.Table): (Double) -> Double {
+            val speeds = (if ((t.x?.values(bin)?.flatten()?.size ?: 0) > 1) t.x!! else t.y!!).values(bin).flatten()
+            val values = t.z.values(bin).flatten()
+            return { rpm -> at(speeds, values, rpm) }
+        }
+        // Some definitions also list LDRXN in psi or bar: only the listing in % holds loads.
+        val limit = (named("LDRXN") + proof.xdf.tables.filter { it.name.startsWith("LDRXN_") })
+            .firstOrNull { t -> t.z.values(bin).flatten().max() in 40.0..450.0 }?.let(::curve)
+        if (!med17) return wot.mapNotNull { row -> limit?.let { Target(row, it(row.rpm), true) } }
+
+        fun surface(t: RawXdf.Table): (Double, Double) -> Double {
+            val u = Upright(t, bin)
+            return { rpm, other -> at(u.rpm, u.z.map { at(u.x, it, other) }, rpm) }
+        }
+        // A row without a gear or an intake temperature is read with the ones usual in the logs.
+        val gear = wot.mapNotNull { it.gear }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key?.coerceIn(2.0, 5.0) ?: 3.0
+        val intake = wot.mapNotNull { it.intake }.sorted().let { if (it.isEmpty()) 25.0 else it[it.size / 2] }
+        val slot = wot.mapNotNull { it.slot }.groupingBy { it }.eachCount().entries
+            .maxWithOrNull(compareBy({ it.value }, { it.key.second }))?.key
+        val most = table("KLMDMXNMOT")?.let(::curve)
+        val byGear = (table("KFMDRLMXNMOT") ?: table("KFMDMAXNMOTS"))?.let(::surface)
+        val warm = (slot?.let { table("KFRLXTSRN ${it.first} ${it.second}") } ?: table("KFRLXTSRN"))?.let(::surface)
+        val filling = irl?.let(::surface)
+        return wot.mapNotNull { row ->
+            val torque = listOfNotNull(most?.invoke(row.rpm), byGear?.invoke(row.rpm, row.gear?.takeIf { it in 1.0..7.0 } ?: gear))
+                .filter { it in 15.0..120.0 }.minOrNull()
+            val byTorque = torque?.let { filling?.invoke(row.rpm, it) }
+            val byTemperature = warm?.invoke(row.rpm, row.intake ?: intake)?.takeIf { it in 40.0..450.0 }
+            val load = listOfNotNull(byTorque, byTemperature).minOrNull() ?: limit?.invoke(row.rpm) ?: return@mapNotNull null
+            val holds = if (byTemperature == null) true else byTorque != null && byTorque < byTemperature * 0.96
+            Target(row, load, holds)
         }
     }
 
     /**
-     * KFPBRK corrects the filling model: rl = (KFPBRK * pvdks - 70 * pu / 1013) * KFURL * ftbr, with
+     * KFMIOP: full-throttle rows at 3500 rpm or more that ask for under 95 % of their own target are held back by torque.
+     * Their speed's row is raised by the mean of their targets over the mean of what they ask, 30 % at most. A row that
+     * would pass the largest value the map can store stays, and so does every other. [shown] is the target the page
+     * names: the mean target over the full-throttle rows.
+     */
+    fun raisedTorque(iop: RawXdf.Table, irl: RawXdf.Table?, before: ByteArray, after: ByteArray, shown: String): Pair<Int, Int> {
+        val targets = targets(before, irl)
+        assertTrue(targets.isNotEmpty(), "$who: the file names no target for any full-throttle row")
+        val mean = targets.map { it.load }.average()
+        val written = if (mean == Math.rint(mean)) "%.0f".format(Locale.ROOT, mean) else "%.1f".format(Locale.ROOT, mean)
+        assertEquals(written, shown, "$who: the target Signal Chain names, against the file's at each logged row")
+        val old = Upright(iop, before); val new = Upright(iop, after)
+        for ((r, speed) in old.rpm.withIndex()) {
+            val held = targets.filter { it.torqueHolds && abs(it.row.rpm - speed) < 250 && it.row.rpm >= 3500 && it.row.askedLoad!! < it.load * 0.95 }
+            val asked = if (held.isEmpty()) 1.0 else minOf(1.30, held.map { it.load }.average() / held.map { it.row.askedLoad!! }.average())
+            val factor = if (asked <= 1.005 || old.z[r].max() * asked > iop.z.largest()) 1.0 else asked
+            for (c in old.x.indices) assertEquals(old.z[r][c] * factor, new.z[r][c], old.count * 1.01 + old.z[r][c] * 1e-3, "$who: Signal Chain's KFMIOP at $speed rpm and ${old.x[c]} % load, from ${held.size} held-back rows")
+        }
+        val judged = targets.filter { it.row.rpm >= 3500 }
+        return judged.count { it.torqueHolds && it.row.askedLoad!! < it.load * 0.95 } to judged.size
+    }
+
+    /**
+     * Where Signal Chain raised rows of KFMIOP and left KFMIRL, its inverse: no speed of KFMIRL may read a raised row.
+     * KFMIRL's rows are the inverse of KFMIOP at their own speeds, between two rows of it, and a speed past its last
+     * row keeps what the file has. Returns the number of raised rows.
+     */
+    fun leavesRequests(iop: RawXdf.Table, irl: RawXdf.Table, before: ByteArray, after: ByteArray): Int {
+        val old = Upright(iop, before); val new = Upright(iop, after)
+        val raised = old.rpm.indices.filter { old.z[it] != new.z[it] }
+        for (speed in Upright(irl, before).rpm.filter { it >= old.rpm.first() && it <= old.rpm.last() }) {
+            val read = old.rpm.indices.filter { r -> old.rpm[r] == speed || speed > old.rpm[r] && r < old.rpm.lastIndex && speed < old.rpm[r + 1] || speed < old.rpm[r] && r > 0 && speed > old.rpm[r - 1] }
+            assertTrue(read.none { it in raised }, "$who: Signal Chain raised KFMIOP at ${read.map { old.rpm[it] }} rpm, which KFMIRL reads at $speed rpm, and left KFMIRL")
+        }
+        return raised.size
+    }
+
+    /**
+     * KFPBRK corrects the filling model: rl = (KFPBRK * pvdks - KFPRG * pu / 1013) * KFURL * ftbr, with
      * ftbr = 273 / (273 + T) * (tans + 673.425) / 731.334 and T = tans + 0.02 * (96 - tans) (BGSRM; see [OptimizerChain]).
      * A speed's row moves by the logged load over the model's, averaged over the rows within 200 rpm whose pressure is
      * within 30 hPa of the requested one. A [halved] BIN's KFURL is per half hPa in the ECU's own scale, 0.3 / 65536 a
      * count, and per logged hPa in a definition's smaller one, which is half of what a BIN with the stock sensor means.
+     * KFURL and KFPRG are written together with KFPBRK, so the model is the one [after] holds: KFPBRK takes what they
+     * leave. A row that would move by 2 % or less stays. The ECU counts KFPRG in 1 / 25.6 hPa, a [halved] BIN in half ones,
+     * whichever scale the definition shows; without [prg] it is 70 hPa. The three together must read the logs closer.
      */
-    fun filling(brk: RawXdf.Table, url: RawXdf.Table, before: ByteArray, after: ByteArray) {
+    fun filling(brk: RawXdf.Table, url: RawXdf.Table, prg: RawXdf.Table?, before: ByteArray, after: ByteArray) {
         val old = Upright(brk, before); val new = Upright(brk, after)
         val ecuScale = url.z.oneCount(before) > 4e-6
         val unit = (if (halved && ecuScale) 0.5 else if (!halved && !ecuScale) 2.0 else 1.0) / pressureUnit
-        val slope = Upright(url, before)
-        fun brakeAt(rpm: Double, load: Double) = at(old.rpm, old.z.map { at(old.x, it, load) }, rpm)
-        fun model(row: Row): Double {
+        fun model(row: Row, bin: ByteArray, brake: Upright): Double {
+            val slope = Upright(url, bin)
+            val residual = prg?.let { t -> Upright(t, bin).let { u -> at(u.rpm, u.z.map { it[0] }, row.rpm) / u.count / 25.6 * (if (halved) 2 else 1) } } ?: 70.0
             val tans = row.intake ?: 20.0
             val warm = 273 / (273 + tans + 0.02 * (96 - tans)) * (tans + 673.425) / 731.334
-            fun load(brake: Double) = (brake * row.pressure - 70 * row.ambient / 1013) * unit * at(slope.rpm, slope.z.map { it[0] }, row.rpm) * warm
-            return load(brakeAt(row.rpm, load(1.016)))
+            fun load(share: Double) = (share * row.pressure - residual * row.ambient / 1013) * unit * at(slope.rpm, slope.z.map { it[0] }, row.rpm) * warm
+            return load(load(1.016).let { first -> at(brake.rpm, brake.z.map { at(brake.x, it, first) }, row.rpm) })
         }
         var checked = 0
         for ((r, speed) in old.rpm.withIndex()) {
-            val near = rows.filter { it.load != null && it.load > 0 && it.askedPressure != null && abs(it.rpm - speed) < 200 && abs(it.pressure - it.askedPressure) <= 30 * pressureUnit }
-            val want = if (near.isEmpty()) 1.0 else near.map { it.load!! / model(it) }.average()
+            val near = rows.filter { it.fineLoad != null && it.fineLoad > 0 && it.askedPressure != null && abs(it.rpm - speed) < 200 && abs(it.pressure - it.askedPressure) <= 30 * pressureUnit }
+            val left = if (near.isEmpty()) 1.0 else near.map { it.fineLoad!! / model(it, after, old) }.average()
             val got = new.z[r].sum() / old.z[r].sum()
-            assertEquals(want, got, 0.002 * want, "$who: the Optimizer's KFPBRK at $speed rpm, from ${near.size} logged rows")
-            for (c in old.x.indices) assertEquals(old.z[r][c] * got, new.z[r][c], old.count * 2.01, "$who: the Optimizer's KFPBRK at $speed rpm: every load by one factor")
+            // At the edge of the 2 % either is right.
+            val want = if (abs(left - 1) <= 0.0205 && abs(got - 1) < 1e-4) got else if (abs(left - 1) < 0.0195) 1.0 else left
+            assertEquals(want, got, 0.002 * want, "$who: Signal Chain's KFPBRK at $speed rpm, from ${near.size} logged rows")
+            for (c in old.x.indices) assertEquals(old.z[r][c] * got, new.z[r][c], old.count * 2.01, "$who: Signal Chain's KFPBRK at $speed rpm: every load by one factor")
             if (near.isNotEmpty()) checked++
         }
-        assertTrue(checked > 0, "$who: the logs reach no KFPBRK row, but the Optimizer changed the map")
+        assertTrue(checked > 0, "$who: the logs reach no KFPBRK row, but Signal Chain changed the map")
+        val judged = rows.filter { it.fineLoad != null && it.fineLoad > 0 && it.askedPressure != null && abs(it.pressure - it.askedPressure) <= 30 * pressureUnit }
+        fun miss(bin: ByteArray, brake: Upright) = judged.map { (model(it, bin, brake) - it.fineLoad!!).let { d -> d * d } }.average()
+        assertTrue(miss(after, new) < miss(before, old), "$who: the filling maps Signal Chain wrote read ${judged.size} logged rows no closer than the file's: ${miss(before, old)} -> ${miss(after, new)}")
     }
 
     /**
@@ -292,33 +389,113 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         assertTrue(checked >= 5, "$who: the logs correct only $checked values of FKKVS")
     }
 
+    /** A full-throttle row as the ECU reads KFLDRL for it: the cells and their weights, the duty it asks and whether it held its request. */
+    private class Read(val interval: Pair<Int, Int>, val weights: Map<Pair<Int, Int>, Double>, val need: Double, val held: Boolean)
+
+    /** The rows between the same four cells: their mean reading, what they ask of it and how far they lie from that. */
+    private class Reading(val rows: List<Read>) {
+        val held = rows.first().held
+        val weights = rows.flatMap { it.weights.entries }.groupBy({ it.key }, { it.value }).mapValues { (_, shares) -> shares.sum() / rows.size }
+        val need = rows.sumOf { it.need } / rows.size
+        val scatter = kotlin.math.sqrt(rows.sumOf { (it.need - need) * (it.need - need) } / rows.size)
+        fun shown(z: List<List<Double>>) = weights.entries.sumOf { (cell, w) -> w * z[cell.first][cell.second] }
+    }
+
     /**
-     * The Optimizer's KFLDRL in its feed-forward mode. A full-throttle row belongs to its speed and to the controller duty
-     * KFLDIMX gives its requested boost. Rows within 30 hPa of the request say which duty held it; where there are none, the
-     * duty goes 0.04 % per missing hPa, 25 % at most. Along a speed no duty falls: the cells between move with the measured
-     * ones. 0 % stays 0 %.
+     * The logs' demands on KFLDRL, judged as the ECU reads it: bilinearly, at a row's engine speed and the controller
+     * duty KFLDIMX gives its requested boost. A row within 30 hPa of the request needs the duty it ran; another 0.04 %
+     * more per missing hPa, 25 % at most. Rows between the same four cells are one reading, the ones on their request
+     * alone where there are any.
      */
-    fun feedForward(drl: RawXdf.Table, imx: RawXdf.Table, before: ByteArray, after: ByteArray) {
-        val old = Upright(drl, before); val new = Upright(drl, after); val request = Upright(imx, before)
-        val cells = rows.filter { it.steadyDuty != null && it.request != null && it.askedPressure != null && it.pressure > it.ambient }.groupBy { row ->
-            val duty = at(request.rpm, request.z.map { at(request.x, it, row.request!!) }, row.rpm).coerceIn(0.0, 100.0)
-            nearest(old.rpm, row.rpm) to nearest(old.x, duty)
-        }.filterKeys { (r, c) -> old.x[c] > 0.5 || old.z[r][c] > 0.5 }
-        assertTrue(cells.isNotEmpty(), "$who: the logs reach no KFLDRL cell")
+    private inner class FeedForward(drl: RawXdf.Table, imx: RawXdf.Table, bin: ByteArray) {
+        val old = Upright(drl, bin)
+        private val request = Upright(imx, bin)
+
+        private fun bracket(axis: List<Double>, value: Double): Pair<Int, Double> {
+            if (value <= axis.first()) return 0 to 0.0
+            if (value >= axis.last()) return axis.lastIndex to 0.0
+            val high = axis.indexOfFirst { it > value }
+            return high - 1 to (value - axis[high - 1]) / (axis[high] - axis[high - 1])
+        }
+
+        /** Equal breakpoints are one column. */
+        fun column(c: Int) = old.x.indexOf(old.x[c])
+        fun anchored(r: Int, c: Int) = old.x[c] <= 0.5 && old.z[r][c] <= 0.5
+
+        // ME7's boost controller works on plsol - pvdkds, never on pssol_w (derive_ldrpid_pid.py has the same rule).
+        private val me7 = proof.pair.platform == "ME7"
+        private fun setpoint(row: Row) = if (me7) row.setpoint else row.askedPressure
+        private fun boostAsked(row: Row) = if (me7) row.loggedRequest ?: row.setpoint?.let { it - row.ambient } else row.request
+
+        val readings: List<Reading> = rows.filter { it.steadyDuty != null && boostAsked(it) != null && setpoint(it) != null && it.pressure > it.ambient }.map { row ->
+            val duty = at(request.rpm, request.z.map { at(request.x, it, boostAsked(row)!!) }, row.rpm).coerceIn(0.0, 100.0)
+            val (r, rt) = bracket(old.rpm, row.rpm)
+            val (c, ct) = bracket(old.x, duty)
+            val weights = mutableMapOf<Pair<Int, Int>, Double>()
+            for ((i, rowShare) in listOf(r to 1.0 - rt, r + 1 to rt)) for ((j, colShare) in listOf(c to 1.0 - ct, c + 1 to ct)) {
+                if (rowShare * colShare > 1e-9) weights.merge(i to column(j), rowShare * colShare, Double::plus)
+            }
+            val error = (setpoint(row)!! - row.pressure) / pressureUnit
+            val held = abs(error) <= 30
+            val need = if (held) row.steadyDuty!!.coerceIn(0.0, 100.0) else row.steadyDuty!! + (error * 0.04).coerceIn(-25.0, 25.0)
+            Read(r to c, weights, need, held)
+        }.filterNot { read -> read.weights.keys.all { anchored(it.first, it.second) } }
+            .groupBy { it.interval }.values.map { group -> Reading(group.filter { it.held }.ifEmpty { group }) }
+
+        /** What a reading gives with every movable cell at [duty]. */
+        private fun Reading.atMost(duty: Double) = weights.entries.sumOf { (cell, w) -> w * if (anchored(cell.first, cell.second)) old.z[cell.first][cell.second] else duty }
+
+        /** Readings of rows on their request that no table gives: they stay half a percent short with every movable cell at 100 %. */
+        val beyond = readings.filter { it.held && it.need > it.atMost(100.0) + 0.5 }
+
+        /** The readings a table answers to: the rows on their request, and the steps off it that a table can hold. */
+        val used = readings.filter { it.held || it.need <= it.atMost(100.0) + 0.5 && it.need >= it.atMost(0.0) - 0.5 }
+    }
+
+    /** The engine speeds at which the logs prove a duty over 100 %: there MxT must refuse the whole KFLDRL. */
+    fun feedForwardBeyond(drl: RawXdf.Table, imx: RawXdf.Table, bin: ByteArray): List<Double> = FeedForward(drl, imx, bin).let { ff ->
+        ff.beyond.flatMap { reading -> reading.weights.keys.filterNot { ff.anchored(it.first, it.second) }.map { ff.old.rpm[it.first] } }.distinct().sorted()
+    }
+
+    /**
+     * Signal Chain's KFLDRL in its feed-forward mode. The logs must prove no duty over 100 %. Each reading of rows on
+     * their request is met within their scatter, or its speed is one the screen [named]. A cell that under one row
+     * reads stays within 15 % of the file's value unless the order of duties holds it to a neighbour. The new table
+     * reads the logs closer than the old one, keeps every speed non-decreasing within 0..100 % and 0 % at 0 %, and
+     * leaves the speeds no row reaches.
+     */
+    fun feedForward(drl: RawXdf.Table, imx: RawXdf.Table, before: ByteArray, after: ByteArray, named: Set<Double>) {
+        val ff = FeedForward(drl, imx, before)
+        val old = ff.old; val new = Upright(drl, after)
+        assertTrue(ff.beyond.isEmpty(), "$who: the logs need more than 100 % duty at ${feedForwardBeyond(drl, imx, before)} rpm, but MxT wrote a KFLDRL")
+        assertTrue(ff.used.isNotEmpty(), "$who: the logs reach no KFLDRL cell")
+        val held = ff.used.filter { it.held }
+        for (reading in held) {
+            val miss = abs(reading.shown(new.z) - reading.need)
+            if (miss <= 0.5 + new.count + reading.scatter) continue
+            val speeds = reading.weights.keys.map { old.rpm[it.first] }.toSet()
+            assertTrue(speeds.any { speed -> named.any { abs(it - speed) < 1 } }, "$who: KFLDRL reads ${reading.shown(new.z)} % at $speeds rpm where ${reading.rows.size} rows held ${reading.need} % (scatter ${reading.scatter}), and the screen names only $named")
+        }
+        val judged = held.ifEmpty { ff.used }
+        fun miss(z: List<List<Double>>) = judged.sumOf { r -> (r.shown(z) - r.need).let { it * it } }
+        assertTrue(miss(new.z) < miss(old.z) || judged.all { abs(it.shown(new.z) - it.need) <= 0.5 + new.count }, "$who: the feed-forward KFLDRL reads the logs no closer than the file's")
+
+        val reached = ff.used.flatMap { r -> r.weights.keys.map { it.first } }.toSet()
+        val support = mutableMapOf<Pair<Int, Int>, Double>()
+        for (row in ff.used.flatMap { it.rows }) for ((cell, w) in row.weights) support.merge(cell, w, Double::plus)
         for (r in old.z.indices) {
-            val want = old.z[r].toMutableList()
-            val measured = want.indices.filter { r to old.x.indexOf(old.x[it]) in cells } // equal breakpoints are one bin
-            for ((i, c) in measured.withIndex()) {
-                val (held, off) = cells.getValue(r to old.x.indexOf(old.x[c])).partition { abs(it.askedPressure!! - it.pressure) <= 30 * pressureUnit }
-                val duty = if (held.isNotEmpty()) held.map { it.steadyDuty!!.coerceIn(0.0, 95.0) }.average()
-                    else off.map { (it.steadyDuty!! + ((it.askedPressure!! - it.pressure) / pressureUnit * 0.04).coerceIn(-25.0, 25.0)).coerceIn(0.0, 95.0) }.average()
-                want[c] = if (i == 0) duty else maxOf(duty, want[measured[i - 1]])
+            if (r !in reached) {
+                assertEquals(old.z[r], new.z[r], "$who: KFLDRL at ${old.rpm[r]} rpm, which no row reaches")
+                continue
             }
-            if (measured.isNotEmpty()) {
-                for (c in measured.last() - 1 downTo 0) if (c !in measured) want[c] = minOf(want[c], want[c + 1])
-                for (c in measured.first() + 1..want.lastIndex) if (c !in measured) want[c] = maxOf(want[c], want[c - 1])
+            for (c in old.x.indices) {
+                assertTrue(new.z[r][c] in -new.count..(100.0 + new.count), "$who: KFLDRL at ${old.rpm[r]} rpm is ${new.z[r][c]} %")
+                if (c > 0) assertTrue(new.z[r][c] >= new.z[r][c - 1] - new.count, "$who: KFLDRL falls at ${old.rpm[r]} rpm and ${old.x[c]} %")
+                if (ff.anchored(r, c)) assertEquals(old.z[r][c], new.z[r][c], new.count, "$who: 0 % stays 0 % at ${old.rpm[r]} rpm")
+                val heldByOrder = old.x.indices.any { k -> old.x[k] != old.x[c] && abs(new.z[r][k] - new.z[r][c]) <= new.count }
+                val rows = support[r to ff.column(c)] ?: 0.0
+                if (rows < 1 && !heldByOrder) assertEquals(old.z[r][c], new.z[r][c], 15 + new.count, "$who: KFLDRL at ${old.rpm[r]} rpm and ${old.x[c]} %, which only $rows rows read")
             }
-            for (c in want.indices) assertEquals(want[c], new.z[r][c], new.count * 1.01 + 0.01, "$who: the Optimizer's feed-forward KFLDRL at ${old.rpm[r]} rpm and ${old.x[c]} %${if (c in measured) ", where the logs reach" else ""}")
         }
     }
 

@@ -344,5 +344,10 @@ class StoreGatewayAndPlotterUnitTest {
         assertTrue("Per-Pull Analysis (1 pulls)" in htmlText, "exportOptimizerHtmlReport dropped pulls argument!")
         assertTrue("Transient Events" in htmlText && "Peak overboost transient" in htmlText, "exportOptimizerHtmlReport dropped transients argument!")
         assertTrue("Iterative Convergence" in htmlText && "Converged in 1 iterations" in htmlText, "exportOptimizerHtmlReport dropped convergenceHistory argument!")
+
+        // A target that cannot be written says so to the caller.
+        val blocked = File(dir, "a-file").apply { writeText("x") }.resolve("out")
+        kotlin.test.assertFails { exporter.writeXdfPatch(blocked, listOf(def to delta)) }
+        kotlin.test.assertFails { exporter.exportOptimizerHtmlReport(blocked, populatedResult) }
     }
 }

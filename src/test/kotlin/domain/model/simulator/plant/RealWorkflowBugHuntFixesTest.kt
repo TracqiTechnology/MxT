@@ -1611,6 +1611,7 @@ class RealWorkflowBugHuntFixesTest {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120Log.absolutePath)) })
             })
             val res = eng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("boost_control_mode", "BOSCH")
                 put("targets", buildJsonArray { add(JsonPrimitive("KFLDIMX")) })
                 put("apply_to_draft", true)
@@ -1650,7 +1651,7 @@ class RealWorkflowBugHuntFixesTest {
             eng.callTool("mxt_logs", buildJsonObject {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120OvershootLog.absolutePath)) })
             })
-            val res = eng.callTool("mxt_optimize", buildJsonObject { put("dry_run", true) })
+            val res = eng.callTool("mxt_optimize", buildJsonObject { put("kfldimx_from_steady_duty", true); put("dry_run", true) })
             assertTrue(res["ok"]!!.jsonPrimitive.boolean)
             val q2Prop = assertNotNull(eng.pendingProposals["KFLDRQ2"], "Overshooting 5120 pull must produce a non-null KFLDRQ2 proposal")
             assertTrue(
@@ -1680,6 +1681,7 @@ class RealWorkflowBugHuntFixesTest {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120OvershootLog.absolutePath)) })
             })
             val res = eng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("targets", buildJsonArray { add(JsonPrimitive("KFLDRQ2")) })
                 put("apply_to_draft", true)
             })
@@ -1721,6 +1723,7 @@ class RealWorkflowBugHuntFixesTest {
             )
             eng.mapList = eng.mapList.filterNot { (d, _) -> d.tableName == "KFLDRQ2" } + (tightQ2Def to tightQ2Map)
             val tightRes = eng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("targets", buildJsonArray { add(JsonPrimitive("KFLDRQ2")) })
                 put("dry_run", true)
             })
@@ -1754,6 +1757,7 @@ class RealWorkflowBugHuntFixesTest {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120UndershootLog.absolutePath)) })
             })
             val tightQ01Res = eng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("targets", buildJsonArray { add(JsonPrimitive("KFLDRQ0")); add(JsonPrimitive("KFLDRQ1")) })
                 put("dry_run", true)
             })
@@ -1818,6 +1822,7 @@ class RealWorkflowBugHuntFixesTest {
                 d.tableName in setOf("KFLDRQ0", "KFLDRQ1", "KFLDRQ2")
             } + listOf(trpQ0Def to trpQ0Map, trpQ1Def to trpQ1Map, trpQ2Def to trpQ2Map)
             val trpRes = eng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("targets", buildJsonArray {
                     add(JsonPrimitive("KFLDRQ0")); add(JsonPrimitive("KFLDRQ1")); add(JsonPrimitive("KFLDRQ2"))
                 })
@@ -1878,7 +1883,7 @@ class RealWorkflowBugHuntFixesTest {
                 )
             )
             eng.mapList = eng.mapList.filterNot { (d, _) -> d.tableName in setOf("KFLDRQ0", "KFLDRQ1", "KFLDRQ2") } + (trpQ2Def to stockTrpQ2Map)
-            val stockTrpRes = eng.callTool("mxt_optimize", buildJsonObject { put("dry_run", true) })
+            val stockTrpRes = eng.callTool("mxt_optimize", buildJsonObject { put("kfldimx_from_steady_duty", true); put("dry_run", true) })
             assertTrue(stockTrpRes["ok"]!!.jsonPrimitive.boolean)
             val stockTrpProp = assertNotNull(eng.pendingProposals["KFLDRQ2"], "Stock-mode transposed KFLDRQ2 must produce a fresh proposal after clear()")
             assertEquals(3, stockTrpProp.second.zAxis.size)
@@ -1932,7 +1937,7 @@ class RealWorkflowBugHuntFixesTest {
             eng.callTool("mxt_logs", buildJsonObject {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(interior1000Mbar5120Log.absolutePath)) })
             })
-            val highNatRes = eng.callTool("mxt_optimize", buildJsonObject { put("boost_control_mode", "BOSCH") })
+            val highNatRes = eng.callTool("mxt_optimize", buildJsonObject { put("kfldimx_from_steady_duty", true); put("boost_control_mode", "BOSCH") })
             assertTrue(highNatRes["ok"]!!.jsonPrimitive.boolean)
             val highNatImxProp = assertNotNull(eng.pendingProposals["KFLDIMX"])
             assertEquals(900.0, highNatImxProp.second.xAxis.last(), 1e-4, "Native 0.039063*X 900 hPa 5120 KFLDIMX must denormalize X-axis back to 900 hPa")
@@ -1952,7 +1957,7 @@ class RealWorkflowBugHuntFixesTest {
             eng.mapList = eng.mapList.filterNot { (d, _) -> d.tableName.equals("KFLDIMX", ignoreCase = true) } +
                 (alreadyPhysImxDef to highNativeImxMap)
             eng.pendingProposals.clear()
-            val alreadyPhysRes = eng.callTool("mxt_optimize", buildJsonObject { put("boost_control_mode", "BOSCH") })
+            val alreadyPhysRes = eng.callTool("mxt_optimize", buildJsonObject { put("kfldimx_from_steady_duty", true); put("boost_control_mode", "BOSCH") })
             assertTrue(alreadyPhysRes["ok"]!!.jsonPrimitive.boolean)
             val alreadyPhysProp = assertNotNull(eng.pendingProposals["KFLDIMX"])
             assertEquals(900.0, alreadyPhysProp.second.xAxis.last(), 1e-4)
@@ -1988,6 +1993,7 @@ class RealWorkflowBugHuntFixesTest {
                 Regex("""avg\s+([+-]?\d+)\s+mbar""").find(recs)?.groupValues?.get(1)?.toDoubleOrNull()
 
             val baseSlotRes = eng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0)
             })
             val baseSlotRecs = baseSlotRes["recommendations"]!!.jsonArray.joinToString("\n") { it.jsonPrimitive.content }
@@ -2021,6 +2027,7 @@ class RealWorkflowBugHuntFixesTest {
             // Check KFURL & KFLDIMX slot overrides on clean tracking raw5120Log (5120 mode)
             eng.pendingProposals.clear()
             val slotTrackRes = eng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0)
             })
             assertEquals("ALT_SLOT_KFLDIMX", eng.pendingProposals["KFLDIMX"]?.first?.tableName, "5120 Setup slot KFLDIMX override must take precedence")
@@ -2035,6 +2042,7 @@ class RealWorkflowBugHuntFixesTest {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120OvershootLog.absolutePath)) })
             })
             val slotRes = eng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0)
             })
             assertTrue(slotRes["ok"]!!.jsonPrimitive.boolean)
@@ -2078,6 +2086,7 @@ class RealWorkflowBugHuntFixesTest {
                     put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(phys5120Log.absolutePath)) })
                 })
                 val stockSlotRes = stockSlotEng.callTool("mxt_optimize", buildJsonObject {
+                    put("kfldimx_from_steady_duty", true)
                     put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0)
                 })
                 assertEquals("ALT_SLOT_KFLDIMX", stockSlotEng.pendingProposals["KFLDIMX"]?.first?.tableName, "Stock Setup slot KFLDIMX override must take precedence")
@@ -2094,6 +2103,7 @@ class RealWorkflowBugHuntFixesTest {
                     put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(stockSlotOvershootLog.absolutePath)) })
                 })
                 val stockPidSlotRes = stockSlotEng.callTool("mxt_optimize", buildJsonObject {
+                    put("kfldimx_from_steady_duty", true)
                     put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0)
                 })
                 assertTrue(stockPidSlotRes["ok"]!!.jsonPrimitive.boolean)
@@ -2141,6 +2151,7 @@ class RealWorkflowBugHuntFixesTest {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120Log.absolutePath)) })
             })
             val optDualTrackRes = optDualEng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0)
             })
             assertTrue(optDualTrackRes["ok"]!!.jsonPrimitive.boolean, "Dual-view KFLDIMX optimize must succeed: $optDualTrackRes")
@@ -2154,6 +2165,7 @@ class RealWorkflowBugHuntFixesTest {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120OvershootLog.absolutePath)) })
             })
             val optDualRes = optDualEng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0)
             })
             assertTrue(optDualRes["ok"]!!.jsonPrimitive.boolean, "High-lde canonical KFLDRQ2 optimize must succeed: $optDualRes")
@@ -2187,6 +2199,7 @@ class RealWorkflowBugHuntFixesTest {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120OvershootLog.absolutePath)) })
             })
             val noDraftOpt = noDraftEng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("targets", buildJsonArray { add(JsonPrimitive("KFLDIMX")); add(JsonPrimitive("KFLDRQ2")) })
                 put("apply_to_draft", true)
             })
@@ -2201,6 +2214,7 @@ class RealWorkflowBugHuntFixesTest {
             assertTrue("KFLDIMX" in refusedSuggestedNames || "KFPBRK" in refusedSuggestedNames, "Refused mxt_optimize must still report current run's stagedDeltas: $refusedSuggestedNames")
             // Test-Auditor #4: preview-only mxt_optimize (writeRes == null) MUST clear STALE_MAP and replace latestDeltas!
             val previewOpt = noDraftEng.callTool("mxt_optimize", buildJsonObject {
+                put("kfldimx_from_steady_duty", true)
                 put("targets", buildJsonArray { add(JsonPrimitive("KFLDIMX")); add(JsonPrimitive("KFLDRQ2")) })
             })
             assertTrue(previewOpt["ok"]!!.jsonPrimitive.boolean)
@@ -2223,7 +2237,13 @@ class RealWorkflowBugHuntFixesTest {
             val medQ2Def = TableDefinition("KFLDRQ2", "MED17 Q2", null, null, AxisDefinition("z", 0x02, 0x40, 4, 16, 2, 2, "-", "0.05 * X", "X", emptyList()))
             val medImxMap = Map3d(arrayOf(400.0, 1400.0), arrayOf(2500.0, 5500.0), arrayOf(arrayOf(40.0, 70.0), arrayOf(45.0, 75.0)))
             val medPidMap = Map3d(arrayOf(80.0, 400.0), arrayOf(2500.0, 5500.0), arrayOf(arrayOf(5.0, 5.0), arrayOf(5.0, 5.0)))
-            medEng.mapList = listOf(medImxDef to medImxMap, medQ0Def to medPidMap, medQ1Def to medPidMap, medQ2Def to medPidMap)
+            // Boost Control, whose KFLDIMX this is, reads the car's KFLDRL too.
+            val medDrlDef = TableDefinition(
+                "KFLDRL", "MED17 DRL", null, null,
+                AxisDefinition("z", 0x02, 0x50, 4, 16, 2, 2, "%", "0.005 * X", "X", emptyList())
+            )
+            val medDrlMap = Map3d(arrayOf(0.0, 95.0), arrayOf(2500.0, 5500.0), arrayOf(arrayOf(0.0, 95.0), arrayOf(0.0, 95.0)))
+            medEng.mapList = listOf(medDrlDef to medDrlMap, medImxDef to medImxMap, medQ0Def to medPidMap, medQ1Def to medPidMap, medQ2Def to medPidMap)
             medEng.tableDefs = medEng.mapList.map { it.first }
             val medLog = File(dir, "med17_opt_log.csv").apply {
                 val sb = StringBuilder()
@@ -2239,7 +2259,7 @@ class RealWorkflowBugHuntFixesTest {
             medEng.callTool("mxt_logs", buildJsonObject {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(medLog.absolutePath)) })
             })
-            val medOpt = medEng.callTool("mxt_optimize", buildJsonObject { put("boost_control_mode", "BOSCH") })
+            val medOpt = medEng.callTool("mxt_optimize", buildJsonObject { put("kfldimx_from_steady_duty", true); put("boost_control_mode", "BOSCH") })
             assertTrue(medOpt["ok"]!!.jsonPrimitive.boolean, "MED17 default normalizeOptimizerMaps failed: $medOpt")
             assertNotNull(medEng.pendingProposals["KFLDIMX"], "Default normalizeOptimizerMaps must pass KFLDIMX through")
             assertNotNull(medEng.pendingProposals["KFLDRQ0"], "Default normalizeOptimizerMaps must pass KFLDRQ0 through")
@@ -2257,7 +2277,7 @@ class RealWorkflowBugHuntFixesTest {
             med9Eng.callTool("mxt_logs", buildJsonObject {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(phys5120Log.absolutePath)) })
             })
-            val med9Opt = med9Eng.callTool("mxt_optimize", buildJsonObject { put("ldrxn_target", 150.0) })
+            val med9Opt = med9Eng.callTool("mxt_optimize", buildJsonObject { put("kfldimx_from_steady_duty", true); put("ldrxn_target", 150.0) })
             assertTrue(med9Opt["ok"]!!.jsonPrimitive.boolean)
             val med9Recs = med9Opt["recommendations"]!!.jsonArray.joinToString("\n") { it.jsonPrimitive.content }
             val med9PlsolErr = Regex("""avg\s+([+-]?\d+)\s+mbar""").find(med9Recs)?.groupValues?.get(1)?.toDoubleOrNull()
@@ -2275,7 +2295,7 @@ class RealWorkflowBugHuntFixesTest {
             eng.callTool("mxt_logs", buildJsonObject {
                 put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(logFile.absolutePath)) })
             })
-            eng.callTool("mxt_optimize", buildJsonObject { put("dry_run", true) })
+            eng.callTool("mxt_optimize", buildJsonObject { put("kfldimx_from_steady_duty", true); put("dry_run", true) })
         }
         val optPhys5120 = runOpt(bin5120, phys5120Log, "opt-phys-5120")
         assertTrue(optPhys5120["ok"]!!.jsonPrimitive.boolean)

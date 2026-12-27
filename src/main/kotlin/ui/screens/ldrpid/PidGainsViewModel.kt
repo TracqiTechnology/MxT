@@ -2,6 +2,7 @@ package ui.screens.ldrpid
 
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
+import domain.model.ldrpid.BoostControlProposal
 import domain.math.map.Map3d
 import domain.model.ldrpid.BoostTracking
 import domain.model.optimizer.PidGainOptimizer
@@ -261,7 +262,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 files = files,
                 label = label,
                 emptyMessage = null,
-                kfldimxXSlope = loadAxisSlope(kfldimx),
+                kfldimxXSlope = BoostControlProposal.loadAxisSlope(kfldimx),
                 carIs5120 = session.settings.hack5120.value
             )
             ensureActive()

@@ -518,15 +518,15 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                 "RACE BUG: stale LDRPID IO callback replaced the one log's rows with the superseded set's"
             )
 
-            // ── Race C: Optimizer — rapid Reload + Finish R3 mid-analysis ──
+            // ── Race C: Signal Chain — rapid Reload + Finish R3 mid-analysis ──
             createDraftAndWait()
             openStep(CalibrationStepId.SIGNAL_CHAIN)
             importOnTool(chooser, listOf(ds1Log2Rev2, ds1Log3Rev2), revision = 2)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") && exists("opt-analysis-summary") }
-            reloadHeldUntil(gate) { finishDraftAndWait("R3 MidParse Opt") }
+            waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") && exists("sc-headline") }
+            reloadHeldUntil(gate) { finishDraftAndWait("R3 MidParse Chain") }
             assertFalse(
-                exists("opt-analysis-summary"),
-                "RACE BUG: stale Optimizer IO callback painted old results onto 0-log R3!"
+                exists("sc-headline"),
+                "RACE BUG: stale Signal Chain IO callback painted old results onto 0-log R3!"
             )
 
             assertEquals(stockSha, sha256(r0Bin.readBytes()), "R0.bin must remain untouched after async races")

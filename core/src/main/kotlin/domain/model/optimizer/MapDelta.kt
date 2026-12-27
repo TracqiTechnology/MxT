@@ -17,7 +17,11 @@ data class MapDelta(
     val sampleCounts: Array<IntArray>,
     val cellsWithData: Int,
     val totalCells: Int,
-    val avgSamplesPerModifiedCell: Double
+    val avgSamplesPerModifiedCell: Double,
+    /** Why the logs' demand cannot be stored in this map. Where set, [suggested] is the file's own map. */
+    val refusal: String? = null,
+    /** Which engine speeds [suggested] does not serve as the logs ask, though the map is proposed. */
+    val note: String? = null
 ) {
     /** Fraction of cells that have log data backing them. */
     val coverage: Double get() = if (totalCells > 0) cellsWithData.toDouble() / totalCells else 0.0

@@ -12,8 +12,8 @@ replay.CustomerCarSwitchReplayTest	switching customer and car moves the files an
 replay.DefinitionLibraryAndRevisionSwitchReplayTest	car holds shared definition set, revisions pick from it, and Calibration shows active binary and definition
 replay.FuelTrimBinSwitchReplayTest	Write rk_w waits, with its reason, until a newly selected BIN's maps are read
 replay.FuelTrimW3ReplayTest	fuel trim session - load, apply to all, apply again during the re-read, write, reopen
-replay.FuelTrimW3WriteDuringRereadTest	a Write rk_w confirmed after the BIN changed under the question is refused
-replay.FuelTrimW3WriteDuringRereadTest	write rk_w waits for the app to re-read the BIN after a bulk apply
+replay.FuelTrimW3WriteDuringRereadTest	a Write rk_w clicked after another write changed the BIN writes nothing
+replay.FuelTrimW3WriteDuringRereadTest	write rk_w waits for the app to re-read the BIN after a write of every table
 replay.LdrpidPidAnalysisReplayTest	PID analysis on the 404E reads pvds_w
 replay.LdrpidW4ReplayTest	LDRPID session on the 404E - load, fix, write KFLDRL and KFLDIMX, reopen
 replay.Me7FullWorkflowReplayTest	16-bit KFZW ME7 car chains KFMIOP, KFMIRL, 16-bit KFZW load+RPM stretch, and PSPVDKUG-aware KFVPDKSD through Finish and restart
@@ -35,7 +35,7 @@ replay.Med17CalibrationStrategyReplayTest	DNWA keeps native trims and switched i
 replay.Med17CalibrationStrategyReplayTest	New car recomputes strategy for chosen definitions and never attaches a DS1 profile to OEM
 replay.Med17CalibrationStrategyReplayTest	confirmed DS1 survives profile application and OEM excludes switch targets even after restart
 replay.Med17CalibrationStrategyReplayTest	switchingBetweenDazaAndDnwaKeepsTargetsWithTheirCar
-replay.Med17CornerAndInvalidCasesReplayTest	MED17 Dual Injection refuses zero or negative flow, 16-bit KRKTE overflow, boost exceeding PFI rail, invalid manual share, and logs without PFI signal
+replay.Med17CornerAndInvalidCasesReplayTest	MED17 injector pages refuse zero or negative flow, 16-bit KRKTE overflow, boost exceeding PFI rail, invalid manual share, and logs without PFI signal
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 Optimizer handles incomplete DS1 log missing requested load cleanly alone and when mixed with a valid WOT log
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 PLSOL guards against sparse NaN cells, keeps multi-file columns row-aligned, handles missing psrg_w, and loads real log without pbrints_w
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 auto-configures Calibration without visiting Setup and refuses invalid KRKATE and KFLMIOP inputs

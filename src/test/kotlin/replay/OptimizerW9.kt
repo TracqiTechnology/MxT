@@ -28,9 +28,8 @@ import data.model.EcuPlatform
  *                         scales them for 2550 hPa, so the ECU reads them as twice
  *                         that, 250 .. 1000 hPa (the 20190711 XDF's standalone table
  *                         SPL08LDUW reads the same address as 0.078126 * X).
- *                         #173: the Optimizer still bins KFLDIMX by that linked axis, so
- *                         what it shows here is read at 2550 scale; LDRPID now offers
- *                         SPL08LDUW's reading ([LdrpidKfldimxScaleReplayTest]).
+ *                         Boost Control bins KFLDIMX by that linked axis unless
+ *                         SPL08LDUW's reading is chosen ([LdrpidKfldimxScaleReplayTest]).
  * The 256 z bytes are identical in the three BINs.
  *
  * ── KFLDIMX, 404E (404E_normal.xdf, BASEOFFSET 0x980000 subtracted) ─────────
@@ -56,7 +55,7 @@ import data.model.EcuPlatform
  * WOT: wdkba >= 80 and every channel the analysis needs present. Tracking:
  * |requested - actual| <= 50 hPa and actual > barometric. Row = nearest rpm
  * breakpoint, column = nearest x breakpoint of plsolr_w. The steady-state duty of
- * a cell is its largest tracking-row duty (ldtvm / tvldste_w). Only cells whose
+ * a cell is its largest tracking-row duty (ldtvm / ldtvm_w). Only cells whose
  * maximum, mean and median agree within 1.5 % duty are asserted.
  * raw word = duty * (1 + overhead) / 0.005 with the fraction dropped (the app
  * truncates a value the scale cannot hold); duty is capped at 100 % (word 20000).
@@ -70,27 +69,13 @@ import data.model.EcuPlatform
  * only in a log that has no pvdg1_w. The screen names the channel.
  * DS1 headers: "Pres pre throt(pvdg1_w)(hPa)", "Pres intake manifold abs(psrg_w)(hPa)".
  *
- * ── Export ──────────────────────────────────────────────────────────────────
+ * ── KFMIOP ──────────────────────────────────────────────────────────────────
  * 404E: "Opt eng tq" (KFMIOP) z at file 0x4FCFA (XDF 0x9CFCFA less BASEOFFSET
  * 0x980000), 16 rows x 14, u16 LE, 0.00152587890625 * X, so the largest value it
- * holds is 65535 * 0.00152587890625 = 99.998 %. The Optimizer suggests a KFMIOP
- * row only with a factor above 1.005. xxd row maxima: stock 44813 .. 63907 (up
- * to 6000 rpm), 64686 (6500), 65441 (7000 rpm = 99.855 %): the 7000 rpm row
- * overflows at any suggested factor (65441 * 1.005 = 65768), 6500 only above
- * 1.0131. Every OTS tune ends all 16 rows at 65535, so any scaled row overflows.
- * The writer must refuse the whole batch. Which rows the logs scale is read from
- * the Calibration delta table as an input; whether they overflow comes from the
- * BIN's words. Unchecked KFMIOP and KFMIRL, the rest is written.
- *
- * 551M: KFPBRK is left unchecked (its suggestion comes from Me7Simulator; there
- * is no independent oracle). KFMIOP z 0x16186 (16 x 11, 0.001526 * X) holds at
- * most 65535 * 0.001526 = 100.00641 %. xxd row maxima of 0002 and nyet 5120 (the
- * same bytes) are 36537 .. 58859 (55.755 .. 89.819 %), so no row overflows at the
- * smallest factor and the row's scale is needed too: it is read from the
- * Calibration delta table as an input (1 + delta / stock value at the row's
- * largest word), and the row's xxd maximum times that scale must exceed
- * 100.00641. The writer then refuses the whole batch (#145: refuse, never clamp).
- * With KFMIOP and its inverse KFMIRL unchecked, KFLDIMX is written.
+ * holds is 65535 * 0.00152587890625 = 99.998 %. 551M: z 0x16186 (16 x 11,
+ * 0.001526 * X) holds at most 65535 * 0.001526 = 100.00641 %. A row whose new
+ * torque the map cannot store stays as the BIN has it (#170). KFPBRK has no
+ * independent oracle here.
  *
  * ── KFLDRL ──────────────────────────────────────────────────────────────────
  * Its x axis is the controller duty ldtvr_w in % (551M x units "%", 404E linked
@@ -102,7 +87,7 @@ import data.model.EcuPlatform
  * with the duty steered by CWMDAPP at fully open throttle: pvdkds = f(ldtvm), a
  * line through the 0 % and 95 % points, and the ldtvm read at each grid duty is
  * entered into KFLDRL. A WOT log under closed-loop boost control has no such
- * sweep, so the Optimizer must offer no KFLDRL, and a KFLDIMX cell no log row
+ * sweep, so KFLDIMX from steady duty keeps KFLDRL, and a KFLDIMX cell no log row
  * reaches keeps the BIN's value.
  * z: 551M 0x1D7AE (16 x 10), 404E 0x4D7B8 (16 x 10), both 0.005 * X.
  *
@@ -147,24 +132,10 @@ object OptimizerW9 {
     val ME7_KFMIOP = Table("kfmiop", 0x16186, 16, 11, 0.001526)
     val MED17_KFMIOP = Table("kfmiop", 0x4FCFA, 16, 14, 0.00152587890625)
 
-    /** The smallest row factor the Optimizer suggests KFMIOP with. */
+    /** The smallest row factor the analysis suggests KFMIOP with. */
     const val KFMIOP_MIN_FACTOR = 1.005
 
-    /** How the screen starts the reason for the refused 404E batch (its "ERROR:" tag shows as an icon). */
-    const val KFMIOP_REFUSAL = "No maps written — Refusing to write 'Opt eng tq'"
-    const val ME7_KFMIOP_REFUSAL = "No maps written — Refusing to write 'KFMIOP'"
-
-    /** The writer's reason after the table name: the value it refused, and the most the word holds. */
-    fun refusalReason(maximum: String) = Regex(
-        ": Value ([0-9.]+) encodes to [0-9.]+, outside 16-bit unsigned range for 'z'; " +
-            "the maximum encodable value is ${Regex.escape(maximum)}[0-9]* \\(minimum 0\\.0\\)"
-    )
-
-    /** 65535 * 0.001526 and 65535 * 0.00152587890625. */
-    const val ME7_KFMIOP_MAXIMUM = "100.00641"
-    const val MED17_KFMIOP_MAXIMUM = "99.998474"
-
-    fun written(maps: Int) = "$maps map(s) written to BIN successfully"
+    fun written(maps: Int): String = "Written successfully".also { require(maps > 0) }
 
     const val NO_KFLDRL_SUGGESTION =
         "No KFLDRL suggestion: its x axis is the controller duty ldtvr_w (%), not boost pressure. " +
@@ -285,40 +256,40 @@ object OptimizerW9 {
     )
 
     /*
-     * 404E log rows (file line of the CSV; nmot_w, pvds_w - pu_w, tvldste_w), all from
+     * 404E log rows (file line of the CSV; nmot_w, pvds_w - pu_w, ldtvm_w), all from
      * 2023-05-19_21.31.12, and tracking under both psrg_w and pvdg1_w:
-     *   A line 381   3884 rpm  1581.7 hPa  53.490
-     *   B line 390   4019      1612.9      52.080
-     *     line 3720  4106      1627.5      50.359   (and, under psrg_w, 3712  3937  1592.5  50.719)
-     *   C line 399   4254      1637.8      53.165
-     *     line 3729  4333      1640.6      50.859
-     *   D line 407   4434      1632.3      53.609
-     *     line 3739  4569      1644.3      51.624
+     *   A line 381   3884 rpm  1581.7 hPa  40.135   (tvldste_w, one sample later: 53.490)
+     *   B line 390   4019      1612.9      53.490   (52.080)
+     *     line 3720  4106      1627.5      50.720   (and, under psrg_w, 3712  3937  1592.5)
+     *   C line 399   4254      1637.8      52.080   (53.165)
+     *     line 3729  4333      1640.6      49.835
+     *   D line 407   4434      1632.3      53.165   (53.609)
+     *     line 3739  4569      1644.3      51.305
      *
      * Row E tracks only under pvdg1_w: line 417, 4649.5 rpm, pvds_w 2666.17,
-     * pu_w 1007.30 (setpoint 1658.9 hPa), tvldste_w 56.279, pvdg1_w 2623.91
+     * pu_w 1007.30 (setpoint 1658.9 hPa), ldtvm_w 53.610 (tvldste_w 56.279), pvdg1_w 2623.91
      * (42.3 below the setpoint), psrg_w 2598.44 (67.7 below, over the 50 hPa
      * limit). On the Stage 1..3 axes it is the only tracking row of 4500 rpm /
      * 1800 hPa; under psrg_w that cell has none and keeps its word 12600.
      */
     private val STOCK_404E_CELLS = listOf(
-        Cell(7, 7, 53.49, 17043, 10698, 11553),  // A, 3800 rpm / 1600 hPa
-        Cell(8, 7, 52.08, 15105, 10416, 11249),  // B, 4000 / 1600
-        Cell(9, 7, 53.165, 17058, 10633, 11483), // C, 4300 / 1600
+        Cell(7, 7, 40.135, 17043, 8027, 8669),   // A, 3800 rpm / 1600 hPa
+        Cell(8, 7, 53.49, 15105, 10698, 11553),  // B, 4000 / 1600
+        Cell(9, 7, 52.08, 17058, 10416, 11249),  // C, 4300 / 1600
         unlogged(3, 3, 9304)                     // 2000 / 600
     )
     private val STAGE1_CELLS = listOf(
-        Cell(7, 5, 53.49, 10800, 10698, 11553),  // A, 3800 / 1500
-        Cell(8, 5, 52.08, 10000, 10416, 11249),  // B, 4000 / 1500
-        Cell(9, 5, 53.165, 10400, 10633, 11483), // C, 4300 / 1500
-        Cell(10, 5, 53.609, 10400, 10721, 11579), // D, 4500 / 1500
-        Cell(10, 6, 56.279, 12600, 11255, 12156), // E, 4500 / 1800: pvdg1_w only
+        Cell(7, 5, 40.135, 10800, 8027, 8669),   // A, 3800 / 1500
+        Cell(8, 5, 53.49, 10000, 10698, 11553),  // B, 4000 / 1500
+        Cell(9, 5, 52.08, 10400, 10416, 11249),  // C, 4300 / 1500
+        Cell(10, 5, 53.165, 10400, 10633, 11483), // D, 4500 / 1500
+        Cell(10, 6, 53.61, 12600, 10722, 11579), // E, 4500 / 1800: pvdg1_w only
         unlogged(3, 3, 9600)                      // 2000 / 900
     )
     private val STAGE4_CELLS = listOf(
-        Cell(7, 2, 53.49, 3000, 10698, 11553),   // A, 3800 / 1600
-        Cell(8, 2, 52.08, 3000, 10416, 11249),   // B, 4000 / 1600
-        Cell(9, 2, 53.165, 3000, 10633, 11483),  // C, 4300 / 1600
+        Cell(7, 2, 40.135, 3000, 8027, 8669),    // A, 3800 / 1600
+        Cell(8, 2, 53.49, 3000, 10698, 11553),   // B, 4000 / 1600
+        Cell(9, 2, 52.08, 3000, 10416, 11249),   // C, 4300 / 1600
         unlogged(3, 3, 4000)                     // 2000 / 1800
     )
 

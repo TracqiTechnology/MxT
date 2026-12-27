@@ -72,8 +72,11 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
             return (cell(o, s) * (1 - p) + cell(o + 1, s) * p) * (1 - q) + (cell(o, s + 1) * (1 - p) + cell(o + 1, s + 1) * p) * q
         }
 
-        /** Every cell of this KFMI_UM that was more than 1 % of torque off [kfmiop] in [after] is on it now, and the others kept their bytes. */
-        fun assertFollows(kfmiop: Table, before: ByteArray, after: ByteArray, what: String) {
+        /**
+         * Every cell of this KFMI_UM that was more than 1 % of torque off [kfmiop] in [after] is on it now, and the others kept
+         * their bytes. A KFMIOP that moved by more than that all over [mustMove] some.
+         */
+        fun assertFollows(kfmiop: Table, before: ByteArray, after: ByteArray, what: String, mustMove: Boolean = true) {
             val speeds = speedAxis(after).values(after).flatten(); val loads = otherAxis(after).values(after).flatten()
             val onX = speedAxis(after) === x
             var moved = 0
@@ -84,7 +87,7 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
                 if (abs(was - torque) > 1.0) { moved++; check(abs(now - torque) <= z.oneCount(after)) { "$what: KFMI_UM at ${loads[l]} % and ${speeds[s]} rpm holds $now, KFMIOP $torque" } }
                 else check(now == was) { "$what: KFMI_UM at ${loads[l]} % and ${speeds[s]} rpm went from $was to $now, and KFMIOP has $torque" }
             }
-            check(moved > 0) { "$what: KFMI_UM did not have to follow KFMIOP" }
+            check(moved > 0 || !mustMove) { "$what: KFMI_UM did not have to follow KFMIOP" }
         }
     }
 

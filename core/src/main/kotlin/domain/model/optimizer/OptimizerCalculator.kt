@@ -77,6 +77,12 @@ object OptimizerCalculator {
         BOSCH_LINEARIZED_PID
     }
 
+    /**
+     * A row's target load as the file has it; [pct] is null where the file names none for the row. [lowerLimit] names
+     * the map that allows the row less than its torque limit does: a row below such a target is not held back by torque.
+     */
+    data class FileTarget(val pct: Double?, val lowerLimit: String? = null)
+
     /** Single row of relevant WOT data extracted from a log. */
     data class WotLogEntry(
         val rpm: Double,
@@ -96,8 +102,18 @@ object OptimizerCalculator {
         /** The logged column [actualLoad] was read from: "rl" when the log has it, else "rl_w". */
         val actualLoadSource: String = "rl_w",
         /** Logged timestamp in seconds when present (used by PidSimulator for real dt integration). */
-        val timestampSec: Double? = null
+        val timestampSec: Double? = null,
+        /** The logged tans (°C), null where the log has none and [intakeAirTemp] is the standard value. */
+        val loggedIntakeTemp: Double? = null,
+        /** This row's target read from the file; null where the analysis has one typed target for every row. */
+        val fileTarget: FileTarget? = null
     ) {
+        /** The load (%) this row should reach: the file's own where it was read, else [typed]. Null when the file names none. */
+        fun targetLoad(typed: Double): Double? = if (fileTarget == null) typed else fileTarget.pct
+
+        /** See [FileTarget.lowerLimit]. */
+        val lowerLimit: String? get() = fileTarget?.lowerLimit
+
         /** plsolr_w, the relative boost setpoint (hPa): the logged value, else pssol_w - pus_w. */
         val relativeRequestedMbar: Double get() = loggedRelativeRequest ?: (requestedMap - barometricPressure)
 
@@ -124,13 +140,15 @@ object OptimizerCalculator {
         val activeMapSwitch: Int?,
         val ethanolPercent: Double?,
         val maxDiOnTimeMs: Double?,
+        /** Rows with a direct on-time past [diHpfpCeilingMs]. */
         val diOverSixMsCount: Int,
         val meanWotPfiSharePct: Double?,
         val meanWotStftPct: Double?,
         val meanWotLambdaError: Double?,
         val minHpfpBar: Double?,
         val hpfpDroopPct: Double?,
-        val alerts: List<String>
+        val alerts: List<String>,
+        val diHpfpCeilingMs: Double
     )
 
     fun summarizeMed17FuelingHealth(
@@ -189,6 +207,8 @@ object OptimizerCalculator {
         val detectedBoostControlMode: BoostControlMode = BoostControlMode.BOSCH_LINEARIZED_PID,
         /** Informational note explaining why KFLDIMX was kept unchanged (e.g., Feed-Forward Pre-Control mode or 0% WGDC logs). */
         val kfldimxNote: String? = null,
+        /** KFMIOP engine speeds left as the file has them, because the load asked cannot be stored. */
+        val kfmiopKeptRpm: List<Double> = emptyList(),
         /** MED17: which measured pressure the logs' actual boost came from. */
         val boostChannel: String? = null,
         /** LDRXN the analysis judged the logs against (%). */
@@ -244,9 +264,10 @@ object OptimizerCalculator {
         wotEntries: List<WotLogEntry>,
         kfldrlMap: Map3d,
         kfldimxMap: Map3d,
-        toleranceMbar: Double = 30.0
+        toleranceMbar: Double = 30.0,
+        pressureUnit: Double = 1.0
     ): MapDelta =
-        OptimizerMapSuggesters.suggestKfldrlFeedForwardDelta(wotEntries, kfldrlMap, kfldimxMap, toleranceMbar)
+        OptimizerMapSuggesters.suggestKfldrlFeedForwardDelta(wotEntries, kfldrlMap, kfldimxMap, toleranceMbar, pressureUnit)
 
     fun suggestKfldrlDelta(
         wotEntries: List<WotLogEntry>,
@@ -313,7 +334,12 @@ object OptimizerCalculator {
     ): MapDelta? =
         OptimizerMapSuggesters.suggestKfmiopDelta(simulationResults, kfmiopMap, ldrxnTarget, rpmTolerance, maxEncodable)
 
-    data class KfmiopSuggestion(val delta: MapDelta?, val leftUnchanged: List<String>)
+    data class KfmiopSuggestion(
+        val delta: MapDelta?,
+        val leftUnchanged: List<String>,
+        /** The engine speeds [leftUnchanged] names. */
+        val keptRpm: List<Double> = emptyList()
+    )
 
     fun suggestKfmiopRows(
         simulationResults: List<Me7Simulator.SimulationResult>,
@@ -321,8 +347,9 @@ object OptimizerCalculator {
         ldrxnTarget: Double,
         rpmTolerance: Double = 250.0,
         maxEncodable: Double? = null
-    ): KfmiopSuggestion =
-        OptimizerMapSuggesters.suggestKfmiopRows(simulationResults, kfmiopMap, ldrxnTarget, rpmTolerance, maxEncodable)
+    ,
+        useRowTargets: Boolean = false): KfmiopSuggestion =
+        OptimizerMapSuggesters.suggestKfmiopRows(simulationResults, kfmiopMap, ldrxnTarget, rpmTolerance, maxEncodable, useRowTargets)
 
     fun suggestKfmirlDelta(
         suggestedKfmiop: Map3d,
@@ -430,7 +457,9 @@ object OptimizerCalculator {
         /** When true, invert measured actuator duty (ldtvm) through KFLDRL⁻¹ to obtain pre-linearization I-limit. */
         invertThroughKfldrl: Boolean = false,
         /** Boost control optimization strategy (AUTO detects repurposed uniform KFLDIMX vs stock Bosch PID). */
-        boostControlMode: BoostControlMode = BoostControlMode.AUTO
+        boostControlMode: BoostControlMode = BoostControlMode.AUTO,
+        /** Under Bosch PID, KFLDIMX from the duty on target with KFLDRL kept; false linearizes both. */
+        kfldimxFromSteadyDuty: Boolean = true
     ): OptimizerResult = requireNotNull(
         ecu.registry.EcuModules.forPlatform(EcuPlatform.ME7).optimizer.analyze(
             ecu.api.EcuOptimizerAdapter.AnalysisRequest(
@@ -453,6 +482,7 @@ object OptimizerCalculator {
                 logSummaries = logSummaries,
                 kfmiopMaxEncodable = kfmiopMaxEncodable,
                 invertThroughKfldrl = invertThroughKfldrl,
+                kfldimxFromSteadyDuty = kfldimxFromSteadyDuty,
                 boostControlMode = boostControlMode
             )
         )
@@ -491,7 +521,9 @@ object OptimizerCalculator {
         rawMed17Values: Map<Med17LogFileContract.Header, List<Double>>? = null,
         /** Optional GDI static flow rate (cc/min) and parsed table list for DNWA (5.0 ms) vs DAZA (6.0 ms) HPFP ceiling detection. */
         directInjectorFlowCcMin: Double? = null,
-        allTables: List<Pair<TableDefinition, Map3d>> = emptyList()
+        allTables: List<Pair<TableDefinition, Map3d>> = emptyList(),
+        /** Under Bosch PID, KFLDIMX from the duty on target with KFLDRL kept; false linearizes both. */
+        kfldimxFromSteadyDuty: Boolean = true
     ): OptimizerResult = requireNotNull(
         ecu.registry.EcuModules.forPlatform(EcuPlatform.MED17).optimizer.analyze(
             ecu.api.EcuOptimizerAdapter.AnalysisRequest(
@@ -512,6 +544,7 @@ object OptimizerCalculator {
                 logSummaries = logSummaries,
                 kfmiopMaxEncodable = kfmiopMaxEncodable,
                 invertThroughKfldrl = invertThroughKfldrl,
+                kfldimxFromSteadyDuty = kfldimxFromSteadyDuty,
                 boostControlMode = boostControlMode,
                 directInjectorFlowCcMin = directInjectorFlowCcMin,
                 allTables = allTables

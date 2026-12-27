@@ -54,6 +54,7 @@ import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqChip
+import ui.components.tq.TqLink
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPillField
 import ui.components.tq.TqPrimaryButton
@@ -66,6 +67,8 @@ import ui.navigation.NavigationState
 import ui.screens.kfmiop.ClearWrittenMonitors
 import ui.screens.kfmiop.KfmiopUiMapper
 import ui.screens.kfzw.toWriteStatus
+import ui.screens.kfmiop.KfmiopHandoff
+import ui.screens.kfmiop.keptRowsText
 import ui.screens.logs.LogTool
 import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
@@ -114,6 +117,12 @@ fun TorqueTimingScreen(
     val med17Logs = if (state.kfmiopState.usesAdaptiveVeModel) rememberToolLogs(LogTool.PLSOL) else null
     LaunchedEffect(med17Logs?.signature) {
         vm.kfmiop?.syncMed17Logs(med17Logs?.signature, med17Logs?.files.orEmpty())
+    }
+
+    // Signal Chain's KFMIOP goes when its logs change, wherever that was done.
+    val chainLogs = if (state.kfmiopState.handoff != null) rememberToolLogs(LogTool.OPTIMIZER) else null
+    LaunchedEffect(chainLogs?.selection, state.kfmiopState.handoff) {
+        chainLogs?.let { vm.onSignalChainLogs(it.selection) }
     }
 
     // Load knock retard logs for the Knock pill (and table overlays).
@@ -308,6 +317,10 @@ fun TorqueTimingScreen(
                 })
             }
 
+            state.kfmiopState.handoff?.takeIf { state.kfmiopState.handedOver && state.activePill != TorqueTimingPill.KNOCK }?.let {
+                SignalChainKfmiopNotice(it, state.kfmiopState.mapLabel, onTakeBack = vm::takeBackSignalChainKfmiop)
+            }
+
             // Active Pill Content
             when (state.activePill) {
                 TorqueTimingPill.KNOCK -> TorqueTimingKnockView(
@@ -337,6 +350,25 @@ private fun pillFromViewLabel(view: String?, state: TorqueTimingUiState): Torque
     val all = if (state.showTorqueMonitorPill) state.visibleLeadingPills + TorqueTimingPill.TORQUE_MONITOR
     else state.visibleLeadingPills
     return all.firstOrNull { state.pillLabel(it).equals(trimmed, ignoreCase = true) }
+}
+
+/** Says that the calculated KFMIOP is Signal Chain's, and which rows it could not raise. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SignalChainKfmiopNotice(handoff: KfmiopHandoff, mapLabel: String, onTakeBack: () -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().testTag("torque-timing-from-signal-chain"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Kicker("From Signal Chain")
+        keptRowsText(handoff, mapLabel)?.let {
+            Text(it, style = TqTheme.typography.bodyMedium, color = TqTheme.colors.warn,
+                modifier = Modifier.testTag("torque-timing-kept-rows"))
+        }
+        TqLink("Take back", onClick = onTakeBack, modifier = Modifier.testTag("torque-timing-take-back"))
+    }
 }
 
 /** Names the monitoring maps that do not fit the file: KFMI_UM left behind cuts fuel at part throttle. */

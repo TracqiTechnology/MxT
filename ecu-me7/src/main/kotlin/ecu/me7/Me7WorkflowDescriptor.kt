@@ -93,7 +93,8 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.CLOSED_LOOP -> "#closed-loop-mlhfm"
         CalibrationStepId.OPEN_LOOP -> "#open-loop-mlhfm"
         CalibrationStepId.MAP_SENSOR -> "#limits--map-beta"
-        CalibrationStepId.VE_MODEL, CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
+        CalibrationStepId.VE_MODEL -> "#ve-model"
+        CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
         CalibrationStepId.ALPHA_N -> "#wdkugdn-throttle-body-choke-point"
         CalibrationStepId.TORQUE_TIMING ->
             if (isTimingView(view)) "#kfzwop-optimal-ignition-timing" else "#kfmiop-loadfill-to-torque"

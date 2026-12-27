@@ -97,8 +97,8 @@ class LogDetailReplayTest : ReplayTestBase() {
             // Used by: the tools that read all of R0's logs state what the log contributed and how many others they read with it.
             waitUntil(timeoutMillis = 30_000) { textUnderTag("log-used-by-ldrpid") == "LDRPID0 WOT rows · with 2 other logs →" }
             assertEquals("LDRPID0 WOT rows · with 2 other logs →", textUnderTag("log-used-by-ldrpid"))
-            // This log has plsol and no pssol_w, which the Optimizer cannot read without; its 60 rows are all Open loop claims.
-            assertEquals("OptimizerNo pssol_w · with 2 other logs →", textUnderTag("log-used-by-optimizer"))
+            // This log has plsol and no pssol_w, which Signal Chain cannot read without; its 60 rows are all Open loop claims.
+            assertEquals("Signal ChainNo pssol_w · with 2 other logs →", textUnderTag("log-used-by-optimizer"))
             assertEquals("Open loop60 rows read · with 2 other logs →", textUnderTag("log-used-by-open-loop"))
             // VE Model reads it through the Alpha-N reader, which needs no requested pressure.
             assertEquals("VE Model60 rows read · with 2 other logs →", textUnderTag("log-used-by-ve-model"))

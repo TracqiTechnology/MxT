@@ -30,6 +30,9 @@ import kotlinx.coroutines.launch
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 import ui.screens.kfmiop.KfmiopAxisConvention
+import ui.screens.kfmiop.KfmiopHandoff
+import ui.screens.signalchain.StepWrite
+import ui.screens.signalchain.sharedAxisWarning
 import ui.screens.kfmiop.KfmiopUiMapper
 import ui.screens.kfmiop.KfmiopUiState
 import ui.screens.kfmiop.KfmiopViewModel
@@ -354,6 +357,27 @@ class TorqueTimingViewModel(
         }
     }
 
+    /** Signal Chain's KFMIOP, to show and write here until the tuner acts on KFMIOP or takes it back. */
+    fun takeSignalChainKfmiop(handoff: KfmiopHandoff) {
+        clearOutcomesOnEdit()
+        kfmiop?.takeHandoff(handoff)
+        propagateTargetLoadFromKfmiop()
+    }
+
+    /** The page goes back to what it showed before Signal Chain's KFMIOP. */
+    fun takeBackSignalChainKfmiop() {
+        clearOutcomesOnEdit()
+        kfmiop?.dropHandoff()
+        revertPropagatedTargetLoad()
+        propagateTargetLoadFromKfmiop()
+    }
+
+    /** Signal Chain's KFMIOP stands only while Signal Chain reads the logs it was calculated from. */
+    fun onSignalChainLogs(selection: String) {
+        val handoff = kfmiop?.uiState?.value?.handoff ?: return
+        if (handoff.logs != selection) takeBackSignalChainKfmiop()
+    }
+
     /** Clears all user target/MDNORM/scalar/axis edits on KFMIOP and returns timing axes propagated from it to the file. */
     fun resetTargetToCurrent() {
         clearOutcomesOnEdit()
@@ -461,7 +485,7 @@ class TorqueTimingViewModel(
 
     private fun propagateTargetLoadFromKfmiop() {
         val st = kfmiop?.uiState?.value ?: return
-        val passes = !st.keepKfmiop && st.userActedOnKfmiop && st.kfmiopPair?.first?.kpAddressNote != true && st.platformWriteBlockedReason == null
+        val passes = !st.keepKfmiop && st.actedOnKfmiop && st.kfmiopPair?.first?.kpAddressNote != true && st.platformWriteBlockedReason == null
         // The timing maps follow the breakpoints as the file will hold them, so that one write leaves what writing
         // KFMIOP first and then taking its axes would.
         val calculated = if (passes && !st.isScalar) st.writableKfmiop ?: st.kfmiopResult?.outputKfmiop else null
@@ -749,6 +773,52 @@ class TorqueTimingViewModel(
         _uiState.update { it.copy(pendingWrite = null) }
     }
 
+    /**
+     * Whether KFMIRL goes into the write of KFMIOP, which is [handoff]'s where one is given and this page's otherwise. An
+     * inverse that comes out as the file has it is left out, as the write leaves it out.
+     */
+    fun kfmirlGoesAlong(handoff: KfmiopHandoff?): Boolean {
+        val page = kfmiop ?: return false
+        val inverse = handoff?.let(page::kfmirlBeside) ?: page.uiState.value.kfmirl
+        if (!caps.hasKfmirl || !inverse.isWritten) return false
+        val definition = inverse.pair?.first ?: return false
+        val output = inverse.output ?: return false
+        val current = findTableInBin(session.calibration.state.value.tables, definition) ?: return false
+        return differsFromBin(definition, KfmiopAxisConvention.denormalize(output, inverse.storedRpmOnX), current)
+    }
+
+    /**
+     * The timing maps this page's write changes, by the write's own labels: [kfmiopStepWrite] writes them too. A KFMIOP
+     * Signal Chain hands over keeps the file's load axis, so it adds none to these.
+     */
+    fun timingMapsWritten(): List<String> = lastAssembled?.let { it.kfzwopChangedLabels + it.kfzwChangedLabels }.orEmpty()
+
+    /**
+     * The KFMIOP part of this page's write, with what has to go with it, for Signal Chain. That includes every timing
+     * map the page's own write would change, one typed here too.
+     */
+    fun kfmiopStepWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()): StepWrite {
+        val assembled = assembleBatch(includeKfmiop = true, includeKfzwop = true, includeKfzw = true)
+        assembled.refusal?.let { return StepWrite.Refused(it) }
+        if (!assembled.hasChanges) return StepWrite.Nothing()
+        val pending = buildPendingWrite(assembled, writeTarget, isKnock = false)
+        val batch = try {
+            pending.plan.buildBatch()
+        } catch (e: Exception) {
+            return StepWrite.Refused(e.message ?: e.javaClass.simpleName)
+        }
+        if (batch.isEmpty()) return StepWrite.Nothing()
+        val warnings = listOfNotNull(
+            pending.baseText.substringAfter("to the binary?").trim().takeIf { it.isNotEmpty() },
+            pending.atMaximumNotice,
+            pending.otherAxisWarningText,
+            pending.upwardExtrapolationWarning,
+            pending.untouchedNote,
+            sharedAxisWarning(pending.plan.listEntries),
+        )
+        return StepWrite.Ready(assembled.logicalLabels, batch, warnings) { outcome -> recordWrite(pending, outcome) }
+    }
+
     fun confirmWrite(): BinWriteOutcome? {
         dropStaleQuestion()
         val pending = _uiState.value.pendingWrite ?: lastPending ?: return null
@@ -763,6 +833,11 @@ class TorqueTimingViewModel(
             BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
         }
 
+        recordWrite(pending, outcome)
+        return outcome
+    }
+
+    private fun recordWrite(pending: TorqueTimingPendingWrite, outcome: BinWriteOutcome) {
         writeOutcome = outcome
         if (outcome is BinWriteOutcome.Success) {
             forgetPropagatedTarget()
@@ -780,7 +855,6 @@ class TorqueTimingViewModel(
             }
         }
         rebuild()
-        return outcome
     }
 
     /** Standalone single-map write for the Torque Monitor pill (inspect/fix skew BINs). */
@@ -878,7 +952,7 @@ class TorqueTimingViewModel(
         val iopState = kfmiop?.uiState?.value ?: KfmiopUiState()
         // A timing map stands on another load axis than the file's only where the tuner typed it, or KFMIOP brings it
         // into this write.
-        if (iopState.keepKfmiop || !iopState.userActedOnKfmiop || splitAxisNote != null) {
+        if (iopState.keepKfmiop || !iopState.actedOnKfmiop || splitAxisNote != null) {
             kfzwop?.dropLeftoverLoadAxis()
             kfzw?.dropLeftoverLoadAxis()
         }
@@ -906,7 +980,7 @@ class TorqueTimingViewModel(
         if (includeKfmiop && iopState.kfmiopPair != null) {
             val iopCurrent = iopState.kfmiopPair.second
             val iopCandidate = iopState.kfmiopWrite
-            val iopActedOn = iopState.userActedOnKfmiop && !iopState.keepKfmiop
+            val iopActedOn = iopState.actedOnKfmiop && !iopState.keepKfmiop
             val iopChanged = iopActedOn && iopCandidate != null &&
                 differsFromBin(iopCandidate.first, iopCandidate.second, iopCurrent)
             val kfmirlCandidate = iopState.kfmirl.takeIf { caps.hasKfmirl && it.isWritten }?.let {

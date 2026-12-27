@@ -30,12 +30,15 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.writeQuestion
 import java.io.Closeable
 import java.io.File
+import ui.screens.signalchain.StepWrite
+import ui.screens.signalchain.sharedAxisWarning
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
@@ -124,6 +127,9 @@ data class LdrpidUiState(
     val invertThroughKfldrl: Boolean = false,
     val kfldimxFromSteadyDuty: Boolean = false,
     val correctAt20C: Boolean = true,
+    /** The car's saved boost control choice: false is Bosch PID. */
+    val feedForward: Boolean = false,
+    /** KFLDIMX is the same at every rpm, the one shape Feed-forward applies to. */
     // Derived calculation outputs
     val proposal: BoostControlProposal.Proposal? = null,
     /** KFLDRL / KFLDIMX as the tuner typed over the proposal; null where it stands. */
@@ -156,10 +162,15 @@ data class LdrpidUiState(
     val kfldimxSampleCounts: Array<IntArray>? get() = proposal?.kfldimxSampleCounts
     val rowOutcomes: List<LdrpidCalculator.RowOutcome> get() = proposal?.measured?.rowOutcomes.orEmpty()
     val rowsWithoutTans: Int get() = proposal?.rowsWithoutTans ?: 0
+    /** The shape of KFLDIMX says nothing about how the car runs, so every car with both maps has the choice. */
+    val showsBoostStrategy: Boolean get() = kfldrlPair != null && kfldimxPair != null
     /** The maps are the linearization of the measured table, so what became of its rows is what the tuner sees. */
     val linearizes: Boolean
         get() = proposal?.strategy == BoostControlMode.BOSCH_LINEARIZED_PID &&
             !invertThroughKfldrl && !kfldimxFromSteadyDuty
+    /** The chosen Feed-forward is refused whole, the logs need more than the duty KFLDRL can hold. */
+    val feedForwardRefused: Boolean
+        get() = proposal?.strategy == BoostControlMode.FEED_FORWARD_PRECONTROL && proposal.kfldrlRefused
     /** The inversion already starts from the steady duty, and a feed-forward tune keeps KFLDIMX. */
     val steadyDutyApplies: Boolean
         get() = !invertThroughKfldrl && proposal?.strategy != BoostControlMode.FEED_FORWARD_PRECONTROL
@@ -209,7 +220,7 @@ data class LdrpidUiState(
         get() = when {
             linearizes -> LDRPID_NOTHING_TO_WRITE
             proposal?.kfldimxNote == OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE -> OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE
-            proposal?.strategy == BoostControlMode.FEED_FORWARD_PRECONTROL -> LDRPID_NOTHING_ON_REQUEST
+            proposal?.strategy == BoostControlMode.FEED_FORWARD_PRECONTROL -> proposal.kfldrlNote ?: LDRPID_NOTHING_ON_REQUEST
             else -> LDRPID_NOTHING_STEADY
         }
     val canWriteKfldrlBase: Boolean
@@ -287,6 +298,7 @@ class LdrpidViewModel(
     private var activeLogLabel: String = "No Directory Selected"
     private var activeHasLogs: Boolean = false
     private var lastLoadTriggerKey: String? = null
+    private val parked = mutableMapOf<Boolean, Parked>()
 
     private val _uiState: MutableStateFlow<LdrpidUiState>
     val uiState: StateFlow<LdrpidUiState>
@@ -300,6 +312,32 @@ class LdrpidViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect {
                 onCalibrationChanged()
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.feedForward.drop(1).collect {
+                onCalibrationChanged()
+            }
+        }
+        // The logs are read for a 5120 hPa car or not: the flag alone reads them again.
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.hack5120.drop(1).collect {
+                onCalibrationChanged()
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.optimizerSettings.drop(1).collect {
+                onCalibrationChanged()
+            }
+        }
+    }
+
+    fun setFeedForward(enabled: Boolean) {
+        try {
+            session.settings.setFeedForward(enabled)
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(writeOutcome = BinWriteOutcome.Error("The boost control choice was not saved: ${e.message}"))
             }
         }
     }
@@ -411,22 +449,6 @@ class LdrpidViewModel(
         if (reload) maybeTriggerLogLoad()
     }
 
-    fun exportToOptimizer() {
-        val s = _uiState.value
-        s.kfldrlMap?.let { raw ->
-            val out = if (s.kfldrlPair != null && domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(s.kfldrlPair.second)) {
-                Map3d.transpose(raw)
-            } else raw
-            session.sharedAxes.exportLdrpidKfldrl(out)
-        }
-        s.kfldimxMap?.let { raw ->
-            val out = if (s.kfldimxPair != null && domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(s.kfldimxPair.second)) {
-                Map3d.transpose(raw)
-            } else raw
-            session.sharedAxes.exportLdrpidKfldimx(out)
-        }
-    }
-
     fun writePidGainsBatch(writes: List<Pair<TableDefinition, Map3d>>): BinWriteOutcome {
         _uiState.value.writeBlockReason?.let { return BinWriteOutcome.Error(it) }
         return session.binWriter.writeBatchToDraft(writes)
@@ -455,6 +477,26 @@ class LdrpidViewModel(
                     kfldimx = kfldimx
                 )
             )
+        }
+    }
+
+    /** What [requestWrite] would ask about and [confirmWrite] would write, for Signal Chain. */
+    fun stepWrite(): StepWrite {
+        val state = _uiState.value
+        if (state.nothingToWrite) return StepWrite.Nothing(state.nothingToWriteReason)
+        state.writeBlockReason?.let { return StepWrite.Refused(it) }
+        val kfldrl = if (state.writesKfldrl) kfldrlWrite(state) else null
+        val kfldimx = if (state.writesKfldimx) kfldimxPlan(state) else null
+        val names = listOfNotNull(kfldrl?.let { "KFLDRL" }, kfldimx?.let { "KFLDIMX" })
+        if (names.isEmpty()) return StepWrite.Nothing()
+        val batch = try {
+            listOfNotNull(kfldrl) + kfldimx?.buildBatch().orEmpty()
+        } catch (e: Exception) {
+            return StepWrite.Refused(e.message ?: e.javaClass.simpleName)
+        }
+        val warnings = if (kfldimx == null) emptyList() else axisWarnings(state) + listOfNotNull(sharedAxisWarning(kfldimx.listEntries))
+        return StepWrite.Ready(names, batch, warnings) { outcome ->
+            _uiState.update { it.copy(writeOutcome = outcome) }
         }
     }
 
@@ -606,6 +648,7 @@ class LdrpidViewModel(
         val kfldrq2Pair: Pair<TableDefinition, Map3d>?,
         val conflicts: List<KfldimxAxisConflict>,
         val writeBlockReason: String?,
+        val feedForward: Boolean,
         val pairsChanged: Boolean,
         val sourcesChanged: Boolean
     )
@@ -622,9 +665,72 @@ class LdrpidViewModel(
                 loadJob?.cancel()
             }
             if (restart) lastLoadTriggerKey = null
-            _uiState.update { prev -> applyCalibrationSnapshot(prev, snap) }
+            if (snap.pairsChanged || snap.sourcesChanged) parked.clear()
+            else if (snap.feedForward != _uiState.value.feedForward) park(_uiState.value)
+            _uiState.update { prev ->
+                val ticks = parked[snap.feedForward]?.takeIf { prev.feedForward != snap.feedForward }?.state
+                applyCalibrationSnapshot(prev, snap).let { next ->
+                    if (ticks == null) next
+                    else next.copy(
+                        writeKfldrlTicked = ticks.writeKfldrlTicked,
+                        writeKfldimxTicked = ticks.writeKfldimxTicked
+                    )
+                }
+            }
         }
         maybeTriggerLogLoad()
+    }
+
+    /** What a strategy showed when the tuner switched away from it, and what it was read from. */
+    private class Parked(val readFrom: List<Any?>, val state: LdrpidUiState)
+
+    /** Everything a proposal was read from except the strategy. */
+    private fun readFrom(state: LdrpidUiState): List<Any?> = listOf(
+        activeLogSignature,
+        activeHasLogs,
+        state.allowExpandKfldimxAxis,
+        state.filterSpoolTransients,
+        state.parsedSpringPsi,
+        state.invertThroughKfldrl,
+        state.kfldimxFromSteadyDuty,
+        state.correctAt20C,
+        state.kfldimxAxisChoice,
+        session.settings.hack5120.value,
+        session.settings.optimizerSettings.value.run { "$mapToleranceMbar/$kfldimxOverheadPercent/$minThrottleAngle" }
+    )
+
+    private fun park(state: LdrpidUiState) {
+        if (state.proposal != null) parked[state.feedForward] = Parked(readFrom(state), state)
+        else parked.remove(state.feedForward)
+    }
+
+    /**
+     * Shows the parked strategy again, cell by cell and with what was typed, where it would read the same. Read once:
+     * from here on the page is what counts.
+     */
+    private fun restoreParked(state: LdrpidUiState): Boolean {
+        val back = parked.remove(state.feedForward)?.takeIf { it.readFrom == readFrom(state) }?.state ?: return false
+        loadRun.incrementAndGet()
+        _uiState.update {
+            clearStaleNothingToWriteRefusal(
+                it.copy(
+                    proposal = back.proposal,
+                    editedKfldrl = back.editedKfldrl,
+                    editedKfldimx = back.editedKfldimx,
+                    tracking = back.tracking,
+                    logDiagnostics = back.logDiagnostics,
+                    pidOptimization = back.pidOptimization,
+                    logReadingFollowsAxis = back.logReadingFollowsAxis,
+                    consistencyWarning = back.consistencyWarning,
+                    setpointLine = back.setpointLine,
+                    logDirName = back.logDirName,
+                    pendingWrite = null,
+                    writeOutcome = null,
+                    showProgress = false
+                )
+            )
+        }
+        return true
     }
 
     private fun computeCalibrationSnapshotLocked(): CalibrationSnapshot {
@@ -644,6 +750,7 @@ class LdrpidViewModel(
         lastIdentity = identity
 
         val conflicts = kfldimxPair?.let { kfldimxAxisConflicts(cal.tables, it) } ?: emptyList()
+        val feedForward = session.settings.feedForward.value
         val writeBlockReason = session.ecuModule.workflow.ldrpidWriteBlockedReason(
             kfldrlDef = kfldrlPair?.first,
             kfldimxDef = kfldimxPair?.first
@@ -658,6 +765,7 @@ class LdrpidViewModel(
             kfldrq2Pair = kfldrq2Pair,
             conflicts = conflicts,
             writeBlockReason = writeBlockReason,
+            feedForward = feedForward,
             pairsChanged = pairsChanged,
             sourcesChanged = sourcesChanged
         )
@@ -674,7 +782,8 @@ class LdrpidViewModel(
             kfldrq1Pair = snap.kfldrq1Pair,
             kfldrq2Pair = snap.kfldrq2Pair,
             kfldimxConflicts = snap.conflicts,
-            writeBlockReason = snap.writeBlockReason
+            writeBlockReason = snap.writeBlockReason,
+            feedForward = snap.feedForward
         )
         if (snap.pairsChanged || snap.sourcesChanged) {
             // A confirmation still open was built from the maps that are gone.
@@ -701,7 +810,10 @@ class LdrpidViewModel(
                 state.parsedSpringPsi?.toString() ?: "auto",
                 state.invertThroughKfldrl.toString(),
                 state.kfldimxFromSteadyDuty.toString(),
-                state.correctAt20C.toString()
+                state.correctAt20C.toString(),
+                state.feedForward.toString(),
+                session.settings.hack5120.value.toString(),
+                session.settings.optimizerSettings.value.run { "$mapToleranceMbar/$kfldimxOverheadPercent/$minThrottleAngle" }
             ).joinToString("|")
 
             if (triggerKey == lastLoadTriggerKey) return
@@ -734,6 +846,8 @@ class LdrpidViewModel(
                 }
                 return
             }
+
+            if (restoreParked(state)) return
 
             val runId = loadRun.incrementAndGet()
             val chosenAxis = state.kfldimxChosen
@@ -774,6 +888,7 @@ class LdrpidViewModel(
                 invertThroughKfldrl = state.invertThroughKfldrl,
                 kfldimxFromSteadyDuty = state.kfldimxFromSteadyDuty,
                 correctAt20C = state.correctAt20C,
+                feedForward = state.feedForward,
                 carIs5120 = session.settings.hack5120.value
             )
         }
@@ -802,6 +917,7 @@ class LdrpidViewModel(
         val invertThroughKfldrl: Boolean,
         val kfldimxFromSteadyDuty: Boolean,
         val correctAt20C: Boolean,
+        val feedForward: Boolean,
         val carIs5120: Boolean
     )
 
@@ -811,7 +927,7 @@ class LdrpidViewModel(
                 val imxRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(req.kfldimxScaled.second)
                 val drlRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(req.kfldrlPair.second)
                 val imxPressureAxis = if (imxRpmOnX) req.kfldimxScaled.first.yAxis else req.kfldimxScaled.first.xAxis
-                val kfldimxSlope = loadAxisSlope(req.kfldimxScaled)
+                val kfldimxSlope = BoostControlProposal.loadAxisSlope(req.kfldimxScaled)
                 suspend fun read(slope: Double?, onProgress: (Int, Int) -> Unit) = session.logs.parseLdrpidLogs(
                     ecuModule = session.ecuModule,
                     files = req.files,
@@ -826,7 +942,7 @@ class LdrpidViewModel(
                         _uiState.update { it.copy(progressValue = value, progressMax = max) }
                     }
                 }
-                val readingFollowsAxis = req.otherKfldimxDefs.map(::loadAxisSlope).distinct()
+                val readingFollowsAxis = req.otherKfldimxDefs.map(BoostControlProposal::loadAxisSlope).distinct()
                     .filter { it != kfldimxSlope }
                     .any { read(it) { _, _ -> }.me7FormatValues != parsedLogs.me7FormatValues }
                 ensureActive()
@@ -841,31 +957,30 @@ class LdrpidViewModel(
 
                 val computed = withContext(session.dispatchers.default) {
                     val normalizedValues = parsedLogs.me7FormatValues
-                    val maxEncX = imxPressureAxis?.let { session.binWriter.encodableRange(it)?.endInclusive }
-                    val drlWorking = if (drlRpmOnX) Map3d.transpose(req.kfldrlPair.second) else req.kfldrlPair.second
-                    val imxWorking = if (imxRpmOnX) Map3d.transpose(req.kfldimxScaled.second) else req.kfldimxScaled.second
-                    val result = BoostControlProposal.propose(
+                    val setup = session.settings.optimizerSettings.value
+                    val inputs = BoostControlProposal.inputs(
                         values = normalizedValues,
-                        kfldrl = drlWorking,
-                        kfldimx = imxWorking,
+                        kfldrl = req.kfldrlPair.second,
+                        kfldimx = req.kfldimxScaled,
+                        gateway = session.binWriter,
                         options = BoostControlProposal.Options(
-                            // Not AUTO: the feed-forward KFLDRL can give the car less duty than the logs held (#439).
-                            mode = BoostControlMode.BOSCH_LINEARIZED_PID,
+                            // The tuner's choice, never AUTO: a KFLDIMX equal at every rpm only offers feed-forward (#439).
+                            mode = if (req.feedForward) BoostControlMode.FEED_FORWARD_PRECONTROL
+                            else BoostControlMode.BOSCH_LINEARIZED_PID,
                             invertThroughKfldrl = req.invertThroughKfldrl,
                             kfldimxFromSteadyDuty = req.kfldimxFromSteadyDuty,
                             correctTo20C = req.correctAt20C,
                             wastegateSpringPsi = req.parsedSpringPsi,
                             filterTransients = req.filterSpoolTransients,
                             allowExpandPastNative = req.allowExpandKfldimxAxis,
-                            maxEncodableX = maxEncX
-                        ),
-                        storedLoad = { v ->
-                            if (imxPressureAxis != null && imxPressureAxis.address != 0 && imxPressureAxis.sizeBits > 0) {
-                                runCatching { session.binWriter.storedValue(imxPressureAxis, v) }
-                                    .getOrNull()?.takeIf { it.isFinite() } ?: v
-                            } else v
-                        }
+                            toleranceMbar = setup.mapToleranceMbar,
+                            overheadPercent = setup.kfldimxOverheadPercent,
+                            minThrottleAngle = setup.minThrottleAngle
+                        )
                     )
+                    val drlWorking = inputs.kfldrl
+                    val imxWorking = inputs.kfldimx
+                    val result = BoostControlProposal.propose(inputs)
                     val pidOpt = optimizePidGains(
                         values = normalizedValues,
                         q0 = req.q0Map?.let { PidGainMap(it, req.q0MaxEncodable) },

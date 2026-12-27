@@ -32,6 +32,7 @@ import replay.LdrpidW4Interactions.awaitCleared
 import replay.LdrpidW4Interactions.cells
 import replay.LdrpidW4Interactions.refusedWrite
 import replay.LdrpidW4Interactions.write as writeLdrpidMap
+import replay.OptimizerW9Interactions
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.offeredExports
@@ -128,13 +129,13 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         // Step 10: Optimizer KFLDIMX cells computed ON TOP OF LDRPID's new KFLDIMX x-axis (8% overhead)
         // Independently derived by src/test/resources/e2e/derive_med17_full_e2e.py
         val CHAINED_OPT_IMX_CELLS = mapOf(
-            (7 to 7) to 11553,
-            (8 to 7) to 11249,
-            (9 to 7) to 11483,
-            (10 to 7) to 12156,
-            (11 to 7) to 16606,
+            (7 to 7) to 8669,
+            (8 to 7) to 11553,
+            (9 to 7) to 11249,
+            (10 to 7) to 11579,
+            (11 to 7) to 20000,
             (12 to 7) to 20000,
-            (13 to 7) to 19933,
+            (13 to 7) to 19988,
             (14 to 7) to 20000,
             (15 to 7) to 20000,
         )
@@ -596,16 +597,14 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 // ── STEP 10: Optimizer chained ON TOP OF evolved R1 BIN ───
                 openStep(CalibrationStepId.SIGNAL_CHAIN)
                 keepOnly(wotLog1.name, wotLog2.name)
-                awaitAnalysis(584)
-                openView("Signal chain")
+                // Step 10 writes the KFLDIMX the logged steady duty asks for.
+                OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(584) }
                 // MED17 has 2 checked links (TORQUE, BOOST) and 2 ECU-adapted dashed steps (no PLSOL/VE cards)
-                assertTrue(!exists("opt-chain-link-PLSOL"), "MED17 has no PLSOL link card")
-                assertTrue(!exists("opt-chain-link-VE"), "MED17 has no VE link card")
-                assertTrue(exists("opt-chain-adapted-1") && exists("opt-chain-adapted-3"), "MED17 dashed adapted steps")
+                assertTrue(!exists("sc-link-PLSOL"), "MED17 has no PLSOL link card")
+                assertTrue(!exists("sc-link-VE"), "MED17 has no VE link card")
+                assertTrue(exists("sc-adapted-1") && exists("sc-adapted-3"), "MED17 dashed adapted steps")
                 selectLink("BOOST")
-                val fixText = textUnder("opt-link-fix-KFLDIMX")
-                assertTrue(fixText.startsWith("KFLDIMX") && fixText.endsWith("% duty"), "Step 10 Boost offers KFLDIMX: $fixText")
-                assertEquals(OptimizerW9.NO_KFLDRL_SUGGESTION, textUnder("opt-link-fixnote"), "Step 10 KFLDRL refusal")
+                OptimizerW9Interactions.run { assertBoostStepWritesKfldimxAlone() }
 
                 val offered = offeredExports()
                 assertTrue("kfldimx" in offered, "Step 10 Optimizer must offer KFLDIMX, got $offered")

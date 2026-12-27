@@ -1,9 +1,13 @@
 package domain.model.ldrpid
 
 import data.contract.Me7LogFileContract.Header
+import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
+import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.port.BinWriteGateway
 
 /**
  * The one proposal for KFLDRL and KFLDIMX, chosen by the boost strategy the file runs. Boost Control shows it, and
@@ -23,6 +27,9 @@ import domain.model.optimizer.OptimizerCalculator.BoostControlMode
  * without duty, or without enough rows on their boost request.
  */
 object BoostControlProposal {
+
+    /** How far a row may be off its request and still count as steady for KFLDIMX, hPa. */
+    private const val STEADY_TOLERANCE_MBAR = 50.0
 
     data class Options(
         val mode: BoostControlMode = BoostControlMode.AUTO,
@@ -57,18 +64,71 @@ object BoostControlProposal {
         val kfldrlSampleCounts: Array<IntArray>,
         val kfldimxSampleCounts: Array<IntArray>,
         val rowsWithoutTans: Int,
-        val correctedTo20C: Boolean
+        val correctedTo20C: Boolean,
+        /** Feed-forward is refused whole: the logs need a duty that cannot be stored. [kfldrlNote] says where. */
+        val kfldrlRefused: Boolean = false
     ) {
         /** Neither map has anything the logs support. */
         val nothingToWrite: Boolean get() = !proposesKfldrl && !proposesKfldimx
     }
+
+    /** What one proposal reads. Both maps are RPM on the y axis, scaled as the file scales them. */
+    data class Inputs(
+        /** The rows of the Boost Control log parse (`parseLdrpidLogs`), on KFLDIMX's own pressure scale. */
+        val values: Map<Header, List<Double>>,
+        val kfldrl: Map3d,
+        val kfldimx: Map3d,
+        val options: Options = Options(),
+        val storedLoad: (Double) -> Double = { it },
+        /** What the file calls one hPa of the rows' pressures: see [pressureUnitOf]. */
+        val pressureUnit: Double = pressureUnitOf(values)
+    )
+
+    /**
+     * What a car calls one hPa in [values]: a half where it counts its pressures in halves for a 5120 hPa sensor,
+     * which its ambient pressure shows. The tolerances and the feed-forward step are hPa of real pressure.
+     */
+    fun pressureUnitOf(values: Map<Header, List<Double>>): Double =
+        if (Hack5120Mode.detectHintFromBaro(values[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()) != null) 0.5 else 1.0
+
+    /** How the definition scales KFLDIMX's load axis, which decides how a 5120 car's logs are read. */
+    fun loadAxisSlope(kfldimx: Pair<TableDefinition, Map3d>): Double? = Hack5120Mode.linearSlope(
+        if (EcuCalibrationSnapshot.isRpmOnXAxis(kfldimx.second)) kfldimx.first.yAxis else kfldimx.first.xAxis
+    )
+
+    /** [Inputs] from the two maps as the file has them: turned to RPM on the y axis, with what the file can store. */
+    fun inputs(
+        values: Map<Header, List<Double>>,
+        kfldrl: Map3d,
+        kfldimx: Pair<TableDefinition, Map3d>,
+        gateway: BinWriteGateway,
+        options: Options = Options()
+    ): Inputs {
+        val imxRpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kfldimx.second)
+        val loadAxis = if (imxRpmOnX) kfldimx.first.yAxis else kfldimx.first.xAxis
+        return Inputs(
+            values = values,
+            kfldrl = if (EcuCalibrationSnapshot.isRpmOnXAxis(kfldrl)) Map3d.transpose(kfldrl) else kfldrl,
+            kfldimx = if (imxRpmOnX) Map3d.transpose(kfldimx.second) else kfldimx.second,
+            options = options.copy(maxEncodableX = loadAxis?.let { gateway.encodableRange(it)?.endInclusive }),
+            storedLoad = { value ->
+                if (loadAxis != null && loadAxis.address != 0 && loadAxis.sizeBits > 0) {
+                    runCatching { gateway.storedValue(loadAxis, value) }.getOrNull()?.takeIf { it.isFinite() } ?: value
+                } else value
+            }
+        )
+    }
+
+    fun propose(inputs: Inputs): Proposal =
+        propose(inputs.values, inputs.kfldrl, inputs.kfldimx, inputs.options, inputs.storedLoad, inputs.pressureUnit)
 
     fun propose(
         values: Map<Header, List<Double>>,
         kfldrl: Map3d,
         kfldimx: Map3d,
         options: Options = Options(),
-        storedLoad: (Double) -> Double = { it }
+        storedLoad: (Double) -> Double = { it },
+        pressureUnit: Double = pressureUnitOf(values)
     ): Proposal {
         val pooled = pooledValues(values, options)
         val measured = LdrpidCalculator.calculateWithCounts(
@@ -88,7 +148,7 @@ object BoostControlProposal {
                 )
             )
         }
-        return choose(values, kfldrl, kfldimx, measured, options, pooled.rowsWithoutTans, pooled.correctedTo20C)
+        return choose(values, kfldrl, kfldimx, measured, options, pressureUnit, pooled.rowsWithoutTans, pooled.correctedTo20C)
     }
 
     /**
@@ -135,6 +195,7 @@ object BoostControlProposal {
         kfldimx: Map3d,
         measured: LdrpidCalculator.LdrpidResult,
         options: Options,
+        pressureUnit: Double,
         rowsWithoutTans: Int,
         correctedTo20C: Boolean
     ): Proposal {
@@ -142,21 +203,22 @@ object BoostControlProposal {
         fun kept(map: Map3d) = Array(map.yAxis.size) { IntArray(map.xAxis.size) }
         if (strategy == BoostControlMode.FEED_FORWARD_PRECONTROL) {
             val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(
-                wotEntries(values, options.minThrottleAngle), kfldrl, kfldimx, options.toleranceMbar
+                wotEntries(values, options.minThrottleAngle), kfldrl, kfldimx, options.toleranceMbar * pressureUnit, pressureUnit
             )
-            val supported = delta.sampleCounts.any { row -> row.any { it > 0 } }
+            val supported = delta.refusal == null && delta.sampleCounts.any { row -> row.any { it > 0 } }
             return Proposal(
                 strategy, measured,
                 kfldrl = if (supported) delta.suggested else kfldrl,
                 kfldimx = kfldimx,
                 proposesKfldrl = supported,
                 proposesKfldimx = false,
-                kfldrlNote = null,
+                kfldrlNote = delta.refusal ?: delta.note,
                 kfldimxNote = OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE,
                 kfldrlSampleCounts = delta.sampleCounts,
                 kfldimxSampleCounts = kept(kfldimx),
                 rowsWithoutTans = rowsWithoutTans,
-                correctedTo20C = correctedTo20C
+                correctedTo20C = correctedTo20C,
+                kfldrlRefused = delta.refusal != null
             )
         }
         if (!options.invertThroughKfldrl && !options.kfldimxFromSteadyDuty) {
@@ -167,6 +229,7 @@ object BoostControlProposal {
         val zeroDuty = OptimizerCalculator.isZeroWgdcCondition(entries)
         val delta = if (zeroDuty || entries.isEmpty()) null else OptimizerCalculator.suggestKfldimxDelta(
             entries, null, kfldimx, options.overheadPercent,
+            trackingToleranceMbar = STEADY_TOLERANCE_MBAR * pressureUnit,
             currentKfldrl = kfldrl.takeIf { inverted }, invertThroughKfldrl = inverted
         )
         val supported = delta?.sampleCounts?.any { row -> row.any { it > 0 } } == true
@@ -176,7 +239,7 @@ object BoostControlProposal {
             kfldimx = if (supported) delta!!.suggested else kfldimx,
             proposesKfldrl = false,
             proposesKfldimx = supported,
-            kfldrlNote = OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL.takeIf { inverted },
+            kfldrlNote = OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL,
             kfldimxNote = OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE.takeIf { zeroDuty },
             kfldrlSampleCounts = kept(kfldrl),
             kfldimxSampleCounts = if (supported) delta!!.sampleCounts else kept(kfldimx),

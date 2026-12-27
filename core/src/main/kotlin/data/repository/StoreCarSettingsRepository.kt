@@ -66,6 +66,9 @@ class StoreCarSettingsRepository(
     private val _hack5120 = MutableStateFlow(currentCar()?.hack5120 ?: false)
     override val hack5120: StateFlow<Boolean> = _hack5120.asStateFlow()
 
+    private val _feedForward = MutableStateFlow(currentCar()?.setup?.feedForward == true)
+    override val feedForward: StateFlow<Boolean> = _feedForward.asStateFlow()
+
     private val _wdkugdnLogHeaders = MutableStateFlow(readWdkugdnHeaders(currentProfile()))
     override val wdkugdnLogHeaders: StateFlow<WdkugdnLogHeaders> = _wdkugdnLogHeaders.asStateFlow()
 
@@ -111,6 +114,7 @@ class StoreCarSettingsRepository(
     private fun refreshFromCar(car: Car?) {
         val profile = car?.setup?.settings ?: ConfigurationProfile()
         _hack5120.value = car?.hack5120 ?: false
+        _feedForward.value = car?.setup?.feedForward == true
         _wdkugdnLogHeaders.value = readWdkugdnHeaders(profile)
         _closedLoopSettings.value = readClosedLoop(profile)
         _openLoopSettings.value = readOpenLoop(profile)
@@ -289,6 +293,11 @@ class StoreCarSettingsRepository(
             )
         }
         _optimizerSettings.value = settings
+    }
+
+    override fun setFeedForward(enabled: Boolean) {
+        val car = currentCar() ?: return
+        _feedForward.value = controller.updateCarSetup(car.id) { it.copy(feedForward = enabled) }.setup.feedForward == true
     }
 
     override fun setHack5120(enabled: Boolean) {

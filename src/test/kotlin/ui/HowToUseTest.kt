@@ -51,6 +51,9 @@ class HowToUseTest {
                         val guide = workflow.stepGuide(step, view)
                         assertTrue('#' in guide, "${module.platform} $step ($view) has no section of its own: $guide")
                         assertSection(guide, "${module.platform} $step ($view)")
+                        if (module.platform == EcuPlatform.ME7 && step == CalibrationStepId.VE_MODEL) {
+                            assertEquals("documentation/me7-calibration-guide.md#ve-model", guide, "VE Model has its own section")
+                        }
                         resolvedAnchors += guide
                     }
                 }
@@ -59,7 +62,8 @@ class HowToUseTest {
         assertEquals(35, listedSteps, "12 steps on ME7, 7 on MED17, 10 on MED9 and 6 on Motronic")
 
         val expectedAnchors = setOf(
-            // ME7 (11 baseline tab anchors + Optimizer)
+            // ME7 (11 baseline tab anchors + VE Model + Signal Chain)
+            "documentation/me7-calibration-guide.md#ve-model",
             "documentation/me7-calibration-guide.md#fueling-krkte--injector-scaling",
             "documentation/me7-calibration-guide.md#closed-loop-mlhfm",
             "documentation/me7-calibration-guide.md#open-loop-mlhfm",

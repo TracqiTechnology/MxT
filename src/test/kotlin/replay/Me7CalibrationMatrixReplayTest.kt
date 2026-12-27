@@ -406,15 +406,10 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
 
                 // WOT throttle angle sweep: 95% <= 70%
                 setInSetup("setup-min-throttle" to "95")
-                waitUntil(timeoutMillis = WAIT_MS) { exists("opt-analysis-summary") }
-                val wot95 = Regex("""(\d+) WOT""").find(tagText("opt-analysis-summary"))!!.groupValues[1].toInt()
+                val wot95 = OptimizerW9Interactions.run { settledWotRows() }
 
                 setInSetup("setup-min-throttle" to "70")
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    val m = Regex("""(\d+) WOT""").find(tagText("opt-analysis-summary"))
-                    m != null && m.groupValues[1].toInt() >= wot95
-                }
-                val wot70 = Regex("""(\d+) WOT""").find(tagText("opt-analysis-summary"))!!.groupValues[1].toInt()
+                val wot70 = OptimizerW9Interactions.run { settledWotRows() }
                 assertTrue(wot70 >= wot95 && wot95 > 0, "ME7 70% TPS ($wot70) must include >= 95% TPS ($wot95)")
 
                 // Restore 80% TPS and sweep MAP Tolerance 20 -> 100 -> 50 mbar
@@ -423,27 +418,28 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
                 setInSetup("setup-map-tolerance" to "50")
                 awaitAnalysis(1488)
 
-                // KFLDIMX overhead sweep: 0% vs 15% written to disk.
-                // Select BOOST link so we can observe opt-link-fix-KFLDIMX settle after each overhead change.
-                OptimizerW9Interactions.run { selectLink("BOOST") }
-                val fixBefore0 = textUnder("opt-link-fix-KFLDIMX")
-                setInSetup("setup-kfldimx-overhead" to "0")
-                OptimizerW9Interactions.run { selectLink("BOOST") }
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    !exists("opt-export-status") && "kfldimx" in offeredExports() &&
-                        textUnder("opt-link-fix-KFLDIMX") != fixBefore0
+                // KFLDIMX overhead sweep: 0% vs 15% written to disk. Boost Control's proposal shows each change took.
+                // The overhead applies to KFLDIMX from the logged steady duty, a tick on Boost Control.
+                fun proposedDuty(previous: List<String?>?): List<String?> {
+                    OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(1488) }
+                    openStep(CalibrationStepId.BOOST_CONTROL)
+                    openView("KFLDIMX")
+                    fun shown() = OptimizerW9Interactions.run { kfldimxTexts("ldrpid-kfldimx-calculated") }
+                    waitUntil(timeoutMillis = WAIT_MS) { shown().let { now -> now.none { it == null } && now != previous } }
+                    val now = shown()
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
+                    awaitAnalysis(1488)
+                    return now
                 }
+                val before0 = proposedDuty(null)
+                setInSetup("setup-kfldimx-overhead" to "0")
+                val at0 = proposedDuty(before0)
                 for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
                 assertEquals(OptimizerW9.written(1), exportSelected(1), "ME7 export KFLDIMX at 0% overhead")
                 val wordsAt0 = List(16 * 8) { u16(r1.readBytes(), KFLDIMX_Z_551M + it * 2) }
 
-                val fixAt0 = textUnder("opt-link-fix-KFLDIMX")
                 setInSetup("setup-kfldimx-overhead" to "15")
-                OptimizerW9Interactions.run { selectLink("BOOST") }
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    !exists("opt-export-status") && "kfldimx" in offeredExports() &&
-                        textUnder("opt-link-fix-KFLDIMX") != fixAt0
-                }
+                proposedDuty(at0)
                 for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
                 assertEquals(OptimizerW9.written(1), exportSelected(1), "ME7 export KFLDIMX at 15% overhead")
                 val wordsAt15 = List(16 * 8) { u16(r1.readBytes(), KFLDIMX_Z_551M + it * 2) }

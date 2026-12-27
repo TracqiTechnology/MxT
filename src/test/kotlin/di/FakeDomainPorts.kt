@@ -135,7 +135,7 @@ import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.openloop.OpenLoopViewModel
-import ui.screens.optimizer.OptimizerViewModel
+import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
@@ -338,8 +338,13 @@ class FakeCarSettingsRepository(
     initialDualInjection: DualInjectionSettings = DualInjectionSettings(),
     initialOptimizer: OptimizerSettings = OptimizerSettings(),
     initialHack5120: Boolean = false,
-    initialWdkugdnHeaders: WdkugdnLogHeaders = WdkugdnLogHeaders()
+    initialWdkugdnHeaders: WdkugdnLogHeaders = WdkugdnLogHeaders(),
+    initialFeedForward: Boolean = false,
 ) : CarSettingsRepository {
+
+    private val _feedForward = MutableStateFlow(initialFeedForward)
+    override val feedForward: StateFlow<Boolean> = _feedForward.asStateFlow()
+    override fun setFeedForward(enabled: Boolean) { _feedForward.value = enabled }
 
     private val _profileVersion = MutableStateFlow(0)
     override val profileVersion: StateFlow<Int> = _profileVersion.asStateFlow()
@@ -506,6 +511,7 @@ class FakeLogSessionRepository : LogSessionRepository {
     var nextPfiSplitLogData: Map<Med17LogFileContract.Header, List<Double>> = emptyMap()
     var nextWdkugdnLogs: ParsedWdkugdnLogs = ParsedWdkugdnLogs()
     var nextAlphaNLogs: Map<Me7LogFileContract.Header, List<Double>> = emptyMap()
+    var ldrpidFailure: Exception? = null
     var nextLdrpidLogs: EcuLogAdapter.ParsedLdrpidLogs = EcuLogAdapter.ParsedLdrpidLogs(
         me7FormatValues = emptyMap()
     )
@@ -531,6 +537,8 @@ class FakeLogSessionRepository : LogSessionRepository {
     var wdkugdnParseCalls = 0
     var alphaNParseCalls = 0
     var ldrpidParseCalls = 0
+    /** The car's 5120 hPa flag as the last [parseLdrpidLogs] was given it. */
+    var ldrpidCarIs5120: Boolean? = null
     var optimizerParseCalls = 0
 
     override suspend fun loadClosedLoopFiles(
@@ -716,11 +724,16 @@ class FakeLogSessionRepository : LogSessionRepository {
         onProgress: (Int, Int) -> Unit
     ): EcuLogAdapter.ParsedLdrpidLogs {
         ldrpidParseCalls++
+        ldrpidCarIs5120 = carIs5120
+        ldrpidFailure?.let { throw it }
         onProgress(0, files.size.coerceAtLeast(1))
         suspendGate?.await()
         onProgress(files.size.coerceAtLeast(1), files.size.coerceAtLeast(1))
         return nextLdrpidLogs
     }
+
+    /** Answers per selection, where a test holds one read and not the next. */
+    var optimizerLogsFor: (suspend (String) -> EcuLogAdapter.ParsedOptimizerLogs)? = null
 
     override suspend fun parseOptimizerLogs(
         ecuModule: EcuModule,
@@ -730,7 +743,7 @@ class FakeLogSessionRepository : LogSessionRepository {
     ): EcuLogAdapter.ParsedOptimizerLogs {
         optimizerParseCalls++
         suspendGate?.await()
-        return nextOptimizerLogs
+        return optimizerLogsFor?.invoke(label) ?: nextOptimizerLogs
     }
 }
 
@@ -1405,7 +1418,12 @@ fun fakeMxTModule(
             SimulatorViewModel(session = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
-            OptimizerViewModel(session = get { parametersOf(carContext) })
+            SignalChainViewModel(
+                session = get { parametersOf(carContext) },
+                torque = get { parametersOf(carContext) },
+                veModel = get { parametersOf(carContext) },
+                boost = get { parametersOf(carContext) },
+            )
         }
         factory { (carContext: CarContext) ->
             LogPlotterViewModel(session = get { parametersOf(carContext) })

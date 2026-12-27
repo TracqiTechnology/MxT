@@ -62,8 +62,6 @@ import ui.screens.dualinjection.DualInjectionUiState
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.ldrpid.LdrpidViewModel
-import ui.screens.optimizer.OptimizerToolLogsInput
-import ui.screens.optimizer.OptimizerViewModel
 import java.io.File
 import java.io.FileInputStream
 import java.time.Instant
@@ -714,7 +712,7 @@ class Med17EmailWorkflowBugFixesTest {
     }
 
     @Test
-    fun `Adapter, OptimizerViewModel, and LdrpidViewModel forward XDF encodableRange ceilings for KFLDRQ0_Q1_Q2`(@TempDir tmp: File) = runTest {
+    fun `Adapter and LdrpidViewModel forward XDF encodableRange ceilings for KFLDRQ0_Q1_Q2`(@TempDir tmp: File) = runTest {
         val xLde = arrayOf(50.0, 100.0, 200.0, 400.0)
         val yRpm = arrayOf(2000.0, 3500.0, 5000.0, 6500.0)
         val dutyAxis = arrayOf(20.0, 40.0, 60.0, 80.0)
@@ -822,7 +820,7 @@ class Med17EmailWorkflowBugFixesTest {
         )
         assertEquals(52.0, me7OvershootRes.pidOptimization!!.suggestedKfldrq2!!.zAxis.maxOf { it.max() }, 1e-6, "StaticVeOptimizerPipeline Q2 cap")
 
-        // 3. OptimizerViewModel and LdrpidViewModel derive q0/q1/q2MaxEncodable from BinWriteGateway.encodableRange
+        // 3. LdrpidViewModel derives q0/q1/q2MaxEncodable from BinWriteGateway.encodableRange
         val binFile = File(tmp, "med17.bin").apply { writeBytes(ByteArray(64)) }
         val logFile = File(tmp, "pull.csv").apply { writeText("rpm\n3500\n") }
         val logSlow = File(tmp, "slow.csv").apply { writeText("rpm\n3500\n") }
@@ -880,27 +878,20 @@ class Med17EmailWorkflowBugFixesTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.MED17)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "pid-cap-vm")
-            val optVm = scope.get<OptimizerViewModel> { parametersOf(ctx) }
             val ldrVm = scope.get<LdrpidViewModel> { parametersOf(ctx) }
 
-            optVm.onToolLogsChanged(OptimizerToolLogsInput("rev0:pull.csv", listOf(logFile), "1 log"))
             ldrVm.onToolLogsChanged("rev0:pull.csv", listOf(logFile), "1 log", hasLogs = true)
             advanceUntilIdle()
 
-            val optQ2 = assertNotNull(optVm.uiState.value.result?.pidOptimization?.suggestedKfldrq2)
-            assertEquals(309.0, optQ2.zAxis.maxOf { it.max() }, 1e-6, "OptimizerViewModel must pass encodableRange(KFLDRQ2) ceiling 309.0")
             val ldrQ2 = assertNotNull(ldrVm.uiState.value.pidOptimization?.suggestedKfldrq2)
             assertEquals(309.0, ldrQ2.zAxis.maxOf { it.max() }, 1e-6, "LdrpidViewModel must pass encodableRange(KFLDRQ2) ceiling 309.0")
 
-            // Switch to slow-spool logs to verify Q0 (123.0) and Q1 (30.8) encodableRange forwarding in both ViewModels
+            // Switch to slow-spool logs to verify Q0 (123.0) and Q1 (30.8) encodableRange forwarding
             logsRepo.nextOptimizerLogs = EcuLogAdapter.ParsedOptimizerLogs(me7FormatValues = slowMe7Values)
             logsRepo.nextLdrpidLogs = EcuLogAdapter.ParsedLdrpidLogs(me7FormatValues = slowMe7Values)
-            optVm.onToolLogsChanged(OptimizerToolLogsInput("rev0:slow.csv", listOf(logSlow), "1 slow log"))
             ldrVm.onToolLogsChanged("rev0:slow.csv", listOf(logSlow), "1 slow log", hasLogs = true)
             advanceUntilIdle()
 
-            assertEquals(123.0, optVm.uiState.value.result!!.pidOptimization!!.suggestedKfldrq0!!.zAxis.maxOf { it.max() }, 1e-6)
-            assertEquals(30.8, optVm.uiState.value.result!!.pidOptimization!!.suggestedKfldrq1!!.zAxis.maxOf { it.max() }, 1e-6)
             assertEquals(123.0, ldrVm.uiState.value.pidOptimization!!.suggestedKfldrq0!!.zAxis.maxOf { it.max() }, 1e-6)
             assertEquals(30.8, ldrVm.uiState.value.pidOptimization!!.suggestedKfldrq1!!.zAxis.maxOf { it.max() }, 1e-6)
         } finally {

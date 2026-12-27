@@ -5,6 +5,7 @@ import data.preferences.InMemoryUiPreferencesStore
 import data.project.CarContext
 import data.project.ProjectStore
 import data.repository.AppProjectController
+import domain.model.optimizer.SignalChain
 import domain.port.A2lToolsGateway
 import domain.port.AppProjectRepository
 import domain.port.CarLogLibraryRepository
@@ -36,7 +37,7 @@ import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.openloop.OpenLoopViewModel
-import ui.screens.optimizer.OptimizerViewModel
+import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
@@ -93,7 +94,7 @@ class KoinArchitectureAndCarScopeTest {
                 val intakeTempVm = me7Scope.get<IntakeTempViewModel> { parametersOf(me7Ctx) }
                 val cfgVm = me7Scope.get<ConfigurationViewModel> { parametersOf(me7Ctx) }
                 val simVm = me7Scope.get<SimulatorViewModel> { parametersOf(me7Ctx) }
-                val optVm = me7Scope.get<OptimizerViewModel> { parametersOf(me7Ctx) }
+                val chainVm = me7Scope.get<SignalChainViewModel> { parametersOf(me7Ctx) }
                 val plotterVm = me7Scope.get<LogPlotterViewModel> { parametersOf(me7Ctx) }
                 val loggerVm = me7Scope.get<LoggerViewModel> { parametersOf(me7Ctx) }
                 val ftVm = med17Scope.get<FuelTrimViewModel> { parametersOf(med17Ctx) }
@@ -103,7 +104,7 @@ class KoinArchitectureAndCarScopeTest {
                 val med17LdrpidVm = med17Scope.get<LdrpidViewModel> { parametersOf(med17Ctx) }
                 val med17CfgVm = med17Scope.get<ConfigurationViewModel> { parametersOf(med17Ctx) }
                 val med17SimVm = med17Scope.get<SimulatorViewModel> { parametersOf(med17Ctx) }
-                val med17OptVm = med17Scope.get<OptimizerViewModel> { parametersOf(med17Ctx) }
+                val med17ChainVm = med17Scope.get<SignalChainViewModel> { parametersOf(med17Ctx) }
                 val med17PlotterVm = med17Scope.get<LogPlotterViewModel> { parametersOf(med17Ctx) }
                 val med17LoggerVm = med17Scope.get<LoggerViewModel> { parametersOf(med17Ctx) }
                 val dualInjVm = med17Scope.get<DualInjectionViewModel> { parametersOf(med17Ctx) }
@@ -131,8 +132,8 @@ class KoinArchitectureAndCarScopeTest {
                 assertTrue(med17CfgVm.uiState.value.usesAutoDetectedLogs)
                 assertFalse(simVm.uiState.value.supportsMapSwitching)
                 assertTrue(med17SimVm.uiState.value.supportsMapSwitching)
-                assertFalse(optVm.uiState.value.isAdaptiveVe)
-                assertTrue(med17OptVm.uiState.value.isAdaptiveVe)
+                assertEquals(null, chainVm.uiState.value.structure?.adaptedNote)
+                assertEquals(SignalChain.MED17_ADAPTED_NOTE, med17ChainVm.uiState.value.structure?.adaptedNote)
                 assertTrue(plotterVm.uiState.value.etRanges.isNotEmpty())
                 assertTrue(med17PlotterVm.uiState.value.etRanges.isNotEmpty())
                 assertEquals(data.logger.LoggerMode.ME7LOGGER_EXE, loggerVm.uiState.value.loggerMode)
@@ -157,7 +158,7 @@ class KoinArchitectureAndCarScopeTest {
                 intakeTempVm.close()
                 cfgVm.close()
                 simVm.close()
-                optVm.close()
+                chainVm.close()
                 plotterVm.close()
                 loggerVm.close()
                 ftVm.close()
@@ -167,7 +168,7 @@ class KoinArchitectureAndCarScopeTest {
                 med17LdrpidVm.close()
                 med17CfgVm.close()
                 med17SimVm.close()
-                med17OptVm.close()
+                med17ChainVm.close()
                 med17PlotterVm.close()
                 med17LoggerVm.close()
                 dualInjVm.close()
@@ -284,7 +285,7 @@ class KoinArchitectureAndCarScopeTest {
                     me7Scope.get<IntakeTempViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<ConfigurationViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<SimulatorViewModel> { parametersOf(me7Ctx) },
-                    me7Scope.get<OptimizerViewModel> { parametersOf(me7Ctx) },
+                    me7Scope.get<SignalChainViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<LogPlotterViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<LoggerViewModel> { parametersOf(me7Ctx) },
                 )

@@ -103,60 +103,6 @@ fun ParameterField(
 }
 
 /**
- * A label + [OutlinedTextField] + unit row with an [InfoTooltip] on the label.
- * Used in KRKTE, PLSOL, and KFMIOP where fields follow the pattern:
- *   "Label:  [field]  unit"
- */
-@Composable
-fun LabeledParameterRow(
-    label: String,
-    value: String,
-    unit: String,
-    tooltip: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    readOnly: Boolean = false,
-    fieldWidth: Dp = 120.dp
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Label + info icon take the remaining space
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f)
-        ) {
-            Text(
-                text = "$label:",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Spacer(Modifier.width(4.dp))
-            InfoTooltip(title = label, text = tooltip)
-        }
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            readOnly = readOnly,
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.width(fieldWidth)
-        )
-        if (unit.isNotEmpty()) {
-            Text(
-                text = unit,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(start = 8.dp).width(60.dp)
-            )
-        } else {
-            Spacer(Modifier.width(68.dp))
-        }
-    }
-}
-
-/**
  * A compact label + [OutlinedTextField] + unit column layout (stacked).
  * Used in PLSOL's constants panel where fields are displayed side-by-side
  * in a horizontal Row and space is limited.
@@ -198,4 +144,3 @@ fun ColumnParameterField(
         }
     }
 }
-

@@ -1,6 +1,7 @@
 package ecu.shared
 
 import data.model.EcuPlatform
+import domain.model.optimizer.withFileTargets
 import domain.model.optimizer.IterativeConvergence
 import domain.model.optimizer.KfprgSolver
 import domain.model.optimizer.KfurlSolver
@@ -48,7 +49,6 @@ open class StaticVeOptimizerPipeline(
         val physics = EcuModules.forPlatform(pidPlatform).physics
         val kfmiopMap = request.kfmiopMap?.let { physics.normalizeKfmiop(it, request.kfmiopDefinition) }
         val kfmirlMap = request.kfmirlMap?.let { physics.normalizeKfmirl(it, request.kfmirlDefinition) }
-        val ldrxnTarget = request.ldrxnTarget
         val toleranceMbar = request.toleranceMbar
         val minThrottleAngle = request.minThrottleAngle
         val kfldimxOverheadPercent = request.kfldimxOverheadPercent
@@ -64,14 +64,13 @@ open class StaticVeOptimizerPipeline(
         val boostControlMode = request.boostControlMode
 
         val filteredData = OptimizerCalculator.filterWotEntriesWithOptionalData(values, minThrottleAngle)
-        val wotEntries = filteredData.wotEntries
+        val (wotEntries, ldrxnTarget) = withFileTargets(filteredData.wotEntries, request.ldrxnTarget, request.targetAt)
 
         // ── Boost Control Strategy Detection ─────────────────────
         val detectedMode = OptimizerCalculator.detectBoostControlMode(kfldimxMap, kfldrlMap)
         val effectiveMode = OptimizerCalculator.resolveBoostControlMode(boostControlMode, kfldimxMap, kfldrlMap)
         val isFeedForwardMode = effectiveMode == BoostControlMode.FEED_FORWARD_PRECONTROL
 
-        val kfldrlRefusal = if (!isFeedForwardMode && kfldrlMap != null) OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL else null
         val activeKfldrlForSim = kfldrlMap?.takeIf { isFeedForwardMode }
 
         val calibration = Me7Simulator.CalibrationSet(
@@ -95,31 +94,18 @@ open class StaticVeOptimizerPipeline(
         )
 
         // ── MapDelta-based suggestions ──────────────────────────
-        val kfldrlDelta = if (isFeedForwardMode && kfldrlMap != null && kfldimxMap != null) {
-            OptimizerCalculator.suggestKfldrlFeedForwardDelta(wotEntries, kfldrlMap, kfldimxMap, toleranceMbar)
-        } else null
-
-        val zeroWgdcBlocked = !isFeedForwardMode && OptimizerCalculator.isZeroWgdcCondition(wotEntries)
-        val kfldimxNote = when {
-            isFeedForwardMode && kfldimxMap != null -> OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE
-            zeroWgdcBlocked && kfldimxMap != null -> OptimizerCalculator.KFLDIMX_ZERO_WGDC_NOTE
-            else -> null
-        }
-
-        val kfldimxDelta = if (!isFeedForwardMode && !zeroWgdcBlocked && kfldimxMap != null) {
-            OptimizerCalculator.suggestKfldimxDelta(
-                wotEntries, kfldrlDelta, kfldimxMap, kfldimxOverheadPercent,
-                currentKfldrl = kfldrlMap,
-                invertThroughKfldrl = invertThroughKfldrl
-            )
-        } else null
+        // KFLDRL and KFLDIMX are Boost Control's own proposal.
+        val boost = OptimizerBoostMaps.of(request, effectiveMode, wotEntries)
+        val kfldrlDelta = boost.kfldrl
+        val kfldimxDelta = boost.kfldimx
 
         val kfpbrkDelta = if (kfpbrkMap != null) {
             OptimizerCalculator.suggestKfpbrkDelta(wotEntries, kfpbrkMap, toleranceMbar, simulationResults = simulationResults)
         } else null
 
         val kfmiopSuggestion = if (kfmiopMap != null && simulationResults.any { it.torqueLimited }) {
-            OptimizerCalculator.suggestKfmiopRows(simulationResults, kfmiopMap, ldrxnTarget, maxEncodable = kfmiopMaxEncodable)
+            OptimizerCalculator.suggestKfmiopRows(simulationResults, kfmiopMap, ldrxnTarget, maxEncodable = kfmiopMaxEncodable,
+                useRowTargets = request.targetAt != null)
         } else null
         val kfmiopDelta = kfmiopSuggestion?.delta
 
@@ -139,7 +125,8 @@ open class StaticVeOptimizerPipeline(
         val loadErrors = OptimizerCalculator.computeLoadErrors(wotEntries)
 
         val interventionWarnings = OptimizerCalculator.checkInterventions(wotEntries, ldrxnTarget, isMed17 = false)
-        val allWarnings = interventionWarnings + mechanicalLimits.warnings + kfmiopSuggestion?.leftUnchanged.orEmpty()
+        val allWarnings = interventionWarnings + boost.warnings +
+            mechanicalLimits.warnings + kfmiopSuggestion?.leftUnchanged.orEmpty()
 
         val simulatedPressureSeries = simulationResults.map { Pair(it.rpm, it.simulatedPssol) }
         val simulatedLoadSeries = simulationResults
@@ -297,6 +284,7 @@ open class StaticVeOptimizerPipeline(
             simulatedLoadSeries = simulatedLoadSeries,
             chainDiagnosis = chainDiagnosis,
             suggestedMaps = suggestedMaps,
+            kfmiopKeptRpm = kfmiopSuggestion?.keptRpm.orEmpty(),
             perRpmAnalysis = perRpmAnalysis,
             prediction = prediction,
             logSummaries = logSummaries,
@@ -311,10 +299,10 @@ open class StaticVeOptimizerPipeline(
             pidSimulation = pidSimulation,
             pidOptimization = pidOptimization,
             kfprgSolverResult = kfprgSolverResult,
-            kfldrlRefusal = kfldrlRefusal,
+            kfldrlRefusal = boost.kfldrlNote.takeUnless { isFeedForwardMode },
             boostControlMode = effectiveMode,
             detectedBoostControlMode = detectedMode,
-            kfldimxNote = kfldimxNote,
+            kfldimxNote = boost.kfldimxNote,
             ldrxnTarget = ldrxnTarget,
             toleranceMbar = toleranceMbar
         )

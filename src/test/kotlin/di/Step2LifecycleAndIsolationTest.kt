@@ -39,8 +39,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import support.TestCarFixture
-import ui.screens.optimizer.OptimizerToolLogsInput
-import ui.screens.optimizer.OptimizerViewModel
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -54,7 +52,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -66,8 +63,6 @@ import kotlin.test.assertTrue
  * - Per-`CarScope` [PinnedCalibrationRepositoryView], [StoreCarSettingsRepository], and
  *   [StoreProjectWorkspaceRepository] stay pinned across car switches for all read/write methods,
  *   stop collecting on `close()`, and honor Koin `onClose` handlers directly.
- * - [OptimizerViewModel] delegates XDF patch and HTML report export strictly through
- *   [domain.port.CalibrationExportGateway] with full payload and error propagation.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class Step2LifecycleAndIsolationTest {
@@ -335,101 +330,4 @@ class Step2LifecycleAndIsolationTest {
             }
         }
     }
-
-    @Test
-    fun `OptimizerViewModel routes XDF patch and HTML report export through CalibrationExportGateway`(@TempDir dir: File) =
-        runTest {
-            val testDispatcher = StandardTestDispatcher(testScheduler)
-            val dispatchers = object : DispatcherProvider {
-                override val main: CoroutineDispatcher = testDispatcher
-                override val io: CoroutineDispatcher = testDispatcher
-                override val default: CoroutineDispatcher = testDispatcher
-            }
-            val fakeExporter = FakeCalibrationExportGateway()
-            val fakeCalibration = FakeCalibrationRepository()
-            val fakeLogs = FakeLogSessionRepository()
-            val kfldrlDef = fakeTableDef("KFLDRL", rows = 2, cols = 2)
-            val kfldimxDef = fakeTableDef("KFLDIMX", rows = 2, cols = 2)
-            val map2x2 = domain.math.map.Map3d(
-                arrayOf(300.0, 600.0),
-                arrayOf(3000.0, 5000.0),
-                arrayOf(arrayOf(20.0, 40.0), arrayOf(30.0, 50.0)),
-            )
-            val binA = File(dir, "551M.bin").apply { writeBytes(ByteArray(32)) }
-            fakeCalibration.updateState {
-                it.copy(
-                    tables = listOf(kfldrlDef to map2x2, kfldimxDef to map2x2),
-                    tableDefinitions = listOf(kfldrlDef, kfldimxDef),
-                    binFile = binA,
-                    mapSource = binA,
-                )
-            }
-            fakeCalibration.assignSlot(CalibrationMapSlot.KFLDRL, kfldrlDef to map2x2)
-            fakeCalibration.assignSlot(CalibrationMapSlot.KFLDIMX, kfldimxDef to map2x2)
-
-            val fakeLog = File(dir, "pull.csv").apply {
-                writeText(
-                    buildString {
-                        appendLine("TIME,nmot,wdkba,ldtvm,pus_w,pvdks_w,pssol_w,rlsol_w,rl_w")
-                        repeat(15) { i ->
-                            appendLine("${i * 0.05},${3000 + i * 100},95.0,45.0,1000.0,1550.0,1600.0,150.0,145.0")
-                        }
-                    }
-                )
-            }
-            val parsedMe7 = data.parser.me7log.Me7LogParser().parseLogFile(
-                data.parser.me7log.Me7LogParser.LogType.OPTIMIZER,
-                fakeLog,
-            )
-            fakeLogs.nextOptimizerLogs = ecu.api.EcuLogAdapter.ParsedOptimizerLogs(me7FormatValues = parsedMe7)
-
-            val app = MxTKoin.createApplication(
-                listOf(
-                    fakeMxTModule(
-                        dispatchers = dispatchers,
-                        calibration = fakeCalibration,
-                        exporter = fakeExporter,
-                        logsFactory = { fakeLogs },
-                    )
-                )
-            )
-            val carContext = CarContext.forPlatform(EcuPlatform.ME7)
-            val (scope, _) = MxTKoin.openCarScope(app.koin, carContext, keyPrefix = "opt-export")
-            val vm = scope.get<OptimizerViewModel> { parametersOf(carContext) }
-            try {
-                vm.onToolLogsChanged(OptimizerToolLogsInput("sig-1", listOf(fakeLog), "Rev. 0"))
-                testScheduler.advanceUntilIdle()
-                val result = assertNotNull(vm.uiState.value.result, "OptimizerViewModel did not produce a result")
-
-                val xdfOut = File(dir, "patch.xdf")
-                val htmlOut = File(dir, "report.html")
-                vm.exportXdfPatch(xdfOut)
-                assertTrue(vm.uiState.value.exportStatus.startsWith("OK: XDF patch exported"), vm.uiState.value.exportStatus)
-                assertEquals(1, fakeExporter.writtenXdfPatches.size)
-                val (writtenFile, writtenCorrections) = fakeExporter.writtenXdfPatches.single()
-                assertEquals(xdfOut, writtenFile)
-                assertTrue(writtenCorrections.isNotEmpty(), "exportXdfPatch must pass computed corrections, not emptyList()")
-                assertTrue(
-                    writtenCorrections.any { (def, _) -> def.tableName == "KFLDRL" || def.tableName == "KFLDIMX" },
-                    "Expected KFLDRL or KFLDIMX delta in exported corrections: ${writtenCorrections.map { it.first.tableName }}"
-                )
-
-                vm.exportHtmlReport(htmlOut)
-                assertEquals("OK: HTML report exported", vm.uiState.value.exportStatus)
-                assertEquals(1, fakeExporter.exportedReports.size)
-                assertEquals(htmlOut, fakeExporter.exportedReports.single().first)
-                assertSame(result, fakeExporter.exportedReports.single().second)
-
-                // Error path propagation for both export operations.
-                fakeExporter.nextError = IllegalStateException("disk full")
-                vm.exportXdfPatch(xdfOut)
-                assertTrue("disk full" in vm.uiState.value.exportStatus, vm.uiState.value.exportStatus)
-                vm.exportHtmlReport(htmlOut)
-                assertTrue("disk full" in vm.uiState.value.exportStatus, vm.uiState.value.exportStatus)
-            } finally {
-                vm.close()
-                scope.close()
-                app.close()
-            }
-        }
 }

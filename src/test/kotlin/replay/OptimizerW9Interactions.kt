@@ -1,20 +1,23 @@
 package replay
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.isEnabled
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
@@ -32,7 +35,7 @@ import kotlin.math.min
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Screen steps of the Optimizer real-app workflow (W9), kept out of the shared replay helpers. */
+/** Screen steps of the Signal Chain real-app workflow (W9), kept out of the shared replay helpers. */
 object OptimizerW9Interactions {
 
     private const val TIMEOUT_MS = 180_000L
@@ -47,7 +50,7 @@ object OptimizerW9Interactions {
 
     /**
      * The Setup choice of the KFURL table: the 551M XDF holds KFURL twice at one address (at Bosch's scale, and
-     * "2x value" at half of it), and the Optimizer reads neither unless the car's setup names one. A BIN with
+     * "2x value" at half of it), and nothing reads either unless the car's setup names one. A BIN with
      * a 5120 hPa MAP sensor stores the words doubled, so it gets the "2x value" table, the stock BIN the other.
      * MED17 has no KFURL.
      */
@@ -104,10 +107,89 @@ object OptimizerW9Interactions {
         )
     }
 
+    /** The chain has judged [wotRows] rows: its logs bar counts them and nothing is being read. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.awaitAnalysis(wotRows: Int) {
-        val expected = "Analysis: $wotRows WOT data points"
-        awaitTag("opt-analysis-summary", TIMEOUT_MS) { it == expected }
+        val counted = " \u00B7 ${"%,d".format(java.util.Locale.ROOT, wotRows)} WOT rows \u00B7 "
+        fun shown() = textUnder("tool-logs-label")
+        // Logs with no WOT row are judged too: the chain says so and the logs bar counts nothing.
+        if (wotRows == 0) {
+            waitUntil("no row reached WOT", timeoutMillis = TIMEOUT_MS) { textUnder("sc-empty") == "No row reached WOT" }
+            return
+        }
+        try {
+            waitUntil(timeoutMillis = TIMEOUT_MS) {
+                onAllNodes(hasTestTag("sc-analysing"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty() &&
+                    shown()?.contains(counted) == true
+            }
+        } catch (e: Throwable) {
+            throw AssertionError("the chain counts no $wotRows WOT rows; the logs bar shows ${shown()}", e)
+        }
+    }
+
+    /** The rows the chain counts, once nothing is being read and the count has stood for a second. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.settledWotRows(): Int {
+        fun rows() = Regex("([0-9,]+) WOT rows").find(textUnder("tool-logs-label").orEmpty())
+            ?.groupValues?.get(1)?.replace(",", "")?.toInt()
+        var last = rows()
+        var since = System.nanoTime()
+        waitUntil("the chain's row count settles", timeoutMillis = TIMEOUT_MS) {
+            val read = rows()
+            if (read != last || onAllNodes(hasTestTag("sc-analysing"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) {
+                last = read
+                since = System.nanoTime()
+            }
+            read != null && System.nanoTime() - since > 1_000_000_000L
+        }
+        return last!!
+    }
+
+    /**
+     * [awaitAnalysis] for a session that reads KFLDIMX as the duty the logs held, with KFLDRL as the file has it:
+     * ticks "KFLDIMX from steady duty" on Boost Control where it is not ticked yet, and returns to Signal Chain.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.awaitSteadyDutyAnalysis(wotRows: Int) {
+        awaitAnalysis(wotRows)
+        openStep(CalibrationStepId.BOOST_CONTROL)
+        steadyDutyOnBoostControl()
+        openStep(CalibrationStepId.SIGNAL_CHAIN)
+        awaitAnalysis(wotRows)
+    }
+
+    /** On Boost Control, ticks "KFLDIMX from steady duty" in its options where it is not ticked. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.steadyDutyOnBoostControl() {
+        val box = hasTestTag("ldrpid-kfldimx-steady-duty")
+        fun shown() = onAllNodes(box).fetchSemanticsNodes().firstOrNull()
+        waitUntil("Boost Control's options are offered", timeoutMillis = TIMEOUT_MS) {
+            shown() != null || onAllNodes(hasTestTag("ldrpid-options-toggle")).fetchSemanticsNodes().isNotEmpty()
+        }
+        val opened = shown() == null
+        if (opened) toggleBoostOptions()
+        waitUntil("the steady duty can be chosen", timeoutMillis = TIMEOUT_MS) {
+            shown()?.config?.getOrNull(SemanticsProperties.Disabled) == null
+        }
+        if (shown()!!.config.getOrNull(SemanticsProperties.ToggleableState) != ToggleableState.On) {
+            onNode(box).scrolledToIfScrollable().performClick()
+            waitForIdle()
+        }
+        if (opened) toggleBoostOptions()
+    }
+
+    /** Scrolls to the node where something around it scrolls; Boost Control's options stand outside its scroll. */
+    fun SemanticsNodeInteraction.scrolledToIfScrollable(): SemanticsNodeInteraction {
+        var parent = fetchSemanticsNode().parent
+        while (parent != null && parent.config.getOrNull(SemanticsActions.ScrollBy) == null) parent = parent.parent
+        if (parent != null) performScrollTo()
+        return this
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.toggleBoostOptions() {
+        onNodeWithTag("ldrpid-options-toggle").scrolledToIfScrollable().performClick()
+        waitForIdle()
     }
 
     /** The text drawn under [tag] (table headers do not merge their text into the tagged node). */
@@ -122,52 +204,100 @@ object OptimizerW9Interactions {
     @OptIn(ExperimentalTestApi::class)
     private fun ComposeUiTest.number(tag: String): Double? = textUnder(tag)?.toDoubleOrNull()
 
-    /** The values of [table] under the Calibration tab's "[column]" table, row by row. */
+    private val steps = listOf("TORQUE", "VE", "BOOST")
+
+    /** The maps the band offers per step, once no step's page has changed its offer for a second. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.calibrationValues(table: OptimizerW9.Table, column: String): List<List<Double>> =
-        List(table.rows) { row ->
-            List(table.cols) { col ->
-                val tag = "opt-cal-${table.map}-$column-cell-$row-$col"
-                checkNotNull(number(tag)) { "no value shown at $tag" }
+    private fun ComposeUiTest.bandSteps(): Map<String, List<String>> {
+        fun now() = steps.mapNotNull { step ->
+            textUnder("sc-maps-$step")?.let { step to it.split(" \u00B7 ") }
+        }.toMap()
+        var last = now()
+        var since = System.nanoTime()
+        waitUntil("the band offers a settled set of maps", timeoutMillis = TIMEOUT_MS) {
+            val read = now()
+            val analysing = onAllNodes(hasTestTag("sc-analysing"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            if (read != last || analysing) {
+                last = read
+                since = System.nanoTime()
             }
+            // No band at all is an answer too, once it has stood long enough for the step pages to have calculated.
+            System.nanoTime() - since > if (read.isEmpty()) 10_000_000_000L else 1_000_000_000L
         }
-
-    /** Whether the Calibration tab draws a "delta" table for [table] (none when the logs offer no suggestion). */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.kfmiopSuggestionShown(table: OptimizerW9.Table): Boolean =
-        number("opt-cal-${table.map}-delta-cell-0-0") != null
-
-    /** The maps the Signal chain tab's "Changes for draft" offers a checkbox for. */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.offeredExports(): List<String> =
-        listOf("kfmiop", "kfmirl", "kfpbrk", "kfldrl", "kfldimx").filter {
-            onAllNodes(hasTestTag("opt-export-$it"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-        }
-
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.uncheckExport(map: String) {
-        onNodeWithTag("opt-export-$map").performScrollTo().performClick()
-        waitForIdle()
-        onNodeWithTag("opt-export-$map").assertIsOff()
+        return last
     }
 
-    /** "Write n maps to R<draftNumber> draft" for [maps] checked maps, confirmed in the dialog; returns the status shown. */
+    /** MED17's KFLMIOP and KFLMIRL under the keys the sessions use. */
+    private fun key(map: String) = map.lowercase(java.util.Locale.ROOT).replace("kflmi", "kfmi")
+
+    /** The maps Signal Chain's band offers to write. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.exportSelected(maps: Int, draftNumber: Int = 1): String {
-        val before = textUnder("opt-export-status")
-        val label = "Write $maps ${if (maps == 1) "map" else "maps"} to Rev. $draftNumber draft"
-        onNodeWithTag("opt-export-write").performScrollTo()
-            .assert(hasAnyDescendant(hasText(label)) or hasText(label))
-            .performClick()
-        waitForIdle()
-        onNodeWithText("About to write $maps map(s) to Rev. $draftNumber draft.").assertExists()
-        onNodeWithTag("opt-export-confirm").performClick()
-        waitForIdle()
-        waitUntil(timeoutMillis = 30_000) {
-            val now = textUnder("opt-export-status")
-            now != null && now != before
+    fun ComposeUiTest.offeredExports(): List<String> = bandSteps().values.flatten().map(::key)
+
+    /** Unticks the step that writes [map]; its other maps go with it. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.uncheckExport(map: String) {
+        val step = bandSteps().entries.first { (_, maps) -> maps.any { key(it) == map } }.key
+        val tick = onNodeWithTag("sc-tick-$step")
+        if (tick.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On) {
+            tick.scrolledToIfScrollable().performClick()
+            waitForIdle()
         }
-        return checkNotNull(textUnder("opt-export-status"))
+        tick.assertIsOff()
+    }
+
+    /**
+     * Writes the ticked steps, which name [maps] maps, to Rev. [draftNumber]'s draft, confirmed with "Yes";
+     * returns what the band then says.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.exportSelected(maps: Int, draftNumber: Int = 1, asked: (String) -> Unit = {}): String {
+        val ticked = bandSteps().filterKeys {
+            onNodeWithTag("sc-tick-$it").fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) ==
+                ToggleableState.On
+        }.values.flatten().distinct()
+        assertEquals(maps, ticked.size, "the ticked steps' maps: $ticked")
+        askWrite()
+        val question = with(TunerSession404e) { allTexts() }.single { "Write " in it && it.endsWith("?") }
+        assertTrue("Rev. $draftNumber" in question && ticked.all { it in question }, "the question: $question")
+        asked(question)
+        return confirmWrite()
+    }
+
+    /** Presses the band's Write and returns the warnings its question carries, null where it carries none. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.askWrite(): String? {
+        bandSteps()
+        onNode(ComposeInteractions.bandWriteButton("sc-write-band")).performClick()
+        waitForIdle()
+        waitUntil("the band asks before writing", timeoutMillis = TIMEOUT_MS) {
+            onAllNodes(hasTestTag("write-confirm-yes")).fetchSemanticsNodes().isNotEmpty()
+        }
+        return textUnder("sc-write-warnings")
+    }
+
+    /** Answers the band's question with "Yes" and returns what the band then says. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.confirmWrite(): String = confirmed(hasTestTag("write-confirm-yes"), "sc-write-band")
+
+    /** Presses [confirm] and returns what the band [band] then says; the clock is held so success cannot time out. */
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.confirmed(confirm: SemanticsMatcher, band: String): String {
+        fun status(): String? {
+            val texts = onAllNodes(hasAnyAncestor(hasTestTag(band)), useUnmergedTree = true).fetchSemanticsNodes()
+                .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+            return texts.firstOrNull { it == "Written successfully" || it.startsWith("Write failed") }
+                ?: "no status line after confirming; the band reads $texts".takeIf { texts.isNotEmpty() }
+        }
+        mainClock.autoAdvance = false
+        try {
+            onNode(confirm).performClick()
+            mainClock.advanceTimeBy(500)
+            return status() ?: "no status line after confirming"
+        } finally {
+            mainClock.autoAdvance = true
+            waitForIdle()
+        }
     }
 
     /** Every cell text of the KFLDIMX table under [prefix]. */
@@ -209,10 +339,12 @@ object OptimizerW9Interactions {
     fun suggestedDuty(cell: OptimizerW9.Cell, overheadPercent: Double): Double =
         if (cell.logged) min(cell.duty * (1.0 + overheadPercent / 100.0), 100.0) else cell.duty
 
-    /** The screen names the measured pressure the tracking rows were judged by. */
+    /** The chain's boost node names the signal the actual boost came from. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertBoostChannel(expected: String?) {
-        assertEquals(expected, textOfTag("opt-boost-channel"), "the boost channel the screen names")
+        if (expected == null) return
+        val signal = Regex("Actual boost: (\\w+)").find(expected)!!.groupValues[1]
+        assertEquals(signal, textOfTag("sc-node-3"), "the boost signal the chain names")
     }
 
     /**
@@ -234,7 +366,7 @@ object OptimizerW9Interactions {
     }
 
     /**
-     * On Boost Control: no KFLDRL is offered, and the screen says why. KFLDRL linearises the
+     * On Boost Control: KFLDRL is not proposed, and the page says why. KFLDRL linearises the
      * controller's duty (ME7 Funktionsrahmen, me7-raw.txt:144358-144359): "Dies wird mit dem
      * Kennfeld KFLDRL erreicht, welches ein vom Regler eingehendes Tastverhältnis über eine
      * entgegengesetzt applizierte Nichtlinearität so transformiert, daß aus Reglersicht die
@@ -245,67 +377,39 @@ object OptimizerW9Interactions {
      */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertNoKfldrlSuggestion() {
-        val offered = onAllNodes(hasTestTag("opt-kfldrl-write"), useUnmergedTree = true).fetchSemanticsNodes()
+        waitUntil("Boost Control says why KFLDRL is kept", timeoutMillis = TIMEOUT_MS) {
+            textUnder("ldrpid-kfldrl-note") != null
+        }
+        assertEquals(OptimizerW9.NO_KFLDRL_SUGGESTION, textUnder("ldrpid-kfldrl-note"))
         assertTrue(
-            offered.isEmpty(),
-            "the Optimizer offers a KFLDRL write although KFLDRL's x axis is the controller duty; " +
-                "Suggested KFLDRL (7,3) shows ${textOfTag("opt-kfldrl-suggested-cell-7-3")}"
-        )
-        onNodeWithText(OptimizerW9.NO_KFLDRL_SUGGESTION).assertExists()
-    }
-
-    /** The Calibration tab compares KFLDIMX and has no KFLDRL card. */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.assertCalibrationWithoutKfldrl() {
-        openView("Calibration")
-        fun count(tag: String) = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
-        assertTrue(count("opt-cal-kfldimx-suggested-cell-0-0") == 1, "Calibration must compare KFLDIMX")
-        assertTrue(count("opt-cal-kfldrl-suggested-cell-0-0") == 0, "Calibration offers a KFLDRL correction")
-    }
-
-    /**
-     * The Boost link's table has no WGDC correction: it would be KFLDRL read at a pressure.
-     * (It was the Per-Link tab's boost table; the Signal chain tab's Boost plate carries it now.)
-     */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.assertBoostLinkWithoutKfldrlCorrection() {
-        openView("Signal chain")
-        selectLink("BOOST")
-        onNodeWithText("Per-RPM Breakpoint Analysis").assertExists()
-        assertTrue(
-            onAllNodes(hasText("WGDC Correction"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
-            "the Boost link shows a WGDC Correction read from KFLDRL at a boost pressure"
+            onAllNodes(hasTestTag("ldrpid-write-kfldrl-tick")).fetchSemanticsNodes()
+                .all { it.config.getOrNull(SemanticsProperties.Disabled) != null },
+            "Boost Control offers a KFLDRL write although KFLDRL's x axis is the controller duty"
         )
     }
 
-    /** The user opens the Settings control, where the Optimizer's parameters are. */
+    /** The band's Boost step writes KFLDIMX alone, and Boost Control's KFLDRL view says why. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.openSettings() {
-        onNodeWithTag("opt-settings").performScrollTo().performClick()
-        waitForIdle()
+    fun ComposeUiTest.assertBoostStepWritesKfldimxAlone() {
+        assertEquals(listOf("kfldimx"), bandSteps()["BOOST"]?.map(::key))
+        openStep(CalibrationStepId.BOOST_CONTROL)
+        openView("KFLDRL")
+        assertNoKfldrlSuggestion()
+        openStep(CalibrationStepId.SIGNAL_CHAIN)
     }
 
-    /** Clicks a link card of the chain ([id] is the LinkId name: TORQUE, PLSOL, BOOST, VE). */
+    /** Opens the rows behind a link card of the chain ([id] is the LinkId name: TORQUE, PLSOL, BOOST, VE). */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.selectLink(id: String) {
-        onNodeWithTag("opt-chain-link-$id").performScrollTo().performClick()
+        onNodeWithTag("sc-rows-$id").performScrollTo().performClick()
         waitForIdle()
-    }
-
-    /** The Signal chain tab's changes offer KFLDIMX and no KFLDRL row. */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.assertExportWithoutKfldrl() {
-        openView("Signal chain")
-        fun count(tag: String) = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
-        assertTrue(count("opt-export-kfldimx") == 1, "Changes for draft must offer KFLDIMX")
-        assertTrue(count("opt-export-kfldrl") == 0, "Changes for draft offers a KFLDRL write")
     }
 
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.openView(title: String) {
         val inStepContent = onAllNodes(hasTestTag("step-content")).fetchSemanticsNodes().isNotEmpty()
         val tab = (if (inStepContent) hasAnyAncestor(hasTestTag("step-content")) and hasText(title) else hasText(title)) and hasClickAction()
-        // Page scrolled past the tab row (the Signal chain tab is long): the user scrolls up.
+        // Page scrolled past the tab row: the user scrolls up.
         var swipes = 0
         while (onNode(tab).fetchSemanticsNode().boundsInRoot.height <= 0f && swipes++ < 20) {
             onRoot().performTouchInput { swipeDown() }
@@ -315,87 +419,99 @@ object OptimizerW9Interactions {
         waitForIdle()
     }
 
-    /** Switches the Boost Control Strategy segmented control on the Boost Control tab and awaits recompute. */
+    /** Chooses Bosch PID or Feed-forward on Boost Control, where the page offers the choice. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.selectBoostControlMode(
-        mode: OptimizerCalculator.BoostControlMode,
-        expectedEffective: OptimizerCalculator.BoostControlMode = mode,
-    ) {
-        openView("Boost Control")
-        val tag = "opt-boost-mode-${mode.name.lowercase(java.util.Locale.ROOT)}"
-        onNodeWithTag(tag).performScrollTo().performClick()
-        waitForIdle()
-        if (mode != OptimizerCalculator.BoostControlMode.AUTO) onNodeWithTag(tag).assertIsSelected()
-        else when (expectedEffective) {
-            OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL -> awaitTag(tag, TIMEOUT_MS) { it == "Auto (Feed-Forward)" }
-            OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID -> awaitTag(tag, TIMEOUT_MS) { it == "Auto (Bosch PID)" }
-            OptimizerCalculator.BoostControlMode.AUTO -> {}
+    fun ComposeUiTest.selectBoostControlMode(mode: OptimizerCalculator.BoostControlMode) {
+        val feedForward = mode == OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
+        val tag = "ldrpid-strategy-${if (feedForward) "feed-forward" else "bosch-pid"}"
+        waitUntil("Boost Control offers its strategy", timeoutMillis = TIMEOUT_MS) {
+            onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
         }
-        // The analysis runs again for the new mode: only Feed-Forward offers KFLDRL.
-        val feedForward = expectedEffective == OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
-        waitUntil("the analysis is in $expectedEffective", timeoutMillis = TIMEOUT_MS) {
-            onAllNodes(hasTestTag("opt-kfldrl-write"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() == feedForward
-        }
+        // In the write band the choice has nothing to scroll in.
+        onNodeWithTag(tag).scrolledToIfScrollable().performClick()
         waitForIdle()
+        onNodeWithTag(tag).assertIsSelected()
     }
 
-    /** Verifies Boost Control, Calibration, and Signal Chain all reflect Feed-Forward Pre-Control (KFLDRL) mode. */
+    /**
+     * Feed-forward on logs that would need more than 100 % duty between two KFLDRL columns: nothing of KFLDRL is
+     * offered, and the page names the speeds and cells.
+     */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.assertFeedForwardBoostMode(expectAutoDetected: Boolean) {
-        openView("Boost Control")
-        if (!expectAutoDetected) onNodeWithTag("opt-boost-mode-feed_forward_precontrol").assertIsSelected() else {
-            awaitTag("opt-boost-mode-auto", TIMEOUT_MS) { "Feed-Forward" in it }
-            val autoLabel = textUnder("opt-boost-mode-auto")
-            assertTrue(autoLabel != null && "Feed-Forward" in autoLabel, "Expected Auto (Feed-Forward), got $autoLabel")
+    fun ComposeUiTest.assertFeedForwardRefused() {
+        openView("KFLDRL")
+        waitUntil("Boost Control says why", timeoutMillis = TIMEOUT_MS) {
+            textUnder("ldrpid-kfldrl-note")?.contains("more than 100 % duty") == true
         }
+        val note = textUnder("ldrpid-kfldrl-note")!!
         assertTrue(
-            onAllNodes(hasTestTag("opt-kfldrl-write"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
-            "Feed-Forward mode must offer Write KFLDRL"
+            "No feed-forward KFLDRL: the logs need more than 100 % duty at " in note && " rpm (" in note,
+            "the refusal: $note"
         )
         assertTrue(
-            onAllNodes(hasTestTag("opt-kfldimx-write"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
-            "Feed-Forward mode must keep KFLDIMX unchanged (no Write KFLDIMX button)"
+            onAllNodes(ldrpidWrite and isEnabled()).fetchSemanticsNodes().isEmpty() ||
+                onAllNodes(hasTestTag("ldrpid-write-kfldrl-tick")).fetchSemanticsNodes()
+                    .all { it.config.getOrNull(SemanticsProperties.Disabled) != null },
+            "a refused KFLDRL must not be offered"
         )
+    }
+
+    /** What Boost Control offers under Feed-forward: KFLDRL, and KFLDIMX kept with the reason. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.assertFeedForwardOffers() {
+        waitUntil("Boost Control offers KFLDRL", timeoutMillis = TIMEOUT_MS) { enabledTick("kfldrl") }
+        assertTrue(!enabledTick("kfldimx"), "Feed-forward must keep KFLDIMX unchanged")
+        openView("KFLDIMX")
         assertEquals(
             OptimizerCalculator.KFLDIMX_FEED_FORWARD_NOTE,
-            textUnder("opt-kfldimx-note"),
-            "Feed-Forward mode must explain why KFLDIMX is kept unchanged"
+            textUnder("ldrpid-kfldimx-note"),
+            "Feed-forward must say why KFLDIMX is kept unchanged"
         )
-
-        openView("Calibration")
-        fun count(tag: String) = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
-        assertTrue(count("opt-cal-kfldrl-suggested-cell-0-0") == 1, "Calibration must compare KFLDRL in Feed-Forward mode")
-        assertTrue(count("opt-cal-kfldimx-suggested-cell-0-0") == 0, "Calibration must not offer KFLDIMX in Feed-Forward mode")
-
-        openView("Signal chain")
-        assertTrue(count("opt-export-kfldrl") == 1, "Changes for draft must offer KFLDRL in Feed-Forward mode")
-        assertTrue(count("opt-export-kfldimx") == 0, "Changes for draft must not offer KFLDIMX in Feed-Forward mode")
-        openView("Boost Control")
     }
 
-    /** Clicks "Write KFLDRL" and fails with the screen's own reason when the write is refused. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.writeKfldrl() {
-        onNodeWithTag("opt-kfldrl-write").performScrollTo().performClick()
-        waitForIdle()
-        val inStatus = hasAnyAncestor(hasTestTag("opt-kfldrl-write-status"))
-        waitUntil(timeoutMillis = 30_000) { onAllNodes(inStatus, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        val refusals = onAllNodes(inStatus and hasText("Write failed", substring = true), useUnmergedTree = true)
-            .fetchSemanticsNodes()
-        assertTrue(refusals.isEmpty(), "Write KFLDRL was refused: ${screenText().lines().filter { "Write failed" in it }}")
-        onNode(inStatus and hasText("Written successfully"), useUnmergedTree = true).assertExists()
+    private fun ComposeUiTest.enabledTick(map: String): Boolean =
+        onAllNodes(hasTestTag("ldrpid-write-$map-tick") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+
+    private val ldrpidWrite get() = hasClickAction() and hasText("Write", substring = true) and
+        hasAnyAncestor(hasTestTag("ldrpid-write-band"))
+
+    /**
+     * Writes Boost Control's feed-forward KFLDRL of a car whose KFLDIMX differs by rpm, and has [LogOracle] check the
+     * written bytes against the logs' CSV text: no code of MxT's says what they should be.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.writeFeedForwardKfldrlCheckedAgainstLogs(
+        open: ReplaySession, platform: String, label: String, definition: File, bin: File, logs: List<File>
+    ) {
+        val xdf = RawXdf(definition)
+        fun table(slot: CalibrationMapSlot): RawXdf.Table {
+            val address = checkNotNull(open.fixture.findMap(slot)) { "$label: no $slot" }.first.zAxis.address
+            return xdf.tables.first { it.z.address == address }
+        }
+        val drl = table(CalibrationMapSlot.KFLDRL)
+        val imx = table(CalibrationMapSlot.KFLDIMX)
+        val before = open.bytes()
+        val rows = imx.z.values(before).let { v -> if (imx.speedAxis(before) === imx.x) v.first().indices.map { c -> v.map { it[c] } } else v }
+        assertTrue(rows.distinct().size > 1, "$label: KFLDIMX must differ by engine speed for this check")
+        // The note that names speeds is on KFLDRL's own view.
+        openView("KFLDRL")
+        val note = if (onAllNodes(hasTestTag("ldrpid-kfldrl-note")).fetchSemanticsNodes().isNotEmpty()) {
+            textUnder("ldrpid-kfldrl-note").orEmpty()
+        } else ""
+        // The speeds the screen names as ones the table does not serve as the logs ask.
+        val named = Regex("(\\d+) rpm").findAll(note.substringAfter("KFLDRL misses", "").substringBefore("KFLDRL cells kept"))
+            .map { it.groupValues[1].toDouble() }.toSet()
+        writeKfldrl()
+        val proof = TuneProof(BinPair(platform, label, definition.path, bin.path), Tune.MORE, xdf)
+        LogOracle(proof, logs, 1.0).feedForward(drl, imx, before, open.bytes(), named)
     }
 
-    /** Clicks "Write KFLDIMX" and fails with the screen's own reason when the write is refused. */
+    /** Writes KFLDRL alone from Boost Control and fails with the page's own reason when the write is refused. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.writeKfldimx() {
-        onNodeWithTag("opt-kfldimx-write").performScrollTo().performClick()
-        waitForIdle()
-        val inStatus = hasAnyAncestor(hasTestTag("opt-kfldimx-write-status"))
-        waitUntil(timeoutMillis = 30_000) { onAllNodes(inStatus, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        val refusals = onAllNodes(inStatus and hasText("Write failed", substring = true), useUnmergedTree = true)
-            .fetchSemanticsNodes()
-        assertTrue(refusals.isEmpty(), "Write KFLDIMX was refused: ${screenText().lines().filter { "Write failed" in it }}")
-        onNode(inStatus and hasText("Written successfully"), useUnmergedTree = true).assertExists()
-    }
+    fun ComposeUiTest.writeKfldrl() = assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDRL") })
+
+    /** Writes KFLDIMX alone from Boost Control and fails with the page's own reason when the write is refused. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.writeKfldimx() = assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX") })
 }

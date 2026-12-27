@@ -1,5 +1,8 @@
 package replay
 
+import androidx.compose.runtime.remember
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ui.navigation.NavigationState
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -7,12 +10,11 @@ import androidx.compose.ui.test.performScrollTo
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.awaitAnalysis
-import replay.OptimizerW9Interactions.openSettings
-import replay.OptimizerW9Interactions.openView
 import support.runReplayUiTest
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -27,7 +29,7 @@ import kotlin.time.Duration.Companion.minutes
 class SetupOptimizerParametersReplayTest {
 
     @Test
-    fun `a Setup value reaches the open Optimizer and survives its LDRXN, KFURL and inverse edits`() {
+    fun `a Setup value reaches Signal Chain and survives the stored LDRXN and KFURL and the inversion`() {
         val pair = OptimizerW9.me7Pairs.first { it.label == "551M stock" }
         var logs: File? = null
         var open: ReplaySession? = null
@@ -41,24 +43,28 @@ class SetupOptimizerParametersReplayTest {
                     .also { logs = it }
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 val settings = session.fixture.settings
-                val screen = OptimizerWithSetup()
+                // LDRXN and KFURL as a project saved before the target came from the file holds them.
+                settings.saveOptimizerSettings(settings.optimizerSettings.value.copy(ldrxnTarget = 200.0, kfurl = 0.12))
                 runReplayUiTest(testTimeout = 10.minutes) {
-                    setContent { session.fixture.ProvideKoin { screen.Content() } }
-                    waitForIdle()
-                    openSettings()
+                    setContent {
+                        val navigation = remember { NavigationState(initialEcuPlatform = pair.platform, initialCarOpen = true) }
+                        MxTAppWithCar(navigation, fixture = session.fixture)
+                    }
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
                     awaitAnalysis(1488)
 
-                    with(screen) {
-                        typeInSetup("setup-min-throttle", "99")
-                        typeInSetup("setup-kfldimx-overhead", "15")
-                        typeInSetup("setup-map-tolerance", "25")
-                    }
+                    setInSetup(
+                        "setup-min-throttle" to "99",
+                        "setup-kfldimx-overhead" to "15",
+                        "setup-map-tolerance" to "25",
+                    )
                     awaitAnalysis(1334)
+                    assertTrue("200 %" !in textOfTag("sc-headline").orEmpty(), "the target is the file's: ${textOfTag("sc-headline")}")
 
-                    typeInto("LDRXN Target (%)", "200")
-                    typeInto("KFURL (Auto)", "0.12")
-                    openView("Boost Control")
-                    onNodeWithTag("opt-invert-kfldrl", useUnmergedTree = true).performScrollTo().performClick()
+                    openStep(CalibrationStepId.BOOST_CONTROL)
+                    onNodeWithTag("ldrpid-options-toggle").performClick()
+                    waitForIdle()
+                    with(OptimizerW9Interactions) { onNodeWithTag("ldrpid-invert-kfldrl", useUnmergedTree = true).scrolledToIfScrollable() }.performClick()
                     waitForIdle()
 
                     val saved = settings.optimizerSettings.value
@@ -67,9 +73,8 @@ class SetupOptimizerParametersReplayTest {
                     assertEquals(25.0, saved.mapToleranceMbar)
                     assertEquals(200.0, saved.ldrxnTarget)
                     assertEquals(0.12, saved.kfurl)
-                    awaitAnalysis(1334)
 
-                    with(screen) { typeInSetup("setup-min-throttle", "95") }
+                    setInSetup("setup-min-throttle" to "95")
                     awaitAnalysis(1367)
                     assertEquals(200.0, settings.optimizerSettings.value.ldrxnTarget, "Setup leaves LDRXN alone")
                     assertEquals(0.12, settings.optimizerSettings.value.kfurl, "Setup leaves KFURL alone")

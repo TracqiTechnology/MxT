@@ -3,6 +3,7 @@ package ui.screens.simulator
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.project.revLabel
+import domain.model.simulator.plant.DraftPrediction
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.HeldOutAccuracy
 import domain.port.CalibrationState
@@ -72,6 +73,12 @@ data class SimulatorUiState(
     val isRunning: Boolean = false,
     val errorMessage: String? = null,
     val comparison: BinComparisonResult? = null,
+    /**
+     * Set only when [comparison] is the draft against the revision it came from, under the logs' own conditions, gear
+     * and DS1 map slot.
+     */
+    val prediction: DraftPrediction? = null,
+    val absoluteBoost: Boolean = false,
     val accuracy: AccuracyCheck = AccuracyCheck.NotPossible
 ) {
     val baseChoice: SimulationBinChoice?
@@ -130,7 +137,12 @@ class SimulatorViewModel(
     private var runSequence = 0L
     private var simulationJob: Job? = null
 
-    private val _uiState = MutableStateFlow(SimulatorUiState(platform = session.context.family))
+    private val _uiState = MutableStateFlow(
+        SimulatorUiState(
+            platform = session.context.family,
+            absoluteBoost = session.ecuModule.workflow.capabilities.displaysAbsoluteBoostMbar
+        )
+    )
     val uiState: StateFlow<SimulatorUiState> = _uiState.asStateFlow()
 
     init {
@@ -232,7 +244,7 @@ class SimulatorViewModel(
         val platform = ws.openCarFamily ?: session.context.family
         val hack5120 = if (ws.hasOpenCar) ws.openCarHack5120 else session.settings.hack5120.value
 
-        var pendingRequest: Pair<Long, SimulationRunRequest>? = null
+        var pendingRequest: Triple<Long, SimulationRunRequest, Boolean>? = null
 
         synchronized(stateLock) {
             val ecuModule = if (platform == session.context.family) session.ecuModule else EcuModules.forPlatform(platform)
@@ -363,12 +375,18 @@ class SimulatorViewModel(
                     revisionBins = ws.revisions.filter { it.hasOpenDefinition }
                         .mapNotNull { rev -> binChoices.firstOrNull { it.id == "rev-${rev.number}" }?.let { rev.number to it } }.toMap()
                 )
-                pendingRequest = runId to request
+                val isDraftAgainstParent = ws.openDraft?.let {
+                    candChoice?.id == "draft-${it.number}" && baseChoice?.id == "rev-${it.parent}"
+                } == true
+                val whatIf = request.baroOverrideMbar != null || request.iatOverrideC != null ||
+                    request.injectorFlowRatio != 1.0 || request.targetLoadOverridePct != null
+                pendingRequest = Triple(runId, request, isDraftAgainstParent && !whatIf)
             }
 
             _uiState.update { prev ->
                 prev.copy(
                     platform = platform,
+                    absoluteBoost = ecuModule.workflow.capabilities.displaysAbsoluteBoostMbar,
                     availableGears = availableGears,
                     supportsMapSwitching = supportsMapSwitching,
                     binChoices = binChoices,
@@ -382,12 +400,13 @@ class SimulatorViewModel(
                     selectedGear = nextSelectedGear,
                     ds1MapSwitchLabel = nextDs1Label,
                     isRunning = if (shouldLaunch) true else prev.isRunning,
-                    errorMessage = if (shouldLaunch) null else prev.errorMessage
+                    errorMessage = if (shouldLaunch) null else prev.errorMessage,
+                    prediction = if (shouldLaunch) null else prev.prediction
                 )
             }
         }
 
-        val (runId, request) = pendingRequest ?: return
+        val (runId, request, predicts) = pendingRequest ?: return
         val newest = request.baseRevisionNumber ?: Int.MAX_VALUE
         val checkable = request.useCarHistory && request.sameEcuLogsByRevision.count { (revision, logs) ->
             revision <= newest && logs.any { it.kind != LogKind.WIDEBAND_CSV }
@@ -412,6 +431,12 @@ class SimulatorViewModel(
                             _uiState.update {
                                 it.copy(
                                     comparison = result,
+                                    prediction = if (predicts && result.asLogged && result.mapChanges.isNotEmpty()) {
+                                        DraftPrediction.of(
+                                            result.baseResult.steps, result.candidateResult.steps,
+                                            EcuModules.forPlatform(request.platform).physics.usesAdaptiveVeModel
+                                        )
+                                    } else null,
                                     accuracy = if (checkable) AccuracyCheck.Running else AccuracyCheck.NotPossible,
                                     selectedGear = syncedGear,
                                     ds1MapSwitchLabel = syncedDs1,
