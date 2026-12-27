@@ -184,6 +184,21 @@ class FixedDutyViewModelTest {
         }
     }
 
+    @Test
+    fun `typed sweep edits do not follow a switch to another BIN`(@TempDir dir: File) = runTest {
+        page(dir) { vm, calibration, workspace, _, _, stock ->
+            advanceUntilIdle()
+            vm.editSweepMap(FixedDutyMap.CUT, Map3d(arrayOf(800.0), arrayOf(3000.0), arrayOf(arrayOf(850.0))))
+            vm.tickSweepMap(FixedDutyMap.CUT, false)
+            workspace.updateState { it.copy(openDraft = null, binFile = stock) }
+            calibration.updateState { it.copy(binFile = stock, mapSource = stock) }
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.fixedDuty?.revision)
+            assertTrue(vm.uiState.value.sweepEdits.isEmpty(), "A cut typed for Rev. 1 is offered for Rev. 0")
+            assertTrue(vm.uiState.value.sweepTicks.isEmpty(), "A tick set for Rev. 1 is kept for Rev. 0")
+        }
+    }
+
     private fun TestScope.page(
         dir: File,
         heldDraft: Boolean = false,
