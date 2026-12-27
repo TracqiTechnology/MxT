@@ -722,9 +722,12 @@ class DraftBannerTest {
         }
 
     @Test
-    fun `full-flash MED17 draft shows checksum status and fixes preserving parent CVN while DS1 slice hides it`() = runComposeUiTest {
+    fun `full-flash MED17 draft shows checksum status and fixes preserving parent CVN in both banner and FinishDraftDialog while DS1 slice hides it`() = runComposeUiTest {
         val fullFlashBytes = domain.model.med17.Med17ChecksumTest.buildSyntheticFullFlashMed17()
-        val stockCvn = domain.model.med17.Med17Checksum.verify(fullFlashBytes).cvnHex!!
+        val stockCvn = domain.model.med17.Med17ChecksumTest().zipCrc32CvnOracle(
+            fullFlashBytes,
+            listOf(0x020000 to 0x0FFF6F, 0x180000 to 0x1FBF6F),
+        )
 
         // 1. ~508 KB DS1 calibration slice must continue hiding the checksum status pill
         val ds1SliceFile = File(root, "ds1-slice.bin").also {
@@ -735,14 +738,15 @@ class DraftBannerTest {
         awaitTag("draft-banner")
         assertFalse(onAllNodesWithTagExists("draft-checksum-status"))
 
-        // 2. Full-flash MED17 image shows Checksums OK and verifies CVN in FinishDraftDialog
+        // 2. Full-flash MED17 image shows Checksums OK
         val fullFile = File(root, "s6-4mb.bin").also { it.writeBytes(fullFlashBytes) }
         fixture.openCar(family = EcuPlatform.MED17, bin = fullFile, carName = "s6-oem", openDraft = true)
         awaitTag("draft-checksum-status")
         assertEquals("Checksums OK", collectedText("draft-checksum-status"))
 
-        // Corrupt a Dataset #0 byte on the open draft BIN, view Rev. 0, click Continue Rev. 1, and fix via banner Fix link
+        // 3. Corrupt Dataset #0, fix via banner Fix link, and verify independent CRC32 CVN + BinWriteGateway commitCount
         val draftBin = (fixture.drafts.resolveWriteTarget() as WriteTarget.ToDraft).draft.binFile
+        val commitsBeforeBannerFix = fixture.binWriter.commitCount.value
         draftBin.writeBytes(draftBin.readBytes().also { it[0x1A5000] = (it[0x1A5000].toInt() xor 0x55).toByte() })
         fixture.controller.openRevision(0)
         awaitTag("draft-continue")
@@ -751,13 +755,34 @@ class DraftBannerTest {
         onNodeWithTag("draft-checksum-fix").performClick()
         awaitTag("draft-checksum-fix", present = false)
         waitUntil(timeoutMillis = 5_000) { collectedText("draft-checksum-status") == "Checksums OK" }
+        assertTrue(fixture.binWriter.commitCount.value > commitsBeforeBannerFix, "Banner Fix must route through BinWriteGateway")
+        assertEquals(
+            stockCvn,
+            domain.model.med17.Med17ChecksumTest().zipCrc32CvnOracle(
+                draftBin.readBytes(),
+                listOf(0x020000 to 0x0FFF6F, 0x180000 to 0x1FBF6F),
+            ),
+            "Banner Fix must preserve parent revision Mode 09 CVN",
+        )
 
-        val fixedReport = domain.model.med17.Med17Checksum.verifyFile(draftBin)
-        assertTrue(fixedReport.allValid)
-        assertEquals(stockCvn, fixedReport.cvnHex, "Banner Fix must preserve parent revision Mode 09 CVN")
-
+        // 4. Corrupt Dataset #0 again and open FinishDraftDialog directly while dirty: exercise finishInvalidSentence + finish-checksum-fix
+        draftBin.writeBytes(draftBin.readBytes().also { it[0x1A5010] = (it[0x1A5010].toInt() xor 0x33).toByte() })
         onNodeWithText("Finish Rev. 1").performClick()
         awaitTag("finish-checksum-status")
-        onNodeWithTag("finish-checksum-status").assertTextContains("MED17 checksums valid (11/11 blocks verified · CVN $stockCvn)")
+        onNodeWithTag("finish-checksum-status").assertTextContains("MED17 checksums invalid", substring = true)
+        awaitTag("finish-checksum-fix")
+        onNodeWithTag("finish-checksum-fix").performClick()
+        awaitTag("finish-checksum-fix", present = false)
+        waitUntil(timeoutMillis = 5_000) {
+            collectedText("finish-checksum-status").contains("MED17 checksums valid (11/11 blocks verified · CVN $stockCvn)")
+        }
+        assertEquals(
+            stockCvn,
+            domain.model.med17.Med17ChecksumTest().zipCrc32CvnOracle(
+                draftBin.readBytes(),
+                listOf(0x020000 to 0x0FFF6F, 0x180000 to 0x1FBF6F),
+            ),
+            "FinishDraftDialog Fix checksums must preserve parent revision Mode 09 CVN",
+        )
     }
 }

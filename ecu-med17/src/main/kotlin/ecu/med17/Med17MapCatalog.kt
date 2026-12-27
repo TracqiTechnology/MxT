@@ -292,11 +292,13 @@ object Med17MapCatalog : EcuMapCatalog {
                     d.tableName.equals("KFZWOP", ignoreCase = true) ||
                         d.tableName.equals("Opt model ref ignition", ignoreCase = true) ||
                         d.tableName.equals("TrqMod_agOpt_GM", ignoreCase = true) ||
+                        d.tableName.endsWith(".TrqMod_agOpt_GM", ignoreCase = true) ||
                         d.tableDescription.contains("TrqMod_agOpt_GM", ignoreCase = true)
                     )
             } ?: mapList.firstOrNull { (d, m) ->
                 is2d(m) && (
                     d.tableName.equals("TrqMod_agOptGDI_GM", ignoreCase = true) ||
+                        d.tableName.endsWith(".TrqMod_agOptGDI_GM", ignoreCase = true) ||
                         d.tableDescription.contains("TrqMod_agOptGDI_GM", ignoreCase = true)
                     )
             } ?: mapList.firstOrNull { (d, m) -> is2d(m) && descStartsWithToken(d, "KFZWOP") }

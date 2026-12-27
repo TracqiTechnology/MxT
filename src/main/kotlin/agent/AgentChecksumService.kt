@@ -3,7 +3,6 @@ package agent
 import agent.AgentJson.errorObj
 import agent.AgentJson.okObj
 import agent.AgentJson.str
-import data.writer.BinWriter
 import domain.model.me7.Me7Checksum
 import domain.model.med17.Med17Checksum
 import kotlinx.serialization.json.JsonObject
@@ -83,8 +82,31 @@ internal object AgentChecksumService {
                     )
                 }
                 if (isMed17FullFlash) {
-                    val refFile = args.str("reference_path")?.let { File(it) } ?: engine.baseBinFile
-                    val result = BinWriter.fixMed17ChecksumFile(inputFile, outputFile, referenceFile = refFile)
+                    val explicitRefPath = args.str("reference_path")
+                    val canonicalIn = runCatching { inputFile.canonicalFile }.getOrElse { inputFile.absoluteFile }
+                    val canonicalActive = engine.activeBinFile?.let { f -> runCatching { f.canonicalFile }.getOrElse { f.absoluteFile } }
+                    val belongsToOpenCar = (canonicalDraft != null && canonicalIn == canonicalDraft) ||
+                        (canonicalActive != null && canonicalIn == canonicalActive) ||
+                        (canonicalBase != null && canonicalIn == canonicalBase)
+                    val refFile: File? = when {
+                        explicitRefPath != null -> {
+                            val rf = File(explicitRefPath)
+                            if (!rf.isFile) {
+                                return errorObj(
+                                    "Reference BIN file not found: ${rf.absolutePath}",
+                                    code = "file_not_found"
+                                )
+                            }
+                            rf
+                        }
+                        belongsToOpenCar -> engine.baseBinFile?.takeIf { it.isFile }
+                        else -> null
+                    }
+                    val result = engine.binWriteGateway.fixMed17ChecksumFile(
+                        inputFile = inputFile,
+                        outputFile = outputFile,
+                        referenceFile = refFile,
+                    )
                     med17ChecksumReportJson(
                         action = "fix",
                         inputPath = inputFile.absolutePath,
@@ -96,7 +118,7 @@ internal object AgentChecksumService {
                         beforeInvalidBlocks = result.before.invalidBlocks,
                     )
                 } else {
-                    val result = Me7Checksum.fixFile(inputFile, outputFile)
+                    val result = engine.binWriteGateway.fixMe7ChecksumFile(inputFile, outputFile)
                     checksumReportJson(
                         action = "fix",
                         inputPath = inputFile.absolutePath,

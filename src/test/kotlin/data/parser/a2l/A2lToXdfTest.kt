@@ -187,10 +187,12 @@ class A2lToXdfTest {
     }
 
     @Test
-    fun `TriCore fallback strips 0x80 and 0xA0 segment nibble on TC1797 4MB A2Ls without IF_DATA`() {
-        val tc1797A2l = """
-            /begin MOD_PAR "MED17.1.1"
+    fun `TriCore fallback strips 0x80 and 0xA0 on TC1797 and maps unmapped TC1793 PFLASH1 while excluding 0xA RAM segments and ETK overlays`() {
+        val tc1797And1793A2l = """
+            /begin MOD_PAR "MED17"
               CPU_TYPE "TriCore"
+              /begin MEMORY_SEGMENT EmuRamAF004000 "" CALIBRATION_VARIABLES RAM INTERN 0xAF004000 0x4000 -1 -1 -1 -1 -1
+              /end MEMORY_SEGMENT
             /end MOD_PAR
             /begin MOD_COMMON ""
               BYTE_ORDER MSB_LAST
@@ -200,10 +202,34 @@ class A2lToXdfTest {
             /begin RECORD_LAYOUT KwU16 FNC_VALUES 1 UWORD ROW_DIR /end RECORD_LAYOUT
             /begin CHARACTERISTIC KRKATE "" VALUE 0x80384120 KwU16 0 CM 0 1 /end CHARACTERISTIC
             /begin CHARACTERISTIC CW_UNCACHED "" VALUE 0xA0390002 KwU16 0 CM 0 1 /end CHARACTERISTIC
+            /begin CHARACTERISTIC TC1793_UNMAPPED "" VALUE 0x80982500 KwU16 0 CM 0 1 /end CHARACTERISTIC
+            /begin CHARACTERISTIC EMURAM_A_SEG "" VALUE 0xAF004100 KwU16 0 CM 0 1 /end CHARACTERISTIC
         """.trimIndent()
 
-        val defs = A2lParser.parse(tc1797A2l).toTableDefinitions()
+        val defs = A2lParser.parse(tc1797And1793A2l).toTableDefinitions()
+        assertEquals(setOf("KRKATE", "CW_UNCACHED", "TC1793_UNMAPPED"), defs.map { it.tableName }.toSet())
         assertEquals(0x384120, defs.first { it.tableName == "KRKATE" }.zAxis.address)
         assertEquals(0x390002, defs.first { it.tableName == "CW_UNCACHED" }.zAxis.address)
+        assertEquals(0x382500, defs.first { it.tableName == "TC1793_UNMAPPED" }.zAxis.address)
+
+        // Non-identity ETK emulation-RAM overlay (0x500000) placed ahead of ASAP1B_KWP2000 (0x380000) must be ignored
+        val etkOverlayA2l = """
+            /begin MOD_PAR "MED17.1.62"
+              CPU_TYPE "TriCore"
+              /begin MEMORY_SEGMENT Dst80980000 "" DATA FLASH INTERN 0x80980000 0x7FE74 -1 -1 -1 -1 -1
+                /begin IF_DATA ETK
+                  ADDRESS_MAPPING 0x80980000 0x500000 0x7FE74
+                /end IF_DATA
+                /begin IF_DATA ASAP1B_KWP2000
+                  ADDRESS_MAPPING 0x80980000 0x380000 0x7FE74
+                /end IF_DATA
+              /end MEMORY_SEGMENT
+            /end MOD_PAR
+            /begin MOD_COMMON "" BYTE_ORDER MSB_LAST ALIGNMENT_WORD 2 /end MOD_COMMON
+            /begin COMPU_METHOD CM "" RAT_FUNC "%1" "-" COEFFS 0 1 0 0 0 1 /end COMPU_METHOD
+            /begin RECORD_LAYOUT KwU16 FNC_VALUES 1 UWORD ROW_DIR /end RECORD_LAYOUT
+            /begin CHARACTERISTIC KRKATE "" VALUE 0x80982500 KwU16 0 CM 0 1 /end CHARACTERISTIC
+        """.trimIndent()
+        assertEquals(0x382500, A2lParser.parse(etkOverlayA2l).toTableDefinitions().single().zAxis.address)
     }
 }

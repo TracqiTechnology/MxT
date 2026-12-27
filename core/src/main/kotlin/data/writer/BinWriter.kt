@@ -161,15 +161,23 @@ object BinWriter {
         inputFile: File,
         outputFile: File = inputFile,
         referenceFile: File? = null,
+        knownDefinitions: List<TableDefinition> = emptyList(),
     ): Med17Checksum.Med17ChecksumFixResult {
         require(inputFile.isFile) { "MED17 BIN file does not exist: ${inputFile.path}" }
         val inputBytes = inputFile.readBytes()
         val refBytes = referenceFile?.takeIf { it.isFile }?.readBytes()
-        val fixed = Med17Checksum.fix(
-            bytes = inputBytes,
-            preserveCvn = refBytes != null,
-            referenceBytes = refBytes,
-        )
+        val forbiddenRanges = knownTableByteRanges(knownDefinitions, inputBytes.size)
+        val fixed = try {
+            Med17Checksum.fix(
+                bytes = inputBytes,
+                preserveCvn = refBytes != null,
+                referenceBytes = refBytes,
+                forbiddenRanges = forbiddenRanges,
+            )
+        } catch (e: RuntimeException) {
+            if (e is IllegalArgumentException) throw e
+            throw IllegalArgumentException(e.message ?: "MED17 checksum calculation failed", e)
+        }
         outputFile.absoluteFile.parentFile?.mkdirs()
         replaceAtomically(outputFile, fixed.bytes)
         val inPlace = runCatching { inputFile.canonicalFile == outputFile.canonicalFile }.getOrDefault(inputFile == outputFile)
@@ -255,6 +263,16 @@ object BinWriter {
         // ~508 KB DS1 calibration slices return NotApplicable so DS1 workflows stay untouched.
         // Running before round-trip validation also proves checksum updates never collide with any
         // calibration table written.
+        val forbiddenChecksumRanges = knownTableByteRanges(resolvedKnownDefinitions, staged.size)
+        if (!applyChecksums && !staged.contentEquals(original) && Med17Checksum.isFullFlash(staged)) {
+            // Ensure checkBatch enforces identical checksum-vs-table overlap refusals as writeBatch (ADR 0004 §6).
+            Med17Checksum.autoFixIfSupported(
+                bytes = staged,
+                preserveCvn = true,
+                referenceBytes = original,
+                forbiddenRanges = forbiddenChecksumRanges,
+            )
+        }
         val checksumStatus: ChecksumWriteStatus
         val finalStaged: ByteArray
         if (applyChecksums && !staged.contentEquals(original)) {
@@ -272,7 +290,14 @@ object BinWriter {
                     checksumStatus = ChecksumWriteStatus.SkippedUnsupported(outcome.reason)
                 }
                 Me7Checksum.AutoFixOutcome.NotApplicable -> {
-                    when (val med17Outcome = Med17Checksum.autoFixIfSupported(staged, preserveCvn = true, referenceBytes = original)) {
+                    when (
+                        val med17Outcome = Med17Checksum.autoFixIfSupported(
+                            bytes = staged,
+                            preserveCvn = true,
+                            referenceBytes = original,
+                            forbiddenRanges = forbiddenChecksumRanges,
+                        )
+                    ) {
                         is Med17Checksum.AutoFixOutcome.Updated -> {
                             finalStaged = med17Outcome.result.bytes
                             checksumStatus = ChecksumWriteStatus.Updated(
@@ -359,6 +384,24 @@ object BinWriter {
         val bytes = (0 until element).map { original[storage.address + it].toInt() and 0xFF }
         val mostSignificantFirst = if (axis.lsbFirst) bytes.asReversed() else bytes
         return mostSignificantFirst.fold(0L) { word, byte -> (word shl 8) or byte.toLong() } == axis.indexCount.toLong()
+    }
+
+    private fun knownTableByteRanges(definitions: List<TableDefinition>, imageSize: Int): List<IntRange> {
+        if (definitions.isEmpty() || imageSize <= 0) return emptyList()
+        val out = ArrayList<IntRange>(definitions.size * 3)
+        fun addAxis(ax: AxisDefinition?, byteLen: Int) {
+            if (ax == null || byteLen <= 0 || ax.address <= 0) return
+            val endIncl = ax.address.toLong() + byteLen - 1L
+            if (ax.address < imageSize && endIncl < imageSize.toLong()) {
+                out += ax.address..endIncl.toInt()
+            }
+        }
+        for (def in definitions) {
+            addAxis(def.xAxis, def.xAxis?.let(::axisBytes) ?: 0)
+            addAxis(def.yAxis, def.yAxis?.let(::axisBytes) ?: 0)
+            addAxis(def.zAxis, zDataBytes(def.zAxis))
+        }
+        return out
     }
 
     private fun axisBytes(axis: AxisDefinition): Int {

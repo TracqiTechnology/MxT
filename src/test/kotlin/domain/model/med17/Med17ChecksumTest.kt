@@ -17,10 +17,11 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ui.screens.med17.BinaryDiffHelper
@@ -28,6 +29,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
+import java.util.Locale
+import java.util.zip.CRC32
 
 class Med17ChecksumTest {
 
@@ -209,57 +212,109 @@ class Med17ChecksumTest {
             ),
         )
 
-    @Test
-    fun `table-driven SWE CRC32 matches independent bit-by-bit TriCore oracle`() {
-        val sample = ByteArray(1024) { ((it * 73 + 9) and 0xFF).toByte() }
-        val expected = bitwiseSweCrc32Oracle(sample, 16, 1007, 0xFADE_CAFEL)
-        val actual = Med17Checksum.calculateSweCrc32(sample, 16, 1007, 0xFADE_CAFEL)
-        assertEquals(expected, actual)
+    /** Independent IEEE 802.3 Mode 09 CVN oracle via JDK [CRC32] (never calling [Med17Checksum]). */
+    internal fun zipCrc32CvnOracle(buf: ByteArray, regions: List<Pair<Int, Int>>): String {
+        val crc = CRC32()
+        for ((start, endIncl) in regions) {
+            val alignedLen = ((endIncl - start + 1) / 4) * 4
+            crc.update(buf, start, alignedLen)
+        }
+        return String.format(Locale.ROOT, "%08X", crc.value and 0xFFFF_FFFFL)
     }
 
     @Test
-    fun `BinWriter updates SWE ADD16 ADD32 CRC32 sum16LE and preserves Mode 09 CVN and 128-byte RSA signatures`(@TempDir tmpDir: File) {
+    fun `table-driven SWE CRC32 ADD32 ADD16 and sum16LE match hand-derived and bitwise independent oracles`() {
+        val sample = ByteArray(1024) { ((it * 73 + 9) and 0xFF).toByte() }
+        val expectedCrc = bitwiseSweCrc32Oracle(sample, 16, 1007, 0xFADE_CAFEL)
+        val actualCrc = Med17Checksum.calculateSweCrc32(sample, 16, 1007, 0xFADE_CAFEL)
+        assertEquals(expectedCrc, actualCrc)
+
+        // Two LE u32 dwords: 0x04030201 and 0x40302010 (four LE u16 words: 0x0201, 0x0403, 0x2010, 0x4030)
+        val eight = byteArrayOf(0x01, 0x02, 0x03, 0x04, 0x10, 0x20, 0x30, 0x40)
+        // ADD32: (0xFADECAFE + 0x04030201 + 0x40302010) mod 2^32 = 0x3F11ED0F
+        assertEquals(0x3F11_ED0FL, Med17Checksum.calculateAdd32(eight, 0, 7, 0xFADE_CAFEL))
+        // ADD16 (SB_ADD16_ALGO_E): (0xFADECAFE + 0x0201 + 0x0403 + 0x2010 + (0x4030 << 16)) mod 2^32 = 0x3B0EF112
+        assertEquals(0x3B0E_F112L, Med17Checksum.calculateAdd16(eight, 0, 7, 0xFADE_CAFEL))
+        // sum16LE: 0x0201 + 0x0403 + 0x2010 + 0x4030 = 0x00006644
+        assertEquals(0x0000_6644L, Med17Checksum.calculateSum16Le(eight, 0, 7))
+    }
+
+    @Test
+    fun `BinWriter updates SWE ADD16 ADD32 CRC32 sum16LE reuses single CVN slot across 15 writes and preserves 128-byte RSA signatures`(@TempDir tmpDir: File) {
         val stockBytes = buildSyntheticFullFlashMed17()
+        val expectedStockCvn = zipCrc32CvnOracle(
+            stockBytes,
+            listOf(0x020000 to 0x0FFF6F, 0x180000 to 0x1FBF6F),
+        )
         val initialReport = Med17Checksum.verify(stockBytes)
-        assertTrue(initialReport.allValid, "Synthetic baseline must verify valid:\n${initialReport.formatSummary()}")
+        assertTrue(initialReport.allValid)
         assertEquals(4, initialReport.sweStructures.size)
         assertEquals(7, initialReport.checkableSum16Descriptors.size)
-        assertNotNull(initialReport.cvnHex)
-        val stockCvn = initialReport.cvnHex!!
+        assertEquals(expectedStockCvn, initialReport.cvnHex, "Reported CVN must match independent java.util.zip.CRC32 oracle")
+        val stockCvn = expectedStockCvn
+
+        // Proves CVN genuinely depends on Dataset #0 when preserveCvn = false
+        val dirtyNoPreserve = stockBytes.copyOf().also { it[0x1A4000] = (it[0x1A4000].toInt() xor 0x7F).toByte() }
+        val unpreserved = Med17Checksum.fix(dirtyNoPreserve, preserveCvn = false)
+        assertFalse(unpreserved.cvnPreserved)
+        assertNotEquals(stockCvn, unpreserved.after.cvnHex)
 
         val stockSigs = initialReport.sweBlocks.map { blk ->
             stockBytes.copyOfRange(blk.signatureRange.first, blk.signatureRange.last + 1)
         }
 
-        // Define two calibration scalars in Dataset #0: one inside ADD16 range (0x182500) and one in map space (0x1A4000)
+        // Define two edited scalars plus an untouched zero-valued scalar right below the trailing CVN window (0x1FBEF0)
         val krkateDef = scalarTableDef("KRKATE", 0x182500)
         val boostDef = scalarTableDef("PVDSRXABS", 0x1A4000)
+        val zeroTableBelowTail = scalarTableDef("ZERO_CAL_BELOW_TAIL", 0x1FBEF0)
+        stockBytes[0x1FBEF0] = 0
+        stockBytes[0x1FBEF1] = 0
+        val cleanStockBytes = Med17Checksum.fix(stockBytes, preserveCvn = false).bytes
+        val cleanStockCvn = zipCrc32CvnOracle(cleanStockBytes, listOf(0x020000 to 0x0FFF6F, 0x180000 to 0x1FBF6F))
 
-        val stockFile = File(tmpDir, "stock.bin").also { it.writeBytes(stockBytes) }
-        val workFile = File(tmpDir, "work.bin").also { it.writeBytes(stockBytes) }
+        val stockFile = File(tmpDir, "stock.bin").also { it.writeBytes(cleanStockBytes) }
+        val workFile = File(tmpDir, "work.bin").also { it.writeBytes(cleanStockBytes) }
 
-        val parsedKrkate = BinParser.parseToList(ByteArrayInputStream(stockBytes), listOf(krkateDef)).single().second
+        val parsedKrkate = BinParser.parseToList(ByteArrayInputStream(cleanStockBytes), listOf(krkateDef)).single().second
 
         // 1. Identity no-op write must leave every byte untouched
         val noopStatus = BinWriter.writeBatch(workFile, listOf(krkateDef to Map3d(parsedKrkate)))
         assertEquals(BinWriter.ChecksumWriteStatus.NotApplicable, noopStatus)
-        assertArrayEquals(stockBytes, workFile.readBytes())
+        assertArrayEquals(cleanStockBytes, workFile.readBytes())
 
-        // 2. Real calibration edit across both ADD16 and sum16LE/CRC32/CVN regions
-        val newKrkate = Map3d(arrayOf(), arrayOf(), arrayOf(arrayOf(0.0325)))
-        val newBoost = Map3d(arrayOf(), arrayOf(), arrayOf(arrayOf(2.4500)))
-        val writeStatus = BinWriter.writeBatch(workFile, listOf(krkateDef to newKrkate, boostDef to newBoost))
-        assertTrue(writeStatus is BinWriter.ChecksumWriteStatus.Updated, "Expected ChecksumWriteStatus.Updated, got $writeStatus")
+        // 2. Run 15 sequential calibration writes: must reuse single 8-byte CVN slot 0x1FBF60..0x1FBF67
+        // without creeping downward or corrupting zeroTableBelowTail at 0x1FBEF0!
+        for (step in 1..15) {
+            val newKrkate = Map3d(arrayOf(), arrayOf(), arrayOf(arrayOf(0.0250 + step * 0.0005)))
+            val newBoost = Map3d(arrayOf(), arrayOf(), arrayOf(arrayOf(2.1000 + step * 0.0200)))
+            val writeStatus = BinWriter.writeBatch(
+                workFile,
+                listOf(krkateDef to newKrkate, boostDef to newBoost),
+                knownDefinitions = listOf(krkateDef, boostDef, zeroTableBelowTail),
+            )
+            assertTrue(writeStatus is BinWriter.ChecksumWriteStatus.Updated, "Step $step expected Updated, got $writeStatus")
+        }
 
         val afterBytes = workFile.readBytes()
         val afterReport = Med17Checksum.verify(afterBytes)
-        assertTrue(afterReport.allValid, "All SWE + sum16LE checksums must verify valid after BinWriter.writeBatch:\n${afterReport.formatSummary()}")
-        assertEquals(stockCvn, afterReport.cvnHex, "Mode 09 CVN must be preserved across calibration map writes")
+        assertTrue(afterReport.allValid)
+        assertEquals(cleanStockCvn, afterReport.cvnHex)
+        assertEquals(cleanStockCvn, zipCrc32CvnOracle(afterBytes, listOf(0x020000 to 0x0FFF6F, 0x180000 to 0x1FBF6F)))
+
+        // Zero-valued map cell at 0x1FBEF0 and erased bytes 0x1FBF00..0x1FBF5F must remain untouched (0x00)!
+        assertEquals(0, afterBytes[0x1FBEF0].toInt())
+        assertEquals(0, afterBytes[0x1FBEF1].toInt())
+        for (off in 0x1FBF30 until 0x1FBF60) {
+            assertEquals(0, afterBytes[off].toInt(), "CVN slot must not creep into offset 0x${off.toString(16)}")
+        }
 
         // 3. Every 128-byte RSA-1024 epilog signature must remain byte-for-byte identical to stock
+        val cleanSigs = Med17Checksum.verify(cleanStockBytes).sweBlocks.map { blk ->
+            cleanStockBytes.copyOfRange(blk.signatureRange.first, blk.signatureRange.last + 1)
+        }
         afterReport.sweBlocks.forEachIndexed { idx, blk ->
             val afterSig = afterBytes.copyOfRange(blk.signatureRange.first, blk.signatureRange.last + 1)
-            assertArrayEquals(stockSigs[idx], afterSig, "128-byte RSA-1024 epilog signature of ${blk.name} must not be overwritten")
+            assertArrayEquals(cleanSigs[idx], afterSig, "128-byte RSA-1024 epilog signature of ${blk.name} must not be overwritten")
         }
 
         // 4. BinaryDiffHelper confirms zero collateral byte modifications outside written maps and checksum slots
@@ -267,21 +322,69 @@ class Med17ChecksumTest {
     }
 
     @Test
-    fun `508 KB DS1 calibration slice returns NotApplicable even when Dataset 0 SWE header is present`() {
-        val full = buildSyntheticFullFlashMed17()
-        // Slice out the 507,904-byte (0x7C000) Dataset #0 partition (exact size of a DS1 calibration export)
-        val ds1Slice = full.copyOfRange(0x180000, 0x1FC000)
-        assertEquals(507_904, ds1Slice.size)
+    fun `corrupted sum16LE descriptor complement word is flagged invalid by verify and repaired by fix`() {
+        val stock = buildSyntheticFullFlashMed17()
+        // Corrupt entry 3's complement word in the 8-entry sum16LE table at 0x182000 (splitting 8 into 3 + 4 if dropped!)
+        val damaged = stock.copyOf()
+        val entry3CompOff = 0x182000 + 3 * 16 + 12
+        damaged[entry3CompOff] = (damaged[entry3CompOff].toInt() xor 0x01).toByte()
 
-        assertFalse(Med17Checksum.isFullFlash(ds1Slice))
-        assertEquals(Med17Checksum.AutoFixOutcome.NotApplicable, Med17Checksum.autoFixIfSupported(ds1Slice))
-        assertTrue(Med17Checksum.checksumByteRanges(ds1Slice).isEmpty())
+        val brokenReport = Med17Checksum.verify(damaged)
+        assertFalse(brokenReport.allValid, "Corrupted sum16LE complement word must fail verification")
+        assertEquals(7, brokenReport.checkableSum16Descriptors.size, "All 7 non-sentinel sum16LE descriptors must remain in report")
+        // Both entry 3 (damaged complement) and self-covering entry 0 (0x182000..0x18FFFF covering entry 3's bytes) are invalid
+        assertEquals(2, brokenReport.invalidSum16Descriptors.size)
+
+        val repaired = Med17Checksum.fix(damaged, preserveCvn = true, referenceBytes = stock)
+        assertTrue(repaired.after.allValid)
+        assertEquals(7, repaired.after.checkableSum16Descriptors.size)
+        assertTrue(repaired.cvnPreserved)
     }
 
     @Test
-    fun `unknown SWE checksum algorithm fails closed without writing partial checksums`() {
-        val corrupt = buildSyntheticFullFlashMed17()
-        // Corrupt Dataset #0's second checksum structure algorithm byte from ADD16 (0x10) to 0x77
+    fun `508 KB DS1 slice and 2 MB non-MED17 or dataset-only images return NotApplicable`(@TempDir tmpDir: File) {
+        val full = buildSyntheticFullFlashMed17()
+        val ds1Slice = full.copyOfRange(0x180000, 0x1FC000)
+        assertEquals(507_904, ds1Slice.size)
+        assertFalse(Med17Checksum.isFullFlash(ds1Slice))
+        assertEquals(Med17Checksum.AutoFixOutcome.NotApplicable, Med17Checksum.autoFixIfSupported(ds1Slice))
+        assertTrue(Med17Checksum.checksumByteRanges(ds1Slice).isEmpty())
+
+        // 2 MB MED9-sized image without SWE blocks must NOT be misclassified as full-flash MED17
+        val med9Sized = ByteArray(Med17Checksum.MIN_FULL_FLASH_BYTES) { 0x5A }
+        val med9File = File(tmpDir, "med9-2mb.bin").also { it.writeBytes(med9Sized) }
+        assertFalse(Med17Checksum.isFullFlash(med9Sized))
+        assertFalse(Med17Checksum.isFullFlashFile(med9File))
+        assertEquals(Med17Checksum.AutoFixOutcome.NotApplicable, Med17Checksum.autoFixIfSupported(med9Sized))
+
+        // 2 MB image containing ONLY a Dataset #0 (0x60) SWE header and zero ASW code blocks (0x10/0x40/0x50/0xA0/0xB0)
+        val datasetOnly = full.copyOf().also {
+            // Wipe ASW #0's 0xFADECAFE magic at 0x020040 so only Dataset #0 (type 0x60) remains
+            it[0x020040] = 0x00
+        }
+        val datasetOnlyFile = File(tmpDir, "dataset-only-2mb.bin").also { it.writeBytes(datasetOnly) }
+        assertFalse(Med17Checksum.isFullFlash(datasetOnly))
+        assertFalse(Med17Checksum.isFullFlashFile(datasetOnlyFile))
+        assertTrue(Med17Checksum.isFullFlashFile(File(tmpDir, "valid-2mb.bin").also { it.writeBytes(full) }))
+    }
+
+    @Test
+    fun `unknown SWE algorithm skips cleanly in BinWriter while checksum-slot table overlap is refused`(@TempDir tmpDir: File) {
+        val stock = buildSyntheticFullFlashMed17()
+        // 1. Overlapping calibration table on ADD16 tail dword (0x1833FC..0x1833FF) is refused by both checkBatch & writeBatch
+        val overlappingDef = scalarTableDef("OVERLAPS_ADD16_TAIL", 0x1833FC)
+        val normalDef = scalarTableDef("KRKATE", 0x182500)
+        val overlapFile = File(tmpDir, "overlap.bin").also { it.writeBytes(stock) }
+        val newMap = Map3d(arrayOf(), arrayOf(), arrayOf(arrayOf(0.0400)))
+        assertThrows(IllegalArgumentException::class.java) {
+            BinWriter.checkBatch(overlapFile, listOf(normalDef to newMap), knownDefinitions = listOf(normalDef, overlappingDef))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BinWriter.writeBatch(overlapFile, listOf(normalDef to newMap), knownDefinitions = listOf(normalDef, overlappingDef))
+        }
+
+        // 2. Unsupported SWE algorithm (0x77) fails closed in Med17Checksum and returns SkippedUnsupported in BinWriter.writeBatch
+        val corrupt = stock.copyOf()
         val dsSecondStructAlgoOff = 0x180000 + 0x34 + 32 + 28
         corrupt[dsSecondStructAlgoOff] = 0x77.toByte()
 
@@ -294,6 +397,10 @@ class Med17ChecksumTest {
         val outcome = Med17Checksum.autoFixIfSupported(corrupt)
         assertTrue(outcome is Med17Checksum.AutoFixOutcome.SkippedUnsupported)
         assertThrows(IllegalArgumentException::class.java) { Med17Checksum.fix(corrupt) }
+
+        val unsupportedFile = File(tmpDir, "unsupported.bin").also { it.writeBytes(corrupt) }
+        val writeStatus = BinWriter.writeBatch(unsupportedFile, listOf(normalDef to newMap))
+        assertTrue(writeStatus is BinWriter.ChecksumWriteStatus.SkippedUnsupported)
     }
 
     @Test
@@ -343,6 +450,16 @@ class Med17ChecksumTest {
         assertEquals(stockCvn, fixed["cvn"]?.jsonPrimitive?.content)
         assertEquals(true, fixed["cvn_preserved"]?.jsonPrimitive?.boolean)
 
+        // 3b. Missing explicit reference_path fails closed instead of silently dropping CVN preservation
+        val missingRef = engine.callTool("mxt_checksum", buildJsonObject {
+            put("action", "fix")
+            put("bin_path", dirtyRev.absolutePath)
+            put("output_path", File(tmpDir, "bad-ref.bin").absolutePath)
+            put("reference_path", File(tmpDir, "does-not-exist.bin").absolutePath)
+        })
+        assertEquals(false, missingRef["ok"]?.jsonPrimitive?.boolean)
+        assertEquals("file_not_found", missingRef["code"]?.jsonPrimitive?.content)
+
         // 4. CLI `checksum verify --json` works on full-flash MED17 BIN
         val outBuf = ByteArrayOutputStream()
         val prevOut = System.out
@@ -358,52 +475,62 @@ class Med17ChecksumTest {
     }
 
     @Test
-    fun `real 4 MB C7_5 Audi S6 MED17_1_1 4G0906014C 0006 and 0009 verify valid and round-trip edits with CVN and RSA preserved`(@TempDir tmpDir: File) {
-        val candidates = listOfNotNull(
-            System.getProperty("mxt.internal.fixtures")?.let { File(it, "med17/4.0T-S6-4G0906014C") },
+    @Tag("internal-fixture")
+    fun `real 4 MB C7_5 Audi S6 MED17_1_1 4G0906014C 0006 and 0009 verify valid and round-trip multiple edits with CVN and RSA preserved`(@TempDir tmpDir: File) {
+        val rootProp = System.getProperty("mxt.internal.fixtures")
+        val s6Dir = listOfNotNull(
+            rootProp?.let { File(it, "med17/4.0T-S6-4G0906014C") },
             File("../me7-internal/med17/4.0T-S6-4G0906014C"),
             File("../../me7-internal/med17/4.0T-S6-4G0906014C"),
-            File(System.getProperty("user.home"), "Projects/me7-internal/med17/4.0T-S6-4G0906014C"),
-        )
-        val s6Dir = candidates.firstOrNull { it.isDirectory }
-        assumeTrue(s6Dir != null, "Private 4G0906014C corpus not present — skipping real S6 4 MB validation")
+        ).firstOrNull { it.isDirectory }
+        assertNotNull(s6Dir, "Private 4G0906014C fixture directory missing under mxt.internal.fixtures")
 
         val bins = listOf("pcmflash_4G0906014C__0006.bin", "pcmflash_4G0906014C__0009.bin")
         for (fileName in bins) {
             val src = File(s6Dir!!, fileName)
-            assumeTrue(src.isFile, "Missing $fileName")
+            assertTrue(src.isFile, "Missing private MED17 fixture: $fileName")
 
             val stockBytes = src.readBytes()
             val stockReport = Med17Checksum.verify(stockBytes)
-            assertTrue(stockReport.allValid, "$fileName must verify 100% valid:\n${stockReport.formatSummary()}")
-            assertEquals(5, stockReport.sweBlocks.size, "$fileName has 5 Bosch SWE blocks")
-            assertEquals(8, stockReport.sweStructures.size, "$fileName has 8 SWE checksum structures")
-            assertEquals(62, stockReport.checkableSum16Descriptors.size, "$fileName has 62 non-sentinel sum16LE blocks")
-            assertNotNull(stockReport.cvnHex, "$fileName Mode 09 CVN must be discovered")
-            val stockCvn = stockReport.cvnHex!!
+            // Never dump formatSummary() (private flash offsets / CVNs) into public failure logs (Rule T4)
+            assertTrue(stockReport.allValid, "$fileName failed stock checksum verification (${stockReport.invalidBlocks} invalid)")
+            assertEquals(5, stockReport.sweBlocks.size)
+            assertEquals(8, stockReport.sweStructures.size)
+            assertEquals(62, stockReport.checkableSum16Descriptors.size)
+            assertNotNull(stockReport.cvnInfo)
+            val cvnInfo = stockReport.cvnInfo!!
+            val expectedOracleCvn = zipCrc32CvnOracle(
+                stockBytes,
+                cvnInfo.regions.map { it.fileStart to it.fileEndInclusive },
+            )
+            assertEquals(expectedOracleCvn, stockReport.cvnHex)
 
             val stockSigs = stockReport.sweBlocks.map { blk ->
                 stockBytes.copyOfRange(blk.signatureRange.first, blk.signatureRange.last + 1)
             }
+            val stockEpkSlice = stockBytes.copyOfRange(0x3FBF08, 0x3FBF3F)
 
-            // Stage a calibration edit on a temp copy via BinWriter.writeBatch (never touching me7-internal!)
+            // Stage 6 sequential calibration edits on a temp copy via BinWriter.writeBatch to verify CVN slot reuse
             val stockCopy = File(tmpDir, "stock-$fileName").also { it.writeBytes(stockBytes) }
             val workCopy = File(tmpDir, "work-$fileName").also { it.writeBytes(stockBytes) }
             val calScalar = scalarTableDef("TEST_CAL_SCALAR", 0x3B5000)
             val currentVal = BinParser.parseToList(ByteArrayInputStream(stockBytes), listOf(calScalar)).single().second.zAxis[0][0]
-            val editedVal = if (currentVal < 1.0) currentVal + 0.25 else currentVal - 0.25
-
-            val status = BinWriter.writeBatch(workCopy, listOf(calScalar to Map3d(arrayOf(), arrayOf(), arrayOf(arrayOf(editedVal)))))
-            assertTrue(status is BinWriter.ChecksumWriteStatus.Updated, "$fileName expected Updated status, got $status")
+            for (step in 1..6) {
+                val delta = 0.05 * step
+                val editedVal = if (currentVal < 1.0) currentVal + delta else currentVal - delta
+                val status = BinWriter.writeBatch(workCopy, listOf(calScalar to Map3d(arrayOf(), arrayOf(), arrayOf(arrayOf(editedVal)))))
+                assertTrue(status is BinWriter.ChecksumWriteStatus.Updated)
+            }
 
             val afterBytes = workCopy.readBytes()
             val afterReport = Med17Checksum.verify(afterBytes)
-            assertTrue(afterReport.allValid, "$fileName must verify 70/70 valid after write:\n${afterReport.formatSummary()}")
-            assertEquals(stockCvn, afterReport.cvnHex, "$fileName stock Mode 09 CVN must be preserved")
+            assertTrue(afterReport.allValid, "$fileName failed post-write checksum verification (${afterReport.invalidBlocks} invalid)")
+            assertEquals(expectedOracleCvn, afterReport.cvnHex)
+            assertArrayEquals(stockEpkSlice, afterBytes.copyOfRange(0x3FBF08, 0x3FBF3F), "EPK bytes must remain untouched across 6 writes")
 
             afterReport.sweBlocks.forEachIndexed { idx, blk ->
                 val afterSig = afterBytes.copyOfRange(blk.signatureRange.first, blk.signatureRange.last + 1)
-                assertArrayEquals(stockSigs[idx], afterSig, "$fileName ${blk.name} 128-byte RSA signature must be preserved")
+                assertArrayEquals(stockSigs[idx], afterSig)
             }
 
             BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockCopy, workCopy, listOf(calScalar))

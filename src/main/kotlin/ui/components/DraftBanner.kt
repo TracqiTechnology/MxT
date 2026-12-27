@@ -125,10 +125,7 @@ fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Mo
 
     if (open != null && isOpenFile) {
         val platformSupportsNative = projectCar?.family?.let { EcuModules.forPlatform(it).physics.supportsNativeChecksums }
-            ?: (open.binFile.isFile && open.binFile.length().let { it == 524_288L || it == 1_048_576L })
-        val hasNativeChecksums = remember(open.binFile, platformSupportsNative) {
-            draftRepo.supportsNativeChecksum(open.binFile, platformSupportsNative)
-        }
+            ?: (open.binFile.length().let { it == 524_288L || it == 1_048_576L })
         OpenDraftBar(
             car = currentCar,
             projectCar = projectCar,
@@ -137,7 +134,7 @@ fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Mo
             projectRepo = projectRepo,
             binWriter = binWriter,
             dispatchers = dispatchers,
-            hasNativeChecksums = hasNativeChecksums,
+            platformSupportsNative = platformSupportsNative,
             definitionLabel = activeDefName,
             onViewRevision = onViewRevision,
             modifier = modifier,
@@ -166,6 +163,13 @@ private fun activeDefinitionLabel(car: Car?, xdf: File, kp: File, a2l: File): St
     if (live != null) return live
     return car?.definitions?.primaryFileName
 }
+
+private data class ChecksumBarSnapshot(
+    val supportsCs: Boolean,
+    val report: NativeBinChecksumStatus?,
+    val sameAsParent: Boolean,
+    val changedMaps: List<String>,
+)
 
 private fun sameBin(a: File, draft: Draft): Boolean =
     runCatching { a.canonicalFile == draft.binFile.canonicalFile }.getOrDefault(false)
@@ -297,7 +301,7 @@ private fun OpenDraftBar(
     projectRepo: AppProjectRepository,
     binWriter: BinWriteGateway,
     dispatchers: DispatcherProvider,
-    hasNativeChecksums: Boolean,
+    platformSupportsNative: Boolean,
     definitionLabel: String?,
     onViewRevision: ((Int) -> Unit)?,
     modifier: Modifier,
@@ -316,17 +320,20 @@ private fun OpenDraftBar(
     val definitions = calibration.allTableDefinitions
     var changes by remember(draft) { mutableStateOf(emptyList<String>()) }
 
-    var checksumReport by remember(draft.binFile, hasNativeChecksums) { mutableStateOf<NativeBinChecksumStatus?>(null) }
+    var hasNativeChecksums by remember(draft.binFile, platformSupportsNative) { mutableStateOf(platformSupportsNative) }
+    var checksumReport by remember(draft.binFile, platformSupportsNative) { mutableStateOf<NativeBinChecksumStatus?>(null) }
     var untouched by remember(draft.binFile, draft.parent) { mutableStateOf(true) }
 
-    LaunchedEffect(draft, hasNativeChecksums, commitCount, checksumTick, definitions) {
-        val (report, sameAsParent, changedMaps) = withContext(dispatchers.io) {
-            val cs = if (!hasNativeChecksums || !draft.binFile.isFile) null else draftRepo.verifyNativeChecksum(draft.binFile)
+    LaunchedEffect(draft, platformSupportsNative, commitCount, checksumTick, definitions) {
+        val (supportsCs, report, sameAsParent, changedMaps) = withContext(dispatchers.io) {
+            val sup = draft.binFile.isFile && draftRepo.supportsNativeChecksum(draft.binFile, platformSupportsNative)
+            val cs = if (!sup) null else draftRepo.verifyNativeChecksum(draft.binFile)
             val same = runCatching {
                 Files.mismatch(draft.binFile.toPath(), projectRepo.revisionBin(car.id, draft.parent).toPath()) == -1L
             }.getOrDefault(false)
-            Triple(cs, same, draftRepo.changedMaps(car, definitions).orEmpty())
+            ChecksumBarSnapshot(sup, cs, same, draftRepo.changedMaps(car, definitions).orEmpty())
         }
+        hasNativeChecksums = supportsCs
         checksumReport = report
         untouched = sameAsParent
         changes = changedMaps
@@ -486,8 +493,8 @@ private fun OpenDraftBar(
                             TqLink(
                                 text = "Fix",
                                 enabled = !busy,
-                                // On the UI thread, unlike the copies: it rewrites the draft in place, and a
-                                // map written while it ran elsewhere would be lost.
+                                // On the UI thread, unlike the copies: it rewrites the draft in place under
+                                // BinWriteGateway's draft write lock so a map write cannot interleave after click returns.
                                 onClick = {
                                     actionError = null
                                     try {

@@ -62,7 +62,7 @@ class Med17OemA2lResolutionTest {
                   /begin AXIS_DESCR STD_AXIS rl_w CM_PCT 2 0 200 /end AXIS_DESCR
                   /begin AXIS_DESCR STD_AXIS nmot_w CM_RPM 2 0 7000 /end AXIS_DESCR
                 /end CHARACTERISTIC
-                /begin CHARACTERISTIC TrqMod_agOptGDI_GM "Optimaler Zuendwinkel im BDE-Betrieb" MAP 0x80384400 Kf2x2 0 CM_DEG -20 50
+                /begin CHARACTERISTIC ZWOPTL1_CL.TrqMod_agOpt.TrqMod_agOptGDI_GM "Klasseninstanz / Optimierter Modellreferenzzuendwinkel BDE Betrieb" MAP 0x80384400 Kf2x2 0 CM_DEG -20 50
                   /begin AXIS_DESCR STD_AXIS rlmdzs_w CM_PCT 2 0 200 /end AXIS_DESCR
                   /begin AXIS_DESCR STD_AXIS nmot_w CM_RPM 2 0 7000 /end AXIS_DESCR
                 /end CHARACTERISTIC
@@ -150,20 +150,38 @@ class Med17OemA2lResolutionTest {
         val canonicalKfzw = assertNotNull(catalog.resolveCanonicalMap("KFZW", tables), "Canonical KFZW must resolve IgCtl_agGDIout_GM[0]")
         assertEquals("IgCtl_agGDIout_GM[0]", canonicalKfzw.first.tableName)
 
-        val canonicalKfzwop = assertNotNull(catalog.resolveCanonicalMap("KFZWOP", tables), "Canonical KFZWOP must resolve TrqMod_agOptGDI_GM")
-        assertEquals("TrqMod_agOptGDI_GM", canonicalKfzwop.first.tableName)
+        val canonicalKfzwop = assertNotNull(catalog.resolveCanonicalMap("KFZWOP", tables), "Canonical KFZWOP must resolve ASCET dot-qualified TrqMod_agOptGDI_GM")
+        assertEquals("ZWOPTL1_CL.TrqMod_agOpt.TrqMod_agOptGDI_GM", canonicalKfzwop.first.tableName)
 
-        // When both TrqMod_agOptGDI_GM (earlier in file) and primary TrqMod_agOpt_GM (later in file, as on dual-injection 404E)
+        // When both ASCET TrqMod_agOptGDI_GM (earlier in file) and primary ASCET TrqMod_agOpt_GM (later in file, as in D17162A01C000)
         // exist, primary TrqMod_agOpt_GM must still win over the GDI-only BDE variant.
         val dualTables = tables + listOf(
             canonicalKfzwop.first.copy(
-                tableName = "Opt model ref ignition",
-                tableDescription = "Optimal ignition angle in the torque model (TrqMod_agOpt_GM)",
-            ) to canonicalKfzwop.second
+                tableName = "ZWOPTL1_CL.TrqMod_agOpt.TrqMod_agOpt_GM",
+                tableDescription = "Klasseninstanz / Optimierter Modellreferenzzuendwinkel",
+            ) to canonicalKfzwop.second,
+            canonicalKfzwop.first.copy(
+                tableName = "InjSys_facPrtnPfiGdiHomNrmWrm_GM",
+                tableDescription = "Aufteilungsfaktor SRE/BDE im Homogenbetrieb warm",
+                zAxis = canonicalKfzwop.first.zAxis.copy(address = 0x384800),
+            ) to canonicalKfzwop.second,
+            canonicalKfzwop.first.copy(
+                tableName = "InjSys_facPrtnPfiGdiHomNrmMid_GM",
+                tableDescription = "Aufteilungsfaktor SRE/BDE im Homogenbetrieb mittelwarm",
+                zAxis = canonicalKfzwop.first.zAxis.copy(address = 0x384900),
+            ) to canonicalKfzwop.second,
         )
         assertEquals(
-            "Opt model ref ignition",
+            "ZWOPTL1_CL.TrqMod_agOpt.TrqMod_agOpt_GM",
             assertNotNull(catalog.resolveCanonicalMap("KFZWOP", dualTables)).first.tableName,
+        )
+        assertEquals(
+            "InjSys_facPrtnPfiGdiHomNrmWrm_GM",
+            policy.discoverTargets(CalibrationMapFamily.PFI_SHARE_WARM, dualTables).nativeTables.single().first.tableName,
+        )
+        assertEquals(
+            "InjSys_facPrtnPfiGdiHomNrmMid_GM",
+            policy.discoverTargets(CalibrationMapFamily.PFI_SHARE_AVG_TEMP, dualTables).nativeTables.single().first.tableName,
         )
 
         val canonicalKrkte = assertNotNull(catalog.resolveCanonicalMap("KRKATE", tables), "Canonical KRKATE must resolve native GDI KRKATE")

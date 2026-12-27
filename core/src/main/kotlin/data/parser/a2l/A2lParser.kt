@@ -55,6 +55,10 @@ object A2lParser {
     private val ADDRESS_MAPPING_PATTERN = Regex(
         """ADDRESS_MAPPING\s+(0x[0-9A-Fa-f]+|\d+)\s+(0x[0-9A-Fa-f]+|\d+)\s+(0x[0-9A-Fa-f]+|\d+)"""
     )
+    private val IF_DATA_BLOCK_PATTERN = Regex(
+        """/begin IF_DATA\s+(\S+)(.*?)/end IF_DATA""",
+        RegexOption.DOT_MATCHES_ALL
+    )
 
     // FIX_AXIS descriptors inside AXIS_DESCR
     private val FIX_AXIS_PAR_PATTERN = Regex("""FIX_AXIS_PAR\s+([+-]?\d+)\s+([+-]?\d+)\s+(\d+)""")
@@ -230,6 +234,42 @@ object A2lParser {
         val flashMappings = mutableListOf<A2lAddressMapping>()
         val ramSegments = mutableListOf<A2lMemoryRange>()
 
+        fun extractFlashMappingsFrom(segmentOrModParBody: String) {
+            val ifDataBlocks = IF_DATA_BLOCK_PATTERN.findAll(segmentOrModParBody).toList()
+            if (ifDataBlocks.isNotEmpty()) {
+                // Prefer flash-file protocols (ASAP1B_KWP2000 / XCP / CANAPE) over ETK / ASAP1B_CCP
+                // emulation-RAM overlay mappings so non-identity ETK overlay offsets are never selected.
+                val nonOverlayBlocks = ifDataBlocks.filterNot { blk ->
+                    val proto = blk.groupValues[1]
+                    proto.equals("ETK", ignoreCase = true) || proto.equals("ASAP1B_CCP", ignoreCase = true)
+                }
+                val blocksToScan = if (nonOverlayBlocks.any { ADDRESS_MAPPING_PATTERN.containsMatchIn(it.groupValues[2]) }) {
+                    nonOverlayBlocks
+                } else {
+                    ifDataBlocks.filterNot { it.groupValues[1].equals("ETK", ignoreCase = true) }
+                }
+                for (blk in blocksToScan) {
+                    for (am in ADDRESS_MAPPING_PATTERN.findAll(blk.groupValues[2])) {
+                        val orig = parseAddressLong(am.groupValues[1]) ?: continue
+                        val mapped = parseAddressLong(am.groupValues[2]) ?: continue
+                        val len = parseAddressLong(am.groupValues[3]) ?: continue
+                        if (len > 0L && orig != mapped) {
+                            flashMappings += A2lAddressMapping(orig, mapped, len)
+                        }
+                    }
+                }
+            } else {
+                for (am in ADDRESS_MAPPING_PATTERN.findAll(segmentOrModParBody)) {
+                    val orig = parseAddressLong(am.groupValues[1]) ?: continue
+                    val mapped = parseAddressLong(am.groupValues[2]) ?: continue
+                    val len = parseAddressLong(am.groupValues[3]) ?: continue
+                    if (len > 0L && orig != mapped) {
+                        flashMappings += A2lAddressMapping(orig, mapped, len)
+                    }
+                }
+            }
+        }
+
         if (modParBody.isNotEmpty()) {
             var sawSegment = false
             for (seg in MEMORY_SEGMENT_PATTERN.findAll(modParBody)) {
@@ -242,25 +282,10 @@ object A2lParser {
                     if (segLen > 0L) ramSegments += A2lMemoryRange(segAddr, segLen)
                     continue
                 }
-                for (am in ADDRESS_MAPPING_PATTERN.findAll(segBody)) {
-                    val orig = parseAddressLong(am.groupValues[1]) ?: continue
-                    val mapped = parseAddressLong(am.groupValues[2]) ?: continue
-                    val len = parseAddressLong(am.groupValues[3]) ?: continue
-                    // Skip ETK identity probe mappings (e.g. 0x80980000 -> 0x80980000) when mapping TriCore flash to flat .bin offsets.
-                    if (len > 0L && orig != mapped) {
-                        flashMappings += A2lAddressMapping(orig, mapped, len)
-                    }
-                }
+                extractFlashMappingsFrom(segBody)
             }
             if (!sawSegment) {
-                for (am in ADDRESS_MAPPING_PATTERN.findAll(modParBody)) {
-                    val orig = parseAddressLong(am.groupValues[1]) ?: continue
-                    val mapped = parseAddressLong(am.groupValues[2]) ?: continue
-                    val len = parseAddressLong(am.groupValues[3]) ?: continue
-                    if (len > 0L && orig != mapped) {
-                        flashMappings += A2lAddressMapping(orig, mapped, len)
-                    }
-                }
+                extractFlashMappingsFrom(modParBody)
             }
         }
 
@@ -651,7 +676,14 @@ object A2lParser {
         modCommon: A2lModCommon
     ): TableDefinition? {
         if (modCommon.isRamCharacteristic(char.address)) return null
+        for (ax in char.axes) {
+            if (ax.axisType == "COM_AXIS" && ax.axisPtsRef.isNotEmpty()) {
+                val pts = axisPtsList[ax.axisPtsRef]
+                if (pts != null && modCommon.isRamCharacteristic(pts.address)) return null
+            }
+        }
         val charBinAddr = modCommon.toBinOffset(char.address)
+        if (charBinAddr !in 0L..0x01FF_FFFFL) return null
         val layout  = recordLayouts[char.recordLayoutName]
         val zCm     = compuMethods[char.compuMethodName]
         val zEq     = zCm?.let { buildEquation(compuToEcuConversion(it)) } ?: "X"

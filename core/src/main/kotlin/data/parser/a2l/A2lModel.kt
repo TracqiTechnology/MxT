@@ -152,8 +152,15 @@ data class A2lModCommon(
         }
 
         val lowOffset = ecuAddress and 0x0FFF_FFFFL
-        if ((isTriCore || lsbFirst) && lowOffset < 0x0080_0000L) {
-            return lowOffset
+        if (isTriCore || lsbFirst) {
+            if (lowOffset < 0x0080_0000L) {
+                return lowOffset
+            }
+            // TC1793 / TC1798 PFLASH1 (0x80800000..0x809FFFFF / 0xA0800000..0xA09FFFFF) maps linearly
+            // to 0x200000..0x3FFFFF in a 4 MB flat .bin image when IF_DATA ADDRESS_MAPPING is absent.
+            if (lowOffset in 0x0080_0000L until 0x00A0_0000L) {
+                return lowOffset - 0x0060_0000L
+            }
         }
         return ecuAddress
     }

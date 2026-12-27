@@ -71,6 +71,55 @@ class UdsSession(
     suspend fun sendService(request: ByteArray): ByteArray = sendWithRetry(request)
 
     /**
+     * Send an optional OBD-II / UDS service request (e.g. Mode `0x09` PID `0x04`/`0x06` or `0x22 0xF1DF`)
+     * serialized under [ioMutex], returning `null` on any Negative Response Code or transport timeout while
+     * propagating [CancellationException] immediately.
+     */
+    suspend fun sendOptionalServiceOrNull(request: ByteArray, timeoutMs: Long = 250L): ByteArray? = ioMutex.withLock {
+        var retries = 0
+        var result: ByteArray? = null
+        while (true) {
+            try {
+                transport.flushRx()
+                transport.send(request)
+                var response = transport.receive(timeoutMs)
+                lastActivityMs = System.currentTimeMillis()
+                var pendingCount = 0
+                while (
+                    response.size >= 3 &&
+                    response[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE &&
+                    NegativeResponseCode.fromCode(response[2].toInt() and 0xFF) == NegativeResponseCode.RESPONSE_PENDING
+                ) {
+                    pendingCount++
+                    if (pendingCount > 10) break
+                    response = transport.receive(ProtocolConstants.UDS_P2_STAR_MS)
+                    lastActivityMs = System.currentTimeMillis()
+                }
+                if (pendingCount > 10 || response.isEmpty()) break
+                if (response[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE) {
+                    if (
+                        response.size >= 3 &&
+                        NegativeResponseCode.fromCode(response[2].toInt() and 0xFF) == NegativeResponseCode.BUSY_REPEAT_REQUEST &&
+                        retries < 1
+                    ) {
+                        retries++
+                        delay(50)
+                        continue
+                    }
+                    break
+                }
+                result = response
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                break
+            }
+        }
+        result
+    }
+
+    /**
      * Read a single 16-bit UDS DID (`0x22 didHi didLo`), returning the payload after `[0x62, didHi, didLo]`
      * or `null` if the ECU responds with a negative response (e.g. NRC 0x31 RequestOutOfRange).
      */

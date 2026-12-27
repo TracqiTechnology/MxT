@@ -63,26 +63,28 @@ fun FinishDraftDialog(
     val openCar by projectRepo.openCar.collectAsState()
     val projectCar = openCar?.takeIf { it.id == car.id }
     val platformSupportsNative = projectCar?.family?.let { EcuModules.forPlatform(it).physics.supportsNativeChecksums }
-        ?: (openDraft?.binFile?.isFile == true && openDraft.binFile.length().let { it == 524_288L || it == 1_048_576L })
-    val hasNativeChecksums = remember(openDraft?.binFile, platformSupportsNative) {
-        openDraft != null && draftRepo.supportsNativeChecksum(openDraft.binFile, platformSupportsNative)
-    }
+        ?: (openDraft?.binFile?.length()?.let { it == 524_288L || it == 1_048_576L } == true)
 
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var checksumTick by remember { mutableIntStateOf(0) }
+    var hasNativeChecksums by remember(openDraft, platformSupportsNative) { mutableStateOf(platformSupportsNative) }
+    var checksumChecked by remember(openDraft, platformSupportsNative, checksumTick) { mutableStateOf(openDraft == null) }
+    var checksumReport by remember(openDraft, platformSupportsNative) { mutableStateOf<NativeBinChecksumStatus?>(null) }
     val checkNative = hasNativeChecksums && openDraft != null
-    var checksumChecked by remember(openDraft, checkNative, checksumTick) { mutableStateOf(!checkNative) }
-    var checksumReport by remember(openDraft, checkNative) { mutableStateOf<NativeBinChecksumStatus?>(null) }
 
-    LaunchedEffect(openDraft?.binFile, hasNativeChecksums, checksumTick) {
+    LaunchedEffect(openDraft?.binFile, platformSupportsNative, checksumTick) {
         val bin = openDraft?.binFile
-        checksumReport = if (checkNative && bin != null) {
+        val (supported, report) = if (bin != null) {
             withContext(dispatchers.io) {
-                runCatching { draftRepo.verifyNativeChecksum(bin) }.getOrNull()
+                val sup = runCatching { draftRepo.supportsNativeChecksum(bin, platformSupportsNative) }.getOrDefault(false)
+                val rep = if (sup) runCatching { draftRepo.verifyNativeChecksum(bin) }.getOrNull() else null
+                sup to rep
             }
-        } else null
+        } else false to null
+        hasNativeChecksums = supported
+        checksumReport = report
         checksumChecked = true
     }
 

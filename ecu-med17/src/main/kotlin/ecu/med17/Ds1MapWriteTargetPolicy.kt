@@ -49,7 +49,7 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
     // the six calibration editors only understand a subset of the available slots.
     private val indexedFuel = Regex("""\b(?:Gasoline|Ethanol)\s+[0-9]\b""", RegexOption.IGNORE_CASE)
     private val nativeSymbol = Regex(
-        """^(?:KRKATE(?:PFI)?|KFZW\d*|KFZWOP\d*|KFL?MIOP|KFL?MIRL|KFLDRL|KFLDIMX|KFLDIOPU|KFLDRQ[012]|IgCtl_agGDI(?:PFI)?Out_GM(?:\[\d+\]|_\d+_)?|TrqMod_agOpt(?:GDI)?_GM|InjSys_RelMCorHom\d+_MAP)(?:\s|$)""",
+        """^(?:KRKATE(?:PFI)?|KFZW\d*|KFZWOP\d*|KFL?MIOP|KFL?MIRL|KFLDRL|KFLDIMX|KFLDIOPU|KFLDRQ[012]|(?:[A-Za-z0-9_]+\.)*IgCtl_agGDI(?:PFI)?Out_GM(?:\[\d+\]|_\d+_)?|(?:[A-Za-z0-9_]+\.)*TrqMod_agOpt(?:GDI|PFI|GDIPFI)?_GM|(?:[A-Za-z0-9_]+\.)*InjSys_RelMCorHom\d+_MAP|(?:[A-Za-z0-9_]+\.)*InjSys_facPrtnPfiGdiHomNrm(?:Wrm|Mid|Cld)?_GM)(?:\s|$)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -251,7 +251,8 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
             if (
                 !avgTemp &&
                 (title.equals("PFI share normal op HOM warm", ignoreCase = true) ||
-                    title.equals("InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true)) &&
+                    title.equals("InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true) ||
+                    title.endsWith(".InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true)) &&
                 native.isEmpty()
             ) {
                 native.add(def to map)
@@ -260,7 +261,10 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
             if (
                 avgTemp &&
                 (title.equals("PFI share normal op HOM avg temp", ignoreCase = true) ||
-                    title.equals("InjSys_facPrtnPfiGdiHomNrm_GM", ignoreCase = true)) &&
+                    title.equals("InjSys_facPrtnPfiGdiHomNrm_GM", ignoreCase = true) ||
+                    title.equals("InjSys_facPrtnPfiGdiHomNrmMid_GM", ignoreCase = true) ||
+                    title.endsWith(".InjSys_facPrtnPfiGdiHomNrm_GM", ignoreCase = true) ||
+                    title.endsWith(".InjSys_facPrtnPfiGdiHomNrmMid_GM", ignoreCase = true)) &&
                 native.isEmpty()
             ) {
                 native.add(def to map)

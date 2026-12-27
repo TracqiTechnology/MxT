@@ -107,6 +107,8 @@ class UdsNativeLogger(
 
             _status.value = LoggerStatus.CONNECTED
             _statusMessage.value = "Ready. ${logEntries.size} variables from ${ecuFilePath.name}"
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _status.value = LoggerStatus.ERROR
             _statusMessage.value = "Connect failed: ${e.message}"
@@ -151,9 +153,9 @@ class UdsNativeLogger(
             runCatching { session.stopSession() }
 
             val anyResponse = partNo != null || swVer != null || sysName != null || vin != null || udsOk || mode01Ok
-            val calId = if (anyResponse) readObdMode09CalIdOrNull(isotp) else null
-            val cvns = if (anyResponse) readObdMode09Cvns(isotp) else emptyList()
-            val flashStatusByte = if (anyResponse) readOptionalDidByteOrNull(isotp, StandardUdsDids.DID_FLASH_STATUS) else null
+            val calId = if (anyResponse) readObdMode09CalIdOrNull(session) else null
+            val cvns = if (anyResponse) readObdMode09Cvns(session) else emptyList()
+            val flashStatusByte = if (anyResponse) readOptionalDidByteOrNull(session, StandardUdsDids.DID_FLASH_STATUS) else null
 
             if (!anyResponse) {
                 UdsProbeResult(
@@ -187,6 +189,8 @@ class UdsNativeLogger(
                     obdMode01Supported = mode01Ok,
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             UdsProbeResult(
                 success = false,
@@ -219,6 +223,8 @@ class UdsNativeLogger(
             } else {
                 startRamAddressLogging(isotp)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _status.value = LoggerStatus.ERROR
             _statusMessage.value = "Start failed: ${e.message}"
@@ -422,57 +428,32 @@ class UdsNativeLogger(
         return req
     }
 
-    private suspend fun readObdMode09CalIdOrNull(isotp: IsoTpTransport): String? {
-        val resp = probeOptionalServiceOrNull(
-            isotp,
+    private suspend fun readObdMode09CalIdOrNull(session: UdsSession): String? {
+        val resp = session.sendOptionalServiceOrNull(
             byteArrayOf(StandardUdsDids.OBD_MODE_09, StandardUdsDids.OBD_MODE_09_PID_CALID),
+            timeoutMs = OPTIONAL_PROBE_TIMEOUT_MS,
         )
         return StandardUdsDids.decodeMode09CalId(resp)
     }
 
-    private suspend fun readObdMode09Cvns(isotp: IsoTpTransport): List<String> {
-        val resp = probeOptionalServiceOrNull(
-            isotp,
+    private suspend fun readObdMode09Cvns(session: UdsSession): List<String> {
+        val resp = session.sendOptionalServiceOrNull(
             byteArrayOf(StandardUdsDids.OBD_MODE_09, StandardUdsDids.OBD_MODE_09_PID_CVN),
+            timeoutMs = OPTIONAL_PROBE_TIMEOUT_MS,
         )
         return StandardUdsDids.decodeMode09Cvns(resp)
     }
 
-    private suspend fun readOptionalDidByteOrNull(isotp: IsoTpTransport, did: Int): Int? {
+    private suspend fun readOptionalDidByteOrNull(session: UdsSession, did: Int): Int? {
         val hi = ((did shr 8) and 0xFF).toByte()
         val lo = (did and 0xFF).toByte()
-        val resp = probeOptionalServiceOrNull(
-            isotp,
+        val resp = session.sendOptionalServiceOrNull(
             byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, hi, lo),
+            timeoutMs = OPTIONAL_PROBE_TIMEOUT_MS,
         ) ?: return null
         return if (resp.size >= 4 && resp[0] == 0x62.toByte() && resp[1] == hi && resp[2] == lo) {
             resp[3].toInt() and 0xFF
         } else {
-            null
-        }
-    }
-
-    private suspend fun probeOptionalServiceOrNull(
-        isotp: IsoTpTransport,
-        request: ByteArray,
-        timeoutMs: Long = OPTIONAL_PROBE_TIMEOUT_MS,
-    ): ByteArray? {
-        return try {
-            isotp.flushRx()
-            isotp.send(request)
-            var response = isotp.receive(timeoutMs)
-            var pendingCount = 0
-            while (
-                response.size >= 3 &&
-                response[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE &&
-                NegativeResponseCode.fromCode(response[2].toInt() and 0xFF) == NegativeResponseCode.RESPONSE_PENDING
-            ) {
-                pendingCount++
-                if (pendingCount > 10) return null
-                response = isotp.receive(ProtocolConstants.UDS_P2_STAR_MS)
-            }
-            if (response.isEmpty() || response[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE) null else response
-        } catch (_: Exception) {
             null
         }
     }
@@ -575,6 +556,8 @@ class UdsNativeLogger(
             }
         } catch (_: CancellationException) {
             // Normal shutdown
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _status.value = LoggerStatus.ERROR
             _statusMessage.value = "Poll error: ${e.message}"
@@ -689,6 +672,8 @@ class UdsNativeLogger(
             }
         } catch (_: CancellationException) {
             // Normal shutdown
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _status.value = LoggerStatus.ERROR
             _statusMessage.value = "Poll error: ${e.message}"

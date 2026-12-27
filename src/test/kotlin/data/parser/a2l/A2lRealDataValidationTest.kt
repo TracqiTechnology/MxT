@@ -4,6 +4,7 @@ import data.generator.A2lToXdfGenerator
 import data.parser.bin.BinParser
 import data.parser.xdf.XdfParser
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Tag
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -71,8 +72,9 @@ class A2lRealDataValidationTest {
     }
 
     @Test
+    @Tag("internal-fixture")
     fun `full real MED17 TriCore A2L maps all flash characteristics into 4 MB image offsets and round-trips XDF`() {
-        assumeTrue(med17A2l.exists(), "real MED17 A2L not present — skipping deep validation")
+        assertTrue(med17A2l.isFile, "Missing private MED17 A2L fixture under mxt.internal.fixtures")
 
         val result = A2lParser.parse(med17A2l)
         assertTrue(result.modCommon.lsbFirst, "MED17 TriCore A2L must parse as little-endian (MSB_LAST)")
@@ -82,6 +84,7 @@ class A2lRealDataValidationTest {
 
         val defs = result.toTableDefinitions()
         assertTrue(defs.size > 20_000, "expected >20k flash table definitions, got ${defs.size}")
+        assertTrue(defs.any { it.tableName.endsWith(".TrqMod_agOpt_GM") || it.tableName.endsWith(".TrqMod_agOptGDI_GM") })
 
         val flash4Mb = 4L * 1024L * 1024L
         val outOfBounds = defs.count { def ->

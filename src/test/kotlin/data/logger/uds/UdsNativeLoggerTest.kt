@@ -1,5 +1,14 @@
 package data.logger.uds
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.runComposeUiTest
+import data.logger.ConnectionType
 import data.logger.LoggerConfig
 import data.logger.LoggerMode
 import data.logger.LoggerStatus
@@ -9,6 +18,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import ui.screens.logger.ConnectionTab
+import ui.theme.MxTTheme
 import java.io.File
 
 class UdsNativeLoggerTest {
@@ -1129,6 +1140,15 @@ class StandardUdsDidAndMed17Test {
         assertEquals(listOf("A1B2C3D4"), res.cvns)
         assertEquals(0x40, res.flashStatusByte)
         assertEquals(720.0, res.liveRpm!!, 0.1)
+
+        // Verify exact outbound ISO-TP single-frame CAN requests ([0x02, 0x09, 0x04], [0x02, 0x09, 0x06], [0x03, 0x22, 0xF1, 0xDF]) in order
+        val txPayloads = fake.sentFrames.filter { it.id == 0x7E0 }.map { it.data }
+        val mode09CalIdx = txPayloads.indexOfFirst { it.size >= 3 && it[0] == 0x02.toByte() && it[1] == 0x09.toByte() && it[2] == 0x04.toByte() }
+        val mode09CvnIdx = txPayloads.indexOfFirst { it.size >= 3 && it[0] == 0x02.toByte() && it[1] == 0x09.toByte() && it[2] == 0x06.toByte() }
+        val f1dfIdx = txPayloads.indexOfFirst { it.size >= 4 && it[0] == 0x03.toByte() && it[1] == 0x22.toByte() && it[2] == 0xF1.toByte() && it[3] == 0xDF.toByte() }
+        assertTrue(mode09CalIdx >= 0, "probeEcu must transmit ISO-TP request [0x02, 0x09, 0x04] for Mode 09 CALID")
+        assertTrue(mode09CvnIdx > mode09CalIdx, "probeEcu must transmit ISO-TP request [0x02, 0x09, 0x06] after CALID")
+        assertTrue(f1dfIdx > mode09CvnIdx, "probeEcu must transmit ISO-TP request [0x03, 0x22, 0xF1, 0xDF] after CVN")
     }
 
     @Test
@@ -1173,6 +1193,103 @@ class StandardUdsDidAndMed17Test {
         )
         assertEquals(listOf("01234567", "89ABCDEF"), StandardUdsDids.decodeMode09Cvns(multiCvn))
         assertTrue(StandardUdsDids.decodeMode09Cvns(byteArrayOf(0x49, 0x06, 0x01, 0x01, 0x02)).isEmpty())
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `LoggerConnectionTab renders CALID CVN and F1DF under logger-probe-result when present and omits when absent`() = runComposeUiTest {
+        var currentProbe by mutableStateOf<UdsProbeResult?>(
+            UdsProbeResult(
+                success = true,
+                summary = "Connected: 4G0906014C · SW 0009 · UDS 0x22 OK",
+                partNumber = "4G0906014C",
+                swVersion = "0009",
+                vin = "WAUF2AFC5GN012345",
+                calId = "4G0906014C  0009",
+                cvns = listOf("A2B41738"),
+                flashStatusByte = 0x40,
+            )
+        )
+        setContent {
+            MxTTheme {
+                ConnectionTab(
+                    visibleModes = listOf(LoggerMode.NATIVE_UDS),
+                    loggerMode = LoggerMode.NATIVE_UDS,
+                    me7loggerPath = "",
+                    comPort = "",
+                    ecuFile = "",
+                    cfgFile = "",
+                    connectionType = ConnectionType.COM_PORT,
+                    ftdiMode = "",
+                    ftdiValue = "",
+                    overrideSps = false,
+                    samplesPerSecond = "20",
+                    overrideBaud = false,
+                    baudRate = "115200",
+                    syncTimestamp = false,
+                    absoluteTimestamps = false,
+                    millisecondTimestamps = true,
+                    outputLogFile = "",
+                    realTimeWrite = false,
+                    loggerStatus = LoggerStatus.DISCONNECTED,
+                    canAdapterType = CanAdapterType.PCAN,
+                    pcanChannel = "PCAN_USBBUS1",
+                    pcanStatus = null,
+                    udsLoggingMethod = UdsLoggingMethod.STANDARD_DID,
+                    canBitrate = "500000",
+                    canTxId = "7E0",
+                    canRxId = "7E8",
+                    serialPorts = emptyList(),
+                    probeResult = currentProbe,
+                    isProbing = false,
+                    onLoggerModeChange = {},
+                    onMe7loggerPathChange = {},
+                    onComPortChange = {},
+                    onEcuFileChange = {},
+                    onCfgFileChange = {},
+                    onConnectionTypeChange = {},
+                    onFtdiModeChange = {},
+                    onFtdiValueChange = {},
+                    onOverrideSpsChange = {},
+                    onSamplesPerSecondChange = {},
+                    onOverrideBaudChange = {},
+                    onBaudRateChange = {},
+                    onSyncTimestampChange = {},
+                    onAbsoluteTimestampsChange = {},
+                    onMillisecondTimestampsChange = {},
+                    onOutputLogFileChange = {},
+                    onRealTimeWriteChange = {},
+                    onCanAdapterTypeChange = {},
+                    onPcanChannelChange = {},
+                    onRefreshPcan = {},
+                    onUdsLoggingMethodChange = {},
+                    onCanBitrateChange = {},
+                    onCanTxIdChange = {},
+                    onCanRxIdChange = {},
+                    onRefreshPorts = {},
+                    onProbeEcu = {},
+                    onConnect = {},
+                    canStartLogging = false,
+                    onStartLogging = {},
+                    onStopLogging = {},
+                    onDisconnect = {},
+                    onLoadLogFile = {},
+                    onExportCsv = {},
+                )
+            }
+        }
+        onNodeWithTag("logger-probe-result").assertExists()
+        onNodeWithTag("logger-probe-cal-meta", useUnmergedTree = true)
+            .assertExists()
+            .assertTextContains("CALID: 4G0906014C  0009 · CVN: A2B41738 · Flash status (F1DF): 0x40")
+
+        currentProbe = UdsProbeResult(
+            success = true,
+            summary = "Connected: 8S0907404E · SW 0002 · UDS 0x22 OK",
+            partNumber = "8S0907404E",
+        )
+        waitForIdle()
+        assertEquals(0, onAllNodesWithTag("logger-probe-cal-meta", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     @Test

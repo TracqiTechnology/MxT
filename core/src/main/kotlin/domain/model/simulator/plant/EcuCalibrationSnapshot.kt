@@ -641,7 +641,9 @@ data class EcuCalibrationSnapshot(
                 fun is2d(m: Map3d) = m.zAxis.size >= 2 && (m.zAxis.firstOrNull()?.size ?: 0) >= 2
                 for (name in names) {
                     val exact = mapList.firstOrNull { (d, m) ->
-                        d.tableName.equals(name, ignoreCase = true) && is2d(m) && !isCodewordOrSwitch(d) && !isAxisView(d)
+                        (d.tableName.equals(name, ignoreCase = true) ||
+                            d.tableName.endsWith(".$name", ignoreCase = true)) &&
+                            is2d(m) && !isCodewordOrSwitch(d) && !isAxisView(d)
                     }
                     if (exact != null) return exact
                 }

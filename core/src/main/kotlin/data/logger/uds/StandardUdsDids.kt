@@ -134,7 +134,7 @@ object StandardUdsDids {
         val count = response[2].toInt() and 0xFF
         if (count <= 0) return null
         val payload = response.copyOfRange(3, response.size)
-        if (count > 1 && payload.size >= count * 16) {
+        if (payload.size >= count * 16) {
             val items = (0 until count).mapNotNull { idx ->
                 decodeAsciiTrimmed(payload.copyOfRange(idx * 16, (idx + 1) * 16))
             }

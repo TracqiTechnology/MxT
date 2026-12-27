@@ -1,6 +1,7 @@
 package domain.model.med17
 
 import java.io.File
+import java.io.FileInputStream
 import java.util.Locale
 
 /**
@@ -251,18 +252,101 @@ object Med17Checksum {
     }
 
     /**
-     * Fast file-header check without loading non-full-flash files (e.g. ~508 KB DS1 cal slices or
-     * 512 KB / 1 MB ME7 binaries) into memory.
+     * Fast streaming header scan that checks whether [file] is a `2 MB..8 MB` Bosch MED17/EDC17
+     * full-flash image containing at least one SWE code block (`0xFADECAFE`/`0xCAFEAFFE` + `0xDEADBEEF`
+     * end marker) without loading the entire 4–8 MB binary into memory.
      */
     fun isFullFlashFile(file: File): Boolean {
         if (!file.isFile) return false
         val len = file.length()
         if (len !in MIN_FULL_FLASH_BYTES.toLong()..MAX_FULL_FLASH_BYTES.toLong()) return false
-        // Check cheaply whether a Bosch SWE magic pair exists in the file.
         return runCatching {
-            val bytes = file.readBytes()
-            isFullFlash(bytes)
+            val chunkSize = 64 * 1024
+            val overlap = 256
+            val buf = ByteArray(chunkSize + overlap)
+            var fileBase = 0L
+            var carry = 0
+            FileInputStream(file).use { fis ->
+                while (true) {
+                    val read = fis.read(buf, carry, chunkSize)
+                    if (read <= 0) break
+                    val total = carry + read
+                    var pos = maxOf(MAGIC_OFFSET_FROM_HEADER, carry - 7)
+                    val limit = total - 8
+                    while (pos <= limit) {
+                        if (
+                            buf[pos] == 0xFE.toByte() &&
+                            buf[pos + 1] == 0xCA.toByte() &&
+                            buf[pos + 2] == 0xDE.toByte() &&
+                            buf[pos + 3] == 0xFA.toByte() &&
+                            buf[pos + 4] == 0xFE.toByte() &&
+                            buf[pos + 5] == 0xAF.toByte() &&
+                            buf[pos + 6] == 0xFE.toByte() &&
+                            buf[pos + 7] == 0xCA.toByte()
+                        ) {
+                            val hdrInBuf = pos - MAGIC_OFFSET_FROM_HEADER
+                            if (hdrInBuf >= 0 && hdrInBuf + MIN_BLOCK_HEADER_BYTES <= total) {
+                                val hdrFileOff = fileBase + hdrInBuf
+                                val typeId = buf[hdrInBuf].toInt() and 0xFF
+                                val blockClass = buf[hdrInBuf + 15].toInt() and 0xFF
+                                val sizeL = readU32Le(buf, hdrInBuf + 4)
+                                val blockEndField = readU32Le(buf, hdrInBuf + 12)
+                                val numStructsL = readU32Le(buf, hdrInBuf + 0x2C)
+                                val blockStartMem = ((blockEndField + 5L) - sizeL - 1L) and 0xFFFF_FFFFL
+                                if (
+                                    typeId in CODE_BLOCK_TYPE_IDS &&
+                                    buf[hdrInBuf + 1].toInt() == 0 &&
+                                    buf[hdrInBuf + 3].toInt() == 0 &&
+                                    (blockClass == 0x80 || blockClass == 0xA0) &&
+                                    sizeL >= 0x40L &&
+                                    hdrFileOff + sizeL <= len &&
+                                    isFlashAddr(blockEndField) &&
+                                    isFlashAddr(blockStartMem) &&
+                                    numStructsL in 1L..8L &&
+                                    hasEndMarkerAt(file, hdrFileOff + sizeL - 4L)
+                                ) {
+                                    return@runCatching true
+                                }
+                            }
+                        }
+                        pos++
+                    }
+                    if (total > overlap) {
+                        val shift = total - overlap
+                        System.arraycopy(buf, shift, buf, 0, overlap)
+                        fileBase += shift
+                        carry = overlap
+                    } else {
+                        carry = total
+                    }
+                }
+            }
+            false
         }.getOrDefault(false)
+    }
+
+    private fun hasEndMarkerAt(file: File, markerOffset: Long): Boolean {
+        if (markerOffset < 0L) return false
+        FileInputStream(file).use { fis ->
+            var remaining = markerOffset
+            while (remaining > 0L) {
+                val skipped = fis.skip(remaining)
+                if (skipped <= 0L) {
+                    if (fis.read() < 0) return false
+                    remaining -= 1L
+                } else {
+                    remaining -= skipped
+                }
+            }
+            val marker = ByteArray(4)
+            var got = 0
+            while (got < 4) {
+                val n = fis.read(marker, got, 4 - got)
+                if (n <= 0) return false
+                got += n
+            }
+            return readU32Le(marker, 0) == BLOCK_END_MARKER
+        }
     }
 
     fun isFullFlash(bytes: ByteArray): Boolean {
@@ -345,21 +429,47 @@ object Med17Checksum {
             }
         }
         report.cvnInfo?.let { cvn ->
-            // Trailing erased area in Dataset #0 where the 8-byte (x, ~x) CVN compensation pair lands.
-            val blkEnd = cvn.datasetWocsEndInclusive + 4
-            val tailStart = maxOf(cvn.datasetStart, ((blkEnd and -16) - 0x40))
-            val tailEnd = minOf(bytes.size - 1, cvn.datasetWocsEndInclusive)
-            if (tailStart <= tailEnd) {
-                ranges += tailStart..tailEnd
-            }
+            // Contiguous trailing erased / (x, ~x) CVN compensation slots in Dataset #0, stopping before
+            // any live ASCII EPK string or calibration payload.
+            trailingCvnSlotWindow(bytes, cvn)?.let { ranges += it }
         }
         return ranges
     }
+
+    private fun trailingCvnSlotWindow(bytes: ByteArray, cvn: CvnInfo): IntRange? {
+        return trailingCvnSlotWindow(bytes, cvn.datasetStart, cvn.datasetWocsEndInclusive)
+    }
+
+    private fun trailingCvnSlotWindow(bytes: ByteArray, datasetStart: Int, datasetWocsEndInclusive: Int): IntRange? {
+        val blkEnd = datasetWocsEndInclusive + 4
+        val topSlot = ((blkEnd and -16) - 0x10)
+        val minBound = maxOf(datasetStart + 0x40, ((blkEnd and -16) - 0x40))
+        var slot = topSlot
+        var lowestValid: Int? = null
+        while (slot >= minBound) {
+            if (slot + 8 > bytes.size) {
+                slot -= 8
+                continue
+            }
+            val w0 = readU32Le(bytes, slot)
+            val w1 = readU32Le(bytes, slot + 4)
+            val isErasedPair = w0 in ERASED_DWORDS && w1 in ERASED_DWORDS
+            val isComplementPair = ((w0 xor w1) and 0xFFFF_FFFFL) == 0xFFFF_FFFFL
+            if (!isErasedPair && !isComplementPair) break
+            lowestValid = slot
+            slot -= 8
+        }
+        return lowestValid?.let { it..(topSlot + 7) }
+    }
+
+    private fun overlapsForbidden(slotStart: Int, slotEndInclusive: Int, forbiddenRanges: List<IntRange>): IntRange? =
+        forbiddenRanges.firstOrNull { slotStart <= it.last && slotEndInclusive >= it.first }
 
     fun autoFixIfSupported(
         bytes: ByteArray,
         preserveCvn: Boolean = true,
         referenceBytes: ByteArray? = null,
+        forbiddenRanges: List<IntRange> = emptyList(),
     ): AutoFixOutcome {
         if (!isFullFlash(bytes)) return AutoFixOutcome.NotApplicable
         val before = verify(bytes)
@@ -367,16 +477,28 @@ object Med17Checksum {
             return AutoFixOutcome.SkippedUnsupported(before.unsupportedReason ?: "Unsupported MED17 layout")
         }
         return try {
-            AutoFixOutcome.Updated(fix(bytes, preserveCvn = preserveCvn, referenceBytes = referenceBytes))
+            AutoFixOutcome.Updated(
+                fix(
+                    bytes = bytes,
+                    preserveCvn = preserveCvn,
+                    referenceBytes = referenceBytes,
+                    forbiddenRanges = forbiddenRanges,
+                )
+            )
+        } catch (e: ChecksumTableOverlapException) {
+            throw IllegalArgumentException(e.message, e)
         } catch (e: IllegalArgumentException) {
             AutoFixOutcome.SkippedUnsupported(e.message ?: "MED17 checksum calculation failed")
         }
     }
 
+    private class ChecksumTableOverlapException(message: String) : RuntimeException(message)
+
     fun fix(
         bytes: ByteArray,
         preserveCvn: Boolean = true,
         referenceBytes: ByteArray? = null,
+        forbiddenRanges: List<IntRange> = emptyList(),
     ): Med17ChecksumFixResult {
         val before = verify(bytes)
         require(before.isFullFlash && before.supported) {
@@ -400,7 +522,7 @@ object Med17Checksum {
                 after = before,
                 fixedBlocks = 0,
                 bytesModified = 0,
-                cvnPreserved = targetCvn == null || before.cvnInfo?.cvn == targetCvn,
+                cvnPreserved = if (targetCvn != null) before.cvnInfo?.cvn == targetCvn else true,
             )
         }
 
@@ -427,6 +549,11 @@ object Med17Checksum {
                 if (current != cs.expected) {
                     val delta = (cs.expected - current) and 0xFFFF_FFFFL
                     val lastDwordOff = endOff - 3
+                    overlapsForbidden(lastDwordOff, lastDwordOff + 3, forbiddenRanges)?.let { ov ->
+                        throw ChecksumTableOverlapException(
+                            "Refusing to modify MED17 SWE ADD tail dword at 0x${lastDwordOff.toString(16)}: overlaps calibration table range 0x${ov.first.toString(16)}..0x${ov.last.toString(16)}"
+                        )
+                    }
                     val oldVal = readU32Le(out, lastDwordOff)
                     writeU32Le(out, lastDwordOff, (oldVal + delta) and 0xFFFF_FFFFL)
                     fixedCount++
@@ -437,16 +564,22 @@ object Med17Checksum {
         // Discover sum16LE descriptor tables on the working image.
         val rawSum16 = discoverRawSum16Descriptors(out, rawBlocks)
 
-        // Pre-Pass 2: If we need to preserve Mode 09 CVN, locate an erased 8-byte (slot, slot+4) pair in
-        // Dataset #0 and pre-initialize it to (0, 0xFFFFFFFF) before Pass 2 computes sum16LE. Every (x, ~x)
-        // pair has identical 16-bit word sum (0x0001FFFE), so Pass 3 can solve x for CVN without changing sum16LE!
+        // Pre-Pass 2: If we need to preserve Mode 09 CVN, locate (or reuse!) the 8-byte (slot, slot+4)
+        // complement pair in Dataset #0's trailing free tail and pre-initialize it to (0, 0xFFFFFFFF)
+        // before Pass 2 computes sum16LE. Every (x, ~x) pair has identical 16-bit word sum (0x0001FFFE),
+        // so Pass 3 can solve x for CVN without changing sum16LE and without ever leaking 8 bytes on subsequent edits!
+        var savedCvnSlot0 = 0L
+        var savedCvnSlot1 = 0L
         val cvnPairSlot: Int? = if (targetCvn != null && cvnCfg != null) {
             findErasedCvnPairSlot(
                 working = out,
                 reference = referenceBytes ?: bytes,
                 cvnCfg = cvnCfg,
                 sum16Descriptors = rawSum16,
+                forbiddenRanges = forbiddenRanges,
             )?.also { slot ->
+                savedCvnSlot0 = readU32Le(out, slot)
+                savedCvnSlot1 = readU32Le(out, slot + 4)
                 writeU32Le(out, slot, 0L)
                 writeU32Le(out, slot + 4, 0xFFFF_FFFFL)
             }
@@ -455,16 +588,37 @@ object Med17Checksum {
         }
 
         // Pass 2: Update per-64 KB sum16LE descriptors ([sum32, ~sum32]).
-        // Update non-self-covering descriptors first, then any descriptor whose range covers its own table slot.
+        // Pre-normalize any damaged self-covering descriptor slot to (0, 0xFFFFFFFF) before summing so its
+        // own 8 checksum bytes contribute 0x0001FFFE both during and after sum16LE calculation.
         val (selfCovering, regularSum16) = rawSum16.partition { d ->
             !d.isSentinel && (d.tableOffset + 15) >= d.rangeStart && d.tableOffset <= d.rangeEndInclusive
+        }
+        var preNormalizedSelf = false
+        for (d in selfCovering) {
+            val stored = readU32Le(out, d.tableOffset + 8)
+            val comp = readU32Le(out, d.tableOffset + 12)
+            if (((stored xor comp) and 0xFFFF_FFFFL) != 0xFFFF_FFFFL) {
+                overlapsForbidden(d.tableOffset + 8, d.tableOffset + 15, forbiddenRanges)?.let { ov ->
+                    throw ChecksumTableOverlapException(
+                        "Refusing to modify MED17 sum16LE descriptor at 0x${(d.tableOffset + 8).toString(16)}: overlaps calibration table range 0x${ov.first.toString(16)}..0x${ov.last.toString(16)}"
+                    )
+                }
+                writeU32Le(out, d.tableOffset + 8, 0L)
+                writeU32Le(out, d.tableOffset + 12, 0xFFFF_FFFFL)
+                preNormalizedSelf = true
+            }
         }
         for (d in regularSum16 + selfCovering) {
             if (d.isSentinel) continue
             val calc = calculateSum16Le(out, d.rangeStart, d.rangeEndInclusive)
             val stored = readU32Le(out, d.tableOffset + 8)
             val comp = readU32Le(out, d.tableOffset + 12)
-            if (stored != calc || ((stored xor comp) and 0xFFFF_FFFFL) != 0xFFFF_FFFFL) {
+            if (stored != calc || ((stored xor comp) and 0xFFFF_FFFFL) != 0xFFFF_FFFFL || (preNormalizedSelf && d in selfCovering)) {
+                overlapsForbidden(d.tableOffset + 8, d.tableOffset + 15, forbiddenRanges)?.let { ov ->
+                    throw ChecksumTableOverlapException(
+                        "Refusing to modify MED17 sum16LE descriptor at 0x${(d.tableOffset + 8).toString(16)}: overlaps calibration table range 0x${ov.first.toString(16)}..0x${ov.last.toString(16)}"
+                    )
+                }
                 writeU32Le(out, d.tableOffset + 8, calc)
                 writeU32Le(out, d.tableOffset + 12, calc.inv() and 0xFFFF_FFFFL)
                 fixedCount++
@@ -472,13 +626,25 @@ object Med17Checksum {
         }
 
         // Pass 3: Mode 09 CVN closed-form 32x32 GF(2) solve using sum16LE-invariant (x, ~x) pair.
-        var cvnSolved = targetCvn == null
+        var cvnSolved = false
         if (targetCvn != null && cvnCfg != null) {
             val curCvn = calculateCvn(out, cvnCfg)
             if (curCvn == targetCvn) {
                 cvnSolved = true
             } else if (cvnPairSlot != null) {
                 cvnSolved = solveCvnComplementPair(out, cvnCfg, targetCvn, cvnPairSlot)
+                if (!cvnSolved) {
+                    // Restore original slot bytes and recompute any covering sum16LE descriptors so no stray pair remains.
+                    writeU32Le(out, cvnPairSlot, savedCvnSlot0)
+                    writeU32Le(out, cvnPairSlot + 4, savedCvnSlot1)
+                    for (d in regularSum16 + selfCovering) {
+                        if (!d.isSentinel && cvnPairSlot + 7 >= d.rangeStart && cvnPairSlot <= d.rangeEndInclusive) {
+                            val calc = calculateSum16Le(out, d.rangeStart, d.rangeEndInclusive)
+                            writeU32Le(out, d.tableOffset + 8, calc)
+                            writeU32Le(out, d.tableOffset + 12, calc.inv() and 0xFFFF_FFFFL)
+                        }
+                    }
+                }
             }
         }
 
@@ -497,6 +663,11 @@ object Med17Checksum {
                 val target = cs.expected.inv() and 0xFFFF_FFFFL
                 val current = calculateSweCrc32(out, startOff, endOff, cs.seed)
                 if (current != target) {
+                    overlapsForbidden(adjustOff, adjustOff + 3, forbiddenRanges)?.let { ov ->
+                        throw ChecksumTableOverlapException(
+                            "Refusing to modify MED17 SWE CRC32 dCSAdjust at 0x${adjustOff.toString(16)}: overlaps calibration table range 0x${ov.first.toString(16)}..0x${ov.last.toString(16)}"
+                        )
+                    }
                     val patch = solveSweCrc32Patch(out, startOff, endOff, adjustOff, cs.seed, target)
                         ?: throw IllegalArgumentException("GF(2) CRC32 solver found no solution for ${blk.name}")
                     writeU32Le(out, adjustOff, patch)
@@ -508,12 +679,18 @@ object Med17Checksum {
         // Mandatory full re-verification (fail closed if any layer did not converge).
         val after = verify(out)
         require(after.allValid) {
-            "MED17 post-fix verification failed (${after.invalidBlocks}/${after.totalBlocks} blocks invalid):\n${after.formatSummary()}"
+            "MED17 post-fix verification failed (${after.invalidBlocks}/${after.totalBlocks} blocks invalid)"
         }
 
         var modifiedBytes = 0
         for (i in bytes.indices) {
             if (bytes[i] != out[i]) modifiedBytes++
+        }
+
+        val cvnMatches = if (targetCvn != null) {
+            after.cvnInfo?.cvn == targetCvn && cvnSolved
+        } else {
+            before.cvnInfo != null && after.cvnInfo?.cvn == before.cvnInfo.cvn
         }
 
         return Med17ChecksumFixResult(
@@ -522,7 +699,7 @@ object Med17Checksum {
             after = after,
             fixedBlocks = maxOf(fixedCount, before.invalidBlocks),
             bytesModified = modifiedBytes,
-            cvnPreserved = targetCvn == null || (after.cvnInfo?.cvn == targetCvn && cvnSolved),
+            cvnPreserved = cvnMatches,
         )
     }
 
@@ -759,22 +936,50 @@ object Med17Checksum {
         )
     }
 
+    private data class Sum16Candidate(
+        val entry: RawSum16Entry,
+        val c32: Long,
+        val hasValidComplement: Boolean,
+    )
+
     private fun discoverRawSum16Descriptors(bytes: ByteArray, blocks: List<RawSweBlock>): List<RawSum16Entry> {
         val all = mutableListOf<RawSum16Entry>()
         var off = 0
-        val limit = bytes.size - 64
+        val limit = bytes.size - 96
         while (off <= limit) {
-            val first = parseSum16Candidate(bytes, off, blocks)
+            val first = parseSum16StructuralCandidate(bytes, off, blocks, prevEndInclusive = null)
             if (first != null) {
-                val run = mutableListOf<Pair<RawSum16Entry, Long>>()
+                val run = mutableListOf<Sum16Candidate>()
                 var cur = off
+                var prevEnd: Int? = null
                 while (cur + 16 <= bytes.size) {
-                    val parsed = parseSum16Candidate(bytes, cur, blocks) ?: break
+                    val parsed = parseSum16StructuralCandidate(bytes, cur, blocks, prevEnd) ?: break
+                    // Accept an entry with a damaged complement word only if it is contiguous with the
+                    // previous entry in the table, or is the leading entry followed immediately by a valid-complement entry.
+                    if (!parsed.hasValidComplement) {
+                        val contiguousWithPrev = prevEnd != null && parsed.entry.rangeStart == prevEnd + 1
+                        val followedByValid = cur + 32 <= bytes.size &&
+                            parseSum16StructuralCandidate(bytes, cur + 16, blocks, parsed.entry.rangeEndInclusive)
+                                ?.let { next -> next.hasValidComplement && next.entry.rangeStart == parsed.entry.rangeEndInclusive + 1 } == true
+                        if (!contiguousWithPrev && !followedByValid) break
+                    }
                     run += parsed
+                    prevEnd = parsed.entry.rangeEndInclusive
                     cur += 16
                 }
-                if (run.size >= 6 && run.any { (_, c32) -> c32 != 0L && c32 != MAGIC_EXPECTED }) {
-                    all += run.map { it.first }
+                while (run.isNotEmpty() && !run.last().hasValidComplement &&
+                    (run.size < 2 || run.last().entry.rangeStart != run[run.size - 2].entry.rangeEndInclusive + 1)
+                ) {
+                    run.removeAt(run.lastIndex)
+                    cur -= 16
+                }
+                val validComplements = run.count { it.hasValidComplement }
+                if (
+                    run.size >= 6 &&
+                    validComplements >= 4 &&
+                    run.any { it.hasValidComplement && it.c32 != 0L && it.c32 != MAGIC_EXPECTED }
+                ) {
+                    all += run.map { it.entry }
                     off = cur
                     continue
                 }
@@ -784,28 +989,34 @@ object Med17Checksum {
         return all
     }
 
-    private fun parseSum16Candidate(
+    private fun parseSum16StructuralCandidate(
         bytes: ByteArray,
         offset: Int,
         blocks: List<RawSweBlock>,
-    ): Pair<RawSum16Entry, Long>? {
-        val c32 = readU32Le(bytes, offset + 8)
-        val ic32 = readU32Le(bytes, offset + 12)
-        if (((c32 xor ic32) and 0xFFFF_FFFFL) != 0xFFFF_FFFFL) return null
+        prevEndInclusive: Int?,
+    ): Sum16Candidate? {
         val sMem = readU32Le(bytes, offset)
         val eMem = readU32Le(bytes, offset + 4)
         if (!isFlashAddr(sMem) || !isFlashAddr(eMem)) return null
         val fs = flashAddrToFileOffset(sMem, blocks, bytes.size) ?: return null
         val fe = flashAddrToFileOffset(eMem, blocks, bytes.size) ?: return null
-        if (fs >= fe) return null
-        val isSentinel = c32 == MAGIC_EXPECTED
+        if (fs >= fe || (fe - fs + 1) < 64) return null
+        val c32 = readU32Le(bytes, offset + 8)
+        val ic32 = readU32Le(bytes, offset + 12)
+        val hasValidComplement = ((c32 xor ic32) and 0xFFFF_FFFFL) == 0xFFFF_FFFFL
+        val isSentinel = hasValidComplement && c32 == MAGIC_EXPECTED
         if (!isSentinel && ((fe - fs + 1) and 1) != 0) return null
-        return RawSum16Entry(
-            tableOffset = offset,
-            rangeStart = fs,
-            rangeEndInclusive = fe,
-            isSentinel = isSentinel,
-        ) to c32
+        if (!hasValidComplement && prevEndInclusive != null && fs < prevEndInclusive) return null
+        return Sum16Candidate(
+            entry = RawSum16Entry(
+                tableOffset = offset,
+                rangeStart = fs,
+                rangeEndInclusive = fe,
+                isSentinel = isSentinel,
+            ),
+            c32 = c32,
+            hasValidComplement = hasValidComplement,
+        )
     }
 
     private fun discoverCvnConfig(bytes: ByteArray, blocks: List<RawSweBlock>): RawCvnConfig? {
@@ -870,29 +1081,53 @@ object Med17Checksum {
         reference: ByteArray,
         cvnCfg: RawCvnConfig,
         sum16Descriptors: List<RawSum16Entry>,
+        forbiddenRanges: List<IntRange>,
     ): Int? {
-        val blkEnd = cvnCfg.datasetWocsEndInclusive + 4
-        var slot = ((blkEnd and -16) - 0x10)
-        val minBound = cvnCfg.datasetStart + 0x40
-        while (slot >= minBound) {
-            if (slot + 8 <= working.size && slot + 8 <= reference.size) {
-                val ref0 = readU32Le(reference, slot)
-                val ref1 = readU32Le(reference, slot + 4)
-                val cur0 = readU32Le(working, slot)
-                val cur1 = readU32Le(working, slot + 4)
-                val bothErasedAndUntouched = ref0 in ERASED_DWORDS && ref1 in ERASED_DWORDS && cur0 == ref0 && cur1 == ref1
-                val insideOneCvnRegion = cvnCfg.regions.any { slot >= it.fileStart && (slot + 7) <= it.fileEndInclusive }
-                // Any sum16LE descriptor touching either dword must cover both dwords so (x, ~x) stays sum-invariant.
-                val sum16Clean = sum16Descriptors.all { d ->
-                    d.isSentinel ||
-                        (slot + 7 < d.rangeStart || slot > d.rangeEndInclusive) ||
-                        (slot >= d.rangeStart && slot + 7 <= d.rangeEndInclusive)
-                }
-                if (bothErasedAndUntouched && insideOneCvnRegion && sum16Clean) {
-                    return slot
-                }
+        val tailWindow = trailingCvnSlotWindow(working, cvnCfg.datasetStart, cvnCfg.datasetWocsEndInclusive)
+            ?: return null
+        val topSlot = tailWindow.last - 7
+        val minBound = tailWindow.first
+
+        fun isEligibleSlot(slot: Int, requireActiveComplement: Boolean): Boolean {
+            if (slot + 8 > working.size || slot + 8 > reference.size) return false
+            if (overlapsForbidden(slot, slot + 7, forbiddenRanges) != null) return false
+            val insideOneCvnRegion = cvnCfg.regions.any { slot >= it.fileStart && (slot + 7) <= it.fileEndInclusive }
+            if (!insideOneCvnRegion) return false
+            val sum16Clean = sum16Descriptors.all { d ->
+                d.isSentinel ||
+                    (slot + 7 < d.rangeStart || slot > d.rangeEndInclusive) ||
+                    (slot >= d.rangeStart && slot + 7 <= d.rangeEndInclusive)
             }
-            slot -= 4
+            if (!sum16Clean) return false
+
+            val ref0 = readU32Le(reference, slot)
+            val ref1 = readU32Le(reference, slot + 4)
+            val cur0 = readU32Le(working, slot)
+            val cur1 = readU32Le(working, slot + 4)
+            val refErased = ref0 in ERASED_DWORDS && ref1 in ERASED_DWORDS
+            val refComplement = ((ref0 xor ref1) and 0xFFFF_FFFFL) == 0xFFFF_FFFFL
+            val curComplement = ((cur0 xor cur1) and 0xFFFF_FFFFL) == 0xFFFF_FFFFL
+            return if (requireActiveComplement) {
+                // Reuse an already-active (x, ~x) CVN compensation slot written by a prior edit
+                // (excluding stock 0x00000000/0x00000000 or 0xFFFFFFFF/0xFFFFFFFF pairs, which have xor == 0).
+                curComplement && ((cur0 == ref0 && cur1 == ref1 && refComplement) || refErased)
+            } else {
+                refErased && cur0 == ref0 && cur1 == ref1
+            }
+        }
+
+        // First reuse any already-active (x, ~x) CVN pair in the trailing window so 1..N sequential
+        // map writes always update the exact same 8-byte slot in place without consuming additional bytes.
+        var slot = topSlot
+        while (slot >= minBound) {
+            if (isEligibleSlot(slot, requireActiveComplement = true)) return slot
+            slot -= 8
+        }
+        // Otherwise (first edit on a clean stock BIN), allocate the top-most erased 8-byte slot.
+        slot = topSlot
+        while (slot >= minBound) {
+            if (isEligibleSlot(slot, requireActiveComplement = false)) return slot
+            slot -= 8
         }
         return null
     }
@@ -912,7 +1147,7 @@ object Med17Checksum {
         return crc.toLong() and 0xFFFF_FFFFL
     }
 
-    internal fun calculateAdd32(bytes: ByteArray, start: Int, endInclusive: Int, seed: Long): Long {
+    fun calculateAdd32(bytes: ByteArray, start: Int, endInclusive: Int, seed: Long): Long {
         var sum = seed and 0xFFFF_FFFFL
         var pos = start
         while (pos + 3 <= endInclusive) {
@@ -927,7 +1162,7 @@ object Med17Checksum {
      * the final 16-bit word is shifted left by 16 bits so the last 32-bit dword contributes its
      * exact 32-bit integer value (`lo16 + (hi16 << 16)`).
      */
-    internal fun calculateAdd16(bytes: ByteArray, start: Int, endInclusive: Int, seed: Long): Long {
+    fun calculateAdd16(bytes: ByteArray, start: Int, endInclusive: Int, seed: Long): Long {
         var sum = seed and 0xFFFF_FFFFL
         var pos = start
         while (pos <= endInclusive - 2) {
@@ -938,7 +1173,7 @@ object Med17Checksum {
         return (sum + (finalWord shl 16)) and 0xFFFF_FFFFL
     }
 
-    internal fun calculateSum16Le(bytes: ByteArray, start: Int, endInclusive: Int): Long {
+    fun calculateSum16Le(bytes: ByteArray, start: Int, endInclusive: Int): Long {
         var sum = 0L
         var pos = start
         while (pos + 1 <= endInclusive) {

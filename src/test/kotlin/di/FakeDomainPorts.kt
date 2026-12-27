@@ -367,6 +367,18 @@ class FakeBinWriteGateway(
 
     override fun storedValue(axis: AxisDefinition, value: Double): Double =
         storedValueResolver(axis, value)
+
+    override fun fixMe7ChecksumFile(inputFile: File, outputFile: File): domain.model.me7.Me7Checksum.Me7ChecksumFixResult =
+        domain.model.me7.Me7Checksum.fixFile(inputFile, outputFile).also { _commitCount.update { c -> c + 1 } }
+
+    override fun fixMed17ChecksumFile(
+        inputFile: File,
+        outputFile: File,
+        referenceFile: File?,
+    ): domain.model.med17.Med17Checksum.Med17ChecksumFixResult =
+        data.writer.BinWriter.fixMed17ChecksumFile(inputFile, outputFile, referenceFile).also {
+            _commitCount.update { c -> c + 1 }
+        }
 }
 
 /** Pure in-memory [CarSettingsRepository] fake (zero `java.util.prefs`). */

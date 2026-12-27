@@ -6,7 +6,6 @@ import data.project.draft.DraftCar
 import data.project.draft.DraftRevision
 import data.project.draft.DraftState
 import data.project.draft.WriteTarget
-import data.writer.BinWriter
 import domain.model.me7.Me7Checksum
 import domain.model.med17.Med17Checksum
 import kotlinx.coroutines.flow.StateFlow
@@ -127,11 +126,5 @@ interface DraftRepository {
         }.getOrNull()
     }
 
-    fun fixNativeChecksum(binFile: File, car: DraftCar? = null) {
-        if (Med17Checksum.isFullFlashFile(binFile)) {
-            BinWriter.fixMed17ChecksumFile(binFile)
-        } else {
-            fixMe7Checksum(binFile)
-        }
-    }
+    fun fixNativeChecksum(binFile: File, car: DraftCar? = null)
 }
