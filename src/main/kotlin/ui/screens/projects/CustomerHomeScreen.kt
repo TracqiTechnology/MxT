@@ -136,7 +136,6 @@ fun CustomerHomeScreen(navState: NavigationState) {
             for (family in familyOrder.filter { f -> cars.any { it.family == f } }) {
                 Kicker(
                     family.shortName, Modifier.testTag("customer-home-family-${family.name}"),
-                    trailing = { TierChip(family) },
                 )
                 CarGrid(
                     cars.filter { it.family == family },

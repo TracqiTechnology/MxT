@@ -1,6 +1,6 @@
 # MED9 Tuning Workflow
 
-> **Status:** Alpha. MED9 is badged ALPHA in the app (`EcuPlatform.MED9`). Verify every output against your own reference before you write it.
+> Verify every output against your own reference before you write it.
 > **Scope:** Bosch MED9.1 on the VW/Audi EA113 2.0 TFSI (Golf V GTI, A3 2.0T, Leon FR and related). The bundled profile is *VW Golf V GTI 2.0 TFSI — MED9.1* (AXX/BWA, K03).
 > **Source of truth:** the MxT code. `CalibrationTab`, `ToolsTab` and `EcuPlatform` decide what MED9 shows; where this guide and the code disagree, the code is right and this guide is the bug.
 > **Related:** [README](../../README.md#how-med9-works-direct-injection-me7) for the platform background, the [ME7](../../documentation/me7-calibration-guide.md) and [MED17](../../documentation/med17-calibration-guide.md) calibration guides for the tools MED9 shares with them, and [A2L → ECU Pipeline](../a2l-ecu-pipeline.md).

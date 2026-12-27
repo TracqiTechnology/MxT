@@ -33,7 +33,7 @@ DOCS = ["README.md", "docs", "documentation", "technical"]
 TEST_CAPTURES = (
     "narrow/", "components/", "logs/", "draft/",
     "configuration_required.png", "optimizer_me7_kfurl_assigned.png", "optimizer_me7_kfurl_twice.png",
-    "dialogs/alpha_beta_disclaimer.png", "dialogs/eula.png", "dialogs/map_picker.png",
+    "dialogs/eula.png", "dialogs/map_picker.png",
     "dialogs/write_confirmation_plain.png", "dialogs/write_status.png",
 )
 # Pictures that are not screenshots of the app.

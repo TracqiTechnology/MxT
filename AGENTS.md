@@ -1,7 +1,7 @@
 # MxT
 
 MxT is a Compose Desktop (Kotlin, JDK 17) calibration and log-analysis tool for Bosch ECUs. Platforms:
-ME7 (stable), MED17 (beta), Motronic 3.8x-5.9x and MED9 (alpha). It reads TunerPro XDF definitions with
+ME7, MED17, Motronic 3.8x-5.9x and MED9. It reads TunerPro XDF definitions with
 BIN files and WinOLS KP files.
 
 ## Doc map

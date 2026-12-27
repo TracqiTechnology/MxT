@@ -1,6 +1,6 @@
 package ui.screens.a2lecu
 
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.onNodeWithTag
@@ -134,11 +134,13 @@ class A2lToEcuPageTest : ReplayTestBase() {
     }
 
     @Test
-    fun `the page says the maker is ALPHA`() {
+    fun `the maker opens without a feature maturity label`() {
         run(FakeA2lTools(), FakeFileChooser()) {
             press("logger-edit-signals")
             press("logger-ecu-from-a2l")
-            assertTrue(onAllNodesWithText("ALPHA").fetchSemanticsNodes().isNotEmpty(), "the ALPHA badge")
+            onNodeWithTag("a2l-ecu-page").assertExists()
+            onNodeWithText("Alpha", ignoreCase = true, useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithText("Beta", ignoreCase = true, useUnmergedTree = true).assertDoesNotExist()
         }
     }
 }

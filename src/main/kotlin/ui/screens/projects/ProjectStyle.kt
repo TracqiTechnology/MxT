@@ -21,8 +21,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import data.model.EcuPlatform
-import ui.components.StabilityBadge
 import ui.theme.TqTheme
 
 /**
@@ -79,12 +77,6 @@ object ProjectType {
     @Composable fun small(): TextStyle = TqTheme.typography.bodySmall
     /** A file name, a path, a meta line. */
     @Composable fun mono(): TextStyle = TqTheme.typography.monoNumbers
-}
-
-/** The family's stability tier (nothing for Stable). */
-@Composable
-fun TierChip(family: EcuPlatform, modifier: Modifier = Modifier) {
-    StabilityBadge(family.stability, modifier, compact = true)
 }
 
 @Composable

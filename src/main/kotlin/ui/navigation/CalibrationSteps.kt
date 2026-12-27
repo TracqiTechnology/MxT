@@ -1,6 +1,5 @@
 package ui.navigation
 
-import data.model.StabilityLevel
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import ecu.api.EcuWorkflowDescriptor
@@ -46,16 +45,6 @@ val CalibrationStepId.label: String
         CalibrationStepId.THROTTLE_HANDOFF -> "Throttle Handoff"
         CalibrationStepId.BOOST_CONTROL -> "Boost Control"
         CalibrationStepId.INTAKE_TEMP -> "Intake Temp"
-    }
-
-/** Feature stability badge shown on a calibration step tab. */
-val CalibrationStepId.stability: StabilityLevel
-    get() = when (this) {
-        CalibrationStepId.PFI_SHARE,
-        CalibrationStepId.FUEL_TRIM,
-        CalibrationStepId.INTAKE_TEMP,
-        CalibrationStepId.MAP_SENSOR -> StabilityLevel.BETA
-        else -> StabilityLevel.STABLE
     }
 
 /** Returns the group that lists [step] in this workflow, or null if the family does not list it. */

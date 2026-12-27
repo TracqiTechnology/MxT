@@ -24,7 +24,6 @@ import domain.port.ProjectWorkspaceRepository
 import domain.port.RecordingCoordinator
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import ui.components.AlphaBetaDisclaimer
 import ui.components.AwtFileChooser
 import ui.components.EulaDialog
 import ui.components.LocalFileChooser
@@ -125,35 +124,6 @@ fun main(args: Array<String>) {
                             eulaAccepted = true
                         },
                         onDecline = { closeAndExit() },
-                    )
-                }
-            }
-            return@application
-        }
-
-        var disclaimerAccepted by remember { mutableStateOf(uiPrefs.disclaimerAccepted) }
-
-        if (!disclaimerAccepted) {
-            val disclaimerSize = remember { WindowSizing.initialSize(800, 700) }
-            Window(
-                onCloseRequest = { closeAndExit() },
-                title = "TracQi MxT — Feature Stability",
-                icon = appIcon,
-                state = rememberWindowState(
-                    size = disclaimerSize,
-                    position = WindowPosition.Aligned(Alignment.Center),
-                ),
-            ) {
-                MxTTheme {
-                    AlphaBetaDisclaimer(
-                        onAccept = {
-                            uiPrefs.disclaimerAccepted = true
-                            disclaimerAccepted = true
-                        },
-                        onStickToME7 = {
-                            uiPrefs.disclaimerAccepted = true
-                            disclaimerAccepted = true
-                        },
                     )
                 }
             }

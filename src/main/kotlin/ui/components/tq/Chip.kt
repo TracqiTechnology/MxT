@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ui.theme.TqTheme
 
-/** Chip meaning: success ("Stable"), warning ("Beta"), error ("Alpha"), info, or neutral. */
+/** Chip meaning: success, warning, error, information, or neutral. */
 enum class ChipKind { Ok, Warn, Bad, Info, Neutral }
 
 /**
