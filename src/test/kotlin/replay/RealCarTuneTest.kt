@@ -1129,7 +1129,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 press(prefix)
                 if (byTag(Regex("$prefix-calculated-cell-(\\d+)-(\\d+)")).isEmpty()) return@mapNotNull null
                 val was = cells("$prefix-original")
-                val table = proof.shownTable(projectFixture!!.findMap(CalibrationMapSlot.valueOf("KFLDR${q.uppercase()}"))!!.first.tableName, before, was)
+                val slotName = "KFLDR${q.uppercase()}"
+                val table = proof.shownTable(projectFixture!!.findMap(CalibrationMapSlot.valueOf(slotName))?.first?.tableName ?: slotName, before, was)
                 table to cells("$prefix-calculated")
             }
             val write = hasClickAction() and isEnabled() and hasText("Write", substring = true) and
