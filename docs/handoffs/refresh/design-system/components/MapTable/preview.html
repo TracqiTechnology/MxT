@@ -1,0 +1,46 @@
+<!-- @dsCard group="Data" height=420 width=1000 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>MapTable</title></head>
+<body>
+<div id="root" class="mx-pad mx-stack" style="gap:16px">
+  <div class="mx-top">
+    <div class="mx-subtabs" role="radiogroup" aria-label="Fuel Trim views">
+      <a class="mx-subtab" role="radio" href="#" data-v="proposed" aria-checked="true">Proposed</a><a class="mx-subtab" role="radio" href="#" data-v="now" aria-checked="false">In R5</a><a class="mx-subtab" role="radio" href="#" data-v="change" aria-checked="false">Change</a><a class="mx-subtab" role="radio" href="#" data-v="samples" aria-checked="false">Samples</a>
+    </div>
+    <div class="mx-top-end"><button class="mx-logs"><span>6 logs from R5</span><svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></div>
+  </div>
+  <section class="mx-plate" style="padding:20px 22px">
+    <div class="mx-map-head"><span class="mx-kicker" id="title">Fuel mass correction · map switches 0, 2</span><span class="mx-m mx-meta" style="font-size:11.5px" id="note">Proposed</span></div>
+    <div class="mx-map-scroll"><table class="mx-map" id="map"></table></div>
+  </section>
+</div>
+<script>
+var XS = [10, 20, 30, 40, 50, 60, 75, 90, 105, 120, 140, 160, 180, 200], YS = [750, 1000, 1250, 1500, 1750, 2000, 2500, 3000];
+// invented values: what the revision holds, how many rows the logs have per cell, and the correction where there are enough
+var now = function (r, c) { return 1 + 0.05 * Math.sin(c / 3.1 + r / 2.3) + 0.012 * (MxT.hash(r, c, 1) - 0.5); };
+var count = function (r, c) { var h = MxT.hash(r, c, 2); return h < 0.22 ? null : Math.round(4 + h * h * 80); };
+var change = function (r, c) { var n = count(r, c), d = (MxT.hash(r, c, 3) - 0.5) * 16; return n >= 30 && Math.abs(d) > 5 ? Math.round(d * 10) / 10 : 0; };
+var tally = { fix: 0, ok: 0, few: 0 };
+YS.forEach(function (_, r) { XS.forEach(function (_, c) { var n = count(r, c) || 0; if (change(r, c)) tally.fix++; else if (n >= 30) tally.ok++; else tally.few++; }); });
+var map = document.getElementById('map'), note = document.getElementById('note');
+function show(v) {
+  var ring = function (r, c) { return !!change(r, c); };
+  map.className = 'mx-map' + (v === 'samples' ? ' is-narrow' : '');
+  if (v === 'proposed') MxT.mapTable(map, { corner: 'rpm \\ load', xs: XS, ys: YS, dp: 3, cell: function (r, c) { return now(r, c) * (1 + change(r, c) / 100); }, ring: ring });
+  if (v === 'now') MxT.mapTable(map, { corner: 'rpm \\ load', xs: XS, ys: YS, dp: 3, cell: now });
+  if (v === 'change') MxT.mapTable(map, { corner: 'rpm \\ load', xs: XS, ys: YS, dp: 1, view: 'change', cell: change });
+  if (v === 'samples') MxT.mapTable(map, { corner: 'rpm \\ load', xs: XS, ys: YS, view: 'count', cell: count, ring: ring });
+  note.textContent = { proposed: 'Proposed', now: 'In R5', change: 'Change · %', samples: 'Corrected ' + tally.fix + ' · Within 3 % ' + tally.ok + ' · Too few ' + tally.few }[v];
+}
+document.querySelectorAll('.mx-subtab').forEach(function (a) {
+  a.addEventListener('click', function (e) {
+    e.preventDefault();
+    document.querySelectorAll('.mx-subtab').forEach(function (o) { o.setAttribute('aria-checked', String(o === a)); });
+    show(a.getAttribute('data-v'));
+  });
+});
+show('proposed');
+</script>
+</body>
+</html>
