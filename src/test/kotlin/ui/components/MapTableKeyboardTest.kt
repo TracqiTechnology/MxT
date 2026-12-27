@@ -1,6 +1,7 @@
 package ui.components
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -13,6 +14,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasAnyAncestor
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import domain.math.map.Map3d
 import ui.theme.MxTTheme
 import kotlin.test.Test
@@ -198,4 +201,36 @@ class MapTableKeyboardTest {
         press(Key.Tab)
         assertEquals("after", focus())
     }
+    @Test
+    fun `arrows bring the marked cell into view in a scrollable table and Tab leaves`() = runComposeUiTest {
+        setContent {
+            MxTTheme {
+                Column {
+                    BasicTextField("a", {}, Modifier.testTag("before"), singleLine = true)
+                    MapTable(
+                        map = Map3d(
+                            arrayOf(1000.0, 2000.0, 3000.0),
+                            arrayOf(50.0, 60.0),
+                            arrayOf(arrayOf(10.0, 20.0, 30.0), arrayOf(40.0, 50.0, 60.0)),
+                        ),
+                        modifier = Modifier.width(150.dp),
+                        testTagPrefix = "edit",
+                    )
+                    BasicTextField("b", {}, Modifier.testTag("after"), singleLine = true)
+                }
+            }
+        }
+        enter("before")
+        press(Key.Tab)
+        press(Key.DirectionDown)
+        press(Key.DirectionRight)
+        press(Key.DirectionRight)
+        val last = onNodeWithTag("edit-cell-1-2").assertIsSelected().fetchSemanticsNode()
+        assertEquals(last.size.width.toFloat(), last.boundsInRoot.width, 1f, "the marked cell is fully in view")
+        press(Key.Tab)
+        assertEquals("after", focus())
+        shiftTab()
+        assertEquals("edit-root", focus())
+    }
+
 }

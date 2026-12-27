@@ -19,6 +19,7 @@ import ui.theme.MxTTheme
 import ui.theme.TqTheme
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -66,8 +67,10 @@ class DraftDefinitionContextTest {
                         it(layout)
                     }
                     val text = layout.single()
-                    assertFalse(text.hasVisualOverflow)
+                    assertEquals(1, text.lineCount)
+                    assertEquals("Stock definition · DS1 binary".length, text.getLineEnd(0, visibleEnd = true))
                     assertTrue(text.multiParagraph.maxIntrinsicWidth <= text.size.width + 1f)
+                    assertTrue(text.multiParagraph.height <= text.size.height + 1f)
                 }
             }
         }
