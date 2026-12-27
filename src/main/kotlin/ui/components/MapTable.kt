@@ -240,20 +240,28 @@ fun MapTable(
     fun commitEdit() {
         val committedRow = editingRow
         val committedCol = editingCol
-        if (editingRow >= 0 && editingCol >= 0) {
+        if (committedRow < 0 || committedCol < 0) return
+        if (didType) {
             val newVal = editText.parseDecimalOrNull()
             if (newVal != null) {
                 val newZAxis = Array(rowCount) { r -> Array(colCount) { c -> zAxis[r][c] } }
-                newZAxis[editingRow][editingCol] = newVal
+                newZAxis[committedRow][committedCol] = newVal
                 validationError = null
                 notifyChanged(newZAxis)
-                if (didType) onCellsCommitted?.invoke(listOf(MapCellCommit(committedRow, committedCol, newVal)))
+                onCellsCommitted?.invoke(listOf(MapCellCommit(committedRow, committedCol, newVal)))
             } else {
                 validationError = "Map values must be finite numbers"
             }
-            editingRow = -1
-            editingCol = -1
         }
+        editingRow = -1
+        editingCol = -1
+    }
+
+    fun focusTable() {
+        // Transferring focus from the editor briefly reports a loss of focus on the table.
+        val wasClickedIn = clickedIn
+        tableFocusRequester.requestFocus()
+        if (hasFocus) clickedIn = wasClickedIn
     }
 
     fun handleTab(back: Boolean) {
@@ -262,7 +270,7 @@ fun MapTable(
         val walks = clickedIn && !back && index in 0 until rowCount * colCount - 1
         commitEdit()
         // Forward exit starts after the editor. Moving the focus to the table first would Tab back into it.
-        if (editing && (walks || back)) tableFocusRequester.requestFocus()
+        if (editing && (walks || back)) focusTable()
         if (walks) {
             val next = index + 1
             selectCell(next / colCount, next % colCount)
@@ -278,7 +286,7 @@ fun MapTable(
             Key.Enter, Key.NumPadEnter -> {
                 if (editing) {
                     commitEdit()
-                    tableFocusRequester.requestFocus()
+                    focusTable()
                 } else if (editable && selectedRow >= 0) {
                     openEditor(selectedRow, selectedCol)
                 }
@@ -287,7 +295,7 @@ fun MapTable(
                 if (!editing) return false
                 editingRow = -1
                 editingCol = -1
-                tableFocusRequester.requestFocus()
+                focusTable()
             }
             else -> {
                 if (editing || selectedRow < 0) return false
@@ -520,7 +528,7 @@ fun MapTable(
                                             } else {
                                                 commitEdit()
                                                 selectCell(r, c)
-                                                tableFocusRequester.requestFocus()
+                                                focusTable()
                                             }
                                         },
                                     contentAlignment = Alignment.Center

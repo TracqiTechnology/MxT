@@ -167,6 +167,50 @@ class MapTableKeyboardTest {
     }
 
     @Test
+    fun `after a click Tab keeps walking after cell editors close`() = tables {
+        enter("edit-cell-0-0")
+        enter("edit-cell-0-0")
+        onNode(editor).performTextReplacement("15")
+        press(Key.Tab)
+        assertEquals("edit-root" to listOf(1), focus() to marked("edit"))
+
+        press(Key.Enter)
+        onNode(editor).performTextReplacement("25")
+        press(Key.Tab)
+        assertEquals("edit-root" to listOf(2), focus() to marked("edit"))
+        press(Key.Enter)
+        onNode(editor).performTextReplacement("35")
+        press(Key.Tab)
+        assertEquals("read-root", focus())
+
+        enter("edit-cell-0-0")
+        press(Key.Enter)
+        onNode(editor).performTextReplacement("51")
+        press(Key.Escape)
+        onAllNodes(editor).assertCountEquals(0)
+        press(Key.Tab)
+        assertEquals("edit-root" to listOf(1), focus() to marked("edit"))
+
+        press(Key.Enter)
+        onNode(editor).performTextReplacement("26")
+        press(Key.Enter)
+        onAllNodes(editor).assertCountEquals(0)
+        press(Key.Tab)
+        assertEquals("edit-root" to listOf(2), focus() to marked("edit"))
+        press(Key.Tab)
+        assertEquals("read-root", focus())
+        assertEquals(
+            listOf(
+                listOf(15.0, 20.0, 30.0),
+                listOf(10.0, 25.0, 30.0),
+                listOf(10.0, 20.0, 35.0),
+                listOf(10.0, 26.0, 30.0),
+            ),
+            written,
+        )
+    }
+
+    @Test
     fun `after a click Shift+Tab leaves the table`() = tables {
         enter("edit-cell-0-1")
         shiftTab()
