@@ -100,6 +100,9 @@ class Wave4AViewModelTest {
             assertEquals(1, writer.writtenBatches.size)
             assertEquals(listOf("DSLGRAD", "DSLOFS"), writer.writtenBatches.single().second.map { it.first.tableName })
 
+            // LDRXN is written on Boost Request, so Limit Maps offers no editor for it.
+            assertFalse(Me7MapSpec.LDRXN in vm.uiState.value.protectionEditor.specs)
+
             // Protection editor: select LDRQ0DY, scale by 1.10, and write Z-only
             vm.selectSpec(isFuelingGroup = false, spec = Me7MapSpec.LDRQ0DY)
             vm.updateScaleFactorText(isFuelingGroup = false, text = "1.10")
