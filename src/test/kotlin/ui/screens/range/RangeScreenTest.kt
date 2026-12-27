@@ -74,12 +74,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.Dispatchers
+import org.junit.jupiter.api.Timeout
 import org.koin.dsl.module
 import support.nodeText
 import support.onAllNodesWithTagExists
 import ui.theme.MxTTheme
 import java.io.File
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -92,6 +94,8 @@ import kotlin.test.assertTrue
  * counts, and compared with what the page showed.
  */
 @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+// A test that hangs fails by name with its stack, and does not hold up the whole suite.
+@Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class RangeScreenTest {
 
     private val bin = RangeSyntheticBin()
