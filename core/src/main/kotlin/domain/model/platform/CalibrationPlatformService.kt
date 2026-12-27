@@ -6,6 +6,7 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.MapAssignment
 import domain.model.CalibrationDefaults as Threshold
+import domain.model.me7.Me7ProtectionMaps
 import domain.model.med17.Med17Checksum
 import domain.model.platform.CalibrationPlatform.CANNOT_TELL
 import domain.model.platform.CalibrationPlatform.FITS_BOTH
@@ -48,7 +49,8 @@ object CalibrationPlatformService {
             when (family) {
                 EcuPlatform.ME7 -> {
                     val pressure = definitions.filter {
-                        me7Symbol(it) != null && it.zAxis.sizeBits == 16 && !it.zAxis.isFloat && !it.zAxis.isVirtual
+                        me7Symbol(it) != null && !Me7ProtectionMaps.isAxisOrPointerTable(it) &&
+                            it.zAxis.sizeBits == 16 && !it.zAxis.isFloat && !it.zAxis.isVirtual
                     }
                     if (pressure.isEmpty()) CANNOT_TELL else {
                         val dslgrad = definitions.filter { it.tableName.trim().equals("DSLGRAD", ignoreCase = true) ||

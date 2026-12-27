@@ -494,7 +494,13 @@ class ProjectStore(val root: File) {
         ProjectPlatforms.resolve(car, revisionBin(car.id, revision.number), revision, car.definitionFor(revision.number))
 
     fun platformOfDraft(car: Car, bin: File, definitionId: String?): ResolvedProjectPlatform =
-        ProjectPlatforms.resolve(car, bin, entry = car.effectiveLibrary().firstOrNull { it.id == definitionId })
+        ProjectPlatforms.resolve(car, bin, entry = draftDefinition(car, definitionId))
+
+    internal fun cachedDraftHack5120(car: Car, bin: File, definitionId: String?): Boolean? =
+        ProjectPlatforms.cachedHack5120(car, bin, entry = draftDefinition(car, definitionId))
+
+    private fun draftDefinition(car: Car, definitionId: String?): DefinitionEntry? =
+        car.effectiveLibrary().firstOrNull { it.id == definitionId }
 
     /** 5120-hack mode of [file], a BIN or a log of [car]. */
     fun hack5120Of(car: Car, file: File): Boolean? {

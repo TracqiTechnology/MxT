@@ -62,6 +62,60 @@ class PlatformContextReplayTest {
     }
 
     @Test
+    fun `the draft scale waits for background reads when open, written, or paused`() {
+        val dispatchers = GatedDispatchers(gateDefault = false)
+        TestCarFixture(dispatchers = dispatchers).use { fixture ->
+            dispatchers.gate.hold()
+            try {
+                val xdf = definition.copyTo(File(directory, "draft.xdf"))
+                val opened = fixture.openCar(bin = stock, xdf = xdf, openDraft = true, awaitParse = false, awaitDefinitions = false)
+                val draft = assertNotNull(opened.draft).binFile
+                converted.copyTo(draft, overwrite = true)
+
+                runReplayUiTest {
+                    setContent { MxTAppWithCar(rememberSetup(), fixture = fixture) }
+                    waitUntil(timeoutMillis = 30_000) { onAllNodesWithTag("car-platform-loading").fetchSemanticsNodes().isNotEmpty() }
+                    val workspace = runOnIdle { fixture.workspace }
+                    assertEquals(CalibrationPlatform.CANNOT_TELL, fixture.calibration.state.value.platformPair.binary)
+                    assertEquals(false, assertNotNull(workspace.state.value.openDraft).hack5120, "cold draft while IO is held")
+
+                    dispatchers.gate.release()
+                    waitUntil(timeoutMillis = 30_000) {
+                        workspace.state.value.openDraft?.hack5120 == true &&
+                            onAllNodesWithTag("setup-car-name").fetchSemanticsNodes().isNotEmpty()
+                    }
+
+                    val (table, original) = assertNotNull(fixture.findMap(CalibrationMapSlot.KFLDRL))
+                    val edit = Map3d(original).apply { zAxis[0][0] += 1.0 }
+                    val before = fixture.calibration.state.value.readCommit
+                    dispatchers.gate.hold()
+                    assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(table, edit))
+                    assertEquals(before, fixture.calibration.state.value.readCommit)
+                    assertEquals(true, assertNotNull(workspace.state.value.openDraft).hack5120, "published draft scale during reread")
+                    dispatchers.gate.release()
+                    fixture.awaitCalibrationState { it.readCommit > before && !it.isRereadPending }
+                    assertEquals(true, assertNotNull(workspace.state.value.openDraft).hack5120, "draft scale after reread")
+
+                    dispatchers.gate.hold()
+                    // Give the paused draft a new file stamp, as an external save would.
+                    check(draft.setLastModified(draft.lastModified() - 10_000))
+                    fixture.controller.openRevision(0)
+                    assertEquals(opened.r0Bin, workspace.state.value.binFile)
+                    assertEquals(false, assertNotNull(workspace.state.value.openDraft).hack5120, "uncached paused draft while IO is held")
+                    dispatchers.gate.release()
+                    waitUntil(timeoutMillis = 30_000) {
+                        fixture.calibration.state.value.platformPair.binary == CalibrationPlatform.STOCK &&
+                            workspace.state.value.openDraft?.hack5120 == true
+                    }
+                    assertEquals(false, workspace.state.value.openCarHack5120)
+                }
+            } finally {
+                dispatchers.gate.release()
+            }
+        }
+    }
+
+    @Test
     fun `switching cars before the first read finishes only mounts the new car`() {
         val dispatchers = GatedDispatchers(gateDefault = false)
         TestCarFixture(dispatchers = dispatchers).use { fixture ->

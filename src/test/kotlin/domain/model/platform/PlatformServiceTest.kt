@@ -74,6 +74,28 @@ class PlatformServiceTest {
     }
 
     @Test
+    fun `a standalone RPM axis cannot contradict the binary pressure scale`(@TempDir directory: File) {
+        val kfurl = definitions("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.xdf")
+            .single { it.tableName == "KFURL" }
+        val axisAddress = scaled.length().toInt()
+        val bin = File(directory, "5120-with-rpm-axis.bin").apply {
+            // 2000, 4000 and 6800 rpm at 0.25 rpm/count, stored little endian.
+            writeBytes(scaled.readBytes() + byteArrayOf(0x40, 0x1F, 0x80.toByte(), 0x3E, 0x40, 0x6A))
+        }
+        val rpmAxis = TableDefinition(
+            tableName = "KFURL x nmot_w",
+            tableDescription = "",
+            xAxis = null,
+            yAxis = null,
+            zAxis = kfurl.zAxis.copy(
+                address = axisAddress, indexCount = 3, rowCount = 1, columnCount = 3,
+                unit = "rpm", equation = "0.25 * X", majorStrideBits = 0, minorStrideBits = 0, lsbFirst = true,
+            ),
+        )
+        assertEquals(ME7_5120, service.binary(ME7, bin, listOf(kfurl, rpmAxis)))
+    }
+
+    @Test
     fun `missing evidence uses revision then draft then car`() {
         val withoutPressure = definitions("binaries/me7/8D0907551M-0002.xdf").filterNot(::pressureTable)
         assertEquals(CANNOT_TELL, service.definition(ME7, withoutPressure))

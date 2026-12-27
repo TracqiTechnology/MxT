@@ -70,7 +70,11 @@ enum class CalibrationMapSlot(
 /**
  * Platform judgement for a specific car, available before its table data finishes loading.
  */
-data class CalibrationPlatformAnswer(val carId: String, val platform: ResolvedProjectPlatform)
+data class CalibrationPlatformAnswer(
+    val carId: String,
+    val platform: ResolvedProjectPlatform,
+    val binFile: File? = null,
+)
 
 /**
  * Immutable snapshot of the open car's loaded calibration tables, definitions, BIN file,

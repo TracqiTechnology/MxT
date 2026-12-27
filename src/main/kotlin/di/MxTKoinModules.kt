@@ -270,6 +270,7 @@ fun mxTStoreAppModule(
             calibration = get<StoreCalibrationRepository>(),
             drafts = get(),
             uiPrefs = get(),
+            dispatchers = get(),
         )
     } onClose { (it as? StoreProjectWorkspaceRepository)?.close() }
     single<SimulationGateway> { PlantSimulationGateway() }
@@ -311,6 +312,7 @@ fun mxTStoreAppModule(
                     drafts = get(),
                     uiPrefs = get(),
                     pinnedCarId = carId,
+                    dispatchers = get(),
                 )
             } else {
                 rootWorkspace

@@ -43,15 +43,6 @@ data class CarContext(
     }
 }
 
-/** UI and headless sessions expose the same targets while retaining all definitions for the writer. */
-fun Car.excludedDefinitions(
-    definitions: List<TableDefinition>,
-    bin: File? = workingBin?.takeIf { it.isNotBlank() }?.let(::File),
-): Set<TableDefinition> =
-    if (family == EcuPlatform.MED17 && ProjectPlatforms.resolve(this, bin).effectiveMed17Binary == CalibrationPlatform.STOCK) {
-        definitions.filterTo(linkedSetOf(), CalibrationPlatformService::isMed17SwitchDefinition)
-    } else emptySet()
-
 data class ResolvedProjectPlatform(
     val pair: PlatformPair,
     val hack5120: Boolean,

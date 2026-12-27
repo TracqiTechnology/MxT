@@ -179,6 +179,7 @@ class StoreCalibrationRepository(
 
     private data class PlatformSnapshot(
         val carId: String,
+        val binFile: File?,
         val resolved: ResolvedProjectPlatform,
         val definitionPlatforms: Map<String, CalibrationPlatform>? = null,
         val revisionHack5120: Map<Int, Boolean>? = null,
@@ -361,7 +362,7 @@ class StoreCalibrationRepository(
         val runParse: () -> Unit = parse@{
             if (!closed && generation == parseGeneration.get()) {
                 val platform = controller.store.platformOfOpenBin(car)
-                val platformSnapshot = PlatformSnapshot(activeCarId, platform)
+                val platformSnapshot = PlatformSnapshot(activeCarId, binFile, platform)
                 val platformReady = synchronized(parseLock) {
                     if (closed || generation != parseGeneration.get()) null
                     else emitSequence.incrementAndGet() to buildSnapshotLocked(binFile, a2lFile, writeCommit)
@@ -661,7 +662,7 @@ class StoreCalibrationRepository(
             definitionPlatforms = data.definitionPlatforms.orEmpty(),
             hiddenDs1Tables = hidden.isNotEmpty(),
             hasMed17Switches = car.family != EcuPlatform.MED17 || platform.module(car.family).workflow.capabilities.hasMultiSwitchKfzw,
-            platformAnswer = CalibrationPlatformAnswer(data.carId, platform),
+            platformAnswer = CalibrationPlatformAnswer(data.carId, platform, data.binFile),
             revisionHack5120 = data.revisionHack5120.orEmpty(),
         )
     }
