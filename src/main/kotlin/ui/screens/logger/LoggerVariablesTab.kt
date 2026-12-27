@@ -32,7 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import data.logger.uds.StandardUdsDid
 import data.logger.uds.StandardUdsDids
 import data.parser.a2l.EcuEntry
 import data.parser.ecu.EcuFile
@@ -59,18 +62,32 @@ internal fun StandardUdsVariablesTab(
 ) {
     val colors = TqTheme.colors
     val type = TqTheme.typography
+    var query by remember { mutableStateOf("") }
+    val shown = remember(query) { StandardUdsDids.ALL.matchingStandardDids(query) }
+
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Standard UDS 0x22", style = type.titleMedium, color = colors.text)
             Text(
                 "${selectedNames.size} of ${StandardUdsDids.ALL.size} channels",
                 style = type.bodyMedium, color = colors.text2, modifier = Modifier.weight(1f).testTag("logger-uds-count"),
             )
-            TqOutlineButton("Defaults", { onSelectionChange(StandardUdsDids.DEFAULTS.map { it.name }.toSet()) }, modifier = Modifier.testTag("logger-uds-defaults"), size = TqButtonSize.SMALL)
-            TqOutlineButton("Select all", { onSelectionChange(StandardUdsDids.ALL.map { it.name }.toSet()) }, modifier = Modifier.testTag("logger-uds-select-all"), size = TqButtonSize.SMALL)
-            TqOutlineButton("Clear", { onSelectionChange(emptySet()) }, modifier = Modifier.testTag("logger-uds-clear"), size = TqButtonSize.SMALL)
+            TqSearchField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier
+                    .width(260.dp)
+                    .semantics { contentDescription = "Filter channels" }
+                    .testTag("logger-uds-filter"),
+                placeholder = "Filter channels",
+            )
         }
         Plate(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TqOutlineButton("Defaults", { onSelectionChange(StandardUdsDids.DEFAULTS.map { it.name }.toSet()) }, modifier = Modifier.testTag("logger-uds-defaults"), size = TqButtonSize.SMALL)
+                TqOutlineButton("Select all", { onSelectionChange(StandardUdsDids.ALL.map { it.name }.toSet()) }, modifier = Modifier.testTag("logger-uds-select-all"), size = TqButtonSize.SMALL)
+                TqOutlineButton("Clear", { onSelectionChange(emptySet()) }, modifier = Modifier.testTag("logger-uds-clear"), size = TqButtonSize.SMALL)
+            }
             Row {
                 TqTableHeaderCell("", Modifier.width(CHECK_WIDTH))
                 TqTableHeaderCell("DID", Modifier.weight(1f))
@@ -79,16 +96,27 @@ internal fun StandardUdsVariablesTab(
                 TqTableHeaderCell("Unit", Modifier.weight(1f))
             }
             TqTableRowDivider()
-            ScrollingRows(StandardUdsDids.ALL, key = { it.did }) { spec ->
-                VariableRow(
-                    name = spec.name,
-                    checked = spec.name in selectedNames,
-                    onChecked = { on -> onSelectionChange(if (on) selectedNames + spec.name else selectedNames - spec.name) },
-                ) {
-                    TqTableCell("0x${spec.did.toString(16).uppercase(Locale.ROOT)}", Modifier.weight(1f))
-                    TqTableCell(spec.name, Modifier.weight(1.5f))
-                    TqTableCell(spec.alias, Modifier.weight(2.5f))
-                    TqTableCell(spec.unit, Modifier.weight(1f))
+            if (shown.isEmpty()) {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text(
+                        "No matching channels",
+                        style = type.bodyMedium,
+                        color = colors.text2,
+                        modifier = Modifier.testTag("logger-uds-empty"),
+                    )
+                }
+            } else {
+                ScrollingRows(shown, key = { it.did }) { spec ->
+                    VariableRow(
+                        name = spec.name,
+                        checked = spec.name in selectedNames,
+                        onChecked = { on -> onSelectionChange(if (on) selectedNames + spec.name else selectedNames - spec.name) },
+                    ) {
+                        TqTableCell("0x${"%04X".format(Locale.ROOT, spec.did)}", Modifier.weight(1f))
+                        TqTableCell(spec.name, Modifier.weight(1.5f))
+                        TqTableCell(spec.alias, Modifier.weight(2.5f))
+                        TqTableCell(spec.unit, Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -231,6 +259,21 @@ internal fun VariablesTab(
 }
 
 private class EcuEntryAction(val label: String, val tag: String, val run: () -> Unit)
+
+private fun List<StandardUdsDid>.matchingStandardDids(query: String): List<StandardUdsDid> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return this
+    val q = trimmed.lowercase(Locale.ROOT)
+    val hexQuery = q.removePrefix("0x")
+    return filter { spec ->
+        val didHex = "%04x".format(Locale.ROOT, spec.did)
+        spec.name.lowercase(Locale.ROOT).contains(q) ||
+            spec.alias.lowercase(Locale.ROOT).contains(q) ||
+            spec.unit.lowercase(Locale.ROOT).contains(q) ||
+            "0x$didHex".contains(q) ||
+            (hexQuery.isNotEmpty() && didHex.contains(hexQuery))
+    }
+}
 
 private fun List<EcuEntry>.matching(query: String): List<EcuEntry> {
     if (query.isBlank()) return this
