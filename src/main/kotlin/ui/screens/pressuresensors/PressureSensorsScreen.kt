@@ -179,7 +179,7 @@ private fun pressurePreview(
     return shown.mapIndexedNotNull { index, reading ->
         if (reading == null || shared && index > 0) return@mapIndexedNotNull null
         val before = original.getOrNull(index)
-        val label = if (shared) "" else if (index == 0) "Upstream " else "Manifold "
+        val label = if (shared) "" else "${positions[index]} "
         listOfNotNull(
             WriteBandValue("${label}Factor", before?.factor?.let { number(it, factorUnit) },
                 number(reading.factor, factorUnit), factorUnit),

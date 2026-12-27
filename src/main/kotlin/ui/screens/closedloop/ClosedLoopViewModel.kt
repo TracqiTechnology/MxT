@@ -14,6 +14,7 @@ import domain.model.mlhfm.MlhfmFitter
 import data.project.draft.WriteTarget
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
+import domain.port.CalibrationState
 import domain.port.ClosedLoopFilterSettings
 import domain.port.ClosedLoopLogOutcome
 import domain.session.CarSession
@@ -33,6 +34,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.screens.fueling.BIN_BEING_READ
+import ui.screens.fueling.CurveChoice
+import ui.screens.fueling.FILE_HOUSING_UNKNOWN
+import ui.screens.fueling.LOGS_BEING_READ
+import ui.screens.fueling.MafHousingUiState
+import ui.screens.fueling.MlhfmHousing
+import ui.screens.fueling.MlhfmWrites
 import java.io.Closeable
 import java.io.File
 
@@ -71,7 +79,19 @@ data class ClosedLoopUiState(
     val derivativePlot: ClosedLoopDerivativePlot = ClosedLoopDerivativePlot(),
     val selectedTab: Int = 0,
     val fitError: String? = null,
-    val writeOutcome: BinWriteOutcome? = null
+    val writeOutcome: BinWriteOutcome? = null,
+    val housing: MafHousingUiState = MafHousingUiState(),
+    /** The file's curve moved to the car's MAF housing; null when there is nothing to move. */
+    val startingMlhfm: Map3d? = null,
+    /** Edits of [startingMlhfm]; those of the log correction are [editedMlhfm]. */
+    val editedStarting: Map3d? = null,
+    val curveChoice: CurveChoice = CurveChoice.STARTING,
+    /** A write is not read back yet. */
+    val rereadPending: Boolean = false,
+    /** A log correction is being computed. */
+    val correcting: Boolean = false,
+    internal val calibration: CalibrationState = CalibrationState(),
+    internal val nativeMlhfm: Pair<TableDefinition, Map3d>? = null,
 ) {
     val hasMap: Boolean get() = mlhfmPair != null
     val mlhfmMapName: String? get() = mlhfmPair?.first?.tableName
@@ -80,10 +100,32 @@ data class ClosedLoopUiState(
     val canWrite: Boolean get() = binLoaded && hasMap
     val detectedMlofsKgH: Double get() = mlhfmPair?.second?.let { MlhfmCurve.detectMlofsKgH(it) } ?: 0.0
 
+    /** Why the housing forbids a write now; null when it does not. */
+    val writeRefusal: String?
+        get() = when {
+            rereadPending -> BIN_BEING_READ
+            housing.fileUnknown -> FILE_HOUSING_UNKNOWN
+            correction != null -> null
+            // The band would write the correction, and there is none yet. A starting curve needs no logs.
+            startingMlhfm == null -> LOGS_BEING_READ.takeIf { correcting }
+            else -> LOGS_BEING_READ.takeIf { curveChoice == CurveChoice.LOG && hasLogs }
+        }
+
+    /** The page shows the starting curve, and not what the logs make of it. */
+    val onStartingCurve: Boolean
+        get() = startingMlhfm != null && (curveChoice == CurveChoice.STARTING || correction == null)
+
+    /** The hand edits of the curve on screen. */
+    val edited: Map3d? get() = if (onStartingCurve) editedStarting else editedMlhfm
+
     val effectiveMlhfm: Map3d?
-        get() = editedMlhfm ?: correction?.let { c ->
+        get() = edited ?: if (onStartingCurve) startingMlhfm else correction?.let { c ->
             c.fitMlhfm.takeIf { it.yAxis.isNotEmpty() } ?: c.correctedMlhfm
         }
+
+    /** The two curves can be told apart, so the tuner says which one. */
+    val showCurveChoice: Boolean
+        get() = startingMlhfm != null && (correction != null || curveChoice == CurveChoice.LOG)
 
     fun isTabEnabled(index: Int): Boolean = when (index) {
         0 -> hasMlhfmCapability
@@ -92,6 +134,9 @@ data class ClosedLoopUiState(
         else -> true
     }
 }
+
+private fun ClosedLoopUiState.withEdit(curve: Map3d) =
+    if (onStartingCurve) copy(editedStarting = curve) else copy(editedMlhfm = curve)
 
 /**
  * Pure domain-to-UI mapper for Closed Loop calibration state.
@@ -125,7 +170,8 @@ object ClosedLoopUiMapper {
  * automatically cancelled when the car closes or switches — eliminating stale-emit races.
  */
 class ClosedLoopViewModel(
-    private val session: CarSession
+    private val session: CarSession,
+    writes: MlhfmWrites = MlhfmWrites()
 ) : Closeable {
     private val viewModelScope = CoroutineScope(
         SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default
@@ -143,6 +189,9 @@ class ClosedLoopViewModel(
     private var correctionJob: Job? = null
     private var logLoadJob: Job? = null
     private var lastToolSignature: String? = null
+    private val mafHousing = MlhfmHousing(session, writes)
+    /** The file's and the car's housing the curve choice and its edits were made for. */
+    private var housingPair: Pair<Double?, Double?>? = null
 
     init {
         applyObservedInputs(currentInputs())
@@ -152,13 +201,18 @@ class ClosedLoopViewModel(
                 session.logs.closedLoopLogs,
                 session.logs.closedLoopProgress,
                 session.workspace.state,
-                combine(session.settings.profileVersion, filterTick) { p, f -> p to f }
+                combine(
+                    session.settings.profileVersion,
+                    filterTick,
+                    session.settings.hardware,
+                    session.settings.mlhfmHousingByCurve,
+                ) { _, _, _, _ -> }
             ) { cal, logs, progress, _, _ ->
                 ObservedInputs(
-                    binLoaded = cal.binLoaded,
+                    calibration = cal,
                     binFileName = if (cal.binLoaded) cal.binFile?.name else null,
                     activeRevisionLabel = resolveActiveRevisionLabel(),
-                    nativeMlhfm = session.calibration.findMap(CalibrationMapSlot.MLHFM),
+                    nativeMlhfm = session.calibration.findMapByStorageKey(CalibrationMapSlot.MLHFM.storageKey, cal.tables),
                     logs = logs,
                     progress = progress,
                     filterSettings = session.settings.loadClosedLoopSettings()
@@ -177,10 +231,10 @@ class ClosedLoopViewModel(
     private fun currentInputs(): ObservedInputs {
         val cal = session.calibration.state.value
         return ObservedInputs(
-            binLoaded = cal.binLoaded,
+            calibration = cal,
             binFileName = if (cal.binLoaded) cal.binFile?.name else null,
             activeRevisionLabel = resolveActiveRevisionLabel(),
-            nativeMlhfm = session.calibration.findMap(CalibrationMapSlot.MLHFM),
+            nativeMlhfm = session.calibration.findMapByStorageKey(CalibrationMapSlot.MLHFM.storageKey, cal.tables),
             logs = session.logs.closedLoopLogs.value,
             progress = session.logs.closedLoopProgress.value,
             filterSettings = session.settings.loadClosedLoopSettings()
@@ -188,7 +242,7 @@ class ClosedLoopViewModel(
     }
 
     private data class ObservedInputs(
-        val binLoaded: Boolean,
+        val calibration: CalibrationState,
         val binFileName: String?,
         val activeRevisionLabel: String,
         val nativeMlhfm: Pair<TableDefinition, Map3d>?,
@@ -204,8 +258,15 @@ class ClosedLoopViewModel(
         }
         val mlhfmPair = curveResult.getOrNull().takeIf { hasCapability }
         val mapError = curveResult.exceptionOrNull()?.message
+        val readBack = mafHousing.noteReadBack(inputs.calibration, mlhfmPair)
         val prev = _uiState.value
+        val housing = mafHousing.state(mlhfmPair)
+        val offset = mafHousing.offset(mlhfmPair, housing, inputs.filterSettings.mlofsKgH)
+        val starting = mafHousing.starting(mlhfmPair, housing, offset)
+        val newHousingPair = housingPair != (housing.inFileMm to housing.onCarMm)
+        housingPair = housing.inFileMm to housing.onCarMm
         val shouldRecompute = prev.mlhfmPair != mlhfmPair ||
+            prev.startingMlhfm != starting ||
             prev.logs !== inputs.logs ||
             prev.filterSettings != inputs.filterSettings ||
             (mlhfmPair != null && inputs.logs.isNotEmpty() && prev.correction == null && correctionJob?.isActive != true)
@@ -220,17 +281,28 @@ class ClosedLoopViewModel(
             prev.derivativePlot
         }
 
-        val isPostWriteBinReread = mlhfmPair != null &&
+        // Whether the correction on screen may stay over a curve read again. After this page's own write only the one
+        // the written curve was taken from may; after any other, with a housing said, only one of these very bytes.
+        val keepsCorrection = mlhfmPair != null &&
             prev.mlhfmPair?.first == mlhfmPair.first &&
             prev.logs === inputs.logs &&
             inputs.logs.isNotEmpty() &&
             prev.filterSettings == inputs.filterSettings &&
-            prev.correction != null
+            prev.correction != null &&
+            if (readBack != null) {
+                prev.correction === readBack.correction
+            } else {
+                prev.startingMlhfm == starting && (prev.mlhfmPair == mlhfmPair || !(housing.anySaid || prev.housing.anySaid))
+            }
+        val dropDerived = (shouldRecompute || readBack != null) && !keepsCorrection
+        val noLogs = inputs.logs.isEmpty()
+        // Before the state changes: a calculation of the old bytes must not land on top of it.
+        if (dropDerived) correctionJob?.cancel()
 
         _uiState.update { state ->
             state.copy(
                 hasMlhfmCapability = hasCapability,
-                binLoaded = inputs.binLoaded,
+                binLoaded = inputs.calibration.binLoaded,
                 binFileName = inputs.binFileName,
                 activeRevisionLabel = inputs.activeRevisionLabel,
                 mlhfmPair = mlhfmPair,
@@ -239,38 +311,56 @@ class ClosedLoopViewModel(
                 loadProgress = inputs.progress,
                 filterSettings = inputs.filterSettings,
                 derivativePlot = derivativePlot,
-                correction = if (shouldRecompute && !isPostWriteBinReread) null else state.correction,
-                editedMlhfm = if (shouldRecompute && !isPostWriteBinReread) null else state.editedMlhfm
+                correction = if (dropDerived) null else state.correction,
+                editedMlhfm = when {
+                    dropDerived -> null
+                    readBack != null -> readBack.edit
+                    else -> state.editedMlhfm
+                },
+                housing = housing,
+                startingMlhfm = starting,
+                editedStarting = if (newHousingPair || readBack != null || state.startingMlhfm != starting) {
+                    null
+                } else {
+                    state.editedStarting
+                },
+                curveChoice = if (newHousingPair || noLogs) CurveChoice.STARTING else state.curveChoice,
+                rereadPending = mafHousing.rereadPending(inputs.calibration, housing),
+                calibration = inputs.calibration,
+                nativeMlhfm = inputs.nativeMlhfm,
             )
         }
 
-        if (shouldRecompute) {
-            recomputeCorrection(mlhfmPair, inputs.logs, inputs.filterSettings)
+        if ((shouldRecompute || readBack != null) && !(readBack != null && keepsCorrection)) {
+            // Trims correct the curve for the housing on the car.
+            recomputeCorrection(mlhfmPair?.let { it.first to (starting ?: it.second) }, inputs.logs, inputs.filterSettings, offset)
         }
     }
 
     private fun recomputeCorrection(
         pair: Pair<TableDefinition, Map3d>?,
         logsSnapshot: Map<Me7LogFileContract.Header, List<Double>>,
-        settings: ClosedLoopFilterSettings
+        settings: ClosedLoopFilterSettings,
+        offset: Double,
     ) {
         correctionJob?.cancel()
         if (pair == null || logsSnapshot.isEmpty()) {
-            _uiState.update { it.copy(correction = null, editedMlhfm = null) }
+            _uiState.update { it.copy(correction = null, editedMlhfm = null, correcting = false) }
             return
         }
+        _uiState.update { it.copy(correcting = true) }
         correctionJob = viewModelScope.launch(session.dispatchers.default) {
             val manager = ClosedLoopFuelingCorrectionManager(
                 settings.minThrottleAngle,
                 settings.minRpm,
                 settings.maxDerivative,
-                mlofsKgH = settings.mlofsKgH,
+                mlofsKgH = offset,
                 useRobustEstimator = settings.useRobustEstimator
             )
             manager.correct(logsSnapshot, pair.second)
             ensureActive()
             val computed = manager.closedLoopMlhfmCorrection
-            _uiState.update { it.copy(correction = computed, editedMlhfm = null, fitError = null) }
+            _uiState.update { it.copy(correction = computed, editedMlhfm = null, fitError = null, correcting = false) }
         }
     }
 
@@ -339,16 +429,27 @@ class ClosedLoopViewModel(
         _uiState.update { it.copy(enforceMonotone = enabled) }
     }
 
+    fun chooseCurve(choice: CurveChoice) {
+        _uiState.update { it.copy(curveChoice = choice) }
+    }
+
+    fun retryHousingSave() {
+        mafHousing.retry()
+        _uiState.update { it.copy(housing = mafHousing.state(it.mlhfmPair)) }
+    }
+
     fun editMlhfm(updated: Map3d) {
         val base = _uiState.value.effectiveMlhfm ?: return
         if (updated.zAxis.size != base.zAxis.size ||
             (updated.zAxis.firstOrNull()?.size ?: 0) != (base.zAxis.firstOrNull()?.size ?: 0)
         ) return
-        _uiState.update { it.copy(editedMlhfm = updated) }
+        _uiState.update { it.withEdit(updated) }
     }
 
     fun pasteMlhfm(pasted: Map3d): String? {
-        val base = _uiState.value.correction?.inputMlhfm ?: return "No MLHFM loaded."
+        val base = _uiState.value.let {
+            if (it.onStartingCurve) it.startingMlhfm else it.correction?.inputMlhfm
+        } ?: return "No MLHFM loaded."
         val expectedRows = base.zAxis.size
         val expectedCols = base.zAxis.firstOrNull()?.size ?: 0
         val actualRows = pasted.zAxis.size
@@ -357,16 +458,27 @@ class ClosedLoopViewModel(
             return "Pasted table size ($actualRows×$actualCols) does not match MLHFM ($expectedRows×$expectedCols)."
         }
         val nextZ = Array(expectedRows) { r -> Array(expectedCols) { c -> pasted.zAxis[r][c] } }
-        _uiState.update { it.copy(editedMlhfm = Map3d(base.xAxis.copyOf(), base.yAxis.copyOf(), nextZ)) }
+        _uiState.update { it.withEdit(Map3d(base.xAxis.copyOf(), base.yAxis.copyOf(), nextZ)) }
         return null
     }
 
+    fun setHousingInFile(mm: Double) {
+        mafHousing.setInFile(_uiState.value.mlhfmPair, mm)
+        _uiState.update { it.copy(housing = mafHousing.state(it.mlhfmPair)) }
+    }
+
+    fun setHousingOnCar(mm: Double?) {
+        mafHousing.setOnCar(mm)
+        _uiState.update { it.copy(housing = mafHousing.state(it.mlhfmPair)) }
+    }
+
     fun resetEditedMlhfm() {
-        _uiState.update { it.copy(editedMlhfm = null) }
+        _uiState.update { if (it.onStartingCurve) it.copy(editedStarting = null) else it.copy(editedMlhfm = null) }
     }
 
     fun fitPolynomial(degreeText: String, enforceMonotone: Boolean) {
-        val current = _uiState.value.correction ?: return
+        val state = _uiState.value
+        val current = state.correction ?: return
         val parsedDegree = degreeText.toIntOrNull()
         if (parsedDegree == null) {
             _uiState.update {
@@ -377,7 +489,7 @@ class ClosedLoopViewModel(
             return
         }
         try {
-            val mlofs = session.settings.loadClosedLoopSettings().mlofsKgH
+            val mlofs = mafHousing.offset(state.mlhfmPair, state.housing, state.filterSettings.mlofsKgH)
             val fitMlhfm = MlhfmFitter.fitMlhfm(
                 current.correctedMlhfm,
                 parsedDegree,
@@ -399,9 +511,16 @@ class ClosedLoopViewModel(
     }
 
     fun applyAutoFit(degree: Int) {
-        val current = _uiState.value.correction ?: return
+        val state = _uiState.value
+        val current = state.correction ?: return
         if (current.correctedMlhfm.yAxis.isEmpty()) return
-        val fitMlhfm = MlhfmFitter.fitMlhfm(current.correctedMlhfm, degree)
+        val fitMlhfm = MlhfmFitter.fitMlhfm(
+            current.correctedMlhfm,
+            degree,
+            mlofsKgH = if (state.housing.differs) {
+                mafHousing.offset(state.mlhfmPair, state.housing, state.filterSettings.mlofsKgH)
+            } else 0.0
+        )
         _uiState.update {
             it.copy(
                 correction = current.copy(fitMlhfm = fitMlhfm),
@@ -421,14 +540,30 @@ class ClosedLoopViewModel(
     }
 
     fun writeMlhfmToDraft(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome? {
-        val mlhfmToWrite = _uiState.value.effectiveMlhfm ?: return null
-        val nativePair = session.calibration.findMap(CalibrationMapSlot.MLHFM) ?: return null
-        val outcome = session.binWriter.writeToDraft(
-            nativePair.first,
-            MlhfmCurve.forWrite(mlhfmToWrite, nativePair.second),
-            asked = asked,
-        )
-        _uiState.update { it.copy(writeOutcome = outcome) }
+        val state = _uiState.value
+        val refusal = if (state.calibration != session.calibration.state.value) BIN_BEING_READ else state.writeRefusal
+        val mlhfmToWrite = state.effectiveMlhfm
+        val nativePair = state.nativeMlhfm
+        val outcome = if (refusal != null) {
+            BinWriteOutcome.Error(refusal)
+        } else {
+            if (mlhfmToWrite == null || nativePair == null) return null
+            mafHousing.write(
+                definition = nativePair.first,
+                curve = mlhfmToWrite,
+                housing = state.housing,
+                correction = state.correction.takeUnless { state.onStartingCurve },
+                edit = state.editedMlhfm.takeIf { it === mlhfmToWrite },
+                succeeded = { it == BinWriteOutcome.Success },
+            ) {
+                session.binWriter.writeToDraft(
+                    nativePair.first,
+                    MlhfmCurve.forWrite(mlhfmToWrite, nativePair.second),
+                    asked = asked,
+                )
+            }
+        }
+        _uiState.update { it.copy(writeOutcome = outcome, rereadPending = mafHousing.rereadPending(it.calibration, it.housing)) }
         return outcome
     }
 

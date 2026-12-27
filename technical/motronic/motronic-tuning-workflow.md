@@ -79,6 +79,8 @@ Motronic's fuel constant is **FGAT0**, a dimensionless factor, not KRKTE in ms/%
 
 These are the Motronic tools that work end to end. Both correct **MLHFM**, the MAF linearization curve, and write MLHFM back to the BIN. On Motronic it is a 256-point curve over 0 to 4.98 V (ME7's has 512 points).
 
+**A new MAF housing.** Setup's *On the car* holds the injector size and the MAF housing. When the car's housing differs from the one the file's curve was made for (asked once, under *MAF housing* below the MLHFM chart), both pages offer the file's curve times (on the car / in the file)² as the starting curve, before any log. It is written only from the write band, and a written curve is not scaled again.
+
 **Closed Loop**
 
 - Reads ME7Logger CSV trims. The correction factor is `fr_w × fra_w`; when the log also carries `rk_w` and `rka_w`, the additive adaptation is separated out first. A row counts only when lambda control is active (`B_lr`), the throttle and rpm are above the filter minimums and the MAF voltage is changing slower than the maximum dMAFv/dt. Rows with canister purge, full-load enrichment, catalyst heating, transient compensation or a recent fuel cut are dropped when the log has those channels.

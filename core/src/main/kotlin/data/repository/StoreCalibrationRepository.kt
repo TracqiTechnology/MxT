@@ -395,6 +395,36 @@ class StoreCalibrationRepository(
         }
     }
 
+    override suspend fun previewPortInjection(
+        family: EcuPlatform,
+        definitions: CarDefinitions,
+        bin: File,
+        strategy: CalibrationStrategy?,
+        hasPortInjection: (List<Pair<TableDefinition, Map3d>>) -> Boolean,
+    ): Boolean? {
+        val preview = scope.async {
+            runCatching {
+                val parsed = parseDefinitions(
+                    definitions.xdf?.let(::File), definitions.winOlsCsv?.let(::File),
+                    definitions.kp?.let(::File), definitions.a2l?.let(::File),
+                )
+                val tables = readTablesFromBin(bin, parsed.merged).getOrThrow()
+                val policy = EcuModules.forPlatform(family).calibrationStrategies
+                val excluded = if (strategy == null || policy == null) {
+                    emptySet()
+                } else {
+                    policy.excludedDefinitions(strategy, tables.map { it.first })
+                }
+                if (tables.isEmpty()) null else hasPortInjection(tables.filterNot { it.first in excluded })
+            }.getOrNull()
+        }
+        return try {
+            preview.await()
+        } finally {
+            preview.cancel()
+        }
+    }
+
     private fun parseDefinitions(
         xdfFile: File?,
         csvFile: File?,
@@ -621,6 +651,14 @@ class PinnedCalibrationRepositoryView(
     override fun supportsCalibrationStrategies(family: EcuPlatform) = delegate.supportsCalibrationStrategies(family)
     override suspend fun recommendStrategy(family: EcuPlatform, definitions: CarDefinitions) =
         delegate.recommendStrategy(family, definitions)
+
+    override suspend fun previewPortInjection(
+        family: EcuPlatform,
+        definitions: CarDefinitions,
+        bin: File,
+        strategy: CalibrationStrategy?,
+        hasPortInjection: (List<Pair<TableDefinition, Map3d>>) -> Boolean,
+    ) = delegate.previewPortInjection(family, definitions, bin, strategy, hasPortInjection)
 
     private fun pinnedCar(): Car? = controller.cars.value.firstOrNull { it.id == carId }
 

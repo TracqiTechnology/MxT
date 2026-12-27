@@ -63,6 +63,91 @@ data class MapAssignment(val title: String?, val description: String?, val unit:
     val assigned: Boolean get() = !title.isNullOrEmpty() || !description.isNullOrEmpty()
 }
 
+/** A MAP sensor by its two datasheet points: volts and absolute hPa. */
+@Serializable
+data class MapSensorPoints(val v1: Double, val p1Hpa: Double, val v2: Double, val p2Hpa: Double)
+
+/** Two different injector sizes a car from before [CarHardware] held: the tuner says which one is fitted. */
+@Serializable
+data class LegacyInjectorConflict(val primaryCcMin: Double, val openLoopCcMin: Double)
+
+/**
+ * What is bolted to the car. Every value is null until someone says what is fitted: a default the app
+ * calculates with is never recorded here. Calculator pages and Setup edit these same values.
+ */
+@Serializable
+data class CarHardware(
+    val injectorCcMin: Double? = null,
+    /** MED17 port injectors, at 3 bar. */
+    val portCcMinAt3Bar: Double? = null,
+    /** MED17 direct injectors, at the 100 bar KRKATE_GDI is calibrated at. */
+    val directCcMinAt100Bar: Double? = null,
+    val mafHousingMm: Double? = null,
+    /** MED17 pressure sensors' range in bar absolute, both sensors. */
+    val pressureSensorsBar: Int? = null,
+    val mapSensor: MapSensorPoints? = null,
+    /** Only while unresolved; [injectorCcMin] is null then. */
+    val legacyInjectorConflict: LegacyInjectorConflict? = null,
+) {
+    /** This hardware with a conflict settled by a chosen size; throws on a value that no part can have. */
+    fun validated(): CarHardware {
+        listOf(injectorCcMin, portCcMinAt3Bar, directCcMinAt100Bar, mafHousingMm).forEach {
+            require(it == null || (it.isFinite() && it > 0.0)) { "A hardware size must be a number above 0, not $it" }
+        }
+        require(pressureSensorsBar == null || pressureSensorsBar in PRESSURE_SENSOR_RANGES_BAR) {
+            "Pressure sensors are 3, 4 or 5 bar, not $pressureSensorsBar"
+        }
+        mapSensor?.let {
+            require(listOf(it.v1, it.p1Hpa, it.v2, it.p2Hpa).all(Double::isFinite) && it.v2 > it.v1 && it.p1Hpa >= 0.0 && it.p2Hpa > it.p1Hpa) {
+                "A MAP sensor needs V2 above V1 and P2 above P1"
+            }
+        }
+        return if (injectorCcMin != null) copy(legacyInjectorConflict = null) else this
+    }
+
+    companion object {
+        val PRESSURE_SENSOR_RANGES_BAR = listOf(3, 4, 5)
+    }
+}
+
+/**
+ * These settings with the car's hardware over the numbers the calculators keep, so that a profile or a save of
+ * other fields cannot put a different size back.
+ */
+fun ConfigurationProfile.withHardware(hardware: CarHardware): ConfigurationProfile {
+    val conflict = hardware.legacyInjectorConflict
+    val primary = hardware.injectorCcMin ?: conflict?.primaryCcMin
+    val openLoop = hardware.injectorCcMin ?: conflict?.openLoopCcMin
+    return copy(
+        primaryFueling = primary?.let { primaryFueling.copy(fuelInjectorSize = it) } ?: primaryFueling,
+        openLoopFueling = openLoop?.let { openLoopFueling.copy(fuelInjectorSize = it) } ?: openLoopFueling,
+        dualInjection = dualInjection.copy(
+            portInjectorFlowRateCcMin = hardware.portCcMinAt3Bar ?: dualInjection.portInjectorFlowRateCcMin,
+            directInjectorFlowRateCcMin = hardware.directCcMinAt100Bar ?: dualInjection.directInjectorFlowRateCcMin,
+        ),
+    )
+}
+
+/** These settings without the numbers [before] put there that [after] no longer holds. */
+fun ConfigurationProfile.withoutCleared(before: CarHardware, after: CarHardware): ConfigurationProfile {
+    val defaults = ConfigurationProfile()
+    fun CarHardware.singleSize() = injectorCcMin != null || legacyInjectorConflict != null
+    var result = this
+    if (before.singleSize() && !after.singleSize()) {
+        result = result.copy(
+            primaryFueling = result.primaryFueling.copy(fuelInjectorSize = defaults.primaryFueling.fuelInjectorSize),
+            openLoopFueling = result.openLoopFueling.copy(fuelInjectorSize = defaults.openLoopFueling.fuelInjectorSize),
+        )
+    }
+    if (before.portCcMinAt3Bar != null && after.portCcMinAt3Bar == null) {
+        result = result.copy(dualInjection = result.dualInjection.copy(portInjectorFlowRateCcMin = defaults.dualInjection.portInjectorFlowRateCcMin))
+    }
+    if (before.directCcMinAt100Bar != null && after.directCcMinAt100Bar == null) {
+        result = result.copy(dualInjection = result.dualInjection.copy(directInjectorFlowRateCcMin = defaults.dualInjection.directInjectorFlowRateCcMin))
+    }
+    return result
+}
+
 /** What a car owns besides its files: map assignments, the KFZW switch maps, numeric settings and log headers. */
 @Serializable
 data class CarSetup(
@@ -75,6 +160,9 @@ data class CarSetup(
     val calibrationStrategy: CalibrationStrategy? = null,
     /** The tuner's choice of boost control for this car: Bosch PID until they pick Feed-forward. */
     val feedForward: Boolean? = null,
+    val hardware: CarHardware = CarHardware(),
+    /** The MAF housing diameter (mm) each MLHFM curve of this car was made for, by the curve's fingerprint. */
+    val mlhfmHousingByCurve: Map<String, Double> = emptyMap(),
 )
 
 /** How MxT names revision [number] to the user. Its files stay `R<number>.bin`; on screen "R8" would read as the Audi. */

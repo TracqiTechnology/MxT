@@ -229,6 +229,10 @@ private fun Sheet.preset(type: PressureSensorInterface): PressureSensorPreset =
         for (sensor in sensorSymbols(type)) {
             put(sensor.factor, factor)
             put(sensor.offset, offset)
+            // PVDMX / PSRMX = rated end + 100 hPa is an engineering choice: the Funktionsrahmen compares the pressure
+            // with fixed limits and gives no margin. By the data sheets' accuracy 100 hPa is above every valid reading,
+            // and it is below the pressure at the upper electrical limit. At 5 bar the result still fits the 16-bit
+            // storage. It can lower a wider factory limit; overshoot above that limit on a real 4 bar car is unchecked.
             put(sensor.limit, bar * 1000.0 + 100.0)
             // MED17.1.62 Funktionsrahmen 37636–37646, 42791–42801: SENT message 03 identity comparison.
             sensor.identity?.let { put(it, requireNotNull(identity)) }

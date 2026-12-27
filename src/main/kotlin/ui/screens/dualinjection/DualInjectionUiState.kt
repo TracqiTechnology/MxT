@@ -249,6 +249,8 @@ data class DualInjectionUiState(
     val direct: DirectInjectorTabState = DirectInjectorTabState(),
     val split: SplitCalculatorTabState = SplitCalculatorTabState(),
     val pendingWrite: DualInjectionPendingWrite? = null,
+    /** Set when an injector size could not be saved to the car. */
+    val hardwareError: String? = null,
 ) {
     val canWritePortKrkte: Boolean
         get() = binLoaded && !binReading && !rereadPending && port.hasDefinition &&

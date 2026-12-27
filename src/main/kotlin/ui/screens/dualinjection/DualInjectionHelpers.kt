@@ -81,6 +81,35 @@ internal object DualInjectionHelpers {
         return recomputeInjectorCalculations(seeded)
     }
 
+    /** Whether the definition and BIN that are open have port injectors: a map, a switch slot or a share table of theirs. */
+    fun hasPortInjection(calibration: CalibrationRepository, policy: MapWriteTargetPolicy): Boolean =
+        calibration.findMap(CalibrationMapSlot.KRKTE_PFI) != null ||
+            calibration.findMap(CalibrationMapSlot.TVUB_PFI) != null ||
+            hasPortInjection(calibration.state.value.tables, policy)
+
+    /** The same, from [tables] alone: what New car asks before the car has any map assigned. */
+    fun hasPortInjection(tables: List<Pair<TableDefinition, Map3d>>, policy: MapWriteTargetPolicy): Boolean {
+        val pfiCatalog = policy.discoverTargets(MapWriteTargetPolicy.CalibrationMapFamily.KRKATE_PFI, tables)
+        return pfiCatalog.hasSwitchSlots ||
+            pfiCatalog.nativeTables.isNotEmpty() ||
+            findPortTvub(tables) != null ||
+            PfiShareCalculator.enumerateDs1PfiShareTables(tables).hasDs1Slots ||
+            findWarmPfiShare(tables) != null
+    }
+
+    private fun findPortTvub(tables: List<Pair<TableDefinition, Map3d>>) = tables.firstOrNull { (d, m) ->
+        (d.tableName.contains("TVUB", ignoreCase = true) || d.tableDescription.contains("TVUBAT", ignoreCase = true)) &&
+            m.zAxis.isNotEmpty()
+    }
+
+    private fun findWarmPfiShare(tables: List<Pair<TableDefinition, Map3d>>) =
+        PfiShareCalculator.enumerateDs1PfiShareTables(tables).nativeWarm
+            ?: tables.firstOrNull { (d, m) ->
+                (d.tableDescription.contains("InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true) ||
+                    d.tableName.equals("PFI share normal op HOM warm", ignoreCase = true)) &&
+                    m.zAxis.size >= 2 && (m.zAxis.firstOrNull()?.size ?: 0) >= 2
+            }
+
     fun projectCalibration(
         state: DualInjectionUiState,
         calibration: CalibrationRepository,
@@ -96,23 +125,12 @@ internal object DualInjectionHelpers {
         val pfiMap = calibration.findMap(CalibrationMapSlot.KRKTE_PFI) ?: pfiCatalog.nativeTables.firstOrNull()
         val gdiMap = calibration.findMap(CalibrationMapSlot.KRKTE_GDI) ?: gdiCatalog.nativeTables.firstOrNull()
         val ds1PfiSlots = KrkteCalculator.enumerateDs1Slots(tables, isGdi = false)
-        val tvubPfiMap = calibration.findMap(CalibrationMapSlot.TVUB_PFI) ?: tables.firstOrNull { (d, m) ->
-            (d.tableName.contains("TVUB", ignoreCase = true) || d.tableDescription.contains("TVUBAT", ignoreCase = true)) &&
-                m.zAxis.isNotEmpty()
-        }
+        val tvubPfiMap = calibration.findMap(CalibrationMapSlot.TVUB_PFI) ?: findPortTvub(tables)
 
         val pfiSplitCatalog = PfiShareCalculator.enumerateDs1PfiShareTables(tables)
-        val pfiSplitWarmMap = pfiSplitCatalog.nativeWarm ?: tables.firstOrNull { (d, m) ->
-            (d.tableDescription.contains("InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true) ||
-                d.tableName.equals("PFI share normal op HOM warm", ignoreCase = true)) &&
-                m.zAxis.size >= 2 && (m.zAxis.firstOrNull()?.size ?: 0) >= 2
-        }
+        val pfiSplitWarmMap = findWarmPfiShare(tables)
 
-        val hasPortInjection = pfiCatalog.hasSwitchSlots ||
-            pfiMap != null ||
-            tvubPfiMap != null ||
-            pfiSplitCatalog.hasDs1Slots ||
-            pfiSplitWarmMap != null
+        val hasPortInjection = hasPortInjection(calibration, policy)
 
         val pfiSwitches = extractSwitches(pfiCatalog)
         val gdiSwitches = extractSwitches(gdiCatalog)

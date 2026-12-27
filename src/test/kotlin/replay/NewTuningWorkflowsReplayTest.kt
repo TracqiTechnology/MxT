@@ -1,6 +1,8 @@
 package replay
 
 import replay.ComposeInteractions.clickBandWrite
+import replay.ComposeInteractions.editCell
+import androidx.compose.ui.test.onAllNodesWithText
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -186,16 +188,18 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             assertEquals(expected4Bar5120.ecuDslgradHpaPerV, gradDisk.second.zAxis[0][0], 0.15, "5120 DSLGRAD on disk")
             assertEquals(expected4Bar5120.ecuDslofsHpa, ofsDisk.second.zAxis[0][0], 0.25, "5120 DSLOFS on disk")
 
-            // 4) Tools -> Limit Maps -> Boost & Protection -> LDRXN scale × 1.05 & write
-            openLimitMaps()
-            safeClick("me7-maps-tab-protection")
-            safeClick("me7-spec-ldrxn")
+            // 4) Boost Request -> every LDRXN cell × 1.05 & write
+            openStep(CalibrationStepId.BOOST_REQUEST)
+            waitForTag("plsol-ldrxn-cell-0-0")
+            onNodeWithTag("plsol-ldrxn-scroll").performScrollTo()
             val ldrxnBefore = Me7ProtectionMaps.resolve(stockDiskMaps, Me7MapSpec.LDRXN)?.second
                 ?: fail("LDRXN missing in 551M XDF")
-            safeClick("me7-prot-scale-apply")
-            clickBandWrite("me7-prot-write-band")
+            ldrxnBefore.zAxis.flatMap { it.asList() }.forEachIndexed { column, load ->
+                editCell("plsol-ldrxn-cell-0-$column", "%.3f".format(java.util.Locale.ROOT, load * 1.05))
+            }
+            clickBandWrite("plsol-write-band")
             confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("me7-prot-status") == "Written successfully" }
+            waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithText("Written successfully").fetchSemanticsNodes().isNotEmpty() }
 
             val ldrxnAfter = Me7ProtectionMaps.resolve(parseFromDisk(r1, defs), Me7MapSpec.LDRXN)!!.second
             val maxBefore = ldrxnBefore.zAxis.flatMap { it.asList() }.max()
@@ -203,6 +207,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             assertTrue(maxAfter > maxBefore * 1.03, "Scaled LDRXN peak must increase on disk ($maxBefore -> $maxAfter)")
 
             // 5) Tools -> Limit Maps -> WOT Fueling -> LAMFA fill 0.85 & write
+            openLimitMaps()
             safeClick("me7-maps-tab-fueling")
             safeClick("me7-spec-lamfa")
             safeReplace("me7-fuelmap-cap-input", "0.85")

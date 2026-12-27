@@ -270,6 +270,8 @@ private fun MapSensorInputsColumn(
             onValueChange = vm::updateP2,
         )
 
+        state.hardwareError?.let { Text(it, style = TqTheme.typography.bodySmall, color = colors.bad) }
+
         LabelledCheckbox(
             label = "5120-Hack Mode",
             checked = state.hack5120,

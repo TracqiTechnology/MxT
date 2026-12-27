@@ -147,7 +147,7 @@ class PressureSensorsModelTest {
             }
         }
 
-        private fun sentTables(): List<Pair<TableDefinition, Map3d>> {
+        fun sentTables(): List<Pair<TableDefinition, Map3d>> {
             val factor = 0.8056640625
             val offset = -140.625
             val signals = listOf(

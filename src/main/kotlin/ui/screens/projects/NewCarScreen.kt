@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +43,7 @@ import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
 import data.project.Car
 import data.project.CarDefinitions
+import data.project.CarHardware
 import data.project.CarSetup
 import data.project.Detection
 import di.rememberAppProjectRepository
@@ -49,10 +51,12 @@ import di.rememberCalibrationRepository
 import di.rememberRecordingCoordinator
 import domain.port.RecordingCoordinator
 import ecu.api.CalibrationStrategy
+import ecu.registry.EcuModules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import ui.components.CalibrationStrategyPicker
 import ui.components.LocalFileChooser
+import ui.components.parseDecimalOrNull
 import ui.components.tq.ChamferShape
 import ui.components.tq.ChipKind
 import ui.components.tq.Kicker
@@ -67,6 +71,7 @@ import ui.components.tq.TqQuietLink
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
 import ui.navigation.familyOrder
+import ui.screens.dualinjection.DualInjectionHelpers
 import ui.theme.TqTheme
 import java.awt.datatransfer.DataFlavor
 import java.io.File
@@ -147,7 +152,35 @@ fun NewCarScreen(navState: NavigationState) {
     val profileOptions = if (det != null && family != null && family in det.families && det.profiles.isNotEmpty())
         det.profiles.filter { it.ecuPlatform == family!!.name } else familyProfiles
     val profileChosen = nativeOnly || profile != null || noProfile
-    val canCreate = if (bin != null) {
+
+    // The one part New car asks for: the injectors the car has, if the tuner knows them.
+    val module = platform?.let(EcuModules::forPlatform)
+    val dualInjection = module?.workflow?.capabilities?.hasDualInjection == true
+    var portInjection by remember(bin, det, platform, definitions, confirmed) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(bin, det, platform, definitions, confirmed) {
+        val picked = bin
+        if (platform != null && module != null && dualInjection && picked != null && det != null && definitions.hasDefinitionSource) {
+            portInjection = calibration.previewPortInjection(platform, definitions, picked, confirmed) { tables ->
+                DualInjectionHelpers.hasPortInjection(tables, module.writeTargetPolicy)
+            }
+        }
+    }
+    val injectorLabel = when {
+        platform == null -> null
+        !dualInjection -> "Injectors"
+        portInjection == true -> "Port injectors at 3 bar"
+        else -> null
+    }
+    var injectorText by remember(bin, platform, injectorLabel) { mutableStateOf("") }
+    val injectorSize = injectorText.parseDecimalOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+    val injectorValid = injectorText.isBlank() || injectorSize != null
+    val hardware = when {
+        injectorLabel == null -> CarHardware()
+        dualInjection -> CarHardware(portCcMinAt3Bar = injectorSize)
+        else -> CarHardware(injectorCcMin = injectorSize)
+    }
+
+    val canCreate = injectorValid && if (bin != null) {
         det != null && family != null && carName.isNotBlank() && profileChosen && customer != null &&
             (!hasStrategy || (!reading && confirmed != null))
     } else {
@@ -288,6 +321,7 @@ fun NewCarScreen(navState: NavigationState) {
                         modifier = Modifier.fillMaxWidth().testTag("new-car-name"),
                     )
                 }
+                injectorLabel?.let { InjectorSizeField(it, injectorText, injectorValid) { text -> injectorText = text } }
             }
 
             if (bin != null && det == null) {
@@ -378,6 +412,7 @@ fun NewCarScreen(navState: NavigationState) {
                         modifier = Modifier.fillMaxWidth().testTag("new-car-name"),
                     )
                 }
+                injectorLabel?.let { InjectorSizeField(it, injectorText, injectorValid) { text -> injectorText = text } }
             }
 
             if (hasStrategy && (bin == null || det != null)) {
@@ -413,7 +448,7 @@ fun NewCarScreen(navState: NavigationState) {
                                 projectRepo.createCar(
                                     customerId = owner.id, name = carName, family = chosenFamily, stockBin = picked,
                                     definitions = definitions,
-                                    setup = CarSetup(calibrationStrategy = confirmed),
+                                    setup = CarSetup(calibrationStrategy = confirmed, hardware = hardware),
                                     profileName = if (noProfile || nativeOnly) Car.NO_PROFILE else profile?.name,
                                     profileSource = profile?.takeUnless { noProfile || nativeOnly }
                                         ?.let { Car.sourceOf(it, defaults) },
@@ -425,7 +460,7 @@ fun NewCarScreen(navState: NavigationState) {
                                     customerId = owner.id, name = carName, family = chosenFamily,
                                     workingBin = null,
                                     definitions = CarDefinitions(),
-                                    setup = CarSetup(calibrationStrategy = confirmed),
+                                    setup = CarSetup(calibrationStrategy = confirmed, hardware = hardware),
                                     profileName = Car.NO_PROFILE,
                                     partNumber = null,
                                 )
@@ -441,6 +476,21 @@ fun NewCarScreen(navState: NavigationState) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun InjectorSizeField(label: String, text: String, valid: Boolean, onChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Kicker(label)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TqPillField(
+                value = text, onValueChange = onChange, placeholder = "Unspecified",
+                modifier = Modifier.width(160.dp).testTag("new-car-injectors"),
+            )
+            Text("cc/min", style = ProjectType.small(), color = projectColors().text3)
+        }
+        if (!valid) Text("Enter a number above 0", style = ProjectType.small(), color = projectColors().bad)
     }
 }
 

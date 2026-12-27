@@ -171,6 +171,10 @@ flow at reference = rated flow × sqrt(reference pressure / rated pressure)
 The reference pressure belongs to the ECU and is not an input. The stock direct injectors flow 1077 cc/min
 (DAZA) and 1333 cc/min (DNWA) at 100 bar, which gives the `KRKATE_GDI` the stock files hold.
 
+Setup's *On the car* holds the same two sizes: **Port injectors** at 3 bar (files with port injection) and
+**Direct injectors**. A size changed in Setup or on the Injectors page is the same value, stored at 3 and 100 bar.
+*New car* asks for the port injectors. Changing a size never writes to the BIN.
+
 The DNWA port constant in the stock file is about 4 % above what 145 cc/min gives, so a port injector swap calculated from the injector size starts about 4 % leaner than scaling the stock value would, and Fuel Trim or the offset corrects it.
 
 #### Two fuels
@@ -304,6 +308,8 @@ Log at a variety of RPM and load conditions — idle, cruise, part-throttle, lig
 Open **Air Model → Pressure Sensors** to see the calibration before the throttle and in the manifold. Both positions use the same range selection. An exact match selects that preset. A custom or mixed pair shows each sensor's readings with no selection. Highest reading is an absolute pressure in hPa.
 
 Analog definitions show factor in hPa/V and offer Bosch PST 3 (0 261 230 280), Bosch PST 4 (0 261 230 423) and Link MAP5EU (101-0295). SENT definitions show factor in hPa/count and offer Infineon KP276A1201 at 4 bar. The SENT 3 bar option is available when the car's Rev. 0 contains a qualifying factory pair. Use the actual fitted part, including its interface.
+
+The range is saved with the car: **Setup → On the car → Pressure sensors** and the selection on this page are the same value, and changing either writes nothing to the BIN. With a saved range the page opens on it, even when the file holds another. A saved range this car cannot have stays saved, with nothing selected and nothing to write, until you pick another.
 
 A sheet preset uses each sensor's transfer line and sets the physical upper diagnostic limit 100 hPa above the rated endpoint. The factory SENT option restores Rev. 0's transfer, identity and upper limits. Confirm the write to apply all six analog or all ten SENT values in one batch to the active draft. A missing or ambiguous constant, unsafe shared storage or a value the definition cannot encode prevents the batch.
 
@@ -534,6 +540,28 @@ The model is deliberately simple. The *only* parameter that affects load is pres
 Despite the simplicity, this model is remarkably consistent with real-world results. The reason it works is that the ECU *itself* uses this simplified model — so even if the physics are more complex, the ECU's behavior follows this math.
 
 You can edit barometric pressure, intake air temperature, and the pressure-to-load conversion to see how the ECU would respond to these parameters changing in the real world.
+
+#### Writing the boost limits (DS1)
+
+On a DS1 file, **Boost Request** writes the limits of each map switch. Pick the **Map switch**, then:
+
+- **Boost limit** (`KFVNTUXS`): type mbar absolute per engine speed. It is stored as a pressure ratio over every
+  ambient pressure column of that speed, for both fuels, from the ambient pressure on the page; a fuel that already
+  asks for exactly the typed boost keeps what it holds. The load row beside
+  it is `(boost - pbrints_w) * fupsrls_w`; without a `pbrints_w` no load is shown.
+- **Load limit** (`KFRLXTSRN`, % over engine speed and intake temperature): a typed cell goes to both fuels. Cells
+  below the load the boost takes are marked.
+- **Boost ceiling** (`PVDSRXABS`, mbar absolute): raised to the first value it can store when the request is above
+  it; a value you type stays.
+
+The sensor limit is 100 mbar below the highest pressure the file's pressure sensors read. When a boost you change is
+above it at the ambient pressure on the page, the band says so and links to **Pressure Sensors**; you can still
+write. A ceiling you change is not compared. A file that does not say what its sensors read has no limit.
+
+**All 10 map switches** puts the picked switch's changed rows and cells on every switch. It is refused unless all
+twenty tables are there on the same axes. The band writes one batch to the draft. The compressor outlet temperature
+limit (`KFVVTVATU`) can still hold boost below these; MxT does not write it. A file without DS1 map switches
+cannot be written here; it keeps the calculator below.
 
 MED17's **Boost Request** page displays **mbar absolute** only (pills **Request**, **Airflow**, and **Horsepower**). It keeps **Boost for the load** (`psrs_w = rlsol / fupsrls_w + pbrints_w`) with a **Target Load (%)** calculator underneath. `fupsrls_w` defaults to **0.1037 %/hPa** when no log is loaded and is automatically extracted from WOT DS1 logs; `pbrints_w` defaults to **0.0 hPa** with a warning that the curve reads low until logged or entered by hand.
 

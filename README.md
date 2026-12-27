@@ -430,7 +430,7 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 
 | Tab | ECU families | Description |
 |------|:--------:|-------------|
-| **[MAP Sensor and Limit Maps](documentation/me7-calibration-guide.md#limits--map-beta)** | ME7 | Beta. MAP sensor linearization (DSLGRAD / DSLOFS, with 5120 mode for 3 to 5 bar sensors) on Air Model; boost limit, protection and WOT fueling tables under Tools → Limit Maps. Cross-check the result in your editor and on low-boost logs before full-boost pulls. |
+| **[MAP Sensor and Limit Maps](documentation/me7-calibration-guide.md#limits--map-beta)** | ME7 | Beta. MAP sensor linearization (DSLGRAD / DSLOFS, with 5120 mode for 3 to 5 bar sensors) on Air Model; boost protection and WOT fueling tables under Tools → Limit Maps. Cross-check the result in your editor and on low-boost logs before full-boost pulls. |
 | **[VE Model](documentation/me7-calibration-guide.md#ve-model)** | ME7, MED9 | Fit KFURL, KFPRG and KFPBRK to the manifold pressures in your logs and write the ones that changed together. |
 | **[Alpha-N](documentation/me7-calibration-guide.md#wdkugdn-throttle-body-choke-point)** | ME7, MED9, Motronic | Calculate WDKUGDN, the throttle angle where the pressure ratio `pspvdk` is 0.95, from KFURL, KFPRG, KUMSRL, KLAF and KFWDKMSN with the cam angle from the logs (**not** an alpha-N map; that's BGSRM's job); view KFMSNWDK and KFWDKMSN; and [compare MAF with throttle-model airflow](documentation/me7-calibration-guide.md#alpha-n-calibration--diagnostic-tool), classifying the error as additive, multiplicative or RPM-dependent. |
 
@@ -448,7 +448,7 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 | Tab | ECU families | Description |
 |------|:--------:|-------------|
 | **[Signal Chain](documentation/me7-calibration-guide.md#optimizer)** | ME7, MED17, MED9 | Read the WOT logs, find the link from requested load to boost and load reached to fix first, and write what the step pages calculate, together. [How Signal Chain works](#how-signal-chain-works). |
-| **[PLSOL](documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion)** | ME7, MED17, MED9 | Pressure ↔ load ↔ airflow ↔ horsepower sanity check calculator, with a WOT log overlay: actual data points from the revision's logs on the chart, and automatic KFURL auto-fill (ME7) or `fupsrls_w` extraction (MED17). |
+| **[PLSOL](documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion)** | ME7, MED17, MED9 | Ask for boost or load and write it: LDRXN, LDRXNZK and KFLDHBN (ME7, MED9), or the boost and load limits of each DS1 map switch (MED17). Pressure ↔ load ↔ airflow ↔ horsepower charts with a WOT log overlay, and automatic KFURL auto-fill (ME7) or `fupsrls_w` extraction (MED17). |
 | **[KFVPDKSD](documentation/me7-calibration-guide.md#kfvpdksd-throttle-transition)** | ME7, MED9 | Calculate throttle-to-boost handoff pressure ratios from logged data. Named KFVPDKLD on MED9. |
 | **[LDRPID](documentation/me7-calibration-guide.md#ldrpid-feed-forward-pid)** | All | Generate feed-forward PID linearization (KFLDRL/KFLDIMX) from WOT logs. One of the highest-value calibrations you can do, stock or modified. |
 | **[Intake Temp](documentation/me7-calibration-guide.md#intake-temp-beta)** | ME7 | Beta. Load and boost by intake air temperature (KFTARX, LDIATA, KFLDRL, FWFTBRTA) from the ECU's own model and full-pedal logs. Cold air adds the load that the same boost fills, up to the peak load, knock, injector and compressor limits. |

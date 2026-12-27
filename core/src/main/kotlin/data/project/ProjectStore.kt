@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.io.IOException
 import java.nio.file.AccessDeniedException
@@ -118,7 +119,9 @@ class ProjectStore(val root: File) {
             val file = File(dir, CAR_FILE)
             if (!file.isFile) return@forEach
             try {
-                readable += json.decodeFromString(Car.serializer(), readSharedText(file)).withHack5120PerRevision()
+                val tree = json.parseToJsonElement(readSharedText(file)).jsonObject
+                val car = json.decodeFromJsonElement(Car.serializer(), tree)
+                readable += ProjectMigration.withHardware(car, tree).withHack5120PerRevision()
             } catch (e: Exception) {
                 unreadable += UnreadableCar(dir.name, e.message?.lineSequence()?.firstOrNull() ?: e.javaClass.simpleName)
             }
@@ -479,7 +482,7 @@ class ProjectStore(val root: File) {
     /** Applies [transform] and saves the car. A car whose open BIN changed takes that BIN's 5120-hack mode with it. */
     fun updateCar(carId: String, transform: (Car) -> Car): Car = locked {
         val car = requireCar(carId)
-        val changed = transform(car).copy(id = car.id)
+        val changed = transform(car).copy(id = car.id).withHardwareInSettings()
         val sameBin = changed.workingBin == car.workingBin && changed.draftHack5120 == car.draftHack5120
         val updated = if (sameBin) changed else changed.copy(hack5120 = openBinHack5120(changed))
         if (updated == car) car else persistCar(updated)
@@ -601,7 +604,21 @@ class ProjectStore(val root: File) {
         Unit
     }
 
-    private fun persistNewCar(car: Car): Car {
+    /** The numbers the calculators keep follow the car's hardware, whoever saved them last. */
+    private fun Car.withHardwareInSettings(): Car {
+        val settings = setup.settings ?: return this
+        return copy(setup = setup.copy(settings = settings.withHardware(setup.hardware)))
+    }
+
+    /** A new car that arrives with settings (a first-start import) takes its hardware from them. */
+    private fun Car.withImportedHardware(): Car {
+        val settings = setup.settings ?: return this
+        if (setup.hardware != CarHardware()) return withHardwareInSettings()
+        return copy(setup = setup.copy(hardware = ProjectMigration.hardwareFrom(family, settings))).withHardwareInSettings()
+    }
+
+    private fun persistNewCar(new: Car): Car {
+        val car = new.withImportedHardware()
         writeAtomic(File(carDir(car.id), CAR_FILE), json.encodeToString(Car.serializer(), car))
         published.value = published.value + car
         return car

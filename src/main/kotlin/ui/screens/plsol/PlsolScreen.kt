@@ -1,9 +1,14 @@
 package ui.screens.plsol
 
-import androidx.compose.foundation.horizontalScroll
+import ui.theme.ChartBlue
+import ui.components.tq.TqShapes
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqButtonSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +40,8 @@ import domain.model.load.EngineLoad
 import domain.model.plsol.RpmBoostRequestCurve
 import ui.components.ChartSeries
 import ui.components.ColumnParameterField
+import ui.components.PageWithWriteBand
+import ui.components.rememberWriteTarget
 import ui.components.LineChart
 import ui.components.parseDecimalOrNull
 import ui.components.tq.ChipKind
@@ -45,9 +53,6 @@ import ui.components.tq.StatusKind
 import ui.components.tq.TqChip
 import ui.components.tq.TqPillField
 import ui.components.tq.TqSegmented
-import ui.components.tq.TqTableCell
-import ui.components.tq.TqTableHeaderCell
-import ui.components.tq.TqTableRowDivider
 import ui.components.tq.TqViewPills
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
@@ -64,7 +69,10 @@ private const val HPA_TO_PSI = 0.0145038
 @Composable
 fun PlsolScreen(
     initialTab: Int = 0,
-    viewModel: PlsolViewModel? = null
+    viewModel: PlsolViewModel? = null,
+    onOpenSetup: () -> Unit = {},
+    /** Opens Pressure Sensors; null where the car's calibration has no such step. */
+    onOpenPressureSensors: (() -> Unit)? = null,
 ) {
     val vm = viewModel ?: rememberPlsolViewModel()
     val state by vm.uiState.collectAsState()
@@ -84,12 +92,34 @@ fun PlsolScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    state.pendingWrite?.let { pending ->
+        AlertDialog(
+            onDismissRequest = vm::dismissWrite,
+            shape = TqShapes.Plate,
+            containerColor = TqTheme.colors.plate1,
+            title = { Text(pending.title, style = TqTheme.typography.titleMedium, color = TqTheme.colors.text) },
+            // All ten map switches name forty maps: the list scrolls.
+            text = {
+                Text(
+                    pending.message,
+                    style = TqTheme.typography.bodyMedium,
+                    color = TqTheme.colors.text2,
+                    modifier = Modifier.verticalScroll(rememberScrollState()).testTag("plsol-confirm-message"),
+                )
+            },
+            confirmButton = {
+                TqPrimaryButton(
+                    "Yes", onClick = vm::confirmWrite, size = TqButtonSize.MEDIUM,
+                    modifier = Modifier.testTag("write-confirm-yes"),
+                )
+            },
+            dismissButton = { TqOutlineButton("No", onClick = vm::dismissWrite, size = TqButtonSize.MEDIUM) },
+        )
+    }
+
+    val target = rememberWriteTarget()
+    BoostRequestPage(
+        band = state.request?.let { write -> { BoostRequestBand(state, write, target, vm, onOpenSetup, onOpenPressureSensors) } },
     ) {
         // ── Top bar: Request / Airflow / Horsepower pills + unit switch (ME7/MED9) + 5120 badge + logs bar ──
         FlowRow(
@@ -182,6 +212,7 @@ fun PlsolScreen(
         }
 
         if (state.usesAdaptiveVe) {
+            state.request?.let { Ds1RequestPlates(it, vm, onOpenSetup) }
             Med17BoostRequestBody(
                 state = state,
                 selectedPill = selectedPill,
@@ -192,8 +223,29 @@ fun PlsolScreen(
                 state = state,
                 selectedPill = selectedPill,
                 vm = vm,
+                onOpenSetup = onOpenSetup,
             )
         }
+    }
+}
+
+/** The page's scroll, with the write band pinned under it where the page writes. */
+@Composable
+private fun BoostRequestPage(band: (@Composable () -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
+    val body: @Composable ColumnScope.() -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+    if (band != null) {
+        PageWithWriteBand(
+            band = band,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            content = body,
+        )
+    } else {
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            content = body,
+        )
     }
 }
 
@@ -203,6 +255,7 @@ private fun StaticVeBoostRequestBody(
     state: PlsolUiState,
     selectedPill: BoostRequestPill,
     vm: PlsolViewModel,
+    onOpenSetup: () -> Unit,
 ) {
     val tq = TqTheme.colors
     val activeCurve = state.activeRpmCurve
@@ -248,6 +301,7 @@ private fun StaticVeBoostRequestBody(
             if (activeCurve != null) {
                 StaticVeRpmChart(
                     curve = activeCurve,
+                    fileCurve = state.fileCurves[state.activeRequestSource],
                     state = state,
                     selectedPill = selectedPill,
                 )
@@ -258,14 +312,11 @@ private fun StaticVeBoostRequestBody(
                 )
             }
         }
+
+        state.request?.let { LoadRequestRows(state, it, vm) }
     }
 
-    // ── Read-only LDRXN / LDRXNZK row (leaves the clean slot for boost-limits) ──
-    if (activeCurve != null) {
-        Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-            RequestByRpmTable(curve = activeCurve, showMbar = state.showMbar)
-        }
-    }
+    state.request?.let { LoadRequestPlates(state, it, vm, onOpenSetup) }
 
     // ── Parameters + Target Load plate ────────────────────────────────────
     Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
@@ -351,45 +402,10 @@ private fun StaticVeBoostRequestBody(
     }
 }
 
-private val ROW_LABEL_COLUMN = 148.dp
-private val RPM_VALUE_COLUMN = 76.dp
-
-/** The load the ECU asks for at each of the table's engine speeds, and the boost that is; read only. */
-@Composable
-private fun RequestByRpmTable(curve: RpmBoostRequestCurve, showMbar: Boolean) {
-    val boost = if (showMbar) curve.boostOverAmbientMbar() else curve.boostOverAmbientPsi()
-    val rows = listOf(
-        "${curve.sourceName} · % load" to curve.loadPct.map { String.format(Locale.ROOT, "%.1f", it) },
-        "Boost · ${if (showMbar) "mbar" else "psi"}" to
-            boost.map { String.format(Locale.ROOT, if (showMbar) "%.0f" else "%.1f", it.second) },
-    )
-    Column(
-        Modifier
-            .testTag("plsol-ldrxn-root")
-            .horizontalScroll(rememberScrollState())
-            .width(ROW_LABEL_COLUMN + RPM_VALUE_COLUMN * curve.rpmAxis.size),
-    ) {
-        Row {
-            TqTableHeaderCell("rpm", Modifier.width(ROW_LABEL_COLUMN))
-            curve.rpmAxis.forEach {
-                TqTableHeaderCell(String.format(Locale.ROOT, "%.0f", it), Modifier.width(RPM_VALUE_COLUMN), numeric = true)
-            }
-        }
-        rows.forEachIndexed { r, (label, values) ->
-            TqTableRowDivider()
-            Row {
-                TqTableCell(label, Modifier.width(ROW_LABEL_COLUMN))
-                values.forEachIndexed { c, value ->
-                    TqTableCell(value, Modifier.width(RPM_VALUE_COLUMN).testTag("plsol-ldrxn-cell-$r-$c"), numeric = true)
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun StaticVeRpmChart(
     curve: RpmBoostRequestCurve,
+    fileCurve: RpmBoostRequestCurve?,
     state: PlsolUiState,
     selectedPill: BoostRequestPill,
 ) {
@@ -398,7 +414,21 @@ private fun StaticVeRpmChart(
         BoostRequestPill.REQUEST -> {
             val requestPts = if (state.showMbar) curve.boostOverAmbientMbar() else curve.boostOverAmbientPsi()
             val unitLabel = if (state.showMbar) "mbar" else "psi"
+            val inRev = state.request?.readLabel ?: "file"
+            val muted = TqTheme.colors.text3
+            val mostLogged = state.request?.load?.mostLogged.orEmpty()
             val series = buildList {
+                if (fileCurve != null) {
+                    add(
+                        ChartSeries(
+                            name = "In $inRev",
+                            points = if (state.showMbar) fileCurve.boostOverAmbientMbar()
+                            else fileCurve.boostOverAmbientPsi(),
+                            color = muted,
+                            dashed = true,
+                        )
+                    )
+                }
                 add(
                     ChartSeries(
                         name = "Request",
@@ -408,6 +438,18 @@ private fun StaticVeRpmChart(
                         showPoints = true,
                     )
                 )
+                val rpm = state.request?.load?.proposal?.ldrxn?.curve?.rpm
+                if (rpm != null && mostLogged.isNotEmpty()) {
+                    add(
+                        ChartSeries(
+                            name = "Most boost logged",
+                            points = mostLogged.toSortedMap().map { (column, mbar) ->
+                                rpm[column] to if (state.showMbar) mbar else mbar * HPA_TO_PSI
+                            },
+                            color = ChartBlue,
+                        )
+                    )
+                }
                 if (state.loggedWotRpmPoints.isNotEmpty()) {
                     val logged = state.loggedWotRpmPoints.map { p ->
                         p.rpm to if (state.showMbar) p.boostMbarOverAmbient else p.boostPsiOverAmbient
