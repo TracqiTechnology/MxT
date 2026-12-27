@@ -31,6 +31,7 @@ import ui.components.tq.TqPillField
 import ui.components.tq.TqQuietLink
 import ui.components.tq.TqTableRowDivider
 import ui.screens.dualinjection.DualInjectionHelpers
+import ui.screens.fueling.MafHousingPicker
 import ui.screens.me7maps.pill
 import ui.screens.me7maps.points
 import ui.theme.TqTheme
@@ -69,7 +70,8 @@ internal fun OnTheCarPlate(
             val hasPort = remember(calibrationState) {
                 DualInjectionHelpers.hasPortInjection(calibration, module.writeTargetPolicy)
             }
-            if (hasPort || hardware.portCcMinAt3Bar != null) {
+            val definitionRead = calibrationState.tables.isNotEmpty() && !calibrationState.isReading
+            if (hasPort || (!definitionRead && hardware.portCcMinAt3Bar != null)) {
                 NumberRow("Port injectors at 3 bar", car.id, hardware.portCcMinAt3Bar, "setup-port-injectors") { size ->
                     onChange { it.copy(portCcMinAt3Bar = size) }
                 }
@@ -121,14 +123,15 @@ internal fun OnTheCarPlate(
             }
             if (workflow.capabilities.hasMlhfmTable) {
                 TqTableRowDivider()
-                val housings = workflow.mafHousings.associate { it.diameterMm to it.label }
-                PickerRow(
-                    label = "MAF housing",
-                    selected = hardware.mafHousingMm,
-                    options = housings.keys.toList(),
-                    text = { housings[it] ?: "${sizeText(it)} mm" },
-                    tag = "setup-maf-housing",
-                ) { mm -> onChange { it.copy(mafHousingMm = mm) } }
+                SetupKeyValueRow(label = "MAF housing", labelWidth = null) {
+                    MafHousingPicker(
+                        stateKey = car.id,
+                        options = workflow.mafHousings,
+                        selected = hardware.mafHousingMm,
+                        tag = "setup-maf-housing",
+                        offerUnspecified = true,
+                    ) { mm -> onChange { it.copy(mafHousingMm = mm) } }
+                }
             }
             if (workflow.calibrationGroups.any { CalibrationStepId.MAP_SENSOR in it.steps }) {
                 TqTableRowDivider()

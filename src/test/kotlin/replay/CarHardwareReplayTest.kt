@@ -27,6 +27,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 
 /**
@@ -115,6 +116,46 @@ class CarHardwareReplayTest : ProjectReplayTest() {
             val sensor = assertNotNull(hardware.mapSensor)
             assertEquals(MapSensorPill.entries.first { it.label == "3.0 bar" }.p2Hpa, sensor.p2Hpa)
         }
+    }
+
+    @Test
+    fun `a New flow typed on Injector Scaling is the car's injector size in Setup, KRKTE and Open Loop`() {
+        val store = tempDir("mxt-store")
+        firstStart(store)
+        val fixture = projectFixture!!
+        val bin = File(tempDir(), "8D0907551M.bin").also { File("example/me7/bin/8D0907551M-0002.bin").copyTo(it) }
+        val stock = bin.readBytes()
+        fixture.openCar(
+            family = EcuPlatform.ME7,
+            bin = bin,
+            xdf = File("example/me7/xdf/8D0907551M-20190711.xdf"),
+            carName = "2000 S4",
+        )
+
+        app(FakeFileChooser()) {
+            openSection("Setup")
+            typeSize("setup-injectors", "630")
+
+            openStep(CalibrationStepId.INJECTORS, "Injector Scaling")
+            waitUntil("New flow starts from 630", timeoutMillis = WAIT_MS) { fieldShows("630") }
+            onNode(hasText("630") and hasSetTextAction()).performTextReplacement("720")
+            waitForIdle()
+
+            openSection("Setup")
+            waitUntil("Setup shows 720", timeoutMillis = WAIT_MS) { fieldShows("720") }
+            openStep(CalibrationStepId.INJECTORS, "KRKTE")
+            waitUntil("KRKTE shows 720", timeoutMillis = WAIT_MS) { fieldShows("720.0") }
+            openStep(CalibrationStepId.OPEN_LOOP)
+            click("ol-configure-filter")
+            waitUntil("the Open Loop filter holds 720", timeoutMillis = WAIT_MS) { fieldShows("720.0") }
+        }
+
+        restart(store)
+        app(FakeFileChooser()) {
+            openStep(CalibrationStepId.INJECTORS, "Injector Scaling")
+            waitUntil("New flow is still 720", timeoutMillis = WAIT_MS) { fieldShows("720") }
+        }
+        assertContentEquals(stock, bin.readBytes(), "Saying the size writes nothing")
     }
 
     @Test
@@ -246,6 +287,49 @@ class CarHardwareReplayTest : ProjectReplayTest() {
             setupRange("4 bar")
         }
         assertContentEquals(stock, draftBin.readBytes())
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a sensor range picked in Setup stays picked after the first write opens a draft`() {
+        val store = tempDir("mxt-store")
+        firstStart(store)
+        val fixture = projectFixture!!
+        val bin = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+            .copyTo(File(tempDir(), "MED17_1_62_STOCK.bin"))
+        val stock = bin.readBytes()
+        val opened = fixture.openCar(
+            family = EcuPlatform.MED17,
+            bin = bin,
+            xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf"),
+            carName = "TT RS",
+            setup = CarSetup(calibrationStrategy = CalibrationStrategy.DS1),
+        )
+        assertNull(fixture.workspace.state.value.openDraft)
+
+        app(FakeFileChooser()) {
+            openSection("Setup")
+            waitForTag("setup-pressure-sensors")
+            pickOption("setup-pressure-sensors", "4 bar")
+            pressurePage()
+            waitUntil("4 bar is offered for writing", timeoutMillis = WAIT_MS) { isPicked(4) && writeOffered() }
+            clickFuelingBandWrite("pressure-sensors-write-band")
+            waitForTag("write-confirm-yes")
+            onNodeWithTag("write-confirm-yes").performClick()
+            waitUntil("the draft is written and read", timeoutMillis = WAIT_MS) {
+                val draft = fixture.workspace.state.value.openDraft
+                val calibration = fixture.calibration.state.value
+                draft != null && calibration.mapSource == draft.binFile && !calibration.isRereadPending
+            }
+            waitForIdle()
+            waitUntil("4 bar is still picked, with nothing left to write", timeoutMillis = WAIT_MS) {
+                isPicked(4) && !isPicked(3)
+            }
+            assertEquals(4, savedRange())
+            setupRange("4 bar")
+        }
+        assertContentEquals(stock, opened.r0Bin!!.readBytes(), "R0 is never written")
+        assertTrue(!stock.contentEquals(fixture.workspace.state.value.openDraft!!.binFile.readBytes()))
     }
 
     private fun SkikoComposeUiTest.isPicked(bar: Int) =

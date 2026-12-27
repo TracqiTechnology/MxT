@@ -35,6 +35,8 @@ import ui.components.parseDecimalOrNull
 import ui.components.rememberWriteTarget
 import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
+import ui.screens.fueling.CurveChoice
+import ui.screens.fueling.CurveChoiceRow
 import ui.screens.fueling.Med9MlhfmUnavailable
 import ui.screens.fueling.MlhfmChartAndTables
 import ui.screens.fueling.mlhfmSeries
@@ -199,7 +201,7 @@ fun OpenLoopScreen(
                     target = writeTarget,
                     onWrite = { vm.writeFromMlhfmTab(writeTarget) },
                     enabled = state.binLoaded && state.hasMap && state.effectiveMlhfm != null,
-                    reason = bandReason,
+                    reason = bandReason ?: state.writeRefusal,
                     status = state.mlhfmWriteOutcome.toWriteStatus(),
                     modifier = Modifier.testTag("ol-write-band"),
                     controls = {
@@ -207,7 +209,7 @@ fun OpenLoopScreen(
                             prefix = "ol",
                             degreeText = state.polynomialDegreeText,
                             enforceMonotone = state.enforceMonotone,
-                            fitEnabled = state.hasCorrection,
+                            fitEnabled = state.hasCorrection && !state.onStartingCurve,
                             onDegreeChange = { vm.updatePolynomialDegreeText(it) },
                             onStepDegree = { vm.stepPolynomialDegree(it) },
                             onMonotoneChange = { vm.setEnforceMonotone(it) },
@@ -237,8 +239,6 @@ fun OpenLoopScreen(
                     }
                 }
 
-                state.hardwareError?.let { Text(it, style = TqTheme.typography.bodySmall, color = tq.bad) }
-
                 when (state.selectedTab) {
                     0 -> OpenLoopMlhfmView(
                         state = state,
@@ -251,6 +251,7 @@ fun OpenLoopScreen(
                         onEdited = { vm.editMlhfm(it) },
                         onMapPasted = { vm.pasteMlhfm(it) },
                         onResetEdited = { vm.resetEditedMlhfm() },
+                        onChooseCurve = { vm.chooseCurve(it) },
                     )
                     1 -> OpenLoopCorrectionView(correction = state.correction)
                     2 -> OpenLoopLogsView(
@@ -264,7 +265,12 @@ fun OpenLoopScreen(
                 }
 
                 if (state.selectedTab == 0 && state.hasMap) {
-                    ui.screens.fueling.MafHousingPlate(state.housing, onInFile = vm::setHousingInFile, onOnCar = vm::setHousingOnCar)
+                    ui.screens.fueling.MafHousingPlate(
+                        state.housing,
+                        onInFile = vm::setHousingInFile,
+                        onOnCar = vm::setHousingOnCar,
+                        onRetry = vm::retryHousingSave,
+                    )
                 }
             }
         }
@@ -275,8 +281,7 @@ fun OpenLoopScreen(
             initial = state.filterSettings,
             onDismiss = { showFilterDialog = false },
             onApply = { updated ->
-                vm.saveFilterSettings(updated)
-                showFilterDialog = false
+                vm.saveFilterSettings(updated).also { error -> if (error == null) showFilterDialog = false }
             },
         )
     }
@@ -290,6 +295,7 @@ private fun OpenLoopMlhfmView(
     onEdited: (domain.math.map.Map3d) -> Unit,
     onMapPasted: (domain.math.map.Map3d) -> String?,
     onResetEdited: () -> Unit,
+    onChooseCurve: (CurveChoice) -> Unit,
 ) {
     val tq = TqTheme.colors
     val nav = LocalNavigationState.current
@@ -358,13 +364,15 @@ private fun OpenLoopMlhfmView(
         )
     }
 
+    if (state.showCurveChoice) CurveChoiceRow("ol", state.curveChoice, onChooseCurve)
+
     MlhfmChartAndTables(
         series = allSeries,
         original = file,
         calculated = effective,
         onEdited = onEdited,
         onMapPasted = onMapPasted,
-        onReset = if (state.editedMlhfm != null) onResetEdited else null,
+        onReset = if (state.edited != null) onResetEdited else null,
     )
 }
 
@@ -622,7 +630,7 @@ private fun OpenLoopAfrCorrectionChart(correction: OpenLoopMlhfmCorrection) {
 private fun OpenLoopFilterDialog(
     initial: OpenLoopFilterSettings,
     onDismiss: () -> Unit,
-    onApply: (OpenLoopFilterSettings) -> Unit,
+    onApply: (OpenLoopFilterSettings) -> String?,
 ) {
     var minTps by remember(initial) { mutableStateOf(initial.minThrottleAngle.toString()) }
     var minRpm by remember(initial) { mutableStateOf(initial.minRpm.toString()) }
@@ -638,14 +646,16 @@ private fun OpenLoopFilterDialog(
     var tvubText by remember(initial) { mutableStateOf(initial.tvubDeadTimeMs.toString()) }
     var widebandMe75 by remember(initial) { mutableStateOf(initial.widebandMe75Mode) }
     var cleanBinning by remember(initial) { mutableStateOf(initial.cleanBinning) }
+    var saveError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Configure Open Loop Filter") },
         text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             ) {
                 ParameterField(
                     value = minTps, onValueChange = { minTps = it },
@@ -736,6 +746,16 @@ private fun OpenLoopFilterDialog(
                     Text("Nearest-bin median estimator (no double-binning)", style = MaterialTheme.typography.bodySmall)
                 }
             }
+            // Below what scrolls, so it is seen wherever the dialog is.
+            saveError?.let {
+                Text(
+                    it,
+                    style = TqTheme.typography.bodySmall,
+                    color = TqTheme.colors.bad,
+                    modifier = Modifier.testTag("ol-filter-save-error"),
+                )
+            }
+            }
         },
         confirmButton = {
             TextButton(modifier = Modifier.testTag("ol-filter-apply"), onClick = {
@@ -751,7 +771,7 @@ private fun OpenLoopFilterDialog(
                 val lag = transportLagText.parseDecimalOrNull()?.takeIf { it >= 0.0 } ?: return@TextButton
                 val mlofs = mlofsText.parseDecimalOrNull()?.takeIf { it >= 0.0 } ?: return@TextButton
                 val tvub = tvubText.parseDecimalOrNull()?.takeIf { it >= 0.0 } ?: return@TextButton
-                onApply(
+                saveError = onApply(
                     OpenLoopFilterSettings(
                         minThrottleAngle = tps,
                         minRpm = rpm,

@@ -166,7 +166,10 @@ interface CarSettingsRepository {
     fun saveClosedLoopSettings(settings: ClosedLoopFilterSettings)
 
     fun loadOpenLoopSettings(): OpenLoopFilterSettings
-    fun saveOpenLoopSettings(settings: OpenLoopFilterSettings)
+    /**
+     * Saves the filter and [hardwareChange] to the car in one save: both, or, throwing, neither.
+     */
+    fun saveOpenLoopSettings(settings: OpenLoopFilterSettings, hardwareChange: (CarHardware) -> CarHardware = { it })
 
     fun loadFuelTrimSettings(): FuelTrimSettings
     fun saveFuelTrimSettings(settings: FuelTrimSettings)

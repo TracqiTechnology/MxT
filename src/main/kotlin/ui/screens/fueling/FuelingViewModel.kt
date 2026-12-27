@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
+import ui.screens.configuration.saveHardware
 import ui.screens.configuration.sizeText
 import java.io.Closeable
 import java.io.File
@@ -329,7 +330,19 @@ class FuelingViewModel(
     fun updateOldPressure(v: String) = _uiState.update { it.copy(oldPressure = v) }
     fun updateOldOperatingPressure(v: String) = _uiState.update { it.copy(oldOperatingPressure = v) }
     fun updateOldDeadTime(v: String) = _uiState.update { it.copy(oldDeadTime = v) }
-    fun updateNewFlowRate(v: String) = _uiState.update { it.copy(newFlowRate = v) }
+    /** A New flow that is a size is the car's injector size; the stock flow is this page's own. */
+    fun updateNewFlowRate(v: String) {
+        _uiState.update { it.copy(newFlowRate = v) }
+        if (caps.hasDualInjection) return
+        val size = v.parseDecimalOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: return
+        if (size == lastInjectorCcMin) return
+        // Said before the save, so the car's own change does not rewrite what is being typed.
+        val previous = lastInjectorCcMin
+        lastInjectorCcMin = size
+        val error = session.settings.saveHardware { it.copy(injectorCcMin = size, legacyInjectorConflict = null) }
+        if (error != null) lastInjectorCcMin = previous
+        _uiState.update { projectCalibration(it.copy(errorMessage = error), forceTeminTextSync = false) }
+    }
     fun updateNewPressure(v: String) = _uiState.update { it.copy(newPressure = v) }
     fun updateNewOperatingPressure(v: String) = _uiState.update { it.copy(newOperatingPressure = v) }
     fun updateNewDeadTime(v: String) = _uiState.update { it.copy(newDeadTime = v) }

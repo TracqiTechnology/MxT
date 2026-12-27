@@ -28,6 +28,8 @@ import ui.components.tq.TqTableRowDivider
 import ui.components.tq.TqViewPills
 import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
+import ui.screens.fueling.CurveChoice
+import ui.screens.fueling.CurveChoiceRow
 import ui.screens.fueling.Med9MlhfmUnavailable
 import ui.screens.fueling.MafHousingPlate
 import ui.screens.fueling.MlhfmChartAndTables
@@ -179,7 +181,7 @@ fun ClosedLoopScreen(
                     target = writeTarget,
                     onWrite = { pendingWriteTarget = writeTarget },
                     enabled = state.canWrite && state.effectiveMlhfm != null,
-                    reason = bandReason,
+                    reason = bandReason ?: state.writeRefusal,
                     status = state.writeOutcome.toWriteStatus(),
                     modifier = Modifier.testTag("cl-write-band"),
                     controls = {
@@ -187,7 +189,7 @@ fun ClosedLoopScreen(
                             prefix = "cl",
                             degreeText = state.polynomialDegreeText,
                             enforceMonotone = state.enforceMonotone,
-                            fitEnabled = state.hasCorrection,
+                            fitEnabled = state.hasCorrection && !state.onStartingCurve,
                             onDegreeChange = { vm.updatePolynomialDegreeText(it) },
                             onStepDegree = { vm.stepPolynomialDegree(it) },
                             onMonotoneChange = { vm.setEnforceMonotone(it) },
@@ -241,6 +243,7 @@ fun ClosedLoopScreen(
                         onEdited = { vm.editMlhfm(it) },
                         onMapPasted = { vm.pasteMlhfm(it) },
                         onResetEdited = { vm.resetEditedMlhfm() },
+                        onChooseCurve = { vm.chooseCurve(it) },
                     )
                     1 -> ClosedLoopCorrectionView(
                         correction = state.correction,
@@ -253,7 +256,12 @@ fun ClosedLoopScreen(
                 }
 
                 if (state.selectedTab == 0 && state.hasMap) {
-                    MafHousingPlate(state.housing, onInFile = vm::setHousingInFile, onOnCar = vm::setHousingOnCar)
+                    MafHousingPlate(
+                        state.housing,
+                        onInFile = vm::setHousingInFile,
+                        onOnCar = vm::setHousingOnCar,
+                        onRetry = vm::retryHousingSave,
+                    )
                 }
             }
         }
@@ -303,6 +311,7 @@ private fun ClosedLoopMlhfmView(
     onEdited: (domain.math.map.Map3d) -> Unit,
     onMapPasted: (domain.math.map.Map3d) -> String?,
     onResetEdited: () -> Unit,
+    onChooseCurve: (CurveChoice) -> Unit,
 ) {
     val tq = TqTheme.colors
     val nav = LocalNavigationState.current
@@ -358,13 +367,15 @@ private fun ClosedLoopMlhfmView(
         )
     }
 
+    if (state.showCurveChoice) CurveChoiceRow("cl", state.curveChoice, onChooseCurve)
+
     MlhfmChartAndTables(
         series = series,
         original = file,
         calculated = effective,
         onEdited = onEdited,
         onMapPasted = onMapPasted,
-        onReset = if (state.editedMlhfm != null) onResetEdited else null,
+        onReset = if (state.edited != null) onResetEdited else null,
     )
 }
 

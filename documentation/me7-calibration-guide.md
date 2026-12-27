@@ -138,7 +138,7 @@ By the groups and steps of the car's rail.
 
 The **Injectors** step consolidates fuel-injector calibration into three views: **KRKTE**, **Injector Scaling** and **FKKVS** (Beta). **KRKTE** writes directly from the pinned write band (`In Rev. n <bin> → Calculated <calc> ms/% <change>`); when a value is not in the file it shows only the calculated side. On **Injector Scaling**, **TVUB** and **TEMIN** stay in view together, so each keeps its own write button inside its own panel. On **FKKVS**, the original and editable, paste-able calculated table appear side by side with a pinned write band.
 
-**What is on the car is said once, in Setup.** *On the car* holds the injector size, the MAF housing and the MAP sensor. KRKTE, the *New* flow rate of Injector Scaling and the Open Loop filter start from that injector size, and a size typed on KRKTE or in the Open Loop filter is the same value. *New car* asks for the injectors. A part left *Unspecified* leaves each page on its own default. Changing a part never writes to the BIN.
+**What is on the car is said once, in Setup.** *On the car* holds the injector size, the MAF housing and the MAP sensor. KRKTE, the *New* flow rate of Injector Scaling and the Open Loop filter start from that injector size, and a size typed on KRKTE, as the *New* flow rate or in the Open Loop filter is the same value. *New car* asks for the injectors. A part left *Unspecified* leaves each page on its own default. Changing a part never writes to the BIN.
 
 #### KRKTE (Primary Fueling)
 
@@ -268,12 +268,17 @@ new kg/h = (kg/h in the file - MLOFS) × (D on car / D in file)² + MLOFS
 
 `MLOFS` is the offset set in *Configure Filter* (0 for a definition that already subtracts it); values at or below it are not scaled.
 
-1. Pick the housing on the car in Setup, or under *MAF housing* below the MLHFM chart.
-2. Under *MAF housing*, say which housing the curve **In the file** was made for. MxT asks once for each curve; it cannot read it from the BIN.
-3. Check the starting curve beside the file's and write it from the write band.
+1. Pick the housing on the car in Setup, or under *MAF housing* below the MLHFM chart. For a housing that is not listed, choose **Other** and type its inner diameter in mm.
+2. Under *MAF housing*, say which housing the curve **In the file** was made for. MxT asks once for each curve; it cannot read it from the BIN. Until you do, nothing is written from that curve.
+3. Check the starting curve beside the file's and write it from the Closed Loop write band.
 4. Drive, log, and correct the written curve as usual.
 
-Logs correct the starting curve, not the file's curve. Trims recorded while the ECU ran the old curve on the new housing already contain the housing's error, so take new logs after writing the starting curve. A written curve is saved as the car's housing and is never scaled a second time. A curve MxT did not write (another tool, a paste into the BIN) is unknown until you say which housing it is for.
+With logs already selected, the page still opens on the **Starting curve**. **Log correction** shows the starting curve corrected by those logs, and is what the band writes while it is chosen. Trims recorded while the ECU ran the file's curve on the new housing already contain the housing's error, so correcting the starting curve with them counts it twice: after a housing change, write the starting curve and take new logs. A written curve is saved as the car's housing and is never scaled a second time. A curve MxT did not write (another tool, a paste into the BIN) is unknown until you say which housing it is for.
+
+**The area ratio holds only for the same sensor.** It moves one sensor's curve to another bore. A different sensor has its own curve, so take its flow data from its maker instead of scaling the stock one:
+
+* The PMAS HPX has its own flow table and a 6-pin connector ([MS4X sensor data](https://www.ms4x.net/index.php?title=Aftermarket_Upgrade_Sensor_Data)). It is not in the list.
+* The listed **85 mm Hitachi** housing takes a Hitachi sensor; 034Motorsport sells a [separate 85 mm housing for the Bosch sensor](https://store.034motorsport.com/maf-housing-b5-audi-s4-rs4-2-7t-with-bosch-sensor-85mm-id.html). Scale to the Hitachi only from a curve made for a Hitachi sensor. For the Bosch one, choose **Other** and type 85.
 
 #### Usage
 
@@ -363,7 +368,7 @@ The AFR % error is calculated as **(raw AFR - interpolated AFR) / interpolated A
 
 The corrected kg/hr transformation for MLHFM is calculated as current_kg/hr * ((AFRerror% / 100) + 1).
 
-With a new MAF housing, Open Loop starts from the same starting curve as Closed Loop (see [A new MAF housing](#a-new-maf-housing)): the wideband corrects the curve for the housing on the car.
+With a new MAF housing, Open Loop starts from the same starting curve as Closed Loop (see [A new MAF housing](#a-new-maf-housing)): the wideband corrects the curve for the housing on the car. Without a paired wideband log Open Loop only shows the starting curve; write it from Closed Loop.
 
 #### Usage
 

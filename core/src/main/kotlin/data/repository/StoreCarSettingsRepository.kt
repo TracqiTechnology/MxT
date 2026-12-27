@@ -189,26 +189,36 @@ class StoreCarSettingsRepository(
     }
 
     override fun loadOpenLoopSettings(): OpenLoopFilterSettings = readOpenLoop(currentProfile())
-    override fun saveOpenLoopSettings(settings: OpenLoopFilterSettings) {
-        val saved = mutateSettings { p ->
-            p.copy(
-                openLoopFueling = OpenLoopFuelingConfig(
-                    minThrottleAngle = settings.minThrottleAngle,
-                    minRpm = settings.minRpm,
-                    minMe7Points = settings.minMe7Points,
-                    minAfrPoints = settings.minAfrPoints,
-                    maxAfr = settings.maxAfr,
-                    fuelInjectorSize = settings.fuelInjectorSize,
-                    gasolineGramsPerCcm = settings.gasolineGramsPerCubicCentimeter,
-                    numFuelInjectors = settings.numFuelInjectors,
-                    stoichAfr = settings.stoichAfr,
-                    transportLagMs = settings.transportLagMs,
-                    mlofsKgH = settings.mlofsKgH,
-                    widebandMe75Mode = settings.widebandMe75Mode,
-                    cleanBinning = settings.cleanBinning,
-                    tvubDeadTimeMs = settings.tvubDeadTimeMs,
+    override fun saveOpenLoopSettings(settings: OpenLoopFilterSettings, hardwareChange: (CarHardware) -> CarHardware) {
+        val openLoopFueling = OpenLoopFuelingConfig(
+            minThrottleAngle = settings.minThrottleAngle,
+            minRpm = settings.minRpm,
+            minMe7Points = settings.minMe7Points,
+            minAfrPoints = settings.minAfrPoints,
+            maxAfr = settings.maxAfr,
+            fuelInjectorSize = settings.fuelInjectorSize,
+            gasolineGramsPerCcm = settings.gasolineGramsPerCubicCentimeter,
+            numFuelInjectors = settings.numFuelInjectors,
+            stoichAfr = settings.stoichAfr,
+            transportLagMs = settings.transportLagMs,
+            mlofsKgH = settings.mlofsKgH,
+            widebandMe75Mode = settings.widebandMe75Mode,
+            cleanBinning = settings.cleanBinning,
+            tvubDeadTimeMs = settings.tvubDeadTimeMs,
+        )
+        val saved = currentCar()?.let { car ->
+            controller.updateCarSetup(car.id) { setup ->
+                val next = hardwareChange(setup.hardware).validated()
+                val base = setup.settings ?: ProfileCatalog.normalizeSettingsFromProfile(
+                    ConfigurationProfile(name = car.name, ecuPlatform = car.family.name),
                 )
-            )
+                val filtered = base.copy(openLoopFueling = openLoopFueling)
+                setup.copy(
+                    hardware = next,
+                    settings = if (next == setup.hardware) filtered
+                    else filtered.withoutCleared(setup.hardware, next).withHardware(next),
+                )
+            }.also(::refreshFromCar)
         }
         // The car's hardware decides the injector size, whatever was passed.
         _openLoopSettings.value = saved?.let { settings.copy(fuelInjectorSize = profileOf(it).openLoopFueling.fuelInjectorSize) } ?: settings

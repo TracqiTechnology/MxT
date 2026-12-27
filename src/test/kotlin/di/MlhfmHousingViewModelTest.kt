@@ -4,8 +4,10 @@ import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
 import data.project.CarContext
 import data.project.CarHardware
+import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.mlhfm.HousingScaling
+import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.port.ClosedLoopFilterSettings
@@ -18,9 +20,13 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.koin.core.parameter.parametersOf
 import ui.screens.closedloop.ClosedLoopViewModel
+import ui.screens.fueling.CurveChoice
+import ui.screens.openloop.OpenLoopViewModel
 import java.io.File
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -58,9 +64,20 @@ class MlhfmHousingViewModelTest {
         val vm: ClosedLoopViewModel,
         val calibration: FakeCalibrationRepository,
         val settings: FakeCarSettingsRepository,
-    )
+        val gateway: FakeBinWriteGateway,
+        val openLoop: () -> OpenLoopViewModel,
+    ) {
+        /** The flows of each MLHFM write the gateway took. */
+        fun written() = gateway.writtenSingles.map { write -> write.second.zAxis.map { it[0] } }
+    }
 
-    private fun TestScope.closedLoop(onCarMm: Double?, inFileMm: Double?, file: Map3d = inFile, block: Session.() -> Unit) {
+    private fun TestScope.closedLoop(
+        onCarMm: Double?,
+        inFileMm: Double?,
+        file: Map3d = inFile,
+        trims: Map<Header, List<Double>> = logs,
+        block: Session.() -> Unit,
+    ) {
         val bin = File("unused.bin")
         val pair = definition to file
         val calibration = FakeCalibrationRepository(CalibrationState(tables = listOf(pair), binFile = bin, mapSource = bin))
@@ -70,12 +87,14 @@ class MlhfmHousingViewModelTest {
             initialHardware = CarHardware(mafHousingMm = onCarMm),
         )
         inFileMm?.let { settings.recordMlhfmHousing(HousingScaling.curveKey(definition, file), it) }
-        val logsRepo = FakeLogSessionRepository().apply { nextClosedLoopOutcome = ClosedLoopLogOutcome.Loaded(logs) }
+        val logsRepo = FakeLogSessionRepository().apply { nextClosedLoopOutcome = ClosedLoopLogOutcome.Loaded(trims) }
+        val gateway = FakeBinWriteGateway(WriteTarget.ToNewDraft("cl-housing", 1, 0))
         val app = MxTKoin.createApplication(
             listOf(
                 fakeMxTModule(
                     TestDispatcherProvider(StandardTestDispatcher(testScheduler)),
                     calibration,
+                    binWriter = gateway,
                     settings = settings,
                 ) { logsRepo },
             ),
@@ -83,7 +102,9 @@ class MlhfmHousingViewModelTest {
         try {
             val context = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(app.koin, context, "cl-housing")
-            Session(scope.get { parametersOf(context) }, calibration, settings).block()
+            Session(scope.get { parametersOf(context) }, calibration, settings, gateway) {
+                scope.get { parametersOf(context) }
+            }.block()
             scope.close()
         } finally {
             app.close()
@@ -173,6 +194,7 @@ class MlhfmHousingViewModelTest {
     @Test
     fun `a written curve already saved for another housing is not claimed for the car's`() = runTest {
         closedLoop(onCarMm = 90.0, inFileMm = 60.0) {
+            vm.writeMlhfmToDraft()
             settings.recordMlhfmHousing(HousingScaling.curveKey(definition, onNinety), 70.0)
             advanceUntilIdle()
 
@@ -200,6 +222,188 @@ class MlhfmHousingViewModelTest {
 
             assertContentEquals(volts, assertNotNull(vm.uiState.value.effectiveMlhfm).yAxis)
             assertEquals(pasted.flows(), vm.uiState.value.effectiveMlhfm?.flows())
+        }
+    }
+
+    // ── what the band writes ──────────────────────────────────────────────
+
+    /** Every voltage of the curve, ten times over, with the mixture trimmed by +10 %. */
+    private val trimmedByTenPercent: Map<Header, List<Double>> = run {
+        val samples = 16 * 10
+        mapOf(
+            Header.TIME_STAMP_COLUMN_HEADER to List(samples) { it * 0.1 },
+            Header.MAF_VOLTAGE_HEADER to List(samples) { 0.5 + (it / 10) * 0.25 },
+            Header.RPM_COLUMN_HEADER to List(samples) { 2500.0 },
+            Header.THROTTLE_PLATE_ANGLE_HEADER to List(samples) { 25.0 },
+            Header.STFT_COLUMN_HEADER to List(samples) { 1.10 },
+            Header.LTFT_COLUMN_HEADER to List(samples) { 1.0 },
+            Header.LAMBDA_CONTROL_ACTIVE_HEADER to List(samples) { 1.0 },
+        )
+    }
+
+    @Test
+    fun `with logs already picked a new housing shows and writes the starting curve without their trims`() = runTest {
+        closedLoop(onCarMm = null, inFileMm = 60.0) {
+            pickLogs(vm)
+            assertNotNull(vm.uiState.value.correction)
+
+            vm.setHousingOnCar(90.0)
+            advanceUntilIdle()
+
+            assertEquals(onNinety.flows(), vm.uiState.value.effectiveMlhfm?.flows())
+            assertEquals(BinWriteOutcome.Success, vm.writeMlhfmToDraft())
+            assertEquals(listOf(onNinety.flows()), written())
+        }
+    }
+
+    @Test
+    fun `an unknown file housing writes nothing, not even the curve the logs corrected`() = runTest {
+        closedLoop(onCarMm = 90.0, inFileMm = null) {
+            pickLogs(vm)
+
+            vm.writeMlhfmToDraft()
+
+            assertEquals(emptyList(), written())
+        }
+    }
+
+    @Test
+    fun `the 200 offset the curve carries is left out of the trim as well as of the scaling`() = runTest {
+        // 200, 240, 280 … kg/h, the offset in the values and none in the filter.
+        val withOffset = curve { 200.0 + 40.0 * it }
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0, file = withOffset, trims = trimmedByTenPercent) {
+            pickLogs(vm)
+
+            // 240 becomes 200 + 40 × 2.25 = 290 on the housing, and 200 + 90 × 1.1 = 299 with the trim; not 319.
+            val corrected = assertNotNull(vm.uiState.value.correction).correctedMlhfm.flows()
+            assertEquals(299.0, corrected[1], 1e-6)
+            assertEquals(200.0, corrected[0], 1e-6)
+        }
+    }
+
+    @Test
+    fun `a housing changed before the BIN is read again does not lose the written curve`() = runTest {
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0) {
+            vm.writeMlhfmToDraft()
+            vm.setHousingOnCar(80.0)
+            advanceUntilIdle()
+
+            reread(this, onNinety)
+
+            assertEquals(90.0, savedFor(onNinety))
+            assertEquals(80.0, settings.hardware.value.mafHousingMm)
+        }
+    }
+
+    @Test
+    fun `no second write goes out of the old bytes while the BIN is being read again`() = runTest {
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0) {
+            vm.writeMlhfmToDraft()
+
+            assertNotEquals(BinWriteOutcome.Success, vm.writeMlhfmToDraft())
+            assertEquals(1, written().size)
+        }
+    }
+
+    @Test
+    fun `a written curve whose housing cannot be saved says so and writes nothing more until the housing is known`() = runTest {
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0) {
+            vm.writeMlhfmToDraft()
+            settings.housingRecordFailure = java.io.IOException("disk full")
+
+            reread(this, onNinety)
+
+            val error = assertNotNull(vm.uiState.value.housing.error)
+            assertTrue(error.contains("MLHFM was written") && error.contains("disk full"), error)
+            assertNull(vm.uiState.value.housing.inFileMm, "Its housing is not guessed")
+            vm.writeMlhfmToDraft()
+            assertEquals(1, written().size)
+        }
+    }
+
+    @Test
+    fun `Open Loop shows the starting curve without a wideband log and writes nothing`() = runTest {
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0) {
+            val open = openLoop()
+            advanceUntilIdle()
+            assertEquals(onNinety.flows(), open.uiState.value.effectiveMlhfm?.flows())
+
+            open.writeFromMlhfmTab()
+
+            assertEquals(emptyList(), written())
+        }
+    }
+
+    @Test
+    fun `the tuner chooses the log correction, and its trims are applied to the written curve only once`() = runTest {
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0, trims = trimmedByTenPercent) {
+            pickLogs(vm)
+            assertEquals(onNinety.flows(), vm.uiState.value.effectiveMlhfm?.flows(), "It opens on the starting curve")
+
+            vm.chooseCurve(CurveChoice.LOG)
+            val corrected = assertNotNull(vm.uiState.value.effectiveMlhfm)
+            assertEquals(90.0 * 1.1, corrected.flows()[0], 1e-6)
+            assertEquals(BinWriteOutcome.Success, vm.writeMlhfmToDraft())
+            assertEquals(listOf(corrected.flows()), written())
+
+            reread(this, corrected)
+
+            assertEquals(90.0, savedFor(corrected))
+            assertNull(vm.uiState.value.startingMlhfm)
+            assertEquals(corrected.flows(), vm.uiState.value.effectiveMlhfm?.flows())
+        }
+    }
+
+    @Test
+    fun `the chosen log correction of a curve with its offset writes 299, not 319`() = runTest {
+        val withOffset = curve { 200.0 + 40.0 * it }
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0, file = withOffset, trims = trimmedByTenPercent) {
+            pickLogs(vm)
+            vm.chooseCurve(CurveChoice.LOG)
+
+            assertEquals(BinWriteOutcome.Success, vm.writeMlhfmToDraft())
+
+            assertEquals(299.0, written().single()[1], 1e-6)
+        }
+    }
+
+    @Test
+    fun `an edit belongs to the curve it was made on, and a new housing goes back to the starting curve`() = runTest {
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0) {
+            pickLogs(vm)
+            val edit = curve { 7.0 * (it + 1) }
+            vm.editMlhfm(edit)
+
+            vm.chooseCurve(CurveChoice.LOG)
+            assertNotEquals(edit.flows(), vm.uiState.value.effectiveMlhfm?.flows())
+            vm.chooseCurve(CurveChoice.STARTING)
+            assertEquals(edit.flows(), vm.uiState.value.effectiveMlhfm?.flows())
+
+            vm.chooseCurve(CurveChoice.LOG)
+            vm.setHousingOnCar(80.0)
+            advanceUntilIdle()
+
+            assertEquals(CurveChoice.STARTING, vm.uiState.value.curveChoice)
+            assertNull(vm.uiState.value.editedStarting)
+        }
+    }
+
+    @Test
+    fun `saving the housing again records it without writing the BIN again`() = runTest {
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0) {
+            vm.writeMlhfmToDraft()
+            settings.housingRecordFailure = java.io.IOException("disk full")
+            reread(this, onNinety)
+            assertTrue(vm.uiState.value.housing.canRetry)
+
+            settings.housingRecordFailure = null
+            vm.retryHousingSave()
+            advanceUntilIdle()
+
+            assertEquals(90.0, savedFor(onNinety))
+            assertEquals(90.0, vm.uiState.value.housing.inFileMm)
+            assertNull(vm.uiState.value.housing.error)
+            assertEquals(1, written().size)
         }
     }
 }

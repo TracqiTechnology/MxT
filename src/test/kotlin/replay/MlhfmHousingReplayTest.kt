@@ -50,6 +50,8 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
     private fun SkikoComposeUiTest.write() {
         assertTrue(isBandWriteEnabled("cl-write-band"), "Write is off: " + text("cl-write-band"))
         clickFuelingBandWrite("cl-write-band")
+        // The first write copies the BIN for the new draft before it asks.
+        waitForTag("cl-write-confirm-yes")
         onNodeWithTag("cl-write-confirm-yes").performClick()
         waitForIdle()
     }
@@ -125,5 +127,134 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
             awaitCell("original", 138.25)
             awaitCell("calculated", 176.229)
         }
+    }
+
+    private fun SkikoComposeUiTest.typeHousing(picker: String, diameter: String) {
+        pick(picker, "Other")
+        waitForTag("$picker-other")
+        typeInto("$picker-other", diameter)
+    }
+
+    private fun SkikoComposeUiTest.awaitHousing(picker: String, shown: String) {
+        waitUntil("$picker reads $shown", timeoutMillis = WAIT_MS) { exists(picker) && text(picker).startsWith(shown) }
+    }
+
+    private fun SkikoComposeUiTest.awaitField(picker: String, value: String) {
+        waitUntil("$picker's field holds $value", timeoutMillis = WAIT_MS) {
+            exists("$picker-other") && text("$picker-other").contains(value)
+        }
+    }
+
+    @Test
+    fun `a housing that is not listed is typed once, shown everywhere and scaled by its area`() {
+        val store = tempDir("mxt-store")
+        firstStart(store)
+        val fixture = projectFixture!!
+        val bin = File(tempDir(), "8D0907551M.bin").also { File("example/me7/bin/8D0907551M-0002.bin").copyTo(it) }
+        val stock = bin.readBytes()
+        fixture.openCar(
+            family = EcuPlatform.ME7,
+            bin = bin,
+            xdf = File("example/me7/xdf/8D0907551M-20190711.xdf"),
+            carName = "2000 S4",
+        )
+        fixture.selectMap(CalibrationMapSlot.MLHFM, fixture.defs.first { it.tableName == "MLHFM" })
+        fun onCar() = projectFixture!!.settings.hardware.value.mafHousingMm
+
+        app(FakeFileChooser()) {
+            openSection("Setup")
+            waitForTag("setup-maf-housing")
+            pick("setup-maf-housing", "Other")
+            waitForTag("setup-maf-housing-other")
+            assertEquals(null, onCar(), "Choosing Other says nothing yet")
+            for (notASize in listOf("x", "0", "-89")) {
+                typeInto("setup-maf-housing-other", notASize)
+                assertEquals(null, onCar(), "$notASize is not a diameter")
+            }
+            typeInto("setup-maf-housing-other", "89,0")
+            assertEquals(89.0, onCar())
+            awaitHousing("setup-maf-housing", "89 mm")
+
+            closedLoop()
+            awaitHousing("maf-housing-on-car", "89 mm")
+            awaitField("maf-housing-on-car", "89")
+            typeHousing("maf-housing-in-file", "73")
+            awaitHousing("maf-housing-in-file", "Stock 73 mm")
+            // (89 / 73)² = 7921 / 5329 = 1.4864
+            waitUntil("the area ratio", timeoutMillis = WAIT_MS) { exists("maf-housing-area") }
+            assertEquals("×1.486", text("maf-housing-area"))
+            val original = text("mlhfm-original-cell-100-0").toDouble()
+            assertEquals(original * 7921.0 / 5329.0, text("mlhfm-calculated-cell-100-0").toDouble(), 0.02)
+
+            typeInto("maf-housing-on-car-other", "88,5")
+            assertEquals(88.5, onCar())
+            openStep(CalibrationStepId.OPEN_LOOP)
+            awaitHousing("maf-housing-on-car", "88.5 mm")
+            awaitHousing("maf-housing-in-file", "Stock 73 mm")
+            typeInto("maf-housing-on-car-other", "87")
+            openSection("Setup")
+            awaitHousing("setup-maf-housing", "87 mm")
+            awaitField("setup-maf-housing", "87")
+        }
+
+        restart(store)
+        app(FakeFileChooser()) {
+            openSection("Setup")
+            awaitHousing("setup-maf-housing", "87 mm")
+            awaitField("setup-maf-housing", "87")
+            closedLoop()
+            awaitHousing("maf-housing-on-car", "87 mm")
+            awaitHousing("maf-housing-in-file", "Stock 73 mm")
+        }
+        assertContentEquals(stock, bin.readBytes(), "Typing a diameter writes nothing")
+    }
+
+    @Test
+    fun `the first write of a scaled curve opens the draft and scales it exactly once`() {
+        val store = tempDir("mxt-store")
+        firstStart(store)
+        val fixture = projectFixture!!
+        val bin = File(tempDir(), "06A906018CG.bin").also { File("example/motronic/06A906018CG.bin").copyTo(it) }
+        val stock = bin.readBytes()
+        val opened = fixture.openCar(
+            family = EcuPlatform.MOTRONIC,
+            bin = bin,
+            xdf = File("example/motronic/06A906018CG.xdf"),
+            carName = "1999 TT",
+        )
+        fixture.selectMap(CalibrationMapSlot.MLHFM, fixture.defs.first { it.tableName == "MLHFM" })
+        assertEquals(null, fixture.workspace.state.value.openDraft, "No draft yet")
+
+        app(FakeFileChooser()) {
+            openSection("Setup")
+            waitForTag("setup-maf-housing")
+            pick("setup-maf-housing", "70 mm")
+            closedLoop()
+            waitForTag("maf-housing")
+            pick("maf-housing-in-file", "Stock 62 mm")
+            awaitCell("calculated", 176.229)
+
+            write()
+            waitUntil("the draft is open and read", timeoutMillis = WAIT_MS) {
+                val draft = fixture.workspace.state.value.openDraft
+                val calibration = fixture.calibration.state.value
+                draft != null && calibration.mapSource == draft.binFile && !calibration.isRereadPending
+            }
+            awaitWritten()
+            // The file's curve is the written one, made for the car's housing.
+            assertTrue(text("maf-housing-in-file").startsWith("70 mm"), text("maf-housing-in-file"))
+        }
+
+        val draftBin = fixture.workspace.state.value.openDraft!!.binFile
+        assertContentEquals(byteArrayOf(0xc1.toByte(), 0x0b), draftBin.readBytes().copyOfRange(row128, row128 + 2))
+        assertContentEquals(stock, bin.readBytes())
+        assertContentEquals(stock, opened.r0Bin!!.readBytes())
+
+        restart(store)
+        app(FakeFileChooser()) {
+            closedLoop()
+            awaitWritten()
+        }
+        assertContentEquals(byteArrayOf(0xc1.toByte(), 0x0b), draftBin.readBytes().copyOfRange(row128, row128 + 2))
     }
 }

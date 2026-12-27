@@ -380,7 +380,10 @@ class FakeCarSettingsRepository(
 
     private val _mlhfmHousingByCurve = MutableStateFlow<Map<String, Double>>(emptyMap())
     override val mlhfmHousingByCurve: StateFlow<Map<String, Double>> = _mlhfmHousingByCurve.asStateFlow()
+    /** Set to make saving which housing a curve was made for fail. */
+    var housingRecordFailure: Throwable? = null
     override fun recordMlhfmHousing(curveKey: String, diameterMm: Double) {
+        housingRecordFailure?.let { throw it }
         _mlhfmHousingByCurve.value += curveKey to diameterMm
     }
 
@@ -430,7 +433,9 @@ class FakeCarSettingsRepository(
     }
 
     override fun loadOpenLoopSettings(): OpenLoopFilterSettings = _openLoopSettings.value
-    override fun saveOpenLoopSettings(settings: OpenLoopFilterSettings) {
+    override fun saveOpenLoopSettings(settings: OpenLoopFilterSettings, hardwareChange: (CarHardware) -> CarHardware) {
+        val next = hardwareChange(_hardware.value)
+        if (next != _hardware.value) updateHardware { next }
         _openLoopSettings.value = settings
     }
 
