@@ -138,6 +138,26 @@ class AxisFamilyWiringTest {
         written.assertOnlyChanged(0x200, 0x400)
     }
 
+    /** Such a car cannot be written, but what goes with the axis is what it shows, as the agent counts it. */
+    @Test
+    fun `a car set to OEM with the DS1 definition in use counts only the maps it shows`() {
+        val bin = File(tmp, "stock.bin").apply { writeBytes(bin(copies = false)) }
+        val ds1 = xdf("ds1.xdf", table(stockName, 0x200), table(switchName, 0x400))
+        TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
+            fixture.openCar(
+                family = EcuPlatform.MED17, bin = bin, xdf = ds1, openDraft = true,
+                setup = CarSetup(calibrationStrategy = CalibrationStrategy.OEM),
+            )
+            val state = fixture.awaitCalibrationState { state ->
+                state.excludedDefinitions.isNotEmpty() && state.tableDefinitions.any { it.tableName == stockName }
+            }
+
+            val family = state.axisFamilies.on(state.tableDefinitions.single { it.tableName == stockName }.xAxis!!)
+
+            assertEquals(listOf(0x200), family.maps.map { it.definition.zAxis.address })
+        }
+    }
+
     @Test
     fun `a car set to OEM leaves a found copy alone and names it`() {
         val written = stretch(CalibrationStrategy.OEM, copies = true)
