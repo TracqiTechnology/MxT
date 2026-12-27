@@ -44,7 +44,7 @@ Pass `CellEdits.between(calculation, shown)` to `OriginalAndCalculated` when the
 calculated map and the tuner can edit it. Use `TypedCellActions` with a custom table header.
 The page owns the calculation, Reset and the write state. An edit can make the write available
 again when the shown result differs from the current revision. Use `mapTableHeight` to size a
-map viewport around the section's header and padding.
+map viewport around the section's header and padding. The default viewport fits sixteen complete rows.
 
 Use `TqSwitch` for an on/off setting and give the field a label. The `changed` property marks a
 difference from the file. Use `TqEmptyState` with a title such as “No logs yet” or
