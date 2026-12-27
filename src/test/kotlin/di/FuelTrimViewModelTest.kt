@@ -12,10 +12,12 @@ import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.port.FuelTrimLogOutcome
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
@@ -171,9 +173,22 @@ class FuelTrimViewModelTest {
             vm.executeBulkApply()
             advanceUntilIdle()
             val stale = vm.uiState.value.writeOutcome
-            assertTrue(stale is BinWriteOutcome.Error && stale.message.contains("BIN changed"), "got $stale")
+            assertEquals(BinWriteOutcome.Error("The draft changed while the question was open. Nothing was written."), stale)
             assertEquals(0, writer.writtenBatches.size)
             writer.writeTarget = draftTarget
+
+            // The BIN switched underneath the proposal, while the draft target identity stayed the same.
+            val originalCalibration = cal.state.value
+            withContext(Dispatchers.Unconfined) {
+                cal.updateState { it.copy(binFile = r0Bin, mapSource = r0Bin) }
+                assertEquals(r1Bin.absolutePath, vm.uiState.value.binFilePath)
+                vm.executeBulkApply()
+                assertEquals(BinWriteOutcome.Error("The open BIN changed before this write ran. Nothing was written."), vm.uiState.value.writeOutcome)
+                assertEquals(0, writer.writtenBatches.size)
+            }
+            cal.updateState { originalCalibration }
+            advanceUntilIdle()
+            assertEquals(r1Bin.absolutePath, vm.uiState.value.binFilePath)
 
             // Once reread catches up, all selected rk_w tables go in one Z-only batch
             vm.executeBulkApply()
