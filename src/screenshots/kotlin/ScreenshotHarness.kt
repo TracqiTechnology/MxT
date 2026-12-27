@@ -298,6 +298,14 @@ private fun captureQuickCar() {
 /** Regenerate the guide images affected by file-driven platform selection. */
 private fun capturePlatformDocumentation() {
     fun setup() = NavigationState().also { it.navigateToCar(CarSection.Setup) }
+    fun awaitSetupFiles() {
+        val carId = checkNotNull(harnessController.openCar.value).id
+        runBlocking {
+            withTimeout(15_000) {
+                harnessCalibration.state.first { it.carContext?.carId == carId && it.definitionPlatforms.isNotEmpty() }
+            }
+        }
+    }
     initProjectStore(File(ProjectStore.appDataDir(), "platform-docs-me7"))
     try {
         openCarWithFiles(
@@ -305,7 +313,9 @@ private fun capturePlatformDocumentation() {
             File("binaries/me7/8D0907551M-0002.bin"), File("binaries/me7/8D0907551M-0002.xdf"),
             setup = CarSetup(hardware = CarHardware(injectorCcMin = 349.0, mafHousingMm = 73.0, mapSensorRangeMbar = 2500.0)),
         )
+        awaitSetupFiles()
         captureScreen("configuration.png", width = 1440, height = 1100) { MxTApp(setup()) }
+        captureScreen("narrow/configuration_1100x800.png", width = 1100, height = 800) { MxTApp(setup()) }
         val car = checkNotNull(harnessController.openCar.value)
         harnessController.updateCarSetup(car.id) { current ->
             current.copy(hardware = current.hardware.copy(mapSensorRangeMbar = 3000.0, mapSensor = MapSensorPill.BAR_3_0.points()))
@@ -328,6 +338,7 @@ private fun capturePlatformDocumentation() {
             ProjectMigration.CUSTOMER_NAME, "MED17 404E", EcuPlatform.MED17, bin, xdf,
             setup = CarSetup(hardware = CarHardware(portCcMinAt3Bar = 145.0, directCcMinAt100Bar = 1077.0)),
         )
+        awaitSetupFiles()
         captureScreen("med17/configuration_med17.png", width = 1440, height = 960) { MxTApp(setup()) }
     } finally {
         harnessKoinApp.close()

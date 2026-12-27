@@ -51,6 +51,27 @@ class Med17PlatformTest {
     }
 
     @Test
+    fun `truncated DS1 binary does not count unreadable switch tables as stock evidence`() {
+        val definitions = List(24) { switchTable(it) }
+        val bytes = ByteArray(1024)
+        repeat(24) { index ->
+            val offset = 16 + index * 32
+            bytes[offset] = 10
+            bytes[offset + 1] = 20
+            bytes[offset + 2] = 30
+        }
+        val bin = File(directory, "truncated-ds1.bin")
+        bin.writeBytes(bytes)
+        assertEquals(MED17_DS1, service.binary(MED17, bin, definitions))
+        bin.writeBytes(bytes.copyOf(318))
+        assertEquals(MED17_DS1, service.binary(MED17, bin, definitions), "ten complete tables are positive evidence")
+        bin.writeBytes(bytes.copyOf(317))
+        assertEquals(CANNOT_TELL, service.binary(MED17, bin, definitions), "the tenth table lacks its last Z cell")
+        bin.writeBytes(bytes.copyOf(16))
+        assertEquals(CANNOT_TELL, service.binary(MED17, bin, definitions), "no complete table")
+    }
+
+    @Test
     fun `unrecognized binary defers to stored strategy then active definition`() {
         val fullSize = File(directory, "full.bin").apply { writeBytes(ByteArray(4 * 1024 * 1024)) }
         assertEquals(CANNOT_TELL, service.binary(MED17, fullSize, emptyList()))

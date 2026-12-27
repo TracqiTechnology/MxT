@@ -451,7 +451,7 @@ internal object AgentProjectService {
         engine.activeCarId = null
         engine.dynoProfile = VehicleDynoProfile.defaultFor(plat)
 
-        loadDefinitionsAndBin(engine, defFile, binFile, binFile, plat, is5120)
+        val pair = loadDefinitionsAndBin(engine, defFile, binFile, binFile, plat, is5120)
 
         if (args.bool("create_draft", default = false)) {
             val draftPath = args.str("draft_path")?.let { File(it) }
@@ -467,6 +467,14 @@ internal object AgentProjectService {
             Hack5120Mode.detectHintFromBin(engine.mapList)
         } else null
 
+        val warning = if (plat == EcuPlatform.ME7 && "hack_5120" in args) {
+            when {
+                is5120 && pair.binary == CalibrationPlatform.STOCK -> "The stock BIN takes precedence over hack_5120."
+                !is5120 && pair.binary == CalibrationPlatform.ME7_5120 -> "The 5120 BIN takes precedence over hack_5120."
+                else -> null
+            }
+        } else null
+
         return okObj {
             put("bin", binFile.absolutePath)
             put("draft_bin", engine.standaloneDraftBin?.absolutePath)
@@ -475,6 +483,7 @@ internal object AgentProjectService {
             put("platform", engine.platform.name)
             put("hack_5120", engine.hack5120)
             put("hack_5120_detected_hint", hint5120)
+            warning?.let { put("warning", it) }
             put("definitions_count", engine.tableDefs.size)
             put("maps_parsed", engine.mapList.size)
             putJsonArray("key_maps_found") {
@@ -493,7 +502,7 @@ internal object AgentProjectService {
         baseBin: File?,
         plat: EcuPlatform,
         is5120: Boolean,
-    ) {
+    ): PlatformPair {
         val ext = defFile.extension.lowercase(Locale.ROOT)
         val defs: List<TableDefinition> = when (ext) {
             "xdf" -> FileInputStream(defFile).use { XdfParser.parseToList(it).second }
@@ -502,7 +511,7 @@ internal object AgentProjectService {
             "csv" -> WinOlsCsvDefinitionAdapter.toTableDefinitions(WinOlsCsvParser.parseFile(defFile))
             else -> throw IllegalArgumentException("Unsupported definition extension '.$ext' (supported: .xdf, .kp, .a2l, .csv)")
         }
-        applyLoadedDefinitionsAndBin(
+        return applyLoadedDefinitionsAndBin(
             engine = engine,
             defs = defs,
             primaryDefFile = defFile,
@@ -583,7 +592,7 @@ internal object AgentProjectService {
         baseBin: File?,
         plat: EcuPlatform,
         is5120: Boolean,
-    ) {
+    ): PlatformPair {
         val car = engine.activeCar()
         val library = if (plat == EcuPlatform.MED17 && car != null) ProjectPlatforms.librarySwitchDefinitions(car) else emptyList()
         val platforms = PlatformPair(
@@ -609,6 +618,7 @@ internal object AgentProjectService {
         engine.activeBinFile = binFile
         engine.platform = plat
         engine.hack5120 = plat == EcuPlatform.ME7 && CalibrationPlatformService.effectiveHack5120(platforms.binary, car = is5120)
+        engine.binaryPlatform = platforms.binary
         engine.resolvedModule = data.project.ResolvedProjectPlatform(platforms, engine.hack5120, binary).module(plat)
         engine.excludedDefinitions = if (hidden.isEmpty()) emptySet()
             else defs.zip(InlineLayout.resolve(bytes, defs).definitions).filter { (own, _) -> own in hidden }.map { it.second }.toSet()
@@ -617,6 +627,7 @@ internal object AgentProjectService {
         engine.cachedPlant = null
         engine.cachedPlantKey = null
         engine.pendingProposals.clear()
+        return platforms
     }
 
     /** The 5120-hack mode set on [bin], a revision or the draft of car [carId], as the store has it now. */
@@ -633,8 +644,8 @@ internal object AgentProjectService {
         if (engine.tableDefs.isEmpty() || !bin.isFile) return
         engine.mapList = FileInputStream(bin).use { BinParser.parseToList(it, engine.tableDefs) }
         if (engine.platform == EcuPlatform.ME7) {
-            val platform = CalibrationPlatformService.binary(engine.platform, bin, engine.tableDefs)
-            engine.hack5120 = CalibrationPlatformService.effectiveHack5120(platform, car = hack5120 ?: before)
+            engine.binaryPlatform = CalibrationPlatformService.binary(engine.platform, bin, engine.tableDefs)
+            engine.hack5120 = CalibrationPlatformService.effectiveHack5120(engine.binaryPlatform, car = hack5120 ?: before)
         }
         engine.cachedPlant = null
         engine.cachedPlantKey = null

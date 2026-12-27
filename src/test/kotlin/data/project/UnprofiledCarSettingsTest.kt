@@ -21,7 +21,8 @@ class UnprofiledCarSettingsTest {
                     val settings = repository.loadPrimaryFuelingSettings()
                     assertEquals(2.48, settings.displacement)
                     assertEquals(5, settings.numCylinders)
-                    assertEquals(0.755, settings.gasolineGramsPerCubicCentimeter)
+                    assertEquals(0.7135, settings.gasolineGramsPerCubicCentimeter)
+                    assertEquals(14.7, settings.stoichiometricAfr)
                     assertEquals(145.0, settings.fuelInjectorSize)
                     if (editHardware) repository.updateHardware { it.copy(portCcMinAt3Bar = 360.0) }
                 }
@@ -41,8 +42,11 @@ class UnprofiledCarSettingsTest {
 
         AppProjectController(ProjectStore(directory)).use { projects ->
             StoreCarSettingsRepository(projects, car.id).use { repository ->
-                assertEquals(2.6976, repository.loadPrimaryFuelingSettings().displacement)
-                assertEquals(349.0, repository.loadPrimaryFuelingSettings().fuelInjectorSize)
+                val settings = repository.loadPrimaryFuelingSettings()
+                assertEquals(2.6976, settings.displacement)
+                assertEquals(349.0, settings.fuelInjectorSize)
+                assertEquals(0.700, settings.gasolineGramsPerCubicCentimeter)
+                assertEquals(14.7, settings.stoichiometricAfr)
             }
         }
     }

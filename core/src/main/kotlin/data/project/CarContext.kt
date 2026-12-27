@@ -160,9 +160,14 @@ object ProjectPlatforms {
     }
 
     /** Null means the stamped inputs have not been read yet. A missing BIN is already inconclusive. */
-    internal fun cachedHack5120(car: Car, bin: File?, revision: Revision? = null): Boolean? {
+    internal fun cachedHack5120(
+        car: Car,
+        bin: File?,
+        revision: Revision? = null,
+        entry: DefinitionEntry? = revision?.let { car.definitionFor(it.number) },
+    ): Boolean? {
         if (car.family != EcuPlatform.ME7) return false
-        val active = sources(revision?.let { car.definitionFor(it.number)?.definitions } ?: car.definitions)
+        val active = sources(entry?.definitions ?: car.definitions)
         val binStamp = stamp(bin)
         val binary = if (binStamp == null) CANNOT_TELL else {
             cachedBinary(BinaryKey(car.family, binStamp, active, emptyList())) ?: return null

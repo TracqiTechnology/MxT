@@ -158,13 +158,9 @@ class OptimizerChainReplayTest {
         }
     }
 
-    /**
-     * The 551M XDF holds KFURL twice. With no table named in the car's setup MxT does not pick one: the
-     * PLSOL and VE cards read "Can't check", with no % and no kicker, and KFPBRK (fitted through the VE
-     * model) is not offered. Torque and Boost are judged exactly as with the table named.
-     */
+    /** The 551M's 5120 view makes the filling cards available before any manual KFURL assignment. */
     @Test
-    fun `551M with KFURL defined twice and none assigned does not judge PLSOL or VE`() {
+    fun `551M with both KFURL views judges filling before a manual assignment`() {
         val pair = OptimizerW9.me7Pairs.single { it.label == "551M nyet 5120" }
         var logs: File? = null
         var session: ReplaySession? = null
@@ -181,17 +177,11 @@ class OptimizerChainReplayTest {
                     showSignalChain()
                     awaitSteadyDutyAnalysis(pair.wotRows)
                     val expect = OptimizerChain.ME7
-                    val twice = "Can't check: KFURL is defined twice in the definition file"
-                    for (link in listOf("PLSOL", "VE")) {
-                        assertEquals(twice, cardText("sc-ok-$link"), "$link card")
-                        assertEquals(0, count("sc-rows-$link"), "$link has no rows to show")
-                        assertEquals(null, kicker(link), "$link carries no kicker")
-                    }
+                    assertEquals(expect.plsolCard.replace("1488", "1,488"), cardText("sc-ok-PLSOL"))
+                    assertEquals(expect.veCard.replace("1488", "1,488"), cardText("sc-ok-VE"))
                     assertEquals(okText(expect.torquePercent, expect.torqueRows), cardText("sc-ok-TORQUE"))
                     assertEquals(okText(expect.boostPercent, expect.boostRows), cardText("sc-ok-BOOST"))
-                    // Boost is the only judged link under 80 %: it is the one to fix first
-                    assertEquals("fix first", kicker("BOOST"))
-                    assertTrue("kfpbrk" !in offeredExports(), "KFPBRK is fitted through the VE model: not offered, got ${offeredExports()}")
+                    assertTrue("kfpbrk" in offeredExports(), "KFPBRK is offered once the active pressure view is known")
                 }
             }
         } finally {
@@ -683,7 +673,8 @@ class OptimizerChainReplayTest {
                     // written, not refused ("Refusing to write 'KFMIOP' ... 100.00641").
                     val offered = offeredExports()
                     if (pair.platform == EcuPlatform.ME7) {
-                        assertEquals(listOf("kfmiop", "kfmirl", "kfurl", "kfpbrk", "kfldimx"), offered, "maps offered")
+                        assertEquals(listOf("kfmiop", "kfmirl", "kfurl", "kfprg", "kfpbrk", "kfldimx"), offered, "maps offered")
+                        uncheckExport("kfprg")
                         uncheckExport("kfpbrk")
                         assertEquals(OptimizerW9.written(3), exportSelected(3), "status of the write of KFMIOP, KFMIRL and KFLDIMX")
                     } else {

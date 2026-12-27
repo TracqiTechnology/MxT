@@ -207,7 +207,7 @@ class ProjectStore(val root: File) {
                 workingBin = (if (workingBinIsR0) revisionBin(id, 0) else workingBin).absolutePath,
                 definitions = definitions, profileName = profileName,
                     profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
-                partNumber = partNumber, setup = setup.forNewCar(family), createdAt = now, copyNoticePending = copyNoticePending,
+                partNumber = partNumber, setup = setup.forNewCar(family, profileName), createdAt = now, copyNoticePending = copyNoticePending,
                 revisions = listOf(
                     Revision(
                         0, r0Name, null, "R0.bin", stockBin.name, null, false, now,
@@ -251,7 +251,7 @@ class ProjectStore(val root: File) {
                     id = id, customerId = customerId, name = name.trim(), family = family,
                     workingBin = workingBin, definitions = definitions, profileName = profileName,
                     profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
-                    partNumber = partNumber, setup = setup.forNewCar(family), createdAt = Instant.now().toString(),
+                    partNumber = partNumber, setup = setup.forNewCar(family, profileName), createdAt = Instant.now().toString(),
                     definitionLibrary = listOfNotNull(initialDef),
                 )
             )
@@ -477,9 +477,18 @@ class ProjectStore(val root: File) {
     fun platformOfOpenBin(car: Car): ResolvedProjectPlatform {
         val bin = car.workingBin?.takeIf { it.isNotBlank() }?.let(::File)
         val revision = bin?.let { revisionOpenAs(car, it) }
-        val entry = revision?.definitionId?.let { id -> car.effectiveLibrary().firstOrNull { it.id == id } }
-        return ProjectPlatforms.resolve(car, bin, revision, entry)
+        return ProjectPlatforms.resolve(car, bin, revision, openDefinition(car, revision))
     }
+
+    internal fun cachedOpenBinHack5120(car: Car): Boolean? {
+        if (car.family != EcuPlatform.ME7) return false
+        val bin = car.workingBin?.takeIf { it.isNotBlank() }?.let(::File)
+        val revision = bin?.let { revisionOpenAs(car, it) }
+        return ProjectPlatforms.cachedHack5120(car, bin, revision, openDefinition(car, revision))
+    }
+
+    private fun openDefinition(car: Car, revision: Revision?): DefinitionEntry? =
+        revision?.definitionId?.let { id -> car.effectiveLibrary().firstOrNull { it.id == id } }
 
     fun platformOfRevision(car: Car, revision: Revision): ResolvedProjectPlatform =
         ProjectPlatforms.resolve(car, revisionBin(car.id, revision.number), revision, car.definitionFor(revision.number))

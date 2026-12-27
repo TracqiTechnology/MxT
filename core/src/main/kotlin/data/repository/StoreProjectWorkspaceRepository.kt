@@ -231,6 +231,8 @@ class StoreProjectWorkspaceRepository(
     private fun snapshotNow(): ProjectWorkspaceState {
         val car = currentCar()
         val calState = calibration.state.value
+        val carContext = calState.carContext?.takeIf { it.carId == car?.id }
+        val revisionScales = if (carContext == null) emptyMap() else calState.revisionHack5120
         val draftCar = car?.let { DraftCar(it.id, controller.carDir(it.id)) }
         val openDraft = draftCar?.let { (drafts.stateOf(it) as? DraftState.Open)?.draft }
         val revisions = if (car != null) {
@@ -242,7 +244,7 @@ class StoreProjectWorkspaceRepository(
                         name = rev.name,
                         onTheCar = rev.onTheCar,
                         file = f,
-                        hack5120 = car.family == EcuPlatform.ME7 && controller.store.platformOfRevision(car, rev).hack5120,
+                        hack5120 = car.family == EcuPlatform.ME7 && (revisionScales[rev.number] ?: car.hack5120For(rev.number)),
                         hasOpenDefinition = car.definitionFor(rev.number)?.definitions?.normalized() == car.definitions.normalized(),
                     )
                 } else null
@@ -257,7 +259,7 @@ class StoreProjectWorkspaceRepository(
             openCarId = car?.id,
             openCarFamily = car?.family,
             openCarVin = car?.vin,
-            openCarHack5120 = car?.family == EcuPlatform.ME7 && controller.store.platformOfOpenBin(car).hack5120,
+            openCarHack5120 = car?.family == EcuPlatform.ME7 && (carContext?.hack5120 ?: car.hack5120),
             openCarProfileName = car?.profileName,
             xdfFile = car?.definitions?.xdf?.let(::File) ?: File(""),
             binFile = car?.workingBin?.let(::File) ?: File(""),

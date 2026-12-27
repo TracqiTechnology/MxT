@@ -89,7 +89,8 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         assertTrue(cells.isNotEmpty(), "$who: the logs hold no boosted full-throttle row")
         for ((cell, hpa) in cells) {
             val (r, c) = cell
-            assertEquals(hpa * PSI, screen[r][c], 0.0051 + hpa * PSI * 1e-4, "$who: boost at ${t.rpm[r]} rpm and ${t.x[c]} % duty: the logs' mean")
+            val physicalPsi = hpa / pressureUnit * PSI
+            assertEquals(physicalPsi, screen[r][c], 0.0051 + physicalPsi * 1e-4, "$who: boost at ${t.rpm[r]} rpm and ${t.x[c]} % duty: the logs' mean")
         }
         return t.rpm.indices.filter { rising(cells, it) }
     }
@@ -125,7 +126,8 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         for (r in new.z.indices) for (c in new.x.indices) {
             val x = new.x[c]
             if (r in usable) {
-                val low = curve[r].first() / PSI; val high = curve[r].last() / PSI
+                val low = curve[r].first() / PSI * pressureUnit
+                val high = curve[r].last() / PSI * pressureUnit
                 if (x <= low || x >= high) continue
                 val want = duty.last() * (x - low) / (high - low)
                 assertEquals(want, new.z[r][c], new.count * 1.01 + duty.last() * (1.4 + new.xCount) / (high - low), "$who: KFLDIMX at ${new.rpm[r]} rpm and $x hPa on the straight line")

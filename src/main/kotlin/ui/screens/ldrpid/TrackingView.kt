@@ -25,7 +25,6 @@ import ui.theme.TqTheme
 import java.util.Locale
 import kotlin.math.abs
 
-/** Requested and logged boost over rpm with the signed error, beside the overshoot and the share within ±50 mbar. */
 internal fun BoostTracking.Row.physicalPressure() = copy(
     requested = requested?.div(pressureUnit),
     logged = logged?.div(pressureUnit),
@@ -33,6 +32,7 @@ internal fun BoostTracking.Row.physicalPressure() = copy(
     pressureUnit = 1.0,
 )
 
+/** Requested and logged boost over rpm with the signed error, beside the overshoot and the share within ±50 mbar. */
 @Composable
 internal fun TrackingView(state: LdrpidUiState, display: BoostDisplay) {
     Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {

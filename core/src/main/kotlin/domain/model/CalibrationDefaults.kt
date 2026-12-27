@@ -1,6 +1,6 @@
 package domain.model
 
-/** Platform detection thresholds. Pressure ranges are in Bosch native engineering units. */
+/** Platform detection thresholds and calibration defaults. Pressure ranges use Bosch native units. */
 object CalibrationDefaults {
     // ME7 Funktionsrahmen: me7/me7-raw.txt:53540–54661, 224212.
     const val ME7_KFURL_NATIVE_FACTOR = 0.3 / 65536
@@ -8,7 +8,8 @@ object CalibrationDefaults {
     const val ME7_DSLGRAD_NATIVE_FACTOR = 1.0 / 64
     val ME7_DSLGRAD_5120_NATIVE_RANGE = 200.0..485.0
     val ME7_HALF_SCALE_LOG_BARO_RANGE = 380.0..550.0
-    val ME7_NORMAL_LOG_BARO_RANGE = 760.0..1100.0
+    // A 600 hPa ambient can be real at altitude. Doubling it exceeds the range of real ambient pressure.
+    val ME7_NORMAL_LOG_BARO_RANGE = 600.0..1100.0
     val ME7_KFURL_STOCK_FACTOR_RANGE = 3.5e-6..6.5e-6
     val ME7_KFURL_5120_FACTOR_RANGE = 1.5e-6..3.4e-6
     val ME7_KFPRG_STOCK_FACTOR_RANGE = 0.025..0.055
@@ -17,6 +18,10 @@ object CalibrationDefaults {
     val ME7_KFURL_5120_NATIVE_MAX_RANGE = 0.175..0.450
     val ME7_KFPRG_PHYSICAL_MAX_RANGE = 185.0..420.0
     val ME7_KFPRG_5120_NATIVE_MAX_RANGE = 35.0..185.0
+
+    // MxT refresh handoff, MED17 Injectors rule, line 127: initial gasoline inputs for an unprofiled car.
+    const val MED17_UNPROFILED_GASOLINE_DENSITY_G_PER_CC = 0.7135
+    const val MED17_UNPROFILED_GASOLINE_STOICH_AFR = 14.7
 
     const val MED17_DS1_MIN_TABLE_CELLS = 4
     const val MED17_DS1_MIN_AXIS_POINTS = 3

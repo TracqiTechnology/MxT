@@ -400,9 +400,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val rated = field("med17-injector-rated-pressure")
             val (e0, e100) = offered(band)
             val fuels = if (RealCars.isBig(pair)) {
-                // Without switch slots it is the project's own fuel, which a new project holds as 0.7 g/cc and 14.7.
-                assertEquals(0.7 to 14.7, field("med17-fuel-density") to field("med17-fuel-afr"), "$name: the project's fuel")
-                listOf(Triple("fuel", 0.7, 14.7))
+                // Without switch slots it is the project's own fuel, which an unprofiled MED17 project starts at per the handoff: 0.7135 g/cc and 14.7 AFR.
+                assertEquals(0.7135 to 14.7, field("med17-fuel-density") to field("med17-fuel-afr"), "$name: the project's fuel")
+                listOf(Triple("fuel", 0.7135, 14.7))
             } else {
                 listOf(Triple("E0", 0.755, 14.7), Triple("E100", 0.789, 9.0))
             }

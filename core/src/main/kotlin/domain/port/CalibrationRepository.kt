@@ -5,6 +5,7 @@ import data.parser.csv.WinOlsCsvMapDefinition
 import data.parser.kp.KpMapDefinition
 import data.parser.kp.KpMapHint
 import data.parser.xdf.TableDefinition
+import data.project.CarContext
 import data.project.CarDefinitions
 import data.project.MapAssignment
 import data.project.draft.FirstDraftWrite
@@ -99,6 +100,9 @@ data class CalibrationState(
     val definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
     val hiddenDs1Tables: Boolean = false,
     val hasMed17Switches: Boolean = true,
+    /** The car's published platform, available before its table data finishes loading. */
+    val carContext: CarContext? = null,
+    val revisionHack5120: Map<Int, Boolean> = emptyMap(),
 ) {
     val allTableDefinitions: List<TableDefinition> get() =
         if (excludedDefinitions.isEmpty()) tableDefinitions else tableDefinitions + excludedDefinitions

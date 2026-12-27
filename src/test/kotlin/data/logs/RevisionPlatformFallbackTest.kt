@@ -11,6 +11,9 @@ import di.MxTKoin
 import di.TestDispatcherProvider
 import domain.model.logplotter.DerivedChannelIds
 import domain.model.logplotter.LogTable
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.CalibrationPlatformService
+import domain.port.CalibrationMapSlot
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -33,6 +36,40 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class RevisionPlatformFallbackTest {
+    @Test
+    fun `only pressure assignments change the platform and invalidate the visible tables`() {
+        TestCarFixture.unconfined().use { fixture ->
+            val opened = fixture.openCar(
+                bin = File("example/me7/bin/8D0907551M-0002.bin"),
+                xdf = File("example/me7/xdf/8D0907551M-20190711.xdf"),
+                profileName = Car.NO_PROFILE,
+            )
+            val calibration = fixture.calibration
+            val before = calibration.state.value
+            val halfPressureKfprg = before.xdfDefinitions.single {
+                it.zAxis.address == 0x1BD2E && CalibrationPlatformService.me7View(it) == CalibrationPlatform.ME7_5120
+            }
+            calibration.selectMap(CalibrationMapSlot.KFPRG, halfPressureKfprg)
+            val initial = fixture.awaitCalibrationState { it.mapSelectionVersion > before.mapSelectionVersion }
+            assertEquals(CalibrationPlatform.FITS_BOTH, initial.platformPair.definition)
+
+            val kfldrl = initial.tables.first { it.first.tableName == "KFLDRL" }.first
+            calibration.selectMap(CalibrationMapSlot.KFLDRL, kfldrl)
+            assertTrue(initial.tables === calibration.state.value.tables, "assigning KFLDRL preserves loaded tables")
+
+            fixture.store.setRevisionName(opened.car.id, 0, "Original factory revision")
+            assertTrue(initial.tables === calibration.state.value.tables, "renaming a revision preserves loaded tables")
+
+            val halfPressureKfurl = initial.xdfDefinitions.single {
+                it.zAxis.address == 0x1BDCA && CalibrationPlatformService.me7View(it) == CalibrationPlatform.ME7_5120
+            }
+            calibration.selectMap(CalibrationMapSlot.KFURL, halfPressureKfurl)
+            val selected = fixture.awaitCalibrationState { it.platformPair.definition == CalibrationPlatform.ME7_5120 }
+            assertEquals(CalibrationPlatform.STOCK, selected.platformPair.binary)
+            assertEquals("5120 definition · stock binary", selected.platformPair.mismatchLabel)
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `plotter and simulator use detected scales for stock and converted revisions`(@TempDir root: File) = runTest {
@@ -96,6 +133,29 @@ class RevisionPlatformFallbackTest {
     }
 
     @Test
+    fun `unassigned logs use the open revision fallback when its BIN cannot tell`(@TempDir root: File) {
+        val store = ProjectStore(File(root, "project"))
+        val customer = store.addCustomer("Shop")
+        val car = store.createCar(
+            customer.id, "551M without a definition", EcuPlatform.ME7,
+            File("binaries/me7/8D0907551M-0002.bin"), CarDefinitions(),
+            profileName = Car.NO_PROFILE, partNumber = null,
+        )
+        val opened = store.updateCar(car.id) {
+            it.copy(workingBin = store.revisionBin(car.id, 0).absolutePath, draftHack5120 = true)
+        }
+        val scheduler = TestCoroutineScheduler()
+        AppProjectController(store).use { projects ->
+            StoreCarLogLibraryRepository(projects, TestDispatcherProvider(StandardTestDispatcher(scheduler))).use { logs ->
+                logs.resolvedRevisionHack5120(opened)
+                scheduler.advanceUntilIdle()
+                assertEquals(false, logs.resolvedRevisionHack5120(opened)[0], "the revision retains stock scale")
+                assertEquals(false, logs.resolvedRevisionHack5120(opened)[-1], "unassigned follows the open BIN")
+            }
+        }
+    }
+
+    @Test
     fun `the analyzer and automatic pool use each revision BIN when its log cannot tell`(@TempDir root: File) {
         val store = ProjectStore(File(root, "project"))
         val customer = store.addCustomer("Shop")
@@ -119,16 +179,18 @@ class RevisionPlatformFallbackTest {
         })
         AppProjectController(store).use { projects ->
             StoreCarLogLibraryRepository(projects, TestDispatcherProvider(StandardTestDispatcher(scheduler)), analyzer = analyzer).use { logs ->
-                fun import(revision: Int, name: String, pressure: Int): StoredLog {
-                    // Neither file has baro. These samples represent the same physical boost on the two scales.
+                fun import(revision: Int, name: String, pressure: Int, baro: Int? = null): StoredLog {
                     val source = File(root, name).apply {
                         writeText(buildString {
-                            appendLine("TIME,nmot,wdkba,ldtvm,pvdks_w,rl_w,gangi")
-                            repeat(32) { i -> appendLine("$i,${3500 + i % 4 * 400},98,50,$pressure,150,3") }
+                            appendLine("TIME,nmot,wdkba,ldtvm,pvdks_w,rl_w,gangi" + if (baro == null) "" else ",pus_w")
+                            repeat(32) { i ->
+                                appendLine("$i,${3500 + i % 4 * 400},98,50,$pressure,150,3" + if (baro == null) "" else ",$baro")
+                            }
                         })
                     }
                     return assertIs<ImportResult.Imported>(logs.import(projectCar, revision, listOf(source)).single()).log
                 }
+                // Neither file has baro. The logs represent equivalent physical boost.
                 val normalLog = import(0, "normal.csv", 1800)
                 val scaledLog = import(1, "converted.csv", 900)
                 val before = logs.changes.value
@@ -148,6 +210,18 @@ class RevisionPlatformFallbackTest {
                 val pooled = resolveToolLogs(projectCar, LogTool.LDRPID, logs)
                 assertEquals(listOf(normalLog.id), pooled.logs.map { it.id })
                 assertEquals(ExclusionReason.SCALE_DIFFERS, pooled.revisionExclusionReasons[1])
+
+                val ambiguous = import(1, "ambiguous.csv", 900, baro = 575)
+                val altitude = import(1, "normal-at-altitude.csv", 1800, baro = 650)
+                logs.analysisSnapshot(projectCar)
+                scheduler.advanceUntilIdle()
+                val withBaro = logs.analysisSnapshot(projectCar)
+                assertTrue(withBaro.ready)
+                assertTrue(ambiguous.id !in withBaro.halfScale)
+                assertEquals(false, withBaro.halfScale[altitude.id])
+                assertEquals(setOf(650.0), withBaro.boostCells.getValue(ambiguous.id).values.flatMap { it.asList() }.toSet())
+                assertEquals(setOf(1150.0), withBaro.boostCells.getValue(altitude.id).values.flatMap { it.asList() }.toSet())
+
             }
         }
     }

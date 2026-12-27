@@ -14,6 +14,9 @@ import domain.model.ldrpid.BoostRunMaps
 import domain.model.ldrpid.FixedDutyRevision
 import domain.model.optimizer.MapDelta
 import domain.model.optimizer.OptimizerCalculator
+import domain.model.platform.CalibrationPlatformService
+import ecu.api.EcuLogAdapter
+import ecu.shared.Me7StyleLogAdapter
 import ecu.shared.OptimizerBoostMaps
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -62,9 +65,31 @@ internal object AgentOptimizerRunner {
                 ?: return@resolve null
             val drl = tables.firstOrNull { it.first == maps.kfldrl.first } ?: return@resolve null
             if (tables.size != definitions.size) return@resolve null
-            FixedDutyRevision.Snapshot(parent, metadata.parent, BoostRunMaps.resolve(tables, drl, engine.hack5120))
+            val parentScale = engine.store.platformOfRevision(car, metadata).hack5120
+            FixedDutyRevision.Snapshot(parent, metadata.parent, BoostRunMaps.resolve(tables, drl, parentScale))
         }
         return history.refusal ?: history.caution(number)
+    }
+
+    internal data class OptimizerLogs(
+        val parsed: EcuLogAdapter.ParsedOptimizerLogs,
+        val hack5120: Boolean,
+    )
+
+    internal fun readOptimizerLogs(engine: MxTAgentEngine, minThrottleAngle: Double): OptimizerLogs {
+        require(engine.loadedLogFiles.isNotEmpty()) { "No log files loaded." }
+        val adapter = engine.ecuModule.logs
+        val files = engine.loadedLogFiles
+        val headers = engine.currentLogHeaderConfig()
+        val parsed = if (adapter is Me7StyleLogAdapter) {
+            adapter.parseOptimizerLogs(files, files.first().name, minThrottleAngle, { _, _ -> }, headers, engine::hack5120Of)
+        } else {
+            adapter.parseOptimizerLogs(files, files.first().name, minThrottleAngle, { _, _ -> }, headers)
+        }
+        return OptimizerLogs(
+            parsed,
+            CalibrationPlatformService.effectiveHack5120(engine.binaryPlatform, car = engine.hack5120 || parsed.normalizedFrom5120),
+        )
     }
 
     fun optimize(engine: MxTAgentEngine, args: JsonObject): JsonObject {
@@ -73,22 +98,14 @@ internal object AgentOptimizerRunner {
         // Read before anything is analysed or written: a value that is not known must not fall back to another strategy.
         val requested = requestedBoostMode(args.str("boost_control_mode"))
 
-        val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
-        require(engine.loadedLogFiles.isNotEmpty()) { "No log files loaded." }
+        val ecuModule = engine.ecuModule
         val minThrottleAngle = args.dbl("min_throttle_pct") ?: 80.0
-        val parsedLogs = ecuModule.logs.parseOptimizerLogs(
-            files = engine.loadedLogFiles,
-            label = engine.loadedLogFiles.first().name,
-            minThrottleAngle = minThrottleAngle,
-            onProgress = { _, _ -> },
-            headers = engine.currentLogHeaderConfig(),
-        )
+        val (parsedLogs, effectiveHack5120) = readOptimizerLogs(engine, minThrottleAngle)
         if (parsedLogs.fatalError != null) {
             throw IllegalStateException(parsedLogs.fatalError)
         }
         val rawMed17 = parsedLogs.rawMed17Values
         val logMap = parsedLogs.me7FormatValues
-        val effectiveHack5120 = engine.hack5120 || parsedLogs.normalizedFrom5120
 
         val kfldrlPair = engine.findMap("KFLDRL")
         val kfldimxPair = engine.findMap("KFLDIMX")
@@ -108,6 +125,7 @@ internal object AgentOptimizerRunner {
             kfldrq2Pair = rawKfldrq2Pair,
             hack5120 = effectiveHack5120,
             selectedMaps = engine.activeCar()?.setup?.maps.orEmpty(),
+            autoDetect5120FromBin = false,
             kfldrlPair = kfldrlPair,
         )
         val kfmiopMaxEncodable = kfmiopPair?.first?.let { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive }

@@ -11,7 +11,6 @@ import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
 import data.profile.ProfileCatalog
 import data.project.Car
-import data.project.CarContext
 import data.project.CarDefinitions
 import data.project.CarSetup
 import data.project.Customer
@@ -270,9 +269,6 @@ class AppProjectController(
         setup = setup,
         profileSource = profileSource,
     )
-
-    override fun carContext(car: Car): CarContext =
-        CarContext.forCar(car, store.platformOfOpenBin(car))
 
     override fun openCar(id: String) {
         val saved = store.cars.value.firstOrNull { it.id == id } ?: throw NoSuchElementException("No car $id")

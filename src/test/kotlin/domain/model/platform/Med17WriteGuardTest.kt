@@ -10,9 +10,12 @@ import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.port.BinWriteOutcome
 import ecu.api.CalibrationStrategy
 import java.io.File
+import java.nio.file.Files as NioFiles
+import java.nio.file.attribute.FileTime
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import support.TestCarFixture
+import support.GatedDispatchers
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -105,6 +108,36 @@ class Med17WriteGuardTest {
             assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(native, edit))
             assertContentEquals(files.bin.readBytes().apply { this[0x100] = 21 }, draft.readBytes())
             assertEquals(21.0, fixture.tables.single().second.zAxis[0][0])
+        }
+    }
+
+    @Test
+    fun `write guard checks current draft bytes while the reader still shows DS1`() {
+        val files = calibration(switchAxes = true)
+        val dispatchers = GatedDispatchers(gateDefault = false)
+        TestCarFixture(dispatchers = dispatchers).use { fixture ->
+            val opened = fixture.openCar(MED17, files.bin, files.ds1, profileName = Car.NO_PROFILE, openDraft = true)
+            val draft = opened.draft!!.binFile
+            val ready = fixture.awaitCalibrationState {
+                it.platformPair.binary == CalibrationPlatform.MED17_DS1 &&
+                    TestCarFixture.sameFile(it.mapSource, draft)
+            }
+            val (definition, values) = ready.tables.single { it.first.tableName == "Limit Gasoline 0" }
+            val replacement = draft.readBytes().apply { fill(0, 0x60, 0x63) }
+            val modified = draft.lastModified()
+            dispatchers.gate.hold()
+            try {
+                draft.writeBytes(replacement)
+                NioFiles.setLastModifiedTime(draft.toPath(), FileTime.fromMillis(modified + 2000))
+                fixture.controller.setWorkingBin(draft)
+                assertEquals(CalibrationPlatform.MED17_DS1, fixture.calibration.state.value.platformPair.binary)
+                val edited = Map3d(values).apply { zAxis[0][0] = 11.0 }
+                val refusal = assertIs<BinWriteOutcome.Error>(fixture.binWriter.writeToDraft(definition, edited))
+                assertTrue(refusal.message.contains("DS1 switch tables cannot be written to a stock binary"), refusal.message)
+                assertContentEquals(replacement, draft.readBytes())
+            } finally {
+                dispatchers.gate.release()
+            }
         }
     }
 

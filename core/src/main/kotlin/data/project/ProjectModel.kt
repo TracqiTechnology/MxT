@@ -4,7 +4,7 @@ import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
 import domain.model.presets.EnginePresets
-import domain.model.presets.FuelPresets
+import domain.model.CalibrationDefaults
 import domain.model.presets.InjectorPresets
 import ecu.api.CalibrationStrategy
 import kotlinx.serialization.Serializable
@@ -171,26 +171,29 @@ data class CarSetup(
 )
 
 /** Seed calculator defaults only when creating a new unconfigured MED17 car. */
-internal fun CarSetup.forNewCar(family: EcuPlatform): CarSetup {
-    if (family != EcuPlatform.MED17 || settings != null) return this
+internal fun CarSetup.forNewCar(family: EcuPlatform, profileName: String?): CarSetup {
+    if (family != EcuPlatform.MED17 || settings != null || (!profileName.isNullOrBlank() && profileName != Car.NO_PROFILE)) return this
     val engine = EnginePresets.EA855_EVO_2_5T
     val displacement = engine.displacementCc / 1000.0
     val injector = InjectorPresets.DAZA_PFI.flowRateCcPerMin
-    val fuel = FuelPresets.E0
+    val density = CalibrationDefaults.MED17_UNPROFILED_GASOLINE_DENSITY_G_PER_CC
+    val afr = CalibrationDefaults.MED17_UNPROFILED_GASOLINE_STOICH_AFR
     val base = ConfigurationProfile(ecuPlatform = family.name)
     return copy(settings = base.copy(
         primaryFueling = base.primaryFueling.copy(
             displacement = displacement,
             numCylinders = engine.cylinderCount,
-            gasolineGramsPerCcm = fuel.densityGPerCc,
+            stoichiometricAfr = afr,
+            gasolineGramsPerCcm = density,
             fuelInjectorSize = injector,
         ),
         plsol = base.plsol.copy(displacement = displacement),
         wdkugdn = base.wdkugdn.copy(displacement = displacement),
         openLoopFueling = base.openLoopFueling.copy(
             fuelInjectorSize = injector,
-            gasolineGramsPerCcm = fuel.densityGPerCc,
+            gasolineGramsPerCcm = density,
             numFuelInjectors = engine.cylinderCount.toDouble(),
+            stoichAfr = afr,
         ),
     ))
 }

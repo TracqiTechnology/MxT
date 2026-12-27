@@ -50,8 +50,11 @@ object LdrpidW4Interactions {
     }
 
     /** The whole app, as the window shows it. Raising [generation] closes it and opens it afresh. */
-    fun ComposeUiTest.showApp(chooser: FakeFileChooser, generation: MutableState<Int>) {
-        val clipboard = InMemoryClipboard()
+    fun ComposeUiTest.showApp(
+        chooser: FakeFileChooser,
+        generation: MutableState<Int>,
+        clipboard: InMemoryClipboard = InMemoryClipboard(),
+    ) {
         setContent {
             CompositionLocalProvider(
                 LocalFileChooser provides chooser,

@@ -6,7 +6,7 @@ import domain.math.Index
 /** Requested and logged boost of the full-throttle rows, per rpm breakpoint. */
 object BoostTracking {
 
-    /** Means over the rows of one breakpoint, in mbar; null where no row has the figure. */
+    /** Means over the rows of one breakpoint; null where no row has the figure. */
     data class Row(
         val rpm: Double,
         /** Over ambient. */
@@ -14,6 +14,7 @@ object BoostTracking {
         /** Over ambient, on the rows that have a request. */
         val logged: Double?,
         val ambient: Double?,
+        /** Units of the row's pressure per physical mbar. */
         val pressureUnit: Double = 1.0,
     ) {
         /** Logged minus requested: negative is short of the request. */

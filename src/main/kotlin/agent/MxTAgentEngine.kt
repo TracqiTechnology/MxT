@@ -15,6 +15,7 @@ import data.project.ProjectStore
 import data.project.draft.Draft
 import data.project.draft.DraftService
 import data.project.draft.StoreBackedDraftProjects
+import domain.model.platform.CalibrationPlatform
 import domain.math.map.Map3d
 import domain.model.openloopfueling.align.OpenLoopMe7Log
 import domain.model.logplotter.EtRangeSpec
@@ -108,6 +109,7 @@ class MxTAgentEngine(
         return store.hack5120Of(car, file) ?: hack5120
     }
 
+    internal var binaryPlatform = CalibrationPlatform.CANNOT_TELL
     internal var resolvedModule: ecu.api.EcuModule? = null
     internal val ecuModule: ecu.api.EcuModule
         get() = resolvedModule?.takeIf { it.platform == platform } ?: ecu.registry.EcuModules.forPlatform(platform)
@@ -340,6 +342,7 @@ class MxTAgentEngine(
         activeBinFile = null
         definitionFile = null
         definitionFormat = null
+        binaryPlatform = CalibrationPlatform.CANNOT_TELL
         resolvedModule = null
         tableDefs = emptyList()
         excludedDefinitions = emptySet()

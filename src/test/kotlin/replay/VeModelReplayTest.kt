@@ -158,16 +158,16 @@ class VeModelReplayTest : ProjectReplayTest() {
     }
 
     @Test
-    fun `KFURL defined twice and not chosen offers nothing to write`() = car(pull(kfurl = 0.105)) { draft, before ->
-        waitForTag("vemodel-heatmap")
-        projectFixture!!.clearMap(CalibrationMapSlot.KFURL)
-        waitForTag("vemodel-kfurl-twice")
-
-        assertTrue("KFURL is defined twice — select one in Setup" in textUnder("vemodel-write-band"), textUnder("vemodel-write-band"))
-        assertTrue(onAllNodes(bandWriteButton("vemodel-write-band") and isEnabled()).fetchSemanticsNodes().isEmpty())
-        assertTrue(exists("vemodel-open-setup"))
-        assertContentEquals(before, draft.readBytes(), "nothing was written")
-    }
+    fun `paired pressure views keep the stock KFURL available without a Setup assignment`() =
+        car(pull(kfurl = 0.105), assignPressureViews = false) { draft, before ->
+            waitForTag("vemodel-heatmap")
+            val write = bandWriteButton("vemodel-write-band") and isEnabled()
+            waitUntil("VE Model can write with the automatically selected pressure view", timeoutMillis = WAIT_MS) {
+                onAllNodes(write).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(!exists("vemodel-kfurl-twice"))
+            assertContentEquals(before, draft.readBytes(), "nothing is written without the tuner asking")
+        }
 
     @Test
     fun `VE Model keeps its written state after the first write opens the new BIN`() =
@@ -184,7 +184,12 @@ class VeModelReplayTest : ProjectReplayTest() {
         }
 
     /** A car on the 551M with a draft open on VE Model and [log] picked. */
-    private fun car(log: String, openDraft: Boolean = true, test: SkikoComposeUiTest.(draft: File, before: ByteArray) -> Unit) {
+    private fun car(
+        log: String,
+        openDraft: Boolean = true,
+        assignPressureViews: Boolean = true,
+        test: SkikoComposeUiTest.(draft: File, before: ByteArray) -> Unit,
+    ) {
         val folder = tempDir("mxt-ve-model")
         val bin = ReplayFixtures.file(stock).copyTo(File(folder, "car.bin"))
         ReplayFixtures.file(xdf).copyTo(File(folder, "car.xdf"))
@@ -208,8 +213,8 @@ class VeModelReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.calibration.state.value.mapSource?.canonicalFile == expectedBin.canonicalFile
             }
-            // The file lists KFURL and KFPRG twice: the car's setup names the ones in the ECU's scale.
-            for ((slot, name, other) in listOf(
+            // Existing assignments still select their original view.
+            if (assignPressureViews) for ((slot, name, other) in listOf(
                 Triple(CalibrationMapSlot.KFURL, "KFURL", "2x value"), Triple(CalibrationMapSlot.KFPRG, "KFPRG", "1/2 value")
             )) {
                 projectFixture!!.selectMap(

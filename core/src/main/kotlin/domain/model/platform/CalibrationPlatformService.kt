@@ -92,7 +92,8 @@ object CalibrationPlatformService {
             title.equals(symbol, ignoreCase = true) ||
                 title.startsWith("${symbol}_", ignoreCase = true) ||
                 title.startsWith("$symbol ", ignoreCase = true) ||
-                title.startsWith("[$symbol]", ignoreCase = true)
+                title.startsWith("[$symbol]", ignoreCase = true) ||
+                title.endsWith("($symbol)", ignoreCase = true)
         }
     }
 
@@ -126,7 +127,13 @@ object CalibrationPlatformService {
         hack5120: Boolean,
     ): Pair<TableDefinition, T>? {
         val desired = if (hack5120) ME7_5120 else STOCK
-        return tables.firstOrNull { (definition, _) -> me7Symbol(definition) == symbol && me7View(definition) == desired }
+        val byStorage = tables.filter { (definition, _) -> me7Symbol(definition) == symbol }
+            .groupBy { (definition, _) -> Triple(definition.zAxis.address, definition.zAxis.rowCount, definition.zAxis.columnCount) }
+        for (views in byStorage.values) {
+            val byScale = views.groupBy { (definition, _) -> me7View(definition) }
+            if (STOCK in byScale && ME7_5120 in byScale) return byScale.getValue(desired).first()
+        }
+        return null
     }
 
     private fun me7Definition(definitions: List<TableDefinition>, assignments: Map<String, MapAssignment>): CalibrationPlatform {
@@ -208,12 +215,13 @@ object CalibrationPlatformService {
     }
 
     private fun probeDs1(bytes: ByteArray, definitions: List<TableDefinition>): CalibrationPlatform {
-        val evaluated = definitions.filter { definition ->
+        val probes = definitions.filter { definition ->
             definition.zAxis.rowCount.toLong() * definition.zAxis.columnCount >= Threshold.MED17_DS1_MIN_TABLE_CELLS &&
                 listOfNotNull(definition.xAxis, definition.yAxis).any { it.indexCount >= Threshold.MED17_DS1_MIN_AXIS_POINTS }
         }.distinctBy { Triple(it.zAxis.address, it.xAxis?.address, it.yAxis?.address) }
+        val evaluated = probes.mapNotNull { plausibleSwitchTable(bytes, it) }
         if (evaluated.size < Threshold.MED17_DS1_MIN_PROBED_TABLES) return CANNOT_TELL
-        val passed = evaluated.count { plausibleSwitchTable(bytes, it) }
+        val passed = evaluated.count { it }
         val ratio = passed.toDouble() / evaluated.size
         return when {
             passed >= Threshold.MED17_DS1_MIN_PROBED_TABLES && ratio >= Threshold.MED17_DS1_PASS_RATIO -> MED17_DS1
@@ -222,22 +230,25 @@ object CalibrationPlatformService {
         }
     }
 
-    private fun plausibleSwitchTable(bytes: ByteArray, definition: TableDefinition): Boolean {
+    /** An unreadable switch table supplies no evidence about the platform. */
+    private fun plausibleSwitchTable(bytes: ByteArray, definition: TableDefinition): Boolean? {
         val zAxis = definition.zAxis
-        val raw = readStored(bytes, zAxis, table = true) ?: return false
+        val raw = readStored(bytes, zAxis, table = true) ?: return null
+        val axes = listOfNotNull(definition.xAxis, definition.yAxis).filter { it.indexCount > 0 }.map { axis ->
+            val stored = if (axis.isVirtual) null else readStored(bytes, axis, table = false) ?: return null
+            axis to stored
+        }
         val erased = if (zAxis.isSigned) -1.0 else ((1L shl zAxis.sizeBits) - 1).toDouble()
         if (raw.any { !it.isFinite() } || raw.all { it == erased }) return false
         val decoded = decode(zAxis, raw) ?: return false
         if (decoded.any { !it.isFinite() || abs(it) > Threshold.MED17_DS1_MAX_PLAUSIBLE_ABS_VALUE }) return false
 
-        return listOfNotNull(definition.xAxis, definition.yAxis).all { axis ->
-            if (axis.indexCount == 0) return@all true
-            val rawAxis = if (axis.isVirtual) {
-                if (axis.indexCount < Threshold.MED17_DS1_MIN_AXIS_POINTS) return@all true
+        return axes.all { (axis, stored) ->
+            if (axis.indexCount < Threshold.MED17_DS1_MIN_AXIS_POINTS) return@all true
+            val rawAxis = stored ?: run {
                 if (axis.axisValues.size != axis.indexCount) return@all false
                 axis.axisValues.sortedBy { it.first }.map { it.second.toDouble() }.toDoubleArray()
-            } else readStored(bytes, axis, table = false) ?: return@all false
-            if (axis.indexCount < Threshold.MED17_DS1_MIN_AXIS_POINTS) return@all true
+            }
             if (rawAxis.any { !it.isFinite() }) return@all false
             val points = decode(axis, rawAxis) ?: return@all false
             points.all { it.isFinite() } && (1 until points.size).all { points[it - 1] < points[it] }
@@ -268,8 +279,9 @@ object CalibrationPlatformService {
             axis.majorStrideBits.toLong() / 8
         } else columns * step
         val lastRowBytes = (columns - 1) * step + width
-        if (rowStride < lastRowBytes || axis.address < 0 ||
-            axis.address + (rows - 1) * rowStride + lastRowBytes > bytes.size
+        val available = bytes.size.toLong() - axis.address
+        if (axis.address < 0 || rowStride < lastRowBytes || available < lastRowBytes ||
+            rows - 1 > (available - lastRowBytes) / rowStride
         ) return null
         val order = if (axis.lsbFirst) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
         val buffer = ByteBuffer.wrap(bytes).order(order)

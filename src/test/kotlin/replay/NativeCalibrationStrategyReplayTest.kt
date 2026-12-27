@@ -272,24 +272,33 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
             assertEquals("0.031500", sixDecValues[0], "Stock KRKATE read on screen must be 0.031500")
             // Hand-derived expected KRKATE (Rule T3, independent of MxT calculator):
             // EA824 4.0T: 3.993 L / 8 cyl = 0.499125 dm^3/cyl; airDensity = 1.2929 g/dm^3;
-            // Unprofiled MED17 gasoline density = 0.755 g/cm^3, stoich AFR = 14.7, 1/60000 min/ms = 1.6667e-5;
+            // The handoff's unprofiled MED17 gasoline density is 0.7135 g/cm^3, AFR = 14.7, and the calculator uses 1.6667e-5 min/ms.
             // 1800 cc/min @ 100 bar (ref 100 bar -> pressureScale = 1.0):
-            // (1.2929 * 0.499125) / (100 * 1.6667e-5 * 14.7 * 1800 * 0.755) = 0.019381171 ms/%.
-            assertEquals("0.019381", sixDecValues[1], "Calculated KRKATE shown on screen")
-            val expectedRawU16 = 194
+            // (1.2929 * 0.499125) / (100 * 1.6667e-5 * 14.7 * 1800 * 0.7135) = 0.0205084585 ms/%. The inverse equation truncates 205.08 counts to 205.
+            assertEquals("0.020508", sixDecValues[1], "Calculated KRKATE shown on screen")
+            val expectedRawU16 = 205
 
             onNodeWithText("Write KRKATE_GDI to Rev. 1").performClick()
 
             // Wait for write to commit on disk and StoreCalibrationRepository to re-parse the updated BIN onto screen
-            waitUntil(timeoutMillis = WAIT_MS) {
-                !draftBin.readBytes().contentEquals(stockBytes) &&
-                    text("med17-direct-write-band").contains("0.019400")
+            try {
+                waitUntil(timeoutMillis = WAIT_MS) {
+                    !draftBin.readBytes().contentEquals(stockBytes) &&
+                        text("med17-direct-write-band").contains("0.020500")
+                }
+            } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                val bytes = draftBin.readBytes()
+                val raw = (bytes[0x182500].toInt() and 0xFF) or ((bytes[0x182501].toInt() and 0xFF) shl 8)
+                throw AssertionError(
+                    "KRKATE readback had raw $raw and band '${text("med17-direct-write-band")}'",
+                    failure,
+                )
             }
 
-            // Verify literal raw 16-bit LE bytes at offset 0x182500 on disk (194 = 0x00C2)
+            // Verify literal raw 16-bit LE bytes at offset 0x182500 on disk (205 = 0x00CD)
             val writtenBytes = draftBin.readBytes()
             val diskRawU16 = (writtenBytes[0x182500].toInt() and 0xFF) or ((writtenBytes[0x182501].toInt() and 0xFF) shl 8)
-            assertEquals(expectedRawU16, diskRawU16, "Raw u16 LE at 0x182500 on disk must equal hand-derived 194")
+            assertEquals(expectedRawU16, diskRawU16, "Raw u16 LE at 0x182500 on disk must equal hand-derived 205")
 
             // Verify all 4 MED17 checksum layers + independent java.util.zip.CRC32 Mode 09 CVN preservation
             val report = Med17Checksum.verify(writtenBytes)

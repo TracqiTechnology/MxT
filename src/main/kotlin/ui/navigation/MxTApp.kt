@@ -5,9 +5,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import data.model.EcuPlatform
-import data.project.CarContext
 import di.ProvideCarScope
 import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
@@ -54,9 +53,7 @@ fun MxTApp(
 
     navState.syncOpen(hasCustomer = customer != null, hasCar = car != null)
     val screen = navState.screen
-    val appCarContext = remember(car, family, calState.platformPair) {
-        car?.let(projectRepo::carContext) ?: CarContext.forPlatform(family ?: EcuPlatform.ME7)
-    }
+    val appCarContext = calState.carContext?.takeIf { it.carId == car?.id }
 
     CompositionLocalProvider(
         LocalNavigationState provides navState,
@@ -77,7 +74,11 @@ fun MxTApp(
                         AppScreen.CustomerHome -> CustomerHomeScreen(navState)
                         AppScreen.NewCar -> NewCarScreen(navState)
                         is AppScreen.Car -> car?.let { activeCar ->
-                            key(activeCar.id, appCarContext.module) {
+                            if (appCarContext == null) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(Modifier.testTag("car-platform-loading"))
+                                }
+                            } else key(activeCar.id, appCarContext.module) {
                                 ProvideCarScope(
                                     carContext = appCarContext,
                                     scopeKey = "car-${activeCar.id}-${appCarContext.hack5120}-${appCarContext.module.javaClass.name}"

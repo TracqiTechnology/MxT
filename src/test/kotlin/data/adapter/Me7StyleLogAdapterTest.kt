@@ -8,6 +8,7 @@ import java.io.File
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class Me7StyleLogAdapterTest {
     @TempDir
@@ -56,18 +57,31 @@ class Me7StyleLogAdapterTest {
 
     @Test
     fun `present but inconclusive baro falls back to the scale of each revision`() {
-        val converted = log("converted.csv", 650.0, 900.0, 2)
-        val stock = log("stock.csv", 650.0, 1800.0, 2)
+        val converted = log("converted.csv", 575.0, 900.0, 2)
+        val stock = log("stock.csv", 575.0, 1800.0, 2)
         val unambiguous = log("normal-baro.csv", 1013.0, 1800.0, 2)
-        val files = listOf(converted, stock, unambiguous)
+        val highAltitude = log("stock-at-altitude.csv", 650.0, 1800.0, 2)
+        val files = listOf(converted, stock, unambiguous, highAltitude)
         val fallback: (File) -> Boolean = { it != stock }
         val adapter = Me7StyleLogAdapter()
         val plsol = adapter.parsePlsolLogs(files, "mixed baro", { _, _ -> }, LogHeaderConfig.DEFAULT, fallback)
-        assertEquals(List(6) { 1800.0 }, plsol.pressureValues.map { it * plsol.pressureScale })
+        assertEquals(List(8) { 1800.0 }, plsol.pressureValues.map { it * plsol.pressureScale })
         val optimizer = adapter.parseOptimizerLogs(files, "mixed baro", 80.0, { _, _ -> }, LogHeaderConfig.DEFAULT, fallback)
-        assertEquals(List(6) { 1800.0 }, optimizer.me7FormatValues?.get(ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER))
+        assertEquals(List(8) { 1800.0 }, optimizer.me7FormatValues?.get(ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER))
         val ldrpid = adapter.parseLdrpidLogs(files, "mixed baro", 0.078125, true, { _, _ -> }, LogHeaderConfig.DEFAULT, fallback)
-        assertEquals(List(6) { 1800.0 }, ldrpid.me7FormatValues.getValue(ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER))
+        assertEquals(List(8) { 1800.0 }, ldrpid.me7FormatValues.getValue(ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER))
+    }
+    @Test
+    fun `ME7 logs still require a barometer column`() {
+        val log = log("missing-baro.csv", 506.5, 900.0, 2)
+        log.writeText(log.readLines().joinToString("\n") { row ->
+            row.split(',').filterIndexed { index, _ -> index != 4 }.joinToString(",")
+        })
+        val parsed = Me7StyleLogAdapter().parsePlsolLogs(
+            listOf(log), "missing barometer", true, { _, _ -> }, LogHeaderConfig.DEFAULT,
+        )
+        assertTrue(parsed.pressureValues.isEmpty())
+        assertTrue(parsed.problem?.contains("pus_w") == true, parsed.problem)
     }
 
 }

@@ -135,8 +135,7 @@ class StoreCarLogLibraryRepository(
             val file = controller.store.revisionBin(car.id, revision.number)
             ProjectPlatforms.cachedHack5120(car, file, revision)?.let { put(revision.number, it) }
         }
-        val openBin = car.workingBin?.takeIf { it.isNotBlank() }?.let(::File)
-        ProjectPlatforms.cachedHack5120(car, openBin)?.let { put(CarLogLibraryRepository.UNASSIGNED_REVISION, it) }
+        controller.store.cachedOpenBinHack5120(car)?.let { put(CarLogLibraryRepository.UNASSIGNED_REVISION, it) }
     }
 
     private fun resolveHack5120(car: Car, cached: Map<Int, Boolean>): Map<Int, Boolean> = buildMap {
@@ -145,7 +144,7 @@ class StoreCarLogLibraryRepository(
             if (revision.number !in cached) put(revision.number, controller.store.platformOfRevision(car, revision).hack5120)
         }
         if (CarLogLibraryRepository.UNASSIGNED_REVISION !in cached) {
-            put(CarLogLibraryRepository.UNASSIGNED_REVISION, ProjectPlatforms.resolve(car).hack5120)
+            put(CarLogLibraryRepository.UNASSIGNED_REVISION, controller.store.platformOfOpenBin(car).hack5120)
         }
     }
 

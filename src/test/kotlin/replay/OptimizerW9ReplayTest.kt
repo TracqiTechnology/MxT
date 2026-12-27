@@ -400,7 +400,8 @@ class OptimizerW9ReplayTest {
      */
     private fun ComposeUiTest.export551M(pair: OptimizerW9.Pair, open: ReplaySession): ByteArray {
         val before = open.bytes()
-        assertEquals(listOf("kfmiop", "kfmirl", "kfurl", "kfpbrk", "kfldimx"), offeredExports(), "maps the band offers")
+        assertEquals(listOf("kfmiop", "kfmirl", "kfurl", "kfprg", "kfpbrk", "kfldimx"), offeredExports(), "maps the band offers")
+        uncheckExport("kfprg")
         uncheckExport("kfpbrk")
         assertEquals(OptimizerW9.written(3), exportSelected(3), "write status")
         val after = open.bytes()

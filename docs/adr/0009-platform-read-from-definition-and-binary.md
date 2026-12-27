@@ -12,7 +12,7 @@ A car can change from stock to 5120 pressure scaling on ME7, or from native Bosc
 `CalibrationPlatformService` judges the definition and binary independently for the selected revision or draft. The definition supplies the available map views and MED17 workflow. The binary supplies the ME7 pressure scale and decides whether DS1 targets can be written.
 
 - ME7 definition evidence comes from the KFURL and KFPRG equations. When both views describe the same map, use the view that fits the BIN. Read the stored words in Bosch units for binary evidence and treat a contradictory MAP sensor slope as inconclusive.
-- MED17 definition evidence comes from Bosch symbols and DS1 switch tables. Probe the exact switch-table offsets in the BIN before allowing DS1 writes. With no DS1 definition in the car's library, the calibration-slice size can identify DS1. A full read alone is inconclusive.
+- MED17 definition evidence comes from Bosch symbols and DS1 switch tables. Probe the exact switch-table offsets in the BIN before allowing DS1 writes. Only complete, readable tables supply evidence. With no DS1 definition in the car's library, the calibration-slice size can identify DS1. A full read alone is inconclusive.
 - Apply stored revision, draft or car settings only when the corresponding binary evidence is inconclusive. Keep the serialized fields for older projects.
 - Show concrete mismatches beside the definition and badge concrete definition platforms in the library. A stock MED17 BIN still accepts native maps from its active definition. On a DS1 BIN, a shared-axis edit can include DS1 switch tables from the car's library.
 
