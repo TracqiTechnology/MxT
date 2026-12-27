@@ -76,6 +76,18 @@ object Med17LogFileContract {
     const val CONTROLLER_HELD_MIN_LABEL = "B_lamsmn"
     const val CONTROLLER_HELD_STRATEGY_LABEL = "B_lrmsbs"
 
+    // The DS1 flex blend factors (%), the stock base-ignition mix (cam and flap factors 0..1, valve-lift state bit)
+    // and the trims as the MxT Logger writes them (%).
+    const val FUEL_BLEND_LABEL = "blendfuel"
+    const val IGNITION_BLEND_LABEL = "blendignition"
+    const val LOAD_BLEND_LABEL = "blendload"
+    const val INTAKE_CAM_FACTOR_LABEL = "fwnwe"
+    const val EXHAUST_CAM_FACTOR_LABEL = "fwnwa"
+    const val FLAP_FACTOR_LABEL = "flb_w"
+    const val VALVE_LIFT_STATE_LABEL = "Ign_bVlvLExNxtIAs"
+    const val STFT_PERCENT_LABEL = "stft_pct"
+    const val LTFT_PERCENT_LABEL = "ltft_pct"
+
     // Derived channels produced by FuelTrimAnalyzer.mergeAlignedLogs — never
     // present in a DS1 log file (the "mxt_" prefix cannot match a DS1 signal).
     const val SOURCE_FILE_INDEX_LABEL = "mxt_source_file"
@@ -144,6 +156,17 @@ object Med17LogFileContract {
         TRANSIENT_COMP_MASS_HEADER(TRANSIENT_COMP_MASS_LABEL, "Transient Compensation Fuel"),
         CONTROLLER_HELD_MIN_HEADER(CONTROLLER_HELD_MIN_LABEL, "Controller Held (Component Protection)"),
         CONTROLLER_HELD_STRATEGY_HEADER(CONTROLLER_HELD_STRATEGY_LABEL, "Controller Held (Strategy)"),
+
+        // What a row ran on: flex blends, the stock ignition mix, and the Logger's percent trims
+        FUEL_BLEND_HEADER(FUEL_BLEND_LABEL, "Fuel Blend"),
+        IGNITION_BLEND_HEADER(IGNITION_BLEND_LABEL, "Ignition Blend"),
+        LOAD_BLEND_HEADER(LOAD_BLEND_LABEL, "Load Blend"),
+        INTAKE_CAM_FACTOR_HEADER(INTAKE_CAM_FACTOR_LABEL, "Intake Cam Factor"),
+        EXHAUST_CAM_FACTOR_HEADER(EXHAUST_CAM_FACTOR_LABEL, "Exhaust Cam Factor"),
+        FLAP_FACTOR_HEADER(FLAP_FACTOR_LABEL, "Charge Motion Flap Factor"),
+        VALVE_LIFT_STATE_HEADER(VALVE_LIFT_STATE_LABEL, "Valve Lift State"),
+        STFT_PERCENT_HEADER(STFT_PERCENT_LABEL, "Short Term Fuel Trim (%)"),
+        LTFT_PERCENT_HEADER(LTFT_PERCENT_LABEL, "Long Term Fuel Trim (%)"),
 
         // Derived channels (see labels above) — produced by merging, never parsed
         SOURCE_FILE_INDEX_HEADER(SOURCE_FILE_INDEX_LABEL, "Source File Index"),
