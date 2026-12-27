@@ -185,7 +185,15 @@ class ProfileCatalog(
                     (ref.tableName.startsWith(def.tableName, ignoreCase = true) && !dropsQualifier(def))) &&
                     qualifiersCompatible(refFullText, defFullText)
             })
-            return (t1 + t2 + t3 + t4 + t5).firstOrNull()
+            (t1 + t2 + t3).firstOrNull()?.let { return it }
+            t4.firstOrNull()?.let { first ->
+                val ambiguous = t4.any {
+                    it.tableName == first.tableName && it.zAxis.unit == first.zAxis.unit &&
+                        it.zAxis.address != first.zAxis.address
+                }
+                return if (ambiguous) null else first
+            }
+            return t5.firstOrNull()
         }
 
         /** Pure map-slot resolution of [profile] against [tableDefs]. */
