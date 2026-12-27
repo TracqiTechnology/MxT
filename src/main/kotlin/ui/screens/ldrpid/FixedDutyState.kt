@@ -100,7 +100,9 @@ internal fun LdrpidUiState.sweepProducts(): Map<FixedDutyMap, Map3d> {
             val measured = curve.measuredOverAmbient(context.pressureHpaPerUnit)
             for (row in measured.yAxis.indices) for (column in measured.xAxis.indices) {
                 val cell = curve.cell(column * 5, row) ?: continue
-                measured.zAxis[row][column] += cell.ambient * context.pressureHpaPerUnit
+                val typed = measuredBaselineEdits[measured.yAxis[row]].takeIf { column == 0 }
+                val delta = typed ?: cell.boost
+                measured.zAxis[row][column] = (delta + cell.ambient) * context.pressureHpaPerUnit
             }
             put(FixedDutyMap.FALLBACK, FallbackDuty.propose(fallback.second, measured, curve.counts()))
         }

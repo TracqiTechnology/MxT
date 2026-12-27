@@ -1,7 +1,10 @@
 package replay
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.input.key.Key
@@ -66,7 +69,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
                     CompositionLocalProvider(LocalFileChooser provides chooser) {
                         val vm = rememberLdrpidViewModel()
                         androidx.compose.runtime.SideEffect { viewModel = vm }
-                        LdrpidScreen(viewModel = vm)
+                        Surface(Modifier.fillMaxSize()) { LdrpidScreen(viewModel = vm) }
                     }
                 }
             }

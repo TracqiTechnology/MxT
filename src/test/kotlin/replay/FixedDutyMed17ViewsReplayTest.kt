@@ -1,6 +1,9 @@
 package replay
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -36,7 +39,7 @@ class FixedDutyMed17ViewsReplayTest : ReplayTestBase() {
         )
         val dark = mutableStateOf(false)
         runReplayUiTest(size = Size(1100f, 800f), paint = true) {
-            setFixtureContent { MxTTheme(dark.value) { LdrpidScreen() } }
+            setFixtureContent { MxTTheme(dark.value) { Surface(Modifier.fillMaxSize()) { LdrpidScreen() } } }
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                 onAllNodes(hasText("KFDPVDPU")).fetchSemanticsNodes().isNotEmpty()
             }
