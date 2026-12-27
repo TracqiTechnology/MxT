@@ -3,6 +3,7 @@ package domain.model.mlhfm
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import java.security.MessageDigest
+import java.util.HexFormat
 import kotlin.math.abs
 
 /**
@@ -42,7 +43,7 @@ object HousingScaling {
             append('|')
             curve.zAxis.forEach { append(it[0].toBits()).append(',') }
         }
-        return MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
     }
 
     /** Whether [readBack] is [proposed] as a table with steps of [step] stores it. */
