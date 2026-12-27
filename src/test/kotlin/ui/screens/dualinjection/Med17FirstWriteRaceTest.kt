@@ -38,13 +38,13 @@ class Med17FirstWriteRaceTest {
                 family = EcuPlatform.MED17,
                 bin = bin,
                 xdf = xdf,
-                profileName = "Audi RS3 / TTRS 2.5 TFSI (DAZA) — MED17.1.62",
             )
             fixture.controller.openRevision(0)
             val stock = requireNotNull(opened.r0Bin)
             val before = stock.readBytes()
             fixture.awaitCalibrationState { it.mapSource == stock && it.tables.isNotEmpty() }
-            checkNotNull(fixture.findMap(CalibrationMapSlot.KRKTE_PFI))
+            fixture.applyBundledProfile("/profiles/MED17_162_RS3_TTRS_2_5T_DAZA.mxtprofile.json")
+            checkNotNull(fixture.findMap(CalibrationMapSlot.KRKTE_PFI)) { "DAZA profile did not assign the port injector map" }
 
             try {
                 runDesktopComposeUiTest(width = 1100, height = 800) {
@@ -52,7 +52,7 @@ class Med17FirstWriteRaceTest {
                     setContent {
                         MxTTheme {
                             fixture.ProvideKoin {
-                                ProvideCarScope(CarContext.forCar(opened.car), "injector-first-write-race") {
+                                ProvideCarScope(CarContext.forCar(requireNotNull(fixture.openCar)), "injector-first-write-race") {
                                     vm = rememberDualInjectionViewModel()
                                     Med17InjectorsScreen(viewModel = vm)
                                 }
