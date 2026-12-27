@@ -21,19 +21,31 @@ data class StandardUdsDid(
     val isPayloadValid: (ByteArray) -> Boolean = { true },
     val decode: (ByteArray) -> Double,
 ) {
-    /** Low byte equals the SAE J1979 Mode 0x01 PID (`0xF40C` -> `0x0C`). */
+    /** True when [did] is an ISO 15031-5 / SAE J1979 `0xF4xx` mirror of Mode `0x01` PID [obdPid]. */
+    val supportsObdMode01: Boolean get() = (did and 0xFF00) == 0xF400
+
+    /** Low byte equals the SAE J1979 Mode 0x01 PID (`0xF40C` -> `0x0C`) when [supportsObdMode01] is true. */
     val obdPid: Byte get() = (did and 0xFF).toByte()
 }
 
 /**
- * Verified ISO 14229-1 / SAE J1979 diagnostic parameter catalog for MED17 and any OBD-II CAN ECU.
+ * Verified ISO 14229-1 (`0xF4xx`) and VAG Bosch MED17 (`BasSvrAppl_RdSg` `0x1000..0x24FF`)
+ * diagnostic parameter catalog for zero-config CAN logging over PEAK PCAN-USB or SLCAN.
  */
 object StandardUdsDids {
 
     private fun u8(b: ByteArray, idx: Int = 0): Int = b[idx].toInt() and 0xFF
+    private fun s8(b: ByteArray, idx: Int = 0): Int = b[idx].toInt()
     private fun u16(b: ByteArray, idx: Int = 0): Int = ((b[idx].toInt() and 0xFF) shl 8) or (b[idx + 1].toInt() and 0xFF)
+    private fun s16(b: ByteArray, idx: Int = 0): Int = u16(b, idx).toShort().toInt()
+    private fun u32(b: ByteArray, idx: Int = 0): Long =
+        ((b[idx].toLong() and 0xFFL) shl 24) or
+            ((b[idx + 1].toLong() and 0xFFL) shl 16) or
+            ((b[idx + 2].toLong() and 0xFFL) shl 8) or
+            (b[idx + 3].toLong() and 0xFFL)
 
     val ALL: List<StandardUdsDid> = listOf(
+        // ISO 14229-1 / SAE J1979 0xF4xx channels
         StandardUdsDid(0xF40C, "nmot_w", "EngineSpeed", "rpm", 2, true) { u16(it) / 4.0 },
         StandardUdsDid(0xF40B, "pvdks_w", "BoostPressureActual", "mbar", 1, true) { u8(it) * 10.0 },
         StandardUdsDid(
@@ -69,6 +81,56 @@ object StandardUdsDids {
         StandardUdsDid(0xF446, "tumg_w", "AmbientAirTemp", "C", 1, true) { u8(it) - 40.0 },
         StandardUdsDid(0xF442, "wub", "BatteryVoltage", "V", 2, false) { u16(it) / 1000.0 },
         StandardUdsDid(0xF445, "wdk_rel", "RelativeThrottle", "%", 1, false) { u8(it) * 100.0 / 255.0 },
+
+        // Firmware-verified VAG Bosch MED17 manufacturer UDS 0x22 (BasSvrAppl_RdSg, big-endian wire)
+        StandardUdsDid(0x10E2, "dwkrz_0", "IgnitionRetardCyl1", "deg", 1, true) { s8(it) * 0.75 },
+        StandardUdsDid(0x10E3, "dwkrz_1", "IgnitionRetardCyl2", "deg", 1, true) { s8(it) * 0.75 },
+        StandardUdsDid(0x10E4, "dwkrz_2", "IgnitionRetardCyl3", "deg", 1, true) { s8(it) * 0.75 },
+        StandardUdsDid(0x10E5, "dwkrz_3", "IgnitionRetardCyl4", "deg", 1, true) { s8(it) * 0.75 },
+        StandardUdsDid(0x10E6, "dwkrz_4", "IgnitionRetardCyl5", "deg", 1, true) { s8(it) * 0.75 },
+        StandardUdsDid(0x10E7, "dwkrz_5", "IgnitionRetardCyl6", "deg", 1, true) { s8(it) * 0.75 },
+        StandardUdsDid(0x10E8, "dwkrz_6", "IgnitionRetardCyl7", "deg", 1, true) { s8(it) * 0.75 },
+        StandardUdsDid(0x10E9, "dwkrz_7", "IgnitionRetardCyl8", "deg", 1, true) { s8(it) * 0.75 },
+        StandardUdsDid(0x11F1, "pvds_w", "BoostPressureSpecified", "mbar", 2, true) { u16(it) * 0.078125 },
+        StandardUdsDid(0x11EE, "pvdg1_w", "PreThrottlePressureActual", "mbar", 2, true) { u16(it) * 0.078125 },
+        StandardUdsDid(0x11DA, "psrg_w", "ManifoldPressureActualB1", "mbar", 2, true) { u16(it) * 0.078125 },
+        StandardUdsDid(0x1509, "pu_w", "BaroPressureSensor", "mbar", 2, true) { u16(it) * 0.0390625 },
+        StandardUdsDid(0x11D9, "psr2_w", "ManifoldPressureActualB2", "mbar", 2, false) { u16(it) * 0.078125 },
+        StandardUdsDid(0x15BE, "pvd2_w", "PreThrottlePressureActualB2", "mbar", 2, false) { u16(it) * 0.078125 },
+        StandardUdsDid(0x121C, "rlsol_w", "RequestedEngineLoad", "%", 2, true) { u16(it) * 0.0234375 },
+        StandardUdsDid(0x121A, "rlmds_w", "RequestedLoadUnrestricted", "%", 2, false) { u16(it) * 0.0234375 },
+        StandardUdsDid(0x11A3, "ldtvm_w", "WastegateDutyCycle", "%", 1, true) { u8(it) * 0.390625 },
+        StandardUdsDid(0x1141, "frm_w", "ShortTermFuelTrimFactor", "-", 2, true) { u16(it) / 32768.0 },
+        StandardUdsDid(0x2497, "fr_w_b1", "LambdaControlFactorB1", "-", 2, false) { u16(it) / 32768.0 },
+        StandardUdsDid(0x2498, "fr_w_b2", "LambdaControlFactorB2", "-", 2, false) { u16(it) / 32768.0 },
+        StandardUdsDid(0x13F4, "fra_w", "LongTermFuelTrimFactor", "-", 2, true) { u16(it) / 32768.0 },
+        StandardUdsDid(0x11BE, "rka_w", "AdditiveMixtureAdaptation", "%", 2, false) { s16(it) * 0.046875 },
+        StandardUdsDid(0x159F, "pfuel_hde_w", "DirectFuelRailPressureActual", "MPa", 2, true) { u16(it) * 0.0005 },
+        StandardUdsDid(0x15A0, "prist2_w", "DirectFuelRailPressureActualB2", "MPa", 2, false) { u16(it) * 0.0005 },
+        StandardUdsDid(0x11D7, "prsoll_w", "DirectFuelRailPressureSpecified", "MPa", 2, true) { u16(it) * 0.0005 },
+        StandardUdsDid(0x11C8, "pbkist_w", "LowFuelPressureActual", "kPa", 2, true) { u16(it) * 0.1 },
+        StandardUdsDid(0x11CE, "pbksoll_w", "LowFuelPressureSpecified", "kPa", 2, false) { u16(it) * 0.1 },
+        StandardUdsDid(0x11A4, "lepwmbks_w", "LowPressureFuelPumpDuty", "%", 2, false) { u16(it) * 100.0 / 65536.0 },
+        StandardUdsDid(0x128C, "ti_l", "InjectorOnTime", "ms", 4, true) { u32(it) * 0.001 },
+        StandardUdsDid(0x1282, "tabgm_w", "ExhaustGasTempPreCatModeled", "C", 2, true) { u16(it) * 0.0234375 - 273.15 },
+        StandardUdsDid(0x139C, "tavso_w", "ExhaustGasTempPreCatB1", "C", 2, false) { u16(it) * 0.0234375 - 273.15 },
+        StandardUdsDid(0x139D, "tavso2_w", "ExhaustGasTempPreCatB2", "C", 2, false) { u16(it) * 0.0234375 - 273.15 },
+        StandardUdsDid(0x1010, "ActMod_trqInr", "EngineTorqueActual", "Nm", 2, true) { s16(it) * 0.1 },
+        StandardUdsDid(0x14CB, "gangi", "SelectedGear", "-", 1, true) { s8(it).toDouble() },
+        StandardUdsDid(0x136E, "wnwe_w", "IntakeCamAngleActualB1", "deg", 2, false) { s16(it) * 0.0078125 },
+        StandardUdsDid(0x136F, "wnwe2_w", "IntakeCamAngleActualB2", "deg", 2, false) { s16(it) * 0.0078125 },
+        StandardUdsDid(0x1373, "wnwse_w", "IntakeCamAngleSpecifiedB1", "deg", 2, false) { s16(it) * 0.0078125 },
+        StandardUdsDid(0x136C, "wnwa_w", "ExhaustCamAngleActualB1", "deg", 2, false) { s16(it) * 0.0078125 },
+        StandardUdsDid(0x136D, "wnwa2_w", "ExhaustCamAngleActualB2", "deg", 2, false) { s16(it) * 0.0078125 },
+        StandardUdsDid(0x1371, "wnwsa_w", "ExhaustCamAngleSpecifiedB1", "deg", 2, false) { s16(it) * 0.0078125 },
+        StandardUdsDid(0x1147, "fzabgzyl_w_0", "CountMisfireCyl1", "count", 2, false) { u16(it).toDouble() },
+        StandardUdsDid(0x1148, "fzabgzyl_w_1", "CountMisfireCyl2", "count", 2, false) { u16(it).toDouble() },
+        StandardUdsDid(0x1149, "fzabgzyl_w_2", "CountMisfireCyl3", "count", 2, false) { u16(it).toDouble() },
+        StandardUdsDid(0x114A, "fzabgzyl_w_3", "CountMisfireCyl4", "count", 2, false) { u16(it).toDouble() },
+        StandardUdsDid(0x114B, "fzabgzyl_w_4", "CountMisfireCyl5", "count", 2, false) { u16(it).toDouble() },
+        StandardUdsDid(0x114C, "fzabgzyl_w_5", "CountMisfireCyl6", "count", 2, false) { u16(it).toDouble() },
+        StandardUdsDid(0x114D, "fzabgzyl_w_6", "CountMisfireCyl7", "count", 2, false) { u16(it).toDouble() },
+        StandardUdsDid(0x114E, "fzabgzyl_w_7", "CountMisfireCyl8", "count", 2, false) { u16(it).toDouble() },
     )
 
     val BY_NAME: Map<String, StandardUdsDid> = ALL.associateBy { it.name }
@@ -287,6 +349,126 @@ object StandardUdsDids {
     }
 
     /**
+     * Active VAG Bosch MED17 (`I14229_RDBI` + `BasSvrAppl_RdbiDid_CA` + `BasSvrAppl_Adap_IDUDS_CA`)
+     * and ISO 14229-1 / SAE J1979 UDS `0x22` DID pages (~10.4k DIDs vs 65,536 full space), skipping
+     * ~55k empty pages (`0x5900..0xF0FF`, etc.) so a full ECU DID snapshot completes in ~15 seconds.
+     */
+    val DEFAULT_SCAN_RANGES: List<IntRange> = listOf(
+        0x00FD..0x04FF,
+        0x0600..0x060F,
+        0x0800..0x08FF,
+        0x1000..0x18FF,
+        0x1B00..0x1BFF,
+        0x2000..0x24FF,
+        0x2900..0x2EFF,
+        0x3900..0x39FF,
+        0x3F80..0x44FF,
+        0x4E00..0x4FFF,
+        0x5100..0x51FF,
+        0x5400..0x54FF,
+        0x5800..0x58FF,
+        0xF100..0xF1FF,
+        0xF400..0xF4FF,
+        0xF600..0xF6FF,
+        0xF800..0xF81F,
+    )
+
+    const val DID_SCAN_CSV_COLUMNS =
+        "did_hex,byte_len,raw_hex,u8,u16_be,s16_be,u16_le,s16_le,u32_be,u32_le,ascii,known_signal,known_value,known_unit"
+
+    /**
+     * Clamps, sorts, and merges overlapping or adjacent [didRanges] into strictly ascending
+     * non-overlapping `0x0000..0xFFFF` intervals.
+     */
+    fun normalizeDidRanges(didRanges: List<IntRange>): List<IntRange> {
+        val clamped = didRanges.mapNotNull { r ->
+            if (r.isEmpty()) return@mapNotNull null
+            val lo = r.first.coerceIn(0x0000, 0xFFFF)
+            val hi = r.last.coerceIn(0x0000, 0xFFFF)
+            if (hi < lo) null else lo..hi
+        }.sortedBy { it.first }
+        if (clamped.isEmpty()) return emptyList()
+        val merged = ArrayList<IntRange>(clamped.size)
+        var cur = clamped[0]
+        for (i in 1 until clamped.size) {
+            val next = clamped[i]
+            cur = if (next.first <= cur.last + 1) {
+                cur.first..maxOf(cur.last, next.last)
+            } else {
+                merged.add(cur)
+                next
+            }
+        }
+        merged.add(cur)
+        return merged
+    }
+
+    fun formatDidRangesLabel(didRanges: List<IntRange>): String =
+        normalizeDidRanges(didRanges).joinToString(", ") { r ->
+            String.format(Locale.ROOT, "0x%04X..0x%04X", r.first, r.last)
+        }
+
+    fun writeDidScanCsvHeader(
+        out: Appendable,
+        didRanges: List<IntRange>,
+        partNumber: String? = null,
+        swVersion: String? = null,
+        systemName: String? = null,
+        asamOdxId: String? = null,
+        vin: String? = null,
+        calId: String? = null,
+        cvns: List<String> = emptyList(),
+        flashStatusByte: Int? = null,
+        supportedCount: Int? = null,
+        scanStatus: String? = null,
+    ) {
+        out.append("# MxT UDS 0x22 ReadDataByIdentifier Snapshot\n")
+        partNumber?.takeIf { it.isNotBlank() }?.let { out.append("# PartNumber: ").append(sanitizeHeader(it)).append('\n') }
+        swVersion?.takeIf { it.isNotBlank() }?.let { out.append("# SwVersion: ").append(sanitizeHeader(it)).append('\n') }
+        systemName?.takeIf { it.isNotBlank() }?.let { out.append("# SystemName: ").append(sanitizeHeader(it)).append('\n') }
+        asamOdxId?.takeIf { it.isNotBlank() }?.let { out.append("# AsamOdxId: ").append(sanitizeHeader(it)).append('\n') }
+        vin?.takeIf { it.isNotBlank() }?.let { out.append("# VIN: ").append(sanitizeHeader(it)).append('\n') }
+        calId?.takeIf { it.isNotBlank() }?.let { out.append("# CALID: ").append(sanitizeHeader(it)).append('\n') }
+        if (cvns.isNotEmpty()) {
+            out.append("# CVN: ").append(sanitizeHeader(cvns.joinToString(","))).append('\n')
+        }
+        flashStatusByte?.let {
+            out.append("# FlashStatusF1DF: ").append(String.format(Locale.ROOT, "0x%02X", it and 0xFF)).append('\n')
+        }
+        val rangeLabel = formatDidRangesLabel(didRanges)
+        if (rangeLabel.isNotEmpty()) {
+            out.append("# DidRange: ").append(rangeLabel).append('\n')
+        }
+        scanStatus?.takeIf { it.isNotBlank() }?.let {
+            out.append("# ScanStatus: ").append(sanitizeHeader(it)).append('\n')
+        }
+        supportedCount?.let {
+            out.append("# SupportedCount: ").append(it.toString()).append('\n')
+        }
+        out.append(DID_SCAN_CSV_COLUMNS).append('\n')
+    }
+
+    fun formatDidScanCsvRow(e: UdsDidScanEntry): String {
+        val cols = listOf(
+            String.format(Locale.ROOT, "0x%04X", e.did and 0xFFFF),
+            e.byteLength.toString(),
+            e.rawHex,
+            e.u8?.toString().orEmpty(),
+            e.u16Be?.toString().orEmpty(),
+            e.s16Be?.toString().orEmpty(),
+            e.u16Le?.toString().orEmpty(),
+            e.s16Le?.toString().orEmpty(),
+            e.u32Be?.toString().orEmpty(),
+            e.u32Le?.toString().orEmpty(),
+            e.ascii.orEmpty(),
+            e.knownSignal.orEmpty(),
+            e.knownValue.orEmpty(),
+            e.knownUnit.orEmpty(),
+        )
+        return cols.joinToString(",") { csvEscape(it) }
+    }
+
+    /**
      * Writes a deterministic UTF-8 CSV snapshot of all supported UDS `0x22` DIDs discovered on an ECU.
      */
     fun writeDidScanCsv(
@@ -301,51 +483,57 @@ object StandardUdsDids {
         calId: String? = null,
         cvns: List<String> = emptyList(),
         flashStatusByte: Int? = null,
+        scanStatus: String? = null,
+    ) {
+        writeDidScanCsv(
+            outputFile = outputFile,
+            entries = entries,
+            didRanges = listOf(didRange),
+            partNumber = partNumber,
+            swVersion = swVersion,
+            systemName = systemName,
+            asamOdxId = asamOdxId,
+            vin = vin,
+            calId = calId,
+            cvns = cvns,
+            flashStatusByte = flashStatusByte,
+            scanStatus = scanStatus,
+        )
+    }
+
+    fun writeDidScanCsv(
+        outputFile: File,
+        entries: List<UdsDidScanEntry>,
+        didRanges: List<IntRange>,
+        partNumber: String? = null,
+        swVersion: String? = null,
+        systemName: String? = null,
+        asamOdxId: String? = null,
+        vin: String? = null,
+        calId: String? = null,
+        cvns: List<String> = emptyList(),
+        flashStatusByte: Int? = null,
+        scanStatus: String? = null,
     ) {
         outputFile.parentFile?.mkdirs()
         val sorted = entries.sortedBy { it.did }
         outputFile.bufferedWriter(Charsets.UTF_8).use { out ->
-            out.append("# MxT UDS 0x22 ReadDataByIdentifier Snapshot\n")
-            partNumber?.takeIf { it.isNotBlank() }?.let { out.append("# PartNumber: ").append(sanitizeHeader(it)).append('\n') }
-            swVersion?.takeIf { it.isNotBlank() }?.let { out.append("# SwVersion: ").append(sanitizeHeader(it)).append('\n') }
-            systemName?.takeIf { it.isNotBlank() }?.let { out.append("# SystemName: ").append(sanitizeHeader(it)).append('\n') }
-            asamOdxId?.takeIf { it.isNotBlank() }?.let { out.append("# AsamOdxId: ").append(sanitizeHeader(it)).append('\n') }
-            vin?.takeIf { it.isNotBlank() }?.let { out.append("# VIN: ").append(sanitizeHeader(it)).append('\n') }
-            calId?.takeIf { it.isNotBlank() }?.let { out.append("# CALID: ").append(sanitizeHeader(it)).append('\n') }
-            if (cvns.isNotEmpty()) {
-                out.append("# CVN: ").append(sanitizeHeader(cvns.joinToString(","))).append('\n')
-            }
-            flashStatusByte?.let {
-                out.append("# FlashStatusF1DF: ").append(String.format(Locale.ROOT, "0x%02X", it and 0xFF)).append('\n')
-            }
-            out.append(
-                String.format(
-                    Locale.ROOT,
-                    "# DidRange: 0x%04X..0x%04X\n# SupportedCount: %d\n",
-                    didRange.first.coerceIn(0, 0xFFFF),
-                    didRange.last.coerceIn(0, 0xFFFF),
-                    sorted.size,
-                )
+            writeDidScanCsvHeader(
+                out = out,
+                didRanges = didRanges,
+                partNumber = partNumber,
+                swVersion = swVersion,
+                systemName = systemName,
+                asamOdxId = asamOdxId,
+                vin = vin,
+                calId = calId,
+                cvns = cvns,
+                flashStatusByte = flashStatusByte,
+                supportedCount = sorted.size,
+                scanStatus = scanStatus,
             )
-            out.append("did_hex,byte_len,raw_hex,u8,u16_be,s16_be,u16_le,s16_le,u32_be,u32_le,ascii,known_signal,known_value,known_unit\n")
             for (e in sorted) {
-                val cols = listOf(
-                    String.format(Locale.ROOT, "0x%04X", e.did and 0xFFFF),
-                    e.byteLength.toString(),
-                    e.rawHex,
-                    e.u8?.toString().orEmpty(),
-                    e.u16Be?.toString().orEmpty(),
-                    e.s16Be?.toString().orEmpty(),
-                    e.u16Le?.toString().orEmpty(),
-                    e.s16Le?.toString().orEmpty(),
-                    e.u32Be?.toString().orEmpty(),
-                    e.u32Le?.toString().orEmpty(),
-                    e.ascii.orEmpty(),
-                    e.knownSignal.orEmpty(),
-                    e.knownValue.orEmpty(),
-                    e.knownUnit.orEmpty(),
-                )
-                out.append(cols.joinToString(",") { csvEscape(it) }).append('\n')
+                out.append(formatDidScanCsvRow(e)).append('\n')
             }
         }
     }
