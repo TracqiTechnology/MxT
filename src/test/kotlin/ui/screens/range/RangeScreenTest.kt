@@ -286,8 +286,8 @@ class RangeScreenTest {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.isSelectedCell(col: Int) = onNodeWithTag("range-breakpoints-new_cell_0_$col")
-        .fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected) == true
+    private fun ComposeUiTest.isSelectedCell(col: Int, row: String = "new") =
+        onNodeWithTag("range-breakpoints-${row}_cell_0_$col").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected) == true
 
     private val editor =
         hasSetTextAction() and hasAnyAncestor(hasTestTag("range-breakpoints-new_root"))
@@ -298,6 +298,8 @@ class RangeScreenTest {
         val proposed = shownRow()
         tabToRescaled()
         assertTrue(isSelectedCell(0), "the row that has the focus marks a cell")
+        // Tab passed through the file's row on the way: its mark went with the focus.
+        assertTrue(!isSelectedCell(0, "old"), "one cell is marked, where the keyboard is")
 
         press(Key.DirectionRight)
         press(Key.DirectionRight)

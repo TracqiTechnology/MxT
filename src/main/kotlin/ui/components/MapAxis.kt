@@ -83,6 +83,9 @@ fun MapAxis(
     var editSelectsAll by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
     val axisFocusRequester = remember { FocusRequester() }
+    var hasFocus by remember { mutableStateOf(false) }
+    // A mark the keyboard made goes with the focus, so that only one row shows where the keyboard is.
+    var markedByKeyboard by remember { mutableStateOf(false) }
 
     val dataContentKey = data.map { it.toList() }
     LaunchedEffect(dataContentKey) {
@@ -201,6 +204,7 @@ fun MapAxis(
             }
             else -> {
                 if (editing || selectedRow < 0) return false
+                markedByKeyboard = true
                 when (key) {
                     Key.Spacebar -> if (editable) openEditor(selectedRow, selectedCol, selectAll = true)
                     Key.DirectionLeft -> selectedCol = (selectedCol - 1).coerceAtLeast(0)
@@ -227,9 +231,11 @@ fun MapAxis(
                 .focusRequester(axisFocusRequester)
                 // Focus that comes by keyboard needs a cell to stand on.
                 .onFocusChanged {
+                    hasFocus = it.hasFocus
                     if (it.isFocused && selectedRow < 0) {
                         selectedRow = 0
                         selectedCol = 0
+                        markedByKeyboard = true
                     }
                 }
                 .focusable()
@@ -253,6 +259,7 @@ fun MapAxis(
                 val value = data[r][c]
                 val isEditing = editingRow == r && editingCol == c
                 val isSelected = selectedRow == r && selectedCol == c
+                val isMarked = isSelected && (hasFocus || !markedByKeyboard)
 
                 val bgColor = tqHeatFill(value, minValue, maxValue, colors)
 
@@ -267,12 +274,12 @@ fun MapAxis(
                         .bringIntoViewRequester(bringIntoView)
                         .testTag("${testTagPrefix}_cell_${r}_${c}")
                         .semantics {
-                            selected = isSelected
+                            selected = isMarked
                             if (isRinged) set(MapCellRingedKey, true)
                         }
                         .drawBehind {
                             drawRect(bgColor)
-                            if (isRinged && !isSelected) {
+                            if (isRinged && !isMarked) {
                                 val borderPx = 1.dp.toPx()
                                 val strokePx = 1.5.dp.toPx()
                                 val inset = borderPx + strokePx / 2f
@@ -285,7 +292,7 @@ fun MapAxis(
                             }
                         }
                         .border(1.dp, colors.bg)
-                        .then(if (isSelected) Modifier.border(2.dp, selectedRing) else Modifier)
+                        .then(if (isMarked) Modifier.border(2.dp, selectedRing) else Modifier)
                         .focusProperties { canFocus = false }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -297,6 +304,7 @@ fun MapAxis(
                                 commitEdit()
                                 selectedRow = r
                                 selectedCol = c
+                                markedByKeyboard = false
                                 axisFocusRequester.requestFocus()
                             }
                         },
