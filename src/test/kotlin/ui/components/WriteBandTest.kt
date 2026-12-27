@@ -57,6 +57,25 @@ class WriteBandTest {
     )
 
     @Test
+    fun `finished revision offers import while the BIN is read only`() = runDesktopComposeUiTest(width = 1100, height = 200) {
+        var imports = 0
+        setContent {
+            MxTTheme {
+                WriteBand(
+                    title = "10 % run",
+                    what = "10 % run",
+                    target = WriteTarget.Refused("Rev. 1 is finished."),
+                    onWrite = { error("The import action must not write a BIN") },
+                    action = WriteBandAction("Import logs into Rev. 1…", { imports++ })
+                )
+            }
+        }
+        onNodeWithText("Import logs into Rev. 1…").assertIsEnabled().performClick()
+        assertEquals(1, imports)
+        onNodeWithText("Write 10 % run").assertDoesNotExist()
+    }
+
+    @Test
     fun `writable band formats Rev label displays before after values and invokes onWrite`() = runDesktopComposeUiTest(
         width = 1100,
         height = 200,

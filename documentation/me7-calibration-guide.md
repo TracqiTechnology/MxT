@@ -1148,11 +1148,20 @@ Log the following parameters:
 * Requested Boost — plsol (for the request on the chart, Tracking and the gains)
 * Intake Air Temperature — tans (optional, for **At 20 °C**)
 
-Do as many WOT pulls as possible, starting from the lowest RPM you can manage to the highest. You want a mix of pulls at fixed N75 duty cycles (for building the base linearization curve) and "real world" duty cycles (for validating the result). Different gears, different conditions — more data, better fit.
+Use **Next run** in Boost Control to write the 0 % baseline to a draft. The ECU's minimum
+duty still applies, so the log can show a small positive duty. Finish the run revision and import
+its full-throttle log into that revision. The band offers the next duty once the logs show enough
+samples at the duty written. A step is at most 10 percentage points. The sweep stops when it
+reaches within 10 points of the lowest positive duty represented by older logs, or at 50 %.
 
-Import all of your logs into the revision they were recorded on with **Import logs into Rev. 0…**. **Boost Control** (under Boost) reads the revision's WOT logs.
+A run makes KFLDRL flat at the chosen duty. Above 0 %, the write can also
+raise KFDLULS to leave 150 hPa above the predicted boost relative to the request. Review the
+overboost cut in the band. If boost goes above the request, throttle closure can remove rows
+from the full-throttle measurement.
 
-Then wait. Parsing thousands of WOT data points and fitting the polynomial takes time — especially if you've been thorough about logging. Go make coffee. Come back. If you logged 40+ files, make a second cup.
+Use **Use these logs** to finish from the selected logs before completing the sweep. The band
+identifies any draft carrying a fixed-duty run or its raised cut. The finishing write puts the
+calculated boost maps and restored protection into the draft together. The finishing write uses the measured base boost to calculate KFDLULS and restores the original cells the logs cannot support. Clear the LDR adaptation after the sweep.
 
 **Measured** counts the full-throttle rows by duty and rpm. Pick an rpm to see its boost over duty against the request, in psi over ambient. Under the chart are the measured table (**Non-Linear Boost**, which you can edit) and the **Linear Boost** table derived from it.
 

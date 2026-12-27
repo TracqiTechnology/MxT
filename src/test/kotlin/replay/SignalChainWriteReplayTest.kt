@@ -693,6 +693,7 @@ class SignalChainWriteReplayTest {
         fun writeOnPage(target: Page) {
             open(target)
             val band = if (target == Page.VE) "vemodel-write-band" else "ldrpid-write-band"
+            if (band == "ldrpid-write-band") with(LdrpidW4Interactions) { ui.useExistingBoostLogs() }
             val button = ComposeInteractions.bandWriteButton(band)
             ui.waitUntil(timeoutMillis = 60_000) {
                 ui.onAllNodes(button and isEnabled()).fetchSemanticsNodes().isNotEmpty()

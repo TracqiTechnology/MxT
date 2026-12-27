@@ -144,7 +144,7 @@ private fun ScopeDSL.registerCarViewModels() {
         WdkugdnViewModel(session = get { parametersOf(carContext) })
     }
     scoped { (carContext: CarContext) ->
-        LdrpidViewModel(session = get { parametersOf(carContext) })
+        LdrpidViewModel(session = get { parametersOf(carContext) }, projects = get())
     } onClose { it?.close() }
     factory { (carContext: CarContext) ->
         PidGainsViewModel(session = get { parametersOf(carContext) })

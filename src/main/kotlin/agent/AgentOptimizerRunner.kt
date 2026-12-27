@@ -6,9 +6,12 @@ import agent.AgentJson.num
 import agent.AgentJson.okObj
 import agent.AgentJson.str
 import agent.AgentJson.strList
+import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
+import domain.model.ldrpid.BoostRunMaps
+import domain.model.ldrpid.FixedDutyRevision
 import domain.model.optimizer.MapDelta
 import domain.model.optimizer.OptimizerCalculator
 import ecu.shared.OptimizerBoostMaps
@@ -42,6 +45,27 @@ internal object AgentOptimizerRunner {
                     "FEED_FORWARD, FEED_FORWARD_PRECONTROL, KFLDRL."
             )
         }
+
+    private fun boostRunWarning(engine: MxTAgentEngine, kfldrl: Pair<TableDefinition, Map3d>): String? {
+        val car = engine.activeCar() ?: return null
+        val draft = engine.activeDraft?.takeIf { it.binFile == engine.activeBinFile }
+        val number = draft?.number ?: engine.activeRevisionNumber ?: return null
+        val byNumber = car.revisions.associateBy { it.number }
+        val maps = BoostRunMaps.resolve(engine.mapList, kfldrl, engine.hack5120)
+        val definitions = listOfNotNull(maps.kfldrl.first, maps.cut?.table?.first)
+        val open = FixedDutyRevision.Snapshot(number, draft?.parent ?: byNumber[number]?.parent, maps)
+        val history = FixedDutyRevision.resolve(open, draft != null) { parent ->
+            val metadata = byNumber[parent] ?: return@resolve null
+            if (car.definitionFor(parent)?.definitions?.normalized() != car.definitions.normalized()) return@resolve null
+            val file = engine.store.revisionBin(car.id, parent)
+            val tables = runCatching { file.inputStream().use { BinParser.parseToList(it, definitions) } }.getOrNull()
+                ?: return@resolve null
+            val drl = tables.firstOrNull { it.first == maps.kfldrl.first } ?: return@resolve null
+            if (tables.size != definitions.size) return@resolve null
+            FixedDutyRevision.Snapshot(parent, metadata.parent, BoostRunMaps.resolve(tables, drl, engine.hack5120))
+        }
+        return history.refusal ?: history.caution(number)
+    }
 
     fun optimize(engine: MxTAgentEngine, args: JsonObject): JsonObject {
         val apply = args.bool("apply_to_draft", default = false)
@@ -104,7 +128,13 @@ internal object AgentOptimizerRunner {
         var boostUnreadable: String? = null
         val drlPair = norm.kfldrlPair ?: kfldrlPair
         val imxPair = norm.kfldimxPair ?: kfldimxPair
-        if (drlPair != null && imxPair != null) {
+        val boostRunWarning = drlPair?.let { boostRunWarning(engine, it) }
+        if (boostRunWarning != null) {
+            boostUnreadable = boostRunWarning
+            engine.pendingProposals.keys.removeAll(setOf("KFLDRL", "KFLDIMX"))
+            engine.latestDeltas.keys.removeAll(setOf("KFLDRL", "KFLDIMX"))
+        }
+        if (drlPair != null && imxPair != null && boostRunWarning == null) {
             // Boost Control's own parse, so the command and the page propose from the same rows.
             val rows = try {
                 ecuModule.logs.parseLdrpidLogs(
@@ -185,8 +215,10 @@ internal object AgentOptimizerRunner {
                 proposedWrites += pair.first to writeMap
             }
         }
-        registerDelta("KFLDRL", norm.kfldrlPair ?: kfldrlPair, result.suggestedMaps.kfldrl)
-        registerDelta("KFLDIMX", norm.kfldimxPair ?: kfldimxPair, result.suggestedMaps.kfldimx)
+        if (boostRunWarning == null) {
+            registerDelta("KFLDRL", norm.kfldrlPair ?: kfldrlPair, result.suggestedMaps.kfldrl)
+            registerDelta("KFLDIMX", norm.kfldimxPair ?: kfldimxPair, result.suggestedMaps.kfldimx)
+        }
         registerDelta("KFPBRK", kfpbrkPair, result.suggestedMaps.kfpbrk)
         registerDelta("KFMIOP", kfmiopPair, result.suggestedMaps.kfmiop)
         registerDelta("KFMIRL", kfmirlPair, result.suggestedMaps.kfmirl)
@@ -257,7 +289,7 @@ internal object AgentOptimizerRunner {
                 "WARNING: Nothing is proposed for KFLDRL and KFLDIMX: no rpm row of these logs could be linearized. " +
                     "kfldimx_from_steady_duty takes KFLDIMX from the steady duty instead."
             ).takeIf { result.kfldrlRefusal == OptimizerBoostMaps.NO_LINEARIZABLE_ROW }.orEmpty()
-            put("warnings", JsonArray((result.warnings + boostWarnings).map { JsonPrimitive(it) }))
+            put("warnings", JsonArray((result.warnings + boostWarnings + listOfNotNull(boostRunWarning)).distinct().map { JsonPrimitive(it) }))
             writeRes?.let { put("write_result", it) }
         }
     }

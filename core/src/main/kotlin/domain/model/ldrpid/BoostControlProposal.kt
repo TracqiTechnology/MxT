@@ -28,6 +28,9 @@ import domain.port.BinWriteGateway
  */
 object BoostControlProposal {
 
+    fun heldRun(kfldrl: Map3d, duty: Double): Map3d =
+        Map3d(kfldrl.xAxis, kfldrl.yAxis, Array(kfldrl.zAxis.size) { row -> Array(kfldrl.zAxis[row].size) { duty } })
+
     /** How far a row may be off its request and still count as steady for KFLDIMX, hPa. */
     private const val STEADY_TOLERANCE_MBAR = 50.0
 
@@ -66,8 +69,12 @@ object BoostControlProposal {
         val rowsWithoutTans: Int,
         val correctedTo20C: Boolean,
         /** Feed-forward is refused whole: the logs need a duty that cannot be stored. [kfldrlNote] says where. */
-        val kfldrlRefused: Boolean = false
+        val kfldrlRefused: Boolean = false,
+        val sweepCurve: FixedDutyMeasurements.Curve? = null
     ) {
+        fun kfldrlToWrite(typed: Map3d?, original: Map3d, binHoldsRun: Boolean): Map3d? =
+            typed ?: kfldrl.takeIf { proposesKfldrl } ?: original.takeIf { binHoldsRun }
+
         /** Neither map has anything the logs support. */
         val nothingToWrite: Boolean get() = !proposesKfldrl && !proposesKfldimx
     }
@@ -81,7 +88,8 @@ object BoostControlProposal {
         val options: Options = Options(),
         val storedLoad: (Double) -> Double = { it },
         /** What the file calls one hPa of the rows' pressures: see [pressureUnitOf]. */
-        val pressureUnit: Double = pressureUnitOf(values)
+        val pressureUnit: Double = pressureUnitOf(values),
+        val sweepLogs: List<FixedDutyMeasurements.LogGroup> = emptyList()
     )
 
     /**
@@ -120,7 +128,7 @@ object BoostControlProposal {
     }
 
     fun propose(inputs: Inputs): Proposal =
-        propose(inputs.values, inputs.kfldrl, inputs.kfldimx, inputs.options, inputs.storedLoad, inputs.pressureUnit)
+        propose(inputs.values, inputs.kfldrl, inputs.kfldimx, inputs.options, inputs.storedLoad, inputs.pressureUnit, inputs.sweepLogs)
 
     fun propose(
         values: Map<Header, List<Double>>,
@@ -128,18 +136,31 @@ object BoostControlProposal {
         kfldimx: Map3d,
         options: Options = Options(),
         storedLoad: (Double) -> Double = { it },
-        pressureUnit: Double = pressureUnitOf(values)
+        pressureUnit: Double = pressureUnitOf(values),
+        sweepLogs: List<FixedDutyMeasurements.LogGroup> = emptyList()
     ): Proposal {
         val pooled = pooledValues(values, options)
+        val sweep = sweepLogs.takeIf { it.isNotEmpty() }?.let {
+            FixedDutyMeasurements.prepare(
+                it,
+                LdrpidCalculator.deriveRpmAxis(pooled.values, kfldrl.yAxis),
+                LdrpidCalculator.deriveDutyAxis(kfldrl.xAxis),
+                options.correctTo20C && pooled.correctedTo20C,
+                options.minThrottleAngle,
+                options.filterTransients
+            )
+        }
+        val directSamples = sweep?.directSamples
         val measured = LdrpidCalculator.calculateWithCounts(
-            values = pooled.values,
+            values = directSamples ?: pooled.values,
             kfldrlMap = kfldrl,
             kfldimxMap = kfldimx,
             storedLoad = storedLoad,
             wastegateSpringPsi = options.wastegateSpringPsi,
-            filterTransients = options.filterTransients,
+            filterTransients = directSamples == null && options.filterTransients,
             allowExpandPastNative = options.allowExpandPastNative,
-            maxEncodableX = options.maxEncodableX
+            maxEncodableX = options.maxEncodableX,
+            sweepCurve = sweep?.curve?.takeIf { directSamples != null }
         ).let {
             // Tracking figures are about what the car did, so they read the log as it was recorded.
             it.copy(
@@ -149,6 +170,7 @@ object BoostControlProposal {
             )
         }
         return choose(values, kfldrl, kfldimx, measured, options, pressureUnit, pooled.rowsWithoutTans, pooled.correctedTo20C)
+            .copy(sweepCurve = sweep?.curve)
     }
 
     /**
@@ -182,7 +204,7 @@ object BoostControlProposal {
         ) {
             return previous.copy(measured = measured)
         }
-        return linearized(measured, previous.rowsWithoutTans, previous.correctedTo20C)
+        return linearized(measured, previous.rowsWithoutTans, previous.correctedTo20C).copy(sweepCurve = previous.sweepCurve)
     }
 
     private fun pooledValues(values: Map<Header, List<Double>>, options: Options): LdrpidTansCorrection.Result =

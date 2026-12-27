@@ -35,7 +35,7 @@ import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 
-private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
+internal fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
     is BinWriteOutcome.Success -> BinWriteStatus.Success
     is BinWriteOutcome.Error -> BinWriteStatus.Error(message)
@@ -57,14 +57,16 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
     val openSetup: (() -> Unit)? = nav?.let { { it.openCarSection(CarSection.Setup) } }
 
     // The view model stays with the car; a question left open does not.
-    DisposableEffect(vm) { onDispose { vm.dismissWrite() } }
+    DisposableEffect(vm) { onDispose { vm.dismissWrite(); vm.dismissSweepWrite() } }
 
-    LaunchedEffect(toolLogs?.signature) {
+    LaunchedEffect(toolLogs?.signature, toolLogs?.available) {
         vm.onToolLogsChanged(
             signature = toolLogs?.signature,
             files = toolLogs?.files.orEmpty(),
             label = toolLogs?.label,
-            hasLogs = toolLogs != null && toolLogs.logs.isNotEmpty()
+            hasLogs = toolLogs != null && toolLogs.logs.isNotEmpty(),
+            logsByRevision = toolLogs?.logs.orEmpty().associate { it.file to it.revision },
+            availableRevisions = toolLogs?.available.orEmpty().filterValues { it.isNotEmpty() }.keys
         )
     }
     LaunchedEffect(state.writeOutcome) {
@@ -75,6 +77,10 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
     }
 
     state.pendingWrite?.let { ConfirmWrite(it, onConfirm = { vm.confirmWrite() }, onDismiss = vm::dismissWrite) }
+
+    state.pendingSweepWrite?.let {
+        ConfirmSweepWrite(it, onConfirm = { vm.confirmSweepWrite(writeTarget) }, onDismiss = vm::dismissSweepWrite)
+    }
 
     val display = if (state.absoluteBoost) BoostDisplay.MBAR_ABSOLUTE else BoostDisplay.PSI_OVER_AMBIENT
     val views: @Composable ColumnScope.() -> Unit = {
@@ -111,7 +117,8 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
                         modifier = Modifier.testTag("ldrpid-pid-write-band"),
                         enabled = gainsState.writes.isNotEmpty(),
                         reason = gainsState.writeBlockReason,
-                        status = gainsState.writeOutcome.toWriteStatus()
+                        status = gainsState.writeOutcome.toWriteStatus(),
+                        controls = { HeldRunNotice(state) }
                     )
                 }
             ) {
@@ -130,7 +137,7 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
         }
         else -> PageWithWriteBand(
             modifier = Modifier.fillMaxSize().padding(16.dp),
-            band = { BoostWriteBand(state, writeTarget, vm) }
+            band = { FixedDutyBand(state, writeTarget, vm, toolLogs) }
         ) {
             views()
             // The band hides its choices when it cannot write; they still change what is on the page.
@@ -146,6 +153,16 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
             when (state.view) {
                 BoostControlView.MEASURED -> MeasuredBoostView(state, display, vm::selectRpmRow, vm::recomputeFromNonLinear)
                 BoostControlView.KFLDRL -> KfldrlView(state, vm::editKfldrl, vm::resetKfldrl)
+                BoostControlView.KFDLULS -> FixedDutyMapView(state, vm, FixedDutyMap.CUT, "KFDLULS", "ldrpid-kfdluls", openSetup)
+                BoostControlView.KFDPVDPU -> FixedDutyMapView(state, vm, FixedDutyMap.BASE_BOOST, "KFDPVDPU", "ldrpid-kfdpvdpu", openSetup)
+                BoostControlView.KFLDRL_LOW_LIFT ->
+                    FixedDutyMapView(state, vm, FixedDutyMap.LOW_LIFT, "KFLDRL low lift", "ldrpid-kfldrl-lowlift", openSetup)
+                BoostControlView.PROTECTION -> {
+                    FixedDutyMapView(state, vm, FixedDutyMap.CUT, "KLDLUL", "ldrpid-kldlul", openSetup)
+                    if (state.fixedDuty?.current?.fallbackDuty != null) {
+                        FixedDutyMapView(state, vm, FixedDutyMap.FALLBACK, "KFTVLDREW", "ldrpid-kftvldrew", openSetup)
+                    }
+                }
                 else -> KfldimxView(state, vm::editKfldimx, vm::resetKfldimx)
             }
         }
@@ -165,7 +182,7 @@ private fun BoostHeader(state: LdrpidUiState, toolLogs: ToolLogs?, vm: LdrpidVie
         itemVerticalAlignment = Alignment.CenterVertically
     ) {
         TqViewPills(
-            views = BoostControlView.entries,
+            views = state.views,
             selected = state.view,
             onSelect = vm::selectView,
             label = { it.label },
@@ -234,7 +251,7 @@ private fun Warning(text: String, modifier: Modifier = Modifier) {
 
 /** What the maps are read with: how KFLDRL takes the linearization, and which of the file's KFLDIMX axes holds. */
 @Composable
-private fun MapChoices(state: LdrpidUiState, vm: LdrpidViewModel) {
+internal fun MapChoices(state: LdrpidUiState, vm: LdrpidViewModel) {
     if (state.showsBoostStrategy) BoostStrategyChoice(state.feedForward, vm::setFeedForward, "ldrpid")
     LabelledCheckbox(
         "Invert through KFLDRL", state.invertThroughKfldrl, vm::setInvertThroughKfldrl,
@@ -262,37 +279,6 @@ private fun SteadyDutyChoice(state: LdrpidUiState, vm: LdrpidViewModel) {
     LabelledCheckbox(
         "KFLDIMX from steady duty", state.kfldimxFromSteadyDuty, vm::setKfldimxFromSteadyDuty,
         Modifier.testTag("ldrpid-kfldimx-steady-duty"), enabled = state.steadyDutyApplies
-    )
-}
-
-@Composable
-private fun BoostWriteBand(state: LdrpidUiState, writeTarget: WriteTarget, vm: LdrpidViewModel) {
-    val names = listOfNotNull("KFLDRL".takeIf { state.writesKfldrl }, "KFLDIMX".takeIf { state.writesKfldimx })
-        .ifEmpty { listOf("KFLDRL", "KFLDIMX") }
-    WriteBand(
-        title = names.joinToString(" · "),
-        what = if (names.size > 1) "${names.size} maps" else names.single(),
-        target = writeTarget,
-        onWrite = { vm.requestWrite(writeTarget) },
-        modifier = Modifier.testTag("ldrpid-write-band"),
-        enabled = state.canWrite,
-        reason = state.writeBlockReason,
-        status = state.writeOutcome.toWriteStatus(),
-        options = {
-            if (state.proposes(BoostMap.KFLDRL)) {
-                LabelledCheckbox(
-                    "Include KFLDRL", state.writeKfldrlTicked, { vm.tick(BoostMap.KFLDRL, it) },
-                    Modifier.testTag("ldrpid-write-kfldrl-tick")
-                )
-            }
-            if (state.proposes(BoostMap.KFLDIMX)) {
-                LabelledCheckbox(
-                    "Include KFLDIMX", state.writeKfldimxTicked, { vm.tick(BoostMap.KFLDIMX, it) },
-                    Modifier.testTag("ldrpid-write-kfldimx-tick")
-                )
-            }
-            MapChoices(state, vm)
-        }
     )
 }
 

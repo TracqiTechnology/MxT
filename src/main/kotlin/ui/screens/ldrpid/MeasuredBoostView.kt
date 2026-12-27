@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import domain.math.map.Map3d
+import domain.model.ldrpid.OverboostCut
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.MapTable
@@ -41,16 +42,25 @@ internal fun MeasuredBoostView(
     val nonLinear = state.nonLinearMap ?: return
     val counts = state.nonLinearSampleCounts ?: return
     val row = state.rpmRow ?: return
+    val duty = when (val mode = state.bandMode) {
+        is FixedDutyBandMode.Next -> mode.duty
+        is FixedDutyBandMode.Written -> mode.duty
+        is FixedDutyBandMode.Import -> mode.duty
+        FixedDutyBandMode.Finish -> null
+    }
+    val sweepCurve = state.proposal?.sweepCurve
+    val held = sweepCurve?.sweep()?.runs.orEmpty()
+    val singleRunDuty = held.singleOrNull()?.takeIf { counts.all { cells -> cells.count { it > 0 } <= 1 } }
     Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-            DutyHeatmap(nonLinear, counts, row, onPickRpm)
+            DutyHeatmap(nonLinear, counts, row, duty, onPickRpm)
             Column(Modifier.weight(1f)) {
                 Text(
-                    "${nonLinear.yAxis[row].toInt()} rpm",
+                    singleRunDuty?.let { "$it % duty" } ?: "${nonLinear.yAxis[row].toInt()} rpm",
                     style = TqTheme.typography.titleMedium, color = TqTheme.colors.text,
                     modifier = Modifier.testTag("ldrpid-picked-rpm")
                 )
-                BoostCurve(state, display, row, Modifier.fillMaxWidth().height(380.dp))
+                BoostCurve(state, display, row, singleRunDuty, Modifier.fillMaxWidth().height(380.dp))
             }
         }
     }
@@ -85,7 +95,7 @@ private val HEAT_TOTAL_WIDTH = 56.dp
 
 /** One row per rpm, one cell per duty, shaded by how many rows of the logs fell into it. A row is picked like a radio. */
 @Composable
-private fun DutyHeatmap(map: Map3d, counts: Array<IntArray>, picked: Int, onPick: (Int) -> Unit) {
+private fun DutyHeatmap(map: Map3d, counts: Array<IntArray>, picked: Int, dutyHighlight: Int?, onPick: (Int) -> Unit) {
     val colors = TqTheme.colors
     val small = TqTheme.typography.monoNumbers
     val most = counts.maxOf { row -> row.maxOrNull() ?: 0 }.coerceAtLeast(1)
@@ -95,9 +105,14 @@ private fun DutyHeatmap(map: Map3d, counts: Array<IntArray>, picked: Int, onPick
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             Spacer(Modifier.width(HEAT_RPM_WIDTH))
             for (duty in map.xAxis) {
+                val marked = duty.toInt() == dutyHighlight
                 Text(
                     "${duty.toInt()}", style = small, color = colors.text3, textAlign = TextAlign.Center,
-                    modifier = Modifier.width(HEAT_CELL), maxLines = 1
+                    modifier = Modifier.width(HEAT_CELL).then(
+                        if (marked) Modifier.border(1.dp, colors.violet, RoundedCornerShape(4.dp))
+                            .testTag("ldrpid-sweep-duty-column")
+                        else Modifier
+                    ), maxLines = 1
                 )
             }
         }
@@ -149,7 +164,7 @@ private fun DutyHeatmap(map: Map3d, counts: Array<IntArray>, picked: Int, onPick
 
 /** Boost over duty at one rpm: what was measured, what a linear wastegate would give, and what was requested. */
 @Composable
-private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, modifier: Modifier) {
+private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, singleRunDuty: Int?, modifier: Modifier) {
     val colors = TqTheme.colors
     val nonLinear = state.nonLinearMap ?: return
     val linear = state.linearMap ?: return
@@ -159,7 +174,21 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, mo
 
     // The duties the logs hold: the table also fills the ones between and around them, which nothing measured.
     val logged = counts[row].indices.filter { counts[row][it] > 0 }
+    val curve = state.proposal?.sweepCurve
     val series = buildList {
+        if (singleRunDuty != null && curve != null) {
+            val points = curve.rpm.mapIndexedNotNull { index, rpm ->
+                curve.cell(singleRunDuty, index)?.let { rpm to display.fromRelativeMbar(it.boost, it.ambient) }
+            }
+            add(ChartSeries("Measured", points, colors.violet, showPoints = true))
+            val requested = state.tracking.mapNotNull { trackedRow ->
+                val target = trackedRow.requested ?: return@mapNotNull null
+                val ambient = trackedRow.ambient ?: return@mapNotNull null
+                trackedRow.rpm to display.fromRelativeMbar(target, ambient)
+            }
+            if (requested.isNotEmpty()) add(ChartSeries("Request", requested, colors.amber, dashed = true))
+            return@buildList
+        }
         if (logged.isNotEmpty()) {
             val measured = logged.map { c -> nonLinear.xAxis[c] to display.fromRelativePsi(nonLinear.zAxis[row][c], ambients[c]) }
             add(ChartSeries("Measured", measured, colors.violet, showPoints = true))
@@ -169,6 +198,19 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, mo
                 val ambient = logged.sumOf { ambients[it] * counts[row][it] } / logged.sumOf { counts[row][it] }
                 val line = linear.xAxis.indices.map { c -> linear.xAxis[c] to display.fromRelativePsi(linear.zAxis[row][c], ambient) }
                 add(ChartSeries("Linear", line, colors.text2, dashed = true))
+            }
+        }
+        val next = state.bandMode as? FixedDutyBandMode.Next
+        if (next != null && curve != null) {
+            val reach = state.sweep.reach
+            val from = curve.runCell(reach, row)
+            val predicted = OverboostCut.predictedByRpm(
+                next.duty, curve.measuredOverAmbient(1.0, runsOnly = true), curve.counts(runsOnly = true), state.sweep
+            )[nonLinear.yAxis[row]]
+            if (from != null && predicted != null && next.duty > reach) {
+                val start = reach.toDouble() to display.fromRelativeMbar(from.boost, from.ambient)
+                val end = next.duty.toDouble() to display.fromRelativeMbar(predicted, from.ambient)
+                add(ChartSeries("Next run", listOf(start, end), colors.violet, dashed = true))
             }
         }
         val requested = tracked?.requested
@@ -182,7 +224,7 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, mo
     Column(modifier) {
         Kicker(display.unit + corrected, Modifier.padding(top = 4.dp).testTag("ldrpid-chart-unit"))
         LineChart(
-            series = series, xAxisLabel = "% duty", yAxisLabel = display.unit,
+            series = series, xAxisLabel = if (singleRunDuty == null) "% duty" else "rpm", yAxisLabel = display.unit,
             modifier = Modifier.fillMaxSize().testTag("ldrpid-chart")
         )
     }

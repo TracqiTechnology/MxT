@@ -647,6 +647,10 @@ private fun captureMe7Documentation() {
     ) {
         AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
     }
+    captureInteractive("narrow/ldrpid-kfdluls.png", width = 1100, height = 800, readyTags = setOf("ldrpid-views"),
+        interact = { scene, frame -> scene.clickTextInTag("ldrpid-views", "KFDLULS", frame) }
+    ) { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
+
     listOf("Tracking" to "ldrpid_pid.png")
         .forEach { (view, filename) ->
             captureInteractive(
@@ -920,6 +924,9 @@ private fun captureMe7TestSuite() {
     captureScreen("draft/ldrpid_draft_1280.png", width = 1280) {
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.BOOST_CONTROL) })
     }
+    captureScreenWithLogData("narrow/ldrpid-next-run.png", width = 1100, height = 800) {
+        MxTApp(carNavState().also { it.openStep(CalibrationStepId.BOOST_CONTROL) })
+    }
 }
 
 /**
@@ -1041,6 +1048,9 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
     // LDRPID with MED17 WOT logs (Boost tables + test PID capture under draft/)
     useLogs(Ldrpid.med17Logs)
     captureScreenWithLogData("med17/ldrpid_med17.png") { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
+    captureInteractive("narrow/med17-ldrpid-protection.png", width = 1100, height = 800, waitMs = 4500,
+        interact = { scene, frame -> scene.clickTextInTag("ldrpid-views", "Protection", frame) }
+    ) { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
     captureLdrpidPid("draft/ldrpid_pid_404e.png", Ldrpid.med17Logs)
 
     // Fuel Trim with DS1 fuel trim logs (doc shot + layout test captures under narrow/ and draft/)

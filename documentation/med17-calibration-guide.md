@@ -533,11 +533,20 @@ MxT's adapter layer handles the translation from DS1 signal names to the interna
 
 #### Usage
 
-Do as many WOT pulls as possible, starting from the lowest RPM you can manage to the highest. You want a mix of pulls at fixed N75 duty cycles (for building the base linearization curve) and "real world" duty cycles (for validating the result). Different gears, different conditions — more data, better fit.
+Use **Next run** in Boost Control to write the 0 % baseline to a draft. The ECU's minimum
+duty still applies, so the log can show a small positive duty. Finish the run revision and import
+its full-throttle log into that revision. The band offers the next duty once the logs show enough
+samples at the duty written. A step is at most 10 percentage points. The sweep stops when it
+reaches within 10 points of the lowest positive duty represented by older logs, or at 50 %.
 
-Import all of your logs into the revision they were recorded on with **Import logs into Rev. 0…**. **Boost Control** (under Boost) reads the revision's WOT logs.
+A run makes KFLDRL and KFLDRLAVS where defined flat at the chosen duty. Above 0 %, the write can also
+raise KLDLUL to leave 150 hPa above the predicted boost relative to the request. Review the
+overboost cut in the band. If boost goes above the request, throttle closure can remove rows
+from the full-throttle measurement.
 
-Then wait. Parsing thousands of WOT data points and fitting the polynomial takes time — especially if you've been thorough about logging.
+Use **Use these logs** to finish from the selected logs before completing the sweep. The band
+identifies any draft carrying a fixed-duty run or its raised cut. The finishing write puts the
+calculated boost maps and restored protection into the draft together. The finishing write also offers KFDPVDPU where the logged ambient pressure supports it and KFTVLDREW where the measured curve supports the fallback duty. KFLDRL low lift returns to its pre-sweep values unless you edit it.
 
 **Measured** counts the full-throttle rows by duty and rpm. Pick an rpm to see its boost over duty against the request, in mbar absolute. Under the chart are the measured table (**Non-Linear Boost**, which you can edit) and the **Linear Boost** table derived from it, both in psi over ambient.
 
@@ -549,7 +558,7 @@ For feed-forward pre-control, MxT also proposes a new **KFLDIMX** and x-axis bas
 
 **KFLDIMX from steady duty** (in the write band, off by default, for a car that runs the Bosch PID) takes KFLDIMX from the duty your logs held while they were on the boost request, with 8 % over it, and leaves KFLDRL as the file has it. It needs at least ten full-throttle rows within 50 mbar of the request. **Invert through KFLDRL** also starts from that duty, taken back through the file's KFLDRL, so the steady-duty choice is off while it is ticked.
 
-Both maps are written into the draft together from the band: **Write 2 maps to Rev. 1**. Untick a map to leave it as it is.
+The band lists the maps included in the finishing write. Untick an optional map to leave it as it is.
 
 **Tracking** shows requested and logged boost by rpm with the signed error. **PID gains** suggests new KFLDRQ0, KFLDRQ1 and KFLDRQ2 values where the file has those maps.
 
