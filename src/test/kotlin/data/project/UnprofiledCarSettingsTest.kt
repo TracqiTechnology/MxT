@@ -3,17 +3,22 @@ package data.project
 import data.model.EcuPlatform
 import data.repository.AppProjectController
 import data.repository.StoreCarSettingsRepository
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import support.RequiresPrivateTestData
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class UnprofiledCarSettingsTest {
     @Test
     fun `unprofiled MED17 keeps family settings after an unrelated hardware edit and reopen`(@TempDir directory: File) {
         val store = ProjectStore(directory)
         val customer = store.addCustomer("Workshop")
-        val car = store.createCarWithoutBin(customer.id, "RS3", EcuPlatform.MED17, null, CarDefinitions(), Car.NO_PROFILE, null)
+        val bin = File(directory, "rs3.bin").apply { writeBytes("test\u00008V0907404E\u0000".toByteArray(Charsets.US_ASCII)) }
+        val car = store.createCar(customer.id, "RS3", EcuPlatform.MED17, bin, CarDefinitions(), Car.NO_PROFILE, null)
 
         fun verifySettings(store: ProjectStore, editHardware: Boolean) {
             AppProjectController(store).use { projects ->
@@ -31,6 +36,62 @@ class UnprofiledCarSettingsTest {
 
         verifySettings(store, editHardware = true)
         verifySettings(ProjectStore(directory), editHardware = false)
+    }
+
+    @Test
+    fun `other MED17 engines and logger only cars keep generic engine settings`(@TempDir directory: File) {
+        val store = ProjectStore(directory)
+        val customer = store.addCustomer("Workshop")
+        val bin = File(directory, "other.bin").apply { writeBytes("test\u00004G0906014C\u0000".toByteArray(Charsets.US_ASCII)) }
+        val withBin = store.createCar(customer.id, "Other", EcuPlatform.MED17, bin, CarDefinitions(), Car.NO_PROFILE, null)
+        val withoutBin = store.createCarWithoutBin(customer.id, "Logger", EcuPlatform.MED17, null, CarDefinitions(), Car.NO_PROFILE, null)
+
+        assertGenericMed17Defaults(withBin)
+        assertGenericMed17Defaults(withoutBin)
+    }
+
+    @Test
+    fun `another valid prefix also gets the 2 point 5 TFSI settings`(@TempDir directory: File) {
+        val store = ProjectStore(directory)
+        val customer = store.addCustomer("Workshop")
+        val bin = File(directory, "other-prefix.bin").apply { writeBytes("test\u00009Z9907404X\u0000".toByteArray(Charsets.US_ASCII)) }
+        val car = store.createCar(customer.id, "Other prefix", EcuPlatform.MED17, bin, CarDefinitions(), Car.NO_PROFILE, null)
+        val settings = requireNotNull(car.setup.settings).primaryFueling
+
+        assertEquals(2.48, settings.displacement)
+        assertEquals(5, settings.numCylinders)
+        assertEquals(145.0, settings.fuelInjectorSize)
+        for (family in listOf(EcuPlatform.ME7, EcuPlatform.MED9)) {
+            val other = store.createCar(customer.id, family.name, family, bin, CarDefinitions(), Car.NO_PROFILE, null)
+            assertNull(other.setup.settings, "An MED17 part number must not seed ${family.name} settings")
+        }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a full S6 read cannot inherit the RS3 profile or engine defaults`(@TempDir directory: File) {
+        val root = System.getProperty("mxt.internal.fixtures")?.let(::File)
+        val source = root?.resolve("med17/4.0T-S6-4G0906014C/pcmflash_4G0906014C__0006.bin")
+        assumeTrue(source?.isFile == true, "Private 4G0906014C full read is unavailable")
+        val bin = requireNotNull(source).copyTo(File(directory, "S6.bin"))
+        val store = ProjectStore(File(directory, "projects"))
+        val customer = store.addCustomer("Workshop")
+
+        val detection = EcuDetector.detect(bin)
+        assertNull(detection.preselectedProfile)
+        assertTrue(detection.profiles.isEmpty())
+        val car = store.createCar(customer.id, "S6", EcuPlatform.MED17, bin, CarDefinitions(), Car.NO_PROFILE, null)
+        assertEquals(Car.NO_PROFILE, car.profileName)
+        assertGenericMed17Defaults(car)
+    }
+
+    private fun assertGenericMed17Defaults(car: Car) {
+        val settings = requireNotNull(car.setup.settings).primaryFueling
+        assertEquals(2.6976, settings.displacement)
+        assertEquals(6, settings.numCylinders)
+        assertEquals(349.0, settings.fuelInjectorSize)
+        assertEquals(0.7135, settings.gasolineGramsPerCcm)
+        assertEquals(14.7, settings.stoichiometricAfr)
     }
 
     @Test

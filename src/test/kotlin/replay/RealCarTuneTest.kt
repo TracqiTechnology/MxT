@@ -292,7 +292,13 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 press("new-car-family-${pair.platform.uppercase()}")
             }
             waitUntil("$name: the definitions are checked", timeoutMillis = WAIT_MS) { allTexts().none { it.startsWith("Checking definitions") } } // seconds for an 11 MB XDF
-            if (exists("new-car-profile-option-0")) click("new-car-profile-option-0")
+            if (RealCars.isBig(pair)) {
+                val profileChoice = if (tune == Tune.MORE) "new-car-profile-option-0" else "new-car-profile-none"
+                if (!exists(profileChoice)) press("new-car-change")
+                click(profileChoice)
+            } else if (exists("new-car-profile-option-0")) {
+                click("new-car-profile-option-0")
+            }
             waitForTag("new-car-name")
             typeInto("new-car-name", "Tune ${tune.word}")
             press("new-car-create")
@@ -300,11 +306,21 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             return projectFixture!!.openCar?.id ?: fail("$name: no car is open")
         }
 
-        /** Where a definition has names no profile knows, the tuner picks the maps in Setup. */
+        /** Check profile assignments on a stock MED17 tune-up and exercise the picker for manual assignments. */
         private fun SkikoComposeUiTest.pickMaps() {
             for ((row, bosch) in RealCars.picks(pair)) {
                 val wanted = proof.xdf.tables.filter { it.name == bosch || it.name.split(' ', '.').last() == bosch }
                 assertTrue(wanted.isNotEmpty(), "$name: ${pair.xdf.name} has no map called $bosch")
+                if (RealCars.isBig(pair) && tune == Tune.MORE) {
+                    val expected = wanted.first()
+                    assertEquals(expected.name, textUnder("config-map-row-name-$row"), "$name: the profile assigns $row")
+                    if (bosch == "KFMIOP") {
+                        val actual = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)).first
+                        assertEquals(expected.x?.address, actual.xAxis?.address, "$name: assigned KFMIOP X address")
+                        assertEquals(expected.y?.address, actual.yAxis?.address, "$name: assigned KFMIOP Y address")
+                    }
+                    continue
+                }
                 assertEquals("Not found", textUnder("config-map-row-name-$row"), "$name: $row before it is picked")
                 press("config-map-select-$row")
                 onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement(bosch)
@@ -400,9 +416,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val rated = field("med17-injector-rated-pressure")
             val (e0, e100) = offered(band)
             val fuels = if (RealCars.isBig(pair)) {
-                // Without switch slots it is the project's own fuel, which an unprofiled MED17 project starts at per the handoff: 0.7135 g/cc and 14.7 AFR.
-                assertEquals(0.7135 to 14.7, field("med17-fuel-density") to field("med17-fuel-afr"), "$name: the project's fuel")
-                listOf(Triple("fuel", 0.7135, 14.7))
+                // The bundled MED17 profiles specify 0.755 g/cc. The handoff sets 0.7135 g/cc without a profile.
+                val density = if (tune == Tune.MORE) 0.755 else 0.7135
+                assertEquals(density to 14.7, field("med17-fuel-density") to field("med17-fuel-afr"), "$name: the project's fuel")
+                listOf(Triple("fuel", density, 14.7))
             } else {
                 listOf(Triple("E0", 0.755, 14.7), Triple("E100", 0.789, 9.0))
             }

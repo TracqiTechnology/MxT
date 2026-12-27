@@ -8,6 +8,7 @@ import domain.model.CalibrationDefaults
 import domain.model.presets.InjectorPresets
 import ecu.api.CalibrationStrategy
 import kotlinx.serialization.Serializable
+import java.io.File
 
 /** A person whose cars the user works on ("You" is one). */
 @Serializable
@@ -171,28 +172,28 @@ data class CarSetup(
 )
 
 /** Seed calculator defaults only when creating a new unconfigured MED17 car. */
-internal fun CarSetup.forNewCar(family: EcuPlatform, profileName: String?): CarSetup {
+internal fun CarSetup.forNewCar(family: EcuPlatform, profileName: String?, stockBin: File? = null): CarSetup {
     if (family != EcuPlatform.MED17 || settings != null || (!profileName.isNullOrBlank() && profileName != Car.NO_PROFILE)) return this
-    val engine = EnginePresets.EA855_EVO_2_5T
-    val displacement = engine.displacementCc / 1000.0
-    val injector = InjectorPresets.DAZA_PFI.flowRateCcPerMin
+    val engine = EnginePresets.EA855_EVO_2_5T.takeIf { stockBin != null && EcuDetector.hasMed17Ea855PartNumber(stockBin) }
+    val displacement = engine?.displacementCc?.div(1000.0)
+    val injector = engine?.let { InjectorPresets.DAZA_PFI.flowRateCcPerMin }
     val density = CalibrationDefaults.MED17_UNPROFILED_GASOLINE_DENSITY_G_PER_CC
     val afr = CalibrationDefaults.MED17_UNPROFILED_GASOLINE_STOICH_AFR
     val base = ConfigurationProfile(ecuPlatform = family.name)
     return copy(settings = base.copy(
         primaryFueling = base.primaryFueling.copy(
-            displacement = displacement,
-            numCylinders = engine.cylinderCount,
+            displacement = displacement ?: base.primaryFueling.displacement,
+            numCylinders = engine?.cylinderCount ?: base.primaryFueling.numCylinders,
             stoichiometricAfr = afr,
             gasolineGramsPerCcm = density,
-            fuelInjectorSize = injector,
+            fuelInjectorSize = injector ?: base.primaryFueling.fuelInjectorSize,
         ),
-        plsol = base.plsol.copy(displacement = displacement),
-        wdkugdn = base.wdkugdn.copy(displacement = displacement),
+        plsol = base.plsol.copy(displacement = displacement ?: base.plsol.displacement),
+        wdkugdn = base.wdkugdn.copy(displacement = displacement ?: base.wdkugdn.displacement),
         openLoopFueling = base.openLoopFueling.copy(
-            fuelInjectorSize = injector,
+            fuelInjectorSize = injector ?: base.openLoopFueling.fuelInjectorSize,
             gasolineGramsPerCcm = density,
-            numFuelInjectors = engine.cylinderCount.toDouble(),
+            numFuelInjectors = engine?.cylinderCount?.toDouble() ?: base.openLoopFueling.numFuelInjectors,
             stoichAfr = afr,
         ),
     ))
