@@ -958,10 +958,22 @@ object Med17Checksum {
                     // previous entry in the table, or is the leading entry followed immediately by a valid-complement entry.
                     if (!parsed.hasValidComplement) {
                         val contiguousWithPrev = prevEnd != null && parsed.entry.rangeStart == prevEnd + 1
-                        val followedByValid = cur + 32 <= bytes.size &&
+                        val followedByContiguous = cur + 32 <= bytes.size &&
                             parseSum16StructuralCandidate(bytes, cur + 16, blocks, parsed.entry.rangeEndInclusive)
                                 ?.let { next -> next.hasValidComplement && next.entry.rangeStart == parsed.entry.rangeEndInclusive + 1 } == true
-                        if (!contiguousWithPrev && !followedByValid) break
+                        // Leading SWE-header sum16LE descriptor (e.g. Dataset #0 Entry 0 covering 0x380034..0x38007B
+                        // ahead of self-covering Entry 1 at 0x3822EC..0x38FFFF and Entry 2 at 0x390000..0x39FFFF)
+                        val leadingHeaderEntry = prevEnd == null && cur + 48 <= bytes.size && run {
+                            val e1 = parseSum16StructuralCandidate(bytes, cur + 16, blocks, parsed.entry.rangeEndInclusive)
+                                ?: return@run false
+                            val e2 = parseSum16StructuralCandidate(bytes, cur + 32, blocks, e1.entry.rangeEndInclusive)
+                                ?: return@run false
+                            e1.hasValidComplement &&
+                                e2.hasValidComplement &&
+                                parsed.entry.rangeEndInclusive < e1.entry.rangeStart &&
+                                e2.entry.rangeStart == e1.entry.rangeEndInclusive + 1
+                        }
+                        if (!contiguousWithPrev && !followedByContiguous && !leadingHeaderEntry) break
                     }
                     run += parsed
                     prevEnd = parsed.entry.rangeEndInclusive

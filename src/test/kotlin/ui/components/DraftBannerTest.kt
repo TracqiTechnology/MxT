@@ -774,7 +774,7 @@ class DraftBannerTest {
         onNodeWithTag("finish-checksum-fix").performClick()
         awaitTag("finish-checksum-fix", present = false)
         waitUntil(timeoutMillis = 5_000) {
-            collectedText("finish-checksum-status").contains("MED17 checksums valid (11/11 blocks verified · CVN $stockCvn)")
+            collectedText("finish-checksum-status").contains("MED17 checksums valid (12/12 blocks verified · CVN $stockCvn)")
         }
         assertEquals(
             stockCvn,

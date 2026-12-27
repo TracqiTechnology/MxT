@@ -200,13 +200,21 @@ class A2lToXdfTest {
             /end MOD_COMMON
             /begin COMPU_METHOD CM "" RAT_FUNC "%1" "-" COEFFS 0 1 0 0 0 1 /end COMPU_METHOD
             /begin RECORD_LAYOUT KwU16 FNC_VALUES 1 UWORD ROW_DIR /end RECORD_LAYOUT
+            /begin RECORD_LAYOUT SstU16 NO_AXIS_PTS_X 1 UWORD AXIS_PTS_X 2 UWORD INDEX_INCR DIRECT /end RECORD_LAYOUT
+            /begin AXIS_PTS RAM_AXIS_A_SEG "" 0xAF004200 nmot_w SstU16 0 CM 4 0 8000 /end AXIS_PTS
             /begin CHARACTERISTIC KRKATE "" VALUE 0x80384120 KwU16 0 CM 0 1 /end CHARACTERISTIC
             /begin CHARACTERISTIC CW_UNCACHED "" VALUE 0xA0390002 KwU16 0 CM 0 1 /end CHARACTERISTIC
             /begin CHARACTERISTIC TC1793_UNMAPPED "" VALUE 0x80982500 KwU16 0 CM 0 1 /end CHARACTERISTIC
             /begin CHARACTERISTIC EMURAM_A_SEG "" VALUE 0xAF004100 KwU16 0 CM 0 1 /end CHARACTERISTIC
+            /begin CHARACTERISTIC CURVE_WITH_RAM_AXIS "" CURVE 0x80384200 KwU16 0 CM 0 1
+              /begin AXIS_DESCR COM_AXIS nmot_w CM 4 0 8000 AXIS_PTS_REF RAM_AXIS_A_SEG /end AXIS_DESCR
+            /end CHARACTERISTIC
         """.trimIndent()
 
-        val defs = A2lParser.parse(tc1797And1793A2l).toTableDefinitions()
+        val parsed = A2lParser.parse(tc1797And1793A2l)
+        assertTrue(parsed.modCommon.isRamCharacteristic(0xAF004100L), "MOD_PAR RAM MEMORY_SEGMENT at 0xAF004000 must be recognized by isRamCharacteristic")
+        assertTrue(parsed.modCommon.isRamCharacteristic(0xAF004200L))
+        val defs = parsed.toTableDefinitions()
         assertEquals(setOf("KRKATE", "CW_UNCACHED", "TC1793_UNMAPPED"), defs.map { it.tableName }.toSet())
         assertEquals(0x384120, defs.first { it.tableName == "KRKATE" }.zAxis.address)
         assertEquals(0x390002, defs.first { it.tableName == "CW_UNCACHED" }.zAxis.address)

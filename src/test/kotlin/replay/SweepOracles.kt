@@ -34,7 +34,7 @@ object SweepOracles {
             val nonCs = allChanged.filter { o -> med17Ranges.none { o in it } }
             if (nonCs.isNotEmpty() || allChanged.isNotEmpty()) {
                 val report = Med17Checksum.verify(after)
-                check(report.allValid) { "MED17 checksums invalid after BIN write:\n${report.formatSummary()}" }
+                check(report.allValid) { "MED17 checksums invalid after BIN write (${report.invalidBlocks}/${report.totalBlocks} blocks invalid)" }
             }
             return nonCs
         }

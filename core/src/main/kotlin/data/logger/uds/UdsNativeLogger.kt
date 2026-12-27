@@ -123,13 +123,15 @@ class UdsNativeLogger(
      */
     suspend fun probeEcu(cfg: LoggerConfig): UdsProbeResult {
         val canConfig = buildCanConfig(cfg)
+        var probeSession: UdsSession? = null
         return try {
             canTransport.open(canConfig)
             val isotp = IsoTpTransport(canTransport, canConfig.txId, canConfig.rxId, flowControlStMinMs())
             val session = UdsSession(isotp)
+            probeSession = session
 
             // Try extended session first; if rejected, stay in default session (0x22 works in default too!)
-            runCatching { session.startSession() }
+            runCatching { session.startSession() }.onFailure { if (it is CancellationException) throw it }
 
             val partNo = StandardUdsDids.decodeAsciiTrimmed(session.readDidOrNull(StandardUdsDids.DID_SPARE_PART_NUMBER))
             val swVer = StandardUdsDids.decodeAsciiTrimmed(session.readDidOrNull(StandardUdsDids.DID_SW_VERSION))
@@ -150,7 +152,7 @@ class UdsNativeLogger(
                 }
             }
 
-            runCatching { session.stopSession() }
+            runCatching { session.stopSession() }.onFailure { if (it is CancellationException) throw it }
 
             val anyResponse = partNo != null || swVer != null || sysName != null || vin != null || udsOk || mode01Ok
             val calId = if (anyResponse) readObdMode09CalIdOrNull(session) else null
@@ -197,6 +199,7 @@ class UdsNativeLogger(
                 summary = "CAN test failed: ${e.message ?: e::class.simpleName}",
             )
         } finally {
+            runCatching { probeSession?.cancelKeepalive() }
             runCatching { canTransport.close() }
         }
     }
@@ -224,6 +227,7 @@ class UdsNativeLogger(
                 startRamAddressLogging(isotp)
             }
         } catch (e: CancellationException) {
+            cleanup()
             throw e
         } catch (e: Exception) {
             _status.value = LoggerStatus.ERROR
@@ -235,9 +239,9 @@ class UdsNativeLogger(
     private suspend fun startStandardDidLogging(cfg: LoggerConfig, isotp: IsoTpTransport) {
         _statusMessage.value = "Probing ECU standard UDS 0x22 channels..."
         val session = UdsSession(isotp)
-        // Extended session is optional for UDS 0x22; fall back cleanly to default session if rejected
-        runCatching { session.startSession() }
         udsSession = session
+        // Extended session is optional for UDS 0x22; fall back cleanly to default session if rejected
+        runCatching { session.startSession() }.onFailure { if (it is CancellationException) throw it }
 
         val requested = selectedStandardDids.ifEmpty { resolveStandardDids(cfg.selectedVariableNames) }
 
@@ -464,6 +468,8 @@ class UdsNativeLogger(
             val slice = resp.copyOfRange(2, 2 + spec.dataLength)
             if (spec.isPayloadValid(slice)) spec.decode(slice) else null
         } else null
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         null
     }
@@ -556,8 +562,6 @@ class UdsNativeLogger(
             }
         } catch (_: CancellationException) {
             // Normal shutdown
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             _status.value = LoggerStatus.ERROR
             _statusMessage.value = "Poll error: ${e.message}"
@@ -672,8 +676,6 @@ class UdsNativeLogger(
             }
         } catch (_: CancellationException) {
             // Normal shutdown
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             _status.value = LoggerStatus.ERROR
             _statusMessage.value = "Poll error: ${e.message}"

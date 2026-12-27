@@ -190,14 +190,21 @@ class FileBinWriteGateway(
         return checkNotNull(box).value
     }
 
+    private fun targetsOpenDraftBin(outputFile: File): Boolean {
+        val target = resolveWriteTarget() as? WriteTarget.ToDraft ?: return false
+        return runCatching {
+            outputFile.canonicalFile == target.draft.binFile.canonicalFile
+        }.getOrDefault(outputFile.absolutePath == target.draft.binFile.absolutePath)
+    }
+
     override fun fixMe7ChecksumFile(inputFile: File, outputFile: File): Me7Checksum.Me7ChecksumFixResult =
         runUnderDraftLock {
             lockedReasonForFile(outputFile)?.let { throw IllegalStateException(it) }
-            val inPlace = runCatching { inputFile.canonicalFile == outputFile.canonicalFile }.getOrDefault(inputFile == outputFile)
+            val targetsDraft = targetsOpenDraftBin(outputFile)
             val preLen = if (outputFile.isFile) outputFile.length() else 0L
             val preMod = if (outputFile.isFile) outputFile.lastModified() else 0L
             val res = Me7Checksum.fixFile(inputFile, outputFile)
-            if (inPlace && res.bytesModified > 0) {
+            if (targetsDraft && res.bytesModified > 0) {
                 val postLen = if (outputFile.isFile) outputFile.length() else 0L
                 val postMod = if (outputFile.isFile) outputFile.lastModified() else 0L
                 val stamp = WriteCommitStamp(outputFile.absoluteFile, preLen, preMod, postLen, postMod)
@@ -218,16 +225,16 @@ class FileBinWriteGateway(
     ): Med17Checksum.Med17ChecksumFixResult =
         runUnderDraftLock {
             lockedReasonForFile(outputFile)?.let { throw IllegalStateException(it) }
-            val inPlace = runCatching { inputFile.canonicalFile == outputFile.canonicalFile }.getOrDefault(inputFile == outputFile)
+            val targetsDraft = targetsOpenDraftBin(outputFile)
             val preLen = if (outputFile.isFile) outputFile.length() else 0L
             val preMod = if (outputFile.isFile) outputFile.lastModified() else 0L
             val res = BinWriter.fixMed17ChecksumFile(
                 inputFile = inputFile,
                 outputFile = outputFile,
                 referenceFile = referenceFile,
-                knownDefinitions = knownDefinitionsProvider(),
+                knownDefinitions = if (targetsDraft) knownDefinitionsProvider() else emptyList(),
             )
-            if (inPlace && res.bytesModified > 0) {
+            if (targetsDraft && res.bytesModified > 0) {
                 val postLen = if (outputFile.isFile) outputFile.length() else 0L
                 val postMod = if (outputFile.isFile) outputFile.lastModified() else 0L
                 val stamp = WriteCommitStamp(outputFile.absoluteFile, preLen, preMod, postLen, postMod)

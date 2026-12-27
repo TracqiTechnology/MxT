@@ -280,27 +280,27 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
             val sixDecValues = Regex("""\b0\.\d{6}\b""").findAll(bandBeforeWrite).map { it.value }.toList()
             assertTrue(sixDecValues.size >= 2, "Expected stock and calculated KRKATE values on screen, got: '$bandBeforeWrite'")
             assertEquals("0.031500", sixDecValues[0], "Stock KRKATE read on screen must be 0.031500")
-            val displayedTargetStr = sixDecValues[1]
-            val displayedTarget = displayedTargetStr.toDouble()
-            // Hand-derived expected raw u16 LE count for COEFFS 0 10000 0 0 0 1 (phys = raw / 10000.0):
-            // EA824 4.0T (3993 cc / 8 = 499.125 cc/cyl), airMass100Pct = 499.125e-3 * 1.293 = 0.645368625 g,
-            // stoichFuel = 0.645368625 / 14.7 = 0.04390262755 g, flowAt100Bar (1800 cc/min @ 3 bar -> *sqrt(100/3) * 0.75 / 60)
-            val expectedRawU16 = kotlin.math.round(displayedTarget * 10_000.0).toInt()
-            assertTrue(expectedRawU16 in 50..290, "Expected scaled raw u16 below stock 315 for 1800 cc/min injectors, got $expectedRawU16 ($displayedTargetStr)")
+            // Hand-derived expected KRKATE (Rule T3, independent of MxT calculator):
+            // EA824 4.0T: 3.993 L / 8 cyl = 0.499125 dm^3/cyl; airDensity = 1.2929 g/dm^3;
+            // PrimaryFuelingSettings default Bosch n-heptane density = 0.70 g/cm^3, stoich AFR = 14.7, 1/60000 min/ms = 1.6667e-5;
+            // 1800 cc/min @ 100 bar (ref 100 bar -> pressureScale = 1.0):
+            // (1.2929 * 0.499125) / (100 * 1.6667e-5 * 14.7 * 1800 * 0.70) = 0.6453187125 / 30.8706174 = 0.020903978 ms/%
+            // -> UI displays "0.020904", COEFFS 10000 raw u16 LE = 209 (0x00D1 -> quantized readback "0.020900").
+            assertEquals("0.020904", sixDecValues[1], "Calculated KRKATE shown on screen must equal hand-derived 0.020904 ms/%")
+            val expectedRawU16 = 209
 
             onNodeWithText("Write KRKATE_GDI to Rev. 1").performClick()
 
             // Wait for write to commit on disk and StoreCalibrationRepository to re-parse the updated BIN onto screen
-            val expectedQuantizedStr = String.format(java.util.Locale.ROOT, "%.6f", expectedRawU16 / 10_000.0)
             waitUntil(timeoutMillis = WAIT_MS) {
                 !draftBin.readBytes().contentEquals(stockBytes) &&
-                    text("med17-direct-write-band").contains(expectedQuantizedStr)
+                    text("med17-direct-write-band").contains("0.020900")
             }
 
-            // Verify literal raw 16-bit LE bytes at offset 0x182500 on disk (zero MxT BinParser self-reference!)
+            // Verify literal raw 16-bit LE bytes at offset 0x182500 on disk (209 = 0x00D1, zero MxT BinParser self-reference!)
             val writtenBytes = draftBin.readBytes()
             val diskRawU16 = (writtenBytes[0x182500].toInt() and 0xFF) or ((writtenBytes[0x182501].toInt() and 0xFF) shl 8)
-            assertEquals(expectedRawU16, diskRawU16, "Raw u16 LE at 0x182500 on disk must match quantized UI target")
+            assertEquals(expectedRawU16, diskRawU16, "Raw u16 LE at 0x182500 on disk must equal hand-derived 209")
 
             // Verify all 4 MED17 checksum layers + independent java.util.zip.CRC32 Mode 09 CVN preservation
             val report = Med17Checksum.verify(writtenBytes)

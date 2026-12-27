@@ -58,11 +58,20 @@ class UdsSession(
                     ProtocolConstants.UDS_SESSION_DEFAULT
                 )
                 sendWithRetry(request)
+            } catch (e: CancellationException) {
+                _isActive = false
+                throw e
             } catch (_: Exception) {
                 // Best effort
             }
             _isActive = false
         }
+    }
+
+    /** Immediately stops any detached `TesterPresent` keepalive coroutine without sending CAN traffic. */
+    fun cancelKeepalive() {
+        stopKeepalive()
+        _isActive = false
     }
 
     /**

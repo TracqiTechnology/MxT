@@ -150,13 +150,8 @@ fun A2lToXdfScreen() {
                     isGenerating = true
                     statusMessage = null
                     try {
-                        val isLittleEndianA2l = tableDefs.firstOrNull()?.zAxis?.lsbFirst == true
-                        val platformPrefix = when {
-                            openCar?.family == data.model.EcuPlatform.MED17 -> "MED17"
-                            isLittleEndianA2l -> "MED17"
-                            openCar != null -> openCar!!.family.name
-                            else -> "MED9"
-                        }
+                        val platformPrefix = openCar?.family?.name
+                            ?: if (tableDefs.firstOrNull()?.zAxis?.lsbFirst == true) "MED17" else "MED9"
                         val xdfContent = withContext(Dispatchers.Default) {
                             a2lTools.generateXdf(
                                 tableDefinitions = tableDefs,

@@ -145,7 +145,7 @@ object BinaryDiffHelper {
         if (med17CsRanges.isNotEmpty() && result.hasChanges) {
             val report = Med17Checksum.verify(modBytes)
             if (!report.allValid) {
-                fail("MED17 checksums invalid after writing '${tableDef.tableName}':\n${report.formatSummary()}")
+                fail("MED17 checksums invalid after writing '${tableDef.tableName}' (${report.invalidBlocks}/${report.totalBlocks} blocks invalid)")
             }
         }
 

@@ -263,15 +263,34 @@ object BinWriter {
         // ~508 KB DS1 calibration slices return NotApplicable so DS1 workflows stay untouched.
         // Running before round-trip validation also proves checksum updates never collide with any
         // calibration table written.
-        val forbiddenChecksumRanges = knownTableByteRanges(resolvedKnownDefinitions, staged.size)
+        val forbiddenNamedRanges = knownNamedTableByteRanges(resolvedKnownDefinitions, staged.size)
+        val forbiddenChecksumRanges = forbiddenNamedRanges.map { it.first }
+        fun rethrowWithRuleW6Prefix(e: IllegalArgumentException): Nothing {
+            val writeName = writes.first().first.tableName
+            val msg = e.message.orEmpty()
+            val hitRange = Regex("""range 0x([0-9a-fA-F]+)\.\.0x([0-9a-fA-F]+)""").find(msg)?.let { m ->
+                m.groupValues[1].toInt(16)..m.groupValues[2].toInt(16)
+            }
+            val overlappedTable = hitRange?.let { r -> forbiddenNamedRanges.firstOrNull { it.first == r }?.second }
+            val detail = if (overlappedTable != null) {
+                "$msg ('${overlappedTable.tableName}')"
+            } else {
+                msg
+            }
+            throw IllegalArgumentException("Refusing to write '$writeName': $detail", e)
+        }
         if (!applyChecksums && !staged.contentEquals(original) && Med17Checksum.isFullFlash(staged)) {
-            // Ensure checkBatch enforces identical checksum-vs-table overlap refusals as writeBatch (ADR 0004 §6).
-            Med17Checksum.autoFixIfSupported(
-                bytes = staged,
-                preserveCvn = true,
-                referenceBytes = original,
-                forbiddenRanges = forbiddenChecksumRanges,
-            )
+            // Ensure checkBatch enforces identical checksum-vs-table overlap refusals as writeBatch (ADR 0004 §6 & Rule W6).
+            try {
+                Med17Checksum.autoFixIfSupported(
+                    bytes = staged,
+                    preserveCvn = true,
+                    referenceBytes = original,
+                    forbiddenRanges = forbiddenChecksumRanges,
+                )
+            } catch (e: IllegalArgumentException) {
+                rethrowWithRuleW6Prefix(e)
+            }
         }
         val checksumStatus: ChecksumWriteStatus
         val finalStaged: ByteArray
@@ -290,14 +309,17 @@ object BinWriter {
                     checksumStatus = ChecksumWriteStatus.SkippedUnsupported(outcome.reason)
                 }
                 Me7Checksum.AutoFixOutcome.NotApplicable -> {
-                    when (
-                        val med17Outcome = Med17Checksum.autoFixIfSupported(
+                    val med17Outcome = try {
+                        Med17Checksum.autoFixIfSupported(
                             bytes = staged,
                             preserveCvn = true,
                             referenceBytes = original,
                             forbiddenRanges = forbiddenChecksumRanges,
                         )
-                    ) {
+                    } catch (e: IllegalArgumentException) {
+                        rethrowWithRuleW6Prefix(e)
+                    }
+                    when (med17Outcome) {
                         is Med17Checksum.AutoFixOutcome.Updated -> {
                             finalStaged = med17Outcome.result.bytes
                             checksumStatus = ChecksumWriteStatus.Updated(
@@ -386,20 +408,26 @@ object BinWriter {
         return mostSignificantFirst.fold(0L) { word, byte -> (word shl 8) or byte.toLong() } == axis.indexCount.toLong()
     }
 
-    private fun knownTableByteRanges(definitions: List<TableDefinition>, imageSize: Int): List<IntRange> {
+    private fun knownTableByteRanges(definitions: List<TableDefinition>, imageSize: Int): List<IntRange> =
+        knownNamedTableByteRanges(definitions, imageSize).map { it.first }
+
+    private fun knownNamedTableByteRanges(
+        definitions: List<TableDefinition>,
+        imageSize: Int,
+    ): List<Pair<IntRange, TableDefinition>> {
         if (definitions.isEmpty() || imageSize <= 0) return emptyList()
-        val out = ArrayList<IntRange>(definitions.size * 3)
-        fun addAxis(ax: AxisDefinition?, byteLen: Int) {
+        val out = ArrayList<Pair<IntRange, TableDefinition>>(definitions.size * 3)
+        fun addAxis(def: TableDefinition, ax: AxisDefinition?, byteLen: Int) {
             if (ax == null || byteLen <= 0 || ax.address <= 0) return
             val endIncl = ax.address.toLong() + byteLen - 1L
             if (ax.address < imageSize && endIncl < imageSize.toLong()) {
-                out += ax.address..endIncl.toInt()
+                out += (ax.address..endIncl.toInt()) to def
             }
         }
         for (def in definitions) {
-            addAxis(def.xAxis, def.xAxis?.let(::axisBytes) ?: 0)
-            addAxis(def.yAxis, def.yAxis?.let(::axisBytes) ?: 0)
-            addAxis(def.zAxis, zDataBytes(def.zAxis))
+            addAxis(def, def.xAxis, def.xAxis?.let(::axisBytes) ?: 0)
+            addAxis(def, def.yAxis, def.yAxis?.let(::axisBytes) ?: 0)
+            addAxis(def, def.zAxis, zDataBytes(def.zAxis))
         }
         return out
     }

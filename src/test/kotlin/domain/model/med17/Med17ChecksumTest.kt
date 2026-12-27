@@ -131,7 +131,8 @@ class Med17ChecksumTest {
 
             val sum16TableOff = 0x182000
             val ranges = listOf(
-                0x8018_2000L to 0x8018_FFFFL,
+                0x8018_0034L to 0x8018_007BL, // Leading non-contiguous SWE-header entry (matches real 4G0906014C Dataset #0 Entry 0)
+                0x8018_2000L to 0x8018_FFFFL, // Self-covering entry 1
                 0x8019_0000L to 0x8019_FFFFL,
                 0x801A_0000L to 0x801A_FFFFL,
                 0x801B_0000L to 0x801B_FFFFL,
@@ -249,7 +250,7 @@ class Med17ChecksumTest {
         val initialReport = Med17Checksum.verify(stockBytes)
         assertTrue(initialReport.allValid)
         assertEquals(4, initialReport.sweStructures.size)
-        assertEquals(7, initialReport.checkableSum16Descriptors.size)
+        assertEquals(8, initialReport.checkableSum16Descriptors.size)
         assertEquals(expectedStockCvn, initialReport.cvnHex, "Reported CVN must match independent java.util.zip.CRC32 oracle")
         val stockCvn = expectedStockCvn
 
@@ -324,20 +325,29 @@ class Med17ChecksumTest {
     @Test
     fun `corrupted sum16LE descriptor complement word is flagged invalid by verify and repaired by fix`() {
         val stock = buildSyntheticFullFlashMed17()
-        // Corrupt entry 3's complement word in the 8-entry sum16LE table at 0x182000 (splitting 8 into 3 + 4 if dropped!)
+        // 1. Corrupt leading non-contiguous SWE-header entry 0's complement word at 0x18200C
+        val damagedLeading = stock.copyOf().also { it[0x18200C] = (it[0x18200C].toInt() xor 0x01).toByte() }
+        val leadingReport = Med17Checksum.verify(damagedLeading)
+        assertFalse(leadingReport.allValid, "Leading non-contiguous sum16LE entry 0 with damaged complement must not be dropped")
+        assertEquals(8, leadingReport.checkableSum16Descriptors.size)
+        val repairedLeading = Med17Checksum.fix(damagedLeading, preserveCvn = true, referenceBytes = stock)
+        assertTrue(repairedLeading.after.allValid)
+        assertEquals(8, repairedLeading.after.checkableSum16Descriptors.size)
+
+        // 2. Corrupt middle entry 3's complement word in the sum16LE table at 0x182000
         val damaged = stock.copyOf()
         val entry3CompOff = 0x182000 + 3 * 16 + 12
         damaged[entry3CompOff] = (damaged[entry3CompOff].toInt() xor 0x01).toByte()
 
         val brokenReport = Med17Checksum.verify(damaged)
         assertFalse(brokenReport.allValid, "Corrupted sum16LE complement word must fail verification")
-        assertEquals(7, brokenReport.checkableSum16Descriptors.size, "All 7 non-sentinel sum16LE descriptors must remain in report")
-        // Both entry 3 (damaged complement) and self-covering entry 0 (0x182000..0x18FFFF covering entry 3's bytes) are invalid
+        assertEquals(8, brokenReport.checkableSum16Descriptors.size, "All 8 non-sentinel sum16LE descriptors must remain in report")
+        // Both entry 3 (damaged complement) and self-covering entry 1 (0x182000..0x18FFFF covering entry 3's bytes) are invalid
         assertEquals(2, brokenReport.invalidSum16Descriptors.size)
 
         val repaired = Med17Checksum.fix(damaged, preserveCvn = true, referenceBytes = stock)
         assertTrue(repaired.after.allValid)
-        assertEquals(7, repaired.after.checkableSum16Descriptors.size)
+        assertEquals(8, repaired.after.checkableSum16Descriptors.size)
         assertTrue(repaired.cvnPreserved)
     }
 
@@ -376,12 +386,16 @@ class Med17ChecksumTest {
         val normalDef = scalarTableDef("KRKATE", 0x182500)
         val overlapFile = File(tmpDir, "overlap.bin").also { it.writeBytes(stock) }
         val newMap = Map3d(arrayOf(), arrayOf(), arrayOf(arrayOf(0.0400)))
-        assertThrows(IllegalArgumentException::class.java) {
+        val checkErr = assertThrows(IllegalArgumentException::class.java) {
             BinWriter.checkBatch(overlapFile, listOf(normalDef to newMap), knownDefinitions = listOf(normalDef, overlappingDef))
         }
-        assertThrows(IllegalArgumentException::class.java) {
+        assertTrue(checkErr.message!!.startsWith("Refusing to write 'KRKATE':"), "Must follow Rule W6 prefix: ${checkErr.message}")
+        assertTrue(checkErr.message!!.contains("OVERLAPS_ADD16_TAIL"), "Must name overlapped table: ${checkErr.message}")
+        val writeErr = assertThrows(IllegalArgumentException::class.java) {
             BinWriter.writeBatch(overlapFile, listOf(normalDef to newMap), knownDefinitions = listOf(normalDef, overlappingDef))
         }
+        assertTrue(writeErr.message!!.startsWith("Refusing to write 'KRKATE':"))
+        assertTrue(writeErr.message!!.contains("OVERLAPS_ADD16_TAIL"))
 
         // 2. Unsupported SWE algorithm (0x77) fails closed in Med17Checksum and returns SkippedUnsupported in BinWriter.writeBatch
         val corrupt = stock.copyOf()
@@ -406,7 +420,7 @@ class Med17ChecksumTest {
     @Test
     fun `MCP mxt_checksum and CLI checksum verify and fix full-flash MED17 images while protecting revisions`(@TempDir tmpDir: File) {
         val stock = buildSyntheticFullFlashMed17()
-        val stockCvn = Med17Checksum.verify(stock).cvnHex!!
+        val stockCvn = zipCrc32CvnOracle(stock, listOf(0x020000 to 0x0FFF6F, 0x180000 to 0x1FBF6F))
         val stockRef = File(tmpDir, "stock-ref.bin").also { it.writeBytes(stock) }
 
         val revDir = File(tmpDir, "revisions").apply { mkdirs() }
