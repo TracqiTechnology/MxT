@@ -29,7 +29,7 @@ import kotlin.test.assertEquals
 class Med17FirstWriteRaceTest {
     @Test
     @RequiresPrivateTestData
-    fun `an Injector click waiting for the copy cannot write to a competing draft`(@TempDir temp: File) {
+    fun `a Direct Injector click waiting for the copy cannot write to a competing draft`(@TempDir temp: File) {
         val bin = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin").copyTo(File(temp, "stock.bin"))
         val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf").copyTo(File(temp, "definition.xdf"))
         val gate = WorkGate()
@@ -44,7 +44,7 @@ class Med17FirstWriteRaceTest {
             val before = stock.readBytes()
             fixture.awaitCalibrationState { it.mapSource == stock && it.tables.isNotEmpty() }
             fixture.applyBundledProfile("/profiles/MED17_162_RS3_TTRS_2_5T_DAZA.mxtprofile.json")
-            checkNotNull(fixture.findMap(CalibrationMapSlot.KRKTE_PFI)) { "DAZA profile did not assign the port injector map" }
+            checkNotNull(fixture.findMap(CalibrationMapSlot.KRKTE_GDI)) { "DAZA profile did not assign the direct injector map" }
 
             try {
                 runDesktopComposeUiTest(width = 1100, height = 800) {
@@ -54,12 +54,12 @@ class Med17FirstWriteRaceTest {
                             fixture.ProvideKoin {
                                 ProvideCarScope(CarContext.forCar(requireNotNull(fixture.openCar)), "injector-first-write-race") {
                                     vm = rememberDualInjectionViewModel()
-                                    Med17InjectorsScreen(viewModel = vm)
+                                    Med17InjectorsScreen(initialView = Med17InjectorsView.DIRECT_INJECTOR, viewModel = vm)
                                 }
                             }
                         }
                     }
-                    val write = hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()
+                    val write = hasText("Write KRKATE_GDI to Rev. 1") and hasClickAction()
                     waitUntil(timeoutMillis = 10_000) {
                         onAllNodes(write and isEnabled()).fetchSemanticsNodes().size == 1
                     }
@@ -73,11 +73,11 @@ class Med17FirstWriteRaceTest {
                     fixture.awaitCalibrationState { !it.isReading && !it.isRereadPending && it.mapSource == competing.binFile }
                     gate.release()
                     gate.awaitQuiescent()
-                    waitUntil(timeoutMillis = 10_000) { vm.uiState.value.port.writeOutcome != null }
+                    waitUntil(timeoutMillis = 10_000) { vm.uiState.value.direct.writeOutcome != null }
 
                     assertEquals(
                         BinWriteOutcome.Error("The draft changed while the question was open. Nothing was written."),
-                        vm.uiState.value.port.writeOutcome,
+                        vm.uiState.value.direct.writeOutcome,
                     )
                     assertContentEquals(before, competing.binFile.readBytes())
                     assertContentEquals(before, stock.readBytes())
