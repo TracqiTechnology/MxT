@@ -524,7 +524,6 @@ class OpenLoopViewModel(
         }
     }
 
-    /** The offset the correction and the fit of the curve on this page leave alone. */
     fun selectTab(index: Int) {
         _uiState.update { state ->
             if (state.isTabEnabled(index)) state.copy(selectedTab = index) else state
@@ -771,7 +770,7 @@ class OpenLoopViewModel(
         correction: OpenLoopMlhfmCorrection?,
         edit: Map3d?,
     ): BinWriteOutcome {
-        if (state.calibration !== session.calibration.state.value) return BinWriteOutcome.Error(BIN_BEING_READ)
+        if (state.calibration != session.calibration.state.value) return BinWriteOutcome.Error(BIN_BEING_READ)
         state.writeRefusal?.let { return BinWriteOutcome.Error(it) }
         val nativePair = state.nativeMlhfm
             ?: return BinWriteOutcome.Error("MLHFM map not configured")

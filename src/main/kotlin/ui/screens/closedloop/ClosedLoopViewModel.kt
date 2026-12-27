@@ -364,7 +364,6 @@ class ClosedLoopViewModel(
         }
     }
 
-    /** The offset the correction and the fit of the curve on this page leave alone. */
     fun selectTab(index: Int) {
         _uiState.update { state ->
             if (state.isTabEnabled(index)) state.copy(selectedTab = index) else state
@@ -542,7 +541,7 @@ class ClosedLoopViewModel(
 
     fun writeMlhfmToDraft(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome? {
         val state = _uiState.value
-        val refusal = if (state.calibration !== session.calibration.state.value) BIN_BEING_READ else state.writeRefusal
+        val refusal = if (state.calibration != session.calibration.state.value) BIN_BEING_READ else state.writeRefusal
         val mlhfmToWrite = state.effectiveMlhfm
         val nativePair = state.nativeMlhfm
         val outcome = if (refusal != null) {

@@ -87,6 +87,7 @@ class MlhfmHousingViewModelTest {
         inFileMm: Double?,
         file: Map3d = inFile,
         trims: Map<Header, List<Double>> = logs,
+        mlofsKgH: Double = 0.0,
         block: Session.() -> Unit,
     ) {
         val bin = File("unused.bin")
@@ -94,13 +95,16 @@ class MlhfmHousingViewModelTest {
         val calibration = FakeCalibrationRepository(CalibrationState(tables = listOf(pair), binFile = bin, mapSource = bin))
         calibration.assignSlot(CalibrationMapSlot.MLHFM, pair)
         val settings = FakeCarSettingsRepository(
-            ClosedLoopFilterSettings(minThrottleAngle = 5.0, minRpm = 1000.0, maxDerivative = 500.0),
+            ClosedLoopFilterSettings(
+                minThrottleAngle = 5.0, minRpm = 1000.0, maxDerivative = 500.0, mlofsKgH = mlofsKgH,
+            ),
             initialHardware = CarHardware(mafHousingMm = onCarMm),
             initialOpenLoop = OpenLoopFilterSettings(
                 minMe7Points = 10,
                 minAfrPoints = 10,
                 maxAfr = 20.0,
                 cleanBinning = true,
+                mlofsKgH = mlofsKgH,
             ),
         )
         inFileMm?.let { settings.recordMlhfmHousing(HousingScaling.curveKey(definition, file), it) }
@@ -468,6 +472,7 @@ class MlhfmHousingViewModelTest {
         val refusal: String?
         fun write(): BinWriteOutcome?
         fun chooseLog()
+        fun autoFit()
         fun edit(curve: Map3d)
         fun setCar(mm: Double?)
         fun setFile(mm: Double)
@@ -486,6 +491,7 @@ class MlhfmHousingViewModelTest {
                 override val refusal get() = session.vm.uiState.value.writeRefusal
                 override fun write() = session.vm.writeMlhfmToDraft()
                 override fun chooseLog() = session.vm.chooseCurve(CurveChoice.LOG)
+                override fun autoFit() = session.vm.applyAutoFit(1)
                 override fun edit(curve: Map3d) = session.vm.editMlhfm(curve)
                 override fun setCar(mm: Double?) = session.vm.setHousingOnCar(mm)
                 override fun setFile(mm: Double) = session.vm.setHousingInFile(mm)
@@ -507,6 +513,7 @@ class MlhfmHousingViewModelTest {
                 override val refusal get() = vm.uiState.value.writeRefusal
                 override fun write() = vm.writeFromMlhfmTab()
                 override fun chooseLog() = vm.chooseCurve(CurveChoice.LOG)
+                override fun autoFit() = vm.autoFitPolynomial(1)
                 override fun edit(curve: Map3d) = vm.editMlhfm(curve)
                 override fun setCar(mm: Double?) = vm.setHousingOnCar(mm)
                 override fun setFile(mm: Double) = vm.setHousingInFile(mm)
@@ -541,6 +548,49 @@ class MlhfmHousingViewModelTest {
         CAR_CLEARED(null, 1.10, { setCar(null) }),
         FILE_CHANGED(null, 1.10, { setFile(70.0) }),
         OTHER_LOGS(null, 1.20, { pickOtherLogs() }),
+    }
+
+    @Test
+    fun `both loops can write when the latest snapshot equals the one on screen`() {
+        assertAll(Loop.entries.map { loop ->
+            Executable {
+                runTest {
+                    closedLoop(onCarMm = 90.0, inFileMm = 60.0, trims = trimmedByTenPercent) {
+                        val page = page(this, loop)
+                        val applied = calibration.state.value
+                        // A publish followed by a return to the previous value can conflate to no UI update.
+                        calibration.pendingDelivery = applied.copy()
+
+                        assertEquals(BinWriteOutcome.Success, page.write(), "$loop still has the current curve")
+                        assertFlows({ 90.0 * (it + 1) }, written().single(), "$loop writes the current starting curve")
+                    }
+                }
+            }
+        })
+    }
+
+    @Test
+    fun `both loops auto-fit above the configured MLOFS when housings differ`() {
+        assertAll(Loop.entries.map { loop ->
+            Executable {
+                runTest {
+                    // The file carries a detectable 200 kg/h offset; the filter explicitly holds 340 kg/h.
+                    val file = curve { 200.0 + 5.0 * it * it }
+                    closedLoop(onCarMm = 90.0, inFileMm = 60.0, file = file, trims = trimmedByTenPercent, mlofsKgH = 340.0) {
+                        val page = page(this, loop)
+                        page.chooseLog()
+                        val correction = assertNotNull(page.effective).flows()
+                        assertEquals(220.0, correction[2], "$loop keeps this row below the configured offset")
+
+                        page.autoFit()
+
+                        val fitted = assertNotNull(page.effective).flows()
+                        assertEquals(220.0, fitted[2], "$loop auto-fit preserves the same row")
+                        assertNotEquals(correction.last(), fitted.last(), "$loop applies the fit above the offset")
+                    }
+                }
+            }
+        })
     }
 
     /** What the band wrote: the 90 mm starting curve, or the log correction edited to 108 kg/h at the first cell. */
