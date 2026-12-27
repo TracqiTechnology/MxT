@@ -43,7 +43,7 @@ class TqSwitchTest {
         setContent {
             MxTTheme {
                 Row {
-                    BasicTextField("before", {}, Modifier.testTag("before"))
+                    BasicTextField("before", {}, Modifier.testTag("before"), singleLine = true)
                     TqSwitch(checked.value, { checked.value = it }, Modifier.testTag("switch"))
                 }
             }
@@ -71,7 +71,7 @@ class TqSwitchTest {
                 setContent {
                     MxTTheme(darkTheme = dark) {
                         Row(Modifier.background(TqTheme.colors.plate1).padding(8.dp)) {
-                            BasicTextField("before", {}, Modifier.testTag("before"))
+                            BasicTextField("before", {}, Modifier.testTag("before"), singleLine = true)
                             Box {
                                 TqSwitch(
                                     checked.value,

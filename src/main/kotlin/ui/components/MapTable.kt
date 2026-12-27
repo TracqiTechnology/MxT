@@ -256,8 +256,8 @@ fun MapTable(
         val index = selectedRow * colCount + selectedCol
         val walks = clickedIn && !back && index in 0 until rowCount * colCount - 1
         commitEdit()
-        // Start traversal at the table even when the editor held focus.
-        if (editing) tableFocusRequester.requestFocus()
+        // Forward exit starts after the editor. Moving the focus to the table first would Tab back into it.
+        if (editing && (walks || back)) tableFocusRequester.requestFocus()
         if (walks) {
             val next = index + 1
             selectCell(next / colCount, next % colCount)

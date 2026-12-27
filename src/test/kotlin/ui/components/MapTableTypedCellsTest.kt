@@ -62,7 +62,10 @@ class MapTableTypedCellsTest {
                 val text = layouts.single()
                 assertEquals(FontWeight.Bold, text.layoutInput.style.fontWeight)
                 assertEquals(if (dark) Color(0xFFF9B925) else Color(0xFF7A5000), text.layoutInput.style.color)
-                assertTrue(!text.hasVisualOverflow)
+                assertEquals(1, text.lineCount)
+                assertEquals(11, text.getLineEnd(0, visibleEnd = true))
+                assertTrue(text.multiParagraph.maxIntrinsicWidth <= text.size.width + 1f, "the value fits in its measured width")
+                assertTrue(text.multiParagraph.height <= text.size.height + 1f, "the value fits in its measured height")
 
                 val edge = if (dark) Color(0xFFF9B925) else Color(0xFFC98A00)
                 fun resemblesEdge(color: Color) =
