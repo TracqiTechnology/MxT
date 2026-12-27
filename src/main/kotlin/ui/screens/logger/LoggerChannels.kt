@@ -12,7 +12,9 @@ internal object LoggerChannels {
     val COOLANT = listOf("tmot")
     const val BOOST_ACTUAL = "pvdks_w"
     const val BOOST_REQUESTED = "plsol_w"
-    val WASTEGATE = listOf("ldtvm")
+    val BOOST_ACTUAL_NAMES = listOf("pvdg1_w", BOOST_ACTUAL, "psrg_w")
+    val BOOST_REQUESTED_NAMES = listOf(BOOST_REQUESTED, "pvds_w", "pssol_w")
+    val WASTEGATE = listOf("ldtvm", "ldtvm_w", "tvldste_w")
     val TIMING = listOf("zwout")
     const val KNOCK_PREFIX = "dwkrz_"
 
@@ -26,14 +28,17 @@ internal object LoggerChannels {
     /** Cylinders pulling timing right now: "k of n". Null when the log carries no `dwkrz_*`. */
     fun knockingCylinders(variables: List<LogVariable>, sample: LogSample?): Pair<Int, Int>? {
         val channels = knock(variables).ifEmpty { return null }
-        val k = channels.count { (sample?.values?.getOrNull(it.index) ?: 0.0) > 0.0 }
+        val k = channels.count { kotlin.math.abs(sample?.values?.getOrNull(it.index) ?: 0.0) > 0.0 }
         return k to channels.size
     }
 
-    /** The largest knock retard of the channels in this row, with the unit the log gives them; null when no `dwkrz_*` is logged. */
+    /** The largest knock retard magnitude of the channels in this row, with the unit the log gives them; null when no `dwkrz_*` is logged. */
     fun largestRetard(variables: List<LogVariable>, sample: LogSample?): Pair<Double, String>? {
         val channels = knock(variables).ifEmpty { return null }
-        val values = channels.mapNotNull { sample?.values?.getOrNull(it.index) }.ifEmpty { return null }
+        val values = channels.mapNotNull { sample?.values?.getOrNull(it.index) }
+            .filter { it.isFinite() }
+            .map { kotlin.math.abs(it) }
+            .ifEmpty { return null }
         return values.max() to channels.first().unit.ifBlank { "°KW" }
     }
 

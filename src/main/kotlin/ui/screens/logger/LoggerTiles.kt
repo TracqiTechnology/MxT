@@ -62,14 +62,14 @@ internal fun LoggerTiles(variables: List<LogVariable>, latest: LogSample?, gearH
 
     val gear = value(LoggerChannels.find(variables, gearHeaders))?.roundToInt()?.takeIf { it > 0 }
     val loadAsked = value(LoggerChannels.find(variables, LoggerChannels.LOAD_REQUESTED))
-    val boostAsked = value(LoggerChannels.find(variables, listOf(LoggerChannels.BOOST_REQUESTED)))
+    val boostAsked = value(LoggerChannels.find(variables, LoggerChannels.BOOST_REQUESTED_NAMES))
     val knocking = LoggerChannels.knockingCylinders(variables, latest)
     val retard = LoggerChannels.largestRetard(variables, latest)
 
     val tiles = listOf(
         tile("rpm", "RPM", LoggerChannels.RPM, "rpm", gear?.let { "${LoggerChannels.ordinal(it)} gear" }),
         tile("load", "Load", LoggerChannels.LOAD, "%", loadAsked?.let { "asked ${LoggerChannels.format(it)} %" }),
-        tile("boost", "Boost", listOf(LoggerChannels.BOOST_ACTUAL), "mbar", boostAsked?.let { "asked ${LoggerChannels.format(it)}" }),
+        tile("boost", "Boost", LoggerChannels.BOOST_ACTUAL_NAMES, "mbar", boostAsked?.let { "asked ${LoggerChannels.format(it)}" }),
         tile("wastegate", "Wastegate", LoggerChannels.WASTEGATE, "%", "duty"),
         tile("timing", "Timing", LoggerChannels.TIMING, "°KW", "ignition"),
         TileModel(
@@ -136,8 +136,8 @@ private const val CHART_SECONDS = 20.0
 /** Requested against actual boost over the last 20 s of log time: drawn only when the log carries both channels. */
 @Composable
 internal fun BoostChart(variables: List<LogVariable>, samples: List<LogSample>) {
-    val actual = LoggerChannels.find(variables, listOf(LoggerChannels.BOOST_ACTUAL)) ?: return
-    val requested = LoggerChannels.find(variables, listOf(LoggerChannels.BOOST_REQUESTED)) ?: return
+    val actual = LoggerChannels.find(variables, LoggerChannels.BOOST_ACTUAL_NAMES) ?: return
+    val requested = LoggerChannels.find(variables, LoggerChannels.BOOST_REQUESTED_NAMES) ?: return
     val newest = samples.lastOrNull()?.timestamp ?: return
     val colors = TqTheme.colors
     // The list may be a buffer of a fixed size, so its size cannot be the cache key: the newest sample is.

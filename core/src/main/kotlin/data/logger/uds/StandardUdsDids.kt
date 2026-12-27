@@ -94,6 +94,7 @@ object StandardUdsDids {
         StandardUdsDid(0x11F1, "pvds_w", "BoostPressureSpecified", "mbar", 2, true) { u16(it) * 0.078125 },
         StandardUdsDid(0x11EE, "pvdg1_w", "PreThrottlePressureActual", "mbar", 2, true) { u16(it) * 0.078125 },
         StandardUdsDid(0x11DA, "psrg_w", "ManifoldPressureActualB1", "mbar", 2, true) { u16(it) * 0.078125 },
+        StandardUdsDid(0x1509, "pu_w", "BaroPressureSensor", "mbar", 2, true) { u16(it) * 0.0390625 },
         StandardUdsDid(0x11D9, "psr2_w", "ManifoldPressureActualB2", "mbar", 2, false) { u16(it) * 0.078125 },
         StandardUdsDid(0x15BE, "pvd2_w", "PreThrottlePressureActualB2", "mbar", 2, false) { u16(it) * 0.078125 },
         StandardUdsDid(0x121C, "rlsol_w", "RequestedEngineLoad", "%", 2, true) { u16(it) * 0.0234375 },

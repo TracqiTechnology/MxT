@@ -179,6 +179,7 @@ class LoggerViewModel(
     private var probeJob: Job? = null
     private var didScanJob: Job? = null
     private var didScanOutputFile: File? = null
+    private var didScanStreamedToFile: Boolean = false
     private var didScanGeneration: Long = 0L
 
     init {
@@ -862,6 +863,7 @@ class LoggerViewModel(
             priorHardwareJob = didScanJob ?: probeJob
             scanToken = ++didScanGeneration
             didScanOutputFile = outputFile
+            didScanStreamedToFile = false
             _uiState.update {
                 it.copy(
                     isScanningDids = true,
@@ -893,18 +895,23 @@ class LoggerViewModel(
                         outputFile = outputFile,
                     ) { progress ->
                         synchronized(stateLock) {
-                            if (didScanGeneration == scanToken && _uiState.value.isScanningDids) {
-                                _uiState.update { it.copy(didScanProgress = progress) }
+                            if (didScanGeneration == scanToken) {
+                                didScanStreamedToFile = true
+                                if (_uiState.value.isScanningDids) {
+                                    _uiState.update { it.copy(didScanProgress = progress) }
+                                }
                             }
                         }
                     }
                 }
             } catch (e: CancellationException) {
-                val partialFile = outputFile.takeIf { it.isFile && it.length() > 0L }
+                val streamedBeforeCancel = synchronized(stateLock) { didScanStreamedToFile }
+                val partialFile = if (streamedBeforeCancel) outputFile.takeIf { it.isFile && it.length() > 0L } else null
                 synchronized(stateLock) {
                     if (didScanGeneration == scanToken) {
                         didScanJob = null
                         didScanOutputFile = null
+                        didScanStreamedToFile = false
                         if (_uiState.value.isScanningDids) {
                             _uiState.update {
                                 it.copy(
@@ -916,7 +923,8 @@ class LoggerViewModel(
                         }
                     } else if (didScanGeneration == scanToken + 1L && !_uiState.value.isScanningDids) {
                         didScanJob = null
-                        if (partialFile != null && _uiState.value.didScanResult?.cancelled == true && _uiState.value.didScanResult?.outputFile == null) {
+                        didScanStreamedToFile = false
+                        if (partialFile != null && _uiState.value.didScanResult?.cancelled == true) {
                             _uiState.update {
                                 it.copy(didScanResult = cancelledDidScanResult(partialFile))
                             }
@@ -934,6 +942,7 @@ class LoggerViewModel(
                 if (didScanGeneration == scanToken) {
                     didScanJob = null
                     didScanOutputFile = null
+                    didScanStreamedToFile = false
                     _uiState.update {
                         it.copy(
                             isScanningDids = false,
@@ -953,19 +962,16 @@ class LoggerViewModel(
 
     fun cancelDidScan() {
         val jobToCancel: Job?
-        val targetFile: File?
         synchronized(stateLock) {
             didScanGeneration++
             jobToCancel = didScanJob
-            targetFile = didScanOutputFile
             didScanOutputFile = null
             if (_uiState.value.isScanningDids) {
-                val partialFile = targetFile?.takeIf { it.isFile && it.length() > 0L }
                 _uiState.update {
                     it.copy(
                         isScanningDids = false,
                         didScanProgress = null,
-                        didScanResult = cancelledDidScanResult(partialFile),
+                        didScanResult = cancelledDidScanResult(null),
                     )
                 }
             }

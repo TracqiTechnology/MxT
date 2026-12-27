@@ -382,7 +382,15 @@ class UdsNativeLogger(
                 val lastDid = range.last
                 while (cursor <= lastDid) {
                     currentCoroutineContext().ensureActive()
-                    val chunkEnd = minOf(lastDid, cursor + batchSize - 1)
+                    val chunkEnd = if (batchSize <= 1 || isSingleDidOnlyScanDid(cursor)) {
+                        cursor
+                    } else {
+                        var end = cursor
+                        while (end < lastDid && (end - cursor + 1) < batchSize && !isSingleDidOnlyScanDid(end + 1)) {
+                            end++
+                        }
+                        end
+                    }
                     val chunkLen = chunkEnd - cursor + 1
 
                     val skipAllInChunk = if (chunkLen > 1) {
@@ -1105,6 +1113,19 @@ class UdsNativeLogger(
 
         return values
     }
+
+    /**
+     * Special `I14229_RDBI` table pages (`0x0000..0x07FF`, `0x2000..0x20FF`, `0x3FB0..0x3FFF`,
+     * `0xF100..0xF1FF`, `0xF600..0xFFFF`) dispatch to individual ECU function-pointer handlers that
+     * can reject `didCount > 1` requests with `NRC 0x31`. Probing them 1-by-1 prevents a single-DID-only
+     * handler (such as `0xF187`) from hiding itself or valid neighbors inside a 3-DID batch chunk.
+     */
+    private fun isSingleDidOnlyScanDid(did: Int): Boolean =
+        did < 0x0800 ||
+            did in 0x2000..0x20FF ||
+            did in 0x3FB0..0x3FFF ||
+            did in 0xF100..0xF1FF ||
+            did >= 0xF600
 
     private fun flowControlStMinMs(): Int =
         if (canTransport is SlcanTransport) SLCAN_FLOW_CONTROL_STMIN_MS else 0

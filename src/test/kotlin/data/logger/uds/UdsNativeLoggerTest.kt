@@ -1764,6 +1764,94 @@ class StandardUdsDidAndMed17Test {
             assertEquals(3, dataRows.size) // header + 0x10E2 + 0x10E5
             assertTrue(dataRows[1].startsWith("0x10E2,1,FE,") && dataRows[1].contains(",dwkrz_0,-1.5000,deg"))
             assertTrue(dataRows[2].startsWith("0x10E5,1,00,") && dataRows[2].contains(",dwkrz_3,0.0000,deg"))
+
+            // 4. Special I14229_RDBI handler pages (0xF100..0xF1FF) probe 1-by-1 even when 3-DID batching is active
+            // so single-DID-only identification handlers (0xF187) never drop themselves or neighbors (0xF189)
+            val idSim = SimulatedUdsScanCanTransport(
+                didPayloads = didMap,
+                allowPartialMultiDid = true,
+                singleOnlyDids = setOf(0xF187),
+            )
+            val idCsv = File(tempDir, "id_page_scan.csv")
+            val idRes = UdsNativeLogger(idSim, littleEndian = true).scanDidsToCsv(
+                cfg = LoggerConfig(loggerMode = LoggerMode.NATIVE_UDS, canAdapterType = CanAdapterType.PCAN),
+                outputFile = idCsv,
+                didRange = 0xF180..0xF18F,
+            )
+            assertTrue(idRes.success)
+            assertEquals(2, idRes.foundCount, "Both 0xF187 and 0xF189 must be captured even when 0xF187 rejects multi-DID 0x22")
+            val idRows = idCsv.readLines(Charsets.UTF_8).filter { !it.startsWith("#") }
+            assertTrue(idRows.any { it.startsWith("0xF187,") && it.contains("4G0906014D") })
+            assertTrue(idRows.any { it.startsWith("0xF189,") && it.contains("0001") })
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `negative MED17 dwkrz knock channels light up LoggerChannels tiles and CsvExporter logs parse cleanly in Med17LogParser`() {
+        val tempDir = Files.createTempDirectory("mxt-med17-uds-roundtrip").toFile()
+        try {
+            val defaults = StandardUdsDids.DEFAULTS
+            val vars = StandardUdsDids.toLogVariables(defaults)
+
+            // Build one WOT sample with active negative knock retard (-3.0 deg on dwkrz_0, -0.75 deg on dwkrz_4, 0.0 on rest)
+            val values = DoubleArray(vars.size + 1)
+            values[0] = 1.250
+            for (v in vars) {
+                values[v.index] = when (v.name) {
+                    "nmot_w" -> 4250.0
+                    "wdkba" -> 99.6
+                    "pus_w", "pu_w" -> 1008.59
+                    "pvdg1_w" -> 2380.0
+                    "psrg_w" -> 2340.0
+                    "pvds_w" -> 2400.0
+                    "rl_w" -> 182.5
+                    "rlsol_w" -> 185.0
+                    "ldtvm_w" -> 74.2
+                    "frm_w" -> 1.018
+                    "fra_w" -> 0.985
+                    "lamsoni_w" -> 0.84
+                    "lamsbg_w" -> 0.83
+                    "pfuel_hde_w" -> 19.85
+                    "prsoll_w" -> 20.0
+                    "pbkist_w" -> 580.0
+                    "ti_l" -> 4.35
+                    "tans" -> 34.0
+                    "tmot" -> 91.0
+                    "gangi" -> 3.0
+                    "dwkrz_0" -> -3.0
+                    "dwkrz_4" -> -0.75
+                    else -> 0.0
+                }
+            }
+            val sample = data.logger.LogSample(timestamp = 1.250, values = values)
+
+            // Live Logger tile helper must count negative Bosch dwkrz retards and report peak magnitude (3.0 deg)
+            val knocking = ui.screens.logger.LoggerChannels.knockingCylinders(vars, sample)
+            val largest = ui.screens.logger.LoggerChannels.largestRetard(vars, sample)
+            assertEquals(2 to 8, knocking)
+            assertNotNull(largest)
+            assertEquals(3.0, largest!!.first, 1e-6)
+            assertEquals("deg", largest.second)
+
+            // Export Standard UDS 0x22 LogSession via CsvExporter and verify Med17LogParser parses FUEL_TRIM, OPTIMIZER, LDRPID, and PLSOL
+            val session = data.logger.LogSession(variables = vars).also {
+                it.samples.add(sample)
+            }
+            val exportedCsv = File(tempDir, "s6_wot_uds.csv")
+            data.logger.CsvExporter.export(session, exportedCsv)
+
+            val parser = data.parser.med17log.Med17LogParser()
+            val fuelTrim = parser.parseLogFile(data.parser.med17log.Med17LogParser.LogType.FUEL_TRIM, exportedCsv)
+            assertEquals(1, fuelTrim.getValue(data.contract.Med17LogFileContract.Header.RPM_COLUMN_HEADER).size)
+            assertEquals(1.018, fuelTrim.getValue(data.contract.Med17LogFileContract.Header.STFT_MIXED_COLUMN_HEADER).single(), 1e-3)
+
+            val optimizer = parser.parseLogFile(data.parser.med17log.Med17LogParser.LogType.OPTIMIZER, exportedCsv)
+            assertEquals(1, optimizer.getValue(data.contract.Med17LogFileContract.Header.RPM_COLUMN_HEADER).size)
+            assertEquals(2400.0, optimizer.getValue(data.contract.Med17LogFileContract.Header.REQUESTED_PRESSURE_HEADER).single(), 1e-3)
+            assertEquals(2380.0, optimizer.getValue(data.contract.Med17LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER).single(), 1e-3)
+            assertEquals(1008.59, optimizer.getValue(data.contract.Med17LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER).single(), 1e-2)
         } finally {
             tempDir.deleteRecursively()
         }
@@ -2002,8 +2090,27 @@ class StandardUdsDidAndMed17Test {
                 assertEquals(outCsv, baseFake.didScanCalls[0].third)
                 assertEquals(0x7E0, baseFake.didScanCalls[0].second.canTxId)
 
-                // Run a second scan to completion
+                // Cancel scan before streaming starts (even if outCsv pre-existed on disk!) must NOT claim partial snapshot
+                outCsv.writeText("stale-previous-scan", Charsets.UTF_8)
+                var preStreamGate = CompletableDeferred<UdsDidScanResult>()
+                baseFake.didScanHandler = { _, _, _, _ -> preStreamGate.await() }
+                vm.scanDidsToCsv(outCsv)
+                advanceUntilIdle()
+                vm.cancelDidScan()
+                advanceUntilIdle()
+                assertEquals(true, vm.uiState.value.didScanResult?.cancelled)
+                assertNull(
+                    vm.uiState.value.didScanResult?.outputFile,
+                    "Cancelling before onProgress/streaming starts must not claim pre-existing stale file as a partial snapshot",
+                )
+                outCsv.delete()
+
+                // Run a full scan to completion
                 finishGate = CompletableDeferred()
+                baseFake.didScanHandler = { _, _, _, onProgress ->
+                    onProgress(UdsDidScanProgress(scannedCount = 512, totalCount = 65536, foundCount = 19, currentDid = 0x01FF))
+                    finishGate.await()
+                }
                 vm.scanDidsToCsv(outCsv)
                 advanceUntilIdle()
                 finishGate.complete(
