@@ -3,6 +3,7 @@ package replay
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.model.me7.Me7Checksum
+import domain.model.med17.Med17Checksum
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -19,21 +20,35 @@ object SweepOracles {
      */
     fun nonChecksumChangedOffsets(before: ByteArray, after: ByteArray): List<Int> {
         val allChanged = ReplayOracles.changedOffsets(before, after)
-        val csRanges = Me7Checksum.checksumByteRanges(after)
-        if (csRanges.isEmpty()) return allChanged
-        val nonCs = allChanged.filter { o -> csRanges.none { o in it } }
-        if (nonCs.isNotEmpty() || allChanged.isNotEmpty()) {
-            val report = Me7Checksum.verify(after)
-            check(report.allValid) { "ME7 checksums invalid after BIN write:\n${report.formatSummary()}" }
+        val me7Ranges = Me7Checksum.checksumByteRanges(after)
+        if (me7Ranges.isNotEmpty()) {
+            val nonCs = allChanged.filter { o -> me7Ranges.none { o in it } }
+            if (nonCs.isNotEmpty() || allChanged.isNotEmpty()) {
+                val report = Me7Checksum.verify(after)
+                check(report.allValid) { "ME7 checksums invalid after BIN write:\n${report.formatSummary()}" }
+            }
+            return nonCs
         }
-        return nonCs
+        val med17Ranges = Med17Checksum.checksumByteRanges(after)
+        if (med17Ranges.isNotEmpty()) {
+            val nonCs = allChanged.filter { o -> med17Ranges.none { o in it } }
+            if (nonCs.isNotEmpty() || allChanged.isNotEmpty()) {
+                val report = Med17Checksum.verify(after)
+                check(report.allValid) { "MED17 checksums invalid after BIN write (${report.invalidBlocks}/${report.totalBlocks} blocks invalid)" }
+            }
+            return nonCs
+        }
+        return allChanged
     }
 
-    /** Returns [want] with Bosch ME7 checksums recomputed when [want] is a supported ME7 image. */
+    /** Returns [want] with Bosch ME7 / full-flash MED17 checksums recomputed when supported. */
     fun expectedChecksummedImage(want: ByteArray): ByteArray =
         when (val outcome = Me7Checksum.autoFixIfSupported(want)) {
             is Me7Checksum.AutoFixOutcome.Updated -> outcome.result.bytes
-            else -> want
+            else -> when (val med17 = Med17Checksum.autoFixIfSupported(want)) {
+                is Med17Checksum.AutoFixOutcome.Updated -> med17.result.bytes
+                else -> want
+            }
         }
 
     /** The byte ranges a write of [def] may touch: its z cells and its own axes. */

@@ -14,6 +14,8 @@ import data.logger.uds.CanTransport
 import data.logger.uds.PcanEnvironmentStatus
 import data.logger.uds.PcanTransport
 import data.logger.uds.SlcanTransport
+import data.logger.uds.UdsDidScanProgress
+import data.logger.uds.UdsDidScanResult
 import data.logger.uds.UdsNativeLogger
 import data.logger.uds.UdsProbeResult
 import data.parser.ecu.CfgFileParser
@@ -79,6 +81,33 @@ class StoreLoggerGateway(
             }
             UdsNativeLogger(tr, littleEndian = true).probeEcu(config)
         }
+    }
+
+    override suspend fun scanUdsDidsToCsv(
+        activeLogger: LoggerManager?,
+        adapterType: CanAdapterType,
+        config: LoggerConfig,
+        outputFile: File,
+        onProgress: (UdsDidScanProgress) -> Unit,
+    ): UdsDidScanResult {
+        if (activeLogger != null) {
+            val activeState = activeLogger.status.value
+            if (
+                activeState == data.logger.LoggerStatus.CONNECTING ||
+                activeState == data.logger.LoggerStatus.CONNECTED ||
+                activeState == data.logger.LoggerStatus.LOGGING
+            ) {
+                return UdsDidScanResult(
+                    success = false,
+                    summary = "Disconnect the active logger session before scanning UDS 0x22 DIDs.",
+                )
+            }
+        }
+        val tr: CanTransport = when (adapterType) {
+            CanAdapterType.SLCAN -> SlcanTransport(JSerialCommProvider())
+            CanAdapterType.PCAN -> PcanTransport()
+        }
+        return UdsNativeLogger(tr, littleEndian = true).scanDidsToCsv(config, outputFile = outputFile, onProgress = onProgress)
     }
 
     override fun parseEcuFile(file: File): EcuFile? =

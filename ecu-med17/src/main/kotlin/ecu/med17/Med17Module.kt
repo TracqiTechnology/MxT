@@ -12,8 +12,9 @@ import ecu.api.EcuPhysicsModel
 import ecu.api.EcuSimulatorAdapter
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.MapWriteTargetPolicy
-import ecu.api.NativeSingleTablePolicy
 import ecu.api.UdsCanLoggerAdapter
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
 
 /**
  * Complete plug-in ECU module for Bosch MED17.x (including DS1 flex/map-switching policy).
@@ -31,9 +32,36 @@ object Med17Module : EcuModule {
     override val simulator: EcuSimulatorAdapter = Med17SimulatorAdapter
 }
 
-/** Manual native assignments only. Keep per-car policy separate from the registry singleton. */
+/** Native Bosch MED17 policy (no DS1 switch slots; discovers canonical native Bosch tables directly). */
+internal object OemMed17WriteTargetPolicy : MapWriteTargetPolicy {
+    override val supportsMapSwitching: Boolean = false
+
+    override fun discoverTargets(
+        family: MapWriteTargetPolicy.CalibrationMapFamily,
+        maps: List<Pair<TableDefinition, Map3d>>,
+    ): MapWriteTargetPolicy.SwitchCatalog = MapWriteTargetPolicy.SwitchCatalog(
+        family = family,
+        nativeTables = Ds1MapWriteTargetPolicy.discoverTargets(family, maps).nativeTables,
+        gasolineSlots = emptyList(),
+        ethanolSlots = emptyList(),
+    )
+
+    override fun resolveActiveTargets(
+        family: MapWriteTargetPolicy.CalibrationMapFamily,
+        maps: List<Pair<TableDefinition, Map3d>>,
+        mapSwitch: Int?,
+        ethanolPercent: Double?,
+    ): List<Pair<TableDefinition, Map3d>> = discoverTargets(family, maps).nativeTables
+
+    override fun nativeWriteOverwriteWarning(
+        family: MapWriteTargetPolicy.CalibrationMapFamily,
+        maps: List<Pair<TableDefinition, Map3d>>,
+    ): String? = null
+}
+
+/** Native Bosch MED17 module active when [CalibrationStrategy.OEM] is selected. */
 internal object OemMed17Module : EcuModule by Med17Module {
-    override val writeTargetPolicy: MapWriteTargetPolicy = NativeSingleTablePolicy
+    override val writeTargetPolicy: MapWriteTargetPolicy = OemMed17WriteTargetPolicy
     override val workflow = object : EcuWorkflowDescriptor by Med17WorkflowDescriptor {
         override val capabilities = Med17WorkflowDescriptor.capabilities.copy(
             hasDs1FlexMapSwitch = false, hasMultiSwitchKfzw = false,

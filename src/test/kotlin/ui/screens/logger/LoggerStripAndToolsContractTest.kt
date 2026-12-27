@@ -134,12 +134,12 @@ class LoggerStripAndToolsContractTest : ReplayTestBase() {
     }
 
     @Test
-    fun `Tools keeps Axis Rescaler on every family and A2L to XDF on MED9 only`() {
+    fun `Tools keeps Axis Rescaler on every family and A2L to XDF on MED17 and MED9`() {
         fun toolsFor(platform: EcuPlatform): List<ToolsTab> =
             ToolsTab.entries.filter { platform in it.platforms }
 
         assertEquals(listOf(ToolsTab.AXIS_RESCALER, ToolsTab.LIMIT_MAPS), toolsFor(EcuPlatform.ME7))
-        assertEquals(listOf(ToolsTab.AXIS_RESCALER), toolsFor(EcuPlatform.MED17))
+        assertEquals(listOf(ToolsTab.AXIS_RESCALER, ToolsTab.XDF_GENERATOR), toolsFor(EcuPlatform.MED17))
         assertEquals(listOf(ToolsTab.AXIS_RESCALER), toolsFor(EcuPlatform.MOTRONIC))
         assertEquals(listOf(ToolsTab.AXIS_RESCALER, ToolsTab.XDF_GENERATOR), toolsFor(EcuPlatform.MED9))
     }

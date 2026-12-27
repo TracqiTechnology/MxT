@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import di.rememberA2lToolsGateway
+import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -23,6 +24,7 @@ fun A2lToXdfScreen() {
     val scope = rememberCoroutineScope()
     val fileChooser = LocalFileChooser.current
     val calState by rememberCalibrationRepository().state.collectAsState()
+    val openCar by rememberAppProjectRepository().openCar.collectAsState()
     val a2lTools = rememberA2lToolsGateway()
 
     val a2lFile        = calState.a2lFile ?: File("")
@@ -148,10 +150,12 @@ fun A2lToXdfScreen() {
                     isGenerating = true
                     statusMessage = null
                     try {
+                        val platformPrefix = openCar?.family?.name
+                            ?: if (tableDefs.firstOrNull()?.zAxis?.lsbFirst == true) "MED17" else "MED9"
                         val xdfContent = withContext(Dispatchers.Default) {
                             a2lTools.generateXdf(
                                 tableDefinitions = tableDefs,
-                                title = "MED9 — ${a2lFile.nameWithoutExtension}"
+                                title = "$platformPrefix — ${a2lFile.nameWithoutExtension}"
                             )
                         }
                         // File save dialog on AWT thread

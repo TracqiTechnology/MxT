@@ -58,6 +58,9 @@ class UdsSession(
                     ProtocolConstants.UDS_SESSION_DEFAULT
                 )
                 sendWithRetry(request)
+            } catch (e: CancellationException) {
+                _isActive = false
+                throw e
             } catch (_: Exception) {
                 // Best effort
             }
@@ -65,10 +68,93 @@ class UdsSession(
         }
     }
 
+    /** Immediately stops any detached `TesterPresent` keepalive coroutine without sending CAN traffic. */
+    fun cancelKeepalive() {
+        stopKeepalive()
+        _isActive = false
+    }
+
     /**
      * Send a UDS service request and receive the response.
      */
     suspend fun sendService(request: ByteArray): ByteArray = sendWithRetry(request)
+
+    /**
+     * Send an optional OBD-II / UDS service request (e.g. Mode `0x09` PID `0x04`/`0x06` or `0x22 0xF1DF`)
+     * serialized under [ioMutex], returning `null` on any Negative Response Code or transport timeout while
+     * propagating [CancellationException] immediately.
+     */
+    suspend fun sendOptionalServiceOrNull(request: ByteArray, timeoutMs: Long = 250L): ByteArray? {
+        val raw = sendRawUdsOrNull(request, timeoutMs) ?: return null
+        return if (raw.isNotEmpty() && raw[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE) null else raw
+    }
+
+    /**
+     * Send a UDS request serialized under [ioMutex] and return the final UDS response frame —
+     * including a terminal Negative Response (`[0x7F, sid, nrc]`) after resolving `RESPONSE_PENDING`
+     * (`0x78`) and `BUSY_REPEAT_REQUEST` (`0x21`). Returns `null` only on transport timeout or I/O
+     * failure while propagating [CancellationException] immediately.
+     */
+    suspend fun sendRawUdsOrNull(request: ByteArray, timeoutMs: Long = 100L): ByteArray? = ioMutex.withLock {
+        var retries = 0
+        var result: ByteArray? = null
+        while (true) {
+            try {
+                transport.flushRx()
+                transport.send(request)
+                var response = transport.receive(timeoutMs)
+                lastActivityMs = System.currentTimeMillis()
+                var pendingCount = 0
+                while (
+                    response.size >= 3 &&
+                    response[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE &&
+                    NegativeResponseCode.fromCode(response[2].toInt() and 0xFF) == NegativeResponseCode.RESPONSE_PENDING
+                ) {
+                    pendingCount++
+                    if (pendingCount > 10) break
+                    response = transport.receive(ProtocolConstants.UDS_P2_STAR_MS)
+                    lastActivityMs = System.currentTimeMillis()
+                }
+                if (pendingCount > 10 || response.isEmpty()) break
+                if (
+                    response.size >= 3 &&
+                    response[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE &&
+                    NegativeResponseCode.fromCode(response[2].toInt() and 0xFF) == NegativeResponseCode.BUSY_REPEAT_REQUEST &&
+                    retries < 1
+                ) {
+                    retries++
+                    delay(50)
+                    continue
+                }
+                result = response
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                break
+            }
+        }
+        result
+    }
+
+    /**
+     * Attempts to enter UDS Extended Diagnostic Session (`0x10 0x03`) with a bounded [timeoutMs].
+     * Starts `TesterPresent` keepalive on positive response (`0x50`) and returns the raw UDS reply
+     * (including `0x7F` if rejected) or `null` if the bus did not respond.
+     */
+    suspend fun tryStartExtendedSession(timeoutMs: Long = 250L): ByteArray? {
+        val request = byteArrayOf(
+            ProtocolConstants.UDS_DIAGNOSTIC_SESSION_CONTROL,
+            ProtocolConstants.UDS_SESSION_EXTENDED,
+        )
+        val resp = sendRawUdsOrNull(request, timeoutMs) ?: return null
+        val expectedSid = (ProtocolConstants.UDS_DIAGNOSTIC_SESSION_CONTROL.toInt() + ProtocolConstants.POSITIVE_RESPONSE_OFFSET).toByte()
+        if (resp.isNotEmpty() && resp[0] == expectedSid) {
+            _isActive = true
+            startKeepalive()
+        }
+        return resp
+    }
 
     /**
      * Read a single 16-bit UDS DID (`0x22 didHi didLo`), returning the payload after `[0x62, didHi, didLo]`
