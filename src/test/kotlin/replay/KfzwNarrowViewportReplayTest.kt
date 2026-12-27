@@ -20,6 +20,7 @@ import ui.navigation.NavigationState
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -38,7 +39,7 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
     private fun visibleFirstRowPx(
         testFixture: TestCarFixture,
         darkTheme: Boolean,
-        expectNoDraft: Boolean,
+        expectRefused: Boolean,
         recordCalculatorEdit: () -> Unit,
     ): Float {
         var visible = 0f
@@ -61,8 +62,10 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
             // The calculator's "Apply to KFZW" bar arrives from the shared-axis flow after the table: measure with it showing.
             waitUntil(timeoutMillis = 60_000) { onAllNodesWithText("Apply to KFZW").fetchSemanticsNodes().isNotEmpty() }
             waitForIdle()
-            // The write button names no draft: the bars and notes of the no-draft states are what the layout carries.
-            if (expectNoDraft) assertTrue(onAllNodesWithTag("write-target-reason").fetchSemanticsNodes().isNotEmpty(), "no write-target reason shown")
+            assertEquals(expectRefused, onAllNodesWithTag("write-target-reason").fetchSemanticsNodes().isNotEmpty())
+            if (expectRefused) {
+                assertTrue(onAllNodesWithText("Open the draft Rev. 2 to write").fetchSemanticsNodes().isNotEmpty())
+            }
             // boundsInWindow is clipped by every ancestor, so a row that the cards around the table
             // squeeze out of view reports a short height.
             visible = onNodeWithTag("kfzw-calculated-cell-0-0").fetchSemanticsNode().layoutInfo.coordinates.boundsInWindow().height
@@ -70,8 +73,7 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
         return visible
     }
 
-    /** What the draft bar above Calibration shows: the open draft's bar, or the no-draft bar (after Finish, or never a draft). */
-    private enum class BarState { OPEN_DRAFT, FINISHED, NO_DRAFT }
+    private enum class BarState { OPEN_DRAFT, FINISHED, NO_DRAFT, FINISHED_WITH_OTHER_DRAFT }
 
     private fun assertShowsFirstWholeRow(darkTheme: Boolean, bar: BarState = BarState.OPEN_DRAFT) {
         val xdfSource = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")
@@ -110,12 +112,17 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
                 when (bar) {
                     BarState.OPEN_DRAFT -> Unit
                     BarState.FINISHED -> testFixture.drafts.finish(opened.draftCar!!, "Layout check")
+                    BarState.FINISHED_WITH_OTHER_DRAFT -> {
+                        testFixture.drafts.finish(opened.draftCar!!, "Layout check")
+                        testFixture.openDraft(awaitParse = false)
+                        testFixture.controller.openRevision(1)
+                    }
                     // A car whose draft was never created: R0 only, and R0 is what is open.
                     BarState.NO_DRAFT -> testFixture.controller.openRevision(0)
                 }
                 val expectedBin = when (bar) {
                     BarState.OPEN_DRAFT -> opened.draft!!.binFile
-                    BarState.FINISHED -> testFixture.store.revisionBin(opened.car.id, 1)
+                    BarState.FINISHED, BarState.FINISHED_WITH_OTHER_DRAFT -> testFixture.store.revisionBin(opened.car.id, 1)
                     BarState.NO_DRAFT -> testFixture.store.revisionBin(opened.car.id, 0)
                 }
                 awaitFlow(
@@ -135,7 +142,7 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
                 val kfmiop = assertNotNull(maps.find { it.first.tableName == "KFMIOP" }, "KFMIOP map missing after load")
 
                 // The state the calculator is in after a KFMIOP axis edit: its "Apply to KFZW" bar is showing.
-                val visible = visibleFirstRowPx(testFixture, darkTheme, expectNoDraft = bar != BarState.OPEN_DRAFT) {
+                val visible = visibleFirstRowPx(testFixture, darkTheme, expectRefused = bar == BarState.FINISHED_WITH_OTHER_DRAFT) {
                     assertNotNull(activeSharedAxes, "CarScope SharedAxisWorkspace not initialized")
                         .setKfmiopEditedXAxis(kfmiop.second.xAxis.copyOf().also { it[it.lastIndex] += 5.0 })
                 }
@@ -148,10 +155,16 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `the KFZW input table shows its first data row whole at 1100x800 in the dark theme`() = assertShowsFirstWholeRow(darkTheme = true)
+    fun `the KFZW input table shows its first data row whole at 1100x800 in the dark theme`() {
+        assertShowsFirstWholeRow(darkTheme = true)
+        assertShowsFirstWholeRow(darkTheme = true, bar = BarState.FINISHED_WITH_OTHER_DRAFT)
+    }
 
     @Test
-    fun `the KFZW input table shows its first data row whole at 1100x800 in the light theme`() = assertShowsFirstWholeRow(darkTheme = false)
+    fun `the KFZW input table shows its first data row whole at 1100x800 in the light theme`() {
+        assertShowsFirstWholeRow(darkTheme = false)
+        assertShowsFirstWholeRow(darkTheme = false, bar = BarState.FINISHED_WITH_OTHER_DRAFT)
+    }
 
     @Test
     fun `the KFZW input table shows its first data row whole at 1100x800 in the dark theme once the draft is finished`() =
@@ -168,4 +181,5 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
     @Test
     fun `the KFZW input table shows its first data row whole at 1100x800 in the light theme on a car with no draft`() =
         assertShowsFirstWholeRow(darkTheme = false, bar = BarState.NO_DRAFT)
+
 }

@@ -1236,7 +1236,7 @@ class KfzwViewModel(
         }
 
         // #199: sync edited switch copies against current BIN mapSource
-        val sourceChanged = cal.mapSource != switchFile
+        val sourceChanged = cal.mapSource != switchFile && cal.firstDraftWrite?.moves(switchFile, cal.mapSource) != true
         if (sourceChanged) switchAxisAsked = false
         switchFile = cal.mapSource
         val shownDefs = switchMaps.mapNotNull { (idx, pair) -> pair?.let { idx to it.first } }.toMap()

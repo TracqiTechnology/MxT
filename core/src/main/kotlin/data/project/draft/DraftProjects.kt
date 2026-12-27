@@ -113,10 +113,25 @@ data class Draft(
     val definitionId: String? = null
 )
 
+/** A draft published by a successful first batch from the BIN that was open. */
+data class FirstDraftWrite(val source: File, val draft: Draft) {
+    fun moves(from: File?, to: File?): Boolean =
+        from != null && to != null && source.canonicalFile == from.canonicalFile && draft.binFile.canonicalFile == to.canonicalFile
+}
+
 sealed interface WriteTarget {
+    companion object {
+        const val DRAFT_CHANGED = "The draft changed while the question was open. Nothing was written."
+    }
+
     /** Every write goes to this draft's BIN. */
     data class ToDraft(val draft: Draft) : WriteTarget {
         val label: String get() = revLabel(draft.number)
+    }
+
+    /** First write to a new revision whose parent is the BIN currently open. */
+    data class ToNewDraft(val carId: String, val number: Int, val parent: Int) : WriteTarget {
+        val label: String get() = revLabel(number)
     }
 
     /** Writing is not possible; [reason] says why and what to do. */

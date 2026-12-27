@@ -1,6 +1,7 @@
 package ui.screens.ldrpid
 
 import data.parser.xdf.TableDefinition
+import data.project.draft.FirstDraftWrite
 import domain.math.map.Map3d
 import domain.port.CalibrationState
 import java.io.File
@@ -21,6 +22,10 @@ internal data class BoostCalibrationIdentity(
     fun sameSources(other: BoostCalibrationIdentity) =
         bin == other.bin && xdf == other.xdf && a2l == other.a2l && a2lDefinitions == other.a2lDefinitions &&
             definitions == other.definitions
+
+    /** Only editor state follows this move. A load still belongs to the exact BIN it read. */
+    fun sameEditorSources(other: BoostCalibrationIdentity, firstDraftWrite: FirstDraftWrite?): Boolean =
+        if (firstDraftWrite?.moves(bin, other.bin) == true) sameSources(other.copy(bin = bin)) else sameSources(other)
 
     companion object {
         fun of(state: CalibrationState, maps: List<Pair<TableDefinition, Map3d>?>) = BoostCalibrationIdentity(

@@ -15,10 +15,14 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
+import data.project.CarContext
 import data.project.CarDefinitions
 import di.FakeCalibrationRepository
+import di.ProvideCarScope
+import di.rememberFuelingViewModel
 import di.TestDispatcherProvider
 import domain.math.map.Map3d
 import domain.port.CalibrationMapSlot
@@ -27,16 +31,72 @@ import domain.port.CalibrationState
 import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.io.TempDir
 import org.koin.dsl.module
+import support.GatedDispatchers
 import support.TestCarFixture
+import support.WorkGate
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 @OptIn(ExperimentalTestApi::class)
 class FuelingInjectorsLayoutTest {
 
     private fun simpleKrkteDef() = di.fakeTableDef("KRKTE", "Primary fueling constant", "ms/%", rows = 1, cols = 1, zAddress = 0x100)
+
+    @Test
+    fun `TVUB disables the first-write button until the checked copy is ready`(@TempDir dir: File) {
+        val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(dir, "stock.bin"))
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(dir, "stock.xdf"))
+        val gate = WorkGate()
+        TestCarFixture(root = File(dir, "store"), dispatchers = GatedDispatchers(gate, gateDefault = false)).use { fixture ->
+            val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf)
+            val parent = requireNotNull(opened.r0Bin)
+            val stage = File(File(fixture.store.carDir(opened.car.id), "draft"), "R1.bin")
+            try {
+                runDesktopComposeUiTest(width = 1100, height = 800) {
+                    lateinit var vm: FuelingViewModel
+                    setContent {
+                        fixture.ProvideKoin {
+                            MxTTheme {
+                                ProvideCarScope(CarContext.forCar(opened.car), "tvub-first-write") {
+                                    vm = rememberFuelingViewModel()
+                                    FuelingScreen(viewModel = vm)
+                                }
+                            }
+                        }
+                    }
+                    onNodeWithTag("fueling-tab-injector-scaling").performClick()
+                    runOnIdle {
+                        vm.updateOldFlowRate("349")
+                        vm.updateNewFlowRate("750")
+                        vm.updateNewDeadTime("0.92")
+                        vm.calculateScaling()
+                    }
+
+                    val button = onNodeWithTag("fueling-write-tvub").performScrollTo().assertIsEnabled()
+                    gate.holdOnly {
+                        button.performClick()
+                        waitForIdle()
+                    }
+                    button.assertIsNotEnabled()
+                    onNodeWithTag("write-confirm-yes").assertDoesNotExist()
+                    assertFalse(stage.exists())
+
+                    gate.release()
+                    gate.awaitQuiescent()
+                    onNodeWithText("Write TVUB to Rev. 1?").assertExists()
+                    assertContentEquals(parent.readBytes(), stage.readBytes())
+                    assertFalse(File(stage.parentFile, "draft.json").exists())
+                    onNodeWithText("No").performClick()
+                }
+            } finally {
+                gate.release()
+            }
+        }
+    }
 
     @Test
     fun `ME7 shows KRKTE write band with Rev label, Calculated caption, and hides prerequisite rows`(@TempDir dir: File) {

@@ -22,6 +22,8 @@ import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPrimaryButton
 import ui.theme.TqTheme
 
+internal val DraftPickerOptionPadding = 8.dp
+
 /**
  * Styling primitives for the flat neutral top draft bar (`ChromeDraftBar`).
  *

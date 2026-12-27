@@ -42,6 +42,7 @@ enum class AlphaNView { WDKUGDN, KFMSNWDK, KFWDKMSN }
 
 /** Pending confirmation dialog of the WDKUGDN write. */
 data class WdkugdnPendingWrite(
+    val target: WriteTarget,
     val title: String,
     val message: String,
     val definition: TableDefinition,
@@ -215,6 +216,7 @@ class WdkugdnViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = WdkugdnPendingWrite(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion("WDKUGDN"),
                     message = "Are you sure you want to write WDKUGDN to the binary?",
                     definition = def,
@@ -231,7 +233,7 @@ class WdkugdnViewModel(
     fun confirmWrite(): BinWriteOutcome? {
         val pending = _uiState.value.pendingWrite ?: return null
         _uiState.update { it.copy(pendingWrite = null) }
-        val outcome = session.binWriter.writeToDraft(pending.definition, pending.map)
+        val outcome = session.binWriter.writeToDraft(pending.definition, pending.map, asked = pending.target)
         _uiState.update { it.copy(writeOutcome = outcome) }
         return outcome
     }

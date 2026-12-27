@@ -101,6 +101,7 @@ data class KnockGrid(val maps: List<String>, val overlay: KfzwKnockOverlayResult
 
 /** Single merged confirmation payload combining all guards, warnings, and atomic batch build. */
 data class TorqueTimingPendingWrite(
+    val target: WriteTarget,
     val title: String,
     val baseText: String,
     val plan: SharedAxisWritePlan,
@@ -757,6 +758,7 @@ class TorqueTimingViewModel(
             "No fnwue in the logs: their knock counts for KFZW and KFZW2."
         } else borrowedKnockNote(candidates)
         val pending = TorqueTimingPendingWrite(
+            target = writeTarget,
             title = title,
             baseText = "Are you sure you want to apply knock retard to ${labels.joinToString(", ")}?",
             plan = plan,
@@ -828,7 +830,7 @@ class TorqueTimingViewModel(
         val outcome = try {
             val batch = pending.plan.buildBatch()
             if (batch.isEmpty()) return null
-            session.binWriter.writeBatchToDraft(batch)
+            session.binWriter.writeBatchToDraft(batch, asked = pending.target)
         } catch (e: Exception) {
             BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
         }
@@ -858,11 +860,11 @@ class TorqueTimingViewModel(
     }
 
     /** Standalone single-map write for the Torque Monitor pill (inspect/fix skew BINs). */
-    fun writeMonitor(table: MonitorTable): BinWriteOutcome? {
+    fun writeMonitor(table: MonitorTable, asked: WriteTarget): BinWriteOutcome? {
         val currentTables = _uiState.value.monitorTables
         if (table.changedCells == 0 || table !in currentTables) return null
         val outcome = try {
-            session.binWriter.writeBatchToDraft(listOf(table.definition to table.proposed))
+            session.binWriter.writeBatchToDraft(listOf(table.definition to table.proposed), asked = asked)
         } catch (e: Exception) {
             BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
         }
@@ -1435,6 +1437,7 @@ class TorqueTimingViewModel(
         }
 
         return TorqueTimingPendingWrite(
+            target = writeTarget,
             title = title,
             baseText = baseText,
             plan = finalPlan,
