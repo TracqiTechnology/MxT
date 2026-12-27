@@ -1,5 +1,6 @@
 package di
 
+import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
 import data.project.CarContext
@@ -7,17 +8,24 @@ import data.project.CarHardware
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.mlhfm.HousingScaling
+import domain.model.openloopfueling.align.OpenLoopMe7Log
+import domain.model.openloopfueling.align.OpenLoopWidebandLog
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.port.ClosedLoopFilterSettings
 import domain.port.ClosedLoopLogOutcome
+import domain.port.OpenLoopFilterSettings
+import domain.port.OpenLoopLogsOutcome
+import domain.port.WidebandLogsOutcome
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
 import org.koin.core.parameter.parametersOf
 import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.fueling.CurveChoice
@@ -65,6 +73,7 @@ class MlhfmHousingViewModelTest {
         val calibration: FakeCalibrationRepository,
         val settings: FakeCarSettingsRepository,
         val gateway: FakeBinWriteGateway,
+        val logs: FakeLogSessionRepository,
         val openLoop: () -> OpenLoopViewModel,
     ) {
         /** The flows of each MLHFM write the gateway took. */
@@ -85,6 +94,12 @@ class MlhfmHousingViewModelTest {
         val settings = FakeCarSettingsRepository(
             ClosedLoopFilterSettings(minThrottleAngle = 5.0, minRpm = 1000.0, maxDerivative = 500.0),
             initialHardware = CarHardware(mafHousingMm = onCarMm),
+            initialOpenLoop = OpenLoopFilterSettings(
+                minMe7Points = 10,
+                minAfrPoints = 10,
+                maxAfr = 20.0,
+                cleanBinning = true,
+            ),
         )
         inFileMm?.let { settings.recordMlhfmHousing(HousingScaling.curveKey(definition, file), it) }
         val logsRepo = FakeLogSessionRepository().apply { nextClosedLoopOutcome = ClosedLoopLogOutcome.Loaded(trims) }
@@ -102,7 +117,7 @@ class MlhfmHousingViewModelTest {
         try {
             val context = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(app.koin, context, "cl-housing")
-            Session(scope.get { parametersOf(context) }, calibration, settings, gateway) {
+            Session(scope.get { parametersOf(context) }, calibration, settings, gateway, logsRepo) {
                 scope.get { parametersOf(context) }
             }.block()
             scope.close()
@@ -385,6 +400,223 @@ class MlhfmHousingViewModelTest {
 
             assertEquals(CurveChoice.STARTING, vm.uiState.value.curveChoice)
             assertNull(vm.uiState.value.editedStarting)
+        }
+    }
+
+    // ── between a write and the reread of the BIN ─────────────────────────
+
+    /** A 12 s pull from 2500 rpm; fifteen samples at each of the curve's voltages, so every point is corrected alike. */
+    private val pullSamples = 16 * 15
+    private val pullRpm = List(pullSamples) { 2500.0 + it * 17.5 }
+
+    private val openLoopMe7 = OpenLoopLogsOutcome(
+        listOf(
+            OpenLoopMe7Log(
+                "me7",
+                "me7.csv",
+                mapOf(
+                    Header.START_TIME_HEADER to listOf(0.0),
+                    Header.TIME_STAMP_COLUMN_HEADER to List(pullSamples) { it * 0.05 },
+                    Header.RPM_COLUMN_HEADER to pullRpm,
+                    Header.THROTTLE_PLATE_ANGLE_HEADER to List(pullSamples) { 95.0 },
+                    Header.LAMBDA_CONTROL_ACTIVE_HEADER to List(pullSamples) { 0.0 },
+                    Header.REQUESTED_LAMBDA_HEADER to List(pullSamples) { 1.0 },
+                    Header.STFT_COLUMN_HEADER to List(pullSamples) { 1.0 },
+                    Header.LTFT_COLUMN_HEADER to List(pullSamples) { 1.0 },
+                    Header.MAF_VOLTAGE_HEADER to List(pullSamples) { 0.5 + (it / 15) * 0.25 },
+                    Header.MAF_GRAMS_PER_SECOND_HEADER to List(pullSamples) { 40.0 + it },
+                    Header.FUEL_INJECTOR_ON_TIME_HEADER to List(pullSamples) { 8.0 + it * 0.05 },
+                    Header.BAROMETRIC_PRESSURE_HEADER to List(pullSamples) { 1013.0 },
+                    Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to List(pullSamples) { 2100.0 },
+                ),
+            ),
+        ),
+    )
+
+    /** The wideband beside [openLoopMe7], reading [leanBy] times the requested mixture. */
+    private fun wideband(id: String, leanBy: Double) = WidebandLogsOutcome(
+        listOf(
+            OpenLoopWidebandLog(
+                id,
+                "$id.csv",
+                mapOf(
+                    AfrLogFileContract.START_TIME to listOf(0.0),
+                    AfrLogFileContract.TIMESTAMP to List(pullSamples) { it * 0.05 },
+                    AfrLogFileContract.RPM_HEADER to pullRpm,
+                    AfrLogFileContract.TPS_HEADER to List(pullSamples) { 95.0 },
+                    AfrLogFileContract.AFR_HEADER to List(pullSamples) { 14.7 * leanBy },
+                    AfrLogFileContract.BOOST_HEADER to List(pullSamples) { 16.0 },
+                ),
+            ),
+        ),
+    )
+
+    private fun closedLoopTrims(trim: Double): Map<Header, List<Double>> =
+        trimmedByTenPercent + (Header.STFT_COLUMN_HEADER to List(16 * 10) { trim })
+
+    /** A loop's page, as far as its write band goes. */
+    private interface Page {
+        val effective: Map3d?
+        val refusal: String?
+        fun write()
+        fun chooseLog()
+        fun edit(curve: Map3d)
+        fun setCar(mm: Double?)
+        fun setFile(mm: Double)
+
+        /** Logs that read +20 % instead of +10 %. */
+        fun pickOtherLogs()
+    }
+
+    private enum class Loop { CLOSED, OPEN }
+
+    private fun TestScope.page(session: Session, loop: Loop): Page = when (loop) {
+        Loop.CLOSED -> {
+            pickLogs(session.vm)
+            object : Page {
+                override val effective get() = session.vm.uiState.value.effectiveMlhfm
+                override val refusal get() = session.vm.uiState.value.writeRefusal
+                override fun write() { session.vm.writeMlhfmToDraft() }
+                override fun chooseLog() = session.vm.chooseCurve(CurveChoice.LOG)
+                override fun edit(curve: Map3d) = session.vm.editMlhfm(curve)
+                override fun setCar(mm: Double?) = session.vm.setHousingOnCar(mm)
+                override fun setFile(mm: Double) = session.vm.setHousingInFile(mm)
+                override fun pickOtherLogs() {
+                    session.logs.nextClosedLoopOutcome = ClosedLoopLogOutcome.Loaded(closedLoopTrims(1.20))
+                    session.vm.onToolLogsChanged("rev0:log2", listOf(File("other.csv")), "Rev. 0", hasLogs = true)
+                }
+            }
+        }
+        Loop.OPEN -> {
+            val vm = session.openLoop()
+            session.logs.nextOpenLoopOutcome = openLoopMe7
+            session.logs.nextWidebandOutcome = wideband("afr", 1.10)
+            vm.onMe7ToolLogsChanged("rev0:me7", listOf(File("me7.csv")))
+            vm.onAfrToolLogsChanged("rev0:afr", listOf(File("afr.csv")))
+            advanceUntilIdle()
+            object : Page {
+                override val effective get() = vm.uiState.value.effectiveMlhfm
+                override val refusal get() = vm.uiState.value.writeRefusal
+                override fun write() { vm.writeFromMlhfmTab() }
+                override fun chooseLog() = vm.chooseCurve(CurveChoice.LOG)
+                override fun edit(curve: Map3d) = vm.editMlhfm(curve)
+                override fun setCar(mm: Double?) = vm.setHousingOnCar(mm)
+                override fun setFile(mm: Double) = vm.setHousingInFile(mm)
+                override fun pickOtherLogs() {
+                    session.logs.nextWidebandOutcome = wideband("lean", 1.20)
+                    vm.onAfrToolLogsChanged("rev0:lean", listOf(File("lean.csv")))
+                }
+            }
+        }
+    }
+
+    /** The write is in the BIN and the calibration knows it, but has not read it again. */
+    private fun Session.writeLanded() =
+        calibration.updateState { it.copy(writeCommit = gateway.commitCount.value) }
+
+    private fun Session.readAgain(written: Map3d) {
+        calibration.slotMaps[CalibrationMapSlot.MLHFM] = definition to written
+        calibration.updateState { it.copy(tables = listOf(definition to written), readCommit = it.writeCommit) }
+    }
+
+    private fun assertFlows(expected: (Int) -> Double, actual: List<Double>?, message: String) {
+        val values = assertNotNull(actual, "$message: no curve")
+        values.forEachIndexed { row, value -> assertEquals(expected(row), value, 1e-6, "$message, row $row") }
+    }
+
+    /**
+     * What happens between the write and the reread, and what the page holds after it: the factor on the written
+     * curve for its starting curve (null when there is nothing to move), and the trim of the logs then picked.
+     */
+    private enum class Change(val startingFactor: Double?, val trim: Double, val apply: Page.() -> Unit) {
+        CAR_CHANGED(64.0 / 81.0, 1.10, { setCar(80.0) }),
+        CAR_CLEARED(null, 1.10, { setCar(null) }),
+        FILE_CHANGED(null, 1.10, { setFile(70.0) }),
+        OTHER_LOGS(null, 1.20, { pickOtherLogs() }),
+    }
+
+    /** What the band wrote: the 90 mm starting curve, or the log correction edited to 108 kg/h at the first cell. */
+    private enum class Written(val firstFlow: Double) { STARTING(90.0), EDITED_LOG(108.0) }
+
+    @TestFactory
+    fun `from a write to the reread nothing is written, and afterwards nothing of the old bytes`(): List<DynamicTest> =
+        Loop.entries.flatMap { loop ->
+            Written.entries.flatMap { written ->
+                Change.entries.map { change ->
+                    DynamicTest.dynamicTest("$loop loop, $written written, then $change") {
+                        runTest { betweenWriteAndReread(loop, written, change) }
+                    }
+                }
+            }
+        }
+
+    private fun TestScope.betweenWriteAndReread(loop: Loop, what: Written, change: Change) {
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0, trims = trimmedByTenPercent) {
+            val page = page(this, loop)
+            val curveWritten = { row: Int -> what.firstFlow * (row + 1) }
+            if (what == Written.EDITED_LOG) {
+                page.chooseLog()
+                page.edit(curve(curveWritten))
+            }
+            page.write()
+            assertFlows(curveWritten, written().singleOrNull(), "The first write")
+            writeLanded()
+            assertEquals("Reading the BIN…", page.refusal)
+
+            change.apply(page)
+            advanceUntilIdle()
+
+            assertEquals("Reading the BIN…", page.refusal, "Still not read again")
+            page.write()
+            assertEquals(1, written().size, "A second write out of the old bytes")
+
+            readAgain(gateway.writtenSingles.single().second)
+
+            // Before the new correction is ready: only a curve of the BIN just read, or nothing, with the reason.
+            val starting = change.startingFactor?.let { factor -> { row: Int -> curveWritten(row) * factor } }
+            if (starting != null) assertFlows(starting, page.effective?.flows(), "Right after the reread")
+            else assertNull(page.effective, "Right after the reread")
+            if (starting == null || loop == Loop.OPEN) {
+                assertEquals("Reading the logs", page.refusal)
+                page.write()
+                assertEquals(1, written().size, "A write before the correction is ready")
+            } else {
+                assertNull(page.refusal)
+            }
+
+            advanceUntilIdle()
+
+            assertNull(page.refusal)
+            val corrected = { row: Int -> (starting?.invoke(row) ?: curveWritten(row)) * change.trim }
+            if (starting != null) {
+                assertFlows(starting, page.effective?.flows(), "It opens on the starting curve")
+                page.chooseLog()
+            }
+            page.write()
+            assertEquals(2, written().size)
+            assertFlows(corrected, written().last(), "What the band writes after the reread")
+        }
+    }
+
+    @Test
+    fun `the loop that did not write drops its correction of the old bytes too`() = runTest {
+        // The same housing on both sides, so the pair on the page stays 90 and 90 across the write.
+        closedLoop(onCarMm = 90.0, inFileMm = 90.0, trims = trimmedByTenPercent) {
+            val open = page(this, Loop.OPEN)
+            val closed = page(this, Loop.CLOSED)
+            assertFlows({ 44.0 * (it + 1) }, open.effective?.flows(), "Open Loop before the write")
+
+            closed.edit(curve { 108.0 * (it + 1) })
+            closed.write()
+            writeLanded()
+            assertEquals("Reading the BIN…", open.refusal)
+            settings.recordMlhfmHousing(HousingScaling.curveKey(definition, curve { 108.0 * (it + 1) }), 90.0)
+            readAgain(gateway.writtenSingles.single().second)
+
+            assertNull(open.effective)
+            assertEquals("Reading the logs", open.refusal)
+            advanceUntilIdle()
+            assertFlows({ 118.8 * (it + 1) }, open.effective?.flows(), "Open Loop after the reread")
         }
     }
 

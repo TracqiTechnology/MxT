@@ -36,6 +36,7 @@ import kotlinx.coroutines.withContext
 import ui.screens.fueling.BIN_BEING_READ
 import ui.screens.fueling.CurveChoice
 import ui.screens.fueling.FILE_HOUSING_UNKNOWN
+import ui.screens.fueling.LOGS_BEING_READ
 import ui.screens.fueling.MafHousingUiState
 import ui.screens.fueling.MlhfmHousing
 import java.io.Closeable
@@ -84,7 +85,9 @@ data class ClosedLoopUiState(
     val editedStarting: Map3d? = null,
     val curveChoice: CurveChoice = CurveChoice.STARTING,
     /** A write is not read back yet. */
-    val rereadPending: Boolean = false
+    val rereadPending: Boolean = false,
+    /** A log correction is being computed. */
+    val correcting: Boolean = false
 ) {
     val hasMap: Boolean get() = mlhfmPair != null
     val mlhfmMapName: String? get() = mlhfmPair?.first?.tableName
@@ -98,8 +101,10 @@ data class ClosedLoopUiState(
         get() = when {
             rereadPending -> BIN_BEING_READ
             housing.fileUnknown -> FILE_HOUSING_UNKNOWN
-            startingMlhfm != null && curveChoice == CurveChoice.LOG && correction == null && hasLogs -> "Reading the logs"
-            else -> null
+            correction != null -> null
+            // The band would write the correction, and there is none yet. A starting curve needs no logs.
+            startingMlhfm == null -> LOGS_BEING_READ.takeIf { correcting }
+            else -> LOGS_BEING_READ.takeIf { curveChoice == CurveChoice.LOG && hasLogs }
         }
 
     /** The page shows the starting curve, and not what the logs make of it. */
@@ -248,7 +253,7 @@ class ClosedLoopViewModel(
         }
         val mlhfmPair = curveResult.getOrNull().takeIf { hasCapability }
         val mapError = curveResult.exceptionOrNull()?.message
-        val ownCorrectionReadBack = mafHousing.noteReadBack(mlhfmPair)
+        val readBack = mafHousing.noteReadBack(mlhfmPair)
         val prev = _uiState.value
         val housing = mafHousing.state(mlhfmPair)
         val starting = mafHousing.starting(mlhfmPair, housing, inputs.filterSettings.mlofsKgH)
@@ -270,14 +275,23 @@ class ClosedLoopViewModel(
             prev.derivativePlot
         }
 
-        val isPostWriteBinReread = mlhfmPair != null &&
+        // Whether the correction on screen may stay over a curve read again. After this page's own write only the one
+        // the written curve was taken from may; after any other, with a housing said, only one of these very bytes.
+        val keepsCorrection = mlhfmPair != null &&
             prev.mlhfmPair?.first == mlhfmPair.first &&
             prev.logs === inputs.logs &&
             inputs.logs.isNotEmpty() &&
             prev.filterSettings == inputs.filterSettings &&
-            (ownCorrectionReadBack || prev.startingMlhfm == starting) &&
-            prev.correction != null
+            prev.correction != null &&
+            if (readBack != null) {
+                prev.correction === readBack.correction
+            } else {
+                prev.startingMlhfm == starting && (prev.mlhfmPair == mlhfmPair || !(housing.anySaid || prev.housing.anySaid))
+            }
+        val dropDerived = (shouldRecompute || readBack != null) && !keepsCorrection
         val noLogs = inputs.logs.isEmpty()
+        // Before the state changes: a calculation of the old bytes must not land on top of it.
+        if (dropDerived) correctionJob?.cancel()
 
         _uiState.update { state ->
             state.copy(
@@ -291,17 +305,25 @@ class ClosedLoopViewModel(
                 loadProgress = inputs.progress,
                 filterSettings = inputs.filterSettings,
                 derivativePlot = derivativePlot,
-                correction = if (shouldRecompute && !isPostWriteBinReread) null else state.correction,
-                editedMlhfm = if (shouldRecompute && !isPostWriteBinReread) null else state.editedMlhfm,
+                correction = if (dropDerived) null else state.correction,
+                editedMlhfm = when {
+                    dropDerived -> null
+                    readBack != null -> readBack.edit
+                    else -> state.editedMlhfm
+                },
                 housing = housing,
                 startingMlhfm = starting,
-                editedStarting = if (newHousingPair || state.startingMlhfm != starting) null else state.editedStarting,
+                editedStarting = if (newHousingPair || readBack != null || state.startingMlhfm != starting) {
+                    null
+                } else {
+                    state.editedStarting
+                },
                 curveChoice = if (newHousingPair || noLogs) CurveChoice.STARTING else state.curveChoice,
-                rereadPending = mafHousing.rereadPending(housing.onCarMm)
+                rereadPending = mafHousing.rereadPending(housing)
             )
         }
 
-        if (shouldRecompute && !(ownCorrectionReadBack && isPostWriteBinReread)) {
+        if ((shouldRecompute || readBack != null) && !(readBack != null && keepsCorrection)) {
             // Trims correct the curve for the housing on the car.
             recomputeCorrection(mlhfmPair?.let { it.first to (starting ?: it.second) }, inputs.logs, inputs.filterSettings)
         }
@@ -314,9 +336,10 @@ class ClosedLoopViewModel(
     ) {
         correctionJob?.cancel()
         if (pair == null || logsSnapshot.isEmpty()) {
-            _uiState.update { it.copy(correction = null, editedMlhfm = null) }
+            _uiState.update { it.copy(correction = null, editedMlhfm = null, correcting = false) }
             return
         }
+        _uiState.update { it.copy(correcting = true) }
         correctionJob = viewModelScope.launch(session.dispatchers.default) {
             val manager = ClosedLoopFuelingCorrectionManager(
                 settings.minThrottleAngle,
@@ -328,7 +351,7 @@ class ClosedLoopViewModel(
             manager.correct(logsSnapshot, pair.second)
             ensureActive()
             val computed = manager.closedLoopMlhfmCorrection
-            _uiState.update { it.copy(correction = computed, editedMlhfm = null, fitError = null) }
+            _uiState.update { it.copy(correction = computed, editedMlhfm = null, fitError = null, correcting = false) }
         }
     }
 
@@ -518,7 +541,9 @@ class ClosedLoopViewModel(
             mafHousing.write(
                 definition = nativePair.first,
                 curve = mlhfmToWrite,
-                fromLogs = !state.onStartingCurve && state.correction != null,
+                housing = state.housing,
+                correction = state.correction.takeUnless { state.onStartingCurve },
+                edit = state.editedMlhfm.takeIf { it === mlhfmToWrite },
                 succeeded = { it == BinWriteOutcome.Success },
             ) {
                 session.binWriter.writeToDraft(
@@ -528,7 +553,7 @@ class ClosedLoopViewModel(
                 )
             }
         }
-        _uiState.update { it.copy(writeOutcome = outcome, rereadPending = mafHousing.rereadPending(it.housing.onCarMm)) }
+        _uiState.update { it.copy(writeOutcome = outcome, rereadPending = mafHousing.rereadPending(it.housing)) }
         return outcome
     }
 
