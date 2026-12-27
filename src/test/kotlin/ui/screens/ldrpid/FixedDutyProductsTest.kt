@@ -11,11 +11,28 @@ import domain.model.ldrpid.LdrpidCalculator
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 class FixedDutyProductsTest {
     @Test
     fun `absolute base boost keeps the ambient paired with its rpm despite duplicate breakpoints`() {
+        val actual = assertNotNull(finishedSweep(fallbackDuty = null).sweepProducts()[FixedDutyMap.CUT]).zAxis
+        // The last 2000 rpm row gives 1350 hPa absolute, and 3000 rpm gives 1400 hPa.
+        // The 1000 hPa request is below both (base minus 500); 1500 hPa is above both (350).
+        assertContentEquals(arrayOf(850.0, 350.0), actual[0])
+        assertContentEquals(arrayOf(900.0, 350.0), actual[1])
+    }
+
+    @Test
+    fun `finishing a run leaves the duty the ECU falls back to as the file has it`() {
+        // 85 % of 1400 to 2000 hPa lies inside the logged curve at 2000 and 3000 rpm.
+        val file = Map3d(arrayOf(1400.0, 1700.0, 2000.0), arrayOf(2000.0, 3000.0), Array(2) { arrayOf(8.0, 16.0, 30.0) })
+        val symbols = finishedSweep(fallbackDuty = file).sweepProducts().keys.map { it.symbol }
+        assertEquals(listOf("KFDLULS"), symbols)
+    }
+
+    private fun finishedSweep(fallbackDuty: Map3d?): LdrpidUiState {
         val rpm = arrayOf(2000.0, 2000.0, 3000.0)
         val duty = arrayOf(0.0, 10.0)
         val drl = Map3d(duty, rpm, Array(3) { arrayOf(0.0, 10.0) })
@@ -26,7 +43,7 @@ class FixedDutyProductsTest {
         val cutMap = BoostRunMaps.CutMap("KFDLULS", definition to cut, BoostRunMaps.CutKind.OVER_REQUEST_BY_RPM_AND_REQUEST)
         val maps = BoostRunMaps(
             TableDefinition("KFLDRL", "", null, null, axis) to drl,
-            cutMap, null, null, null, null, null, null
+            cutMap, null, null, null, fallbackDuty?.let { TableDefinition("KFTVLDREW", "", axis, null, axis) to it }, null, null
         )
         val snapshot = FixedDutyRevision.Snapshot(0, null, maps)
         val curve = FixedDutyMeasurements.Curve(
@@ -39,7 +56,7 @@ class FixedDutyProductsTest {
             )),
             nativeDuties = duty
         )
-        val state = LdrpidUiState(
+        return LdrpidUiState(
             fixedDuty = FixedDutyContext(maps, FixedDutyRevision.Resolution(snapshot, null, null), 0, false, false, 1.0, 1.0),
             proposal = BoostControlProposal.Proposal(
                 BoostControlMode.BOSCH_LINEARIZED_PID,
@@ -48,10 +65,5 @@ class FixedDutyProductsTest {
                 sweepCurve = curve
             )
         )
-        val actual = assertNotNull(state.sweepProducts()[FixedDutyMap.CUT]).zAxis
-        // The last 2000 rpm row gives 1350 hPa absolute, and 3000 rpm gives 1400 hPa.
-        // The 1000 hPa request is below both (base minus 500); 1500 hPa is above both (350).
-        assertContentEquals(arrayOf(850.0, 350.0), actual[0])
-        assertContentEquals(arrayOf(900.0, 350.0), actual[1])
     }
 }

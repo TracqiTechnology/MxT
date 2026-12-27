@@ -6,19 +6,17 @@ import data.project.revLabel
 import domain.math.map.Map3d
 import domain.model.ldrpid.BaseBoostMap
 import domain.model.ldrpid.BoostRunMaps
-import domain.model.ldrpid.FallbackDuty
 import domain.model.ldrpid.FixedDutyRevision
 import domain.model.ldrpid.OverboostCut
 import domain.model.sharedaxis.SharedAxisWritePlan
 
 enum class FixedDutyMap(val symbol: String) {
-    BASE_BOOST("KFDPVDPU"), LOW_LIFT("KFLDRLAVS"), CUT("KFDLULS"), FALLBACK("KFTVLDREW");
+    BASE_BOOST("KFDPVDPU"), LOW_LIFT("KFLDRLAVS"), CUT("KFDLULS");
 
     fun table(maps: BoostRunMaps?): Pair<TableDefinition, Map3d>? = when (this) {
         BASE_BOOST -> maps?.baseBoost
         LOW_LIFT -> maps?.kfldrlLowLift
         CUT -> maps?.cut?.table
-        FALLBACK -> maps?.fallbackDuty
     }
 }
 
@@ -99,17 +97,6 @@ internal fun LdrpidUiState.sweepProducts(): Map<FixedDutyMap, Map3d> {
             BaseBoostMap.propose(baseBoost.second, current.baseBoostFactor?.second, base, ambient).map?.let {
                 put(FixedDutyMap.BASE_BOOST, it)
             }
-        }
-        val fallback = current.fallbackDuty
-        if (fallback != null && curve != null && base.isNotEmpty()) {
-            val measured = curve.measuredOverAmbient(context.pressureHpaPerUnit)
-            for (row in measured.yAxis.indices) for (column in measured.xAxis.indices) {
-                val cell = curve.cell(column * 5, row) ?: continue
-                val typed = measuredBaselineEdits[measured.yAxis[row]].takeIf { column == 0 }
-                val delta = typed ?: cell.boost
-                measured.zAxis[row][column] = (delta + cell.ambient) * context.pressureHpaPerUnit
-            }
-            put(FixedDutyMap.FALLBACK, FallbackDuty.propose(fallback.second, measured, curve.counts()))
         }
         if (base.isNotEmpty() || context.forceCut) {
             originals.kfldrlLowLift?.let { put(FixedDutyMap.LOW_LIFT, it.second) }
