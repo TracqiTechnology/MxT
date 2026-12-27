@@ -40,6 +40,7 @@ import ui.screens.me7maps.Me7ProtectionScreen
 import ui.screens.openloop.OpenLoopScreen
 import ui.screens.signalchain.SignalChainScreen
 import ui.screens.plsol.PlsolScreen
+import ui.screens.pressuresensors.PressureSensorsScreen
 import ui.screens.range.RangeScreen
 import ui.screens.torquetiming.TorqueTimingScreen
 import ui.screens.vemodel.VeModelScreen
@@ -127,7 +128,9 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                     CalibrationStepId.RANGE -> RangeScreen(
                         onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                     )
-                    CalibrationStepId.PRESSURE_SENSORS -> Unit
+                    CalibrationStepId.PRESSURE_SENSORS -> PressureSensorsScreen(
+                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                    )
                 }
             }
         }

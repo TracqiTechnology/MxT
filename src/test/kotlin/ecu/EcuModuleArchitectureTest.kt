@@ -251,6 +251,7 @@ class EcuModuleArchitectureTest {
             listOf(
                 CalibrationGroup(CalibrationGroupId.RANGE, listOf(CalibrationStepId.RANGE)),
                 CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM)),
+                CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.PRESSURE_SENSORS)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
                 CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)),
             ),
@@ -284,7 +285,7 @@ class EcuModuleArchitectureTest {
             val allSteps = groups.flatMap { it.steps }
             assertEquals(allSteps.size, allSteps.toSet().size, "$platform lists a step more than once")
             assertEquals(platform == EcuPlatform.MED17, CalibrationStepId.RANGE in allSteps, "$platform RANGE step")
-            assertFalse(CalibrationStepId.PRESSURE_SENSORS in allSteps, "$platform must not list PRESSURE_SENSORS step")
+            assertEquals(platform == EcuPlatform.MED17, CalibrationStepId.PRESSURE_SENSORS in allSteps, "$platform PRESSURE_SENSORS availability")
             assertEquals(
                 module.workflow.capabilities.supportsOptimizer,
                 CalibrationStepId.SIGNAL_CHAIN in allSteps,

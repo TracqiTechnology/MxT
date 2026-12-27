@@ -41,6 +41,7 @@ import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
+import ui.screens.pressuresensors.PressureSensorsViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
@@ -242,7 +243,7 @@ class KoinArchitectureAndCarScopeTest {
     }
 
     @Test
-    fun `pure store-backed Koin module resolves all app ports, isolated CarScopes, and all 22 ViewModels`() {
+    fun `pure store-backed Koin module resolves all app ports, isolated CarScopes, and all 24 ViewModels`() {
         val tmpDir = kotlin.io.path.createTempDirectory("mxt-store-koin").toFile()
         try {
             val controller = AppProjectController(ProjectStore(tmpDir))
@@ -297,6 +298,7 @@ class KoinArchitectureAndCarScopeTest {
                     med17Scope.get<FuelTrimViewModel> { parametersOf(med17Ctx) },
                     med17Scope.get<RangeViewModel> { parametersOf(med17Ctx) },
                     med17Scope.get<DualInjectionViewModel> { parametersOf(med17Ctx) },
+                    med17Scope.get<PressureSensorsViewModel> { parametersOf(med17Ctx) },
                 )
                 (me7Vms + med17Vms).forEach { it.close() }
                 val me7Axes = me7Session.sharedAxes as data.repository.CarSharedAxisWorkspace

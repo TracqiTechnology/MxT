@@ -89,18 +89,22 @@ By the groups and steps of the car's rail.
 3. PFI Share: [Dual Injection (KRKATE_PFI & KRKATE_GDI)](#dual-injection-krkate_pfi--krkate_gdi)
 4. Fuel Trim: [Fuel Trim (rk_w Correction)](#fuel-trim-rk_w-correction)
 
+**Air Model**
+
+5. [Pressure Sensors](#pressure-sensors)
+
 **Torque & Timing**
 
-5. [KFLMIOP (Load/Fill to Torque)](#kflmiop-loadfill-to-torque)
-6. [KFLMIRL (Torque to Load/Fill)](#kflmirl-torque-to-loadfill)
-7. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
-8. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
+6. [KFLMIOP (Load/Fill to Torque)](#kflmiop-loadfill-to-torque)
+7. [KFLMIRL (Torque to Load/Fill)](#kflmirl-torque-to-loadfill)
+8. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
+9. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
 
 **Boost**
 
-9. [Signal Chain](#optimizer-med17)
-10. Boost Request: [PLSOL (Pressure to Load Conversion)](#plsol-pressure-to-load-conversion)
-11. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
+10. [Signal Chain](#optimizer-med17)
+11. Boost Request: [PLSOL (Pressure to Load Conversion)](#plsol-pressure-to-load-conversion)
+12. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
 
 ---
 
@@ -294,6 +298,14 @@ Log at a variety of RPM and load conditions — idle, cruise, part-throttle, lig
 - **Iteratively** — like Closed Loop MLHFM on ME7, this is a log-correct-flash-repeat process. One round gets you close; two or three rounds get you tight
 
 ---
+
+## Pressure Sensors
+
+Open **Air Model → Pressure Sensors** to see the calibration before the throttle and in the manifold. Both positions use the same range selection. An exact match selects that preset. A custom or mixed pair shows each sensor's readings with no selection. Highest reading is an absolute pressure in hPa.
+
+Analog definitions show factor in hPa/V and offer Bosch PST 3 (0 261 230 280), Bosch PST 4 (0 261 230 423) and Link MAP5EU (101-0295). SENT definitions show factor in hPa/count and offer Infineon KP276A1201 at 4 bar. The SENT 3 bar option is available when the car's Rev. 0 contains a qualifying factory pair. Use the actual fitted part, including its interface.
+
+A sheet preset uses each sensor's transfer line and sets the physical upper diagnostic limit 100 hPa above the rated endpoint. The factory SENT option restores Rev. 0's transfer, identity and upper limits. Confirm the write to apply all six analog or all ten SENT values in one batch to the active draft. A missing or ambiguous constant, unsafe shared storage or a value the definition cannot encode prevents the batch.
 
 ## Torque & Timing
 

@@ -84,7 +84,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.BOOST_CONTROL -> inStepContent(hasTestTag("ldrpid-views") or hasTestTag("ldrpid-platform-unsupported"))
                 CalibrationStepId.INTAKE_TEMP -> inStepContent(hasTestTag("iat-title"))
                 CalibrationStepId.RANGE -> inStepContent(hasTestTag("range-page"))
-                CalibrationStepId.PRESSURE_SENSORS -> false
+                CalibrationStepId.PRESSURE_SENSORS -> inStepContent(hasTestTag("pressure-sensors-page"))
             }
         }
         // Check pills of TORQUE_TIMING
