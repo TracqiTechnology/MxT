@@ -5,14 +5,18 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import domain.model.optimizer.KfprgSolver
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performClick
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import replay.ComposeInteractions.editCell
 import replay.ComposeInteractions.pasteBlock
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.tagExists
@@ -55,8 +59,17 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
     @Test
     fun `a 5120 file with KFURL chosen in the ECU's scale gets twice the stock counts`() = writes(sensor5120, xdf2019, 45875, ecuScale = true)
 
+    @Test
+    fun `typing after a VE Model write puts only KFURL back in the write band`() =
+        writes(stock, xdf2019, 22938, chooseAfterRefusal = true, editAfter = true)
+
     private fun writes(
-        binPath: String, xdfPath: String, expected: Int, ecuScale: Boolean = false, chooseAfterRefusal: Boolean = false
+        binPath: String,
+        xdfPath: String,
+        expected: Int,
+        ecuScale: Boolean = false,
+        chooseAfterRefusal: Boolean = false,
+        editAfter: Boolean = false,
     ) {
         val folder = tempDir("mxt-alpha-n")
         val bin = ReplayFixtures.file(binPath).copyTo(File(folder, "car.bin"))
@@ -113,6 +126,25 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
             }
             val outside = SweepOracles.nonChecksumChangedOffsets(before, now).filter { it !in KFURL until KFURL + 120 }
             assertTrue(outside.isEmpty(), "bytes outside KFURL changed, first at 0x${outside.firstOrNull()?.toString(16)}")
+            if (editAfter) {
+                waitUntil("the first KFURL write has settled", timeoutMillis = WAIT_MS) {
+                    onAllNodes(button).fetchSemanticsNodes().isEmpty()
+                }
+                editCell("vemodel-kfurl-calculated-cell-0-0", "0.1875")
+                onNodeWithTag("vemodel-kfurl-by-hand").assertTextEquals("1 by hand")
+                waitUntil("only KFURL is offered again", timeoutMillis = WAIT_MS) {
+                    onAllNodes(button).fetchSemanticsNodes().size == 1
+                }
+                onNode(button).performClick()
+                waitUntil("the second KFURL write is asked", timeoutMillis = WAIT_MS) { shows("Yes") }
+                onNode(hasText("Yes") and hasClickAction()).performClick()
+                // The plain 2019 KFURL table stores 0.3/65536 %/hPa per count. 0.1875 = 0xA000 at 0x1BDCA.
+                waitUntil("the hand-edited KFURL is written", timeoutMillis = WAIT_MS) { count(draft.readBytes(), 0) == 0xA000 }
+                assertTrue(SweepOracles.nonChecksumChangedOffsets(now, draft.readBytes()).all { it in KFURL until KFURL + 2 })
+                waitUntil("the typed KFURL is read back", timeoutMillis = WAIT_MS) {
+                    onAllNodes(hasTestTag("vemodel-kfurl-original-cell-0-0") and hasText("0.19")).fetchSemanticsNodes().size == 1
+                }
+            }
         }
     }
 

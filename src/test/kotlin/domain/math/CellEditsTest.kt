@@ -3,6 +3,8 @@ package domain.math
 import domain.math.map.Map3d
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -47,4 +49,19 @@ class CellEditsTest {
         assertNull(CellEdits.between(calculated, Map3d(calculated)))
         assertEquals(calculated.rows(), calculated.with(null).rows())
     }
+    @Test
+    fun `count and coordinates describe only the hand edits on the original breakpoints`() {
+        val edited = map(loads, speeds, listOf(20.1, 9.0, 10.0), listOf(27.0, 17.0, 0.0))
+        val changes = assertNotNull(CellEdits.between(calculated, edited))
+        assertEquals(3, changes.count)
+        assertTrue(changes.isTyped(0, 1))
+        assertTrue(changes.isTyped(1, 0))
+        assertTrue(changes.isTyped(1, 2))
+        assertFalse(changes.isTyped(0, 0))
+        assertFalse(changes.isTyped(0, 2))
+        assertFalse(changes.isTyped(1, 1))
+        assertFalse(changes.isTyped(2, 0))
+        assertFalse(changes.isTyped(0, -1))
+    }
+
 }
