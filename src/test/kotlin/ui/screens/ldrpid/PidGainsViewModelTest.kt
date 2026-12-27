@@ -6,6 +6,7 @@ import data.project.Car
 import data.project.CarContext
 import data.project.Revision
 import data.project.draft.Draft
+import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import di.FakeBinWriteGateway
 import di.FakeCalibrationRepository
@@ -1010,6 +1011,354 @@ class PidGainsViewModelTest {
 
             assertNull(page.vm.uiState.value.optimization, "the load of the BIN that is gone landed")
             assertEquals(2, page.logs.ldrpidParseCalls)
+        }
+    }
+
+    @Test
+    fun `when Boost Control log read fails PID gains ends progress and shows the error`(@TempDir tmp: File) = runTest {
+        runRevisionFilteringScenario(tmp, isFixedDutyRun = false, testScope = this) { ldrVm, pidVm, logs, ordinaryLog, _, _, _ ->
+            logs.ldrpidFailure = IllegalArgumentException("No usable log data in ordinary.csv: no throttle column.")
+            val byRev = mapOf(ordinaryLog to 0)
+            ldrVm.onToolLogsChanged("bad", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+            advanceUntilIdle()
+            pidVm.onRunContext(ldrVm.uiState.value.fixedDuty, ldrVm.uiState.value.loggedRevisions)
+            pidVm.onToolLogsChanged("bad", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+            advanceUntilIdle()
+
+            val state = pidVm.uiState.value
+            assertFalse(state.showProgress, "PID gains still shows progress; fixedDuty=${ldrVm.uiState.value.fixedDuty} loadError=${state.loadError}")
+            val err = assertNotNull(state.loadError, "PID gains did not show the log read error")
+            assertTrue(err.contains("no throttle column."), "Unexpected error: $err")
+        }
+    }
+
+    @Test
+    fun `after a failed log read PID gains recovers when readable logs follow`(@TempDir tmp: File) = runTest {
+        runRevisionFilteringScenario(tmp, isFixedDutyRun = false, testScope = this) { ldrVm, pidVm, logs, ordinaryLog, _, _, _ ->
+            val byRev = mapOf(ordinaryLog to 0)
+            logs.ldrpidFailure = IllegalArgumentException("No usable log data in ordinary.csv: no throttle column.")
+            ldrVm.onToolLogsChanged("bad", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+            advanceUntilIdle()
+            pidVm.onRunContext(ldrVm.uiState.value.fixedDuty, ldrVm.uiState.value.loggedRevisions)
+            pidVm.onToolLogsChanged("bad", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+            advanceUntilIdle()
+            assertFalse(pidVm.uiState.value.showProgress)
+            assertNotNull(pidVm.uiState.value.loadError)
+
+            logs.ldrpidFailure = null
+            ldrVm.onToolLogsChanged("good", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+            advanceUntilIdle()
+            pidVm.onRunContext(ldrVm.uiState.value.fixedDuty, ldrVm.uiState.value.loggedRevisions)
+            pidVm.onToolLogsChanged("good", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+            advanceUntilIdle()
+
+            val state = pidVm.uiState.value
+            assertFalse(state.showProgress, "PID gains stayed in progress after readable logs arrived")
+            assertNull(state.loadError, "Stale read error remained after readable logs arrived")
+            assertNotNull(state.optimization, "PID gains did not analyze the readable logs")
+            assertNotNull(state.suggested("KFLDRQ2"))
+        }
+    }
+
+    @Test
+    fun `a typed gain stays when the first write elsewhere creates a draft`(@TempDir tmp: File) = runTest {
+        val r0File = File(tmp, "R0.bin").apply { writeBytes(byteArrayOf(0)) }
+        val r1File = File(tmp, "R1.bin").apply { writeBytes(byteArrayOf(1)) }
+        val car = Car(
+            "s4", "owner", "551M", EcuPlatform.ME7, createdAt = Instant.EPOCH.toString(),
+            revisions = listOf(
+                Revision(0, "Stock", parent = null, binFileName = r0File.name, sourceFileName = r0File.name, createdAt = Instant.EPOCH.toString())
+            )
+        )
+        val sPDef = fakeTableDef("LDRQ0S", "LDRQ0S", "%/100hPa", rows = 1, cols = 1, xUnit = "-", yUnit = "-")
+        val sIDef = fakeTableDef("LDRQ1ST", "LDRQ1ST", "%/100hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val limDef = fakeTableDef("UMDYLDR", "UMDYLDR", "hPa", rows = 1, cols = 1, xUnit = "-", yUnit = "-")
+        val cwDef = fakeTableDef("CWMDAPP", "CWMDAPP", "", rows = 1, cols = 1, xUnit = "", yUnit = "")
+        val tvDef = fakeTableDef("TVLDMX", "TVLDMX", "%", rows = 1, cols = 1, xUnit = "", yUnit = "")
+        val ordinaryTables = listOf(
+            drlDef to drl, imxDef to imx, q2Def to q2,
+            sPDef to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(2.0))),
+            sIDef to Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(0.3, 0.3, 0.3, 0.3))),
+            limDef to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(100.0))),
+            cwDef to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.0))),
+            tvDef to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(95.0)))
+        )
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = ordinaryTables,
+                tableDefinitions = ordinaryTables.map { it.first },
+                binFile = r0File,
+                mapSource = r0File
+            )
+        ).apply {
+            assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to q2)
+            assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drl)
+            assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imx)
+            revisionBins[car.id to 0] = r0File
+            binTables[r0File] = ordinaryTables
+        }
+        val workspace = FakeProjectWorkspaceRepository(
+            ProjectWorkspaceState(
+                openCarId = car.id,
+                binFile = r0File,
+                revisions = listOf(WorkspaceRevisionBin(0, "Stock", false, r0File))
+            )
+        )
+        val draft = Draft(car.id, 1, 0, r1File, Instant.EPOCH)
+        val writer = FakeBinWriteGateway(WriteTarget.ToNewDraft(car.id, parent = 0, number = 1))
+        val ordinaryLog = File(tmp, "ordinary.csv")
+        val logs = FakeLogSessionRepository().apply { nextLdrpidLogs = overshoot }
+        val dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler))
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(dispatchers, cal, binWriter = writer, workspace = workspace, logsFactory = { logs }))
+        )
+        val context = CarContext.forCar(car)
+        val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "ldrpid-draft-edit")
+        try {
+            val session = scope.get<CarSession> { parametersOf(context) }
+            LdrpidViewModel(session).use { ldrVm ->
+                PidGainsViewModel(session).use { pidVm ->
+                    val byRev = mapOf(ordinaryLog to 0)
+                    ldrVm.onToolLogsChanged("sig", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+                    advanceUntilIdle()
+                    pidVm.onRunContext(ldrVm.uiState.value.fixedDuty, setOf(0))
+                    pidVm.onToolLogsChanged("sig", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+                    advanceUntilIdle()
+                    assertNotNull(pidVm.uiState.value.optimization)
+                    assertEquals(0, ldrVm.uiState.value.fixedDuty?.revision)
+                    assertEquals(false, ldrVm.uiState.value.fixedDuty?.draft)
+
+                    val typed = Map3d(lde, rpm, Array(4) { Array(4) { 37.5 } })
+                    pidVm.edit("KFLDRQ2", typed)
+                    assertEquals(37.5, pidVm.uiState.value.edited["KFLDRQ2"]?.zAxis?.get(0)?.get(0))
+
+                    // First write on another page opens draft Rev. 1 with identical boost/gain maps.
+                    writer.writeTarget = WriteTarget.ToDraft(draft)
+                    cal.revisionBins[car.id to 1] = r1File
+                    cal.binTables[r1File] = ordinaryTables
+                    workspace.updateState {
+                        it.copy(
+                            binFile = r1File,
+                            openDraft = WorkspaceOpenDraft(1, 0, r1File)
+                        )
+                    }
+                    cal.updateState {
+                        it.copy(
+                            binFile = r1File,
+                            mapSource = r1File,
+                            firstDraftWrite = FirstDraftWrite(r0File, draft)
+                        )
+                    }
+                    advanceUntilIdle()
+                    pidVm.onRunContext(ldrVm.uiState.value.fixedDuty, setOf(0))
+                    advanceUntilIdle()
+
+                    assertEquals(1, ldrVm.uiState.value.fixedDuty?.revision)
+                    assertEquals(true, ldrVm.uiState.value.fixedDuty?.draft)
+                    assertEquals(37.5, pidVm.uiState.value.edited["KFLDRQ2"]?.zAxis?.get(0)?.get(0), "typed gain lost when the draft was created")
+                    pidVm.requestWrite()
+                    assertEquals(BinWriteOutcome.Success, pidVm.confirmWrite())
+                    val (writtenDef, writtenMap) = writer.writtenBatches.single().second.single()
+                    assertEquals("KFLDRQ2", writtenDef.tableName)
+                    assertEquals(37.5, writtenMap.zAxis[0][0])
+                }
+            }
+        } finally {
+            scope.close()
+            koin.close()
+        }
+    }
+
+    @Test
+    fun `a typed gain stays when the run context goes null and returns unchanged`(@TempDir tmp: File) = runTest {
+        runRevisionFilteringScenario(tmp, isFixedDutyRun = false, testScope = this) { ldrVm, pidVm, _, ordinaryLog, _, _, _ ->
+            val byRev = mapOf(ordinaryLog to 0)
+            ldrVm.onToolLogsChanged("sig", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+            advanceUntilIdle()
+            val savedCtx = assertNotNull(ldrVm.uiState.value.fixedDuty)
+            pidVm.onRunContext(savedCtx, setOf(0))
+            pidVm.onToolLogsChanged("sig", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+            advanceUntilIdle()
+            assertNotNull(pidVm.uiState.value.optimization)
+
+            val typed = Map3d(lde, rpm, Array(4) { Array(4) { 37.5 } })
+            pidVm.edit("KFLDRQ2", typed)
+
+            pidVm.onRunContext(null)
+            advanceUntilIdle()
+            pidVm.onRunContext(savedCtx, setOf(0))
+            advanceUntilIdle()
+
+            assertFalse(pidVm.uiState.value.showProgress)
+            assertNotNull(pidVm.uiState.value.optimization)
+            assertEquals(37.5, pidVm.uiState.value.edited["KFLDRQ2"]?.zAxis?.get(0)?.get(0), "typed gain lost when the run context was re-read unchanged")
+            pidVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, pidVm.confirmWrite())
+            assertEquals(37.5, pidVm.uiState.value.writes.single().second.zAxis[0][0])
+        }
+    }
+
+    @Test
+    fun `a gain typed while Boost Control is reading the logs stays when classification arrives`(@TempDir tmp: File) = runTest {
+        runRevisionFilteringScenario(tmp, isFixedDutyRun = false, testScope = this) { ldrVm, pidVm, logs, ordinaryLog, _, _, _ ->
+            val gate = CompletableDeferred<Unit>()
+            logs.suspendGate = gate
+            val byRev = mapOf(ordinaryLog to 0)
+            ldrVm.onToolLogsChanged("sig", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+            runCurrent()
+            assertNull(ldrVm.uiState.value.fixedDuty)
+            pidVm.onRunContext(ldrVm.uiState.value.fixedDuty, ldrVm.uiState.value.loggedRevisions)
+            pidVm.onToolLogsChanged("sig", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+            runCurrent()
+            assertTrue(pidVm.uiState.value.showProgress)
+
+            val typed = Map3d(lde, rpm, Array(4) { Array(4) { 37.5 } })
+            pidVm.edit("KFLDRQ2", typed)
+            assertEquals(37.5, pidVm.uiState.value.edited["KFLDRQ2"]?.zAxis?.get(0)?.get(0))
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            pidVm.onRunContext(ldrVm.uiState.value.fixedDuty, ldrVm.uiState.value.loggedRevisions)
+            advanceUntilIdle()
+
+            assertFalse(pidVm.uiState.value.showProgress)
+            assertNotNull(pidVm.uiState.value.optimization)
+            assertEquals(37.5, pidVm.uiState.value.edited["KFLDRQ2"]?.zAxis?.get(0)?.get(0), "typed gain lost when classification arrived")
+        }
+    }
+
+    @Test
+    fun `a typed gain stays when the first draft write happens while the run context is null`(@TempDir tmp: File) = runTest {
+        val r0File = File(tmp, "R0.bin").apply { writeBytes(byteArrayOf(0)) }
+        val r1File = File(tmp, "R1.bin").apply { writeBytes(byteArrayOf(1)) }
+        val car = Car(
+            "s4", "owner", "551M", EcuPlatform.ME7, createdAt = Instant.EPOCH.toString(),
+            revisions = listOf(
+                Revision(0, "Stock", parent = null, binFileName = r0File.name, sourceFileName = r0File.name, createdAt = Instant.EPOCH.toString())
+            )
+        )
+        val sPDef = fakeTableDef("LDRQ0S", "LDRQ0S", "%/100hPa", rows = 1, cols = 1, xUnit = "-", yUnit = "-")
+        val sIDef = fakeTableDef("LDRQ1ST", "LDRQ1ST", "%/100hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val limDef = fakeTableDef("UMDYLDR", "UMDYLDR", "hPa", rows = 1, cols = 1, xUnit = "-", yUnit = "-")
+        val cwDef = fakeTableDef("CWMDAPP", "CWMDAPP", "", rows = 1, cols = 1, xUnit = "", yUnit = "")
+        val tvDef = fakeTableDef("TVLDMX", "TVLDMX", "%", rows = 1, cols = 1, xUnit = "", yUnit = "")
+        val ordinaryTables = listOf(
+            drlDef to drl, imxDef to imx, q2Def to q2,
+            sPDef to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(2.0))),
+            sIDef to Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(0.3, 0.3, 0.3, 0.3))),
+            limDef to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(100.0))),
+            cwDef to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.0))),
+            tvDef to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(95.0)))
+        )
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = ordinaryTables,
+                tableDefinitions = ordinaryTables.map { it.first },
+                binFile = r0File,
+                mapSource = r0File
+            )
+        ).apply {
+            assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to q2)
+            assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drl)
+            assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imx)
+            revisionBins[car.id to 0] = r0File
+            binTables[r0File] = ordinaryTables
+        }
+        val workspace = FakeProjectWorkspaceRepository(
+            ProjectWorkspaceState(
+                openCarId = car.id,
+                binFile = r0File,
+                revisions = listOf(WorkspaceRevisionBin(0, "Stock", false, r0File))
+            )
+        )
+        val draft = Draft(car.id, 1, 0, r1File, Instant.EPOCH)
+        val writer = FakeBinWriteGateway(WriteTarget.ToNewDraft(car.id, parent = 0, number = 1))
+        val ordinaryLog = File(tmp, "ordinary.csv")
+        val logs = FakeLogSessionRepository().apply { nextLdrpidLogs = overshoot }
+        val dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler))
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(dispatchers, cal, binWriter = writer, workspace = workspace, logsFactory = { logs }))
+        )
+        val context = CarContext.forCar(car)
+        val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "ldrpid-draft-null-ctx")
+        try {
+            val session = scope.get<CarSession> { parametersOf(context) }
+            LdrpidViewModel(session).use { ldrVm ->
+                PidGainsViewModel(session).use { pidVm ->
+                    val byRev = mapOf(ordinaryLog to 0)
+                    val gate = CompletableDeferred<Unit>()
+                    logs.suspendGate = gate
+                    ldrVm.onToolLogsChanged("sig", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+                    runCurrent()
+                    assertNull(ldrVm.uiState.value.fixedDuty)
+                    pidVm.onRunContext(ldrVm.uiState.value.fixedDuty, setOf(0))
+                    pidVm.onToolLogsChanged("sig", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = byRev)
+                    runCurrent()
+                    assertTrue(pidVm.uiState.value.showProgress)
+
+                    val typed = Map3d(lde, rpm, Array(4) { Array(4) { 37.5 } })
+                    pidVm.edit("KFLDRQ2", typed)
+
+                    // First draft write lands on R1.bin while runContext is still null and loadedKey is null.
+                    writer.writeTarget = WriteTarget.ToDraft(draft)
+                    cal.revisionBins[car.id to 1] = r1File
+                    cal.binTables[r1File] = ordinaryTables
+                    workspace.updateState {
+                        it.copy(binFile = r1File, openDraft = WorkspaceOpenDraft(1, 0, r1File))
+                    }
+                    cal.updateState {
+                        it.copy(binFile = r1File, mapSource = r1File, firstDraftWrite = FirstDraftWrite(r0File, draft))
+                    }
+                    runCurrent()
+                    assertEquals(37.5, pidVm.uiState.value.edited["KFLDRQ2"]?.zAxis?.get(0)?.get(0), "typed gain lost during first draft write while waiting")
+
+                    gate.complete(Unit)
+                    advanceUntilIdle()
+                    pidVm.onRunContext(ldrVm.uiState.value.fixedDuty, setOf(0))
+                    advanceUntilIdle()
+
+                    assertFalse(pidVm.uiState.value.showProgress)
+                    assertEquals(1, ldrVm.uiState.value.fixedDuty?.revision)
+                    assertEquals(true, ldrVm.uiState.value.fixedDuty?.draft)
+                    assertEquals(37.5, pidVm.uiState.value.edited["KFLDRQ2"]?.zAxis?.get(0)?.get(0), "typed gain lost after first draft write classified")
+                }
+            }
+        } finally {
+            scope.close()
+            koin.close()
+        }
+    }
+
+    @Test
+    fun `selecting another log clears the typed gain on entering the wait`(@TempDir tmp: File) = runTest {
+        runRevisionFilteringScenario(tmp, isFixedDutyRun = false, testScope = this) { ldrVm, pidVm, logs, ordinaryLog, _, unassignedLog, _ ->
+            val firstByRev = mapOf(ordinaryLog to 0)
+            ldrVm.onToolLogsChanged("sig-1", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = firstByRev)
+            advanceUntilIdle()
+            pidVm.onRunContext(ldrVm.uiState.value.fixedDuty, setOf(0))
+            pidVm.onToolLogsChanged("sig-1", listOf(ordinaryLog), "1 log", hasLogs = true, logsByRevision = firstByRev)
+            advanceUntilIdle()
+            assertNotNull(pidVm.uiState.value.optimization)
+
+            val typed = Map3d(lde, rpm, Array(4) { Array(4) { 37.5 } })
+            pidVm.edit("KFLDRQ2", typed)
+            assertEquals(37.5, pidVm.uiState.value.edited["KFLDRQ2"]?.zAxis?.get(0)?.get(0))
+
+            val gate = CompletableDeferred<Unit>()
+            logs.suspendGate = gate
+            val secondByRev = mapOf(ordinaryLog to 0, unassignedLog to 0)
+            pidVm.onRunContext(null)
+            ldrVm.onToolLogsChanged("sig-2", listOf(ordinaryLog, unassignedLog), "2 logs", hasLogs = true, logsByRevision = secondByRev)
+            runCurrent()
+            pidVm.onToolLogsChanged("sig-2", listOf(ordinaryLog, unassignedLog), "2 logs", hasLogs = true, logsByRevision = secondByRev)
+            runCurrent()
+            assertNull(pidVm.uiState.value.edited["KFLDRQ2"], "typed gain should clear when another log is selected")
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            pidVm.onRunContext(ldrVm.uiState.value.fixedDuty, setOf(0))
+            advanceUntilIdle()
+            assertNull(pidVm.uiState.value.edited["KFLDRQ2"])
         }
     }
 }

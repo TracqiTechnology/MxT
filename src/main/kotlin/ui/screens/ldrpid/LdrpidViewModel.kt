@@ -1635,13 +1635,28 @@ class LdrpidViewModel(
                 throw e
             } catch (e: Exception) {
                 if (req.runId != loadRun.get()) return@launch
-                _uiState.update {
-                    it.copy(
-                        consistencyWarning = null,
-                        logDirName = "Error: ${e.message}",
-                        showProgress = false,
-                        fixedDutyLoading = false
-                    )
+                val context = req.source?.let { source ->
+                    try {
+                        withContext(session.dispatchers.io) {
+                            SweepRead(source).context(logRevisions = req.logsByRevision.values.toSet())
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                synchronized(stateLock) {
+                    if (req.runId != loadRun.get()) return@synchronized
+                    _uiState.update { prev ->
+                        val next = if (context != null) prev.withSweepContext(context)
+                        else prev.copy(fixedDutyLoading = false)
+                        next.copy(
+                            consistencyWarning = null,
+                            logDirName = "Error: ${e.message}",
+                            showProgress = false
+                        )
+                    }
                 }
             }
         }

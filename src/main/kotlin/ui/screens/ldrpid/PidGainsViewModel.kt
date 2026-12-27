@@ -297,18 +297,17 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     private var runContext: FixedDutyContext? = null
     private var steadyTickUserChoice: Boolean? = null
     private var loadedKey: LoadKey? = null
+    private var waitingKey: LoadKey? = null
     private var lastHack5120: Boolean? = null
     private var lastOperatingPoints: List<GainFactors.OperatingPoint> = emptyList()
 
     private data class LoadKey(
         val logSignature: String?,
+        val filteredFiles: List<File>,
         val identity: BoostCalibrationIdentity?,
         val kfldimxAxisChoice: Int,
         val holdsOscillationRun: Boolean,
-        val openRevision: Int?,
-        val logsByRevision: Map<File, Int>,
-        val runLogRevisions: Set<Int>,
-        val checkedLogRevisions: Set<Int>?,
+        val oscillationRevision: Int?,
         val hack5120: Boolean
     )
 
@@ -388,7 +387,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     )
                 )
             }
-            prevHolds != nextHolds || revChanged || runsChanged
+            prevHolds != nextHolds || (nextHolds && revChanged) || runsChanged
         }
         if (needsReload) loadIfStale()
     }
@@ -693,6 +692,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         loadRun.incrementAndGet()
         loadJob?.cancel()
         loadedKey = null
+        waitingKey = null
         val defaultGain = steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()
             ?.takeIf { it.isFinite() && it > 0.0 }?.times(steadyPToReal)?.let(::formatGain).orEmpty()
         _uiState.update {
@@ -776,29 +776,74 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             val ctx = runContext
             val holdsOsc = ctx?.holdsOscillationRun == true
             val hack5120 = session.settings.hack5120.value
+            val kfldrl = session.calibration.findMap(CalibrationMapSlot.KFLDRL)
+            val kfldimx = session.calibration.findMap(CalibrationMapSlot.KFLDIMX)?.let { own ->
+                val conflicts = kfldimxAxisConflicts(session.calibration.state.value.tables, own)
+                scaledKfldimx(own, conflicts.getOrNull(kfldimxAxisChoice - 1))
+            }
+            val filteredFiles = filterLogFilesLocked()
+            val canLoadLogs = logSignature != null && kfldrl != null && kfldimx != null && _uiState.value.writeBlockReason == null
+            if (filteredFiles == null && canLoadLogs) {
+                val pendingKey = LoadKey(
+                    logSignature = logSignature,
+                    filteredFiles = emptyList(),
+                    identity = identity,
+                    kfldimxAxisChoice = kfldimxAxisChoice,
+                    holdsOscillationRun = holdsOsc,
+                    oscillationRevision = if (holdsOsc) ctx?.revision else null,
+                    hack5120 = hack5120
+                )
+                val prevBase = waitingKey ?: loadedKey?.copy(filteredFiles = emptyList())
+                val isNewChange = pendingKey != prevBase
+                waitingKey = pendingKey
+                loadRun.incrementAndGet()
+                loadJob?.cancel()
+                lastOperatingPoints = emptyList()
+                _uiState.update {
+                    recomputeDynamic(
+                        it.copy(
+                            optimization = null,
+                            edited = if (!keepEdits && isNewChange) emptyMap() else it.edited,
+                            tracking = emptyList(),
+                            oscillationResult = null,
+                            steadyResult = null,
+                            showProgress = true,
+                            loadError = null,
+                            pendingWrite = null
+                        )
+                    )
+                }
+                return
+            }
+            val resolvedFiles = filteredFiles.orEmpty()
             val key = LoadKey(
                 logSignature = logSignature,
+                filteredFiles = resolvedFiles,
                 identity = identity,
                 kfldimxAxisChoice = kfldimxAxisChoice,
                 holdsOscillationRun = holdsOsc,
-                openRevision = ctx?.revision,
-                logsByRevision = logsByRevision,
-                runLogRevisions = ctx?.runLogRevisions.orEmpty(),
-                checkedLogRevisions = ctx?.checkedLogRevisions,
+                oscillationRevision = if (holdsOsc) ctx?.revision else null,
                 hack5120 = hack5120
             )
-            if (key == loadedKey) return
+            val baseKey = key.copy(filteredFiles = emptyList())
+            val wasWaiting = waitingKey != null
+            val settled = waitingKey == baseKey
+            waitingKey = null
+            val sameKey = key == loadedKey
+            if (sameKey && !wasWaiting) return
+            val sameBaseAsLoaded = loadedKey?.copy(filteredFiles = emptyList()) == baseKey
+            val onlyFilesDiffer = loadedKey != null && sameBaseAsLoaded && !sameKey
+            val preserveEdits = keepEdits || sameKey || (settled && !onlyFilesDiffer)
             loadedKey = key
             val runId = loadRun.incrementAndGet()
             loadJob?.cancel()
             lastOperatingPoints = emptyList()
-            val filteredFiles = filterLogFilesLocked()
             _uiState.update {
                 recomputeDynamic(
                     it.copy(
-                        hasLogs = if (filteredFiles != null) filteredFiles.isNotEmpty() else it.hasLogs,
+                        hasLogs = if (filteredFiles != null) resolvedFiles.isNotEmpty() else it.hasLogs,
                         optimization = null,
-                        edited = if (keepEdits) it.edited else emptyMap(),
+                        edited = if (preserveEdits) it.edited else emptyMap(),
                         tracking = emptyList(),
                         oscillationResult = null,
                         steadyResult = null,
@@ -808,21 +853,11 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     )
                 )
             }
-            val state = _uiState.value
-            val kfldrl = session.calibration.findMap(CalibrationMapSlot.KFLDRL)
-            val kfldimx = session.calibration.findMap(CalibrationMapSlot.KFLDIMX)?.let { own ->
-                val conflicts = kfldimxAxisConflicts(session.calibration.state.value.tables, own)
-                scaledKfldimx(own, conflicts.getOrNull(kfldimxAxisChoice - 1))
-            }
-            if (logSignature == null || kfldrl == null || kfldimx == null || state.writeBlockReason != null) return
-            if (filteredFiles == null) {
-                _uiState.update { it.copy(showProgress = true) }
-                return
-            }
-            if (filteredFiles.isEmpty()) return
+            if (!canLoadLogs || resolvedFiles.isEmpty()) return
             _uiState.update { it.copy(showProgress = true) }
+            val state = _uiState.value
             loadJob = load(
-                runId, filteredFiles, logLabel, state.entries, state.normalizedPidMaps, kfldrl, kfldimx,
+                runId, resolvedFiles, logLabel, state.entries, state.normalizedPidMaps, kfldrl!!, kfldimx!!,
                 holdsOsc, state.steadyMaps, state.oscillationSpec, state.factorState
             )
         }
