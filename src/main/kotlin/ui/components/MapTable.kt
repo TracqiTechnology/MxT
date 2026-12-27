@@ -61,6 +61,7 @@ private val HEADER_HEIGHT = 18.dp
 private val HEADER_WIDTH = 54.dp
 private val TABLE_MAX_HEIGHT = 420.dp
 private val CellOutlineWidth = 1.5.dp
+private val CellSeparatorWidth = 1.dp
 
 internal fun mapTableHeight(rows: Int): Dp = minOf(HEADER_HEIGHT + MxtDimens.sizeCellH * rows, TABLE_MAX_HEIGHT)
 private fun upTo(decimals: Int) = DecimalFormat("#." + "#".repeat(decimals), DecimalFormatSymbols(Locale.ROOT))
@@ -174,7 +175,8 @@ fun MapTable(
         }
         val headerWidth = columnLabels.maxOfOrNull { measurer.measure(it, headerStyle, maxLines = 1).size.width } ?: 0
         val measuredWidth = with(density) { maxOf(dataWidth, headerWidth).toDp() }
-        maxOf(MxtDimens.sizeCellW, measuredWidth + MxtDimens.space2)
+        // Give the displayed text one separator's width on each side.
+        maxOf(MxtDimens.sizeCellW, measuredWidth + CellSeparatorWidth * 2)
     }
 
     val clipboardManager = LocalClipboardManager.current
@@ -491,7 +493,7 @@ fun MapTable(
                                                 drawCellOutline(colors.cellChanged, dashInset, dashed = true)
                                             }
                                         }
-                                        .border(1.dp, colors.bg)
+                                        .border(CellSeparatorWidth, colors.bg)
                                         .then(
                                             if (isSelected) Modifier.border(2.dp, selectedRing) else Modifier
                                         )
