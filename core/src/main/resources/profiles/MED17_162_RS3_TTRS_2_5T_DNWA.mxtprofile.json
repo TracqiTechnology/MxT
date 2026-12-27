@@ -250,9 +250,27 @@
         "TRANSIENT_COMP_MASS_HEADER": "rkukg_w",
         "CONTROLLER_HELD_MIN_HEADER": "B_lamsmn",
         "CONTROLLER_HELD_STRATEGY_HEADER": "B_lrmsbs",
+        "FUEL_BLEND_HEADER": "blendfuel",
+        "IGNITION_BLEND_HEADER": "blendignition",
+        "LOAD_BLEND_HEADER": "blendload",
+        "INTAKE_CAM_FACTOR_HEADER": "fwnwe",
+        "EXHAUST_CAM_FACTOR_HEADER": "fwnwa",
+        "FLAP_FACTOR_HEADER": "flb_w",
+        "VALVE_LIFT_STATE_HEADER": "Ign_bVlvLExNxtIAs",
+        "STFT_PERCENT_HEADER": "stft_pct",
+        "LTFT_PERCENT_HEADER": "ltft_pct",
         "SOURCE_FILE_INDEX_HEADER": "mxt_source_file",
         "LTFT_FROM_LONGFT_HEADER": "mxt_ltft_longft1",
-        "RKA_LOGGED_HEADER": "mxt_rka_logged"
+        "RKA_LOGGED_HEADER": "mxt_rka_logged",
+        "ROW_MAP_SWITCH_HEADER": "mxt_row_mapswitch",
+        "ROW_ETHANOL_HEADER": "mxt_row_ethanol",
+        "ROW_FUEL_BLEND_HEADER": "mxt_row_blendfuel",
+        "ROW_IGNITION_BLEND_HEADER": "mxt_row_blendignition",
+        "ROW_LOAD_BLEND_HEADER": "mxt_row_blendload",
+        "ROW_INTAKE_CAM_FACTOR_HEADER": "mxt_row_fwnwe",
+        "ROW_EXHAUST_CAM_FACTOR_HEADER": "mxt_row_fwnwa",
+        "ROW_FLAP_FACTOR_HEADER": "mxt_row_flb",
+        "ROW_VALVE_LIFT_STATE_HEADER": "mxt_row_valvelift"
     },
     "multiMapDefinitions": {
         "KFZW_SWITCH": [
