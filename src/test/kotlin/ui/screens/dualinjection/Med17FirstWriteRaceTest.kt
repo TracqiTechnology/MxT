@@ -9,10 +9,17 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarContext
+import di.LocalCarSession
 import di.ProvideCarScope
 import di.rememberDualInjectionViewModel
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
+import domain.session.CarSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import support.GatedDispatchers
@@ -22,6 +29,7 @@ import support.TestCarFixture
 import support.WorkGate
 import ui.theme.MxTTheme
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
@@ -49,10 +57,12 @@ class Med17FirstWriteRaceTest {
             try {
                 runDesktopComposeUiTest(width = 1100, height = 800) {
                     lateinit var vm: DualInjectionViewModel
+                    lateinit var session: CarSession
                     setContent {
                         MxTTheme {
                             fixture.ProvideKoin {
                                 ProvideCarScope(CarContext.forCar(requireNotNull(fixture.openCar)), "injector-first-write-race") {
+                                    session = requireNotNull(LocalCarSession.current)
                                     vm = rememberDualInjectionViewModel()
                                     Med17InjectorsScreen(initialView = Med17InjectorsView.DIRECT_INJECTOR, viewModel = vm)
                                 }
@@ -63,24 +73,39 @@ class Med17FirstWriteRaceTest {
                     waitUntil(timeoutMillis = 10_000) {
                         onAllNodes(write and isEnabled()).fetchSemanticsNodes().size == 1
                     }
-                    gate.holdOnly {
-                        onNode(write).performClick()
-                        waitForIdle()
+                    val observed = CopyOnWriteArrayList<BinWriteOutcome>()
+                    val observer = CoroutineScope(Dispatchers.Unconfined)
+                    observer.launch(start = CoroutineStart.UNDISPATCHED) {
+                        vm.uiState.collect { it.direct.writeOutcome?.let(observed::add) }
                     }
-                    onNode(write).assertIsNotEnabled()
+                    try {
+                        gate.holdOnly {
+                            onNode(write).performClick()
+                            waitForIdle()
+                        }
+                        onNode(write).assertIsNotEnabled()
 
-                    val competing = fixture.openDraft()
-                    fixture.awaitCalibrationState { !it.isReading && !it.isRereadPending && it.mapSource == competing.binFile }
-                    gate.release()
-                    gate.awaitQuiescent()
-                    waitUntil(timeoutMillis = 10_000) { vm.uiState.value.direct.writeOutcome != null }
+                        val competing = fixture.openDraft()
+                        waitUntil(timeoutMillis = 10_000) {
+                            val calibration = session.calibration.state.value
+                            !calibration.isReading && !calibration.isRereadPending &&
+                                calibration.mapSource?.canonicalFile == competing.binFile.canonicalFile &&
+                                vm.uiState.value.canWriteDirectKrkte
+                        }
+                        gate.release()
+                        gate.awaitQuiescent()
+                        waitForIdle()
 
-                    assertEquals(
-                        BinWriteOutcome.Error("The draft changed while the question was open. Nothing was written."),
-                        vm.uiState.value.direct.writeOutcome,
-                    )
-                    assertContentEquals(before, competing.binFile.readBytes())
-                    assertContentEquals(before, stock.readBytes())
+                        assertContentEquals(before, competing.binFile.readBytes())
+                        assertContentEquals(before, stock.readBytes())
+                        assertEquals(
+                            BinWriteOutcome.Error("The draft changed while the question was open. Nothing was written."),
+                            observed.lastOrNull(),
+                            "After releasing the copy: ${gate.events.joinToString()}; outcomes: $observed",
+                        )
+                    } finally {
+                        observer.cancel()
+                    }
                 }
             } finally {
                 gate.release()
