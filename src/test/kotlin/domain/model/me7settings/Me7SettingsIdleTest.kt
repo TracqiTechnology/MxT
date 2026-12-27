@@ -7,7 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** NLLM at 0x19A7C and NFSM at 0x19A58 of the public 8D0907551M-0002 BIN: six bytes each, 10 rpm. */
-class Me7IdleTest {
+class Me7SettingsIdleTest {
     private val definitions = Me7SettingsFixture.xdf2017
 
     private fun snapshot(definitions: List<TableDefinition> = this.definitions) =

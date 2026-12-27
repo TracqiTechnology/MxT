@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
  * Expected bytes are derived by hand from the public 8D0907551M-0002 BIN: engine speeds are u16 little-endian at
  * 0.25 rpm, KFTSRL is 9 x 10 bytes at 0x1A474 (0.1 ms) under an rpm axis at 0x1A461 (40 rpm).
  */
-class Me7RevLimitTest {
+class Me7SettingsRevLimitTest {
     private val definitions = Me7SettingsFixture.xdf
 
     private class Written(val plan: RevLimitPlan, val before: ByteArray, val bin: File, val names: List<String>) {

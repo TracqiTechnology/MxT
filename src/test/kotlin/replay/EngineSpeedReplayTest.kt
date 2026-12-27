@@ -201,6 +201,27 @@ class EngineSpeedReplayTest : ReplayTestBase() {
     }
 
     @Test
+    fun `curves on different temperature axes are shown apart, with a warning`() {
+        val text = xdf.readText(Charsets.ISO_8859_1)
+        val nfsm = text.indexOf("<title>NFSM</title>")
+        val address = text.indexOf("mmedaddress=\"0x18303\"", nfsm)
+        val moved = File.createTempFile("own-axis-", ".xdf").apply { deleteOnExit() }
+        moved.writeText(
+            text.replaceRange(address, address + "mmedaddress=\"0x18303\"".length, "mmedaddress=\"0x18304\""),
+            Charsets.ISO_8859_1,
+        )
+        LogsCar.install(EcuPlatform.ME7, bin, moved).use {
+            runReplayUiTest(size = Size(1440f, 1000f), testTimeout = 5.minutes, paint = true) {
+                showCarApp(FakeFileChooser(), NavigationState())
+                openStep(CalibrationStepId.IDLE)
+                await("the warning", "Temperature axes differ")
+                onNodeWithTag("idle-axes-differ").assertIsDisplayed()
+                save("idle-axes-differ")
+            }
+        }
+    }
+
+    @Test
     fun `other families have no Engine Speed entry`() {
         LogsCar.install(EcuPlatform.MOTRONIC, File("example/motronic/06A906018CG.bin"), File("example/motronic/06A906018CG.xdf")).use {
             runReplayUiTest(size = Size(1440f, 1000f), testTimeout = 5.minutes) {
