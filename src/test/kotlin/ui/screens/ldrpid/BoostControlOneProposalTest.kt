@@ -39,6 +39,7 @@ import kotlinx.serialization.json.add
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
+import support.PrivateTestData
 import ui.screens.signalchain.StepWrite
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -416,8 +417,10 @@ class BoostControlOneProposalTest {
         assertTrue(it["ok"]!!.jsonPrimitive.boolean, "$tool: $it")
     }
 
+    /** The MED17 car is private: without its files the test is skipped, or fails where CI requires them. */
     private fun fixture(path: String): File =
-        File(System.getProperty("user.dir"), path).also { assertTrue(it.isFile, "missing $path") }
+        if (path.startsWith("example/med17/")) PrivateTestData.file(path)
+        else File(System.getProperty("user.dir"), path).also { assertTrue(it.isFile, "missing $path") }
 
     private companion object {
         const val CAR = "Boost car"
