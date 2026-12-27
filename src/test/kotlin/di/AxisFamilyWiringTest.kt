@@ -178,4 +178,69 @@ class AxisFamilyWiringTest {
         assertEquals(ignitionAfter + ignitionAfter, written.after.values(0x240, 16))
         written.assertOnlyChanged(0x200, 0x220, 0x240, 0x400)
     }
+
+    @Test
+    fun `switching calibration strategy on an open car rebuilds axis families without re-reading the file`() {
+        val binFile = File(tmp, "switch-ds1.bin").apply { writeBytes(bin(copies = false)) }
+        val ds1 = xdf("switch-ds1.xdf", table(stockName, 0x200), table(switchName, 0x400))
+        TestCarFixture.unconfined(File(tmp, "store-ds1-to-oem")).use { fixture ->
+            val opened = fixture.openCar(
+                family = EcuPlatform.MED17, bin = binFile, xdf = ds1, openDraft = true,
+                setup = CarSetup(calibrationStrategy = CalibrationStrategy.DS1),
+            )
+            val ds1State = fixture.awaitCalibrationState { state ->
+                state.tableDefinitions.any { it.tableName == switchName }
+            }
+            val xAxis = ds1State.tableDefinitions.single { it.tableName == stockName }.xAxis!!
+            assertEquals(
+                listOf(0x200, 0x400),
+                ds1State.axisFamilies.on(xAxis).maps.map { it.definition.zAxis.address }.sorted(),
+            )
+
+            fixture.controller.setCalibrationStrategy(opened.car.id, CalibrationStrategy.OEM)
+            val oemState = fixture.awaitCalibrationState { state -> state.excludedDefinitions.isNotEmpty() }
+            assertEquals(listOf(0x200), oemState.axisFamilies.on(xAxis).maps.map { it.definition.zAxis.address })
+        }
+
+        val copyBin = File(tmp, "switch-oem.bin").apply { writeBytes(bin(copies = true)) }
+        val stock = xdf("switch-stock.xdf", table(stockName, 0x200))
+        TestCarFixture.unconfined(File(tmp, "store-oem-to-ds1")).use { fixture ->
+            val opened = fixture.openCar(
+                family = EcuPlatform.MED17, bin = copyBin, xdf = stock, openDraft = true,
+                setup = CarSetup(calibrationStrategy = CalibrationStrategy.OEM),
+            )
+            fixture.controller.addDefinition(opened.car.id, CarDefinitions(xdf = ds1.absolutePath))
+            val oemState = fixture.awaitCalibrationState { state ->
+                val kfzw = state.tableDefinitions.firstOrNull { it.tableName == stockName }
+                kfzw != null && state.axisFamilies.on(kfzw.xAxis!!).leftOut.size == 3
+            }
+            val xAxis = oemState.tableDefinitions.single { it.tableName == stockName }.xAxis!!
+            assertEquals(listOf(0x200), oemState.axisFamilies.on(xAxis).maps.map { it.definition.zAxis.address })
+
+            fixture.controller.setCalibrationStrategy(opened.car.id, CalibrationStrategy.DS1)
+            val switched = fixture.calibration.state.value
+            assertEquals(
+                listOf(0x200, 0x220, 0x240, 0x400),
+                switched.axisFamilies.on(xAxis).maps.map { it.definition.zAxis.address }.sorted(),
+            )
+
+            val car = requireNotNull(fixture.openCar)
+            val spec = requireNotNull(CarContext.forCar(car).module.workflow.range)
+            val axis = RangeAxes.find(spec, switched.tableDefinitions, switched.tables, switched.axisFamilies)
+                .single { it.id == "ignition-load" }
+            val plan = RangeWritePlanner.plan(
+                listOf(axis),
+                mapOf(axis.id to mapOf(axis.storages.single().key to stretched.map { it.toDouble() })),
+                switched,
+                fixture.binWriter,
+            )
+            assertNull(plan.refusal)
+            assertIs<BinWriteOutcome.Success>(fixture.binWriter.writeBatchToDraft(plan.batch))
+            val after = requireNotNull(opened.draft).binFile.readBytes()
+            assertEquals(ignitionAfter + ignitionAfter, after.values(0x200, 16))
+            assertEquals(betweenAfter + betweenAfter, after.values(0x220, 16))
+            assertEquals(ignitionAfter + ignitionAfter, after.values(0x240, 16))
+            assertEquals(betweenAfter + betweenAfter, after.values(0x400, 16))
+        }
+    }
 }
