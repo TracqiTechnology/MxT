@@ -3,6 +3,7 @@ package ecu.api
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.pidgains.OscillationSpec
 import domain.model.range.RangeSpec
 
 /**
@@ -153,6 +154,9 @@ interface EcuWorkflowDescriptor {
      * (`domain.model.sharedaxis.AxisFamilies` finds them by their bytes). Null where no platform rule says so.
      */
     val unlistedCopiesOf: ((TableDefinition) -> Boolean)? get() = null
+
+    /** Steady-state oscillation run symbols and sample time, or null when not grounded for this family. */
+    val oscillationRun: OscillationSpec? get() = null
 
     /** False hides a listed step for this file (e.g., PFI Share without port injection). Default true. */
     fun offersStep(step: CalibrationStepId, tables: List<Pair<TableDefinition, Map3d>>): Boolean = true

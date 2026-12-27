@@ -15162,7 +15162,7 @@
       "file": "2025-01-21_16.24.32_log(1).csv",
       "fuelTrim": {
         "activeMapSwitch": 2,
-        "binsRejected": 5,
+        "binsRejected": 8,
         "binsWithData": 18,
         "corrections": [
           [
@@ -15253,24 +15253,8 @@
             0.0,
             6.132046496357,
             6.712097503942,
-            7.813999351914,
-            8.184250655072,
+            7.699634307062,
             0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          [
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            8.001730047524,
-            7.436814964417,
             0.0,
             0.0,
             0.0,
@@ -15286,9 +15270,25 @@
             0.0,
             0.0,
             0.0,
-            5.760054235378,
-            4.89916037415,
-            3.09216652887,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            5.637755470604,
+            4.502638638329,
+            0.0,
             0.0,
             0.0,
             0.0
@@ -15303,7 +15303,7 @@
             0.0,
             0.0,
             0.0,
-            4.084497420209,
+            3.463676991197,
             0.0,
             0.0,
             0.0,
@@ -16096,24 +16096,24 @@
             {
               "additiveSuspect": false,
               "correction": 0.0,
-              "effectiveWeight": 1.497978,
-              "mean": 7.624632739029,
+              "effectiveWeight": 1.3698,
+              "mean": 7.609159963545,
               "outlierDownweighted": 0,
               "reason": "insufficient effective samples",
               "rejected": true,
-              "sampleCount": 24,
-              "stdDev": 0.157195305029
+              "sampleCount": 22,
+              "stdDev": 0.155487208732
             },
             {
               "additiveSuspect": false,
               "correction": 0.0,
-              "effectiveWeight": 0.038584,
-              "mean": 7.808580016132,
+              "effectiveWeight": 0.024762,
+              "mean": 7.811927758803,
               "outlierDownweighted": 0,
               "reason": "insufficient effective samples",
               "rejected": true,
-              "sampleCount": 6,
-              "stdDev": 0.024168110734
+              "sampleCount": 4,
+              "stdDev": 0.024410623856
             },
             {
               "additiveSuspect": false,
@@ -16251,25 +16251,25 @@
             },
             {
               "additiveSuspect": false,
-              "correction": 7.813999351914,
-              "effectiveWeight": 17.951211,
-              "mean": 7.813999351914,
+              "correction": 7.699634307062,
+              "effectiveWeight": 12.211078,
+              "mean": 7.699634307062,
               "outlierDownweighted": 0,
               "reason": null,
               "rejected": false,
-              "sampleCount": 39,
-              "stdDev": 0.279992254646
+              "sampleCount": 25,
+              "stdDev": 0.221204677136
             },
             {
               "additiveSuspect": false,
-              "correction": 8.184250655072,
-              "effectiveWeight": 4.434227,
-              "mean": 8.184250655072,
+              "correction": 0.0,
+              "effectiveWeight": 1.33336,
+              "mean": 8.083359023906,
               "outlierDownweighted": 0,
-              "reason": null,
-              "rejected": false,
-              "sampleCount": 21,
-              "stdDev": 0.219523258631
+              "reason": "insufficient effective samples",
+              "rejected": true,
+              "sampleCount": 7,
+              "stdDev": 0.241353197722
             },
             {
               "additiveSuspect": false,
@@ -16407,36 +16407,36 @@
             },
             {
               "additiveSuspect": false,
-              "correction": 8.001730047524,
-              "effectiveWeight": 3.730445,
-              "mean": 8.001730047524,
+              "correction": 0.0,
+              "effectiveWeight": 0.723569,
+              "mean": 7.602210768239,
               "outlierDownweighted": 0,
-              "reason": null,
-              "rejected": false,
-              "sampleCount": 24,
-              "stdDev": 0.504150331701
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 7.436814964417,
-              "effectiveWeight": 10.115581,
-              "mean": 7.436814964417,
-              "outlierDownweighted": 0,
-              "reason": null,
-              "rejected": false,
-              "sampleCount": 36,
-              "stdDev": 0.895116223959
+              "reason": "insufficient effective samples",
+              "rejected": true,
+              "sampleCount": 6,
+              "stdDev": 0.631846197102
             },
             {
               "additiveSuspect": false,
               "correction": 0.0,
-              "effectiveWeight": 1.189974,
-              "mean": 6.19806263388,
+              "effectiveWeight": 2.999185,
+              "mean": 6.780134255145,
               "outlierDownweighted": 0,
               "reason": "insufficient effective samples",
               "rejected": true,
               "sampleCount": 12,
-              "stdDev": 0.264749277364
+              "stdDev": 0.71295053714
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.635246,
+              "mean": 6.21344086209,
+              "outlierDownweighted": 0,
+              "reason": "insufficient effective samples",
+              "rejected": true,
+              "sampleCount": 6,
+              "stdDev": 0.235414639407
             },
             {
               "additiveSuspect": false,
@@ -16564,202 +16564,202 @@
             {
               "additiveSuspect": false,
               "correction": 0.0,
-              "effectiveWeight": 0.917366,
-              "mean": 7.286897451176,
+              "effectiveWeight": 0.366553,
+              "mean": 7.076145351163,
               "outlierDownweighted": 0,
               "reason": "insufficient effective samples",
               "rejected": true,
-              "sampleCount": 9,
-              "stdDev": 0.363884960951
+              "sampleCount": 3,
+              "stdDev": 0.285128664482
             },
             {
               "additiveSuspect": false,
-              "correction": 5.760054235378,
-              "effectiveWeight": 19.07792,
-              "mean": 5.760054235378,
+              "correction": 5.637755470604,
+              "effectiveWeight": 10.496676,
+              "mean": 5.637755470604,
               "outlierDownweighted": 0,
               "reason": null,
               "rejected": false,
-              "sampleCount": 47,
-              "stdDev": 0.70805688646
+              "sampleCount": 21,
+              "stdDev": 0.597478070833
             },
             {
               "additiveSuspect": false,
-              "correction": 4.89916037415,
-              "effectiveWeight": 22.6407325,
-              "mean": 4.89916037415,
+              "correction": 4.502638638329,
+              "effectiveWeight": 9.2650675,
+              "mean": 4.502638638329,
               "outlierDownweighted": 0,
               "reason": null,
               "rejected": false,
-              "sampleCount": 96,
-              "stdDev": 1.244190216652
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 3.09216652887,
-              "effectiveWeight": 6.5769815,
-              "mean": 3.09216652887,
-              "outlierDownweighted": 0,
-              "reason": null,
-              "rejected": false,
-              "sampleCount": 58,
-              "stdDev": 1.017489573536
+              "sampleCount": 50,
+              "stdDev": 1.326183710436
             },
             {
               "additiveSuspect": false,
               "correction": 0.0,
-              "effectiveWeight": 0.0,
-              "mean": 0.0,
-              "outlierDownweighted": 0,
-              "reason": "no samples",
-              "rejected": true,
-              "sampleCount": 0,
-              "stdDev": 0.0
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 0.0,
-              "mean": 0.0,
-              "outlierDownweighted": 0,
-              "reason": "no samples",
-              "rejected": true,
-              "sampleCount": 0,
-              "stdDev": 0.0
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 0.0,
-              "mean": 0.0,
-              "outlierDownweighted": 0,
-              "reason": "no samples",
-              "rejected": true,
-              "sampleCount": 0,
-              "stdDev": 0.0
-            }
-          ],
-          [
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 0.0,
-              "mean": 0.0,
-              "outlierDownweighted": 0,
-              "reason": "no samples",
-              "rejected": true,
-              "sampleCount": 0,
-              "stdDev": 0.0
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 0.0,
-              "mean": 0.0,
-              "outlierDownweighted": 0,
-              "reason": "no samples",
-              "rejected": true,
-              "sampleCount": 0,
-              "stdDev": 0.0
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 0.0,
-              "mean": 0.0,
-              "outlierDownweighted": 0,
-              "reason": "no samples",
-              "rejected": true,
-              "sampleCount": 0,
-              "stdDev": 0.0
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 0.0,
-              "mean": 0.0,
-              "outlierDownweighted": 0,
-              "reason": "no samples",
-              "rejected": true,
-              "sampleCount": 0,
-              "stdDev": 0.0
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 0.0,
-              "mean": 0.0,
-              "outlierDownweighted": 0,
-              "reason": "no samples",
-              "rejected": true,
-              "sampleCount": 0,
-              "stdDev": 0.0
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 0.0,
-              "mean": 0.0,
-              "outlierDownweighted": 0,
-              "reason": "no samples",
-              "rejected": true,
-              "sampleCount": 0,
-              "stdDev": 0.0
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 0.0,
-              "mean": 0.0,
-              "outlierDownweighted": 0,
-              "reason": "no samples",
-              "rejected": true,
-              "sampleCount": 0,
-              "stdDev": 0.0
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 0.0,
-              "mean": 0.0,
-              "outlierDownweighted": 0,
-              "reason": "no samples",
-              "rejected": true,
-              "sampleCount": 0,
-              "stdDev": 0.0
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 1.770688,
-              "mean": 5.614703317758,
-              "outlierDownweighted": 0,
-              "reason": "insufficient effective samples",
-              "rejected": true,
-              "sampleCount": 26,
-              "stdDev": 0.377582742007
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 4.084497420209,
-              "effectiveWeight": 24.2942935,
-              "mean": 4.084497420209,
-              "outlierDownweighted": 0,
-              "reason": null,
-              "rejected": false,
-              "sampleCount": 84,
-              "stdDev": 1.497970623269
-            },
-            {
-              "additiveSuspect": false,
-              "correction": 0.0,
-              "effectiveWeight": 20.3290185,
-              "mean": 2.748284640418,
+              "effectiveWeight": 3.8167035,
+              "mean": 2.875130621048,
               "outlierDownweighted": 0,
               "reason": "within threshold",
               "rejected": false,
-              "sampleCount": 58,
-              "stdDev": 0.627804191339
+              "sampleCount": 32,
+              "stdDev": 0.773752672573
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
+              "outlierDownweighted": 0,
+              "reason": "no samples",
+              "rejected": true,
+              "sampleCount": 0,
+              "stdDev": 0.0
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
+              "outlierDownweighted": 0,
+              "reason": "no samples",
+              "rejected": true,
+              "sampleCount": 0,
+              "stdDev": 0.0
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
+              "outlierDownweighted": 0,
+              "reason": "no samples",
+              "rejected": true,
+              "sampleCount": 0,
+              "stdDev": 0.0
+            }
+          ],
+          [
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
+              "outlierDownweighted": 0,
+              "reason": "no samples",
+              "rejected": true,
+              "sampleCount": 0,
+              "stdDev": 0.0
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
+              "outlierDownweighted": 0,
+              "reason": "no samples",
+              "rejected": true,
+              "sampleCount": 0,
+              "stdDev": 0.0
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
+              "outlierDownweighted": 0,
+              "reason": "no samples",
+              "rejected": true,
+              "sampleCount": 0,
+              "stdDev": 0.0
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
+              "outlierDownweighted": 0,
+              "reason": "no samples",
+              "rejected": true,
+              "sampleCount": 0,
+              "stdDev": 0.0
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
+              "outlierDownweighted": 0,
+              "reason": "no samples",
+              "rejected": true,
+              "sampleCount": 0,
+              "stdDev": 0.0
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
+              "outlierDownweighted": 0,
+              "reason": "no samples",
+              "rejected": true,
+              "sampleCount": 0,
+              "stdDev": 0.0
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
+              "outlierDownweighted": 0,
+              "reason": "no samples",
+              "rejected": true,
+              "sampleCount": 0,
+              "stdDev": 0.0
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
+              "outlierDownweighted": 0,
+              "reason": "no samples",
+              "rejected": true,
+              "sampleCount": 0,
+              "stdDev": 0.0
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 0.645017,
+              "mean": 5.426709235236,
+              "outlierDownweighted": 0,
+              "reason": "insufficient effective samples",
+              "rejected": true,
+              "sampleCount": 12,
+              "stdDev": 0.308140580185
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 3.463676991197,
+              "effectiveWeight": 11.3016865,
+              "mean": 3.463676991197,
+              "outlierDownweighted": 0,
+              "reason": null,
+              "rejected": false,
+              "sampleCount": 44,
+              "stdDev": 1.281446696983
+            },
+            {
+              "additiveSuspect": false,
+              "correction": 0.0,
+              "effectiveWeight": 13.3762965,
+              "mean": 2.686098603623,
+              "outlierDownweighted": 0,
+              "reason": "within threshold",
+              "rejected": false,
+              "sampleCount": 32,
+              "stdDev": 0.487060577917
             },
             {
               "additiveSuspect": false,
@@ -17653,7 +17653,7 @@
             "channelPresent": true,
             "channelUsed": "nmot_w",
             "label": "RPM transient",
-            "samplesRemoved": 0
+            "samplesRemoved": 66
           },
           {
             "channelPresent": true,
@@ -17705,7 +17705,7 @@
         ],
         "samplesFilteredOut": 731,
         "totalSamplesProcessed": 949,
-        "transientFilteredOut": 0
+        "transientFilteredOut": 66
       },
       "ldrpid": {
         "diagnostics": [

@@ -3,6 +3,7 @@ package ecu.med17
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.pidgains.OscillationSpec
 import domain.model.range.RangeSpec
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
@@ -102,6 +103,19 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val range: RangeSpec get() = Med17Range.spec
     override val unlistedCopiesOf: (TableDefinition) -> Boolean = Med17Range::isIgnition
+
+    // MED17 Funktionsrahmen lines 108847-108849 (gain factors), 108931 (T0 = 0.05 s), 109521-109523 (limiter), 143148 (fho = pu_w / 1013 hPa)
+    override val oscillationRun = OscillationSpec(
+        steadyP = "LDRQ0ST",
+        steadyI = "LDRQ1ST",
+        limiters = listOf("KLUMDYLDRL", "KLUMDYLDRR"),
+        sampleTimeSec = 0.05,
+        gainFactors = domain.model.pidgains.GainFactorSpec(
+            pGear = "KLLDRQ0GANG", pAltitude = "KFLDRQ0H",
+            iGear = "KLLDRQ1GANG", iAltitude = "KFLDRQ1H",
+            dGear = "KLLDRQ2GANG", dAltitude = "KFLDRQ2H"
+        )
+    )
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/med17-calibration-guide.md" + when (step) {
         CalibrationStepId.RANGE -> "#range-stretch-the-axes-the-logs-run-past"

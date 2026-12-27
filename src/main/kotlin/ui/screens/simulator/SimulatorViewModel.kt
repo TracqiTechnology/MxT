@@ -110,7 +110,8 @@ private data class SimulationRunKey(
     val injRatioText: String,
     val targetLoadText: String,
     val selectedGear: Int,
-    val ds1MapSwitchLabel: String
+    val ds1MapSwitchLabel: String,
+    val feedForward: Boolean
 )
 
 /**
@@ -162,6 +163,9 @@ class SimulatorViewModel(
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.primaryFuelingSettings.collect { recomputeAndMaybeSimulate() }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.feedForward.collect { recomputeAndMaybeSimulate() }
         }
     }
 
@@ -241,6 +245,7 @@ class SimulatorViewModel(
         val cal = session.calibration.state.value
         val profileVersion = session.settings.profileVersion.value
         val primaryFueling = session.settings.primaryFuelingSettings.value
+        val feedForward = session.settings.feedForward.value
         val platform = ws.openCarFamily ?: session.context.family
         val hack5120 = if (ws.hasOpenCar) ws.openCarHack5120 else session.settings.hack5120.value
 
@@ -340,7 +345,8 @@ class SimulatorViewModel(
                 injRatioText = nextInjRatioText,
                 targetLoadText = nextTargetLoadText,
                 selectedGear = requestGear,
-                ds1MapSwitchLabel = requestDs1Key
+                ds1MapSwitchLabel = requestDs1Key,
+                feedForward = feedForward
             )
 
             val shouldLaunch = toolLogsReady && runKey != lastRunKey
@@ -373,7 +379,8 @@ class SimulatorViewModel(
                     ds1SwitchAutoDetect = !ds1SwitchCustomized,
                     selectedMaps = session.calibration.selectedMapAssignments(),
                     revisionBins = ws.revisions.filter { it.hasOpenDefinition }
-                        .mapNotNull { rev -> binChoices.firstOrNull { it.id == "rev-${rev.number}" }?.let { rev.number to it } }.toMap()
+                        .mapNotNull { rev -> binChoices.firstOrNull { it.id == "rev-${rev.number}" }?.let { rev.number to it } }.toMap(),
+                    feedForward = feedForward
                 )
                 val isDraftAgainstParent = ws.openDraft?.let {
                     candChoice?.id == "draft-${it.number}" && baseChoice?.id == "rev-${it.parent}"

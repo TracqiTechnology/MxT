@@ -1,5 +1,6 @@
 package domain.model.ldrpid
 
+import data.parser.xdf.TableDefinition
 import data.project.revLabel
 import kotlin.math.roundToInt
 
@@ -13,22 +14,33 @@ object FixedDutyRevision {
         val base: Snapshot?,
         val heldDuty: Int?,
         val retainedCutDuty: Int?,
-        val refusal: String? = null
+        val refusal: String? = null,
+        val oscillationBase: Snapshot? = null
     ) {
         /** A retained cut from a run overwritten in the same draft has no recoverable duty. */
         val retainedCut: Boolean get() = retainedCutDuty != null
+        val holdsOscillationRun: Boolean get() = oscillationBase != null
 
         fun caution(revision: Int): String? = when {
             heldDuty != null -> "${revLabel(revision)} holds a $heldDuty % run."
             retainedCutDuty == UNKNOWN_RUN_DUTY -> "${revLabel(revision)} still has a run's overboost cut."
             retainedCutDuty != null -> "${revLabel(revision)} still has the $retainedCutDuty % run's overboost cut."
+            oscillationBase != null -> "${revLabel(revision)} holds an oscillation run."
             else -> null
         }
     }
 
     private const val UNKNOWN_RUN_DUTY = -1
 
-    fun resolve(open: Snapshot, draft: Boolean, read: (Int) -> Snapshot?): Resolution {
+    fun resolve(open: Snapshot, draft: Boolean, read: (Int) -> Snapshot?): Resolution =
+        resolve(open, draft, read) { null }
+
+    fun resolve(
+        open: Snapshot,
+        draft: Boolean,
+        read: (Int) -> Snapshot?,
+        limiterMax: (TableDefinition) -> Double?
+    ): Resolution {
         val line = mutableListOf(open)
         val seen = mutableSetOf(open.number)
         var current = open
@@ -42,6 +54,8 @@ object FixedDutyRevision {
         var base = current
         var latestRun: Pair<Snapshot, Snapshot>? = null
         var sawNonFlat = current.duty == null
+        var sawNonZeroSteadyI = current.maps.steadyGains?.hasNonZeroSteadyI() == true
+        var oscillationBase: Snapshot? = null
         val earlier = mutableListOf(current)
         var resolution = Resolution(base, null, null)
         for (revision in line.asReversed().drop(1)) {
@@ -53,20 +67,28 @@ object FixedDutyRevision {
                 cut != run.second.maps.cut?.table?.second
             val draftCutRaised = draft && revision === open && duty == null &&
                 cutHigher(revision, base) && cutHigher(revision, earlier.last()) && matchesRunFloor(revision, base)
+            val steadyGains = revision.maps.steadyGains
+            val oscRun = steadyGains?.looksLikeOscillationRun(limiterMax) == true && sawNonZeroSteadyI
+            if (oscRun) {
+                if (oscillationBase == null) oscillationBase = earlier.last()
+            } else {
+                oscillationBase = null
+                if (steadyGains?.hasNonZeroSteadyI() == true) sawNonZeroSteadyI = true
+            }
             resolution = when {
                 flatRun -> {
                     latestRun = revision to base
-                    Resolution(base, duty, null)
+                    Resolution(base, duty, null, oscillationBase = oscillationBase)
                 }
                 retainsEarlierCut -> {
                     val (held, runBase) = requireNotNull(run)
                     base = runBase
-                    Resolution(runBase, null, held.duty)
+                    Resolution(runBase, null, held.duty, oscillationBase = oscillationBase)
                 }
-                draftCutRaised -> Resolution(base, null, UNKNOWN_RUN_DUTY)
+                draftCutRaised -> Resolution(base, null, UNKNOWN_RUN_DUTY, oscillationBase = oscillationBase)
                 else -> {
                     base = revision
-                    Resolution(base, null, null)
+                    Resolution(base, null, null, oscillationBase = oscillationBase)
                 }
             }
             if (duty == null) sawNonFlat = true

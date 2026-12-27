@@ -91,7 +91,10 @@ internal object AgentSimulationAndExportService {
                     ethanolPctOverride = args.dbl("ethanol_pct"),
                 )
 
-                val cmp = ClosedLoopEngineSimulator.compareBins(plant, baseSnap, candSnap, cond)
+                val cmp = ClosedLoopEngineSimulator.compareBins(
+                    plant, baseSnap, candSnap, cond,
+                    feedForward = engine.activeCar()?.setup?.feedForward == true
+                )
                 okObj {
                     put("mode", "closed_loop_plant_50hz")
                     put("platform", engine.platform.name)
