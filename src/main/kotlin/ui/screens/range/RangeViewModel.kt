@@ -146,10 +146,14 @@ class RangeViewModel(
                     throw e
                 } catch (e: Exception) {
                     System.err.println("Range: could not read ${file.name}: ${e.message}")
-                    unread += file.name
                     null
-                } ?: continue
+                }
                 ensureActive()
+                // A parser gives nothing both for a file it cannot read and for one with nothing to count.
+                if (summary == null) {
+                    unread += file.name
+                    continue
+                }
                 load = maxOf(load ?: summary.peakLoadPercent, summary.peakLoadPercent)
                 if (summary.peakRpm > 0.0) rpm = maxOf(rpm ?: summary.peakRpm, summary.peakRpm)
             }
@@ -171,7 +175,12 @@ class RangeViewModel(
 
     /** The breakpoints typed or pasted for the storages in [keys] of the row [id]. */
     fun setBreakpoints(id: String, keys: List<RangeStorageKey>, values: List<Double>) = choose {
-        it.copy(edits = it.edits + (id to (it.edits[id].orEmpty() + keys.associateWith { values })))
+        // Typed breakpoints end at their own top, so they replace a top that reads as no number.
+        val unreadable = it.tops[id]?.let { text -> text.parseDecimalOrNull() == null } == true
+        it.copy(
+            tops = if (unreadable) it.tops - id else it.tops,
+            edits = it.edits + (id to (it.edits[id].orEmpty() + keys.associateWith { values })),
+        )
     }
 
     private fun choose(change: (Inputs) -> Inputs) {

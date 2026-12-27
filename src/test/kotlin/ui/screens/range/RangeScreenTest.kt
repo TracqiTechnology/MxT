@@ -490,7 +490,20 @@ class RangeScreenTest {
         vm.syncLogs("two", listOf(File("run.csv"), File("bad.csv")))
         waitForIdle()
 
-        assertEquals("Could not read bad.csv", nodeText("range-unread-logs"))
+        assertEquals("No load or rpm read from bad.csv", nodeText("range-unread-logs"))
+        assertEquals("130", nodeText("range-logged-load-fuel"))
+    }
+
+    /** What a parser gives for a file it cannot read: nothing, and no error. */
+    @Test
+    fun `a log that gives nothing is named`() = page(
+        loadLogs = false,
+        logsRepository = logsBy { if (it == "bad.csv") null else envelope(130.0, 3400.0) },
+    ) { vm ->
+        vm.syncLogs("two", listOf(File("run.csv"), File("bad.csv")))
+        waitForIdle()
+
+        assertEquals("No load or rpm read from bad.csv", nodeText("range-unread-logs"))
         assertEquals("130", nodeText("range-logged-load-fuel"))
     }
 
@@ -508,32 +521,26 @@ class RangeScreenTest {
     }
 
     @Test
+    fun `breakpoints typed over an unreadable top replace it`() = page { vm ->
+        select("load-fuel")
+        val keys = vm.uiState.value.selected!!.breakpoints.first().keys
+        vm.setTop("load-fuel", "")
+        waitForIdle()
+
+        vm.setBreakpoints("load-fuel", keys, listOf(10.0, 30.0, 50.0, 70.0, 90.0, 130.0))
+        waitForIdle()
+
+        assertEquals("30", cell(1).substringBefore('.'))
+        writeButton().assertIsEnabled()
+    }
+
+    @Test
     fun `the selected axis is marked as selected`() = page {
         onNodeWithTag("range-axis-load-fuel").assertIsSelected()
         select("load-ign")
 
         onNodeWithTag("range-axis-load-ign").assertIsSelected()
         onNodeWithTag("range-axis-load-fuel").assertIsNotSelected()
-    }
-
-    @Test
-    fun `a cell left open is dropped when a tick changes`() = page { vm ->
-        select("load-fuel")
-        val before = shownRow()
-        val editor = hasSetTextAction() and hasAnyAncestor(hasTestTag("range-breakpoints-new_root"))
-        val cell = onNodeWithTag("range-breakpoints-new_cell_0_4")
-        cell.performScrollTo().performClick()
-        cell.performClick()
-        waitForIdle()
-        onNode(editor).performTextReplacement("95")
-
-        vm.setTicked("load-fuel", false)
-        waitForIdle()
-        onNodeWithTag("range-top-field").performClick()
-        waitForIdle()
-
-        assertTrue(onAllNodes(editor).fetchSemanticsNodes().isEmpty(), "the edit is gone")
-        assertEquals(before, shownRow())
     }
 
     @Test

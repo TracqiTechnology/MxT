@@ -136,14 +136,14 @@ fun RangeScreen(
             toolLogs?.let { ToolLogsBar(it) }
             if (state.readingLogs) {
                 Text(
-                    "Reading the logs…",
+                    "Reading logs…",
                     style = TqTheme.typography.bodyMedium, color = colors.text2,
                     modifier = Modifier.testTag("range-reading-logs"),
                 )
             }
             if (state.unreadLogs.isNotEmpty()) {
                 Text(
-                    "Could not read ${state.unreadLogs.joinToString()}",
+                    "No load or rpm read from ${state.unreadLogs.joinToString()}",
                     style = TqTheme.typography.bodyMedium, color = colors.warn,
                     modifier = Modifier.testTag("range-unread-logs"),
                 )
