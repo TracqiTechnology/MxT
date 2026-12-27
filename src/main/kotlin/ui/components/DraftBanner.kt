@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,6 +23,7 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -79,7 +83,7 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * The flat neutral single-row bar at the very top of every open-car section (`ChromeDraftBar`).
+ * The flat neutral bar at the very top of every open-car section (`ChromeDraftBar`).
  *
  * Always shows which binary/revision and definition file are active, ME7 checksum state when
  * editing a draft, and the primary draft action (`Finish Rev. <n>`, `Continue Rev. <n>`,
@@ -88,7 +92,11 @@ import java.nio.file.Files
  * Nothing shows while no car is open.
  */
 @Composable
-fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Modifier) {
+fun DraftBanner(
+    onViewRevision: ((Int) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    besideDefinition: (@Composable () -> Unit)? = null,
+) {
     val draftRepo = rememberDraftRepository()
     val projectRepo = rememberAppProjectRepository()
     val workspaceRepo = rememberProjectWorkspace()
@@ -136,6 +144,7 @@ fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Mo
             dispatchers = dispatchers,
             isMe7 = isMe7,
             definitionLabel = activeDefName,
+            besideDefinition = besideDefinition,
             onViewRevision = onViewRevision,
             modifier = modifier,
         )
@@ -152,6 +161,7 @@ fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Mo
             viewedRevision = viewedRevision,
             openBin = bin,
             definitionLabel = activeDefName,
+            besideDefinition = besideDefinition,
             modifier = modifier,
             version = version,
         )
@@ -167,6 +177,38 @@ private fun activeDefinitionLabel(car: Car?, xdf: File, kp: File, a2l: File): St
 private fun sameBin(a: File, draft: Draft): Boolean =
     runCatching { a.canonicalFile == draft.binFile.canonicalFile }.getOrDefault(false)
 
+private val DraftDefinitionMinWidth = 120.dp
+private val DraftDefinitionGap = 8.dp
+
+private class DraftDefinitionPlacement(hasBesideContent: Boolean) {
+    var separateLine by mutableStateOf(hasBesideContent)
+    var besideWidthPx by mutableStateOf<Int?>(if (hasBesideContent) null else 0)
+}
+
+/** The weighted slot is measured the same way even when the picker is on its own line. */
+@Composable
+private fun DraftDefinitionSlot(
+    modifier: Modifier,
+    placement: DraftDefinitionPlacement,
+    content: @Composable () -> Unit,
+) {
+    val density = LocalDensity.current
+    val pickerWidth = DraftDefinitionMinWidth * density.fontScale
+    val minWidth = placement.besideWidthPx?.let { width ->
+        pickerWidth + (if (width == 0) 0.dp else with(density) { width.toDp() } + DraftDefinitionGap)
+    }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
+        val separateLine = minWidth == null || maxWidth < minWidth
+        SideEffect { placement.separateLine = separateLine }
+        if (!separateLine) content()
+    }
+}
+
+@Composable
+private fun DraftDefinitionLine(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) { content() }
+}
+
 @Composable
 private fun DraftDefinitionPicker(
     projectCar: Car?,
@@ -174,9 +216,34 @@ private fun DraftDefinitionPicker(
     projectRepo: AppProjectRepository,
     enabled: Boolean,
     onError: (String?) -> Unit,
-    modifier: Modifier = Modifier,
+    besidePicker: (@Composable () -> Unit)?,
+    onBesideWidth: (Int) -> Unit,
 ) {
     if (definitionLabel == null) return
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(DraftDefinitionGap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f, fill = false)) {
+            DraftDefinitionControl(projectCar, definitionLabel, projectRepo, enabled, onError)
+        }
+        if (besidePicker != null) {
+            Box(
+                Modifier.wrapContentWidth(Alignment.Start, unbounded = true)
+                    .onSizeChanged { onBesideWidth(it.width) },
+            ) { besidePicker() }
+        }
+    }
+}
+
+@Composable
+private fun DraftDefinitionControl(
+    projectCar: Car?,
+    definitionLabel: String,
+    projectRepo: AppProjectRepository,
+    enabled: Boolean,
+    onError: (String?) -> Unit,
+) {
     val chooser = LocalFileChooser.current
     val tq = TqTheme.colors
     var expanded by remember { mutableStateOf(false) }
@@ -192,7 +259,7 @@ private fun DraftDefinitionPicker(
         onExpandedChange = { expanded = it },
         enabled = enabled && projectCar != null,
         size = TqButtonSize.SMALL,
-        modifier = modifier.testTag("draft-context-def"),
+        modifier = Modifier.testTag("draft-context-def"),
     ) {
         library.forEachIndexed { idx, entry ->
             val selected = entry.id == selectedId
@@ -296,6 +363,7 @@ private fun OpenDraftBar(
     dispatchers: DispatcherProvider,
     isMe7: Boolean,
     definitionLabel: String?,
+    besideDefinition: (@Composable () -> Unit)?,
     onViewRevision: ((Int) -> Unit)?,
     modifier: Modifier,
 ) {
@@ -336,6 +404,18 @@ private fun OpenDraftBar(
             // Beside the rail the long checksum sentence wraps, so the definition keeps its room.
             val narrow = maxWidth < NARROW_BAR
             Column(Modifier.fillMaxWidth()) {
+                val placement = remember(besideDefinition != null) { DraftDefinitionPlacement(besideDefinition != null) }
+                val definition: @Composable () -> Unit = {
+                    DraftDefinitionPicker(
+                        projectCar = projectCar,
+                        definitionLabel = definitionLabel,
+                        projectRepo = projectRepo,
+                        enabled = !busy,
+                        onError = { actionError = it },
+                        besidePicker = besideDefinition,
+                        onBesideWidth = { placement.besideWidthPx = it },
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -426,19 +506,11 @@ private fun OpenDraftBar(
                         DraftHairlineDivider()
                     }
 
-                    // Middle flexible cluster: definition picker yields first when the window narrows to 1100 px.
-                    Box(
-                        modifier = Modifier.weight(1f).widthIn(min = 64.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        DraftDefinitionPicker(
-                            projectCar = projectCar,
-                            definitionLabel = definitionLabel,
-                            projectRepo = projectRepo,
-                            enabled = !busy,
-                            onError = { actionError = it },
-                        )
-                    }
+                    DraftDefinitionSlot(
+                        modifier = Modifier.weight(1f),
+                        placement = placement,
+                        content = definition,
+                    )
 
                     // Trailing cluster: checksum sentence, error/export feedback, Export…, Finish Rev. <n>
                     val report = checksumReport
@@ -522,6 +594,7 @@ private fun OpenDraftBar(
                         }
                     }
                 }
+                if (placement.separateLine && definitionLabel != null) DraftDefinitionLine(definition)
                 actionError?.let { DraftMessage(it, "draft-error", tq.bad, failed = true) }
                 export.message?.let {
                     DraftMessage(it, "export-status", if (export.failed) tq.bad else tq.text2, failed = export.failed)
@@ -598,6 +671,7 @@ private fun NoDraftBar(
     viewedRevision: Revision?,
     openBin: File,
     definitionLabel: String?,
+    besideDefinition: (@Composable () -> Unit)?,
     modifier: Modifier,
     version: Long,
 ) {
@@ -640,6 +714,19 @@ private fun NoDraftBar(
 
     DraftTopBarSurface(modifier = modifier.testTag("draft-bar")) {
         Column(Modifier.fillMaxWidth()) {
+            val placement = remember(besideDefinition != null) { DraftDefinitionPlacement(besideDefinition != null) }
+            val visibleDefinition = definitionLabel.takeUnless { unreadable }
+            val definition: @Composable () -> Unit = {
+                DraftDefinitionPicker(
+                    projectCar = projectCar,
+                    definitionLabel = visibleDefinition,
+                    projectRepo = projectRepo,
+                    enabled = !busy,
+                    onError = { failure = it },
+                    besidePicker = besideDefinition,
+                    onBesideWidth = { placement.besideWidthPx = it },
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -668,19 +755,11 @@ private fun NoDraftBar(
                     DraftHairlineDivider()
                 }
 
-                // Middle flexible cluster: definition picker yields first at narrow widths.
-                Box(
-                    modifier = Modifier.weight(1f).widthIn(min = 64.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    DraftDefinitionPicker(
-                        projectCar = projectCar,
-                        definitionLabel = definitionLabel.takeUnless { unreadable },
-                        projectRepo = projectRepo,
-                        enabled = !busy,
-                        onError = { failure = it },
-                    )
-                }
+                DraftDefinitionSlot(
+                    modifier = Modifier.weight(1f),
+                    placement = placement,
+                    content = definition,
+                )
 
                 if (markTarget != null) {
                     DraftSecondaryAction(
@@ -767,6 +846,7 @@ private fun NoDraftBar(
                     }
                 }
             }
+            if (placement.separateLine && visibleDefinition != null) DraftDefinitionLine(definition)
             if (hint != null) {
                 val loud = failure != null || state is DraftState.Unreadable || state is DraftState.Lost
                 DraftMessage(hint, "draft-bar-reason", if (loud) tq.bad else tq.text2, failed = true)
