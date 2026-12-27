@@ -12,8 +12,8 @@ internal object LoggerChannels {
     val COOLANT = listOf("tmot")
     const val BOOST_ACTUAL = "pvdks_w"
     const val BOOST_REQUESTED = "plsol_w"
-    val BOOST_ACTUAL_NAMES = listOf("pvdg1_w", BOOST_ACTUAL, "psrg_w")
-    val BOOST_REQUESTED_NAMES = listOf(BOOST_REQUESTED, "pvds_w", "pssol_w")
+    val BOOST_ACTUAL_NAMES = listOf("pvdg1_w", BOOST_ACTUAL)
+    val BOOST_REQUESTED_NAMES = listOf(BOOST_REQUESTED, "pvds_w")
     val WASTEGATE = listOf("ldtvm", "ldtvm_w", "tvldste_w")
     val TIMING = listOf("zwout")
     const val KNOCK_PREFIX = "dwkrz_"
