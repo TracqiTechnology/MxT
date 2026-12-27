@@ -18,11 +18,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import data.model.StabilityLevel
 import di.rememberCalibrationRepository
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
-import ui.components.StabilityBadge
 import ui.components.tq.TqSegmented
 import ui.components.tq.TqTab
 import ui.components.tq.TqTabStrip
@@ -73,9 +71,6 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         selected = selectedStep == step,
                         onClick = { navState.selectStep(group, step) },
                         modifier = Modifier.testTag("step-${step.name}"),
-                        trailing = if (step.stability != StabilityLevel.STABLE) {
-                            { StabilityBadge(step.stability, compact = true) }
-                        } else null,
                     )
                 }
             }

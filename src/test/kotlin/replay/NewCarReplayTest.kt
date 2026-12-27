@@ -80,7 +80,8 @@ class NewCarReplayTest : ProjectReplayTest() {
             waitForTag("new-car-detection")
             assertText("new-car-file-name", "8D0907551M-0002.bin")
             assertText("new-car-family-chip", "ME7")
-            assertFalse(exists("new-car-tier-chip"), "ME7 is Stable: no tier chip")
+            onNodeWithText("Alpha", ignoreCase = true, useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithText("Beta", ignoreCase = true, useUnmergedTree = true).assertDoesNotExist()
             assertText(
                 "new-car-profile-line",
                 "Audi B5 S4 2.7T — MBox profile, with 8D0907551M-20190711.xdf found next to the BIN",

@@ -1,0 +1,34 @@
+<!-- @dsCard group="Plotter" height=660 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>PullList</title></head>
+<body>
+<div id="root" class="mx-pad" style="max-width:290px">
+  <div class="mx-seg is-small is-fill" role="radiogroup" aria-label="Plotter data">
+    <button role="radio" aria-checked="true">Pulls</button><button role="radio" aria-checked="false">Sets</button><button role="radio" aria-checked="false">Full log</button>
+  </div>
+  <div class="mx-row" role="radiogroup" aria-label="Gear" style="gap:4px;margin-top:14px">
+    <span class="mx-kicker" style="margin-right:6px">Gear</span>
+    <button class="mx-gear" role="radio" aria-checked="true">All</button><button class="mx-gear" role="radio" aria-checked="false">2nd</button><button class="mx-gear" role="radio" aria-checked="false">3rd</button><button class="mx-gear" role="radio" aria-checked="false">4th</button><button class="mx-gear" role="radio" aria-checked="false">5th</button>
+  </div>
+  <div class="mx-row" style="margin:10px 0 12px"><label class="mx-tick"><input type="checkbox" class="mx-check" checked>Good pulls only</label><span class="mx-grow"></span><button class="mx-link">Best</button><button class="mx-link">Clear</button></div>
+  <div class="mx-pull-group"><b>R323</b><span class="mx-meta" style="font-size:12.5px">5 logs · 3 pulls</span><span class="mx-grow"></span><svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div>
+  <label class="mx-pull"><input type="checkbox" class="mx-check" checked><span><b>Pull 1 · 3rd</b><small>1,320–6,640 rpm · 11.6 s</small><small>Sep 22 · 10:50</small></span><span style="text-align:right"><b>447 whp</b><span class="mx-status" style="margin-top:3px"><span class="mx-dot is-ok"></span>Good</span></span></label>
+  <label class="mx-pull"><input type="checkbox" class="mx-check"><span><b>Pull 2 · 3rd</b><small>2,040–6,520 rpm · 8.8 s</small><small>Sep 22 · 10:56</small></span><span style="text-align:right"><b>475 whp</b><span class="mx-status" style="margin-top:3px"><span class="mx-dot is-ok"></span>Good</span></span></label>
+  <label class="mx-pull"><input type="checkbox" class="mx-check"><span><b>Pull 3 · 3rd</b><small>1,360–6,560 rpm · 12.2 s</small><small>Sep 22 · 11:02</small></span><span style="text-align:right"><b>448 whp</b><span class="mx-status" style="margin-top:3px"><span class="mx-dot is-ok"></span>Good</span></span></label>
+  <div class="mx-meta" style="font-size:12.5px;padding:2px 0 12px 28px">12 other pulls hidden by the filters</div>
+  <div class="mx-pull-group"><b>R322</b><span class="mx-meta" style="font-size:12.5px">2 logs · 1 pull</span><span class="mx-grow"></span><svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div>
+  <label class="mx-pull"><input type="checkbox" class="mx-check"><span><b>Pull 1 · 3rd</b><small>1,520–5,800 rpm · 11.0 s</small><small>Jun 23 · 17:23</small></span><span style="text-align:right"><b>414 whp</b><span class="mx-status" style="margin-top:3px"><span class="mx-dot is-ok"></span>Good</span></span></label>
+  <div class="mx-pull-group"><b>R321</b><span class="mx-meta" style="font-size:12.5px">1 log · 4 pulls</span><span class="mx-grow"></span><svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></div>
+  <div class="mx-row" style="margin-top:18px"><button class="mx-link">+ Add CSV…</button><span class="mx-grow"></span><button class="mx-link is-quiet">‹ Hide</button></div>
+</div>
+<script>
+document.querySelectorAll('[role="radiogroup"]').forEach(function (g) {
+  g.addEventListener('click', function (e) {
+    var b = e.target.closest('[role="radio"]'); if (!b) return;
+    g.querySelectorAll('[role="radio"]').forEach(function (o) { o.setAttribute('aria-checked', String(o === b)); });
+  });
+});
+</script>
+</body>
+</html>

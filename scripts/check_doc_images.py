@@ -6,7 +6,8 @@ Usage, from anywhere:
     python3 scripts/check_doc_images.py                      # the three checks below
     python3 scripts/check_doc_images.py --older-than DATE    # also list screenshots last committed before DATE
 
-Checked, over README.md and every Markdown file under docs/, documentation/ and technical/:
+Checked, over README.md and every Markdown file under docs/, documentation/ and technical/, except
+docs/handoffs/ (a handoff is a frozen copy: it neither needs a picture kept nor counts as showing one):
 
   1. every picture a document shows is a file under documentation/images/;
   2. every file under documentation/images/ is shown by a document, unless it is a test capture
@@ -28,12 +29,13 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMAGES = "documentation/images"
 DOCS = ["README.md", "docs", "documentation", "technical"]
+HANDOFFS = os.path.join(ROOT, "docs", "handoffs")
 
 # Test captures: written by the harness, shown by no document.
 TEST_CAPTURES = (
     "narrow/", "components/", "logs/", "draft/",
     "configuration_required.png", "optimizer_me7_kfurl_assigned.png", "optimizer_me7_kfurl_twice.png",
-    "dialogs/alpha_beta_disclaimer.png", "dialogs/eula.png", "dialogs/map_picker.png",
+    "dialogs/eula.png", "dialogs/map_picker.png",
     "dialogs/write_confirmation_plain.png", "dialogs/write_status.png",
 )
 # Pictures that are not screenshots of the app.
@@ -50,7 +52,8 @@ def markdown_files():
         path = os.path.join(ROOT, entry)
         if os.path.isfile(path):
             yield entry
-        for folder, _, names in os.walk(path):
+        for folder, subdirs, names in os.walk(path):
+            subdirs[:] = [d for d in subdirs if os.path.join(folder, d) != HANDOFFS]
             for name in sorted(names):
                 if name.endswith(".md"):
                     yield os.path.relpath(os.path.join(folder, name), ROOT)

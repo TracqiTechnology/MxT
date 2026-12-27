@@ -1,0 +1,43 @@
+<!-- @dsCard group="Workflow" height=540 width=1000 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>MapSwitchPicker</title></head>
+<body>
+<div id="root" class="mx-pad mx-stack" style="gap:16px">
+  <div class="mx-band" style="position:static">
+    <span class="mx-band-label">PFI share</span>
+    <span class="mx-grow" aria-hidden="true"></span>
+    <button class="mx-pick" id="pick" aria-expanded="true"><span id="lab">Map switches 0, 2</span><svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <label class="mx-tick"><input type="checkbox" class="mx-check" id="all">All 10 map switches</label>
+    <button class="mx-btn is-primary" id="go">Write PFI share × 4 to R6</button>
+  </div>
+  <section class="mx-plate mx-dialog" id="dlg" role="dialog" aria-label="Map switches" style="margin-left:auto;max-height:none">
+    <div class="mx-dialog-head"><h2>Map switches</h2><span class="mx-m mx-meta" style="font-size:12px" id="of">2 of 10</span></div>
+    <div class="mx-dialog-body" id="rows" style="max-height:232px"></div>
+    <div class="mx-dialog-foot"><button class="mx-btn is-small is-primary" id="done">Done</button></div>
+  </section>
+</div>
+<script>
+var on = { 0: true, 2: true }, logged = { 0: 398, 2: 596 }, rows = document.getElementById('rows'), all = document.getElementById('all');
+function show() {
+  var list = Object.keys(on).filter(function (k) { return on[k]; }), n = all.checked ? 10 : list.length;
+  document.getElementById('lab').textContent = list.length ? 'Map switch' + (list.length > 1 ? 'es ' : ' ') + list.join(', ') : 'No map switch';
+  document.getElementById('of').textContent = list.length + ' of 10';
+  var go = document.getElementById('go'); go.textContent = 'Write PFI share × ' + n * 2 + ' to R6'; go.disabled = n === 0;
+}
+for (var i = 0; i < 10; i++) (function (i) {
+  var l = document.createElement('label'); l.className = 'mx-dialog-row';
+  var c = document.createElement('input'); c.type = 'checkbox'; c.className = 'mx-check'; c.checked = !!on[i];
+  c.addEventListener('change', function () { on[i] = c.checked; show(); });
+  var a = document.createElement('span'); a.className = 'mx-m'; a.style.cssText = 'font-weight:700;min-width:44px'; a.textContent = i;
+  var b = document.createElement('span'); b.className = 'mx-m mx-muted'; b.style.fontSize = '12.5px'; b.textContent = logged[i] ? logged[i] + ' rows in the logs' : '';
+  l.appendChild(c); l.appendChild(a); l.appendChild(b); rows.appendChild(l);
+})(i);
+all.addEventListener('change', show);
+var dlg = document.getElementById('dlg'), pick = document.getElementById('pick');
+function toggle() { var open = dlg.style.display !== 'none'; dlg.style.display = open ? 'none' : ''; pick.setAttribute('aria-expanded', String(!open)); }
+pick.addEventListener('click', toggle); document.getElementById('done').addEventListener('click', toggle);
+show();
+</script>
+</body>
+</html>

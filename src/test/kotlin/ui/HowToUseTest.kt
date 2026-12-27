@@ -73,8 +73,8 @@ class HowToUseTest {
             "documentation/me7-calibration-guide.md#kfvpdksd-throttle-transition",
             "documentation/me7-calibration-guide.md#wdkugdn-throttle-body-choke-point",
             "documentation/me7-calibration-guide.md#ldrpid-feed-forward-pid",
-            "documentation/me7-calibration-guide.md#intake-temp-beta",
-            "documentation/me7-calibration-guide.md#limits--map-beta",
+            "documentation/me7-calibration-guide.md#intake-temp",
+            "documentation/me7-calibration-guide.md#limits--map",
             "documentation/me7-calibration-guide.md#optimizer",
             // MED17 (7 baseline tab anchors + Optimizer + Range + Pressure Sensors)
             "documentation/med17-calibration-guide.md#range-stretch-the-axes-the-logs-run-past",

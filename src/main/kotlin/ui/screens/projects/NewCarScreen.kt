@@ -335,7 +335,6 @@ fun NewCarScreen(navState: NavigationState) {
                             val f = family
                             if (f != null) {
                                 Box(Modifier.testTag("new-car-family-chip")) { TqChip(f.shortName, ChipKind.Neutral) }
-                                TierChip(f, Modifier.testTag("new-car-tier-chip"))
                             } else {
                                 Text("ECU family not detected", style = ProjectType.body(), color = c.text, modifier = Modifier.testTag("new-car-no-family"))
                             }

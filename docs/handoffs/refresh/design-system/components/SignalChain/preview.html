@@ -1,0 +1,27 @@
+<!-- @dsCard group="Data" height=400 width=1000 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>SignalChain</title></head>
+<body>
+<div id="root" class="mx-pad mx-stack" style="gap:16px">
+  <div class="mx-top"><div class="mx-top-end"><button class="mx-logs"><span>6 logs from R5 · 596 WOT rows</span><svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></div></div>
+  <section class="mx-plate" style="padding:22px 24px">
+    <h3 class="mx-plate-title" style="font-weight:700;padding-bottom:16px">Average load reached 305.2 % of the 320 % target</h3>
+    <div class="mx-chain">
+      <div class="mx-chain-node">Boost limit<small>map switch 2</small></div>
+      <button class="mx-chain-step"><span class="mx-kicker" style="color:var(--tq-warn)">Then</span><b>Torque &amp; Timing</b><small>KFLMIOP · KFLMIRL</small><span class="bar"><span style="width:75%;background:var(--tq-warn)"></span></span><em>75 % of 603 rows OK</em></button>
+      <div class="mx-chain-node">rlsol<small>load req.</small></div>
+      <div class="mx-chain-node">pvds_w<small>boost req.</small></div>
+      <button class="mx-chain-step is-first"><span class="mx-kicker" style="color:var(--tq-bad)">Fix first</span><b>Boost Control</b><small>KFLDRL · KFLDIMX</small><span class="bar"><span style="width:1%;background:var(--tq-bad)"></span></span><em>1 % of 603 rows OK</em></button>
+      <div class="mx-chain-node">pvdg1_w<small>boost</small></div>
+      <div class="mx-chain-node">rl_w<small>load</small></div>
+    </div>
+    <div class="mx-stack" style="gap:8px;margin-top:16px">
+      <span class="mx-status is-small"><span class="mx-dot is-warn"></span>Direct injectors past 6 ms in 14 rows <button class="mx-link">PFI Share</button></span>
+      <span class="mx-status is-small"><span class="mx-dot is-warn"></span>Lambda leaner than its target in 6 rows <button class="mx-link">Fuel Trim</button></span>
+      <span class="mx-status is-small"><span class="mx-dot is-warn"></span>The intake-temperature load limit cut the request in 18 rows <button class="mx-link">Boost Request</button></span>
+    </div>
+  </section>
+</div>
+</body>
+</html>

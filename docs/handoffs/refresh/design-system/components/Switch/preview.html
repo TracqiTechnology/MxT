@@ -1,0 +1,21 @@
+<!-- @dsCard group="Actions" height=220 width=1000 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Switch</title></head>
+<body>
+<div id="root" class="mx-pad" style="display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start">
+  <section class="mx-plate" style="flex:1 1 300px;min-width:0;padding:20px 22px">
+    <div class="mx-plate-head" style="padding-bottom:10px"><h3 class="mx-plate-title">Traction</h3></div>
+    <div class="mx-field"><span class="mx-field-label">MSR</span><button class="mx-switch" role="switch" aria-checked="true" aria-label="MSR"></button><span class="mx-field-unit"></span></div>
+    <div class="mx-field"><span class="mx-field-label">Left-foot braking</span><button class="mx-switch" role="switch" aria-checked="false" aria-label="Left-foot braking"></button><span class="mx-field-unit"></span></div>
+  </section>
+  <section class="mx-plate" style="flex:1 1 300px;min-width:0;padding:20px 22px">
+    <div class="mx-plate-head" style="padding-bottom:10px"><h3 class="mx-plate-title">Speed limit</h3></div>
+    <div class="mx-field"><span class="mx-field-label">Speed limit</span><button class="mx-switch is-typed" role="switch" aria-checked="false" aria-label="Speed limit"></button><span class="mx-field-unit"></span></div>
+  </section>
+</div>
+<script>
+document.querySelectorAll('.mx-switch').forEach(function (b) { b.addEventListener('click', function () { b.setAttribute('aria-checked', b.getAttribute('aria-checked') === 'true' ? 'false' : 'true'); }); });
+</script>
+</body>
+</html>

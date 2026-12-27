@@ -1,6 +1,6 @@
 package ui.screens.sniffer
 
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -201,9 +201,10 @@ class RamSnifferPageTest : ReplayTestBase() {
     }
 
     @Test
-    fun `a revision saved from a draft is named by its own name, and the page says the tool is ALPHA`() {
+    fun `a revision saved from a draft is named by its own name without a feature maturity label`() {
         run(FakeSniffer()) {
-            assertTrue(onAllNodesWithText("ALPHA").fetchSemanticsNodes().isNotEmpty(), "the ALPHA badge")
+            onNodeWithText("Alpha", ignoreCase = true, useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithText("Beta", ignoreCase = true, useUnmergedTree = true).assertDoesNotExist()
 
             // A finished draft's BIN is named after its own number.
             val draftBin = File(temp, "R1.bin")
