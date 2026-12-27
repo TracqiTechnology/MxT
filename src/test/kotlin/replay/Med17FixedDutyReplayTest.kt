@@ -95,7 +95,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 }
             }
 
-            awaitReady(requireNotNull(fixture.drafts.current.value).number, -1)
+            awaitReady(requireNotNull(fixture.drafts.draftOf(car)).number, -1)
             writeRun(0)
             assertRun(layout, original, tune.binFile.readBytes(), 0, 0)
             fixture.drafts.finish(car, "Baseline")
@@ -151,7 +151,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                     assertEquals(if (restoresOriginalDrl) names - "KFLDIMX" else names, question.names)
                     assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite(target))
                 }
-                val actualDraft = assertNotNull(fixture.drafts.current.value)
+                val actualDraft = assertNotNull(fixture.drafts.draftOf(car))
                 if (existingDraft != null) assertEquals(existingDraft, actualDraft)
                 else {
                     assertEquals(3, actualDraft.number)

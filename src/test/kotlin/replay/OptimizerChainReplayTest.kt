@@ -283,6 +283,7 @@ class OptimizerChainReplayTest {
                     cells("KFLDRL")
                     ComposeInteractions.run { editCell("ldrpid-kfldrl-calculated-cell-0-1", "12.5") }
                     cells("KFLDIMX")
+                    with(LdrpidW4Interactions) { awaitMapOffered("KFLDIMX") }
                     press("ldrpid-write-kfldimx-tick")
                     val boschDrl = cells("KFLDRL")
                     val boschImx = cells("KFLDIMX")

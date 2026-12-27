@@ -78,7 +78,7 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
     @Test
     fun refusedKfldimxWriteShowsTheWritersReason() = onPage({ LdrpidScreen() }) {
         with(LdrpidW4Interactions) {
-            waitUntil(timeoutMillis = 45_000) { exists("ldrpid-write-kfldimx-tick") }
+            awaitMapOffered("KFLDIMX")
             RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
             val truncated = sha256(tempBinFile)
             // Without the fix the writer's exception escapes the click; swallow it so the failure reported is the
@@ -96,9 +96,9 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
     @Test
     fun noKfldrlWriteIsOfferedForADutyAxis() = onPage({ LdrpidScreen() }) {
         with(LdrpidW4Interactions) {
-            waitUntil(timeoutMillis = 45_000) { exists("ldrpid-write-kfldimx-tick") }
+            awaitMapOffered("KFLDIMX")
             with(OptimizerW9Interactions) { steadyDutyOnBoostControl() }
-            waitUntil(timeoutMillis = 45_000) { exists("ldrpid-write-kfldimx-tick") }
+            awaitMapOffered("KFLDIMX")
             assertTrue(!exists("ldrpid-write-kfldrl-tick"), "a KFLDRL write is offered although KFLDRL's x axis is the controller duty")
             onNode(hasText("KFLDRL") and hasClickAction()).performClick()
             waitForIdle()
@@ -116,7 +116,7 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
             } else LdrpidScreen()
         }) {
             with(LdrpidW4Interactions) {
-                waitUntil(timeoutMillis = 45_000) { exists("ldrpid-write-kfldrl-tick") }
+                awaitMapOffered("KFLDRL")
                 onNode(hasText("KFLDRL") and hasClickAction()).performClick()
                 waitForIdle()
                 val size = checkNotNull(selectedMap(CalibrationMapSlot.KFLDRL)).second
@@ -146,7 +146,7 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
     @Test
     fun refusedKfldrlWriteShowsTheWritersReason() = onPage({ LdrpidScreen() }) {
         with(LdrpidW4Interactions) {
-            waitUntil(timeoutMillis = 45_000) { exists("ldrpid-write-kfldrl-tick") }
+            awaitMapOffered("KFLDRL")
             RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
             val truncated = sha256(tempBinFile)
             runCatching {

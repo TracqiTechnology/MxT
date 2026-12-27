@@ -30,12 +30,15 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import data.logs.ImportResult
 import data.model.EcuPlatform
+import data.project.draft.Draft
+import data.project.draft.DraftCar
 import data.project.draft.WriteTarget
 import di.rememberLdrpidViewModel
 import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import domain.port.BinWriteOutcome
 import domain.port.CarLogLibraryRepository.ToolLogChoice
+import support.TestCarFixture
 import support.runReplayUiTest
 import ui.components.LocalFileChooser
 import ui.screens.ldrpid.BoostMap
@@ -100,7 +103,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
 
             val fixture = tune.fixture
             val parent = fixture.store.revisionBin(car.car.id, 1)
-            assertNull(fixture.drafts.current.value)
+            assertNull(fixture.drafts.draftOf(car.car))
             val inherited = parent.readBytes()
             // The baseline's 550 hPa at the one measured duty predicts 550 hPa at the next duty.
             // 550 over ambient - 100 over ambient + 150 margin = 600 hPa = 0x3c.
@@ -133,7 +136,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             writeRun(10, 2)
             assertEquals(commitsBefore + 1, fixture.binWriter.commitCount.value)
             capture("run-written-dark")
-            val nextDraft = assertNotNull(fixture.drafts.current.value)
+            val nextDraft = assertNotNull(fixture.drafts.draftOf(car.car))
             assertEquals(2, nextDraft.number)
             assertEquals(1, nextDraft.parent)
             assertContentEquals(inherited, parent.readBytes())
@@ -147,12 +150,12 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             assertContentEquals(runBytes, runParent.readBytes())
 
             writeRun(20, 3)
-            val discarded = assertNotNull(fixture.drafts.current.value)
+            val discarded = assertNotNull(fixture.drafts.draftOf(car.car))
             // 600 + (600 − 550) predicts 650 hPa at 20 %. With 100 hPa requested and a
             // 150 hPa margin the cut floor is 700 hPa (0x46).
             assertDoseAndCut(stock, discarded.binFile.readBytes(), dutyWord = 4000, cutMinimum = 70)
             assertNotNull(fixture.drafts.discard(car.car))
-            assertNull(fixture.drafts.current.value)
+            assertNull(fixture.drafts.draftOf(car.car))
             assertContentEquals(runBytes, runParent.readBytes())
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                 onAllNodes(hasTestTag("ldrpid-use-these-logs")).fetchSemanticsNodes().isNotEmpty()
@@ -168,12 +171,12 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
                 viewModel.confirmSweepWrite()
             }
             assertEquals(BinWriteOutcome.Error("The page changed while the question was open. Nothing was written."), changedBatch)
-            assertNull(fixture.drafts.current.value)
+            assertNull(fixture.drafts.draftOf(car.car))
             assertContentEquals(runBytes, runParent.readBytes())
             runOnIdle { viewModel.tick(BoostMap.KFLDIMX, true) }
             onNodeWithText("Write 3 maps to Rev. 3").performClick()
             onNode(hasText("Yes") or hasText("Write anyway")).performClick()
-            val finish = assertNotNull(fixture.drafts.current.value)
+            val finish = awaitDraft(fixture, car.car)
             assertEquals(3, finish.number)
             assertEquals(2, finish.parent)
             assertContentEquals(runBytes, runParent.readBytes())
@@ -260,7 +263,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             onNodeWithText("Write 10 % run to Rev. 2?").assertIsDisplayed()
             onNodeWithText("Yes").performClick()
             awaitText("Finish Rev. 2")
-            val rerun = assertNotNull(fixture.drafts.current.value)
+            val rerun = assertNotNull(fixture.drafts.draftOf(car))
             assertEquals(1, rerun.parent)
             assertDoseAndCut(stock, rerun.binFile.readBytes(), dutyWord = 2000, cutMinimum = 60)
             assertEquals(product, vm.uiState.value.sweepEdits[FixedDutyMap.CUT])
@@ -283,7 +286,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             onNodeWithText("Write 2 maps to Rev. 2").performClick()
             awaitText("Write KFLDRL and KFDLULS to Rev. 2?")
             onNode(hasText("Yes") or hasText("Write anyway")).performClick()
-            val finish = assertNotNull(fixture.drafts.current.value)
+            val finish = awaitDraft(fixture, car)
             assertEquals(1, finish.parent)
             assertContentEquals(before, parent.readBytes())
             assertFinishedBytes(stock, before, finish.binFile.readBytes(), wroteIntegralLimit = false)
@@ -313,7 +316,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             onNodeWithText("Yes").performClick()
             awaitText("Finish Rev. 1")
         }
-        val newDraft = assertNotNull(fixture.drafts.current.value)
+        val newDraft = assertNotNull(fixture.drafts.draftOf(car.car))
         assertEquals(0, newDraft.parent)
         assertDoseAndCut(stock, newDraft.binFile.readBytes(), dutyWord = 0, cutMinimum = 0)
         assertContentEquals(stock, car.r0.readBytes())
@@ -405,6 +408,12 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
         awaitText("$label?")
         onNodeWithText("Yes").performClick()
         awaitText("In Rev. $revision")
+    }
+
+    /** The draft on disk: `drafts.current` follows it a moment later. */
+    private fun ComposeUiTest.awaitDraft(fixture: TestCarFixture, car: DraftCar): Draft {
+        waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { fixture.drafts.draftOf(car) != null }
+        return assertNotNull(fixture.drafts.draftOf(car))
     }
 
     private fun ComposeUiTest.awaitAction(text: String) {

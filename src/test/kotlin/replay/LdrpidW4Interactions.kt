@@ -167,6 +167,13 @@ object LdrpidW4Interactions {
         }
     }
 
+    /** Waits until the write band offers [map] from the logs; without fixed-duty runs that is behind "Use these logs". */
+    fun ComposeUiTest.awaitMapOffered(map: String, timeoutMillis: Long = 45_000) =
+        waitUntil("Boost Control offers $map", timeoutMillis) {
+            useExistingBoostLogs()
+            exists("ldrpid-write-${map.lowercase()}-tick")
+        }
+
     fun ComposeUiTest.ldrpidWriteOffered(): Boolean =
         onAllNodes(writeButton and isEnabled()).fetchSemanticsNodes().isNotEmpty()
 
