@@ -105,8 +105,9 @@ class SlcanTransport(
     }
 
     override fun flushRx() {
-        readBuffer.clear()
-        runCatching { port?.flushInput() }
+        if (runCatching { port?.flushInput() == true }.getOrDefault(false)) {
+            readBuffer.clear()
+        }
     }
 
     override fun close() {
