@@ -93,10 +93,13 @@ class FirstDraftEditorContinuityTest {
     @Test
     fun `Torque and Timing has the same edited KFMIOP axis after KRKTE writes`() = compare {
         val vm = viewModel<KfmiopViewModel>()
+        vm.updateDesiredMaxBoostPressure("1800")
         val original = assertNotNull(vm.uiState.value.kfmiopPair).second
         val axis = original.yAxis.copyOf().also { it[it.lastIndex] += 100.0 }
         vm.updateEditedYAxis(arrayOf(axis))
-        observe(axis.toList()) { runBlocking { session.sharedAxes.kfmiopEditedYAxis.first()?.toList() } }
+        observe("1800" to axis.toList()) {
+            vm.uiState.value.desiredMaxBoostPressure to runBlocking { session.sharedAxes.kfmiopEditedYAxis.first()?.toList() }
+        }
     }
 
     @Test
