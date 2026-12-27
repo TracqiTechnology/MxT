@@ -48,6 +48,8 @@ class WriteQuestionTargetTest {
 
         private const val KRKTE_OFFSET = 0x1C2BCL
         private val KRKTE_STOCK_BYTES = byteArrayOf(0x70, 0x03)
+        // MBox 2.7 L / 6, air 1.2929, fuel density 0.7, AFR 14.7 and 550 cc/min yield
+        // approximately 0.06168 ms/%. The XDF resolution is 0.000111, so the raw word truncates to 555.
         private val KRKTE_550CC_BYTES = byteArrayOf(0x2B, 0x02)
 
         private const val KFMIOP_RPM12_OFFSET = 0x12B1CL
@@ -78,6 +80,7 @@ class WriteQuestionTargetTest {
         val (bin, xdf) = copyPublicMe7(tmp)
         TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
             val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, openDraft = true)
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
             val car = DraftCar(opened.car.id, fixture.store.carDir(opened.car.id))
             val r0Bytes = fixture.store.revisionBin(opened.car.id, 0).readBytes()
 
@@ -119,6 +122,7 @@ class WriteQuestionTargetTest {
         val (bin, xdf) = copyPublicMe7(tmp)
         TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
             val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, openDraft = true)
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
             val car = DraftCar(opened.car.id, fixture.store.carDir(opened.car.id))
 
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
@@ -151,6 +155,7 @@ class WriteQuestionTargetTest {
         val (bin, xdf) = copyPublicMe7(tmp)
         TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
             val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, openDraft = true)
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
             val draftBin = opened.draft!!.binFile
             assertContentEquals(KRKTE_STOCK_BYTES, readBytesAt(draftBin, KRKTE_OFFSET, 2))
 
@@ -187,6 +192,7 @@ class WriteQuestionTargetTest {
         val (bin, xdf) = copyPublicMe7(tmp)
         TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
             val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, openDraft = true)
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
             val car = DraftCar(opened.car.id, fixture.store.carDir(opened.car.id))
             val r0Bytes = fixture.store.revisionBin(opened.car.id, 0).readBytes()
 
@@ -226,6 +232,7 @@ class WriteQuestionTargetTest {
         val (bin, xdf) = copyPublicMe7(tmp)
         TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
             val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, openDraft = true)
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
             val car = DraftCar(opened.car.id, fixture.store.carDir(opened.car.id))
 
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
@@ -258,6 +265,7 @@ class WriteQuestionTargetTest {
         val (bin, xdf) = copyPublicMe7(tmp)
         TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
             val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, openDraft = true)
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
             val draftBin = opened.draft!!.binFile
             assertContentEquals(KFMIOP_RPM12_STOCK_BYTES, readBytesAt(draftBin, KFMIOP_RPM12_OFFSET, 2))
 

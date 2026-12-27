@@ -56,7 +56,7 @@ You need the car's stock BIN. A definition file for it (XDF, WinOLS KP or A2L) i
 1. Open MxT and choose **I Accept the Risk** on first launch.
 2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **Rev. 0**, starts draft Rev. 1 and opens **Fueling**. If it needs a definition, add one from **Revisions**. Your own file is never changed.
 3. In a tool's logs bar choose **Import logs into Rev. 0…**. To record using **Logger**, mark Rev. 0 on the car first.
-4. Work through the groups in the rail (**Fueling**, **Air Model**, **Torque & Timing**, **Boost**). Write buttons such as **Write KFMIOP + KFMIRL to Rev. 1** target the draft.
+4. Work through the groups in the rail (**Fueling**, **Air Model**, **Torque & Timing**, **Boost**). Write buttons such as **Write KFMIOP + KFMIRL to Rev. 1** name the revision they will change.
 5. **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to get the BIN to flash. After flashing, choose **Mark Rev. 1 flashed** so that new recordings are filed on Rev. 1.
 
 <table>
@@ -122,7 +122,7 @@ On **Revisions**, click the log count in the Rev. 0 row, then **Import logs into
 
 ### 4. Calibrate into a draft
 
-Open a calibration group (**Fueling**, **Air Model**, **Torque & Timing** or **Boost**) and choose **Create draft from Rev. 0**. The bar across the top turns to **Rev. 1 DRAFT · From Rev. 0**: Rev. 1 is a copy of Rev. 0 that the tools write into. One draft is open at a time.
+Open a calibration group (**Fueling**, **Air Model**, **Torque & Timing** or **Boost**). Your first write creates the next draft from the revision you have open. The bar shows **Rev. 1 DRAFT from Rev. 0** for the first write from stock. Open **1 change** or **n changes** to see the changed maps or discard the draft.
 
 Each group holds the steps for this car's ECU, in the order to work through them. *Calibrate primary fueling first.* Everything downstream depends on it. Each step is explained in the guide for your ECU: [ME7](documentation/me7-calibration-guide.md), [MED17](documentation/med17-calibration-guide.md), [MED9](technical/med9/med9-tuning-workflow.md) or [Motronic](technical/motronic/motronic-tuning-workflow.md).
 

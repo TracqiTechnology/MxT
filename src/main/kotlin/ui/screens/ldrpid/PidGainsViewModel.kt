@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicLong
 enum class PidGain { KFLDRQ0, KFLDRQ1, KFLDRQ2 }
 
 /** The one write of the page: the gain maps the logs or the tuner changed. */
-data class PidGainsPendingWrite(val title: String, val message: String, val writes: List<Pair<TableDefinition, Map3d>>)
+data class PidGainsPendingWrite(val target: WriteTarget, val title: String, val message: String, val writes: List<Pair<TableDefinition, Map3d>>)
 
 data class PidGainsUiState(
     val maps: Map<PidGain, Pair<TableDefinition, Map3d>> = emptyMap(),
@@ -148,6 +148,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             it.copy(
                 writeOutcome = null,
                 pendingWrite = PidGainsPendingWrite(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion(names),
                     message = "Are you sure you want to write $names to the binary?",
                     writes = writes
@@ -164,7 +165,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         val pending = _uiState.value.pendingWrite ?: return null
         _uiState.update { it.copy(pendingWrite = null) }
         val outcome = try {
-            session.binWriter.writeBatchToDraft(pending.writes)
+            session.binWriter.writeBatchToDraft(pending.writes, asked = pending.target)
         } catch (e: Exception) {
             BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
         }

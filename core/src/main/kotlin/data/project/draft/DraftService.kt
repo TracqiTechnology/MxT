@@ -27,6 +27,8 @@ import kotlinx.serialization.json.Json
 import java.io.Closeable
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.locks.ReentrantLock
@@ -171,6 +173,7 @@ class DraftService(
     private val openBinFlow: StateFlow<File> = MutableStateFlow(File("")),
     private val onPointOpenBin: (DraftCar, File) -> Unit = { _, _ -> },
     private val dispatchers: DispatcherProvider = DefaultDispatcherProvider,
+    private val copyBin: (File, File) -> Unit = ProjectStore::copyVerified,
 ) : Closeable {
 
     companion object {
@@ -185,6 +188,43 @@ class DraftService(
     }
 
     private val folderLock = ReentrantLock()
+    private val firstWriteLock = ReentrantLock()
+    private val folderGenerations = mutableMapOf<File, Long>()
+
+    internal fun <T> withDraftWriteLock(write: () -> T): T = firstWriteLock.withLock(write)
+
+    private data class FileStamp(val length: Long, val modified: FileTime)
+
+    private data class ViewedBinCheck(
+        val viewed: File,
+        val received: FileStamp,
+        val registered: File,
+        val stored: FileStamp,
+    )
+
+    @Volatile
+    private var lastViewedBinCheck: Pair<ViewedBinCheck, Boolean>? = null
+
+    private data class PreparedDraft(
+        val target: WriteTarget.ToNewDraft,
+        val parentBin: File,
+        val bin: File,
+        val parentStamp: FileStamp,
+        val draftStamp: FileStamp,
+    ) {
+        fun isCurrent(stamp: (File) -> FileStamp?): Boolean =
+            stamp(parentBin) == parentStamp && stamp(bin) == draftStamp
+    }
+
+    private var preparedDraft: PreparedDraft? = null
+    private var copyFailure: Pair<WriteTarget.ToNewDraft, DraftRefused>? = null
+
+    private fun File.stamp(): FileStamp? = try {
+        val attributes = Files.readAttributes(toPath(), BasicFileAttributes::class.java)
+        FileStamp(attributes.size(), attributes.lastModifiedTime()).takeIf { attributes.isRegularFile }
+    } catch (_: java.io.IOException) {
+        null
+    }
 
     @Serializable
     private data class DraftJson(
@@ -247,14 +287,50 @@ class DraftService(
         return when (val s = stateOf(car)) {
             is DraftState.Unreadable -> WriteTarget.Refused(s.reason)
             is DraftState.Lost -> WriteTarget.Refused(s.reason)
-            DraftState.None -> WriteTarget.Refused(
-                "Create a draft from ${revLabel(baseRevision(car)?.number ?: 0)} to write"
-            )
+            DraftState.None -> newDraftTarget(car, bin)
             is DraftState.Open ->
                 if (sameFile(bin, s.draft.binFile)) WriteTarget.ToDraft(s.draft)
                 else WriteTarget.Refused("Open the draft ${revLabel(s.draft.number)} to write")
         }
     }
+
+    private fun newDraftTarget(car: DraftCar, bin: File): WriteTarget {
+        val revisions = projects.value.revisions(car.id)
+        val latest = revisions.maxByOrNull { it.number }
+            ?: return WriteTarget.Refused("This car has no revision to start a draft from")
+        val base = baseRevision(car) ?: latest
+        val parent = revisions.firstOrNull { sameFile(bin, it.binFile) }
+            ?: base.takeIf { sameViewedBytes(bin, it.binFile) }
+            ?: return WriteTarget.Refused("Create a draft from ${revLabel(base.number)} to write")
+        if (!parent.binFile.isFile) return WriteTarget.Refused(missingParent(parent))
+        return WriteTarget.ToNewDraft(car.id, latest.number + 1, parent.number)
+    }
+
+    /**
+     * Some cars still display the original file picked at setup. It can name the registered base
+     * only while their bytes agree. The registered file is always the source of the draft copy.
+     */
+    private fun sameViewedBytes(viewed: File, registered: File): Boolean {
+        if (viewed.path.isEmpty()) return false
+        val received = viewed.stamp() ?: return false
+        val stored = registered.stamp() ?: return false
+        if (received.length != stored.length) return false
+        val check = ViewedBinCheck(viewed.absoluteFile, received, registered.absoluteFile, stored)
+        lastViewedBinCheck?.takeIf { it.first == check }?.let { return it.second }
+        val match = try {
+            Files.mismatch(viewed.toPath(), registered.toPath()) == -1L && viewed.stamp() == received && registered.stamp() == stored
+        } catch (_: java.io.IOException) {
+            false
+        }
+        lastViewedBinCheck = check to match
+        return match
+    }
+
+    private fun missingParent(parent: DraftRevision): String =
+        "${revLabel(parent.number)}'s BIN is missing: ${parent.binFile.name}"
+
+    internal fun revision(car: DraftCar, number: Int): DraftRevision? =
+        projects.value.revisions(car.id).firstOrNull { it.number == number }
 
     fun latest(car: DraftCar): DraftRevision? = projects.value.revisions(car.id).maxByOrNull { it.number }
 
@@ -360,7 +436,83 @@ class DraftService(
         }
     }
 
-    fun create(car: DraftCar, fromParent: Int? = null): Draft {
+    fun prepareNewDraft(asked: WriteTarget.ToNewDraft) {
+        firstWriteLock.withLock {
+            if (resolveWriteTarget() != asked) return
+            copyFailure = null
+            try {
+                preparedFor(asked)
+            } catch (e: DraftRefused) {
+                copyFailure = asked to e
+            } catch (e: Exception) {
+                copyFailure = asked to DraftRefused("Could not create the draft: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * Keeps draft.json absent until the batch has committed. A staged copy from a prior process
+     * cannot be reused because its identity and file stamps exist only in this service.
+     */
+    fun <T> writeIntoNewDraft(asked: WriteTarget.ToNewDraft, write: (File) -> T): T = firstWriteLock.withLock {
+        requireNewDraftTarget(asked)
+        val failure = copyFailure
+        copyFailure = null
+        if (failure?.first == asked) throw failure.second
+        val car = projects.value.car(asked.carId) ?: throw DraftRefused(NO_CAR)
+        val stage = preparedFor(asked)
+        try {
+            val result = write(stage.bin)
+            requireNewDraftTarget(asked)
+            publishDraft(car, asked.number, asked.parent, stage.bin)
+            result
+        } catch (e: Exception) {
+            forgetPrepared()
+            throw e
+        } finally {
+            preparedDraft = null
+        }
+    }
+
+    private fun requireNewDraftTarget(asked: WriteTarget.ToNewDraft) {
+        when (val current = resolveWriteTarget()) {
+            is WriteTarget.Refused -> throw DraftRefused(current.reason)
+            else -> if (current != asked) throw DraftRefused(WriteTarget.DRAFT_CHANGED)
+        }
+    }
+
+    private fun preparedFor(asked: WriteTarget.ToNewDraft): PreparedDraft {
+        preparedDraft?.takeIf { it.target == asked && it.isCurrent { file -> file.stamp() } }?.let { return it }
+        forgetPrepared()
+        val car = projects.value.car(asked.carId) ?: throw DraftRefused(NO_CAR)
+        val parent = projects.value.revisions(car.id).firstOrNull { it.number == asked.parent }
+            ?: throw DraftRefused(WriteTarget.DRAFT_CHANGED)
+        val parentStamp = parent.binFile.stamp() ?: throw DraftRefused(missingParent(parent))
+        val bin = copyDraftBin(car, asked.number, parent)
+        val staged = PreparedDraft(asked, parent.binFile, bin, parentStamp, checkNotNull(bin.stamp()))
+        preparedDraft = staged
+        if (!staged.isCurrent { it.stamp() }) {
+            forgetPrepared()
+            throw DraftRefused(WriteTarget.DRAFT_CHANGED)
+        }
+        return staged
+    }
+
+    private fun forgetPrepared() {
+        val stage = preparedDraft ?: return
+        preparedDraft = null
+        removeUnpublished(stage.bin.parentFile)
+    }
+
+    private fun removeUnpublished(dir: File) = folderLock.withLock {
+        if (!File(dir, DRAFT_JSON).exists() && !File(dir, FINISHED_MARKER).exists()) {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun create(car: DraftCar, fromParent: Int? = null): Draft = firstWriteLock.withLock {
+        forgetPrepared()
+        copyFailure = null
         recover(car)
         when (val s = stateOf(car)) {
             is DraftState.Open -> throw DraftRefused("${revLabel(s.draft.number)} is already the draft of this car; continue it or finish it first")
@@ -370,33 +522,67 @@ class DraftService(
         val revisions = projects.value.revisions(car.id)
         val parent = (if (fromParent != null) revisions.firstOrNull { it.number == fromParent } else baseRevision(car))
             ?: throw DraftRefused("This car has no revision to start a draft from")
-        if (!parent.binFile.isFile) throw DraftRefused("${revLabel(parent.number)}'s BIN is missing: ${parent.binFile.name}")
+        if (!parent.binFile.isFile) throw DraftRefused(missingParent(parent))
         val number = (revisions.maxOfOrNull { it.number } ?: -1) + 1
-        val definitionId = projects.value.definitionIdForRevision(car.id, parent.number)
-            ?: projects.value.activeDefinitionId(car.id)
-        projects.value.draftStarting(car.id, parent.number)
-        val dir = File(car.dir, DRAFT_DIR)
-        val bin = File(dir, "R$number.bin")
-        val createdAt = Instant.now()
-        folderLock.withLock {
-            if (File(dir, DRAFT_JSON).exists()) throw DraftRefused(STILL_IN_USE)
-            if (dir.exists()) dir.deleteRecursively()
-            if (File(dir, FINISHED_MARKER).exists()) throw DraftRefused(STILL_IN_USE)
-            dir.mkdirs()
-            try {
-                Files.copy(parent.binFile.toPath(), bin.toPath())
-                bin.setWritable(true)
-                writeJson(dir, DraftJson(number, parent.number, createdAt.toString(), definitionId))
-            } catch (e: Exception) {
-                dir.deleteRecursively()
-                throw DraftRefused("Could not create the draft: ${e.message ?: e.javaClass.simpleName}")
-            }
+        val bin = copyDraftBin(car, number, parent)
+        try {
+            publishDraft(car, number, parent.number, bin)
+        } catch (e: Exception) {
+            removeUnpublished(bin.parentFile)
+            throw e
         }
-        projects.value.applyDefinition(car.id, definitionId)
-        projects.value.setWorkingBin(car.id, bin)
-        pointOpenBinAt(car, bin)
+    }
+
+    private fun copyDraftBin(car: DraftCar, number: Int, parent: DraftRevision): File = folderLock.withLock {
+        val dir = File(car.dir, DRAFT_DIR)
+        if (File(dir, DRAFT_JSON).exists()) throw DraftRefused(STILL_IN_USE)
+        if (dir.exists() && !dir.deleteRecursively()) throw DraftRefused(STILL_IN_USE)
+        folderGenerations[dir] = (folderGenerations[dir] ?: 0L) + 1
+        val bin = File(dir, "R$number.bin")
+        try {
+            copyBin(parent.binFile, bin)
+            check(bin.isFile && (bin.canWrite() || bin.setWritable(true))) { "Could not make ${bin.name} writable" }
+            bin
+        } catch (e: Exception) {
+            removeUnpublished(dir)
+            throw DraftRefused("Could not create the draft: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun publishDraft(car: DraftCar, number: Int, parent: Int, bin: File): Draft {
+        val store = projects.value
+        val previousDefinition = store.activeDefinitionId(car.id)
+        val previousBin = openBinFlow.value.takeIf { store.currentCar.value?.id == car.id && it.path.isNotEmpty() }
+        val definitionId = store.definitionIdForRevision(car.id, parent) ?: previousDefinition
+        val createdAt = Instant.now()
+        var published = false
+        try {
+            store.draftStarting(car.id, parent)
+            folderLock.withLock {
+                if (File(bin.parentFile, DRAFT_JSON).exists()) throw DraftRefused(STILL_IN_USE)
+                writeJson(bin.parentFile, DraftJson(number, parent, createdAt.toString(), definitionId))
+                published = true
+            }
+            store.applyDefinition(car.id, definitionId)
+            store.setWorkingBin(car.id, bin)
+            pointOpenBinAt(car, bin)
+        } catch (e: Exception) {
+            if (published) {
+                removeDraftDir(bin.parentFile)
+                runCatching { store.applyDefinition(car.id, previousDefinition) }.exceptionOrNull()?.let(e::addSuppressed)
+                if (previousBin != null) {
+                    runCatching {
+                        store.setWorkingBin(car.id, previousBin)
+                        pointOpenBinAt(car, previousBin)
+                    }.exceptionOrNull()?.let(e::addSuppressed)
+                }
+            }
+            runCatching { store.clearDraftHack5120(car.id) }.exceptionOrNull()?.let(e::addSuppressed)
+            refresh()
+            throw DraftRefused("Could not create the draft: ${e.message ?: e.javaClass.simpleName}").apply { initCause(e) }
+        }
         refresh()
-        return Draft(car.id, number, parent.number, bin, createdAt, definitionId)
+        return Draft(car.id, number, parent, bin, createdAt, definitionId)
     }
 
     fun open(car: DraftCar): Draft? {
@@ -423,7 +609,7 @@ class DraftService(
         true
     }
 
-    fun finish(car: DraftCar, name: String): DraftRevision {
+    fun finish(car: DraftCar, name: String): DraftRevision = firstWriteLock.withLock {
         if (name.isBlank()) throw DraftRefused("Name the revision to finish it")
         val draft = when (val s = stateOf(car)) {
             is DraftState.Open -> s.draft
@@ -451,16 +637,21 @@ class DraftService(
      * Atomically discards the active draft under [folderLock], deleting `draft.json` first and
      * pointing the working BIN back at the parent (or latest) revision.
      */
-    fun discard(car: DraftCar): Draft? {
+    fun discard(car: DraftCar, expected: Draft? = null): Draft? = firstWriteLock.withLock {
         val draft = draftOf(car) ?: return null
-        val fallbackBin = projects.value.revisions(car.id)
-            .firstOrNull { it.number == draft.parent }?.binFile
-            ?: latest(car)?.binFile
-        if (fallbackBin != null) {
-            projects.value.setWorkingBin(car.id, fallbackBin)
-            pointOpenBinAt(car, fallbackBin)
+        if (expected != null && draft != expected) return null
+        val fallback = revision(car, draft.parent) ?: latest(car)
+        val dir = File(car.dir, DRAFT_DIR)
+        folderLock.withLock {
+            if (!File(dir, DRAFT_JSON).delete()) throw DraftRefused(STILL_IN_USE)
         }
-        removeDraftDir(File(car.dir, DRAFT_DIR))
+        removeDraftDir(dir)
+        projects.value.clearDraftHack5120(car.id)
+        if (fallback != null) {
+            projects.value.applyDefinition(car.id, projects.value.definitionIdForRevision(car.id, fallback.number))
+            projects.value.setWorkingBin(car.id, fallback.binFile)
+            pointOpenBinAt(car, fallback.binFile)
+        }
         projects.value.changed()
         refresh()
         return draft
@@ -520,13 +711,13 @@ class DraftService(
     }
 
     private fun removeDraftDir(dir: File) {
-        val expected = folderLock.withLock { jsonTextOf(dir) }
-        if (removeAttempt(dir, expected)) return
+        val (expected, generation) = folderLock.withLock { jsonTextOf(dir) to folderGenerations[dir] }
+        if (removeAttempt(dir, expected, generation)) return
         scope.launch(dispatchers.io) {
             val deadline = System.nanoTime() + DELETE_BUDGET_MS * 1_000_000
             while (System.nanoTime() < deadline) {
                 delay(DELETE_RETRY_MS)
-                if (removeAttempt(dir, expected)) {
+                if (removeAttempt(dir, expected, generation)) {
                     refresh()
                     return@launch
                 }
@@ -537,8 +728,9 @@ class DraftService(
     private fun jsonTextOf(dir: File): String? =
         File(dir, DRAFT_JSON).takeIf { it.isFile }?.let { runCatching { readText(it) }.getOrNull() }
 
-    private fun removeAttempt(dir: File, expected: String?): Boolean = folderLock.withLock {
-        if (!dir.exists()) return@withLock true
+    private fun removeAttempt(dir: File, expected: String?, generation: Long?): Boolean = folderLock.withLock {
+        // A previous finish can still be retrying deletion after another write stages this path.
+        if (generation != folderGenerations[dir] || !dir.exists()) return@withLock true
         val jsonFile = File(dir, DRAFT_JSON)
         if (jsonFile.exists()) {
             if (expected == null || jsonTextOf(dir) != expected) return@withLock true

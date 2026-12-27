@@ -4,6 +4,7 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.Car
 import data.project.draft.WriteTarget
+import data.project.revLabel
 import data.writer.BinWriter
 import domain.math.map.Map3d
 import domain.port.BinWriteGateway
@@ -12,6 +13,7 @@ import ecu.registry.EcuModules
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -38,6 +40,9 @@ class FileBinWriteGateway(
     private val knownDefinitionsProvider: () -> List<TableDefinition> = { emptyList() },
     private val activeCar: () -> Car? = { null },
     private val onCommitted: (File) -> Unit = {},
+    private val prepareDraft: (WriteTarget.ToNewDraft) -> Unit = {},
+    private val writeNewDraft: ((WriteTarget.ToNewDraft, (File) -> Unit) -> Unit)? = null,
+    private val withDraftLock: (() -> BinWriteOutcome) -> BinWriteOutcome = { it() },
 ) : BinWriteGateway, WriteCommitObservable {
 
     /** Pre/post file freshness stamp captured synchronously around each committed BIN write. */
@@ -69,27 +74,40 @@ class FileBinWriteGateway(
 
     override fun resolveWriteTarget(): WriteTarget = resolveTarget()
 
+    override fun prepareNewDraft(asked: WriteTarget.ToNewDraft) = prepareDraft(asked)
+
     override fun writeToDraft(definition: TableDefinition, values: Map3d): BinWriteOutcome =
-        when (val target = resolveWriteTarget()) {
-            is WriteTarget.Refused -> BinWriteOutcome.Error(target.reason)
-            is WriteTarget.ToDraft -> try {
-                writeBatchToFile(target.draft.binFile, listOf(definition to values))
-                BinWriteOutcome.Success
-            } catch (e: Exception) {
-                BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
-            }
-        }
+        writeToDraft(definition, values, asked = resolveWriteTarget())
 
     override fun writeBatchToDraft(writes: List<Pair<TableDefinition, Map3d>>): BinWriteOutcome =
-        when (val target = resolveWriteTarget()) {
-            is WriteTarget.Refused -> BinWriteOutcome.Error(target.reason)
-            is WriteTarget.ToDraft -> try {
-                writeBatchToFile(target.draft.binFile, writes)
-                BinWriteOutcome.Success
-            } catch (e: Exception) {
-                BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
+        writeBatchToDraft(writes, asked = resolveWriteTarget())
+
+    override fun writeToDraft(definition: TableDefinition, values: Map3d, asked: WriteTarget): BinWriteOutcome =
+        writeBatchToDraft(listOf(definition to values), asked = asked)
+
+    override fun writeBatchToDraft(writes: List<Pair<TableDefinition, Map3d>>, asked: WriteTarget): BinWriteOutcome =
+        withDraftLock { writeAskedBatch(writes, asked) }
+
+    private fun writeAskedBatch(writes: List<Pair<TableDefinition, Map3d>>, asked: WriteTarget): BinWriteOutcome {
+        val target = resolveWriteTarget()
+        if (target !is WriteTarget.Refused && target != asked) return BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED)
+        return try {
+            when (target) {
+                is WriteTarget.Refused -> return BinWriteOutcome.Error(target.reason)
+                is WriteTarget.ToDraft -> writeBatchToFile(target.draft.binFile, writes)
+                is WriteTarget.ToNewDraft -> {
+                    val publish = writeNewDraft
+                        ?: return BinWriteOutcome.Error("Create a draft from ${revLabel(target.parent)} to write")
+                    var committed: CommittedWrite? = null
+                    publish(target) { file -> committed = commitBatch(file, writes) }
+                    announceCommit(checkNotNull(committed))
+                }
             }
+            BinWriteOutcome.Success
+        } catch (e: Exception) {
+            BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
         }
+    }
 
     /** Validate at the write boundary as well as in previews, including headless and retained callers. */
     private fun definitionsForWrite(writes: List<Pair<TableDefinition, Map3d>>): List<TableDefinition> {
@@ -103,6 +121,12 @@ class FileBinWriteGateway(
     }
 
     override fun writeBatchToFile(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
+        announceCommit(commitBatch(file, writes))
+    }
+
+    private data class CommittedWrite(val stamp: WriteCommitStamp, val checksumStatus: BinWriter.ChecksumWriteStatus?)
+
+    private fun commitBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>): CommittedWrite {
         lockedReasonForFile(file)?.let { throw IllegalStateException(it) }
         val preLen = if (file.isFile) file.length() else 0L
         val preMod = if (file.isFile) file.lastModified() else 0L
@@ -110,10 +134,14 @@ class FileBinWriteGateway(
         val postLen = if (file.isFile) file.length() else 0L
         val postMod = if (file.isFile) file.lastModified() else 0L
         val stamp = WriteCommitStamp(file.absoluteFile, preLen, preMod, postLen, postMod)
-        writeCommitListeners.forEach { it(stamp) }
-        _lastChecksumStatus.value = checksumStatus
-        _commitCount.value = _commitCount.value + 1
-        onCommitted(file)
+        return CommittedWrite(stamp, checksumStatus)
+    }
+
+    private fun announceCommit(write: CommittedWrite) {
+        writeCommitListeners.forEach { it(write.stamp) }
+        _lastChecksumStatus.value = write.checksumStatus
+        _commitCount.update { it + 1 }
+        onCommitted(write.stamp.file)
     }
 
     override fun checkBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>) {

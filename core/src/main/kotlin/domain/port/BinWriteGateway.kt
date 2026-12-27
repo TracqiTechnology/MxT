@@ -32,11 +32,27 @@ interface BinWriteGateway {
     /** Resolve whether writes are currently permitted and which draft BIN they target. */
     fun resolveWriteTarget(): WriteTarget
 
+    /** Prepares the checked copy without publishing a draft. Call from an IO dispatcher. */
+    fun prepareNewDraft(asked: WriteTarget.ToNewDraft) {}
+
     /** Atomically write a single [definition]/[values] pair into the active draft BIN. */
     fun writeToDraft(definition: TableDefinition, values: Map3d): BinWriteOutcome
 
+    /** Writes a single pair to the target shown to the caller. */
+    fun writeToDraft(definition: TableDefinition, values: Map3d, asked: WriteTarget): BinWriteOutcome =
+        askedTargetError(asked) ?: writeToDraft(definition, values)
+
     /** Atomically write a batch of [writes] into the active draft BIN. */
     fun writeBatchToDraft(writes: List<Pair<TableDefinition, Map3d>>): BinWriteOutcome
+
+    /** Writes a batch to the target shown to the caller. */
+    fun writeBatchToDraft(writes: List<Pair<TableDefinition, Map3d>>, asked: WriteTarget): BinWriteOutcome =
+        askedTargetError(asked) ?: writeBatchToDraft(writes)
+
+    private fun askedTargetError(asked: WriteTarget): BinWriteOutcome.Error? = when (val current = resolveWriteTarget()) {
+        is WriteTarget.Refused -> BinWriteOutcome.Error(current.reason)
+        else -> if (asked == current) null else BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED)
+    }
 
     /** Atomically write [writes] directly to [file] (throws on validation/IO failure). */
     fun writeBatchToFile(file: File, writes: List<Pair<TableDefinition, Map3d>>)

@@ -169,8 +169,22 @@ class VeModelReplayTest : ProjectReplayTest() {
         assertContentEquals(before, draft.readBytes(), "nothing was written")
     }
 
+    @Test
+    fun `VE Model keeps its written state after the first write opens the new BIN`() =
+        car(pull(kfurl = 0.105), openDraft = false) { draft, before ->
+            clickBandWrite("vemodel-write-band")
+            confirm()
+            waitUntil("the new draft was written", timeoutMillis = WAIT_MS) {
+                draft.isFile && !draft.readBytes().contentEquals(before)
+            }
+            waitForTag("draft-banner")
+            waitUntil("VE Model marks these logs as written", timeoutMillis = WAIT_MS) {
+                hasTextOnScreen("Written from these logs. Log the car again for a further correction")
+            }
+        }
+
     /** A car on the 551M with a draft open on VE Model and [log] picked. */
-    private fun car(log: String, test: SkikoComposeUiTest.(draft: File, before: ByteArray) -> Unit) {
+    private fun car(log: String, openDraft: Boolean = true, test: SkikoComposeUiTest.(draft: File, before: ByteArray) -> Unit) {
         val folder = tempDir("mxt-ve-model")
         val bin = ReplayFixtures.file(stock).copyTo(File(folder, "car.bin"))
         ReplayFixtures.file(xdf).copyTo(File(folder, "car.xdf"))
@@ -182,10 +196,17 @@ class VeModelReplayTest : ProjectReplayTest() {
             addCustomer("Alpha")
             val car = createCar(chooser, bin, "S4")
             openStep(CalibrationStepId.INJECTORS)
-            click("draft-create")
-            waitForTag("draft-banner")
-            val draft = File(store.carDir(car.id), "draft/R1.bin")
-            waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
+            val draft = File(File(store.carDir(car.id), "draft"), "R1.bin")
+            val expectedBin = if (openDraft) {
+                click("draft-create")
+                waitForTag("draft-banner")
+                draft
+            } else {
+                store.revisionBin(car.id, 0)
+            }
+            waitUntil(timeoutMillis = WAIT_MS) {
+                projectFixture!!.calibration.state.value.mapSource?.canonicalFile == expectedBin.canonicalFile
+            }
             // The file lists KFURL and KFPRG twice: the car's setup names the ones in the ECU's scale.
             for ((slot, name, other) in listOf(
                 Triple(CalibrationMapSlot.KFURL, "KFURL", "2x value"), Triple(CalibrationMapSlot.KFPRG, "KFPRG", "1/2 value")

@@ -250,16 +250,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 // Verify R0 read-only guard before draft creation
                 openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
-                assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
-
-                // Create draft R1
-                click("draft-create")
-                waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 val r1 = draftBin(store, carId, 1)
-                assertTrue(r1.isFile && r1.canWrite(), "$pairLabel: R1 draft BIN must be writable")
-                assertContentEquals(stockBytes, r1.readBytes())
 
                 // ── STEP 1: Injectors (KRKATE_PFI 440 cc/min, all ten map switches) ─
                 val port = "med17-port-write-band"
@@ -277,8 +268,12 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                     abs(shownKrkate.toDouble() - InjectionW7.FR_KRKATE_440) <= InjectionW7.FR_KRKATE_440 * InjectionW7.FR_TOLERANCE,
                     "KRKATE $shownKrkate must match MED17 FR Formel 158 ${InjectionW7.FR_KRKATE_440}"
                 )
-                val beforeStep1 = r1.readBytes()
+                val beforeStep1 = store.revisionBin(carId, 0).readBytes()
                 writeInjectorBand("KRKATE_PFI")
+                waitForTag("draft-banner")
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
+                assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
+                assertContentEquals(stockBytes, beforeStep1)
                 // KRKATE = 1.2929 x 0.496 / (100 x 1.6667e-5 x AFR x cc/min x density) x 96000, whole part stored,
                 // as InjectionW7 derives the words: gasoline 440 = 7563.86 -> 7563, ethanol (9.0 / 0.785) 11882.
                 val afterStep1 = r1.readBytes()

@@ -393,17 +393,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 // =================================================================
                 openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
-                assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
-
-                click("draft-create")
-                waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 val r1 = draftBin(store, carId, 1)
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile &&
-                        projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null
-                }
 
                 // ── R1 Step 1a: Injectors KRKATE (980cc E85 + offset + both fuels) ─
                 tickAllMapSwitches()
@@ -425,8 +415,11 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(fr980E85, shownE0(), 0.0003, "Reset returns to 0% offset")
                 assertEquals(2, writeBandAfter("med17-port-write-band").size, "the band shows E0 and E100")
 
-                val beforeR1Krkate = r1.readBytes()
+                val beforeR1Krkate = store.revisionBin(carId, 0).readBytes()
                 writeInjectorBand("KRKATE_PFI")
+                waitForTag("draft-banner")
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
+                assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
                 // 1.2929 x 0.496 / (100 x (1/60000) x AFR x 980 x density) x 96000, whole part stored:
                 // E0 fields holding E85 (9.8 / 0.785) 4899.45 -> 4899; E100 (9.0 / 0.789) 5307.90 -> 5307.
                 Med17Injectors.assertAllSwitchesWritten(beforeR1Krkate, r1.readBytes(), Med17Injectors.PORT, 4899, 5307)

@@ -514,7 +514,7 @@ private fun ChainWriteQuestion(pending: PendingChainWrite, onYes: () -> Unit, on
         containerColor = colors.plate1,
         title = {
             Text(
-                WriteTarget.ToDraft(pending.draft).writeQuestion(list),
+                pending.target.writeQuestion(list),
                 style = TqTheme.typography.titleMedium, color = colors.text,
             )
         },

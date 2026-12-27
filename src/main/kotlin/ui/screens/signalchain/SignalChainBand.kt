@@ -33,13 +33,15 @@ data class BandStep(
 
 /** The one question about the ticked steps, with the draft and the batch it was asked about. */
 class PendingChainWrite(
-    val draft: Draft,
+    val target: WriteTarget,
     val names: List<String>,
     val warnings: List<String>,
     val batch: List<Pair<TableDefinition, Map3d>>,
     internal val steps: List<ChainStep>,
     internal val handedNow: Boolean,
-)
+) {
+    val draft: Draft? get() = (target as? WriteTarget.ToDraft)?.draft
+}
 
 data class ChainBandState(
     val steps: List<BandStep> = emptyList(),
@@ -137,7 +139,7 @@ class SignalChainBand(
     /** Asks about the ticked steps. A KFMIOP the logs ask for goes to Torque & Timing here, as following its link does. */
     fun requestWrite(writeTarget: WriteTarget) {
         _state.update { it.copy(pending = null, outcome = null, refusal = null) }
-        val draft = (writeTarget as? WriteTarget.ToDraft)?.draft ?: return
+        if (writeTarget is WriteTarget.Refused) return
         refresh()
         val steps = _state.value.steps.filter { it.ticked && it.writable }.map { it.step }
         if (steps.isEmpty()) return
@@ -157,7 +159,7 @@ class SignalChainBand(
             }
             is Prepared.Batch -> _state.update {
                 it.copy(
-                    pending = PendingChainWrite(draft, prepared.names, prepared.warnings, prepared.batch, steps, handedNow)
+                    pending = PendingChainWrite(writeTarget, prepared.names, prepared.warnings, prepared.batch, steps, handedNow)
                 )
             }
         }
@@ -174,10 +176,10 @@ class SignalChainBand(
     fun confirmWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val pending = _state.value.pending ?: return
         _state.update { it.copy(pending = null) }
-        // The yes is for the draft it was asked about; the gateway writes to whatever draft is open now.
-        if ((writeTarget as? WriteTarget.ToDraft)?.draft != pending.draft) {
+        // Preserve the handoff when the pages are still writing to the same target.
+        if (writeTarget != pending.target) {
             if (pending.handedNow) torque.takeBackSignalChainKfmiop()
-            _state.update { it.copy(refusal = "The draft changed while the question was open. Nothing was written.") }
+            _state.update { it.copy(refusal = WriteTarget.DRAFT_CHANGED) }
             refresh()
             return
         }
@@ -190,7 +192,7 @@ class SignalChainBand(
             else -> {
                 val batch = (now as Prepared.Batch).batch
                 val written = try {
-                    session.binWriter.writeBatchToDraft(batch)
+                    session.binWriter.writeBatchToDraft(batch, asked = pending.target)
                 } catch (e: Exception) {
                     BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
                 }

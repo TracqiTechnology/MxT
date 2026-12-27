@@ -58,7 +58,7 @@ enum class IntakeTempMap(val title: String) {
     }?.first
 }
 
-data class IntakeTempPendingWrite(val map: IntakeTempMap, val title: String, val message: String, val definition: TableDefinition, val values: Map3d)
+data class IntakeTempPendingWrite(val target: WriteTarget, val map: IntakeTempMap, val title: String, val message: String, val definition: TableDefinition, val values: Map3d)
 
 /** Immutable UI state rendered by [IntakeTempScreen]. */
 data class IntakeTempUiState(
@@ -389,6 +389,7 @@ class IntakeTempViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = IntakeTempPendingWrite(
+                    target = writeTarget,
                     map = map,
                     title = writeTarget.writeQuestion(map.name),
                     message = "Write $changed ${map.name} cell(s) to the draft BIN? Axes remain untouched.",
@@ -406,7 +407,7 @@ class IntakeTempViewModel(
         val current = _uiState.value.canWrite(pending.map)
         _uiState.update { it.copy(pendingWrite = null) }
         if (!current) return null
-        val outcome = session.binWriter.writeToDraft(pending.definition, pending.values)
+        val outcome = session.binWriter.writeToDraft(pending.definition, pending.values, asked = pending.target)
         _uiState.update {
             it.copy(
                 outcomes = it.outcomes + (pending.map to outcome),
