@@ -11,6 +11,9 @@ documentation/*.md
 !documentation/me7-tuning-protocol.md
 !documentation/agent-mcp-guide.md
 !documentation/maintaining-docs.md
+!documentation/me7-calibration-guide.md
+!documentation/me7-tuning-harness.md
+!documentation/med17-calibration-guide.md
 
 # technical/ is private by default (the internal corpus and test data live in
 # TracqiTechnology/me7-internal). Only these technical docs are public; the README and the
