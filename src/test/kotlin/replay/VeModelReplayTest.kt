@@ -169,8 +169,22 @@ class VeModelReplayTest : ProjectReplayTest() {
         assertContentEquals(before, draft.readBytes(), "nothing was written")
     }
 
+    @Test
+    fun `VE Model keeps its written state after the first write opens the new BIN`() =
+        car(pull(kfurl = 0.105), openDraft = false) { draft, before ->
+            clickBandWrite("vemodel-write-band")
+            confirm()
+            waitUntil("the new draft was written", timeoutMillis = WAIT_MS) {
+                draft.isFile && !draft.readBytes().contentEquals(before)
+            }
+            waitForTag("draft-banner")
+            waitUntil("VE Model marks these logs as written", timeoutMillis = WAIT_MS) {
+                hasTextOnScreen("Written from these logs. Log the car again for a further correction")
+            }
+        }
+
     /** A car on the 551M with a draft open on VE Model and [log] picked. */
-    private fun car(log: String, test: SkikoComposeUiTest.(draft: File, before: ByteArray) -> Unit) {
+    private fun car(log: String, openDraft: Boolean = true, test: SkikoComposeUiTest.(draft: File, before: ByteArray) -> Unit) {
         val folder = tempDir("mxt-ve-model")
         val bin = ReplayFixtures.file(stock).copyTo(File(folder, "car.bin"))
         ReplayFixtures.file(xdf).copyTo(File(folder, "car.xdf"))
@@ -182,10 +196,18 @@ class VeModelReplayTest : ProjectReplayTest() {
             addCustomer("Alpha")
             val car = createCar(chooser, bin, "S4")
             openStep(CalibrationStepId.INJECTORS)
-            click("draft-create")
-            waitForTag("draft-banner")
-            val draft = File(store.carDir(car.id), "draft/R1.bin")
-            waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
+            val draft = File(File(store.carDir(car.id), "draft"), "R1.bin")
+            val expectedBin = if (openDraft) {
+                click("draft-create")
+                waitForTag("draft-banner")
+                draft
+            } else {
+                // New Car displays the picked file. The first write copies the matching registered Rev. 0.
+                bin
+            }
+            waitUntil(timeoutMillis = WAIT_MS) {
+                projectFixture!!.calibration.state.value.mapSource?.canonicalFile == expectedBin.canonicalFile
+            }
             // The file lists KFURL and KFPRG twice: the car's setup names the ones in the ECU's scale.
             for ((slot, name, other) in listOf(
                 Triple(CalibrationMapSlot.KFURL, "KFURL", "2x value"), Triple(CalibrationMapSlot.KFPRG, "KFPRG", "1/2 value")
@@ -216,33 +238,33 @@ class VeModelReplayTest : ProjectReplayTest() {
     private fun word(bin: ByteArray, map: Int, cell: Int): Int =
         (bin[map + 2 * cell].toInt() and 0xff) or ((bin[map + 2 * cell + 1].toInt() and 0xff) shl 8)
 
-    private class Row(val rpm: Double, val pressure: Double, val load: Double)
+    companion object {
+        private val KFPBRK = 0x1BB4E until 0x1BB4E + 200
+        private val KFPRG = 0x1BD2E until 0x1BD2E + 120
+        private val KFURL = 0x1BDCA until 0x1BDCA + 120
+        private const val LIMIT = "KFPRG fit ended at the 0–400 hPa search limit"
 
-    private val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
+        private class Row(val rpm: Double, val pressure: Double, val load: Double)
 
-    /** 120 full-throttle rows from 1000 to 6000 rpm and 1000 to 2000 hPa at 20 °C, of an engine with [kfurl] and 70 hPa. */
-    private fun rows(kfurl: Double) = (0 until 120).map { i ->
-        val pressure = 1000.0 + 1000.0 * (i * 7 % 120) / 119
-        Row(1000.0 + 5000 * i / 119, pressure, (pressure * 1.016 - 70.0) * kfurl * ftbr)
-    }
+        private val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
 
-    /** [rows] as ME7Logger writes them; [requestedKfurl] adds the setpoints an ECU of that KFURL asks with. */
-    private fun pull(kfurl: Double, requestedKfurl: Double? = null): String = buildString {
-        append("TIME,nmot,mshfm_w,msdk_w,wdkba,pvdks_w,pus_w,rl_w,tans")
-        appendLine(if (requestedKfurl == null) "" else ",pssol_w,rlsol_w,ldtvm")
-        rows(kfurl).forEachIndexed { i, row ->
-            val mass = 60.0 + 2.0 * i
-            val values = listOf(i * 0.05, row.rpm, mass, mass, 90.0, row.pressure, 1013.0, row.load, 20.0) +
-                if (requestedKfurl == null) emptyList()
-                else listOf(row.pressure, (row.pressure * 1.016 - 70.0) * requestedKfurl * ftbr, 60.0)
-            appendLine(values.joinToString(",") { String.format(Locale.ROOT, "%.3f", it) })
+        /** 120 full-throttle rows from 1000 to 6000 rpm and 1000 to 2000 hPa at 20 °C, of an engine with [kfurl] and 70 hPa. */
+        private fun rows(kfurl: Double) = (0 until 120).map { i ->
+            val pressure = 1000.0 + 1000.0 * (i * 7 % 120) / 119
+            Row(1000.0 + 5000 * i / 119, pressure, (pressure * 1.016 - 70.0) * kfurl * ftbr)
         }
-    }
 
-    private companion object {
-        val KFPBRK = 0x1BB4E until 0x1BB4E + 200
-        val KFPRG = 0x1BD2E until 0x1BD2E + 120
-        val KFURL = 0x1BDCA until 0x1BDCA + 120
-        const val LIMIT = "KFPRG fit ended at the 0–400 hPa search limit"
+        /** [rows] as ME7Logger writes them; [requestedKfurl] adds the setpoints an ECU of that KFURL asks with. */
+        internal fun pull(kfurl: Double, requestedKfurl: Double? = null): String = buildString {
+            append("TIME,nmot,mshfm_w,msdk_w,wdkba,pvdks_w,pus_w,rl_w,tans")
+            appendLine(if (requestedKfurl == null) "" else ",pssol_w,rlsol_w,ldtvm")
+            rows(kfurl).forEachIndexed { i, row ->
+                val mass = 60.0 + 2.0 * i
+                val values = listOf(i * 0.05, row.rpm, mass, mass, 90.0, row.pressure, 1013.0, row.load, 20.0) +
+                    if (requestedKfurl == null) emptyList()
+                    else listOf(row.pressure, (row.pressure * 1.016 - 70.0) * requestedKfurl * ftbr, 60.0)
+                appendLine(values.joinToString(",") { String.format(Locale.ROOT, "%.3f", it) })
+            }
+        }
     }
 }

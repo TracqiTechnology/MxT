@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.screens.configuration.saveHardware
 import java.io.Closeable
+import ui.components.writeQuestion
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
@@ -80,10 +81,11 @@ class DualInjectionViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect { cal ->
                 val identity = cal.mapSource?.canonicalFile to cal.tables.size
-                val binChanged = identity != lastBinIdentity
+                val firstWrite = cal.firstDraftWrite?.moves(lastBinIdentity.first, cal.binFile) == true
+                val binChanged = !firstWrite && identity != lastBinIdentity
                 lastBinIdentity = identity
                 // Not binChanged, which a second read of the same file after a write sets too.
-                val otherBin = identity.first != null && identity.first != lastBin
+                val otherBin = !firstWrite && identity.first != null && identity.first != lastBin
                 lastBin = identity.first ?: lastBin
                 _uiState.update { before ->
                     val current = if (otherBin) before.copy(split = before.split.copy(averageTables = false)) else before
@@ -263,7 +265,7 @@ class DualInjectionViewModel(
         _uiState.update { it.copy(port = it.port.copy(allSwitches = all, userPickedSwitch = true)) }
     }
 
-    fun writePortInjector(): BinWriteOutcome {
+    fun writePortInjector(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome {
         val port = _uiState.value.port
         val result = port.result ?: return recordPortWrite(BinWriteOutcome.Error("Enter valid injector inputs first."))
         val batch = DualInjectionHelpers.resolveInjectorWriteBatch(
@@ -276,9 +278,9 @@ class DualInjectionViewModel(
         if (batch.isEmpty()) {
             return recordPortWrite(BinWriteOutcome.Error("KRKATE_PFI is not in this definition"))
         }
-        verifyLiveWriteDefinitions(batch)?.let { return recordPortWrite(it) }
+        verifyLiveWriteDefinitions(batch, asked)?.let { return recordPortWrite(it) }
         DualInjectionHelpers.sharedBytesRefusal(batch)?.let { return recordPortWrite(BinWriteOutcome.Error(it)) }
-        val outcome = session.binWriter.writeBatchToDraft(batch)
+        val outcome = session.binWriter.writeBatchToDraft(batch, asked = asked)
         return recordPortWrite(outcome)
     }
 
@@ -326,14 +328,14 @@ class DualInjectionViewModel(
         }
     }
 
-    fun writePortTvub(): BinWriteOutcome {
+    fun writePortTvub(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome {
         val port = _uiState.value.port
         val (def, _) = port.tvubPfiMap ?: return recordTvubWrite(BinWriteOutcome.Error("TVUB_PFI is not in this definition"))
         val calc = port.tvubCalculatedMap ?: return recordTvubWrite(BinWriteOutcome.Error("No TVUB_PFI values to write"))
         // Z-only write: preserve native voltage axis bytes.
         val batch = listOf(def to Map3d(emptyArray(), emptyArray(), calc.zAxis))
-        verifyLiveWriteDefinitions(batch)?.let { return recordTvubWrite(it) }
-        val outcome = session.binWriter.writeBatchToDraft(batch)
+        verifyLiveWriteDefinitions(batch, asked)?.let { return recordTvubWrite(it) }
+        val outcome = session.binWriter.writeBatchToDraft(batch, asked = asked)
         return recordTvubWrite(outcome)
     }
 
@@ -372,7 +374,7 @@ class DualInjectionViewModel(
         _uiState.update { it.copy(direct = it.direct.copy(allSwitches = all, userPickedSwitch = true)) }
     }
 
-    fun writeDirectInjector(): BinWriteOutcome {
+    fun writeDirectInjector(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome {
         val direct = _uiState.value.direct
         val result = direct.result ?: return recordDirectWrite(BinWriteOutcome.Error("Enter valid injector inputs first."))
         val batch = DualInjectionHelpers.resolveInjectorWriteBatch(
@@ -385,9 +387,9 @@ class DualInjectionViewModel(
         if (batch.isEmpty()) {
             return recordDirectWrite(BinWriteOutcome.Error("KRKATE_GDI is not in this definition"))
         }
-        verifyLiveWriteDefinitions(batch)?.let { return recordDirectWrite(it) }
+        verifyLiveWriteDefinitions(batch, asked)?.let { return recordDirectWrite(it) }
         DualInjectionHelpers.sharedBytesRefusal(batch)?.let { return recordDirectWrite(BinWriteOutcome.Error(it)) }
-        val outcome = session.binWriter.writeBatchToDraft(batch)
+        val outcome = session.binWriter.writeBatchToDraft(batch, asked = asked)
         return recordDirectWrite(outcome)
     }
 
@@ -645,7 +647,7 @@ class DualInjectionViewModel(
         }
     }
 
-    fun writePfiShare(): BinWriteOutcome {
+    fun writePfiShare(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome {
         val split = _uiState.value.split
         val typed = split.suggestedTableMap?.takeIf { split.suggestedEdited }
         if (typed != null && typed.zAxis.any { row -> row.any { it !in 0.0..100.0 } }) {
@@ -657,8 +659,8 @@ class DualInjectionViewModel(
         if (batch.isEmpty()) {
             return recordSplitWrite(BinWriteOutcome.Error("PFI share is not in this definition"))
         }
-        verifyLiveWriteDefinitions(batch)?.let { return recordSplitWrite(it) }
-        val outcome = session.binWriter.writeBatchToDraft(batch)
+        verifyLiveWriteDefinitions(batch, asked)?.let { return recordSplitWrite(it) }
+        val outcome = session.binWriter.writeBatchToDraft(batch, asked = asked)
         return recordSplitWrite(outcome)
     }
 
@@ -725,6 +727,8 @@ class DualInjectionViewModel(
         }
     }
 
+    private var portDs1WriteTarget: WriteTarget? = null
+
     fun requestPortDs1Write(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val port = _uiState.value.port
         val factor = port.scalingResult?.scaleFactor ?: return
@@ -748,10 +752,11 @@ class DualInjectionViewModel(
             def to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(cur * factor)))
         }
         if (writes.isEmpty()) return
+        portDs1WriteTarget = writeTarget
         _uiState.update {
             it.copy(
                 pendingWrite = DualInjectionPendingWrite.PortDs1Batch(
-                    title = "Write DS1 KRKATE_PFI (${writes.size} slots)",
+                    title = writeTarget.writeQuestion("DS1 KRKATE_PFI (${writes.size} slots)"),
                     message = "Scale ${writes.size} KRKATE_PFI scalar(s) atomically",
                     writes = writes,
                 ),
@@ -764,8 +769,13 @@ class DualInjectionViewModel(
         _uiState.update { it.copy(pendingWrite = null) }
         return when (pending) {
             is DualInjectionPendingWrite.PortDs1Batch -> {
-                verifyLiveWriteDefinitions(pending.writes)?.let { return recordPortWrite(it) }
-                val out = session.binWriter.writeBatchToDraft(pending.writes)
+                val asked = portDs1WriteTarget ?: return null
+                portDs1WriteTarget = null
+                val live = session.binWriter.resolveWriteTarget()
+                if (live == asked) {
+                    verifyLiveWriteDefinitions(pending.writes, asked)?.let { return recordPortWrite(it) }
+                }
+                val out = session.binWriter.writeBatchToDraft(pending.writes, asked = asked)
                 _uiState.update {
                     it.copy(
                         port = it.port.copy(
@@ -924,17 +934,20 @@ class DualInjectionViewModel(
     // ── Internal Helpers ──────────────────────────────────────────────────
 
     /** Synchronous live-BIN & TableDefinition identity guard (#288). */
-    private fun verifyLiveWriteDefinitions(writes: List<Pair<TableDefinition, Map3d>>): BinWriteOutcome.Error? {
+    private fun verifyLiveWriteDefinitions(
+        writes: List<Pair<TableDefinition, Map3d>>,
+        target: WriteTarget,
+    ): BinWriteOutcome.Error? {
         val cal = session.calibration.state.value
-        val target = session.binWriter.resolveWriteTarget()
-        if (target !is WriteTarget.ToDraft) {
-            return BinWriteOutcome.Error((target as WriteTarget.Refused).reason)
+        val draftFile = when (target) {
+            is WriteTarget.ToDraft -> target.draft.binFile.canonicalFile
+            is WriteTarget.ToNewDraft -> cal.binFile?.canonicalFile
+            is WriteTarget.Refused -> return BinWriteOutcome.Error(target.reason)
         }
         if (cal.isReading || cal.isRereadPending) {
             return BinWriteOutcome.Error("Waiting for the BIN to re-read")
         }
         val liveSource = cal.mapSource?.canonicalFile
-        val draftFile = target.draft.binFile.canonicalFile
         if (liveSource == null || liveSource != draftFile) {
             return BinWriteOutcome.Error("The open BIN changed before this write ran; re-check values.")
         }

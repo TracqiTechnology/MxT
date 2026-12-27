@@ -8,7 +8,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -393,17 +393,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 // =================================================================
                 openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
-                assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
-
-                click("draft-create")
-                waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 val r1 = draftBin(store, carId, 1)
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile &&
-                        projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null
-                }
 
                 // ── R1 Step 1a: Injectors KRKATE (980cc E85 + offset + both fuels) ─
                 tickAllMapSwitches()
@@ -425,8 +415,11 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(fr980E85, shownE0(), 0.0003, "Reset returns to 0% offset")
                 assertEquals(2, writeBandAfter("med17-port-write-band").size, "the band shows E0 and E100")
 
-                val beforeR1Krkate = r1.readBytes()
+                val beforeR1Krkate = store.revisionBin(carId, 0).readBytes()
                 writeInjectorBand("KRKATE_PFI")
+                waitForTag("draft-banner")
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
+                assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
                 // 1.2929 x 0.496 / (100 x (1/60000) x AFR x 980 x density) x 96000, whole part stored:
                 // E0 fields holding E85 (9.8 / 0.785) 4899.45 -> 4899; E100 (9.0 / 0.789) 5307.90 -> 5307.
                 Med17Injectors.assertAllSwitchesWritten(beforeR1Krkate, r1.readBytes(), Med17Injectors.PORT, 4899, 5307)
@@ -881,6 +874,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
         // =================================================================
         val restartedStore = restart(storeRoot)
         val persistedR2 = restartedStore.revisionBin(carId, 2)
+        assertFinishedRevisionLocked(persistedR2, 2)
         assertContentEquals(stockBytes, restartedStore.revisionBin(carId, 0).readBytes(), "R0 untouched after restart")
         assertContentEquals(r1FinishedBytes, restartedStore.revisionBin(carId, 1).readBytes(), "R1 untouched after restart")
         assertContentEquals(r2FinishedBytes, persistedR2.readBytes(), "R2 survives restart byte-for-byte")
@@ -902,11 +896,11 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
         assertMapClose("Final KFLDRL", r2KfldrlWritten, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFLDRL, "KFLDRL"), 0.1)
         assertMapClose("Final KFLDIMX", r2KfldimxAfterOpt, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFLDIMX, "KFLDIMX"), 0.1)
 
-        // Restart UI and confirm R2 reloads read-only with 5200/5200 mbar KFLMIOP & 2000cc PFI / 650cc GDI!
+        // Restart UI on Rev. 2 and verify its values and the next write target.
         app(FakeFileChooser(), window = WINDOW) {
             awaitMapParsed { it.any { (d, _) -> d.tableName == "KFLMIOP" || d.tableName.contains("Opt eng tq") } }
             openStep(CalibrationStepId.INJECTORS)
-            onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KRKATE_PFI to Rev. 3") and hasClickAction()).assertIsEnabled()
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             assertEquals(listOf("5200", "5200"), analyzedPressures(), "900 HP 5200/5200 mbar KFLMIOP survives restart")
         }

@@ -15,7 +15,7 @@ The calibration tools in this guide are tabs of **Calibration** on a car's rail.
 The tools share the same car, draft and logs:
 
 * **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. **Attach KP / A2L…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
-* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. Choose **Create draft from Rev. 0**, and write buttons name the draft, for example **Write KRKTE to Rev. 1**. Without a draft the tool disables writes and tells you to create one. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
+* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KRKTE to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
 * **Tools read the revision's logs (and pool agreeing revisions).** Logs are filed on the revision that was on the car when they were recorded. Single-revision tools read the active revision; Boost Control, VE Model, Boost Request, Throttle Handoff and Intake Temp pool every revision whose measured WOT boost agrees with the revision on the car (revisions that differ are left out and named on the bar). Boost Control, VE Model and Throttle Handoff pool only revisions logged at the default revision's pressure scale, so a 5120 sensor's halved logs and stock-scale ones are never read together (the picker says *5120 differs*). A tool's logs bar reads for example *3 logs from Rev. 0* or *55 logs · 8 revisions*, alongside inline notices for excluded revisions or logs missing a needed channel (*Rev. 312 left out*, *5 without tans*). Clicking the summary or **Change logs** opens the revision-level picker, **Import logs into Rev. 0…** adds more, and **Open Logger** takes you to the Logger when no logs are selected.
 
 Every write asks first and names the map and the revision it will change:
@@ -333,7 +333,7 @@ The **Logs** view shows the `dMAFv/dt` included/excluded scatter plot (green inc
 
 ##### Iterate
 
-Write the corrected MLHFM into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then create the next draft from that revision and repeat until your STFT/LTFT look clean at idle and part throttle.
+Write the corrected MLHFM into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then write from that revision to open the next draft. Repeat until your STFT/LTFT look clean at idle and part throttle.
 
 If you notice MLHFM getting "bumpy" after several iterations — peaks and valleys that don't correspond to real airflow non-linearities — that's accumulated noise. MxT has a polynomial fit option for exactly this. In the **MLHFM** write band, click **Fit MLHFM** with a reasonable degree (6th degree works well in practice) to smooth the curve while preserving the overall shape.
 
@@ -428,7 +428,7 @@ If MxT refused a pair that belongs together, or a pull looks shifted, move the Z
 
 ##### Iterate
 
-Write the corrected MLHFM into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then create the next draft from that revision and repeat until your WOT AFR matches what ME7 is requesting. Same polynomial fit option as closed loop — use it if the curve gets noisy after multiple iterations.
+Write the corrected MLHFM into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then write from that revision to open the next draft. Repeat until your WOT AFR matches what ME7 is requesting. Same polynomial fit option as closed loop — use it if the curve gets noisy after multiple iterations.
 
 <img src="/documentation/images/open_loop_mlhfm_correction_best_fit.png" alt="Open Loop: the corrected MLHFM after a polynomial fit" width="800">
 

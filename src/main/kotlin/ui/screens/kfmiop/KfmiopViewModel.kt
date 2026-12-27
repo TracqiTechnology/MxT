@@ -609,12 +609,17 @@ class KfmiopViewModel(
         }
 
         val pinKey = listOf<Any?>(cal.binFile?.absolutePath ?: "", kfmiopPair?.first, mdnormPair?.first, lastProfileVersion)
-        val pinChanged = pinKey != lastWrittenPinKey
+        val previousPinKey = lastWrittenPinKey
+        val pinChanged = pinKey != previousPinKey
+        val dropEdits = pinChanged && run {
+            val previousBin = (previousPinKey?.firstOrNull() as? String)?.takeIf { it.isNotEmpty() }?.let(::File)
+            previousPinKey?.drop(1) != pinKey.drop(1) || cal.firstDraftWrite?.moves(previousBin, cal.binFile) != true
+        }
         if (pinChanged) {
             lastWrittenPinKey = pinKey
             writtenCalculatedMap = null
             writtenKfmirl = null
-            yAxisUserEdited = false
+            if (dropEdits) yAxisUserEdited = false
         }
 
         val normalizedChanged = normalizedKfmiop != lastNormalizedKfmiop || isScalar != lastIsScalar
@@ -639,7 +644,7 @@ class KfmiopViewModel(
 
         _uiState.update { prev ->
             val state = mutate(prev).let {
-                if (pinChanged) it.copy(userEditedTarget = false, userActedOnKfmiop = false, keepKfmiop = false) else it
+                if (dropEdits) it.copy(userEditedTarget = false, userActedOnKfmiop = false, keepKfmiop = false) else it
             }
 
             val editedScalarValue = if (scalarValueChanged || (!state.userActedOnKfmiop && isScalar)) currentScalarValue.toString() else state.editedScalarValue
@@ -683,7 +688,7 @@ class KfmiopViewModel(
                     else -> null
                 }
             }
-            val keep = state.keepKfmiop && !isScalar && !pinChanged
+            val keep = state.keepKfmiop && !isScalar && !dropEdits
             val targetMdnormNm: Double? = if (keep) currentMdnormNm else if (mdnormPair == null || currentMdnormNm == null || mdnormTargetRefusal != null) {
                 null
             } else targetMdnormText.parseDecimalOrNull() ?: currentMdnormNm

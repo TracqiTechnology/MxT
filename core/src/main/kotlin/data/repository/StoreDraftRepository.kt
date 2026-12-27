@@ -1,12 +1,14 @@
 package data.repository
 
 import data.logs.RevisionLogStore
+import data.parser.xdf.TableDefinition
 import data.project.draft.Draft
 import data.project.draft.DraftCar
 import data.project.draft.DraftRevision
 import data.project.draft.DraftService
 import data.project.draft.DraftState
 import data.project.draft.WriteTarget
+import data.project.draft.changedMaps
 import domain.port.DraftRepository
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -38,9 +40,20 @@ class StoreDraftRepository(
     override fun open(car: DraftCar): Draft? = draftService.open(car)
     override fun finish(car: DraftCar, name: String): DraftRevision = draftService.finish(car, name)
     override fun discard(car: DraftCar): Draft? = draftService.discard(car)
+    override fun discard(car: DraftCar, expected: Draft): Draft? = draftService.discard(car, expected)
     override fun discardUnreadable(carId: String): Boolean = draftService.discardUnreadable(carId)
     override fun markFlashed(car: DraftCar, number: Int, on: LocalDate) = draftService.markFlashed(car, number, on)
     override fun lockedReason(file: File): String? = draftService.lockedReason(file)
+
+    override fun changedMaps(car: DraftCar, definitions: List<TableDefinition>): List<String>? {
+        val draft = draftService.draftOf(car) ?: return null
+        val parent = draftService.revision(car, draft.parent) ?: return null
+        return try {
+            changedMaps(parent.binFile.readBytes(), draft.binFile.readBytes(), definitions)
+        } catch (_: java.io.IOException) {
+            null
+        }
+    }
 
     override fun parentLogsOf(car: DraftCar, parentRevision: Int): List<File>? =
         draftService.parentLogs.logsOf(car, parentRevision)

@@ -6,7 +6,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -19,6 +18,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import data.parser.xdf.TableDefinition
 import data.project.ProjectStore
+import data.project.draft.WriteTarget
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.assertGrid
@@ -239,25 +239,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 }
                 assignStockKfurlAndKfprg()
 
-                // Verify R0 is read-only before creating a draft.
                 openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                openStep(CalibrationStepId.INJECTORS)
-                onNode(hasText("Write KRKTE") and hasClickAction()).assertIsNotEnabled()
-                assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
-
-                // Create draft R1 from R0.
-                click("draft-create")
-                waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
+                onNode(hasText("Write KRKTE to Rev. 1") and hasClickAction()).assertIsEnabled()
                 val r1 = draftBin(store, carId, 1)
-                assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
-                assertContentEquals(stockBytes, r1.readBytes(), "R1 starts as a copy of R0")
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile &&
-                        projectFixture!!.findMap(CalibrationMapSlot.KRKTE) != null
-                }
-                waitForIdle()
 
                 // ── STEP 1: Fueling (KRKTE) ───────────────────────────────
                 waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") == "0.09768" }
@@ -270,12 +255,16 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                     abs(shownKrkte.toDouble() - KRKTE_550_FR) <= KRKTE_550_FR * 0.0005,
                     "KRKTE $shownKrkte must match ME7 FR $KRKTE_550_FR"
                 )
-                val beforeKrkte = r1.readBytes()
                 onNodeWithText("Write KRKTE to Rev. 1").performClick()
                 waitForIdle()
                 onNodeWithText("Are you sure you want to write KRKTE to the binary?").assertExists()
+                assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
+                val beforeKrkte = r1.readBytes()
+                assertContentEquals(stockBytes, beforeKrkte, "R1 starts as a copy of R0")
                 onNodeWithText("Yes").performClick()
                 waitForIdle()
+                waitForTag("draft-banner")
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 assertTrue(bandHasText("krkte-write-band", "Written successfully"), "Step 1 KRKTE status")
                 val afterKrkte = r1.readBytes()
                 assertEquals(KRKTE_550_RAW, u16(afterKrkte, KRKTE_ADDR), "Step 1 KRKTE word 555 (0x022B)")
@@ -574,11 +563,12 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
                 val finishedR1 = store.revisionBin(carId, 1)
                 assertTrue(finishedR1.isFile, "Finished R1.bin must exist")
-                assertTrue(
-                    projectFixture!!.drafts.resolveWriteTarget() is data.project.draft.WriteTarget.Refused,
-                    "Finished R1 must refuse writes until a new draft is created"
+                assertEquals(
+                    WriteTarget.ToNewDraft(carId, 2, 1), projectFixture!!.drafts.resolveWriteTarget(),
+                    "The first write from finished Rev. 1 opens draft Rev. 2"
                 )
                 assertNotWritable(r0)
+                assertFinishedRevisionLocked(finishedR1, 1)
                 finalR1Bytes = finishedR1.readBytes()
                 assertContentEquals(afterOpt, finalR1Bytes, "Finished R1.bin must equal the draft after Step 12")
                 assertContentEquals(stockBytes, r0.readBytes(), "R0.bin must remain 100% byte-identical to stock")
@@ -590,6 +580,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
         // ── STEP 14: Full app restart from disk ───────────────────────────
         val restartedStore = restart(storeRoot)
+        assertFinishedRevisionLocked(restartedStore.revisionBin(carId, 1), 1)
         assertContentEquals(finalR1Bytes, restartedStore.revisionBin(carId, 1).readBytes(), "R1 survives restart")
         assertContentEquals(stockBytes, restartedStore.revisionBin(carId, 0).readBytes(), "R0 untouched after restart")
         assertAll12Me7StepsIntact(
@@ -615,9 +606,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 headers("kfvpdksd-original-x-", 12),
                 "KFVPDKSD ratio axis survives restart"
             )
-            // Verify R1 is read-only after restart until a new draft is created
+            // After restart the write still targets the next draft.
             openStep(CalibrationStepId.INJECTORS)
-            onNode(hasText("Write KRKTE") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KRKTE to Rev. 2") and hasClickAction()).assertIsEnabled()
         }
     }
 

@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.logs.StoredLog
+import data.project.draft.WriteTarget
 import data.project.revLabel
 import di.rememberClosedLoopViewModel
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrection
@@ -61,7 +62,7 @@ fun ClosedLoopScreen(
     val writeTarget = rememberWriteTarget()
     val tq = TqTheme.colors
     var showFilterDialog by remember { mutableStateOf(false) }
-    var showWriteConfirmation by remember { mutableStateOf(false) }
+    var pendingWriteTarget by remember { mutableStateOf<WriteTarget?>(null) }
 
     LaunchedEffect(initialTab) {
         if (initialTab != 0) vm.setInitialTab(initialTab)
@@ -176,7 +177,7 @@ fun ClosedLoopScreen(
                         ?: "MLHFM",
                     what = "MLHFM",
                     target = writeTarget,
-                    onWrite = { showWriteConfirmation = true },
+                    onWrite = { pendingWriteTarget = writeTarget },
                     enabled = state.canWrite && state.effectiveMlhfm != null,
                     reason = bandReason,
                     status = state.writeOutcome.toWriteStatus(),
@@ -270,24 +271,24 @@ fun ClosedLoopScreen(
         )
     }
 
-    if (showWriteConfirmation) {
+    pendingWriteTarget?.let { asked ->
         AlertDialog(
-            onDismissRequest = { showWriteConfirmation = false },
-            title = { Text(writeTarget.writeQuestion("MLHFM")) },
+            onDismissRequest = { pendingWriteTarget = null },
+            title = { Text(asked.writeQuestion("MLHFM")) },
             text = { Text("Are you sure you want to write MLHFM to the binary?") },
             confirmButton = {
                 TextButton(
                     modifier = Modifier.testTag("cl-write-confirm-yes"),
                     onClick = {
-                        showWriteConfirmation = false
-                        vm.writeMlhfmToDraft()
+                        pendingWriteTarget = null
+                        vm.writeMlhfmToDraft(asked)
                     },
                 ) {
                     Text("Yes")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showWriteConfirmation = false }) {
+                TextButton(onClick = { pendingWriteTarget = null }) {
                     Text("No")
                 }
             },

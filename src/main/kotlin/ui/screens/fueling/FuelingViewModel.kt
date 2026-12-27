@@ -37,10 +37,12 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Prepared confirmation dialog payloads for Fueling's TVUB, TEMIN/TEMINVA, and FKKVS writes. */
 sealed interface FuelingPendingWrite {
+    val target: WriteTarget
     val title: String
     val message: String
 
     data class Tvub(
+        override val target: WriteTarget,
         override val title: String,
         override val message: String,
         val definition: TableDefinition,
@@ -48,12 +50,14 @@ sealed interface FuelingPendingWrite {
     ) : FuelingPendingWrite
 
     data class Temin(
+        override val target: WriteTarget,
         override val title: String,
         override val message: String,
         val batch: List<Pair<TableDefinition, Map3d>>
     ) : FuelingPendingWrite
 
     data class Fkkvs(
+        override val target: WriteTarget,
         override val title: String,
         override val message: String,
         val definition: TableDefinition,
@@ -538,6 +542,7 @@ class FuelingViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = FuelingPendingWrite.Tvub(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion(def.tableName),
                     message = "Write resampled ${def.tableName} dead-time values onto the BIN's native voltage axis?",
                     definition = def,
@@ -561,6 +566,7 @@ class FuelingViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = FuelingPendingWrite.Temin(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion(labelStr),
                     message = "Write ${String.format(Locale.ROOT, "%.3f", targetVal)} ms to $labelStr?",
                     batch = batch
@@ -578,6 +584,7 @@ class FuelingViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = FuelingPendingWrite.Fkkvs(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion("FKKVS"),
                     message = "Write $modifiedCount updated FKKVS cell(s) to the draft BIN? (Axes remain untouched.)",
                     definition = def,
@@ -597,17 +604,17 @@ class FuelingViewModel(
 
         return when (pending) {
             is FuelingPendingWrite.Tvub -> {
-                val out = session.binWriter.writeToDraft(pending.definition, pending.resampledMap)
+                val out = session.binWriter.writeToDraft(pending.definition, pending.resampledMap, asked = pending.target)
                 _uiState.update { it.copy(tvubWriteOutcome = out) }
                 out
             }
             is FuelingPendingWrite.Temin -> {
-                val out = session.binWriter.writeBatchToDraft(pending.batch)
+                val out = session.binWriter.writeBatchToDraft(pending.batch, asked = pending.target)
                 _uiState.update { it.copy(teminWriteOutcome = out) }
                 out
             }
             is FuelingPendingWrite.Fkkvs -> {
-                val out = session.binWriter.writeToDraft(pending.definition, pending.zOnlyMap)
+                val out = session.binWriter.writeToDraft(pending.definition, pending.zOnlyMap, asked = pending.target)
                 _uiState.update { it.copy(fkkvsWriteOutcome = out) }
                 out
             }

@@ -7,6 +7,7 @@ import data.parser.kp.KpMapHint
 import data.parser.xdf.TableDefinition
 import data.project.CarDefinitions
 import data.project.MapAssignment
+import data.project.draft.FirstDraftWrite
 import domain.math.map.Map3d
 import ecu.api.CalibrationStrategy
 import kotlinx.coroutines.flow.StateFlow
@@ -90,6 +91,8 @@ data class CalibrationState(
     val binParseError: String? = null,
     /** Keep excluded definitions for strategy detection and the writer's shared-storage checks. */
     val excludedDefinitions: List<TableDefinition> = emptyList(),
+    /** The first-write move recognized by this reader, until its BIN or definition changes again. */
+    val firstDraftWrite: FirstDraftWrite? = null,
 ) {
     val allTableDefinitions: List<TableDefinition> get() =
         if (excludedDefinitions.isEmpty()) tableDefinitions else tableDefinitions + excludedDefinitions
