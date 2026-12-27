@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.logger.MockLoggerProcess
 import data.model.EcuPlatform
-import data.model.StabilityLevel
 import data.parser.xdf.SharedAxisQuery
 import data.preferences.InMemoryUiPreferencesStore
 import data.profile.ProfileCatalog
@@ -70,7 +69,6 @@ import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.EncodedImageFormat
 import org.koin.core.KoinApplication
 import org.koin.dsl.module
-import ui.components.AlphaBetaDisclaimer
 import ui.components.BinWriteStatus
 import ui.components.BoundedWriteStatusLine
 import ui.components.EulaDialog
@@ -79,7 +77,6 @@ import ui.components.LocalFileChooser
 import ui.components.MapPickerDialog
 import ui.components.OriginalAndCalculated
 import ui.components.SharedAxisConfirmationText
-import ui.components.StabilityBadge
 import ui.components.WriteStatusLine
 import ui.components.tq.ChipKind
 import ui.components.tq.Kicker
@@ -114,7 +111,10 @@ import ui.screens.me7maps.points
 import ui.theme.MxTTheme
 import ui.theme.TqTheme
 import java.io.File
+import java.lang.management.ManagementFactory
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
 /** Output root; `./gradlew screenshots -Pscreenshots.out=<dir>` (default: documentation/images). */
 private val outputRoot = File(System.getProperty("screenshots.out") ?: "documentation/images")
@@ -122,7 +122,45 @@ private val outputRoot = File(System.getProperty("screenshots.out") ?: "document
 /** `-Pscreenshots.theme=dark|light` (default dark). */
 private val darkTheme = (System.getProperty("screenshots.theme") ?: "dark").lowercase() != "light"
 
+/** No capture takes this long: past it, the drawing has hung. The slowest one takes about 16 s on Windows CI. */
+private const val HANG_LIMIT_MS = 180_000L
+
+private val lastImageAt = AtomicLong(System.nanoTime())
+
+/** Ends a hung run with the stack of every thread, so that CI shows where it hung and not only that its time ran out. */
+private fun startHangWatch(limitMs: Long = HANG_LIMIT_MS) {
+    thread(isDaemon = true, name = "screenshots-hang-watch") {
+        while (System.nanoTime() - lastImageAt.get() < limitMs * 1_000_000) Thread.sleep(1_000)
+        try {
+            println("\nNo screenshot for ${limitMs / 1000} s: the capture above has hung.")
+            // Three times, because one stack does not show whether a busy thread goes round in a loop.
+            repeat(3) { round ->
+                println("--- threads, ${round + 1} of 3")
+                printThreads()
+                Thread.sleep(2_000)
+            }
+            System.out.flush()
+        } finally {
+            Runtime.getRuntime().halt(1)
+        }
+    }
+}
+
+private fun printThreads() {
+    val threads = ManagementFactory.getThreadMXBean()
+    val deadlocked = threads.findDeadlockedThreads()?.toSet().orEmpty()
+    threads.dumpAllThreads(true, true).forEach { info ->
+        println("${if (info.threadId in deadlocked) "DEADLOCK " else ""}\"${info.threadName}\" ${info.threadState}" +
+            info.lockInfo?.let { " waiting for $it held by \"${info.lockOwnerName}\"" }.orEmpty())
+        info.stackTrace.forEachIndexed { depth, frame ->
+            println("    at $frame")
+            info.lockedMonitors.filter { it.lockedStackDepth == depth }.forEach { println("    - locked $it") }
+        }
+    }
+}
+
 private fun writeImage(filename: String, bytes: ByteArray) {
+    lastImageAt.set(System.nanoTime())
     val target = File(outputRoot, filename)
     target.parentFile.mkdirs()
     target.writeBytes(bytes)
@@ -131,6 +169,7 @@ private fun writeImage(filename: String, bytes: ByteArray) {
 fun main() {
     Locale.setDefault(Locale.ENGLISH)
     outputRoot.mkdirs()
+    startHangWatch()
 
     if (System.getenv("MXT_SCREENSHOTS_KIT") == "1") {
         initProjectStore(File(ProjectStore.appDataDir(), "kit-me7"))
@@ -691,7 +730,7 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
 
     captureIntakeTemp()
 
-    // MAP Sensor, and Tools -> Limit Maps (Beta)
+    // MAP Sensor, and Tools -> Limit Maps
     captureScreen("me7_limits_and_map.png") { AppBehindDialog(CalibrationStepId.MAP_SENSOR) }
     captureScreen("tools/limit_maps.png") {
         MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.LIMIT_MAPS) })
@@ -884,7 +923,6 @@ private fun captureMe7TestSuite() {
     awaitKfurlTables(1)
 
     captureScreen("dialogs/eula.png") { EulaDialog(onAccept = {}, onDecline = {}) }
-    captureScreen("dialogs/alpha_beta_disclaimer.png") { AlphaBetaDisclaimer(onAccept = {}, onStickToME7 = {}) }
     captureTestDialogs()
     captureKitGallery()
 
@@ -1897,12 +1935,6 @@ private fun captureTestDialogs() {
                 BinWriteStatus.Error(defs.take(12).joinToString("; ") { "cell in ${it.tableName} is above its maximum" }),
                 maxHeight = 80.dp
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                StabilityBadge(StabilityLevel.BETA)
-                StabilityBadge(StabilityLevel.ALPHA)
-                StabilityBadge(StabilityLevel.BETA, compact = true)
-                StabilityBadge(StabilityLevel.ALPHA, compact = true)
-            }
         }
     }
 }
@@ -1942,7 +1974,7 @@ private fun captureVeModelAndAlphaN() {
 }
 
 private fun captureIntakeTemp() {
-    // Intake Temp (Beta): the boost chart, loads/limits, and the four map panels
+    // Intake Temp: the boost chart, loads/limits, and the four map panels
     captureScreenWithLogData("me7_intake_temp.png") { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
     captureInteractive(
         filename = "me7_intake_temp_limits.png",

@@ -1,0 +1,55 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MxT</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--tq-bg); color: var(--tq-text); font-family: var(--font-body); overflow: hidden; }
+  .cover { position: relative; height: 288px; overflow: hidden; }
+  .art { position: absolute; top: 0; left: 480px; width: 480px; height: 288px; overflow: hidden; }
+  .art svg { display: block; width: 480px; height: 288px; }
+  .sig { fill: var(--mxt-signal); }
+  .amb { fill: var(--tq-amber); }
+  .tint { fill: var(--mxt-map-hi); }
+  .ok { fill: var(--tq-lime); }
+  .sel { fill: none; stroke: var(--mxt-focus); stroke-width: 2; }
+  .words { position: absolute; left: var(--space-6); right: var(--space-6); bottom: var(--space-6); max-width: 440px; }
+  .name { margin: 0; font-family: var(--font-display); font-size: 120px; line-height: .9; font-weight: 700; color: var(--tq-text); }
+  .tag { margin: var(--space-2) 0 0 4px; font-size: 14px; line-height: 20px; color: var(--tq-text-2); }
+</style>
+</head>
+<body>
+<div class="cover">
+<div class="art" aria-hidden="true">
+<svg viewBox="0 0 480 288" width="480" height="288">
+<!--
+  blocks      mxt-signal slab 144×246 bled off the top · tq-amber 96×96 · a field of mxt-map-hi map cells bleeding off the right · tq-lime 42×14 once (it only ever means a good state) — about 40% of 960×288
+  arrangement one tall violet slab with an amber satellite, then the cell field; bottoms on one line, space-4 gutters
+  pattern     map cells, from "Maps: one table … on a one-hue violet ramp": size-cell-w × size-cell-h tiles at a 2px gap, a band of changed cells in mxt-signal, two cut back to the ground, one selected with the mxt-focus ring
+  scales      chamfer-plate (14) on the slab and amber block; cells size-cell-w 44 × size-cell-h 26, 2px apart; gutters space-4 (16)
+-->
+<polygon class="sig" points="0,-14 144,-14 144,218 130,232 0,232"/>
+<rect class="ok" x="0" y="248" width="42" height="14"/>
+<polygon class="amb" points="174,136 256,136 256,218 242,232 160,232 160,150"/>
+<g>
+<rect class="tint" x="272" y="16" width="44" height="26"/><rect class="tint" x="318" y="16" width="44" height="26"/><rect class="tint" x="364" y="16" width="44" height="26"/><rect class="tint" x="410" y="16" width="44" height="26"/><rect class="tint" x="456" y="16" width="44" height="26"/>
+<rect class="tint" x="272" y="44" width="44" height="26"/><rect class="tint" x="318" y="44" width="44" height="26"/><rect class="tint" x="364" y="44" width="44" height="26"/><rect class="tint" x="410" y="44" width="44" height="26"/><rect class="tint" x="456" y="44" width="44" height="26"/>
+<rect class="tint" x="272" y="72" width="44" height="26"/><rect class="sig" x="318" y="72" width="44" height="26"/><rect class="sig" x="364" y="72" width="44" height="26"/><rect class="sig" x="410" y="72" width="44" height="26"/><rect class="sig" x="456" y="72" width="44" height="26"/>
+<rect class="tint" x="272" y="100" width="44" height="26"/><rect class="sig" x="318" y="100" width="44" height="26"/><rect class="sig" x="364" y="100" width="44" height="26"/><rect class="sig" x="410" y="100" width="44" height="26"/><rect class="tint" x="456" y="100" width="44" height="26"/>
+<rect class="tint" x="272" y="128" width="44" height="26"/><rect class="tint" x="318" y="128" width="44" height="26"/><rect class="sig" x="364" y="128" width="44" height="26"/><rect class="sig" x="410" y="128" width="44" height="26"/><rect class="sig" x="456" y="128" width="44" height="26"/>
+<rect class="tint" x="272" y="156" width="44" height="26"/><rect class="tint" x="318" y="156" width="44" height="26"/><rect class="tint" x="410" y="156" width="44" height="26"/><rect class="tint" x="456" y="156" width="44" height="26"/>
+<rect class="tint" x="272" y="184" width="44" height="26"/><rect class="tint" x="364" y="184" width="44" height="26"/><rect class="tint" x="410" y="184" width="44" height="26"/><rect class="tint" x="456" y="184" width="44" height="26"/>
+<rect class="tint" x="272" y="212" width="44" height="20"/><rect class="tint" x="318" y="212" width="44" height="20"/><rect class="tint" x="410" y="212" width="44" height="20"/><rect class="tint" x="456" y="212" width="44" height="20"/>
+<rect class="sel" x="411" y="101" width="42" height="24"/>
+</g>
+</svg>
+</div>
+<div class="words">
+<h1 class="name">MxT</h1>
+<p class="tag">Calibration for Bosch ECUs, on the TracQi system.</p>
+</div>
+</div>
+</body>
+</html>

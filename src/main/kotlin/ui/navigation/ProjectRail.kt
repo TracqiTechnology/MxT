@@ -35,7 +35,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
-import data.model.StabilityLevel
 import data.project.Car
 import data.project.isUnfiled
 import di.rememberAppProjectRepository
@@ -45,13 +44,11 @@ import domain.port.RecordingCoordinator
 import ecu.registry.EcuModules
 import ui.components.HowToUseFooter
 import ui.components.LocalFileChooser
-import ui.components.StabilityBadge
 import ui.screens.projects.Avatar
 import ui.screens.projects.FileUnderCustomerDialog
 import ui.screens.projects.LinkText
 import ui.screens.projects.LocalQuickStart
 import ui.screens.projects.ProjectType
-import ui.screens.projects.TierChip
 import ui.screens.projects.projectColors
 
 /** The ECU families in the order the screens list them. */
@@ -141,7 +138,6 @@ fun ProjectRail(
                 Spacer(Modifier.height(8.dp))
                 Kicker(
                     family.shortName, Modifier.padding(horizontal = 10.dp).testTag("rail-family-${family.name}"),
-                    trailing = { TierChip(family) },
                 )
                 for (car in cars.filter { it.family == family }) {
                     RailCar(car, open = openCar?.id == car.id) {
@@ -181,9 +177,6 @@ fun ProjectRail(
                                 },
                                 modifier = Modifier.testTag("rail-sub-${item.label}"),
                                 enabled = enabled,
-                                trailing = if (item.stability != StabilityLevel.STABLE) {
-                                    { StabilityBadge(item.stability, compact = true) }
-                                } else null,
                             )
                         }
                     }

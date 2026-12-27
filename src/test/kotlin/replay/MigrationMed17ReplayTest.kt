@@ -90,7 +90,7 @@ class MigrationMed17ReplayTest : ProjectReplayTest() {
         // the app opens on the MED17 car; a second start makes no second customer
         app(FakeFileChooser()) {
             assertEquals(car.id, projectFixture?.openCar?.id)
-            assertText("rail-family-MED17", "MED17 BETA")   // the family kicker with its tier tag
+            assertText("rail-family-MED17", "MED17")
         }
         val again = restart(store.root, legacyPrefsRoot = legacyPrefs)
         assertEquals(1, again.customers.value.size)

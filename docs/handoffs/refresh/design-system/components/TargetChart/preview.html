@@ -1,0 +1,48 @@
+<!-- @dsCard group="Data" height=380 width=1000 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>TargetChart</title></head>
+<body>
+<div id="root" class="mx-pad" style="display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start">
+  <section class="mx-plate" style="flex:1 1 380px;min-width:0;padding:20px 22px">
+    <div class="mx-chart-head"><span><span class="mx-plate-title">4000 rpm</span><span class="mx-m mx-meta" style="font-size:11.5px">mbar absolute, at 20 °C</span></span>
+      <span class="mx-chart-legend"><span><i class="mx-swatch"></i>Measured</span><span><i class="mx-swatch is-target"></i>Request</span></span></div>
+    <svg class="mx-chart" viewBox="0 0 540 270" style="display:block;width:100%;height:auto" role="img" aria-label="Boost at 4000 rpm by wastegate duty: measured at 0, 10 and 20 %, against the request">
+      <path class="grid" d="M44 20H530M44 80H530M44 140H530M44 200H530M44 240H530"/>
+      <text class="axis" x="38" y="24" text-anchor="end">3000</text><text class="axis" x="38" y="84" text-anchor="end">2500</text><text class="axis" x="38" y="144" text-anchor="end">2000</text><text class="axis" x="38" y="204" text-anchor="end">1500</text>
+      <text class="axis" x="44" y="258">0 %</text><text class="axis" x="287" y="258" text-anchor="middle">40</text><text class="axis" x="530" y="258" text-anchor="end">80 % duty</text>
+      <path class="target" id="req"/><path class="actual" id="exp" style="stroke-dasharray:3 5"/><path class="actual" id="mea"/><g id="pts"></g>
+    </svg>
+  </section>
+  <section class="mx-plate" style="flex:1 1 380px;min-width:0;padding:20px 22px">
+    <div class="mx-chart-head"><span><span class="mx-plate-title">MLHFM</span><span class="mx-m mx-meta" style="font-size:11.5px">kg/h</span></span>
+      <span class="mx-chart-legend"><span><i class="mx-swatch is-current"></i>In R326</span><span><i class="mx-swatch"></i>Corrected</span></span></div>
+    <svg class="mx-chart" viewBox="0 0 540 270" style="display:block;width:100%;height:auto" role="img" aria-label="MLHFM by sensor voltage: the curve in R326 and the corrected curve">
+      <path class="grid" d="M44 20H530M44 80H530M44 140H530M44 200H530M44 240H530"/>
+      <text class="axis" x="38" y="24" text-anchor="end">1200</text><text class="axis" x="38" y="84" text-anchor="end">900</text><text class="axis" x="38" y="144" text-anchor="end">600</text><text class="axis" x="38" y="204" text-anchor="end">300</text>
+      <text class="axis" x="44" y="258">0 V</text><text class="axis" x="287" y="258" text-anchor="middle">2.5</text><text class="axis" x="530" y="258" text-anchor="end">5 V</text>
+      <path class="current" id="cur"/><path class="actual" id="cor"/>
+    </svg>
+  </section>
+</div>
+<script>
+// invented figures
+var box = { x: 44, y: 20, w: 486, h: 220 }, dom = { x0: 0, x1: 80, y0: 1167, y1: 3000 };
+var boost = function (d) { return 1540 + 9.5 * d + 0.19 * d * d; };
+var all = [0, 10, 20, 30, 40, 50, 60, 70, 80].map(function (d) { return [d, boost(d)]; });
+document.getElementById('req').setAttribute('d', MxT.linePath([[0, 2650], [80, 2650]], box, dom));
+document.getElementById('mea').setAttribute('d', MxT.linePath(all.slice(0, 3), box, dom));
+document.getElementById('exp').setAttribute('d', MxT.linePath(all.slice(2), box, dom));
+all.slice(0, 3).forEach(function (p) {
+  var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  c.setAttribute('class', 'point'); c.setAttribute('r', 4);
+  c.setAttribute('cx', box.x + p[0] / 80 * box.w); c.setAttribute('cy', box.y + box.h - (p[1] - dom.y0) / (dom.y1 - dom.y0) * box.h);
+  document.getElementById('pts').appendChild(c);
+});
+var d2 = { x0: 0, x1: 5, y0: 0, y1: 1100 }, cur = [], cor = [];
+for (var v = 0; v <= 5.001; v += 0.125) { var m = 6 + 1040 * Math.pow(v / 5, 2.55); cur.push([v, m]); cor.push([v, m * (1 + 0.09 * Math.sin(v * 0.9))]); }
+document.getElementById('cur').setAttribute('d', MxT.linePath(cur, box, d2));
+document.getElementById('cor').setAttribute('d', MxT.linePath(cor, box, d2));
+</script>
+</body>
+</html>

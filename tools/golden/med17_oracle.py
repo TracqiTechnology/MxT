@@ -18,6 +18,7 @@ import csv
 import hashlib
 import json
 import math
+import statistics
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -137,7 +138,17 @@ def read_ds1(path: Path) -> dict[str, list[float]]:
             result[key].append(
                 parse_float(raw_row[index]) if index < len(raw_row) else None
             )
-    return result
+    return in_seconds(result)
+
+
+def in_seconds(data: dict[str, list[float]]) -> dict[str, list[float]]:
+    """Some DS1 logs write milliseconds under Time(s) (issue #463): a sample every
+    few to a few tens of milliseconds, so the column steps by 3 to 100 per row."""
+    times = [t for t in data.get("time", []) if finite(t)]
+    steps = [b - a for a, b in zip(times, times[1:]) if b > a]
+    if steps and 3.0 <= statistics.median(steps) <= 100.0:
+        data["time"] = [None if t is None else t / 1000.0 for t in data["time"]]
+    return data
 
 
 def rows_for(data: dict[str, list[float]], required: Iterable[str],

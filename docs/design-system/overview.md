@@ -16,7 +16,7 @@ directory describe them.
 
 ## How the theme is applied
 
-- `MxTTheme(darkTheme = true) { ... }` wraps each window the app opens (`src/main/kotlin/Main.kt`: the license dialog, the feature-stability dialog and `MxTApp`). It
+- `MxTTheme(darkTheme = true) { ... }` wraps each window the app opens (`src/main/kotlin/Main.kt`: the license dialog and `MxTApp`). It
   provides `LocalTqColors` and `LocalTqTypography`, sets a Material 3 `MaterialTheme` whose colour
   scheme, typography and shapes are derived from the tokens, and sets
   `LocalMinimumInteractiveComponentSize` to 44 dp.
@@ -40,8 +40,6 @@ directory describe them.
   the active location.
 - Three bundled families: Chakra Petch for headings and big numbers, Schibsted Grotesk for body
   text, JetBrains Mono for labels, buttons, table numbers, kickers and chips.
-- Feature tiers are drawn as chips: `StabilityBadge` shows BETA (warn) and ALPHA (bad); STABLE shows
-  nothing.
 
 ## Files in this directory
 

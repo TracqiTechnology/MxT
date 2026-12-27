@@ -241,8 +241,9 @@ class PcanTransport(
         val api = backend ?: throw PcanException("PCAN not initialized")
         val clampedTimeoutMs = maxOf(1L, timeout)
         val deadline = System.currentTimeMillis() + clampedTimeoutMs
-        // Avoid Windows's ~15.6 ms timer quantum on 1–2 ms CAN replies by fast-polling the native
-        // PCAN USB driver briefly (~50 µs spacing up to 2.5 ms) before parking with delay(1).
+        // Avoid Windows's ~15.6 ms timer quantum on 1–6 ms CAN replies (including Bosch MED17's
+        // 2-cycle BasSvrAppl_RdSg search) by fast-polling the native PCAN USB driver up to 10 ms
+        // before parking with delay(1).
         val fastPollWindowNs = if (api is JnaPcanBackend) {
             minOf(FAST_POLL_WINDOW_NS, clampedTimeoutMs * 1_000_000L)
         } else {
@@ -304,8 +305,8 @@ class PcanTransport(
     }
 
     companion object {
-        private const val FAST_POLL_WINDOW_NS: Long = 2_500_000L
-        private const val FAST_POLL_STEP_NS: Long = 50_000L
+        private const val FAST_POLL_WINDOW_NS: Long = 10_000_000L
+        private const val FAST_POLL_STEP_NS: Long = 100_000L
 
         // PCAN-Basic status codes (`PCANBasic.h` / `PCBUSB.h`)
         const val PCAN_ERROR_OK: Int = 0x00000

@@ -8,8 +8,6 @@
   ([tokens.md](tokens.md)). In `remember {}` blocks, `DrawScope` lambdas and non-composable helpers, capture
   `val tq = TqTheme.colors` and use the `TqColors` extension properties from `ChartColors.kt`.
 - `MxTApp` (`src/main/kotlin/ui/navigation/MxTApp.kt`) puts the whole app on a `ScreenGround`, so a screen does not add another; group a screen's content in `Plate`s.
-- Pick feature tier chips with `StabilityBadge(StabilityLevel)`, not by hand: BETA is the warn chip, ALPHA
-  the bad chip, STABLE no chip.
 - Meaning by colour: lime (`ok`) good or validated, amber (`warn`, `amber`) warning and primary action,
   coral (`bad`, `coral`) errors and failures, blue (`info`) information, violet selection and the
   active location.

@@ -1,0 +1,29 @@
+<!-- @dsCard group="Actions" height=96 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>SegmentedToggle</title></head>
+<body>
+<div id="root" class="mx-pad mx-row" style="gap:16px 28px">
+  <div class="mx-seg" role="radiogroup" aria-label="Units">
+    <button role="radio" aria-checked="true">Imperial</button>
+    <button role="radio" aria-checked="false">Metric</button>
+  </div>
+  <div class="mx-seg is-small" role="radiogroup" aria-label="Plotter data">
+    <button role="radio" aria-checked="true">Pulls</button>
+    <button role="radio" aria-checked="false">Sets</button>
+    <button role="radio" aria-checked="false">Full log</button>
+  </div>
+  <div class="mx-seg is-small" role="radiogroup" aria-label="Timing pulled where the engine knocked">
+    <button role="radio" aria-checked="false">1.0×</button>
+    <button role="radio" aria-checked="true">1.25×</button>
+  </div>
+</div>
+<script>
+document.querySelectorAll('.mx-seg button').forEach(function (b) {
+  b.addEventListener('click', function () {
+    b.parentNode.querySelectorAll('button').forEach(function (o) { o.setAttribute('aria-checked', String(o === b)); });
+  });
+});
+</script>
+</body>
+</html>

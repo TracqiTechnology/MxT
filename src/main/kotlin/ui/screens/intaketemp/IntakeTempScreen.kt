@@ -117,7 +117,7 @@ private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
 }
 
 /**
- * Intake Temp (BETA): single scrollable page with the `Boost against intake temperature` chart,
+ * Intake Temp: single scrollable page with the `Boost against intake temperature` chart,
  * the `Load` / `Limits` panel, and four separate map panels (`KFTARX`, `LDIATA`, `FWFTBRTA`,
  * `KFLDRL`), each showing the file's table beside the editable one and its own `WriteBand`.
  * The panels draw the pair themselves: `OriginalAndCalculated` takes no `decimals`.

@@ -1,0 +1,66 @@
+diff --git a/documentation/me7-calibration-guide.md b/documentation/me7-calibration-guide.md
+index 333038ad..6daf6f31 100644
+--- a/documentation/me7-calibration-guide.md
++++ b/documentation/me7-calibration-guide.md
+@@ -198,6 +198,10 @@ KFLF (Lambdakennfeld bei Teillast — "Lambda map at partial load") is **misname
+ 
+ FKKVS is the correction factor for the fuel supply system: a 16×16 map over injection time (`ti_b1`) and RPM that multiplies the effective injection time. It absorbs what KRKTE, TVUB and MLHFM cannot: rail pulsation on a returnless system and the non-linear region of an injector at short pulse widths. Come back to this sub-tab after the injector constant, the dead time and the MAF are calibrated, because it corrects whatever trim is left.
+ 
++FKKVS and the [Closed Loop MLHFM](#closed-loop-mlhfm) correction read the same closed-loop trims, and a trim cannot tell a MAF error from an injector error. Write the MLHFM correction first, flash it and log again, then let FKKVS work on the new logs. Writing both from the same logs corrects the same error twice.
++
++Most good injectors are linear down to short pulse widths. With those, and with the MAF calibrated, the proposed map comes out close to the current one and there is little or nothing to write. A correction that is still there once the MAF is right points to a non-linear injector or to rail pulsation. That is what FKKVS is for: correcting it here keeps the injector's error out of MLHFM.
++
+ The **FKKVS** sub-tab bins the closed-loop trims of the revision's logs (`fr_w` × `fra_w`) onto the BIN's own FKKVS grid. A combined trim above 1.0 in a cell means the ECU had to add fuel there, so the cell is raised: FKKVS_new = FKKVS_old × trim. Each correction is the median of the cell's samples, damped, and only cells with enough samples and a trim outside the threshold are touched.
+ 
+ 1. Import closed-loop logs that carry `nmot`, `ti_b1` and `fr_w` (and `fra_w` when you log it). The logs for [Closed Loop MLHFM](#closed-loop-mlhfm) do, as long as injector on-time is logged too
+@@ -718,7 +722,7 @@ Required Logged Parameters:
+ 
+ In MxT (**Throttle Handoff**):
+ 
+-* Import a base-spring (`0 %` WGDC) WOT log into the revision. When the logs hold no full-throttle row at or below 5 % duty, the page shows **Needs the 0 % run** with **Open Boost Control**. **Use these logs** calculates from the boosted logs anyway and keeps the active-duty warning; picking other logs brings the prompt back.
++* Import full-throttle logs into the revision. Any wastegate duty will do: the calculation takes the highest boost reached at each RPM, so no `0 %` duty run is needed.
+ * Wait for MxT to finish the parse and calculations. **Boost Chart** plots the maximum boost reached at each RPM. An RPM the logs never reached at full throttle is a gap in the line and a blank cell, not 0 psi.
+ * The **KFVPDKSD** pill (and **KFVPDKSE** pill when present) shows the file's original table beside the editable, paste-able calculated table with changed cells ringed. When `PSPVDKUG` is absent from the definition, enter a custom `PSPVDKUG` ratio (`0 < v < 1.0`) or leave it blank to keep the Funktionsrahmen `0.95` default. The value stays for the car until it is closed.
+ * Any out-of-range ratio axis or unencodable cell value is refused in the pinned write band before the Write button. **Write KFVPDKSD to Rev. 1** writes the atomic batch (including shared-axis `KFVPDKSE`) into the draft.
+@@ -731,9 +735,9 @@ In MxT (**Throttle Handoff**):
+ 
+ WDKUGDN is a 1D Kennlinie (`RPM → throttle angle °`) that defines the **choked flow point** of the throttle body at each RPM. It tells the ECU at what throttle angle airflow transitions from **throttled** (restricted by the plate) to **unthrottled** (the throttle body is no longer the bottleneck — airflow is limited only by the turbo and engine).
+ 
+-This is a physical property of the throttle body. Not a tuning parameter. Not an alpha-n adjustment. Not something you change because a forum post told you to.
++This follows from the throttle body and from how much air the engine takes at each RPM. Not a tuning parameter. Not an alpha-n adjustment. Not something you change because a forum post told you to.
+ 
+-> **Warning: WDKUGDN is NOT an alpha-n calibration map.** It defines a physical property of the throttle body — the angle at which the throttle body stops restricting airflow. Adjusting WDKUGDN to "fix alpha-n" is a common misconception. **Only change WDKUGDN if you physically change the throttle body diameter or engine displacement.** See the [Alpha-N Calibration](#alpha-n-calibration--diagnostic-tool) section below for the correct maps to modify.
++> **Warning: WDKUGDN is NOT an alpha-n calibration map.** It defines a physical property of the throttle body — the angle at which the throttle body stops restricting airflow. Adjusting WDKUGDN to "fix alpha-n" is a common misconception. **WDKUGDN is recalculated, never adjusted by hand, and only when one of its inputs changes:** the throttle's flow maps (KFMSNWDK and its inverse KFWDKMSN, after a different throttle body) or the load model (KFURL, KFPRG and KUMSRL, after cams, head work or a change of displacement). See the [Alpha-N Calibration](#alpha-n-calibration--diagnostic-tool) section below for the correct maps to modify.
+ 
+ ### What WDKUGDN Controls
+ 
+@@ -757,7 +761,8 @@ WDKUGDN defines *when* the throttle chokes — it does **not** define *how much
+ | Problem | Correct Solution | **Wrong** Solution |
+ |---------|------------------|--------------------|
+ | msdk_w ≠ mshfm_w (alpha-n inaccuracy) | Calibrate BGSRM VE model (KFURL/KFPBRK/KFPRG), KFMSNWDK | Adjusting WDKUGDN |
+-| Throttle body physically changed | Recalculate WDKUGDN for new bore diameter | Adjusting KFMSNWDK |
++| Throttle body physically changed | Calibrate KFMSNWDK and its inverse KFWDKMSN for the new throttle body, then recalculate WDKUGDN from them | Changing WDKUGDN alone, or the flow maps without recalculating it |
++| VE model rewritten (KFURL or KFPRG) | Recalculate WDKUGDN: the airflow at the 0.95 pressure ratio has changed | Leaving the WDKUGDN of the old model |
+ 
+ When you change WDKUGDN to "fix" an msdk_w vs mshfm_w discrepancy, here is exactly what goes wrong:
+ 
+@@ -817,7 +822,7 @@ The catch: if `msdk_w` doesn't match reality when the MAF goes away, *everything
+ 
+ The Alpha-N Diagnostic Tool compares `mshfm_w` against `msdk_w` to assess how well your car will run with the MAF unplugged and identifies exactly which maps need calibrating.
+ 
+-> **Important:** WDKUGDN defines the throttle body choke point — the angle at which airflow becomes unthrottled. **Do NOT adjust WDKUGDN to fix alpha-n accuracy.** WDKUGDN should only be changed if you have physically changed the throttle body diameter. See the [BGSRM VE Model](#bgsrm-ve-model--the-correct-maps-for-alpha-n) section below for the correct maps to modify.
++> **Important:** WDKUGDN defines the throttle body choke point — the angle at which airflow becomes unthrottled. **Do NOT adjust WDKUGDN to fix alpha-n accuracy.** WDKUGDN is recalculated when its inputs change (the throttle's flow maps after a different throttle body, or the load model after the VE maps are rewritten), and for no other reason. See the [BGSRM VE Model](#bgsrm-ve-model--the-correct-maps-for-alpha-n) section below for the correct maps to modify.
+ 
+ ### Background: Main vs Side Load Signals
+ 
+@@ -842,8 +847,8 @@ If `mshfm_w` and `msdk_w` diverge after hardware changes, here is what to calibr
+ 
+ | Priority | Map/Parameter | When to Change |
+ |----------|--------------|----------------|
+-| 1 | **KFMSNWDK** (throttle body flow map) | Changed throttle body or intake manifold |
+-| 2 | **KFURL / KFPBRK / KFPRG** (VE model) | Changed cams, head work, or port work |
++| 1 | **KFMSNWDK** (throttle body flow map), with its inverse **KFWDKMSN** | Changed throttle body or intake manifold. The two always change together, and WDKUGDN is recalculated after them |
++| 2 | **KFURL / KFPBRK / KFPRG** (VE model) | Changed cams, head work, or port work. The three are one fit and change together; WDKUGDN is recalculated after them |
+ | 3 | **Adaptation reset** (msndko_w, fkmsdk_w) | After ANY map changes — let the ECU re-learn |
+ | 4 | **KUMSRL** (mass flow conversion) | Changed engine displacement |
+ 

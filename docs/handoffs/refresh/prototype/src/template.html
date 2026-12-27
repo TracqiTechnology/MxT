@@ -1,0 +1,243 @@
+<div class="{{ rootCls }}" data-screen="{{ sid }}" style="{{ rootSt }}">
+
+<sc-if value="{{ rail.show }}" hint-placeholder-val="{{ true }}">
+<nav aria-label="Cars" style="flex:1 1 220px;max-width:248px;box-sizing:border-box;padding:16px 12px 16px;background:rgba(12,10,20,.92);border-right:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;gap:2px">
+<button class="cu" data-t="customers" aria-label="Switch customer" onClick="{{ rail.goCustomers }}"><span class="av">{{ rail.initials }}</span><span style="flex:1;min-width:0"><span class="k" style="display:block">Customer</span><span style="display:block;font-size:15px;font-weight:600;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ rail.customer }}</span></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8C85A0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"></path></svg></button>
+<button class="{{ rail.allCls }}" data-t="allcars" onClick="{{ rail.goCars }}">All cars</button>
+<sc-for list="{{ rail.groups }}" as="g" hint-placeholder-count="2">
+<div class="k" style="padding:16px 12px 6px;display:flex;gap:8px;align-items:center">{{ g.label }}</div>
+<sc-for list="{{ g.cars }}" as="c" hint-placeholder-count="1">
+<button class="{{ c.cls }}" data-t="{{ c.t }}" onClick="{{ c.go }}">{{ c.name }}</button>
+<sc-if value="{{ c.isOpen }}" hint-placeholder-val="{{ false }}">
+<div style="margin:2px 0 6px 18px;padding-left:8px;border-left:1px solid rgba(var(--acr),.35);display:flex;flex-direction:column;gap:1px">
+<sc-for list="{{ c.items }}" as="it" hint-placeholder-count="9"><button class="{{ it.cls }}" data-t="{{ it.t }}" aria-current="{{ it.cur }}" onClick="{{ it.go }}">{{ it.label }}<sc-if value="{{ it.hasDot }}" hint-placeholder-val="{{ false }}"><span class="dt" style="{{ it.dotSt }}"></span></sc-if></button></sc-for>
+</div>
+</sc-if>
+</sc-for>
+</sc-for>
+<button class="nv" data-t="newcar" style="margin-top:12px" onClick="{{ rail.newCar }}">+ New car</button>
+<span style="flex:1 1 24px" aria-hidden="true"></span>
+<sc-if value="{{ rail.hasGuide }}" hint-placeholder-val="{{ false }}">
+<a class="hp" href="{{ rail.guideHref }}" target="_blank" rel="noopener"><span style="flex:1;min-width:0"><span class="k" style="display:block">How to use</span><span style="display:block;margin-top:5px;font:600 14px/1.3 'Schibsted Grotesk',sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ rail.guide }}</span></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8C85A0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M9 7h8v8"></path><path d="M17 7L7 17"></path></svg></a>
+</sc-if>
+</nav>
+</sc-if>
+
+<main style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column">
+
+<sc-if value="{{ bar.show }}" hint-placeholder-val="{{ false }}">
+<div class="bar" role="group" aria-label="{{ bar.aria }}">
+<span class="id"><span class="rv">{{ bar.rev }}</span><span class="{{ bar.stCls }}">{{ bar.state }}</span><span>{{ bar.after }}</span></span>
+<sc-if value="{{ bar.hasChanges }}" hint-placeholder-val="{{ false }}"><button class="def" data-t="changes" onClick="{{ bar.showChanges }}"><span>{{ bar.changes }}</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8C85A0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M6 9l6 6 6-6"></path></svg></button></sc-if>
+<span class="sep" aria-hidden="true"></span>
+<button class="def" data-t="def" title="Change the definition" onClick="{{ bar.pickDef }}"><span>{{ bar.def }}</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8C85A0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M6 9l6 6 6-6"></path></svg></button>
+<sc-if value="{{ bar.hasMis }}" hint-placeholder-val="{{ false }}"><span class="stat" data-t="mismatch" role="status" style="color:#F9B925"><span class="dot" style="background:#F9B925"></span>{{ bar.mis }}</span></sc-if>
+<span style="flex:1 1 8px" aria-hidden="true"></span>
+<sc-if value="{{ bar.hasStatus }}" hint-placeholder-val="{{ false }}"><span class="stat"><span class="dot" style="{{ bar.dot }}"></span>{{ bar.status }}</span></sc-if>
+<sc-for list="{{ bar.actions }}" as="a" hint-placeholder-count="2"><button class="{{ a.cls }}" data-t="{{ a.t }}" onClick="{{ a.go }}">{{ a.label }}</button></sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ strip.show }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;padding:14px clamp(16px,3vw,40px) 0"><span class="k">{{ strip.k }}</span><span class="m" style="{{ strip.vSt }}">{{ strip.v }}</span><span style="font-size:14px;color:#B4ADC6">{{ strip.rest }}</span><sc-for list="{{ strip.links }}" as="l" hint-placeholder-count="1"><button class="lk" data-t="{{ l.t }}" onClick="{{ l.go }}">{{ l.label }}</button></sc-for></div>
+</sc-if>
+
+<sc-if value="{{ tabs.show }}" hint-placeholder-val="{{ false }}">
+<div role="tablist" aria-label="{{ tabs.aria }}" style="display:flex;flex-wrap:wrap;padding:0 clamp(4px,1.6vw,24px);border-bottom:1px solid rgba(255,255,255,.08)">
+<sc-for list="{{ tabs.items }}" as="t" hint-placeholder-count="4"><button role="tab" class="{{ t.cls }}" data-t="{{ t.t }}" aria-selected="{{ t.on }}" onClick="{{ t.go }}">{{ t.label }}<sc-if value="{{ t.hasDot }}" hint-placeholder-val="{{ false }}"><span class="dt" style="{{ t.dotSt }}"></span></sc-if></button></sc-for>
+</div>
+</sc-if>
+
+@@PLOT@@
+
+<sc-if value="{{ body }}" hint-placeholder-val="{{ true }}">
+<div style="box-sizing:border-box;padding:24px clamp(16px,3vw,40px) 48px;display:flex;flex-direction:column;gap:var(--gap)">
+
+<sc-if value="{{ head.show }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 24px">
+<div style="flex:1 1 320px;min-width:0"><h1 class="d" style="margin:0;font-size:32px;line-height:1.15">{{ head.title }}</h1><p class="m" style="margin:8px 0 0;font-size:12.5px;color:#B4ADC6">{{ head.sub }}</p></div>
+<sc-for list="{{ head.actions }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" data-t="{{ a.t }}" onClick="{{ a.go }}">{{ a.label }}</button></sc-for>
+</div>
+</sc-if>
+
+<div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--gap)">
+<sc-for list="{{ blocks }}" as="b" hint-placeholder-count="3">
+
+<sc-if value="{{ b.isTop }}" hint-placeholder-val="{{ false }}">
+<div data-k="top" style="flex:1 1 100%;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center">
+<sc-if value="{{ b.hasPills }}" hint-placeholder-val="{{ false }}">
+<div role="radiogroup" aria-label="{{ b.aria }}" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center">
+<sc-if value="{{ b.hasLabel }}" hint-placeholder-val="{{ false }}"><span class="k" style="margin-right:8px">{{ b.label }}</span></sc-if>
+<sc-for list="{{ b.pills }}" as="p" hint-placeholder-count="4"><sc-if value="{{ p.sep }}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="width:1px;height:20px;margin:0 8px;background:rgba(255,255,255,.14)"></span></sc-if><button class="{{ p.cls }}" role="radio" data-t="{{ p.t }}" aria-checked="{{ p.on }}" onClick="{{ p.go }}">{{ p.label }}</button></sc-for>
+</div>
+</sc-if>
+<div style="display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;justify-content:flex-end;flex:1 1 300px">
+<sc-if value="{{ b.hasChip }}" hint-placeholder-val="{{ false }}"><button class="lg" data-t="logs" onClick="{{ b.openLogs }}"><span>{{ b.chip }}</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8C85A0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M6 9l6 6 6-6"></path></svg></button></sc-if><span style="font-size:14px;color:#B4ADC6">{{ b.logs }}</span>
+<sc-if value="{{ b.hasWarn }}" hint-placeholder-val="{{ false }}"><span class="nt"><span class="dot" style="background:var(--am)"></span>{{ b.warn }}</span></sc-if>
+<sc-for list="{{ b.links }}" as="l" hint-placeholder-count="2"><button class="lk" data-t="{{ l.t }}" onClick="{{ l.go }}">{{ l.label }}</button></sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ b.isHead }}" hint-placeholder-val="{{ false }}">
+<div data-k="head" style="flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px"><h1 class="d" style="margin:0;font-size:26px;font-weight:700">{{ b.title }}</h1><span style="flex:1 1 8px" aria-hidden="true"></span><span class="m" data-t="sim-status" title="{{ b.tip }}" style="{{ b.bSt }}">{{ b.badge }}<span aria-hidden="true" style="margin-left:8px;opacity:.7">ⓘ</span></span></div>
+</sc-if>
+
+<sc-if value="{{ b.isBar }}" hint-placeholder-val="{{ false }}">
+<div class="pl" data-k="bar" style="flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px 16px;padding:16px 20px">
+<sc-for list="{{ b.ctl }}" as="x" hint-placeholder-count="0">
+<sc-if value="{{ x.isPick }}" hint-placeholder-val="{{ false }}"><span class="sf"><span class="k">{{ x.k }}</span><button class="fp" data-t="{{ x.t }}" onClick="{{ x.go }}">{{ x.value }}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8C85A0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button></span></sc-if>
+<sc-if value="{{ x.isBreak }}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="flex:0 0 100%;height:1px;background:rgba(255,255,255,.08)"></span></sc-if>
+<sc-if value="{{ x.isArrow }}" hint-placeholder-val="{{ false }}"><span class="d" aria-hidden="true" style="align-self:flex-end;line-height:38px;font-size:18px;color:#B4ADC6">→</span></sc-if>
+<sc-if value="{{ x.isInput }}" hint-placeholder-val="{{ false }}"><label class="sf"><span class="k">{{ x.k }}</span><input class="in" style="width:104px;height:38px" data-t="{{ x.t }}" value="{{ x.value }}" placeholder="{{ x.ph }}" onChange="{{ x.set }}"></label></sc-if>
+<sc-if value="{{ x.isSeg }}" hint-placeholder-val="{{ false }}"><span class="sf"><span class="k">{{ x.k }}</span><span class="st2" role="radiogroup" aria-label="{{ x.aria }}" style="{{ x.gSt }}"><sc-for list="{{ x.opts }}" as="o" hint-placeholder-count="0"><button role="radio" data-t="{{ o.t }}" aria-checked="{{ o.on }}" style="{{ o.st }}" onClick="{{ o.go }}">{{ o.label }}</button></sc-for></span></span></sc-if>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ b.isChips }}" hint-placeholder-val="{{ false }}">
+<div class="pl" data-k="chips" style="flex:1 1 100%;padding:14px 16px"><span class="k">{{ b.title }}</span><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><sc-for list="{{ b.chips }}" as="h" hint-placeholder-count="3"><span class="chp">{{ h }}</span></sc-for><sc-for list="{{ b.btns }}" as="h" hint-placeholder-count="0"><button class="{{ h.cls }}" data-t="{{ h.t }}" aria-pressed="{{ h.on }}" aria-label="{{ h.aria }}" title="{{ h.tip }}" onClick="{{ h.go }}"><span class="cg" aria-hidden="true">{{ h.mark }}</span><span class="cn">{{ h.name }}</span><span class="cv">{{ h.value }}</span><span class="cw">{{ h.where }}</span></button></sc-for></div></div>
+</sc-if>
+
+<sc-if value="{{ b.isKpis }}" hint-placeholder-val="{{ false }}">
+<div data-k="kpis" style="flex:1 1 100%;display:flex;flex-wrap:wrap;gap:10px">
+<sc-for list="{{ b.kpis }}" as="q" hint-placeholder-count="5"><div class="pl kp" data-t="{{ q.t }}"><span class="k">{{ q.k }}</span><span class="kv">{{ q.value }}</span><span class="kd" style="{{ q.dSt }}">{{ q.delta }}</span><span class="ks">{{ q.sub }}</span></div></sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ b.isFields }}" hint-placeholder-val="{{ false }}">
+<div class="pl" data-k="fields" style="{{ b.box }}">
+<div style="{{ b.hst }}"><span class="d" style="flex:1;font-size:18px;font-weight:700">{{ b.title }}</span><sc-for list="{{ b.actions }}" as="a" hint-placeholder-count="0"><button class="{{ a.cls }}" data-t="{{ a.t }}" onClick="{{ a.go }}">{{ a.label }}</button></sc-for></div>
+<sc-for list="{{ b.rows }}" as="f" hint-placeholder-count="3">
+<div class="pr"><span class="lb">{{ f.label }}</span>
+<sc-if value="{{ f.isInput }}" hint-placeholder-val="{{ false }}"><input class="{{ f.cls }}" data-t="{{ f.t }}" value="{{ f.value }}" onChange="{{ f.set }}" aria-label="{{ f.label }}"></sc-if>
+<sc-if value="{{ f.isPlain }}" hint-placeholder-val="{{ true }}"><b>{{ f.value }}</b></sc-if>
+<sc-if value="{{ f.isPick }}" hint-placeholder-val="{{ false }}"><button class="fp" data-t="{{ f.t }}" onClick="{{ f.go }}">{{ f.value }}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8C85A0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button></sc-if>
+<sc-if value="{{ f.isTog }}" hint-placeholder-val="{{ false }}"><span class="swc"><button class="{{ f.cls }}" role="switch" data-t="{{ f.t }}" aria-checked="{{ f.on }}" aria-label="{{ f.label }}" onClick="{{ f.go }}"></button></span></sc-if>
+<sc-if value="{{ f.isSeg }}" hint-placeholder-val="{{ false }}"><span class="st2" role="radiogroup" aria-label="{{ f.label }}"><sc-for list="{{ f.opts }}" as="o" hint-placeholder-count="0"><button role="radio" data-t="{{ o.t }}" aria-checked="{{ o.on }}" style="{{ o.st }}" onClick="{{ o.go }}">{{ o.label }}</button></sc-for></span></sc-if>
+<span class="u">{{ f.unit }}</span></div>
+</sc-for>
+<sc-for list="{{ b.axes }}" as="x" hint-placeholder-count="0">
+<div class="axr"><div class="lb">{{ x.label }}<span class="u">{{ x.unit }}</span></div>
+<div class="axc" role="group" aria-label="{{ x.label }}"><sc-for list="{{ x.cells }}" as="c" hint-placeholder-count="0"><sc-if value="{{ c.isInput }}" hint-placeholder-val="{{ false }}"><input data-t="{{ c.t }}" value="{{ c.value }}" style="{{ c.st }}" onChange="{{ c.set }}" aria-label="{{ c.aria }}"></sc-if><sc-if value="{{ c.isPlain }}" hint-placeholder-val="{{ true }}"><span style="{{ c.st }}">{{ c.value }}</span></sc-if></sc-for></div></div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ b.isTable }}" hint-placeholder-val="{{ false }}">
+<div class="pl" data-k="table" style="{{ b.box }}">
+<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;padding-bottom:12px"><span class="k" style="flex:1 1 auto">{{ b.title }}</span><span class="m" style="font-size:11.5px;color:#8C85A0">{{ b.note }}</span><sc-for list="{{ b.actions }}" as="a" hint-placeholder-count="0"><button class="{{ a.cls }}" data-t="{{ a.t }}" onClick="{{ a.go }}">{{ a.label }}</button></sc-for></div>
+<div class="sx"><table class="{{ b.tcls }}"><thead><tr><th style="text-align:right;padding-right:8px">{{ b.corner }}</th><sc-for list="{{ b.xs }}" as="x" hint-placeholder-count="8"><th style="{{ x.st }}">{{ x.t }}</th></sc-for></tr></thead>
+<tbody><sc-for list="{{ b.rows }}" as="r" hint-placeholder-count="8"><tr><th><sc-if value="{{ r.pick }}" hint-placeholder-val="{{ false }}"><button class="{{ r.cls }}" data-t="{{ r.t }}" onClick="{{ r.go }}">{{ r.h }}</button></sc-if><sc-if value="{{ r.plain }}" hint-placeholder-val="{{ true }}">{{ r.h }}</sc-if></th><sc-for list="{{ r.cells }}" as="c" hint-placeholder-count="8"><td style="{{ c.st }}">{{ c.t }}</td></sc-for></tr></sc-for></tbody></table></div>
+</div>
+</sc-if>
+
+<sc-if value="{{ b.isETable }}" hint-placeholder-val="{{ false }}">
+<div class="pl" data-k="table" style="{{ b.box }}">
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;min-height:38px;padding-bottom:8px"><span class="k" style="flex:1 1 auto">{{ b.title }}</span><span class="m" style="font-size:11.5px;color:#8C85A0">{{ b.note }}</span><sc-for list="{{ b.actions }}" as="a" hint-placeholder-count="0"><button class="{{ a.cls }}" data-t="{{ a.t }}" onClick="{{ a.go }}">{{ a.label }}</button></sc-for></div>
+<div class="sx"><table class="{{ b.tcls }}"><thead><tr><th style="text-align:right;padding-right:8px">{{ b.corner }}</th><sc-for list="{{ b.xs }}" as="x" hint-placeholder-count="8"><th>{{ x.t }}</th></sc-for></tr></thead>
+<tbody><sc-for list="{{ b.rows }}" as="r" hint-placeholder-count="8"><tr><th>{{ r.h }}</th><sc-if value="{{ r.ed }}" hint-placeholder-val="{{ true }}"><sc-for list="{{ r.cells }}" as="c" hint-placeholder-count="8"><td style="{{ c.st }}"><input data-t="{{ c.k }}" value="{{ c.value }}" style="{{ c.ist }}" onChange="{{ c.set }}" aria-label="{{ c.aria }}"></td></sc-for></sc-if><sc-if value="{{ r.ro }}" hint-placeholder-val="{{ false }}"><sc-for list="{{ r.cells }}" as="c" hint-placeholder-count="8"><td style="{{ c.st }}">{{ c.value }}</td></sc-for></sc-if></tr></sc-for></tbody></table></div>
+</div>
+</sc-if>
+
+<sc-if value="{{ b.isChart }}" hint-placeholder-val="{{ false }}">
+<div class="pl" data-k="chart" style="{{ b.box }}">
+<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;padding-bottom:6px"><span style="flex:1 1 auto;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px"><span class="d" style="font-size:18px;font-weight:700">{{ b.title }}</span><span class="m" style="font-size:11.5px;color:#8C85A0">{{ b.sub }}</span></span><sc-for list="{{ b.legend }}" as="g" hint-placeholder-count="2"><span class="m" title="{{ g.tip }}" style="display:inline-flex;align-items:center;gap:8px;font-size:11.5px;color:#B4ADC6"><span aria-hidden="true" style="{{ g.sw }}"></span>{{ g.label }}<sc-if value="{{ g.hasIn }}" hint-placeholder-val="{{ false }}"><input class="{{ g.cls }}" data-t="{{ g.t }}" value="{{ g.value }}" onChange="{{ g.set }}" aria-label="{{ g.aria }}" style="width:64px;height:30px;padding:0 10px"><span>{{ g.after }}</span></sc-if></span></sc-for></div>
+<svg viewBox="{{ b.vb }}" style="display:block;width:100%;height:auto" role="img" aria-label="{{ b.aria }}">
+<sc-for list="{{ b.grid }}" as="g" hint-placeholder-count="4"><path d="{{ g.d }}" stroke="rgba(255,255,255,.07)" stroke-width="1" fill="none"></path></sc-for>
+<sc-for list="{{ b.areas }}" as="a" hint-placeholder-count="0"><path d="{{ a.d }}" fill="{{ a.f }}" stroke="{{ a.s }}" stroke-width="1" stroke-dasharray="{{ a.dash }}"></path></sc-for>
+<sc-for list="{{ b.series }}" as="s" hint-placeholder-count="2"><path d="{{ s.d }}" fill="none" stroke="{{ s.c }}" stroke-width="{{ s.w }}" stroke-dasharray="{{ s.dash }}" stroke-linecap="round" stroke-linejoin="round"></path></sc-for>
+<sc-for list="{{ b.pts }}" as="p" hint-placeholder-count="3"><circle cx="{{ p.x }}" cy="{{ p.y }}" r="{{ p.r }}" fill="{{ p.f }}" stroke="{{ p.s }}" stroke-width="2"></circle></sc-for>
+<sc-for list="{{ b.labels }}" as="l" hint-placeholder-count="6"><text x="{{ l.x }}" y="{{ l.y }}" text-anchor="{{ l.a }}" fill="#8C85A0" font-size="11" font-family="JetBrains Mono, monospace">{{ l.t }}</text></sc-for>
+</svg>
+</div>
+</sc-if>
+
+<sc-if value="{{ b.isBand }}" hint-placeholder-val="{{ false }}">
+<div class="pl bd" data-k="band" style="{{ b.box }}">
+<div class="ob">
+<span class="d" style="font-size:18px;font-weight:700">{{ b.label }}</span>
+<sc-for list="{{ b.vals }}" as="v" hint-placeholder-count="1"><div class="ov"><span class="k" style="display:block">{{ v.k }}</span><sc-if value="{{ v.diff }}" hint-placeholder-val="{{ true }}"><span class="or"><span class="v0">{{ v.was }}</span><span class="ar" aria-hidden="true">→</span><span class="v1">{{ v.now }}</span><span class="un">{{ v.unit }}</span></span></sc-if><sc-if value="{{ v.same }}" hint-placeholder-val="{{ false }}"><span class="or" style="margin-top:7px"><span class="v1" style="font-size:22px">{{ v.now }}</span><span class="un">{{ v.unit }}</span></span></sc-if></div></sc-for>
+<sc-if value="{{ b.hasStep }}" hint-placeholder-val="{{ false }}"><span class="st2" role="group" aria-label="Duty of the next run"><button data-t="step-" aria-label="Less duty" onClick="{{ b.less }}">−</button><b>{{ b.stepVal }}</b><button data-t="step+" aria-label="More duty" onClick="{{ b.more }}">+</button></span></sc-if>
+<sc-for list="{{ b.ticks }}" as="t" hint-placeholder-count="0"><label style="{{ t.lst }}"><input class="ck" type="checkbox" data-t="{{ t.t }}" checked="{{ t.on }}" disabled="{{ t.off }}" onChange="{{ t.go }}"><span style="font-weight:600">{{ t.label }}</span><span class="m" style="font-size:11.5px;color:#8C85A0">{{ t.maps }}</span></label></sc-for>
+<span style="flex:1 1 8px" aria-hidden="true"></span>
+<sc-if value="{{ b.hasNote }}" hint-placeholder-val="{{ false }}"><span class="nt"><span class="dot" style="{{ b.noteDot }}"></span>{{ b.note }}<sc-for list="{{ b.extra }}" as="a" hint-placeholder-count="0"><button class="{{ a.cls }}" data-t="{{ a.t }}" onClick="{{ a.go }}">{{ a.label }}</button></sc-for></span></sc-if>
+<sc-if value="{{ b.hasBank }}" hint-placeholder-val="{{ false }}"><span class="st2" role="radiogroup" aria-label="{{ b.bankAria }}"><sc-for list="{{ b.banks }}" as="k" hint-placeholder-count="2"><button class="{{ k.cls }}" role="radio" data-t="{{ k.t }}" aria-checked="{{ k.on }}" style="{{ k.st }}" onClick="{{ k.go }}">{{ k.label }}</button></sc-for></span></sc-if>
+<sc-if value="{{ b.hasPickBtn }}" hint-placeholder-val="{{ false }}"><button class="fp" data-t="ms" onClick="{{ b.pick }}">{{ b.pickLabel }}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8C85A0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button></sc-if><sc-if value="{{ b.hasPick }}" hint-placeholder-val="{{ false }}"><label style="display:inline-flex;align-items:center;gap:10px;font-size:14px;cursor:pointer"><input class="ck" type="checkbox" data-t="allms" checked="{{ b.all }}" onChange="{{ b.toggleAll }}">{{ b.allLabel }}</label></sc-if>
+<span style="margin-left:auto;display:inline-flex;flex-wrap:wrap;justify-content:flex-end;gap:10px"><sc-if value="{{ b.hasCta }}" hint-placeholder-val="{{ true }}"><button class="{{ b.ctaCls }}" data-t="write" disabled="{{ b.off }}" onClick="{{ b.write }}">{{ b.cta }}</button></sc-if></span>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ b.isRows }}" hint-placeholder-val="{{ false }}">
+<div class="pl" data-k="rows" style="{{ b.box }}">
+<sc-if value="{{ b.hasTitle }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding-bottom:14px"><span class="d" style="flex:1 1 auto;font-size:18px;font-weight:700">{{ b.title }}</span><span class="m" style="{{ b.noteSt }}">{{ b.note }}</span><sc-for list="{{ b.actions }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" data-t="{{ a.t }}" onClick="{{ a.go }}">{{ a.label }}</button></sc-for></div></sc-if>
+<sc-if value="{{ b.hasHead }}" hint-placeholder-val="{{ false }}"><div class="vr h" style="{{ b.grid }}"><sc-for list="{{ b.head }}" as="h" hint-placeholder-count="4"><span>{{ h }}</span></sc-for></div></sc-if>
+<sc-for list="{{ b.rows }}" as="r" hint-placeholder-count="4">
+<div class="vr" style="{{ r.st }}">
+<sc-for list="{{ r.cells }}" as="c" hint-placeholder-count="4">
+<sc-if value="{{ c.isText }}" hint-placeholder-val="{{ true }}"><span class="{{ c.cls }}" style="{{ c.st }}">{{ c.t }}</span></sc-if>
+<sc-if value="{{ c.isTwo }}" hint-placeholder-val="{{ false }}"><span style="min-width:0"><span class="w" style="display:block;font:600 14px 'Schibsted Grotesk',sans-serif">{{ c.t }}</span><span class="q" style="display:block;margin-top:2px;font-size:11.5px">{{ c.sub }}</span></span></sc-if>
+<sc-if value="{{ c.isCheck }}" hint-placeholder-val="{{ false }}"><input class="ck" type="checkbox" data-t="{{ c.tt }}" checked="{{ c.on }}" onChange="{{ c.go }}" aria-label="{{ c.t }}"></sc-if>
+<sc-if value="{{ c.isBtn }}" hint-placeholder-val="{{ false }}"><button class="{{ c.cls }}" data-t="{{ c.tt }}" style="justify-self:start" onClick="{{ c.go }}">{{ c.t }}</button></sc-if>
+<sc-if value="{{ c.isDot }}" hint-placeholder-val="{{ false }}"><span class="nt" style="font-size:12.5px"><span class="dot" style="{{ c.dot }}"></span>{{ c.t }}</span></sc-if>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ b.isChain }}" hint-placeholder-val="{{ false }}">
+<div class="pl" data-k="chain" style="{{ b.box }}">
+<div class="d" style="font-size:18px;font-weight:700;padding-bottom:16px">{{ b.title }}</div>
+<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:stretch">
+<sc-for list="{{ b.nodes }}" as="n" hint-placeholder-count="5">
+<sc-if value="{{ n.isSig }}" hint-placeholder-val="{{ false }}"><div class="nd">{{ n.label }}<small>{{ n.sub }}</small></div></sc-if>
+<sc-if value="{{ n.isStep }}" hint-placeholder-val="{{ true }}"><button class="sp" data-t="{{ n.t }}" style="{{ n.st }}" onClick="{{ n.go }}"><span class="k" style="{{ n.tagSt }}">{{ n.tag }}</span><span style="font:700 16px/1.2 'Chakra Petch',sans-serif">{{ n.label }}</span><span class="m" style="font-size:10.5px;color:#8C85A0">{{ n.maps }}</span><span class="br"><i style="{{ n.bar }}"></i></span><span class="m" style="font-size:11px;color:#B4ADC6">{{ n.stat }}</span></button></sc-if>
+</sc-for>
+</div>
+<sc-for list="{{ b.alerts }}" as="a" hint-placeholder-count="0"><div class="nt" style="display:flex;flex-wrap:wrap;margin-top:14px"><span class="dot" style="background:var(--am)"></span>{{ a.text }}<button class="lk" data-t="{{ a.t }}" onClick="{{ a.go }}">{{ a.link }}</button></div></sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ b.isCards }}" hint-placeholder-val="{{ false }}">
+<div data-k="cards" style="flex:1 1 100%;display:flex;flex-direction:column;gap:12px">
+<sc-if value="{{ b.hasTitle }}" hint-placeholder-val="{{ false }}"><div class="k" style="display:flex;gap:8px;align-items:center">{{ b.title }}</div></sc-if>
+<div style="display:flex;flex-wrap:wrap;gap:14px">
+<sc-for list="{{ b.cards }}" as="c" hint-placeholder-count="2"><button class="cd pl" data-t="{{ c.t }}" style="{{ c.st }}" onClick="{{ c.go }}"><span class="k">{{ c.k }}</span><span class="ti">{{ c.title }}</span><span class="su">{{ c.sub }}</span><span class="m" style="margin-top:auto;font-size:11.5px;color:#8C85A0">{{ c.foot }}</span></button></sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ b.isEmpty }}" hint-placeholder-val="{{ false }}">
+<div class="pl" data-k="empty" style="flex:1 1 100%;padding:36px 28px;display:flex;flex-direction:column;align-items:flex-start;gap:16px">
+<span class="d" style="font-size:20px;font-weight:700">{{ b.title }}</span>
+<sc-if value="{{ b.hasText }}" hint-placeholder-val="{{ false }}"><span style="font-size:14.5px;color:#B4ADC6;max-width:60ch">{{ b.text }}</span></sc-if>
+<div style="display:flex;flex-wrap:wrap;gap:10px"><sc-for list="{{ b.actions }}" as="a" hint-placeholder-count="1"><button class="{{ a.cls }}" data-t="{{ a.t }}" onClick="{{ a.go }}">{{ a.label }}</button></sc-for></div>
+</div>
+</sc-if>
+
+</sc-for>
+</div>
+</div>
+</sc-if>
+</main>
+
+<sc-if value="{{ dlg.open }}" hint-placeholder-val="{{ false }}">
+<div class="ov2" data-k="dialog">
+<div class="pl dg" role="dialog" aria-modal="true" aria-label="{{ dlg.title }}">
+<div style="display:flex;align-items:baseline;gap:12px;padding-bottom:10px"><h2 class="d" style="flex:1;margin:0;font-size:24px">{{ dlg.title }}</h2><span class="m" style="font-size:12px;color:#8C85A0">{{ dlg.note }}</span></div>
+<div class="dgr"><sc-for list="{{ dlg.rows }}" as="r" hint-placeholder-count="3">
+<sc-if value="{{ r.isCheck }}" hint-placeholder-val="{{ false }}"><label class="dr" style="cursor:pointer"><input class="ck" type="checkbox" data-t="{{ r.t }}" checked="{{ r.on }}" onChange="{{ r.go }}"><span class="m" style="font-weight:700;min-width:44px">{{ r.a }}</span><span class="m" style="color:#B4ADC6;font-size:12.5px">{{ r.b }}</span><sc-if value="{{ r.hasDot }}" hint-placeholder-val="{{ false }}"><span class="nt" style="font-size:12.5px"><span class="dot" style="{{ r.dot }}"></span>{{ r.dotText }}</span></sc-if><span style="flex:1"></span><span class="m" style="font-size:12.5px;color:#B4ADC6">{{ r.right }}</span></label></sc-if>
+<sc-if value="{{ r.isPick }}" hint-placeholder-val="{{ false }}"><button class="dr" data-t="{{ r.t }}" onClick="{{ r.go }}"><span class="m" style="{{ r.aSt }}">{{ r.a }}</span><span style="flex:1;color:#B4ADC6;font-size:13px">{{ r.b }}</span><span class="m" style="{{ r.rSt }}">{{ r.right }}</span></button></sc-if>
+<sc-if value="{{ r.isPlain }}" hint-placeholder-val="{{ false }}"><div class="dr"><span style="{{ r.aSt }}">{{ r.a }}</span><span class="m" style="flex:1;font-size:12.5px;color:#F7F3FF">{{ r.b }}</span></div></sc-if>
+<sc-if value="{{ r.isField }}" hint-placeholder-val="{{ false }}"><label class="dr" style="min-height:58px"><span style="flex:0 0 150px;color:#B4ADC6">{{ r.a }}</span><input class="{{ r.cls }}" data-t="{{ r.t }}" value="{{ r.value }}" onChange="{{ r.set }}"><span class="m" style="font-size:12px;color:#8C85A0">{{ r.right }}</span></label></sc-if>
+<sc-if value="{{ r.isRange }}" hint-placeholder-val="{{ false }}"><div class="dr" style="min-height:62px;border-top:0"><label class="dl">From<input class="dte" type="date" data-t="range:lo" value="{{ r.lo }}" min="{{ r.min }}" max="{{ r.max }}" onChange="{{ r.setLo }}"></label><label class="dl">to<input class="dte" type="date" data-t="range:hi" value="{{ r.hi }}" min="{{ r.min }}" max="{{ r.max }}" onChange="{{ r.setHi }}"></label></div></sc-if>
+<sc-if value="{{ r.isSeg }}" hint-placeholder-val="{{ false }}"><div class="dr" style="min-height:58px"><span style="flex:0 0 150px;color:#B4ADC6">{{ r.a }}</span><span role="radiogroup" aria-label="{{ r.a }}" style="display:flex;flex-wrap:wrap;gap:4px"><sc-for list="{{ r.opts }}" as="o" hint-placeholder-count="2"><button class="{{ o.cls }}" role="radio" data-t="{{ o.t }}" aria-checked="{{ o.on }}" onClick="{{ o.go }}">{{ o.label }}</button></sc-for></span></div></sc-if>
+</sc-for></div>
+<div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;padding-top:18px"><sc-for list="{{ dlg.actions }}" as="a" hint-placeholder-count="2"><button class="{{ a.cls }}" data-t="{{ a.t }}" onClick="{{ a.go }}">{{ a.label }}</button></sc-for></div>
+</div>
+</div>
+</sc-if>
+
+</div>

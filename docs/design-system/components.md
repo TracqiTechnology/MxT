@@ -6,7 +6,7 @@ type from `TqTheme` (see [tokens.md](tokens.md)). Import each by name, for examp
 
 | Component | File | What it is |
 |---|---|---|
-| `ScreenGround` | `ScreenGround.kt` | Screen background: `bg`, a violet radial glow at the top-right, a 32 px grid of 1 px `grid` lines. `MxTApp` and the two start-up dialogs (`EulaDialog`, `AlphaBetaDisclaimer`) use it; content color defaults to `text`. |
+| `ScreenGround` | `ScreenGround.kt` | Screen background: `bg`, a violet radial glow at the top-right, a 32 px grid of 1 px `grid` lines. `MxTApp` and the start-up license dialog (`EulaDialog`) use it; content color defaults to `text`. |
 | `Plate` | `Plate.kt` | Card. `PlateVariant` is `Normal`, `Highlighted` (violet border) or `Amber` (amber border). Pass `onClick` to make the whole plate a `Role.Button` with merged text. Default `contentPadding` is 20 dp. |
 | `TqPrimaryButton` | `Buttons.kt` | Transparent pill with a 1 dp amber outline (`primaryEdge`) and uppercase `primaryText` label (no filled background or outer glow). Takes `size: TqButtonSize` (`LARGE` 48 dp, `MEDIUM` 38 dp, `SMALL` 28 dp; legacy `small = true` maps to `MEDIUM`). Distinct default, hover (`primaryHover`), pressed (`primaryPressed`), unclipped 2 dp focus ring, and disabled (`0.45f`) states. Optional `leadingIcon`. `Role.Button` carrying source-case `text`. |
 | `TqOutlineButton` | `Buttons.kt` | Transparent pill with a 1 dp `outlineBorder` and uppercase `text` label. Same `TqButtonSize` / `small` parameters, interaction states (`controlHover`, `controlPressed`, `controlEdgeHover`, focus ring, disabled) and semantics as `TqPrimaryButton`. |
@@ -49,7 +49,6 @@ that draws "WRITE KFZW". `tqFocusRing` (`FocusRing.kt`) draws the unclipped 2 dp
 
 | Component | File | Notes |
 |---|---|---|
-| `StabilityBadge` | `src/main/kotlin/ui/components/StabilityBadge.kt` | `StabilityLevel.BETA` draws `TqChip("BETA", ChipKind.Warn)`, `ALPHA` draws `TqChip("ALPHA", ChipKind.Bad)`, `STABLE` draws nothing. `compact` selects the small chip. |
 | `EulaDialog`, `AlphaBetaDisclaimer` | `src/main/kotlin/ui/components/` | Dialogs composed from the tq components. |
 | `MapTable`, `MapAxis`, `OriginalAndCalculated` | `src/main/kotlin/ui/components/` | Calibration grids. `ringed` marks cells a write would change. A `typed` cell shows an amber bold value and an inset `cellChanged` outline, with its selection border still visible. `dashed` can mark a cell past the file's original axis. `OriginalAndCalculated(edits = ...)` identifies hand edits with `CellEdits`, shows their count as “N by hand”, and uses the supplied Reset action. |
 | `TqStepper` | `src/main/kotlin/ui/components/tq/TqStepper.kt` | A number with separate decrease and increase buttons and keyboard focus. Pass `onValueChange` for a typed value, and `tags` for all three controls. |
