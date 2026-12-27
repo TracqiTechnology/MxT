@@ -2,7 +2,9 @@ package replay
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
@@ -23,37 +25,41 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
-import androidx.compose.ui.test.performTextReplacement
+import data.logs.ImportResult
 import data.model.EcuPlatform
+import data.project.draft.WriteTarget
 import di.rememberLdrpidViewModel
+import domain.math.map.Map3d
+import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import domain.port.BinWriteOutcome
+import domain.port.CarLogLibraryRepository.ToolLogChoice
 import support.runReplayUiTest
 import ui.components.LocalFileChooser
 import ui.screens.ldrpid.BoostMap
+import ui.screens.ldrpid.FixedDutyMap
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.logs.LogTool
+import ui.screens.signalchain.StepWrite
 import ui.theme.MxTTheme
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class FixedDutyRunReplayTest : ReplayTestBase() {
     @Test
     fun `ME7 baseline and ten percent run write only the documented bytes`() {
-        val tune = loadTune(
-            EcuPlatform.ME7,
-            File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"),
-            File(PROJECT_ROOT, "binaries/me7/8D0907551M-0002.bin"),
-            "/profiles/MBox.mxtprofile.json",
-            xdfReady = { definitions -> definitions.any { it.tableName == "KFLDRL" } },
-            mapsReady = { tables -> tables.any { it.first.tableName == "KFLDRL" } }
-        )
+        val tune = loadMe7()
         val stock = tune.binFile.readBytes()
         // Against a 100 hPa request at three rpm breakpoints, log 550 hPa at the valve's 1.2% minimum and 600 hPa at 10%.
         val baseline = log(tune, "baseline.csv", 1.2, 1550)
@@ -70,7 +76,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
                 MxTTheme(dark.value) {
                     CompositionLocalProvider(LocalFileChooser provides chooser) {
                         val vm = rememberLdrpidViewModel()
-                        androidx.compose.runtime.SideEffect { viewModel = vm }
+                        SideEffect { viewModel = vm }
                         Surface(Modifier.fillMaxSize()) { LdrpidScreen(viewModel = vm) }
                     }
                 }
@@ -92,7 +98,10 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
                 tune.fixture.logLibrary.list(car.car.id, 1).isNotEmpty()
             }
 
-            val nextDraft = tune.fixture.drafts.create(car.car, fromParent = 1)
+            val fixture = tune.fixture
+            val parent = fixture.store.revisionBin(car.car.id, 1)
+            assertNull(fixture.drafts.current.value)
+            val inherited = parent.readBytes()
             // The baseline's 550 hPa at the one measured duty predicts 550 hPa at the next duty.
             // 550 over ambient - 100 over ambient + 150 margin = 600 hPa = 0x3c.
             try {
@@ -106,12 +115,12 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
                         "revision=${state.fixedDuty?.revision}, write status=${state.writeOutcome}", e
                 )
             }
-            val inherited = nextDraft.binFile.readBytes()
             runOnIdle { viewModel.requestRunWrite(tune.fixture.binWriter.resolveWriteTarget(), duty = 15) }
             val gapReason = "A run may be at most 10 % above the 0 % already measured."
             assertEquals(BinWriteOutcome.Error(gapReason), viewModel.uiState.value.writeOutcome)
             awaitText("Write failed: $gapReason")
-            assertContentEquals(inherited, nextDraft.binFile.readBytes())
+            assertContentEquals(inherited, parent.readBytes())
+            capture("no-draft-10-percent-light")
             dark.value = true
             onNodeWithTag("ldrpid-run-less").requestFocus().assertIsFocused()
                 .performKeyInput { pressKey(Key.Enter) }
@@ -119,13 +128,32 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             onNodeWithTag("ldrpid-run-more").requestFocus().assertIsFocused()
                 .performKeyInput { pressKey(Key.Enter) }
             awaitAction("Write 10 % run to Rev. 2")
-            capture("next-run-dark")
+            capture("no-draft-10-percent-dark")
+            val commitsBefore = fixture.binWriter.commitCount.value
             writeRun(10, 2)
+            assertEquals(commitsBefore + 1, fixture.binWriter.commitCount.value)
             capture("run-written-dark")
-            assertDoseAndCut(stock, nextDraft.binFile.readBytes(), dutyWord = 2000, cutMinimum = 60)
+            val nextDraft = assertNotNull(fixture.drafts.current.value)
+            assertEquals(2, nextDraft.number)
+            assertEquals(1, nextDraft.parent)
+            assertContentEquals(inherited, parent.readBytes())
+            assertDoseAndCut(inherited, nextDraft.binFile.readBytes(), dutyWord = 2000, cutMinimum = 60)
             onNodeWithText("10 % run").assertIsDisplayed()
             finishAndImport(2, "Ten percent run")
-            val finish = tune.fixture.drafts.create(car.car, fromParent = 2)
+            val runParent = fixture.store.revisionBin(car.car.id, 2)
+            val runBytes = runParent.readBytes()
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { viewModel.uiState.value.sweep.reach == 10 }
+            assertEquals(StepWrite.Refused("Rev. 2 holds a 10 % run."), runOnIdle { viewModel.stepWrite() })
+            assertContentEquals(runBytes, runParent.readBytes())
+
+            writeRun(20, 3)
+            val discarded = assertNotNull(fixture.drafts.current.value)
+            // 600 + (600 − 550) predicts 650 hPa at 20 %. With 100 hPa requested and a
+            // 150 hPa margin the cut floor is 700 hPa (0x46).
+            assertDoseAndCut(stock, discarded.binFile.readBytes(), dutyWord = 4000, cutMinimum = 70)
+            assertNotNull(fixture.drafts.discard(car.car))
+            assertNull(fixture.drafts.current.value)
+            assertContentEquals(runBytes, runParent.readBytes())
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                 onAllNodes(hasTestTag("ldrpid-use-these-logs")).fetchSemanticsNodes().isNotEmpty()
             }
@@ -135,29 +163,217 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             onNodeWithTag("ldrpid-kfdluls-calculated-root").assertIsDisplayed()
             capture("kfdluls-dark")
             onNodeWithText("Write 3 maps to Rev. 3").performClick()
-            val uncommitted = finish.binFile.readBytes()
             val changedBatch = runOnIdle {
                 viewModel.tick(BoostMap.KFLDIMX, false)
                 viewModel.confirmSweepWrite()
             }
             assertEquals(BinWriteOutcome.Error("The page changed while the question was open. Nothing was written."), changedBatch)
-            assertContentEquals(uncommitted, finish.binFile.readBytes())
+            assertNull(fixture.drafts.current.value)
+            assertContentEquals(runBytes, runParent.readBytes())
             runOnIdle { viewModel.tick(BoostMap.KFLDIMX, true) }
             onNodeWithText("Write 3 maps to Rev. 3").performClick()
             onNode(hasText("Yes") or hasText("Write anyway")).performClick()
-            val finalBytes = finish.binFile.readBytes()
-            // With 1550 hPa base at 2000/3000/4000 rpm, the first three columns (800/1400/1500 hPa)
-            // get 1050 hPa (0x69). The other columns get 350 hPa (0x23). All other rows return to stock.
-            val expectedCut = stock.copyOfRange(0x19905, 0x19945)
-            for (row in 3..5) for (column in 0..7) {
-                expectedCut[row * 8 + column] = if (column < 3) 0x69 else 0x23
-            }
-            assertContentEquals(expectedCut, finalBytes.copyOfRange(0x19905, 0x19945))
-            // The unlogged first KFLDRL rpm row was kept from the original, not the 10% run.
-            assertContentEquals(stock.copyOfRange(0x1D7AE, 0x1D7C2), finalBytes.copyOfRange(0x1D7AE, 0x1D7C2))
+            val finish = assertNotNull(fixture.drafts.current.value)
+            assertEquals(3, finish.number)
+            assertEquals(2, finish.parent)
+            assertContentEquals(runBytes, runParent.readBytes())
+            assertFinishedBytes(stock, runBytes, finish.binFile.readBytes(), wroteIntegralLimit = true)
         }
         assertContentEquals(stock, car.r0.readBytes())
     }
+
+    @Test
+    fun `MED9 baseline writes only the flat KFLDRL without optional scalars or a cut`() {
+        val tune = loadTune(
+            EcuPlatform.MED9,
+            File(PROJECT_ROOT, "binaries/med9/1K0907115S.xdf"),
+            File(PROJECT_ROOT, "binaries/med9/1K0907115S_STOCK.bin"),
+            "/profiles/MED9_Golf_GTI_2_0_TFSI.mxtprofile.json",
+            xdfReady = { definitions -> definitions.any { it.tableName == "Boost Linearization (KFLDRL)" } },
+            mapsReady = { tables -> tables.any { it.first.tableName == "Boost Linearization (KFLDRL)" } }
+        )
+        val before = tune.binFile.readBytes()
+        lateinit var vm: LdrpidViewModel
+        runReplayUiTest(size = Size(1100f, 800f)) {
+            setFixtureContent {
+                val scoped = rememberLdrpidViewModel()
+                SideEffect { vm = scoped }
+                MxTTheme(false) { Surface(Modifier.fillMaxSize()) { LdrpidScreen(viewModel = scoped) } }
+            }
+            awaitAction("Write 0 % run to Rev. 1")
+            onNodeWithText("Write 0 % run to Rev. 1").performClick()
+            assertTrue(vm.uiState.value.pendingSweepWrite != null, "Baseline write refused: ${vm.uiState.value.writeOutcome}")
+            onNodeWithText("Yes").performClick()
+            assertIs<BinWriteOutcome.Success>(vm.uiState.value.writeOutcome)
+            awaitText("In Rev. 1")
+        }
+        val actual = tune.binFile.readBytes()
+        // 1K0907115S XDF: KFLDRL stores 10 x 16 sixteen-bit counts at 0x1CF644.
+        // With 0.005 % per count, 0 % is zero in both bytes.
+        val duty = 0x1CF644 until 0x1CF784
+        assertContentEquals(ByteArray(320), actual.copyOfRange(duty.first, duty.last + 1))
+        assertTrue(ReplayOracles.changedOffsets(before, actual).all { it in duty })
+    }
+
+    @Test
+    fun `Feed-forward finishing restores public ME7 protection and unlogged rows`() {
+        val tune = loadMe7()
+        val fixture = tune.fixture
+        val car = assertNotNull(draftCar).car
+        val stock = tune.binFile.readBytes()
+        // Seed a finished 10 % run with the literal count 2000 and 600 hPa minimum.
+        val held = stock.copyOf()
+        for (offset in 0x1D7AE until 0x1D8EE step 2) {
+            held[offset] = 0xD0.toByte()
+            held[offset + 1] = 0x07
+        }
+        for (offset in 0x19905 until 0x19945) held[offset] = maxOf(0x3C, held[offset].toInt() and 0xFF).toByte()
+        tune.binFile.writeBytes(SweepOracles.expectedChecksummedImage(held))
+        fixture.drafts.finish(car, "Ten percent run")
+        val parent = fixture.store.revisionBin(car.id, 1)
+        val before = parent.readBytes()
+        val baseline = log(tune, "stock-baseline.csv", 1.2, 1550)
+        val measured = log(tune, "ten.csv", 10.0, 1550)
+        val ids = listOf(0 to baseline, 1 to measured).map { (revision, csv) ->
+            assertIs<ImportResult.Imported>(fixture.logLibrary.import(assertNotNull(fixture.openCar), revision, listOf(csv)).single()).log.id
+        }
+        fixture.logLibrary.setChoice(car.id, LogTool.LDRPID.key, ToolLogChoice(1, ids.toSet()))
+
+        lateinit var vm: LdrpidViewModel
+        runReplayUiTest(size = Size(1100f, 800f)) {
+            setFixtureContent { boostControl { vm = it } }
+            awaitAction("Write 20 % run to Rev. 2")
+            val product = Map3d(assertNotNull(vm.uiState.value.fixedDuty?.current?.cut).table.second)
+            runOnIdle {
+                vm.editSweepMap(FixedDutyMap.CUT, product)
+                vm.tickSweepMap(FixedDutyMap.CUT, false)
+                val measuredTable = Map3d(assertNotNull(vm.uiState.value.nonLinearMap))
+                val row = measuredTable.yAxis.indexOf(3000.0)
+                val zero = measuredTable.xAxis.indexOf(0.0)
+                measuredTable.zAxis[row][zero] = 9.0
+                vm.recomputeFromNonLinear(measuredTable)
+                vm.useTheseLogs()
+                vm.stepDuty(-5)
+                vm.requestRunWrite(fixture.binWriter.resolveWriteTarget(), duty = 10)
+            }
+            assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
+            onNodeWithText("Write 10 % run to Rev. 2?").assertIsDisplayed()
+            onNodeWithText("Yes").performClick()
+            awaitText("Finish Rev. 2")
+            val rerun = assertNotNull(fixture.drafts.current.value)
+            assertEquals(1, rerun.parent)
+            assertDoseAndCut(stock, rerun.binFile.readBytes(), dutyWord = 2000, cutMinimum = 60)
+            assertEquals(product, vm.uiState.value.sweepEdits[FixedDutyMap.CUT])
+            val reloaded = vm.uiState.value
+            assertEquals(false, reloaded.sweepTicks[FixedDutyMap.CUT])
+            assertEquals(true, reloaded.useTheseLogs)
+            assertNull(reloaded.chosenDuty, "Writing a run clears the chosen duty")
+            val measuredTable = assertNotNull(reloaded.nonLinearMap)
+            assertEquals(9.0, measuredTable.zAxis[measuredTable.yAxis.indexOf(3000.0)][measuredTable.xAxis.indexOf(0.0)], 1e-9)
+            assertNotNull(fixture.drafts.discard(car))
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { vm.uiState.value.fixedDuty?.revision == 1 }
+
+            runOnIdle { vm.setFeedForward(true) }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                vm.uiState.value.proposal?.strategy == BoostControlMode.FEED_FORWARD_PRECONTROL
+            }
+            awaitAction("Write 2 maps to Rev. 2")
+            assertTrue(vm.uiState.value.feedForward)
+            assertEquals(BoostControlMode.FEED_FORWARD_PRECONTROL, vm.uiState.value.proposal?.strategy)
+            onNodeWithText("Write 2 maps to Rev. 2").performClick()
+            awaitText("Write KFLDRL and KFDLULS to Rev. 2?")
+            onNode(hasText("Yes") or hasText("Write anyway")).performClick()
+            val finish = assertNotNull(fixture.drafts.current.value)
+            assertEquals(1, finish.parent)
+            assertContentEquals(before, parent.readBytes())
+            assertFinishedBytes(stock, before, finish.binFile.readBytes(), wroteIntegralLimit = false)
+        }
+    }
+
+    @Test
+    fun `first run from the original file viewed by a legacy car leaves both parent copies intact`() {
+        val tune = loadMe7()
+        val fixture = tune.fixture
+        val car = assertNotNull(draftCar)
+        assertNotNull(fixture.drafts.discard(car.car))
+        val stock = car.r0.readBytes()
+        val importedFile = car.r0.copyTo(File(fixture.root, "original-file.bin"))
+        fixture.controller.setWorkingBin(importedFile)
+        awaitFlow(fixture.calibration.state, "original viewed BIN") { it.mapSource == importedFile && !it.isReading }
+        assertEquals(WriteTarget.ToNewDraft(car.car.id, 1, 0), fixture.binWriter.resolveWriteTarget())
+
+        lateinit var vm: LdrpidViewModel
+        runReplayUiTest(size = Size(1100f, 800f)) {
+            setFixtureContent { boostControl { vm = it } }
+            awaitAction("Write 0 % run to Rev. 1")
+            onNodeWithText("Write 0 % run to Rev. 1").performClick()
+            waitForIdle()
+            assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
+            onNodeWithText("Write 0 % run to Rev. 1?").assertIsDisplayed()
+            onNodeWithText("Yes").performClick()
+            awaitText("Finish Rev. 1")
+        }
+        val newDraft = assertNotNull(fixture.drafts.current.value)
+        assertEquals(0, newDraft.parent)
+        assertDoseAndCut(stock, newDraft.binFile.readBytes(), dutyWord = 0, cutMinimum = 0)
+        assertContentEquals(stock, car.r0.readBytes())
+        assertContentEquals(stock, importedFile.readBytes())
+    }
+
+    // Verify-Guard: replay.FixedDutyRunReplayTest#a replacement draft with the same name and file rejects the old question - pins existing draft identity rejection
+    @Test
+    fun `a replacement draft with the same name and file rejects the old question`() = staleQuestion(openDraft = true)
+
+    @Test
+    fun `a draft opened after a first-write question rejects the old question`() = staleQuestion(openDraft = false)
+
+    private fun staleQuestion(openDraft: Boolean) {
+        val tune = loadMe7()
+        val fixture = tune.fixture
+        val car = assertNotNull(draftCar).car
+        if (!openDraft) assertNotNull(fixture.drafts.discard(car))
+        lateinit var vm: LdrpidViewModel
+        runReplayUiTest(size = Size(1100f, 800f)) {
+            setFixtureContent { boostControl { vm = it } }
+            awaitAction("Write 0 % run to Rev. 1")
+            val asked = fixture.binWriter.resolveWriteTarget()
+            if (openDraft) assertIs<WriteTarget.ToDraft>(asked) else assertIs<WriteTarget.ToNewDraft>(asked)
+            onNodeWithText("Write 0 % run to Rev. 1").performClick()
+            waitForIdle()
+            assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
+            onNodeWithText("Write 0 % run to Rev. 1?").assertIsDisplayed()
+            if (openDraft) assertNotNull(fixture.drafts.discard(car))
+            val replacement = fixture.drafts.create(car, fromParent = 0)
+            if (openDraft) {
+                val original = assertIs<WriteTarget.ToDraft>(asked).draft
+                assertEquals(original.binFile, replacement.binFile)
+                assertEquals(original.number, replacement.number)
+            }
+            val bytes = replacement.binFile.readBytes()
+            val commits = fixture.binWriter.commitCount.value
+            onNodeWithText("Yes").performClick()
+            awaitText("Write failed: ${WriteTarget.DRAFT_CHANGED}")
+            assertEquals(BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED), vm.uiState.value.writeOutcome)
+            assertEquals(commits, fixture.binWriter.commitCount.value)
+            assertContentEquals(bytes, replacement.binFile.readBytes())
+        }
+    }
+
+    @Composable
+    private fun boostControl(onViewModel: (LdrpidViewModel) -> Unit) {
+        val vm = rememberLdrpidViewModel()
+        SideEffect { onViewModel(vm) }
+        MxTTheme(false) { Surface(Modifier.fillMaxSize()) { LdrpidScreen(viewModel = vm) } }
+    }
+
+    private fun loadMe7() = loadTune(
+        EcuPlatform.ME7,
+        File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"),
+        File(PROJECT_ROOT, "binaries/me7/8D0907551M-0002.bin"),
+        "/profiles/MBox.mxtprofile.json",
+        xdfReady = { definitions -> definitions.any { it.tableName == "KFLDRL" } },
+        mapsReady = { tables -> tables.any { it.first.tableName == "KFLDRL" } }
+    )
 
     private fun log(tune: LoadedTune, name: String, duty: Double, absolute: Int): File =
         File(tune.fixture.root, name).apply {
@@ -186,6 +402,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
         val label = "Write $duty % run to Rev. $revision"
         awaitAction(label)
         onNode(hasText(label) and isEnabled()).performClick()
+        awaitText("$label?")
         onNodeWithText("Yes").performClick()
         awaitText("In Rev. $revision")
     }
@@ -203,6 +420,30 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
 
     private fun ComposeUiTest.awaitText(text: String) {
         waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun assertFinishedBytes(stock: ByteArray, before: ByteArray, after: ByteArray, wroteIntegralLimit: Boolean) {
+        val cut = 0x19905 until 0x19945
+        val duty = 0x1D7AE until 0x1D8EE
+        // With 1550 hPa base at 2000/3000/4000 rpm, KFDLULS rpm rows 3..5 are supported.
+        // The first three columns (800/1400/1500 hPa) get 1050 hPa (0x69), the others 350 hPa (0x23).
+        val expectedCut = stock.copyOfRange(cut.first, cut.last + 1)
+        for (row in 3..5) for (column in 0..7) {
+            expectedCut[row * 8 + column] = if (column < 3) 0x69 else 0x23
+        }
+        assertContentEquals(expectedCut, after.copyOfRange(cut.first, cut.last + 1))
+        // KFLDRL uses the 16 rpm rows at 0x12AE2. Rows 4..10 can be measured or bracketed
+        // by the pulls at 2000, 3000 and 4000 rpm. Assert every row outside that span.
+        for (row in (0..15) - (4..10)) {
+            val start = duty.first + row * 20
+            assertContentEquals(stock.copyOfRange(start, start + 20), after.copyOfRange(start, start + 20), "KFLDRL row $row")
+        }
+        // The 551M XDF gives KFLDIMX 16 x 8 words at 0x1D65C and eight 16-bit
+        // request breakpoints at 0x12B26. The rpm axis is unchanged.
+        val integralLimit = listOf(0x1D65C until 0x1D75C, 0x12B26 until 0x12B36)
+        val allowed = listOf(cut, duty) + if (wroteIntegralLimit) integralLimit else emptyList()
+        val outside = SweepOracles.nonChecksumChangedOffsets(before, after).filterNot { offset -> allowed.any { offset in it } }
+        assertEquals(emptyList(), outside, "Unexpected finishing changes")
     }
 
     private fun assertDoseAndCut(before: ByteArray, after: ByteArray, dutyWord: Int, cutMinimum: Int) {

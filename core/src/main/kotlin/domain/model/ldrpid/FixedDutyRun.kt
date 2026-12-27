@@ -37,12 +37,16 @@ object FixedDutyRun {
 
         // ME7 Funktionsrahmen 144717–144726; MED17 Funktionsrahmen 111355–111367.
         // Application mode can override KFLDRL, and LDTVMA limits the resulting duty.
-        val codeword = maps.cwmdapp?.second?.scalar()
-            ?: return RunPlan.Refused("CWMDAPP is not in this definition.")
-        if (codeword != 0.0) return RunPlan.Refused("CWMDAPP is not 0 in this file.")
-        val upperLimit = maps.tvldmx?.second?.scalar()?.takeIf { it.isFinite() }
-            ?: return RunPlan.Refused("TVLDMX is not in this definition.")
-        if (duty > upperLimit) return RunPlan.Refused("$duty % is above TVLDMX ($upperLimit %).")
+        val codeword = maps.cwmdapp?.second?.finiteScalar()
+        if (codeword == null && (maps.cwmdapp != null || "CWMDAPP" in maps.unreadableRunScalars)) {
+            return RunPlan.Refused("Cannot read CWMDAPP in this file.")
+        }
+        if (codeword != null && codeword != 0.0) return RunPlan.Refused("CWMDAPP is not 0 in this file.")
+        val upperLimit = maps.tvldmx?.second?.finiteScalar()
+        if (upperLimit == null && (maps.tvldmx != null || "TVLDMX" in maps.unreadableRunScalars)) {
+            return RunPlan.Refused("Cannot read TVLDMX in this file.")
+        }
+        if (upperLimit != null && duty > upperLimit) return RunPlan.Refused("$duty % is above TVLDMX ($upperLimit %).")
 
         val cut = if (duty > 0 && maps.cut != null) cutChange() else null
         val batch = buildList {
@@ -55,5 +59,5 @@ object FixedDutyRun {
         return validate(batch)?.let { RunPlan.Refused(it) } ?: RunPlan.Write(batch, cut)
     }
 
-    private fun Map3d.scalar(): Double? = zAxis.singleOrNull()?.singleOrNull()
+    private fun Map3d.finiteScalar(): Double? = zAxis.singleOrNull()?.singleOrNull()?.takeIf { it.isFinite() }
 }

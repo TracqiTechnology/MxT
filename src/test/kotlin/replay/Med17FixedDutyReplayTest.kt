@@ -64,11 +64,11 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 SideEffect { vm = scoped }
             }
 
-            fun awaitReady(draft: Draft, reach: Int) {
+            fun awaitReady(revision: Int, reach: Int, inDraft: Boolean = true) {
                 waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                     val state = vm.uiState.value
-                    !state.showProgress && !state.fixedDutyLoading && state.fixedDuty?.revision == draft.number &&
-                        state.fixedDuty?.draft == true && state.sweep.reach == reach
+                    !state.showProgress && !state.fixedDutyLoading && state.fixedDuty?.revision == revision &&
+                        state.fixedDuty?.draft == inDraft && state.sweep.reach == reach
                 }
             }
 
@@ -95,14 +95,14 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 }
             }
 
-            awaitReady(requireNotNull(fixture.drafts.current.value), -1)
+            awaitReady(requireNotNull(fixture.drafts.current.value).number, -1)
             writeRun(0)
             assertRun(layout, original, tune.binFile.readBytes(), 0, 0)
             fixture.drafts.finish(car, "Baseline")
             val baseline = importHeld(1, 1800, 1.2)
             val second = fixture.drafts.create(car, fromParent = 1)
             runOnIdle { vm.onToolLogsChanged("baseline", listOf(baseline), "Baseline", true, mapOf(baseline to 1), setOf(1)) }
-            awaitReady(second, 0)
+            awaitReady(second.number, 0)
             writeRun(10)
             // One measured duty: predicted 800 hPa above ambient. The request is ambient, so
             // 800 + 150 = 950 hPa, exactly 12160 counts. 10% at 0.005%/count is 2000.
@@ -119,7 +119,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
             runOnIdle {
                 vm.onToolLogsChanged("sweep", files, "Sweep", true, revisions, revisions.values.toSet())
             }
-            awaitReady(final, 10)
+            awaitReady(final.number, 10)
 
             val parentBin = fixture.store.revisionBin(car.id, 1)
             val savedParent = parentBin.readBytes()
@@ -139,7 +139,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 parentBin.writeBytes(savedParent)
             }
 
-            fun finishAndVerify(draft: Draft, restoresOriginalDrl: Boolean = false) {
+            fun finishAndVerify(existingDraft: Draft?, restoresOriginalDrl: Boolean = false) {
                 runOnIdle {
                     vm.useTheseLogs()
                     val target = fixture.binWriter.resolveWriteTarget()
@@ -151,7 +151,13 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                     assertEquals(if (restoresOriginalDrl) names - "KFLDIMX" else names, question.names)
                     assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite(target))
                 }
-                val finalBytes = draft.binFile.readBytes()
+                val actualDraft = assertNotNull(fixture.drafts.current.value)
+                if (existingDraft != null) assertEquals(existingDraft, actualDraft)
+                else {
+                    assertEquals(3, actualDraft.number)
+                    assertEquals(2, actualDraft.parent)
+                }
+                val finalBytes = actualDraft.binFile.readBytes()
                 if (restoresOriginalDrl) {
                     val cells = layout.duty
                     assertIdentical(original.copyOfRange(cells.first, cells.last + 1), finalBytes.copyOfRange(cells.first, cells.last + 1), "KFLDRL")
@@ -180,7 +186,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 fixture.drafts.discard(car)
                 final = fixture.drafts.create(car, fromParent = 2)
                 assertIdentical(beforeFinish, final.binFile.readBytes(), "Draft after refusal or discard")
-                awaitReady(final, 10)
+                awaitReady(final.number, 10)
                 finishAndVerify(final)
             } else {
                 runOnIdle {
@@ -195,7 +201,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
 
                 fixture.drafts.discard(car)
                 final = fixture.drafts.create(car, fromParent = 2)
-                awaitReady(final, 10)
+                awaitReady(final.number, 10)
                 runOnIdle {
                     assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(originalDrl.first, originalDrl.second))
                 }
@@ -207,14 +213,16 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 finishAndVerify(final)
 
                 fixture.drafts.discard(car)
-                final = fixture.drafts.create(car, fromParent = 2)
-                awaitReady(final, 10)
+                val tenPercentParent = fixture.store.revisionBin(car.id, 2)
+                val parentBytes = tenPercentParent.readBytes()
+                awaitReady(2, 10, inDraft = false)
                 runOnIdle { vm.setKfldimxFromSteadyDuty(true) }
                 waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                     val state = vm.uiState.value
                     !state.showProgress && state.proposal?.proposesKfldrl == false
                 }
-                finishAndVerify(final, restoresOriginalDrl = true)
+                finishAndVerify(existingDraft = null, restoresOriginalDrl = true)
+                assertIdentical(parentBytes, tenPercentParent.readBytes(), "Finished run parent")
             }
         }
         assertIdentical(stock.readBytes(), requireNotNull(draftCar).r0.readBytes(), "Stock BIN")

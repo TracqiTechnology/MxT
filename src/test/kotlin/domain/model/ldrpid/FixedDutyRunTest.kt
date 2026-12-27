@@ -66,6 +66,16 @@ class FixedDutyRunTest {
         assertEquals("20 % is above TVLDMX (15.0 %).", assertIs<FixedDutyRun.RunPlan.Refused>(result).reason)
     }
 
+    @Test
+    fun `nonfinite CWMDAPP and TVLDMX values refuse a run`() {
+        val badCodeword = maps.copy(cwmdapp = withScalar(assertNotNull(maps.cwmdapp), Double.NaN))
+        val badLimit = maps.copy(tvldmx = withScalar(assertNotNull(maps.tvldmx), Double.POSITIVE_INFINITY))
+        for ((symbol, badMaps) in listOf("CWMDAPP" to badCodeword, "TVLDMX" to badLimit)) {
+            val refusal = FixedDutyRun.plan(10, sweep(0), badMaps) { error("Validated a refused run") }
+            assertEquals("Cannot read $symbol in this file.", assertIs<FixedDutyRun.RunPlan.Refused>(refusal).reason)
+        }
+    }
+
     private fun withScalar(table: Pair<TableDefinition, Map3d>, value: Double): Pair<TableDefinition, Map3d> {
         val (definition, map) = table
         return definition to Map3d(map.xAxis, map.yAxis, arrayOf(arrayOf(value)))

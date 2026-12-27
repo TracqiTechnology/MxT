@@ -14,7 +14,8 @@ data class BoostRunMaps(
     val baseBoostFactor: Pair<TableDefinition, Map3d>?,
     val fallbackDuty: Pair<TableDefinition, Map3d>?,
     val cwmdapp: Pair<TableDefinition, Map3d>?,
-    val tvldmx: Pair<TableDefinition, Map3d>?
+    val tvldmx: Pair<TableDefinition, Map3d>?,
+    val unreadableRunScalars: Set<String> = emptySet()
 ) {
     enum class CutKind {
         OVER_REQUEST_BY_RPM_AND_REQUEST,
@@ -31,7 +32,8 @@ data class BoostRunMaps(
         fun resolve(
             tables: List<Pair<TableDefinition, Map3d>>,
             kfldrl: Pair<TableDefinition, Map3d>,
-            hack5120: Boolean
+            hack5120: Boolean,
+            definitions: List<TableDefinition> = tables.map { it.first }
         ): BoostRunMaps {
             fun matches(def: TableDefinition, symbol: String): Boolean {
                 val name = def.tableName.trim().uppercase(Locale.ROOT)
@@ -66,9 +68,15 @@ data class BoostRunMaps(
                 else -> null
             }
 
+            val cwmdapp = find("CWMDAPP", scalar = true)
+            val tvldmx = find("TVLDMX", scalar = true)
+            val unreadableRunScalars = buildSet {
+                if (cwmdapp == null && definitions.any { matches(it, "CWMDAPP") }) add("CWMDAPP")
+                if (tvldmx == null && definitions.any { matches(it, "TVLDMX") }) add("TVLDMX")
+            }
             return BoostRunMaps(
                 kfldrl, cut, find("KFLDRLAVS"), find("KFDPVDPU"), find("KLFKTAVV"), find("KFTVLDREW"),
-                find("CWMDAPP", scalar = true), find("TVLDMX", scalar = true)
+                cwmdapp, tvldmx, unreadableRunScalars
             )
         }
 

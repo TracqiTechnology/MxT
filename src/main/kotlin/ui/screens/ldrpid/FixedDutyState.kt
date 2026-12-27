@@ -1,7 +1,7 @@
 package ui.screens.ldrpid
 
 import data.parser.xdf.TableDefinition
-import data.project.draft.Draft
+import data.project.draft.WriteTarget
 import data.project.revLabel
 import domain.math.map.Map3d
 import domain.model.ldrpid.BaseBoostMap
@@ -38,7 +38,7 @@ data class FixedDutyContext(
 }
 
 data class PendingSweepWrite(
-    val draft: Draft,
+    val target: WriteTarget,
     val load: Long,
     val commit: Long,
     val duty: Int?,
@@ -46,7 +46,13 @@ data class PendingSweepWrite(
     val batch: List<Pair<TableDefinition, Map3d>>,
     val plan: SharedAxisWritePlan?,
     val warnings: List<String>
-)
+) {
+    val revision: Int get() = when (target) {
+        is WriteTarget.ToDraft -> target.draft.number
+        is WriteTarget.ToNewDraft -> target.number
+        is WriteTarget.Refused -> error(target.reason)
+    }
+}
 
 sealed interface FixedDutyBandMode {
     data class Next(val duty: Int) : FixedDutyBandMode
@@ -59,19 +65,18 @@ internal fun LdrpidUiState.sweepProducts(): Map<FixedDutyMap, Map3d> {
     val context = fixedDuty ?: return emptyMap()
     val originals = context.originals ?: return emptyMap()
     val curve = proposal?.sweepCurve
-    val base = mutableMapOf<Double, Double>()
-    val baseAmbient = mutableListOf<Double>()
-    if (curve != null) {
-        for ((row, rpm) in curve.rpm.withIndex()) {
-            val cell = curve.baseline(row) ?: continue
-            val typed = measuredBaselineEdits[rpm]
-            base[rpm] = (typed ?: cell.boost) * context.pressureHpaPerUnit
-            baseAmbient.add(cell.ambient * context.pressureHpaPerUnit)
-        }
-    }
+    val baseline = curve?.rpm?.mapIndexedNotNull { row, rpm ->
+        val cell = curve.baseline(row) ?: return@mapIndexedNotNull null
+        BaselinePressure(
+            rpm,
+            (measuredBaselineEdits[rpm] ?: cell.boost) * context.pressureHpaPerUnit,
+            cell.ambient * context.pressureHpaPerUnit
+        )
+    }.orEmpty()
+    val base = baseline.associate { it.rpm to it.overAmbient }
+    val baseAbs = baseline.associate { it.rpm to it.overAmbient + it.ambient }
+    val ambient = baseline.minOfOrNull { it.ambient }?.let { it..baseline.maxOf { sample -> sample.ambient } }
     val current = context.current
-    val ambient = baseAmbient.minOrNull()?.let { it..baseAmbient.max() }
-    val baseAbs = base.entries.mapIndexed { index, (rpm, delta) -> rpm to delta + baseAmbient[index] }.toMap()
     return buildMap {
         val cut = originals.cut
         if (cut != null) {
@@ -111,6 +116,8 @@ internal fun LdrpidUiState.sweepProducts(): Map<FixedDutyMap, Map3d> {
         }
     }
 }
+
+private data class BaselinePressure(val rpm: Double, val overAmbient: Double, val ambient: Double)
 
 internal fun heldRunLabel(duty: Int) = "$duty % run"
 internal fun heldRunRevision(revision: Int) = "In ${revLabel(revision)}"

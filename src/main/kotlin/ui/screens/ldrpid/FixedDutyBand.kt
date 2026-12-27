@@ -27,6 +27,7 @@ import ui.components.SharedAxisConfirmationText
 import ui.components.WriteBand
 import ui.components.WriteBandAction
 import ui.components.WriteBandValue
+import ui.components.writeQuestion
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqOutlineButton
@@ -174,7 +175,7 @@ private fun RunRevision(revision: Int) {
 @Composable
 internal fun ConfirmSweepWrite(pending: PendingSweepWrite, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val what = pending.duty?.let(::heldRunLabel) ?: pending.names.joinToString(" and ")
-    val title = "Write $what to ${revLabel(pending.draft.number)}?"
+    val title = pending.target.writeQuestion(what)
     val message = "Are you sure you want to write $what to the binary?"
     val plan = pending.plan
     AlertDialog(

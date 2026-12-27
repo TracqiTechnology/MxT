@@ -1161,7 +1161,10 @@ from the full-throttle measurement.
 
 Use **Use these logs** to finish from the selected logs before completing the sweep. The band
 identifies any draft carrying a fixed-duty run or its raised cut. The finishing write puts the
-calculated boost maps and restored protection into the draft together. The finishing write uses the measured base boost to calculate KFDLULS and restores the original cells the logs cannot support. Clear the LDR adaptation after the sweep.
+calculated boost maps and restored protection into the draft together. If an independent KFDLULS
+edit leaves the same floor a run would, Boost Control treats that cut as a run cut and restores it
+when finishing. The finishing write uses the measured base boost to calculate KFDLULS and restores
+the original cells the logs cannot support. Clear the LDR adaptation after the sweep.
 
 **Measured** counts the full-throttle rows by duty and rpm. Pick an rpm to see its boost over duty against the request, in psi over ambient. Under the chart are the measured table (**Non-Linear Boost**, which you can edit) and the **Linear Boost** table derived from it.
 
