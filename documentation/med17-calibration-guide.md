@@ -15,7 +15,7 @@ The calibration tools in this guide are tabs of **Calibration** on a MED17 car's
 The tools share the same car, draft and logs:
 
 * **Setup holds the car.** Its name, customer, BIN, calibration strategy and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise). A profile under **Profiles** applies its assignments. DS1 logs need no log header setup.
-* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. Choose **Create draft from Rev. 0**, and write buttons name the draft, for example **Write KFLMIOP to Rev. 1**. Without a draft the tool disables writes and tells you to create one. MxT does not update MED17 checksums: your flashing tool has to.
+* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KFLMIOP to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT does not update MED17 checksums: your flashing tool has to.
 * **Tools read the revision's logs (and pool agreeing revisions).** Logs are filed on the revision that was on the car when they were recorded. Boost Control and Intake Temp pool every revision whose measured WOT boost agrees with the revision on the car; PFI Share, Fuel Trim and Boost Request pool revisions since the last fueling map change in the BIN. A tool's logs bar reads for example *3 logs from Rev. 0* or *55 logs · 8 revisions*, alongside inline notices for excluded revisions or logs missing a needed channel. Clicking the summary or **Change logs** opens the revision-level picker, **Import logs into Rev. 0…** adds more, and **Open Logger** takes you to the Logger when no logs are selected.
 
 When the draft is ready, choose **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to flash. **New car** takes a BIN, which decides the workflow and finds the definition beside it; a car can also be made without one and given a BIN later with **Import BIN**. If a draft's BIN is deleted or damaged outside MxT, the draft bar offers **Discard draft…**, which removes that draft only; finished revisions stay.
@@ -170,7 +170,7 @@ pump and 5 ms for a DNWA.
 
 #### PFI Share
 
-1. Open a draft, then the **PFI Share** step
+1. Open **PFI Share** from the revision you want to tune
 2. Choose the logs; the measured DI on-time and port share are read from them
 3. Enter **Target DI on-time**
 4. Compare **Suggested** with **In Rev. n** and **Change**, and edit or paste over the suggested cells if needed
@@ -251,6 +251,14 @@ Log at a variety of RPM and load conditions — idle, cruise, part-throttle, lig
 - **Iteratively** — like Closed Loop MLHFM on ME7, this is a log-correct-flash-repeat process. One round gets you close; two or three rounds get you tight
 
 ---
+
+## Pressure Sensors
+
+Open **Air Model → Pressure Sensors** to see the calibration before the throttle and in the manifold. Both positions use the same range selection. An exact match selects that preset. A custom or mixed pair shows each sensor's readings with no selection. Highest reading is an absolute pressure in hPa.
+
+Analog definitions show factor in hPa/V and offer Bosch PST 3 (0 261 230 280), Bosch PST 4 (0 261 230 423) and Link MAP5EU (101-0295). SENT definitions show factor in hPa/count and offer Infineon KP276A1201 at 4 bar. The SENT 3 bar option is available when the car's Rev. 0 contains a qualifying factory pair. Use the actual fitted part, including its interface.
+
+A sheet preset uses each sensor's transfer line and sets the physical upper diagnostic limit 100 hPa above the rated endpoint. The factory SENT option restores Rev. 0's transfer, identity and upper limits. Confirm the write to apply all six analog or all ten SENT values in one batch to the active draft. A missing or ambiguous constant, unsafe shared storage or a value the definition cannot encode prevents the batch.
 
 ## Torque & Timing
 

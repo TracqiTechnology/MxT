@@ -37,6 +37,7 @@ import kotlin.math.abs
 
 /** Prepared write dialog payload for KFVPDKSD (+ any shared-axis siblings such as KFVPDKSE). */
 data class KfvpdksdPendingWrite(
+    val target: WriteTarget,
     val title: String,
     val baseText: String,
     val plan: SharedAxisWritePlan
@@ -316,6 +317,7 @@ class KfvpdksdViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = KfvpdksdPendingWrite(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion(mapLabel),
                     baseText = "Are you sure you want to write $mapLabel to the binary?",
                     plan = plan
@@ -338,7 +340,7 @@ class KfvpdksdViewModel(
 
         val outcome = try {
             val batch = pending.plan.buildBatch()
-            session.binWriter.writeBatchToDraft(batch)
+            session.binWriter.writeBatchToDraft(batch, asked = pending.target)
         } catch (e: Exception) {
             BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
         }

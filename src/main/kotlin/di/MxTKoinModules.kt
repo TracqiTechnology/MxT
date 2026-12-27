@@ -63,6 +63,7 @@ import ui.screens.logger.LoggerConnections
 import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
+import ui.screens.pressuresensors.PressureSensorsViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.plotter.LogPlotterViewModel
@@ -133,6 +134,9 @@ private fun ScopeDSL.registerCarViewModels() {
     }
     factory { (carContext: CarContext) ->
         Me7ProtectionViewModel(session = get { parametersOf(carContext) })
+    }
+    factory { (carContext: CarContext) ->
+        PressureSensorsViewModel(session = get { parametersOf(carContext) })
     }
     // What VE Model has written stays with the open car: leaving the page must not offer it again.
     scoped { (_: CarContext) -> VeModelWrites() }
@@ -230,6 +234,10 @@ fun mxTStoreAppModule(
             knownDefinitionsProvider = {
                 val st = get<StoreCalibrationRepository>().state.value
                 st.definitionsInBin + st.excludedDefinitions
+            },
+            isReadingFirstDraft = { draft ->
+                val state = get<StoreCalibrationRepository>().state.value
+                state.firstDraftWrite?.draft == draft && state.mapSource != state.binFile
             },
         )
     }

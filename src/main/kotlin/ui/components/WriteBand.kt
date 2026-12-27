@@ -103,7 +103,8 @@ fun WriteBand(
 ) {
     val colors = TqTheme.colors
     val activeReason = reason?.takeIf { it.isNotBlank() } ?: (target as? WriteTarget.Refused)?.reason?.takeIf { action == null }
-    val canWrite = enabled && activeReason == null && target.isWritable
+    val (writeClick, copying) = rememberFirstWriteClick(target, onWrite)
+    val canWrite = enabled && activeReason == null && target.isWritable && !copying
     val shape = TqShapes.Plate
 
     Box(
@@ -157,7 +158,7 @@ fun WriteBand(
                     }
                     TqPrimaryButton(
                         text = action?.label ?: target.writeLabel(what),
-                        onClick = action?.onClick ?: onWrite,
+                        onClick = action?.onClick ?: writeClick,
                         enabled = action?.enabled ?: canWrite,
                         size = TqButtonSize.MEDIUM,
                     )

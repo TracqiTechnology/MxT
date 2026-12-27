@@ -5,7 +5,9 @@ import data.adapter.WriteCommitObservable
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.Car
+import data.project.draft.Draft
 import data.project.draft.DraftService
+import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import data.writer.BinWriter
 import domain.math.map.Map3d
@@ -33,6 +35,7 @@ fun createStoreBinWriteGateway(
     draftService: DraftService,
     activeCar: () -> Car? = { null },
     knownDefinitionsProvider: () -> List<TableDefinition> = { emptyList() },
+    isReadingFirstDraft: (Draft) -> Boolean = { false },
 ): BinWriteGateway =
     FileBinWriteGateway(
         writeTargetFlow = draftService.writeTarget,
@@ -40,6 +43,11 @@ fun createStoreBinWriteGateway(
         lockedReasonForFile = { file -> draftService.lockedReason(file) },
         activeCar = activeCar,
         knownDefinitionsProvider = knownDefinitionsProvider,
+        prepareDraft = draftService::prepareNewDraft,
+        writeNewDraft = { asked, write -> draftService.writeIntoNewDraft(asked, write) },
+        withDraftLock = { write -> draftService.withDraftWriteLock(write) },
+        firstDraftWrite = { draftService.lastFirstDraftWrite },
+        isReadingFirstDraft = isReadingFirstDraft,
     )
 
 /**
@@ -61,6 +69,8 @@ class PinnedBinWriteGateway(
 
     override val commitCount: StateFlow<Long> get() = delegate.commitCount
     override val lastChecksumStatus: StateFlow<BinWriter.ChecksumWriteStatus?> get() = delegate.lastChecksumStatus
+    override val lastFirstDraftWrite: FirstDraftWrite?
+        get() = delegate.lastFirstDraftWrite?.takeIf { it.draft.carId == carId && isCurrent(controller.openCar.value) }
 
     @Volatile
     var isClosed: Boolean = false
@@ -82,34 +92,36 @@ class PinnedBinWriteGateway(
 
     private fun filterTarget(car: Car?, target: WriteTarget): WriteTarget {
         if (!isCurrent(car)) return inactiveReason()
-        if (target is WriteTarget.ToDraft && target.draft.carId != carId) return inactiveReason()
+        val targetCar = when (target) {
+            is WriteTarget.ToDraft -> target.draft.carId
+            is WriteTarget.ToNewDraft -> target.carId
+            is WriteTarget.Refused -> return target
+        }
+        if (targetCar != carId) return inactiveReason()
         return target
     }
 
     override fun resolveWriteTarget(): WriteTarget =
         filterTarget(controller.openCar.value, delegate.resolveWriteTarget())
 
+    override fun prepareNewDraft(asked: WriteTarget.ToNewDraft) {
+        if (isCurrent(controller.openCar.value) && asked.carId == carId) delegate.prepareNewDraft(asked)
+    }
+
     override fun writeToDraft(definition: TableDefinition, values: Map3d): BinWriteOutcome =
-        when (val target = resolveWriteTarget()) {
-            is WriteTarget.Refused -> BinWriteOutcome.Error(target.reason)
-            is WriteTarget.ToDraft -> try {
-                writeBatchToFile(target.draft.binFile, listOf(definition to values))
-                BinWriteOutcome.Success
-            } catch (e: Exception) {
-                BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
-            }
-        }
+        writeToDraft(definition, values, asked = resolveWriteTarget())
 
     override fun writeBatchToDraft(writes: List<Pair<TableDefinition, Map3d>>): BinWriteOutcome =
-        when (val target = resolveWriteTarget()) {
-            is WriteTarget.Refused -> BinWriteOutcome.Error(target.reason)
-            is WriteTarget.ToDraft -> try {
-                writeBatchToFile(target.draft.binFile, writes)
-                BinWriteOutcome.Success
-            } catch (e: Exception) {
-                BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
-            }
-        }
+        writeBatchToDraft(writes, asked = resolveWriteTarget())
+
+    override fun writeToDraft(definition: TableDefinition, values: Map3d, asked: WriteTarget): BinWriteOutcome =
+        writeBatchToDraft(listOf(definition to values), asked = asked)
+
+    override fun writeBatchToDraft(writes: List<Pair<TableDefinition, Map3d>>, asked: WriteTarget): BinWriteOutcome {
+        val target = resolveWriteTarget()
+        if (target is WriteTarget.Refused) return BinWriteOutcome.Error(target.reason)
+        return delegate.writeBatchToDraft(writes, asked = asked)
+    }
 
     override fun writeBatchToFile(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
         if (!isCurrent(controller.openCar.value)) {

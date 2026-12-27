@@ -49,6 +49,7 @@ import data.project.draft.WriteTarget
 import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberBinWriteGateway
+import di.rememberCalibrationRepository
 import di.rememberDispatcherProvider
 import di.rememberDraftRepository
 import di.rememberProjectWorkspace
@@ -68,6 +69,7 @@ import ui.components.tq.TqLink
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPicker
 import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqShapes
 import ui.components.tq.TqQuietLink
 import ui.screens.draft.FinishDraftDialog
 import ui.screens.projects.definitionsFromFile
@@ -299,26 +301,32 @@ private fun OpenDraftBar(
 ) {
     val tq = TqTheme.colors
     val scope = rememberCoroutineScope()
-    var showFinish by remember { mutableStateOf(false) }
+    var showFinish by remember(draft) { mutableStateOf(false) }
+    var showChanges by remember(draft) { mutableStateOf(false) }
+    var showDiscard by remember(draft) { mutableStateOf(false) }
     var checksumTick by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     val export = rememberRevisionExport()
     val commitCount by binWriter.commitCount.collectAsState()
+    val calibration by rememberCalibrationRepository().state.collectAsState()
+    val definitions = calibration.allTableDefinitions
+    var changes by remember(draft) { mutableStateOf(emptyList<String>()) }
 
     var checksumReport by remember(draft.binFile, isMe7) { mutableStateOf<Me7Checksum.Me7ChecksumReport?>(null) }
     var untouched by remember(draft.binFile, draft.parent) { mutableStateOf(true) }
 
-    LaunchedEffect(draft.binFile, draft.parent, isMe7, commitCount, checksumTick) {
-        val (report, sameAsParent) = withContext(dispatchers.io) {
+    LaunchedEffect(draft, isMe7, commitCount, checksumTick, definitions) {
+        val (report, sameAsParent, changedMaps) = withContext(dispatchers.io) {
             val cs = if (!isMe7 || !draft.binFile.isFile) null else draftRepo.verifyMe7Checksum(draft.binFile)
             val same = runCatching {
                 Files.mismatch(draft.binFile.toPath(), projectRepo.revisionBin(car.id, draft.parent).toPath()) == -1L
             }.getOrDefault(false)
-            cs to same
+            Triple(cs, same, draftRepo.changedMaps(car, definitions).orEmpty())
         }
         checksumReport = report
         untouched = sameAsParent
+        changes = changedMaps
     }
 
     val parentLogs = remember(car, draft.parent) { draftRepo.parentLogsOf(car, draft.parent) }
@@ -383,6 +391,36 @@ private fun OpenDraftBar(
                         maxLines = 1,
                         modifier = Modifier.testTag("draft-context-bin"),
                     )
+
+                    if (changes.isNotEmpty()) {
+                        TqPicker(
+                            value = if (changes.size == 1) "1 change" else "${changes.size} changes",
+                            expanded = showChanges,
+                            onExpandedChange = { showChanges = it },
+                            enabled = !busy,
+                            size = TqButtonSize.SMALL,
+                            modifier = Modifier.testTag("draft-changes"),
+                        ) {
+                            changes.forEachIndexed { index, name ->
+                                Text(
+                                    name,
+                                    color = tq.text,
+                                    style = TqTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(DraftPickerOptionPadding).testTag("draft-change-$index"),
+                                )
+                            }
+                            HorizontalDivider(color = tq.line)
+                            TqOutlineButton(
+                                text = "Discard ${revLabel(draft.number)}…",
+                                onClick = {
+                                    showChanges = false
+                                    showDiscard = true
+                                },
+                                size = TqButtonSize.SMALL,
+                                modifier = Modifier.padding(DraftPickerOptionPadding).testTag("draft-discard"),
+                            )
+                        }
+                    }
 
                     if (definitionLabel != null) {
                         DraftHairlineDivider()
@@ -492,6 +530,52 @@ private fun OpenDraftBar(
         }
     }
 
+    if (showDiscard) {
+        val revision = revLabel(draft.number)
+        val mapCount = if (changes.size == 1) "1 changed map is" else "${changes.size} changed maps are"
+        AlertDialog(
+            onDismissRequest = { if (!busy) showDiscard = false },
+            shape = TqShapes.Plate,
+            containerColor = tq.plate1,
+            title = { Text("Discard $revision?", style = TqTheme.typography.titleMedium, color = tq.text) },
+            text = { Text("$mapCount removed. ${revLabel(draft.parent)} stays.", color = tq.text2) },
+            confirmButton = {
+                TqPrimaryButton(
+                    text = "Discard $revision",
+                    enabled = !busy,
+                    size = TqButtonSize.MEDIUM,
+                    modifier = Modifier.testTag("draft-discard-confirm"),
+                    onClick = {
+                        if (busy) return@TqPrimaryButton
+                        busy = true
+                        actionError = null
+                        scope.launch {
+                            try {
+                                val discarded = withContext(dispatchers.io + NonCancellable) {
+                                    draftRepo.discard(car, expected = draft)
+                                }
+                                if (discarded == null) actionError = "The draft changed while the question was open."
+                            } catch (e: Exception) {
+                                actionError = e.message ?: "Could not discard $revision"
+                            } finally {
+                                busy = false
+                                showDiscard = false
+                            }
+                        }
+                    },
+                )
+            },
+            dismissButton = {
+                TqOutlineButton(
+                    text = "Cancel",
+                    enabled = !busy,
+                    size = TqButtonSize.MEDIUM,
+                    modifier = Modifier.testTag("draft-discard-cancel"),
+                    onClick = { showDiscard = false },
+                )
+            },
+        )
+    }
     if (showFinish) {
         FinishDraftDialog(
             car = car,

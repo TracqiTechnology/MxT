@@ -28,6 +28,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import data.project.draft.Draft
+import data.model.EcuPlatform
+import di.ProvideCarScope
+import data.project.CarContext
+import support.GatedDispatchers
+import support.TestCarFixture
+import support.WorkGate
 import data.project.draft.WriteTarget
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
@@ -73,6 +79,49 @@ class WriteBandTest {
         onNodeWithText("Import logs into Rev. 1…").assertIsEnabled().performClick()
         assertEquals(1, imports)
         onNodeWithText("Write 10 % run").assertDoesNotExist()
+    }
+
+    @Test
+    fun `first write waits for the IO copy and disables the button while it runs`() {
+        val gate = WorkGate()
+        TestCarFixture(dispatchers = GatedDispatchers(gate, gateDefault = false)).use { fixture ->
+            val bytes = ByteArray(128) { it.toByte() }
+            val source = File(fixture.root, "stock.bin").apply { writeBytes(bytes) }
+            val opened = fixture.openCar(family = EcuPlatform.ME7, bin = source)
+            fixture.controller.openRevision(0)
+            val target = fixture.binWriter.resolveWriteTarget()
+            assertTrue(target !is WriteTarget.Refused)
+            val stage = File(File(fixture.store.carDir(opened.car.id), "draft"), "R1.bin")
+            var clicks = 0
+            try {
+                runDesktopComposeUiTest(width = 1100, height = 200) {
+                    setContent {
+                        MxTTheme {
+                            fixture.ProvideKoin {
+                                ProvideCarScope(CarContext.forCar(opened.car), "first-write-band") {
+                                    WriteBand(title = "KRKTE", what = "KRKTE", target = target, onWrite = { clicks++ })
+                                }
+                            }
+                        }
+                    }
+                    val button = onNode(hasText("Write KRKTE to Rev. 1") and hasClickAction())
+                    gate.holdOnly { button.assertIsEnabled().performClick() }
+                    button.assertIsNotEnabled()
+                    assertEquals(0, clicks)
+                    assertTrue(!stage.exists())
+                    button.performClick()
+                    assertEquals(1, gate.heldCount)
+                    gate.release()
+                    gate.awaitQuiescent()
+                    waitUntil(timeoutMillis = 5_000) { clicks == 1 }
+                    button.assertIsEnabled()
+                    kotlin.test.assertContentEquals(bytes, stage.readBytes())
+                    assertTrue(!File(stage.parentFile, "draft.json").exists())
+                }
+            } finally {
+                gate.release()
+            }
+        }
     }
 
     @Test
@@ -123,7 +172,7 @@ class WriteBandTest {
                 WriteBand(
                     title = "KRKTE",
                     what = "KRKTE",
-                    target = WriteTarget.Refused("Create a draft from Rev. 1 to write"),
+                    target = WriteTarget.Refused("Open the draft Rev. 1 to write"),
                     onWrite = { writes++ },
                     enabled = true,
                     options = {
@@ -134,7 +183,7 @@ class WriteBandTest {
         }
         onNodeWithTag("band-opt").assertDoesNotExist()
         onNodeWithTag("write-target-reason").assertExists()
-        onNodeWithText("Create a draft from Rev. 1 to write").assertExists()
+        onNodeWithText("Open the draft Rev. 1 to write").assertExists()
         onNode(hasText("Write KRKTE") and hasClickAction()).assertIsNotEnabled().performClick()
         assertEquals(0, writes)
     }

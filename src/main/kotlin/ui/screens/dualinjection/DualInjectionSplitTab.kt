@@ -134,7 +134,7 @@ fun Med17PfiShareScreen(
                     title = "PFI share",
                     what = "PFI share",
                     target = writeTarget,
-                    onWrite = { vm.writePfiShare() },
+                    onWrite = { vm.writePfiShare(writeTarget) },
                     enabled = state.canWritePfiShare,
                     reason = writeReason,
                     status = split.splitWriteOutcome.toWriteStatus(),

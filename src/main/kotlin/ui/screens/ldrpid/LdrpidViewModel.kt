@@ -82,10 +82,12 @@ enum class BoostMap { KFLDRL, KFLDIMX }
 
 /** Prepared confirmation dialog payload for writing KFLDRL and KFLDIMX. */
 sealed interface LdrpidPendingWrite {
+    val target: WriteTarget
     val title: String
     val message: String
 
     data class Kfldrl(
+        override val target: WriteTarget,
         override val title: String,
         override val message: String,
         val definition: TableDefinition,
@@ -93,6 +95,7 @@ sealed interface LdrpidPendingWrite {
     ) : LdrpidPendingWrite
 
     data class Kfldimx(
+        override val target: WriteTarget,
         override val title: String,
         override val message: String,
         val axisWarnings: List<String>,
@@ -102,6 +105,7 @@ sealed interface LdrpidPendingWrite {
 
     /** What the page's one button writes: both maps, in one batch. A map the strategy keeps is left out. */
     data class Both(
+        override val target: WriteTarget,
         override val title: String,
         override val message: String,
         val axisWarnings: List<String>,
@@ -543,9 +547,12 @@ class LdrpidViewModel(
         if (reload) maybeTriggerLogLoad()
     }
 
-    fun writePidGainsBatch(writes: List<Pair<TableDefinition, Map3d>>): BinWriteOutcome {
+    fun writePidGainsBatch(
+        writes: List<Pair<TableDefinition, Map3d>>,
+        asked: WriteTarget = session.binWriter.resolveWriteTarget(),
+    ): BinWriteOutcome {
         _uiState.value.writeBlockReason?.let { return BinWriteOutcome.Error(it) }
-        return session.binWriter.writeBatchToDraft(writes)
+        return session.binWriter.writeBatchToDraft(writes, asked = asked)
     }
 
     // ── Write Actions ─────────────────────────────────────────────────────
@@ -564,6 +571,7 @@ class LdrpidViewModel(
             it.copy(
                 writeOutcome = null,
                 pendingWrite = LdrpidPendingWrite.Both(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion(names.joinToString(" and ")),
                     message = "Are you sure you want to write ${names.joinToString(" and ")} to the binary?",
                     axisWarnings = if (kfldimx == null) emptyList() else axisWarnings(state),
@@ -803,6 +811,7 @@ class LdrpidViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = LdrpidPendingWrite.Kfldrl(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion("KFLDRL"),
                     message = "Are you sure you want to write KFLDRL to the binary?",
                     definition = def,
@@ -826,6 +835,7 @@ class LdrpidViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = LdrpidPendingWrite.Kfldimx(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion("KFLDIMX"),
                     message = "Are you sure you want to write KFLDIMX to the binary?",
                     axisWarnings = axisWarnings(state),
@@ -847,13 +857,13 @@ class LdrpidViewModel(
 
         return when (pending) {
             is LdrpidPendingWrite.Kfldrl -> {
-                val outcome = session.binWriter.writeToDraft(pending.definition, pending.map)
+                val outcome = session.binWriter.writeToDraft(pending.definition, pending.map, asked = pending.target)
                 _uiState.update { it.copy(writeKfldrlOutcome = outcome) }
                 outcome
             }
             is LdrpidPendingWrite.Kfldimx -> {
                 val outcome = try {
-                    session.binWriter.writeBatchToDraft(pending.plan.buildBatch())
+                    session.binWriter.writeBatchToDraft(pending.plan.buildBatch(), asked = pending.target)
                 } catch (e: Exception) {
                     BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
                 }
@@ -863,7 +873,8 @@ class LdrpidViewModel(
             is LdrpidPendingWrite.Both -> {
                 val outcome = try {
                     session.binWriter.writeBatchToDraft(
-                        listOfNotNull(pending.kfldrl) + pending.kfldimx?.buildBatch().orEmpty()
+                        listOfNotNull(pending.kfldrl) + pending.kfldimx?.buildBatch().orEmpty(),
+                        asked = pending.target,
                     )
                 } catch (e: Exception) {
                     BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
@@ -1009,7 +1020,7 @@ class LdrpidViewModel(
         )
         val previous = lastIdentity
         val pairsChanged = previous != null && previous.maps.take(2) != identity.maps.take(2)
-        val sourcesChanged = previous != null && !previous.sameSources(identity)
+        val sourcesChanged = previous != null && !previous.sameEditorSources(identity, cal.firstDraftWrite)
         lastIdentity = identity
 
         val conflicts = kfldimxPair?.let { kfldimxAxisConflicts(cal.tables, it) } ?: emptyList()

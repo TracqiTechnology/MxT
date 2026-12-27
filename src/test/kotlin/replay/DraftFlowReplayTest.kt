@@ -201,24 +201,16 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             val r0 = store.revisionBin(car.id, 0)
             assertContentEquals(fixtureBytes, r0.readBytes(), "R0 is the picked file")
 
-            // No draft yet: Calibration shows the target-less button and the reason
             openWriteTab(case)
             waitForCell(case.stockText)
-            pageWriteButton().assertIsNotEnabled()
-            assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
-
-            // Create draft from R0 (the bar offers it on Calibration)
-            click("draft-create")
-            waitForTag("draft-banner")
-            assertEquals("Rev. 1 DRAFT from Rev. 0", text("draft-banner-summary"), "no log count is shown: nothing can be read")
-            val draft = draftBin(store, car.id, 1)
-            assertTrue(draft.isFile && draft.canWrite(), "the draft's BIN is a writable copy")
-            assertContentEquals(fixtureBytes, draft.readBytes(), "the draft starts as a byte copy of R0")
-
-            // Write the breakpoint into the draft
-            waitForCell(case.stockText)
             editCell(cell, case.firstText)
+            assertTrue(pageWriteLabel().endsWith(" to Rev. 1"))
+            pageWriteButton().assertIsEnabled()
             clickWrite(case)
+            val draft = draftBin(store, car.id, 1)
+            assertTrue(draft.isFile && draft.canWrite(), "the staged BIN is a writable copy")
+            assertContentEquals(fixtureBytes, draft.readBytes(), "the draft starts as a byte copy of R0")
+            assertFalse(File(draft.parentFile, "draft.json").exists(), "the question has not published a draft")
             if (case.sharedAxis) {
                 onNodeWithTag("shared-axis-warning").assertExists()
             }
@@ -228,6 +220,9 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             assertTrue(hasTextOnScreen("Written successfully"), "(a) the status text after the write")
             mainClock.autoAdvance = true
             waitForIdle()
+
+            waitForTag("draft-banner")
+            assertEquals("Rev. 1 DRAFT from Rev. 0", text("draft-banner-summary"), "no log count is shown: nothing can be read")
 
             // (b) bytes of the draft, at the hand-derived address; R0 untouched
             assertContentEquals(case.firstBytes, readBinBytes(draft, case.offset, 2), "(b) the draft's bytes after the write")
@@ -249,8 +244,9 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             root, carId, chooser, fixtureBytes,
             showWritten = { openWriteTab(case); waitForCell("%.2f".format(java.util.Locale.ROOT, case.firstRpm)) },
             assertViewOnly = {
-                waitUntil(timeoutMillis = WAIT_MS) { runCatching { text("write-target-reason") }.getOrNull() == "Create a draft from Rev. 1 to write" }
-                pageWriteButton().assertIsNotEnabled()
+                editCell(cell, case.stockText)
+                assertTrue(pageWriteLabel().endsWith(" to Rev. 2"))
+                pageWriteButton().assertIsEnabled()
             },
         )
     }
@@ -567,8 +563,8 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             assertContentEquals(case.stockBytes, readBinBytes(r1, case.offset, 2), "the late write did not reach R1")
             assertContentEquals(case.stockBytes, readBinBytes(store.revisionBin(car.id, 0), case.offset, 2), "nor R0")
             assertTrue(
-                hasTextOnScreen("Create a draft from Rev. 1 to write"),
-                "the refusal says why: a draft from R1 is needed",
+                pageStatus().contains("The draft changed while the question was open. Nothing was written."),
+                "the confirmation names the stale target",
             )
         }
     }

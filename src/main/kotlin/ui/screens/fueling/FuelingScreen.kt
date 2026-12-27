@@ -25,6 +25,7 @@ import ui.components.WriteBand
 import ui.components.WriteStatusLine
 import ui.components.WriteTargetNote
 import ui.components.isWritable
+import ui.components.rememberFirstWriteClick
 import ui.components.rememberWriteTarget
 import ui.components.sampleCountColorProvider
 import ui.components.tq.Plate
@@ -360,10 +361,11 @@ private fun TqInjectorScalingView(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            val (writeClick, copying) = rememberFirstWriteClick(writeTarget) { vm.requestTvubWrite(writeTarget) }
                             TqPrimaryButton(
                                 text = writeTarget.writeLabel(tvubDef.tableName),
-                                onClick = { vm.requestTvubWrite(writeTarget) },
-                                enabled = state.binLoaded && state.resampledTvub != null && writeTarget.isWritable,
+                                onClick = writeClick,
+                                enabled = !copying && state.binLoaded && state.resampledTvub != null && writeTarget.isWritable,
                                 size = TqButtonSize.MEDIUM,
                                 modifier = Modifier.testTag("fueling-write-tvub"),
                             )
@@ -456,10 +458,11 @@ private fun TqInjectorScalingView(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        val (writeClick, copying) = rememberFirstWriteClick(writeTarget) { vm.requestTeminWrite(writeTarget) }
                         TqPrimaryButton(
                             text = writeTarget.writeLabel(if (state.alsoWriteTeminVa && state.teminVaPair != null) "TEMIN + TEMINVA" else "TEMIN"),
-                            onClick = { vm.requestTeminWrite(writeTarget) },
-                            enabled = state.binLoaded && state.teminPair != null &&
+                            onClick = writeClick,
+                            enabled = !copying && state.binLoaded && state.teminPair != null &&
                                 state.parsedTargetTemin != null && writeTarget.isWritable,
                             size = TqButtonSize.MEDIUM,
                             modifier = Modifier.testTag("fueling-write-temin"),

@@ -725,7 +725,76 @@ class SignalChainWriteReplayTest {
         }
     }
 
-    private fun session(bin: File = ReplayFixtures.file(pair.bin), test: (ReplaySession, App) -> Unit) {
+    @Test
+    fun `the first Signal Chain write stores the handed torque batch in the new draft`() =
+        session(openDraft = false) { open, app ->
+            val car = requireNotNull(open.fixture.openCar)
+            val stock = open.fixture.store.revisionBin(car.id, 0)
+            val original = stock.readBytes()
+            val rpm = (0 until rows).map { word(original, 0x12B04 + 2 * it) * 0.25 }
+            val oracle = expected(original, rpm)
+            val writer = open.fixture.binWriter
+            val commits = writer.commitCount.value
+            app.awaitBand()
+            app.ui.onNodeWithTag("sc-tick-VE").performClick()
+            app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
+            app.pressBand()
+            app.ui.onNodeWithText("Write KFMIOP and KFMIRL to Rev. 1?").assertIsDisplayed()
+            assertTrue(app.torque.uiState.value.kfmiopState.handoff != null)
+            assertTrue(!File(open.binFile.parentFile, "draft.json").exists(), "the question does not publish a draft")
+            app.ui.mainClock.autoAdvance = false
+            app.ui.onNodeWithTag("write-confirm-yes").performClick()
+            app.ui.mainClock.advanceTimeByFrame()
+            app.ui.onNodeWithText("Written successfully").assertIsDisplayed()
+            app.ui.mainClock.autoAdvance = true
+            app.ui.waitForIdle()
+
+            assertEquals(commits + 1, writer.commitCount.value)
+            assertEquals(open.binFile.absolutePath, open.fixture.openCar?.workingBin)
+            val written = open.bytes()
+            assertEquals(oracle.words, rowBytes(written, rpm, rpm))
+            // 551M 6000-rpm KFMIRL row. The one eligible log row gives factor 1.1243973262490359.
+            // In raw counts the inverse linearly interpolates the KFMIOP load axis between
+            // the scaled torque words. For example torque 6554 lies between 4968 and 7369,
+            // so 416 + (6554 - 4968) * (768 - 416) / (7369 - 4968) truncates to 648.
+            val inverseRow = (0 until 12).map { word(written, 0x14D3E + 2 * it) }
+            assertEquals(listOf(185, 648, 974, 1295, 2101, 2795, 3442, 4167, 4860, 5872, 7075, 8149), inverseRow)
+            val allowed = OptimizerKfmiopWrites.torqueRegions() + Me7Checksum.checksumByteRanges(written)
+            assertEquals(emptyList(), ReplayOracles.changedOffsets(original, written).filter { at -> allowed.none { at in it } })
+            assertContentEquals(original, stock.readBytes())
+        }
+
+    @Test
+    fun `a refused first Signal Chain write removes its copy and takes back the handed torque map`() =
+        session(openDraft = false) { open, app ->
+            val car = draftCar(open)
+            val stock = open.fixture.store.revisionBin(car.id, 0)
+            val original = stock.readBytes()
+            val commits = open.fixture.binWriter.commitCount.value
+            app.awaitBand()
+            app.ui.onNodeWithTag("sc-tick-VE").performClick()
+            app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
+            app.pressBand()
+            assertTrue(app.torque.uiState.value.kfmiopState.handoff != null)
+            assertContentEquals(original, open.bytes(), "the prepared BIN still matches the parent")
+            // Force publication to fail after the batch is written into the staged BIN.
+            val dir = open.binFile.parentFile
+            assertTrue(File(dir, "draft.json.tmp").mkdir())
+            app.ui.onNodeWithTag("write-confirm-yes").performClick()
+            app.ui.waitForIdle()
+
+            val outcome = app.chain.band.value.outcome
+            assertTrue(outcome is BinWriteOutcome.Error && "Could not create the draft" in outcome.message, "$outcome")
+            assertEquals(commits, open.fixture.binWriter.commitCount.value)
+            assertEquals(stock.absolutePath, open.fixture.openCar?.workingBin)
+            assertTrue(!File(dir, "draft.json").exists() && !open.binFile.exists())
+            assertContentEquals(original, stock.readBytes())
+            assertEquals(null, app.torque.uiState.value.kfmiopState.handoff)
+            app.pressBand()
+            app.ui.onNodeWithText("Write KFMIOP and KFMIRL to Rev. 1?").assertIsDisplayed()
+        }
+
+    private fun session(bin: File = ReplayFixtures.file(pair.bin), openDraft: Boolean = true, test: (ReplaySession, App) -> Unit) {
         var directory: File? = null
         var session: ReplaySession? = null
         try {
@@ -733,6 +802,7 @@ class SignalChainWriteReplayTest {
                 val open = DraftSessions.open(ReplayFixtures.file(pair.xdf), bin, family = pair.platform)
                     .also { session = it }
                 applyProfile(pair)
+                if (!openDraft) open.fixture.drafts.discard(requireNotNull(open.fixture.drafts.car.value))
                 directory = OptimizerW9Interactions.logDirectory(logs)
                 OptimizerW9Interactions.openCarWithLogs(directory!!)
                 assertTrue(open.fixture.findMap(CalibrationMapSlot.KFMIOP) != null, "KFMIOP is assigned")

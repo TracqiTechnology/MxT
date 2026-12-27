@@ -5,7 +5,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import data.parser.xdf.TableDefinition
 import data.project.ProjectStore
+import data.project.draft.WriteTarget
 import domain.model.fueltrim.FuelTrimBulkApply
 import domain.port.CalibrationMapSlot
 import ecu.api.CalibrationStrategy
@@ -247,19 +248,10 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                         projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null
                 }
 
-                // Verify R0 read-only guard before draft creation
+                // Rev. 0 stays read-only while the first write targets draft Rev. 1.
                 openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
-                assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
-
-                // Create draft R1
-                click("draft-create")
-                waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 val r1 = draftBin(store, carId, 1)
-                assertTrue(r1.isFile && r1.canWrite(), "$pairLabel: R1 draft BIN must be writable")
-                assertContentEquals(stockBytes, r1.readBytes())
 
                 // ── STEP 1: Injectors (KRKATE_PFI 440 cc/min, all ten map switches) ─
                 val port = "med17-port-write-band"
@@ -277,8 +269,12 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                     abs(shownKrkate.toDouble() - InjectionW7.FR_KRKATE_440) <= InjectionW7.FR_KRKATE_440 * InjectionW7.FR_TOLERANCE,
                     "KRKATE $shownKrkate must match MED17 FR Formel 158 ${InjectionW7.FR_KRKATE_440}"
                 )
-                val beforeStep1 = r1.readBytes()
+                val beforeStep1 = store.revisionBin(carId, 0).readBytes()
                 writeInjectorBand("KRKATE_PFI")
+                waitForTag("draft-banner")
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
+                assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
+                assertContentEquals(stockBytes, beforeStep1)
                 // KRKATE = 1.2929 x 0.496 / (100 x 1.6667e-5 x AFR x cc/min x density) x 96000, whole part stored,
                 // as InjectionW7 derives the words: gasoline 440 = 7563.86 -> 7563, ethanol (9.0 / 0.785) 11882.
                 val afterStep1 = r1.readBytes()
@@ -631,11 +627,12 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
                 val finishedR1 = store.revisionBin(carId, 1)
                 assertTrue(finishedR1.isFile, "$pairLabel: Finished R1.bin must exist")
-                assertTrue(
-                    projectFixture!!.drafts.resolveWriteTarget() is data.project.draft.WriteTarget.Refused,
-                    "$pairLabel: Finished R1 must refuse writes until a new draft is created"
+                assertEquals(
+                    WriteTarget.ToNewDraft(carId, 2, 1), projectFixture!!.drafts.resolveWriteTarget(),
+                    "$pairLabel: The first write from finished Rev. 1 opens draft Rev. 2"
                 )
                 assertNotWritable(r0)
+                assertFinishedRevisionLocked(finishedR1, 1)
                 finalR1Bytes = finishedR1.readBytes()
                 assertContentEquals(afterOpt, finalR1Bytes, "$pairLabel: Finished R1 must match final draft")
                 assertContentEquals(stockBytes, r0.readBytes(), "$pairLabel: R0 must stay 100% untouched")
@@ -649,6 +646,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
         // ── STEP 12: Full app restart from disk ───────────────────────────
         val restarted = restart(storeRoot)
+        assertFinishedRevisionLocked(restarted.revisionBin(carId, 1), 1)
         assertContentEquals(finalR1Bytes, restarted.revisionBin(carId, 1).readBytes(), "$pairLabel: R1 survives restart")
         assertContentEquals(stockBytes, restarted.revisionBin(carId, 0).readBytes(), "$pairLabel: R0 untouched after restart")
         assertAll10Med17StepsIntact(
@@ -661,11 +659,11 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             awaitMapParsed { list -> list.any { it.first.zAxis.address == InjectionW7.KRKTE_PFI } }
             openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").firstOrNull() == "0.039385" }
-            onNode(hasText("Write KRKATE_PFI") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KRKATE_PFI to Rev. 2") and hasClickAction()).assertIsEnabled()
             assertTrue("E0 IN REV. 1" in writeBandTexts("med17-port-write-band"), "the values shown are Rev. 1's, without a draft too")
             showInjectorsView("direct")
             waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-direct-write-band").firstOrNull() == "0.021458" }
-            onNode(hasText("Write KRKATE_GDI") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KRKATE_GDI to Rev. 2") and hasClickAction()).assertIsEnabled()
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             assertEquals(listOf("5200", "5200"), analyzedPressures(), "$pairLabel: KFLMIOP analyzed pressures survive restart")
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")

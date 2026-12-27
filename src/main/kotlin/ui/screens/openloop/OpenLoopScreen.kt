@@ -195,7 +195,7 @@ fun OpenLoopScreen(
                     title = "MLHFM",
                     what = "MLHFM",
                     target = writeTarget,
-                    onWrite = { vm.writeFromMlhfmTab() },
+                    onWrite = { vm.writeFromMlhfmTab(writeTarget) },
                     enabled = state.binLoaded && state.hasMap && state.effectiveMlhfm != null,
                     reason = bandReason,
                     status = state.mlhfmWriteOutcome.toWriteStatus(),
