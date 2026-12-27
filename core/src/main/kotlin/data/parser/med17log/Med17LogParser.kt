@@ -307,6 +307,10 @@ class Med17LogParser(
                             if (H.FUPSRLS_HEADER !in columnIndices && signalName == "fupsrl_w") {
                                 columnIndices[H.FUPSRLS_HEADER] = i
                             }
+                            // Standard UDS 0x22 / ME7Logger barometric pressure alias (pus_w alongside pu_w)
+                            if (H.BAROMETRIC_PRESSURE_HEADER !in columnIndices && signalName == "pus_w") {
+                                columnIndices[H.BAROMETRIC_PRESSURE_HEADER] = i
+                            }
 
                             // The stock definitions name the 16-bit flap factor flb_w; some logs carry the byte flb.
                             if (H.FLAP_FACTOR_HEADER !in columnIndices && signalName == "flb") {
@@ -327,6 +331,23 @@ class Med17LogParser(
                         if (headersFound) continue
                         // If this line didn't produce headers, try next line
                         continue
+                    }
+
+                    // MxT CsvExporter / ME7Logger CSVs emit two metadata lines immediately after the
+                    // signal-name header row before numeric samples begin: units ("sec.ms, ...") and
+                    // quoted aliases ("\"TIME\", ..."). Skip only those two preamble rows before data starts.
+                    if (attemptedRows == 0) {
+                        val timeIdx = columnIndices[H.TIME_STAMP_COLUMN_HEADER]
+                        if (timeIdx != null && timeIdx < record.size()) {
+                            val timeToken = record.get(timeIdx).trim().removeSurrounding("\"").trim()
+                            if (
+                                timeToken.equals("sec.ms", ignoreCase = true) ||
+                                timeToken.equals("TIME", ignoreCase = true) ||
+                                timeToken.equals("TimeStamp", ignoreCase = true)
+                            ) {
+                                continue
+                            }
+                        }
                     }
 
                     val rawTime = getOptionalDouble(record, H.TIME_STAMP_COLUMN_HEADER)
