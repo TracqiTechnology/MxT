@@ -145,8 +145,8 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                     val target = fixture.binWriter.resolveWriteTarget()
                     vm.requestFinishingWrite(target)
                     val question = assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
-                    val names = if (layout.lowLift == null) listOf("KFDPVDPU", "KFLDRL", "KFLDIMX", "KLDLUL", "KFTVLDREW")
-                        else listOf("KFDPVDPU", "KFLDRL", "KFLDRLAVS", "KFLDIMX", "KLDLUL", "KFTVLDREW")
+                    val names = if (layout.lowLift == null) listOf("KFDPVDPU", "KFLDRL", "KFLDIMX", "KLDLUL")
+                        else listOf("KFDPVDPU", "KFLDRL", "KFLDRLAVS", "KFLDIMX", "KLDLUL")
                     // These pulls never hold their request, so the steady-duty option cannot propose KFLDIMX.
                     assertEquals(if (restoresOriginalDrl) names - "KFLDIMX" else names, question.names)
                     assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite(target))

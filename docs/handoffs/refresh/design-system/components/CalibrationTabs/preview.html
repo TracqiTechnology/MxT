@@ -1,0 +1,39 @@
+<!-- @dsCard group="Navigation" height=330 width=1000 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>CalibrationTabs</title></head>
+<body>
+<div id="root" class="mx-pad mx-stack" style="gap:18px">
+  <div class="mx-tabs" role="tablist" aria-label="Fueling (MED17)">
+    <a class="mx-tab" role="tab" href="#">Injectors</a><a class="mx-tab" role="tab" href="#">PFI Share <span class="mx-state is-ready" aria-label="Something to write"></span></a><a class="mx-tab" role="tab" href="#" aria-selected="true">Fuel Trim <span class="mx-state is-ready" aria-label="Something to write"></span></a>
+  </div>
+  <div class="mx-top">
+    <div class="mx-subtabs" role="radiogroup" aria-label="Fuel Trim views">
+      <a class="mx-subtab" role="radio" href="#" aria-checked="true">Proposed</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">In R5</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">Change</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">Samples</a>
+    </div>
+    <div class="mx-top-end"><button class="mx-logs"><span>6 logs from R5</span><svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></div>
+  </div>
+  <div class="mx-tabs" role="tablist" aria-label="Boost (ME7)">
+    <a class="mx-tab" role="tab" href="#">Boost Request <span class="mx-state is-done" aria-label="Written to R327"></span></a><a class="mx-tab" role="tab" href="#">Throttle Handoff</a><a class="mx-tab" role="tab" href="#" aria-selected="true">Boost Control <span class="mx-state is-ready" aria-label="Something to write"></span></a><a class="mx-tab" role="tab" href="#">Intake Temp</a>
+  </div>
+  <div class="mx-top">
+    <div class="mx-subtabs" role="radiogroup" aria-label="Boost Control views">
+      <a class="mx-subtab" role="radio" href="#" aria-checked="true">Measured</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">KFLDRL</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">KFLDIMX</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">KFDLULS</a><span class="mx-subtabs-sep" aria-hidden="true"></span><a class="mx-subtab" role="radio" href="#" aria-checked="false">Tracking</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">PID gains</a>
+    </div>
+    <div class="mx-top-end"><button class="mx-logs"><span>57 logs · 8 revisions</span><svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><span class="mx-status is-small"><span class="mx-dot is-warn"></span>R319 left out</span></div>
+  </div>
+  <div class="mx-subtabs" role="radiogroup" aria-label="Map switch">
+    <span class="mx-kicker" style="margin-right:8px">Map switch</span>
+    <a class="mx-subtab" role="radio" href="#" aria-checked="false">0</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">1</a><a class="mx-subtab" role="radio" href="#" aria-checked="true">2</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">3</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">4</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">5</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">6</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">7</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">8</a><a class="mx-subtab" role="radio" href="#" aria-checked="false">9</a>
+  </div>
+</div>
+<script>
+document.querySelectorAll('.mx-subtabs').forEach(function (g) {
+  g.addEventListener('click', function (e) {
+    var a = e.target.closest('.mx-subtab'); if (!a) return; e.preventDefault();
+    g.querySelectorAll('.mx-subtab').forEach(function (o) { o.setAttribute('aria-checked', String(o === a)); });
+  });
+});
+</script>
+</body>
+</html>

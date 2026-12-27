@@ -6,6 +6,8 @@ import data.logger.LoggerManager
 import data.logger.LoggerMode
 import data.logger.uds.CanAdapterType
 import data.logger.uds.PcanEnvironmentStatus
+import data.logger.uds.UdsDidScanProgress
+import data.logger.uds.UdsDidScanResult
 import data.logger.uds.UdsProbeResult
 import data.parser.ecu.EcuFile
 import data.project.Car
@@ -28,6 +30,13 @@ interface LoggerGateway {
 
     fun createLogger(mode: LoggerMode, adapterType: CanAdapterType): LoggerManager
     suspend fun probeUdsEcu(activeLogger: LoggerManager?, adapterType: CanAdapterType, config: LoggerConfig): UdsProbeResult
+    suspend fun scanUdsDidsToCsv(
+        activeLogger: LoggerManager?,
+        adapterType: CanAdapterType,
+        config: LoggerConfig,
+        outputFile: File,
+        onProgress: (UdsDidScanProgress) -> Unit = {},
+    ): UdsDidScanResult
 
     fun parseEcuFile(file: File): EcuFile?
     fun parseCfgVariables(file: File): Set<String>?

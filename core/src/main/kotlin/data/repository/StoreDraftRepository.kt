@@ -9,6 +9,8 @@ import data.project.draft.DraftService
 import data.project.draft.DraftState
 import data.project.draft.WriteTarget
 import data.project.draft.changedMaps
+import domain.model.med17.Med17Checksum
+import domain.port.BinWriteGateway
 import domain.port.DraftRepository
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -20,6 +22,7 @@ import java.time.LocalDate
 class StoreDraftRepository(
     private val draftService: DraftService,
     private val logStore: RevisionLogStore,
+    private val binWriteGatewayProvider: () -> BinWriteGateway = { createStoreBinWriteGateway(draftService) },
 ) : DraftRepository {
 
     override val car: StateFlow<DraftCar?> get() = draftService.car
@@ -57,4 +60,21 @@ class StoreDraftRepository(
 
     override fun parentLogsOf(car: DraftCar, parentRevision: Int): List<File>? =
         draftService.parentLogs.logsOf(car, parentRevision)
+
+    override fun fixMe7Checksum(binFile: File) {
+        binWriteGatewayProvider().fixMe7ChecksumFile(inputFile = binFile, outputFile = binFile)
+    }
+
+    override fun fixNativeChecksum(binFile: File, car: DraftCar?) {
+        val gateway = binWriteGatewayProvider()
+        if (Med17Checksum.isFullFlashFile(binFile)) {
+            val resolvedCar = car ?: draftService.car.value
+            val parentBin = resolvedCar?.let { c ->
+                draftService.draftOf(c)?.let { d -> draftService.revision(c, d.parent)?.binFile }
+            }
+            gateway.fixMed17ChecksumFile(inputFile = binFile, outputFile = binFile, referenceFile = parentBin)
+        } else {
+            gateway.fixMe7ChecksumFile(inputFile = binFile, outputFile = binFile)
+        }
+    }
 }

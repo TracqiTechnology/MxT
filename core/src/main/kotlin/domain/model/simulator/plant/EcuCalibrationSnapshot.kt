@@ -641,7 +641,9 @@ data class EcuCalibrationSnapshot(
                 fun is2d(m: Map3d) = m.zAxis.size >= 2 && (m.zAxis.firstOrNull()?.size ?: 0) >= 2
                 for (name in names) {
                     val exact = mapList.firstOrNull { (d, m) ->
-                        d.tableName.equals(name, ignoreCase = true) && is2d(m) && !isCodewordOrSwitch(d) && !isAxisView(d)
+                        (d.tableName.equals(name, ignoreCase = true) ||
+                            d.tableName.endsWith(".$name", ignoreCase = true)) &&
+                            is2d(m) && !isCodewordOrSwitch(d) && !isAxisView(d)
                     }
                     if (exact != null) return exact
                 }
@@ -832,7 +834,7 @@ data class EcuCalibrationSnapshot(
             val fkkvs = byBoschSymbolPair("FKKVS", require2d = true)?.let { (def, map) -> FkkvsAnalyzer.onEcuTimes(def, map) }
             val kfkhfm = byBoschSymbol("KFKHFM", require2d = true) ?: byName2d("KFKHFM")
             val fallbackLamfa = byBoschSymbol("LAMFA", require2d = true)
-            val kfzwop = bySlot(CalibrationMapSlot.KFZWOP)?.second ?: byProfile("KFZWOP") ?: byName2d("KFZWOP", "TrqMod_agOpt_GM")
+            val kfzwop = bySlot(CalibrationMapSlot.KFZWOP)?.second ?: byProfile("KFZWOP") ?: byName2d("KFZWOP", "TrqMod_agOpt_GM", "TrqMod_agOptGDI_GM")
 
             val extras = ecuModule.mapCatalog.resolveSnapshotExtras(
                 ecu.api.EcuMapCatalog.SnapshotResolutionContext(

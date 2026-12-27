@@ -86,7 +86,8 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
-        ToolsWorkflowId.AXIS_RESCALER
+        ToolsWorkflowId.AXIS_RESCALER,
+        ToolsWorkflowId.XDF_GENERATOR,
     )
 
     override val ecuFileSources: List<EcuFileSource> = listOf(EcuFileSource.A2L)
