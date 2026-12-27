@@ -1,5 +1,10 @@
 package ui.screens.plsol
 
+import ui.theme.ChartBlue
+import ui.components.tq.TqShapes
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqButtonSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -89,12 +93,25 @@ fun PlsolScreen(
     state.pendingWrite?.let { pending ->
         AlertDialog(
             onDismissRequest = vm::dismissWrite,
-            title = { Text(pending.title) },
-            text = { Text(pending.message, modifier = Modifier.testTag("plsol-confirm-message")) },
-            confirmButton = {
-                TextButton(onClick = vm::confirmWrite, modifier = Modifier.testTag("write-confirm-yes")) { Text("Yes") }
+            shape = TqShapes.Plate,
+            containerColor = TqTheme.colors.plate1,
+            title = { Text(pending.title, style = TqTheme.typography.titleMedium, color = TqTheme.colors.text) },
+            // All ten map switches name forty maps: the list scrolls.
+            text = {
+                Text(
+                    pending.message,
+                    style = TqTheme.typography.bodyMedium,
+                    color = TqTheme.colors.text2,
+                    modifier = Modifier.verticalScroll(rememberScrollState()).testTag("plsol-confirm-message"),
+                )
             },
-            dismissButton = { TextButton(onClick = vm::dismissWrite) { Text("No") } },
+            confirmButton = {
+                TqPrimaryButton(
+                    "Yes", onClick = vm::confirmWrite, size = TqButtonSize.MEDIUM,
+                    modifier = Modifier.testTag("write-confirm-yes"),
+                )
+            },
+            dismissButton = { TqOutlineButton("No", onClick = vm::dismissWrite, size = TqButtonSize.MEDIUM) },
         )
     }
 
@@ -193,7 +210,7 @@ fun PlsolScreen(
         }
 
         if (state.usesAdaptiveVe) {
-            state.request?.let { Ds1RequestPlates(it, vm) }
+            state.request?.let { Ds1RequestPlates(it, vm, onOpenSetup) }
             Med17BoostRequestBody(
                 state = state,
                 selectedPill = selectedPill,
@@ -204,6 +221,7 @@ fun PlsolScreen(
                 state = state,
                 selectedPill = selectedPill,
                 vm = vm,
+                onOpenSetup = onOpenSetup,
             )
         }
     }
@@ -235,6 +253,7 @@ private fun StaticVeBoostRequestBody(
     state: PlsolUiState,
     selectedPill: BoostRequestPill,
     vm: PlsolViewModel,
+    onOpenSetup: () -> Unit,
 ) {
     val tq = TqTheme.colors
     val activeCurve = state.activeRpmCurve
@@ -295,7 +314,7 @@ private fun StaticVeBoostRequestBody(
         state.request?.let { LoadRequestRows(state, it, vm) }
     }
 
-    state.request?.let { LoadRequestPlates(state, it, vm) }
+    state.request?.let { LoadRequestPlates(state, it, vm, onOpenSetup) }
 
     // ── Parameters + Target Load plate ────────────────────────────────────
     Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
@@ -425,7 +444,7 @@ private fun StaticVeRpmChart(
                             points = mostLogged.toSortedMap().map { (column, mbar) ->
                                 rpm[column] to if (state.showMbar) mbar else mbar * HPA_TO_PSI
                             },
-                            color = muted,
+                            color = ChartBlue,
                         )
                     )
                 }

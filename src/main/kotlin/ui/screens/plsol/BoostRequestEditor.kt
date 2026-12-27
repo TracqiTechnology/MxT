@@ -175,6 +175,10 @@ class BoostRequestEditor(private val session: CarSession, private val edits: Boo
             if (proposal.writes.isNotEmpty() && proposal.cappedRpm.isNotEmpty()) {
                 add("KFLDHBN caps the request at ${proposal.cappedRpm.joinToString { whole(it) }} rpm")
             }
+            val ceiling = proposal.ceiling
+            if (ceiling != null && ceiling.changed.isNotEmpty() && ceiling.table.others.isNotEmpty()) {
+                add("This writes ${ceiling.table.definition.tableName}, not ${ceiling.table.others.joinToString()}")
+            }
         }
         return BoostRequestWrite(
             load = LoadRequestView(file, proposal, conditions, mostLogged(state, file)),
@@ -306,16 +310,14 @@ class BoostRequestEditor(private val session: CarSession, private val edits: Boo
             if (capped != null) {
                 add("${Ds1LimitFile.CEILING} ${whole(proposal.ceilingMbar!!)} mbar caps the ${whole(capped)} mbar asked for")
             }
-            if (proposal.writes.isNotEmpty()) {
-                proposal.fuels.forEach { view ->
-                    val load = view.load ?: return@forEach
-                    val columns = view.cappingLoads.map { it.second }.distinct().sorted()
-                    if (columns.isNotEmpty()) {
-                        add(
-                            "${view.fuel.label} load limit is below the request at " +
-                                "${columns.joinToString { whole(load.rpm[it]) }} rpm"
-                        )
-                    }
+            proposal.fuels.forEach { view ->
+                val load = view.load ?: return@forEach
+                val columns = view.cappingLoads.map { it.second }.distinct().sorted()
+                if (columns.isNotEmpty()) {
+                    add(
+                        "${view.fuel.label} load limit is below the request at " +
+                            "${columns.joinToString { whole(load.rpm[it]) }} rpm"
+                    )
                 }
             }
         }
@@ -388,8 +390,8 @@ class BoostRequestEditor(private val session: CarSession, private val edits: Boo
         val scope = write.ds1?.let { if (it.allSwitches) "All 10 map switches" else "Map switch ${it.mapSwitch}" }
         val message = buildList {
             scope?.let { add(it) }
-            add(names.joinToString("\n"))
             addAll(write.warnings)
+            add(names.joinToString("\n"))
         }.joinToString("\n")
         return PendingBoostWrite(
             title = target.writeQuestion(titleOf(write)),
@@ -418,10 +420,20 @@ class BoostRequestEditor(private val session: CarSession, private val edits: Boo
         write.writes.singleOrNull()?.first?.tableName
             ?: if (write.writes.isEmpty()) bandTitle(write) else "${write.writes.size} maps"
 
-    fun bandTitle(write: BoostRequestWrite): String = when {
-        write.ds1 != null -> "Boost limit · Load limit"
-        write.load?.file?.knock?.valueOrNull() != null -> "LDRXN · LDRXNZK"
-        else -> "LDRXN"
+    /** What a write would change; before there is anything to write, what the page writes. */
+    fun bandTitle(write: BoostRequestWrite): String {
+        val load = write.load ?: return "Boost limit · Load limit"
+        val written = write.writes.map { it.first }.toSet()
+        val curves = listOfNotNull(
+            "LDRXN".takeIf { load.file.ldrxn.valueOrNull()?.definition in written },
+            "LDRXNZK".takeIf { load.file.knock.valueOrNull()?.definition in written },
+            "KFLDHBN".takeIf { load.file.ceiling.valueOrNull()?.definition in written },
+        )
+        return when {
+            curves.isNotEmpty() -> curves.joinToString(" · ")
+            load.file.knock.valueOrNull() != null -> "LDRXN · LDRXNZK"
+            else -> "LDRXN"
+        }
     }
 
     private fun whole(value: Double) = String.format(Locale.ROOT, "%.0f", value)

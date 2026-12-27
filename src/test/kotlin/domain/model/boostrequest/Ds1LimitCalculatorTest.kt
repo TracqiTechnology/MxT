@@ -160,6 +160,8 @@ class Ds1LimitCalculatorTest {
         assertTrue(proposal.ceilingRaised)
         assertEquals(2401.015625, assertNotNull(proposal.ceilingMbar), 1e-9)
         assertEquals(1, names(proposal).count { it == "Abs max boost pres or intake man pres" })
+        val written = proposal.writes.single { it.first.tableName == "Abs max boost pres or intake man pres" }.second
+        assertEquals(2401.015625, written.zAxis[0][0], 1e-9)
     }
 
     @Test

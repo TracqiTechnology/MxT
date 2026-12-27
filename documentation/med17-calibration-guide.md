@@ -495,8 +495,8 @@ On a DS1 file, **Boost Request** writes the limits of each map switch. Pick the 
 
 **All 10 map switches** puts the picked switch's changed rows and cells on every switch. It is refused unless all
 twenty tables are there on the same axes. The band writes one batch to the draft. The compressor outlet temperature
-limit (`KFVVTVATU`) can still hold boost below these; MxT does not write it. A file without DS1 map switches gets
-the calculator only.
+limit (`KFVVTVATU`) can still hold boost below these; MxT does not write it. A file without DS1 map switches
+cannot be written here; it keeps the calculator below.
 
 MED17's **Boost Request** page displays **mbar absolute** only (pills **Request**, **Airflow**, and **Horsepower**). It keeps **Boost for the load** (`psrs_w = rlsol / fupsrls_w + pbrints_w`) with a **Target Load (%)** calculator underneath. `fupsrls_w` defaults to **0.1037 %/hPa** when no log is loaded and is automatically extracted from WOT DS1 logs; `pbrints_w` defaults to **0.0 hPa** with a warning that the curve reads low until logged or entered by hand.
 

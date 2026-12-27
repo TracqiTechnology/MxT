@@ -76,11 +76,16 @@ internal fun isAxisOrPointerView(definition: TableDefinition): Boolean {
 
 private val PRESSURE_TOKEN = Regex("""(?<![a-z])(psi|m?bar)(?![a-z])""", RegexOption.IGNORE_CASE)
 
+/** One pressure over another, "bar/bar": a ratio, not a pressure. */
+private val RATIO_UNIT = Regex("""(psi|m?bar|hpa)(_?abs)?\s*/\s*(psi|m?bar|hpa)(_?abs)?""", RegexOption.IGNORE_CASE)
+
 /** The same bytes shown in pressure units: never the map the page writes. */
-internal fun isPressureView(definition: TableDefinition): Boolean =
-    PRESSURE_TOKEN.containsMatchIn("${definition.tableName} ${definition.zAxis.unit}") ||
+internal fun isPressureView(definition: TableDefinition): Boolean {
+    val unit = definition.zAxis.unit.replace(RATIO_UNIT, "")
+    return PRESSURE_TOKEN.containsMatchIn("${definition.tableName} $unit") ||
         Regex("""\((psi|m?bar)\)""", RegexOption.IGNORE_CASE).containsMatchIn(definition.tableDescription) ||
-        definition.zAxis.unit.equals("bar", ignoreCase = true)
+        unit.equals("bar", ignoreCase = true)
+}
 
 /** Whether [title] names the Bosch symbol [symbol]: alone, with a suffix, in brackets or in parentheses. */
 internal fun namesSymbol(title: String, symbol: String): Boolean {

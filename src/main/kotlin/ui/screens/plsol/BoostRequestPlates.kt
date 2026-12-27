@@ -1,5 +1,10 @@
 package ui.screens.plsol
 
+import ui.components.LabelledCheckbox
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.runtime.key
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -60,9 +64,12 @@ private fun RequestPlate(title: String, content: @Composable () -> Unit) {
     }
 }
 
+/** A map the page cannot show, and the way to Setup. */
 @Composable
-private fun Missing(text: String) =
+private fun Missing(text: String, onOpenSetup: () -> Unit) {
     Text(text, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
+    TqLink("Open Setup", onOpenSetup, modifier = Modifier.testTag("plsol-plate-open-setup"))
+}
 
 // ── ME7 / MED9 ────────────────────────────────────────────────────────────
 
@@ -79,6 +86,8 @@ private fun CurveTable(
     Text(label, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
     MapTable(
         map = Map3d(rpm.toTypedArray(), emptyArray(), arrayOf(values.toTypedArray())),
+        // Room for the table's error line under its one row.
+        modifier = Modifier.heightIn(min = 56.dp),
         onCellsCommitted = onCommitted,
         testTagPrefix = tag,
         decimals = 1,
@@ -165,7 +174,12 @@ internal fun LoadRequestRows(state: PlsolUiState, write: BoostRequestWrite, vm: 
 
 /** The knock limit and the ceiling, each in a plate of its own. */
 @Composable
-internal fun LoadRequestPlates(state: PlsolUiState, write: BoostRequestWrite, vm: PlsolViewModel) {
+internal fun LoadRequestPlates(
+    state: PlsolUiState,
+    write: BoostRequestWrite,
+    vm: PlsolViewModel,
+    onOpenSetup: () -> Unit,
+) {
     val view = write.load ?: return
     val inRev = "In ${write.readLabel}"
     view.proposal.knock?.let { knock ->
@@ -182,7 +196,10 @@ internal fun LoadRequestPlates(state: PlsolUiState, write: BoostRequestWrite, vm
             }
         }
     }
-    CeilingPlate(view.file.ceiling, view.proposal.ceiling, inRev, vm)
+    if (view.proposal.knock == null) {
+        (view.file.knock as? Resolved.Unusable)?.let { RequestPlate("Under knock") { Missing(it.reason, onOpenSetup) } }
+    }
+    CeilingPlate(view.file.ceiling, view.proposal.ceiling, inRev, vm, onOpenSetup)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -192,10 +209,12 @@ private fun CeilingPlate(
     proposal: CeilingProposal?,
     inRev: String,
     vm: PlsolViewModel,
+    onOpenSetup: () -> Unit,
 ) {
-    RequestPlate("Boost ceiling · KFLDHBN · pressure ratio by rpm and intake °C") {
+    val name = proposal?.table?.definition?.tableName ?: "KFLDHBN"
+    RequestPlate("Boost ceiling · $name · pressure ratio by rpm and intake °C") {
         if (proposal == null) {
-            Missing((ceiling as? Resolved.Unusable)?.reason ?: "KFLDHBN is not in this definition")
+            Missing((ceiling as? Resolved.Unusable)?.reason ?: "KFLDHBN is not in this definition", onOpenSetup)
             return@RequestPlate
         }
         val table = proposal.table
@@ -207,11 +226,12 @@ private fun CeilingPlate(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(Modifier.width(MAP_WIDTH)) {
+            val width = HEADER_WIDTH + CELL_WIDTH * table.rpm.size
+            Column(Modifier.width(width)) {
                 Text(inRev, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
                 MapTable(map = view(table.ratios), editable = false, testTagPrefix = "plsol-ceiling-original", decimals = 3)
             }
-            Column(Modifier.width(MAP_WIDTH)) {
+            Column(Modifier.width(width)) {
                 Text("Request (Editable)", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
                 MapTable(
                     map = view(proposal.ratios),
@@ -230,7 +250,6 @@ private fun CeilingPlate(
     }
 }
 
-private val MAP_WIDTH = 530.dp
 private val HEADER_WIDTH = 54.dp
 private val CELL_WIDTH = 58.dp
 
@@ -239,7 +258,7 @@ private val CELL_WIDTH = 58.dp
 /** The boost and load limits of one map switch, and the absolute ceiling over all of them. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun Ds1RequestPlates(write: BoostRequestWrite, vm: PlsolViewModel) {
+internal fun Ds1RequestPlates(write: BoostRequestWrite, vm: PlsolViewModel, onOpenSetup: () -> Unit) {
     val view = write.ds1 ?: return
     val inRev = "In ${write.readLabel}"
     if (view.file.switches.isEmpty()) return
@@ -258,9 +277,12 @@ internal fun Ds1RequestPlates(write: BoostRequestWrite, vm: PlsolViewModel) {
     }
     val gasoline = view.proposal.fuels.first { it.fuel == Ds1Fuel.GASOLINE }
     val ethanol = view.proposal.fuels.first { it.fuel == Ds1Fuel.ETHANOL }
-    BoostLimitPlate(view, gasoline, ethanol, inRev, vm)
-    LoadLimitPlate(view, gasoline, ethanol, inRev, vm)
-    CeilingPressurePlate(view, inRev, vm)
+    // A cell editor left open belongs to the map switch it was opened on.
+    key(view.mapSwitch) {
+        BoostLimitPlate(view, gasoline, ethanol, inRev, vm, onOpenSetup)
+        LoadLimitPlate(view, gasoline, ethanol, inRev, vm, onOpenSetup)
+    }
+    CeilingPressurePlate(view, inRev, vm, onOpenSetup)
 }
 
 @Composable
@@ -270,11 +292,12 @@ private fun BoostLimitPlate(
     ethanol: Ds1FuelView,
     inRev: String,
     vm: PlsolViewModel,
+    onOpenSetup: () -> Unit,
 ) {
     RequestPlate("Boost limit · map switch ${view.mapSwitch} · KFVNTUXS") {
         val table = gasoline.boost
         if (table == null) {
-            Missing(view.file.problem(Ds1LimitFile.BOOST, Ds1Fuel.GASOLINE, view.mapSwitch).orEmpty())
+            Missing(view.file.problem(Ds1LimitFile.BOOST, Ds1Fuel.GASOLINE, view.mapSwitch).orEmpty(), onOpenSetup)
             return@RequestPlate
         }
         val fuelsDiffer = ethanol.boost != null &&
@@ -336,11 +359,12 @@ private fun LoadLimitPlate(
     ethanol: Ds1FuelView,
     inRev: String,
     vm: PlsolViewModel,
+    onOpenSetup: () -> Unit,
 ) {
     RequestPlate("Load limit · % · map switch ${view.mapSwitch} · KFRLXTSRN") {
         val table = gasoline.load
         if (table == null) {
-            Missing(view.file.problem(Ds1LimitFile.LOAD, Ds1Fuel.GASOLINE, view.mapSwitch).orEmpty())
+            Missing(view.file.problem(Ds1LimitFile.LOAD, Ds1Fuel.GASOLINE, view.mapSwitch).orEmpty(), onOpenSetup)
             return@RequestPlate
         }
         val other = ethanol.load
@@ -351,7 +375,7 @@ private fun LoadLimitPlate(
             Array(loads.size) { loads[it].toTypedArray() }
         )
         val width = HEADER_WIDTH + CELL_WIDTH * table.rpm.size
-        val capped = TqTheme.colors.bad.copy(alpha = 0.45f)
+        val capped = TqTheme.colors.warnFill
         @Composable
         fun titled(title: String, content: @Composable () -> Unit) = Column(Modifier.width(width)) {
             Text(title, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
@@ -394,12 +418,18 @@ private fun LoadLimitPlate(
 }
 
 @Composable
-private fun CeilingPressurePlate(view: Ds1RequestView, inRev: String, vm: PlsolViewModel) {
+private fun CeilingPressurePlate(
+    view: Ds1RequestView,
+    inRev: String,
+    vm: PlsolViewModel,
+    onOpenSetup: () -> Unit,
+) {
     RequestPlate("Boost ceiling · PVDSRXABS") {
         val ceiling = view.file.ceiling.valueOrNull()
         if (ceiling == null) {
             Missing(
-                (view.file.ceiling as? Resolved.Unusable)?.reason ?: "PVDSRXABS is not in this definition"
+                (view.file.ceiling as? Resolved.Unusable)?.reason ?: "PVDSRXABS is not in this definition",
+                onOpenSetup,
             )
             return@RequestPlate
         }
@@ -410,7 +440,8 @@ private fun CeilingPressurePlate(view: Ds1RequestView, inRev: String, vm: PlsolV
             TqPillField(
                 value = view.ceilingText,
                 onValueChange = vm::enterCeilingPressure,
-                modifier = Modifier.width(128.dp).testTag("plsol-ds1-ceiling"),
+                modifier = Modifier.width(128.dp).testTag("plsol-ds1-ceiling")
+                    .semantics { contentDescription = "PVDSRXABS, mbar abs" },
             )
             Text("mbar abs", style = TqTheme.typography.monoNumbers, color = TqTheme.colors.text3)
             Text(
@@ -441,19 +472,15 @@ internal fun BoostRequestBand(
         onWrite = { vm.requestWrite(target) },
         modifier = Modifier.testTag("plsol-write-band"),
         enabled = write.canWrite,
-        reason = write.refusal,
+        reason = write.refusal ?: "Reading the file".takeIf { write.reading },
         values = bandValues(write),
         status = state.writeStatus,
         controls = {
             write.ds1?.takeIf { it.file.switches.isNotEmpty() }?.let { view ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = view.allSwitches,
-                        onCheckedChange = vm::setAllMapSwitches,
-                        modifier = Modifier.testTag("plsol-all-switches"),
-                    )
-                    Text("All 10 map switches", style = TqTheme.typography.bodySmall, color = colors.text)
-                }
+                LabelledCheckbox(
+                    "All 10 map switches", view.allSwitches, vm::setAllMapSwitches,
+                    Modifier.testTag("plsol-all-switches"),
+                )
             }
             if (write.warnings.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

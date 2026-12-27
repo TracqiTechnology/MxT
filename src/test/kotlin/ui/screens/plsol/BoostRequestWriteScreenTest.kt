@@ -108,7 +108,7 @@ class BoostRequestWriteScreenTest {
 
             val bytes = draft.readBytes()
             assertContentEquals(byteArrayOf(0xCA.toByte(), 0x1B), bytes.copyOfRange(0x1DD02, 0x1DD04))
-            assertContentEquals(byteArrayOf(0x9F.toByte(), 0x17), bytes.copyOfRange(0x1DD44, 0x1DD46))
+            assertContentEquals(byteArrayOf(0x9E.toByte(), 0x17), bytes.copyOfRange(0x1DD44, 0x1DD46))
             // The page reads the draft again and has nothing left to write.
             assertEquals("166.7", text("plsol-ldrxn-inrev-7"))
             writeButton().assertIsNotEnabled()
@@ -223,7 +223,12 @@ class BoostRequestWriteScreenTest {
 
             for (fuel in listOf("Gasoline", "Ethanol")) {
                 val written = ratios(draft, fuel, 3)
-                assertTrue(written.any { row -> row.all { kotlin.math.abs(it - 2400.0 / 1013.0) < 0.001 } }, "$fuel 3")
+                val before = ratios(stock, fuel, 3)
+                assertTrue(written[2].all { kotlin.math.abs(it - 2400.0 / 1013.0) < 0.001 }, "$fuel 3")
+                assertTrue(
+                    written.indices.all { r -> r == 2 || written[r].contentEquals(before[r]) },
+                    "$fuel 3 keeps its other engine speeds"
+                )
                 assertTrue(ratios(stock, fuel, 2).contentDeepEquals(ratios(draft, fuel, 2)), "$fuel 2 is left alone")
             }
 
@@ -309,6 +314,123 @@ class BoostRequestWriteScreenTest {
                     "$name Ethanol takes the typed cell"
                 )
             }
+
+            // A new value goes to both fuels.
+            onNodeWithTag("plsol-ds1-load-root").performScrollTo()
+            editCell("plsol-ds1-load-cell-3-6", "250")
+            clickBandWrite("plsol-write-band")
+            confirm()
+
+            for (fuel in listOf("Gasoline", "Ethanol")) {
+                val load = table(draft, "KFRLXTSRN $fuel 0 ").second.zAxis[3][6]
+                assertTrue(kotlin.math.abs(load - 250.0) < 0.05, "$fuel takes the typed load")
+            }
+        }
+    }
+
+    @Test
+    fun `boost typed in psi is converted to load`() =
+        onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { _ ->
+            // 14.3 psi is 986 mbar: (1999 * 1.016 - 35) * 0.083498 = 166.66 % load, which the file holds as 166.64.
+            editCell("plsol-boost-cell-0-7", "14.3")
+
+            assertEquals("166.6", text("plsol-ldrxn-cell-0-7"))
+        }
+
+    @Test
+    fun `asking for less leaves the knock limit out of the write, and the band names what it writes`() =
+        onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { _ ->
+            editCell("plsol-ldrxn-cell-0-7", "130")
+
+            assertEquals("99", text("plsol-ldrxnzk-cell-0-7"))
+            assertTrue("LDRXN_1_A" in bandText() && "LDRXNZK" !in bandText(), bandText())
+
+            editCell("plsol-ldrxn-cell-0-7", "150")
+            assertTrue("LDRXN · LDRXNZK" in bandText(), bandText())
+        }
+
+    @Test
+    fun `the most boost the logs reached stands under its engine speed`() {
+        val log = File.createTempFile("mxt-wot-", ".csv").apply { deleteOnExit() }
+        log.writeText(
+            listOf(
+                "TIME,nmot,wdkba,pvdks_w,pus_w,rl_w,mshfm_w",
+                "sec.ms,1/min,% DK,hPa,hPa,%,kg/h",
+                "0.0,2980,95.0,1900.0,1000.0,160.0,500.0",
+                "0.1,3020,95.0,1950.0,1000.0,165.0,520.0",
+                "0.2,3500,95.0,2100.0,1000.0,180.0,600.0",
+            ).joinToString("\n") + "\n"
+        )
+        TestCarFixture.unconfined().use { car ->
+            car.openCar(family = EcuPlatform.ME7, bin = bin551m, xdf = xdf551m, openDraft = true)
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                lateinit var vm: PlsolViewModel
+                setContent {
+                    MxTTheme(darkTheme = true) {
+                        car.ProvideKoin {
+                            vm = di.rememberPlsolViewModel()
+                            PlsolScreen(viewModel = vm)
+                        }
+                    }
+                }
+                waitForIdle()
+                click("plsol-unit-mbar")
+
+                vm.loadLogFiles(listOf(log), "Rev. 0")
+                waitUntil(timeoutMillis = 10_000) { vm.uiState.value.loggedWotRpmPoints.isNotEmpty() }
+                waitForIdle()
+
+                assertEquals("950", text("plsol-most-logged-7"))
+                assertEquals("1100", text("plsol-most-logged-8"))
+                assertEquals("", text("plsol-most-logged-6"))
+            }
+        }
+    }
+
+    @Test
+    fun `entries typed over one file are dropped when the file under them changes`() {
+        TestCarFixture.unconfined().use { car ->
+            val draft = car.openCar(family = EcuPlatform.ME7, bin = bin551m, xdf = xdf551m, openDraft = true).draft!!
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen() } } }
+                waitForIdle()
+                editCell("plsol-ldrxn-cell-0-7", "150")
+                writeButton().assertIsEnabled()
+
+                // Another page writes LDRXN: the first engine speed, not the one typed here.
+                // The definition lists these bytes a second time as "(PSI)".
+                fun ldrxn() = car.tables.first { it.first.tableName == "LDRXN_1_A" && "PSI" !in it.first.tableDescription }
+                val (definition, map) = ldrxn()
+                val values = Array(map.zAxis.size) { r -> map.zAxis[r].copyOf() }
+                values[0][0] = 105.0
+                car.binWriter.writeBatchToDraft(listOf(definition to Map3d(map.xAxis, map.yAxis, values)))
+                waitUntil(timeoutMillis = 10_000) { ldrxn().second.zAxis[0][0] in 104.9..105.01 }
+                waitForIdle()
+
+                assertEquals("139", text("plsol-ldrxn-cell-0-7"))
+                writeButton().assertIsNotEnabled()
+                assertTrue(draft.binFile.isFile)
+            }
+        }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a DS1 cell left open does not move to another map switch`() {
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        onBoostRequest(EcuPlatform.MED17, stock, xdf) { _ ->
+            val cell = "plsol-ds1-boost-cell-0-2"
+            onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
+            onNodeWithTag(cell).performClick()
+            waitForIdle()
+            onNodeWithTag(cell).performClick()
+            waitForIdle()
+            onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cell))).performTextReplacement("2400")
+
+            click("plsol-switch-1")
+
+            onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cell))).assertDoesNotExist()
         }
     }
 

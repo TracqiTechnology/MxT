@@ -4,6 +4,7 @@ import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.project.MapAssignment
 import domain.math.map.Map3d
+import domain.model.me7.Me7ProtectionMaps
 import domain.model.calibration.MapSlotResolver
 import domain.model.rlsol.Rlsol
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -30,6 +31,8 @@ class CeilingTable(
     /** `ratios[intake][rpm]` */
     val ratios: List<List<Double>>,
     private val rpmInColumns: Boolean,
+    /** Other ratio tables of the same name, at other addresses. */
+    val others: List<String> = emptyList(),
 ) {
     fun withRatios(updated: List<List<Double>>): Map3d {
         val z = if (rpmInColumns) {
@@ -122,18 +125,20 @@ class LoadRequestFile(
             selectedMaps: Map<String, MapAssignment>,
         ): Resolved<CeilingTable> {
             val assigned = MapSlotResolver.resolve(selectedMaps[CalibrationMapSlot.KFLDHBN.storageKey], tables)
-            val candidates = if (assigned != null) {
-                listOf(assigned)
-            } else {
-                tables.filter { (d, _) -> !isAxisOrPointerView(d) && namesSymbol(d.tableName, "KFLDHBN") }
+            val named = tables.filter { (d, _) -> !isAxisOrPointerView(d) && namesSymbol(d.tableName, "KFLDHBN") }
+            val chosen = assigned
+                ?: Me7ProtectionMaps.resolve(tables, Me7ProtectionMaps.Me7MapSpec.KFLDHBN)
+                ?: named.firstOrNull { !isPressureView(it.first) }
+                ?: named.firstOrNull()
+                ?: return Resolved.Absent
+            val (definition, map) = chosen
+            if (isPressureView(definition) || definition.tableDescription.contains("psi", true)) {
+                return Resolved.Unusable("KFLDHBN is only in pressure units in this definition")
             }
-            if (candidates.isEmpty()) return Resolved.Absent
-            val views = candidates.filterNot { isPressureView(it.first) || it.first.tableDescription.contains("psi", true) }
-            if (views.isEmpty()) return Resolved.Unusable("KFLDHBN is only in pressure units in this definition")
-            if (views.distinctBy { it.first.zAxis.address }.size > 1) {
-                return Resolved.Unusable("KFLDHBN is in this definition at more than one address")
-            }
-            val (definition, map) = views.first()
+            // A 16-bit patch definition lists the 8-bit table as well: the page says which of them it writes.
+            val others = named
+                .filter { !isPressureView(it.first) && it.first.zAxis.address != definition.zAxis.address }
+                .map { it.first.tableName }.distinct()
             if (map.zAxis.size < 2 || map.zAxis[0].size < 2 || map.yAxis.size != map.zAxis.size ||
                 map.xAxis.size != map.zAxis[0].size || map.zAxis.any { row -> row.any { !it.isFinite() || it !in 0.0..8.0 } }
             ) {
@@ -148,7 +153,7 @@ class LoadRequestFile(
             val ratios = intake.indices.map { t ->
                 rpm.indices.map { r -> if (rpmInColumns) map.zAxis[t][r] else map.zAxis[r][t] }
             }
-            return Resolved.Found(CeilingTable(definition, map, rpm, intake, ratios, rpmInColumns))
+            return Resolved.Found(CeilingTable(definition, map, rpm, intake, ratios, rpmInColumns, others))
         }
     }
 }
@@ -270,9 +275,12 @@ object LoadRequestCalculator {
         val primaryChanged = primaryProposal?.changed?.isNotEmpty() == true
         val knockProposal = knock?.let { curve ->
             val raw = curve.rpm.indices.map { i ->
-                edits.knock[curve.rpm[i]]
-                    ?: if (primaryChanged) KNOCK_OF_PRIMARY * interpolate(primary!!.rpm, primaryRaw!!, curve.rpm[i])
-                    else curve.values[i]
+                val rpm = curve.rpm[i]
+                edits.knock[rpm] ?: if (primaryProposal == null) curve.values[i] else knockBeside(
+                    curve.values[i],
+                    before = interpolate(primaryProposal.curve.rpm, primaryProposal.curve.values, rpm),
+                    after = interpolate(primaryProposal.curve.rpm, primaryProposal.values, rpm),
+                )
             }
             curveProposal(curve, raw, storage, conversion) { null }
         }
@@ -287,7 +295,7 @@ object LoadRequestCalculator {
 
         val writes = buildList {
             if (primaryChanged) add(primaryProposal!!.curve.definition to primaryProposal.curve.withValues(primaryProposal.values))
-            if (knockProposal != null && (primaryChanged || knockChanged)) {
+            if (knockProposal != null && knockChanged) {
                 add(knockProposal.curve.definition to knockProposal.curve.withValues(knockProposal.values))
             }
             if (ceilingProposal != null && ceilingProposal.changed.isNotEmpty()) {
@@ -305,6 +313,16 @@ object LoadRequestCalculator {
         } else emptyList()
 
         return LoadRequestProposal(primaryProposal, knockProposal, ceilingProposal, writes, capped, refusal)
+    }
+
+    /**
+     * The knock limit at an engine speed where LDRXN goes from [before] to [after] as stored: 15 % below a raised
+     * request. A lowered request never raises it, and an untouched one leaves the file's value.
+     */
+    private fun knockBeside(file: Double, before: Double, after: Double): Double = when {
+        !differs(after, before) -> file
+        after > before -> KNOCK_OF_PRIMARY * after
+        else -> minOf(file, KNOCK_OF_PRIMARY * after)
     }
 
     private fun curveProposal(

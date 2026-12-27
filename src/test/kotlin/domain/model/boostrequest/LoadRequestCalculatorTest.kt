@@ -52,15 +52,16 @@ class LoadRequestCalculatorTest {
         val proposal = propose(boost(3000.0, 987.0))
 
         assertEquals(166.745, ldrxn(proposal, 3000.0), 0.02)
-        assertEquals(141.733, knock(proposal, 3000.0), 0.02)
+        // 15 % below what LDRXN will hold, raw 7114 = 166.734 %: 141.724 %, stored as raw 6046.
+        assertEquals(141.703, knock(proposal, 3000.0), 0.001)
 
         val written = File.createTempFile("mxt-boost-", ".bin").apply { deleteOnExit() }
         bin.copyTo(written, overwrite = true)
         BinWriter.writeBatch(written, proposal.writes)
         val bytes = written.readBytes()
-        // Raw 7114 and 6047, least significant byte first, at the eighth cell of each curve.
+        // Raw 7114 and 6046, least significant byte first, at the eighth cell of each curve.
         assertContentEquals(byteArrayOf(0xCA.toByte(), 0x1B), bytes.copyOfRange(0x1DD02, 0x1DD04))
-        assertContentEquals(byteArrayOf(0x9F.toByte(), 0x17), bytes.copyOfRange(0x1DD44, 0x1DD46))
+        assertContentEquals(byteArrayOf(0x9E.toByte(), 0x17), bytes.copyOfRange(0x1DD44, 0x1DD46))
         val before = bin.readBytes()
         assertContentEquals(before.copyOfRange(0x1DCF4, 0x1DD02), bytes.copyOfRange(0x1DCF4, 0x1DD02))
         assertContentEquals(before.copyOfRange(0x1DD04, 0x1DD14), bytes.copyOfRange(0x1DD04, 0x1DD14))
@@ -72,6 +73,62 @@ class LoadRequestCalculatorTest {
         val proposal = propose(load(5000.0 to 150.0, 5500.0 to 160.0))
 
         assertEquals(134.3, knock(proposal, 5400.0), 0.03)
+        // LDRXN is 137 at 3500 and 4000 rpm and untouched there.
+        assertEquals(99.002, knock(proposal, 4000.0), 0.001)
+    }
+
+    /** The knock columns whose proposed value is not the file's, by engine speed. */
+    private fun knockChanged(proposal: LoadRequestProposal): List<Double> =
+        proposal.knock!!.let { curve -> curve.changed.sorted().map { curve.curve.rpm[it] } }
+
+    private fun names(proposal: LoadRequestProposal): List<String> = proposal.writes.map { it.first.tableName }
+
+    @Test
+    fun `lowering only the top LDRXN cell lowers only the top knock cell`() {
+        // 0.85 * 110 = 93.5, under the file's 99. At 6100 rpm LDRXN falls from 120.9 to 119.9, and 0.85 of that
+        // is over 99, so the file's value stays.
+        val proposal = propose(load(6700.0 to 110.0))
+
+        assertEquals(listOf(6700.0), knockChanged(proposal))
+        assertEquals(93.5, knock(proposal, 6700.0), 0.03)
+        val written = File.createTempFile("mxt-knock-", ".bin").apply { deleteOnExit() }
+        bin.copyTo(written, overwrite = true)
+        BinWriter.writeBatch(written, proposal.writes)
+        val knockDefinition = proposal.knock!!.curve.definition.zAxis
+        // Sixteen two-byte cells; only the last one may differ.
+        assertContentEquals(
+            bin.readBytes().copyOfRange(knockDefinition.address, knockDefinition.address + 30),
+            written.readBytes().copyOfRange(knockDefinition.address, knockDefinition.address + 30),
+        )
+    }
+
+    @Test
+    fun `lowering the load request never raises the knock limit`() {
+        // 0.85 * 130 = 110.5, over the file's 99.
+        val proposal = propose(load(3000.0 to 130.0))
+
+        assertEquals(99.002, knock(proposal, 3000.0), 0.001)
+        assertEquals(emptyList(), knockChanged(proposal))
+        assertEquals(listOf("LDRXN_1_A"), names(proposal))
+    }
+
+    @Test
+    fun `raising LDRXN at one engine speed moves only that knock cell`() {
+        val proposal = propose(load(3000.0 to 150.0))
+
+        assertEquals(listOf(3000.0), knockChanged(proposal))
+        assertEquals(127.5, knock(proposal, 3000.0), 0.03)
+        assertEquals(listOf("LDRXN_1_A", "LDRXNZK"), names(proposal))
+    }
+
+    @Test
+    fun `LDRXN typed back to the file's value takes the knock proposal with it and leaves typed cells`() {
+        val proposal = propose(load(3000.0 to 139.011).copy(knock = mapOf(4000.0 to 110.0)))
+
+        assertEquals(listOf(4000.0), knockChanged(proposal))
+        assertEquals(110.0, knock(proposal, 4000.0), 0.03)
+        assertEquals(99.002, knock(proposal, 3000.0), 0.001)
+        assertEquals(listOf("LDRXNZK"), names(proposal))
     }
 
     @Test
@@ -114,6 +171,37 @@ class LoadRequestCalculatorTest {
 
         val raised = propose(boost(4000.0, 987.0).copy(ceiling = ceiling))
         assertEquals(emptyList(), raised.cappedRpm)
+    }
+
+    @Test
+    fun `a ratio the map cannot store is refused with what it stores`() {
+        val proposal = propose(LoadRequestEdits(ceiling = mapOf((20.25 to 4000.0) to 4.5)))
+
+        // Eight bits at 1/64: 255 is 3.98.
+        val reason = assertNotNull(proposal.refusal)
+        assertTrue("4000 rpm" in reason && "3.98" in reason, reason)
+    }
+
+    @Test
+    fun `a KFLDHBN in bar over bar is still the ceiling`() {
+        val barOverBar = tables.map { (definition, map) ->
+            if (definition.tableName != "KFLDHBN") definition to map
+            else definition.copy(zAxis = definition.zAxis.copy(unit = "bar/bar")) to map
+        }
+
+        val resolved = LoadRequestFile.resolve(EcuPlatform.ME7, barOverBar, emptyMap(), false)
+
+        assertEquals("KFLDHBN", assertNotNull(resolved.ceiling.valueOrNull()).definition.tableName)
+    }
+
+    @Test
+    fun `beside a 16-bit KFLDHBN the page writes the table the app reads and names the other`() {
+        val both = readTables(File("example/me7/s4/8D0907551M-20190711-kfldhbn16.xdf"), bin)
+
+        val ceiling = assertNotNull(LoadRequestFile.resolve(EcuPlatform.ME7, both, emptyMap(), false).ceiling.valueOrNull())
+
+        assertEquals("KFLDHBN", ceiling.definition.tableName)
+        assertEquals(listOf("KFLDHBN (16bit)"), ceiling.others)
     }
 
     @Test

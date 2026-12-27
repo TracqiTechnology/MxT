@@ -1079,8 +1079,9 @@ Under the chart, **Boost Request** writes the request itself. Type or paste eith
   own KFURL once you type one).
 - **LDRXN · % load** is stored as typed.
 
-`LDRXNZK`, the load allowed under continuous knock, follows 15 % below the proposed `LDRXN` at its own engine
-speeds; a value typed in **Under knock** stays as typed. The rows marked **In Rev. n** are what the file holds, and
+`LDRXNZK`, the load allowed under continuous knock, moves only at its engine speeds where `LDRXN` changes: it
+becomes 15 % below a raised `LDRXN`, and below a lowered one it takes the smaller of that and the file's value, so
+asking for less never raises it. A value typed in **Under knock** stays as typed. The rows marked **In Rev. n** are what the file holds, and
 **Most logged** is the highest boost any full-load sample reached near that engine speed.
 
 The **boost ceiling** `KFLDHBN` is a pressure ratio over engine speed and intake temperature: ratio times ambient
