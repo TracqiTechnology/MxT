@@ -69,6 +69,10 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
             listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM)
         ),
         CalibrationGroup(
+            CalibrationGroupId.AIR_MODEL,
+            listOf(CalibrationStepId.PRESSURE_SENSORS)
+        ),
+        CalibrationGroup(
             CalibrationGroupId.TORQUE_TIMING,
             listOf(CalibrationStepId.TORQUE_TIMING)
         ),
@@ -98,6 +102,7 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
             else "#fueling-krkate--injector-scaling"
         CalibrationStepId.PFI_SHARE -> "#dual-injection-krkate_pfi--krkate_gdi"
         CalibrationStepId.FUEL_TRIM -> "#fuel-trim-rk_w-correction"
+        CalibrationStepId.PRESSURE_SENSORS -> "#pressure-sensors"
         CalibrationStepId.TORQUE_TIMING ->
             if (isTimingView(view)) "#kfzwop-optimal-ignition-timing" else "#kflmiop-loadfill-to-torque"
         CalibrationStepId.SIGNAL_CHAIN -> "#optimizer-med17"

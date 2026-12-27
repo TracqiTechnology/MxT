@@ -216,6 +216,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("Simulate the result") { simulate(calibrated = fitted) }
                     step("open loop") { if (openLoop()) simulate(calibrated = fitted, mixtureMoved = true) }
                     step("feed-forward boost control") { feedForward() }
+                    step("MED17 pressure sensors") { med17PressureSensors() }
 
                     failures.firstOrNull()?.let { first -> failures.drop(1).forEach(first::addSuppressed); throw first }
                     finished = bin()
@@ -945,6 +946,26 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 if (map == "KFTARX") oracle.coldAir(table, before, bin(), limits, Triple(rpm, tans, byHand.toDouble()))
             }
             assertTrue(maps.none(::offered), "$name: every map is written, and the page still offers ${maps.filter(::offered)}")
+        }
+
+        private fun SkikoComposeUiTest.med17PressureSensors() {
+            if (!med17 || pair.label !in setOf("404E stock", "404H stock")) return
+            val analog = pair.label == "404H stock"
+            val words = expectedSensorWords(proof.xdf, analog)
+            val before = bin()
+            openStep(CalibrationStepId.PRESSURE_SENSORS)
+            waitForTag("pressure-sensors-3-bar")
+            assertEquals(!analog, ticked("pressure-sensors-3-bar"))
+            val range = if (analog) 5 else 4
+            press("pressure-sensors-$range-bar")
+            waitForIdle()
+            writeBand("pressure-sensors-write-band", "pressure-sensors-write-band")
+            val after = bin()
+            assertSensorWords(words, before, after)
+            val written = words.map { it.first }
+            val changed = written.first { it.z.raw(before, 0, 0) != it.z.raw(after, 0, 0) }
+            proof.wrote("Pressure sensors", "MED17 pressure sensors", changed, before, after, direction = 0,
+                shares = written - changed)
         }
 
         /** The boost sensor (DSLGRAD, DSLOFS): two points of the data sheet of one with 5 % more or less range. A 5120 BIN stores half. */
