@@ -17,6 +17,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import replay.FuelingBandTestHelpers.isBandWriteEnabled
+import support.GatedDispatchers
+import support.WorkGate
 
 /**
  * A 1.8T whose 62 mm MAF housing is changed for a 70 mm one, through the app: Setup, the MLHFM views and the write
@@ -127,6 +129,77 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
             awaitCell("original", 138.25)
             awaitCell("calculated", 176.229)
         }
+    }
+
+    private fun SkikoComposeUiTest.awaitRefusal(band: String, reason: String) {
+        waitUntil("$band says $reason", timeoutMillis = WAIT_MS) {
+            exists("write-target-reason") && text("write-target-reason") == reason
+        }
+        assertFalse(isBandWriteEnabled(band))
+    }
+
+    @Test
+    fun `while a written MLHFM is read back both loops say so and write nothing, whatever the housing is set to`() {
+        val gate = WorkGate()
+        fixtureDispatchers = GatedDispatchers(gate)
+        val store = tempDir("mxt-store")
+        firstStart(store)
+        val fixture = projectFixture!!
+        val bin = File(tempDir(), "06A906018CG.bin").also { File("example/motronic/06A906018CG.bin").copyTo(it) }
+        fixture.openCar(
+            family = EcuPlatform.MOTRONIC,
+            bin = bin,
+            xdf = File("example/motronic/06A906018CG.xdf"),
+            carName = "1999 TT",
+            openDraft = true,
+        )
+        fixture.selectMap(CalibrationMapSlot.MLHFM, fixture.defs.first { it.tableName == "MLHFM" })
+        val draftBin = fixture.workspace.state.value.openDraft!!.binFile
+        lateinit var written: ByteArray
+
+        app(FakeFileChooser()) {
+            openSection("Setup")
+            waitForTag("setup-maf-housing")
+            pick("setup-maf-housing", "70 mm")
+            closedLoop()
+            waitForTag("maf-housing")
+            pick("maf-housing-in-file", "Stock 62 mm")
+            awaitCell("calculated", 176.229)
+
+            assertTrue(isBandWriteEnabled("cl-write-band"))
+            clickFuelingBandWrite("cl-write-band")
+            waitForTag("cl-write-confirm-yes")
+            gate.holdOnly {
+                onNodeWithTag("cl-write-confirm-yes").performClick()
+                waitForIdle()
+            }
+            written = draftBin.readBytes()
+            assertContentEquals(byteArrayOf(0xc1.toByte(), 0x0b), written.copyOfRange(row128, row128 + 2))
+            awaitRefusal("cl-write-band", "Reading the BIN…")
+
+            openSection("Setup")
+            waitForTag("setup-maf-housing")
+            pick("setup-maf-housing", "Unspecified")
+            closedLoop()
+            awaitRefusal("cl-write-band", "Reading the BIN…")
+            openStep(CalibrationStepId.OPEN_LOOP)
+            awaitRefusal("ol-write-band", "Reading the BIN…")
+
+            openSection("Setup")
+            waitForTag("setup-maf-housing")
+            pick("setup-maf-housing", "76 mm")
+            closedLoop()
+            awaitRefusal("cl-write-band", "Reading the BIN…")
+            assertContentEquals(written, draftBin.readBytes(), "Nothing more was written")
+
+            gate.release()
+            gate.awaitQuiescent()
+            // The curve read is the 70 mm one, 176.125 at row 128; for 76 mm it is that × (76/70)².
+            awaitCell("original", 176.125)
+            awaitCell("calculated", 176.125 * 5776.0 / 4900.0)
+            assertTrue(isBandWriteEnabled("cl-write-band"))
+        }
+        assertContentEquals(written, draftBin.readBytes())
     }
 
     private fun SkikoComposeUiTest.typeHousing(picker: String, diameter: String) {
