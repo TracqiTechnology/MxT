@@ -364,12 +364,38 @@ class PidGainsViewModelTest {
             vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log", hasLogs = true)
             advanceUntilIdle()
             val s = vm.uiState.value
-            assertEquals(PidGainMethod.OPTIMIZER, s.method("KFLDRQ0"))
-            assertEquals(PidGainMethod.OPTIMIZER, s.method("KFLDRQ1"))
-            assertEquals(PidGainMethod.OPTIMIZER, s.method("KFLDRQ2"))
-            assertNotNull(s.suggested("KFLDRQ0"))
-            assertNotNull(s.suggested("KFLDRQ1"))
-            assertNotNull(s.suggested("KFLDRQ2"))
+            val direct = assertNotNull(
+                optimizePidGains(
+                    overshoot.me7FormatValues,
+                    PidGainMap(q0, null),
+                    PidGainMap(q1, null),
+                    PidGainMap(q2, null),
+                    drl, imx, EcuPlatform.MED17
+                )
+            )
+            val cases = listOf(
+                Triple("KFLDRQ0", q0, assertNotNull(direct.suggestedKfldrq0) to (0.75..1.25)),
+                Triple("KFLDRQ1", q1, assertNotNull(direct.suggestedKfldrq1) to (0.75..1.25)),
+                Triple("KFLDRQ2", q2, assertNotNull(direct.suggestedKfldrq2) to (0.75..1.30))
+            )
+            for ((name, orig, expectedAndBounds) in cases) {
+                val (expectedMap, bounds) = expectedAndBounds
+                assertEquals(PidGainMethod.OPTIMIZER, s.method(name))
+                val actual = assertNotNull(s.suggested(name)).zAxis
+                assertEquals(
+                    expectedMap.zAxis.map { it.toList() },
+                    actual.map { it.toList() },
+                    "$name suggestion must match optimizePidGains cell by cell"
+                )
+                for (r in actual.indices) for (c in actual[r].indices) {
+                    val was = orig.zAxis[r][c]; val now = actual[r][c]
+                    if (now == was) continue
+                    assertTrue(
+                        now in (was * bounds.start - 1e-6)..(was * bounds.endInclusive + 1e-6),
+                        "$name[$r][$c] moved from $was to $now (outside $bounds)"
+                    )
+                }
+            }
             vm.close()
         } finally {
             koin.close()
