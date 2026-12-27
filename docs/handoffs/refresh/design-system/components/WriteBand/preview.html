@@ -1,0 +1,46 @@
+<!-- @dsCard group="Workflow" height=740 width=1000 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>WriteBand</title></head>
+<body>
+<div id="root" class="mx-pad mx-stack" style="gap:10px">
+  <div class="mx-kicker">Something to write</div>
+  <div class="mx-band" style="position:static">
+    <span class="mx-band-label">KRKTE</span>
+    <div class="mx-val"><span><span class="mx-kicker" style="display:block">In R2</span><span class="mx-val-was">0.0892</span></span><span class="mx-val-arrow" aria-hidden="true">→</span><span class="mx-val-now">0.0494</span><span class="mx-val-unit">ms/%</span></div>
+    <button class="mx-btn is-primary">Write KRKTE to R3</button>
+  </div>
+  <div class="mx-band" style="position:static">
+    <span class="mx-band-label">rk_w</span>
+    <span class="mx-grow" aria-hidden="true"></span>
+    <span class="mx-status is-small"><span class="mx-dot is-warn"></span>Torque monitor not raised at 2 points</span>
+    <button class="mx-pick">Map switches 0, 2<svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <label class="mx-tick"><input type="checkbox" class="mx-check">All 63 tables</label>
+    <button class="mx-btn is-primary">Write 12 tables to R6</button>
+  </div>
+  <div class="mx-band" style="position:static">
+    <span class="mx-band-label">Next run</span>
+    <div class="mx-val"><span><span class="mx-kicker" style="display:block">Overboost cut</span><span class="mx-val-was">200</span></span><span class="mx-val-arrow" aria-hidden="true">→</span><span class="mx-val-now">570</span><span class="mx-val-unit">mbar</span></div>
+    <span class="mx-stepper" role="group" aria-label="Duty of the next run"><button aria-label="Less duty">−</button><output>50 %</output><button aria-label="More duty">+</button></span>
+    <button class="mx-btn is-primary">Write 50 % run to R6</button>
+  </div>
+  <div class="mx-band" style="position:static">
+    <span class="mx-band-label">KFMIOP · KFMIRL · KFZWOP · KFZW</span>
+    <label class="mx-tick"><input type="checkbox" class="mx-check" id="tm"><b>Torque Monitor</b><span class="mx-m mx-meta" style="font-size:11.5px">KFMIZUOF</span></label>
+    <button class="mx-btn is-primary" id="tt">Write 6 maps to R327</button>
+  </div>
+  <div class="mx-kicker" style="margin-top:10px">Written, other steps waiting: no button</div>
+  <div class="mx-band" style="position:static">
+    <span class="mx-band-label">MLHFM</span>
+  </div>
+  <div class="mx-kicker" style="margin-top:10px">Nothing left to write</div>
+  <div class="mx-band" style="position:static">
+    <span class="mx-band-label">KFLDRQ0 · KFLDRQ1 · KFLDRQ2</span>
+    <button class="mx-btn is-primary">Finish R6</button>
+  </div>
+</div>
+<script>
+document.getElementById('tm').addEventListener('change', function (e) { document.getElementById('tt').textContent = 'Write ' + (e.target.checked ? 7 : 6) + ' maps to R327'; });
+</script>
+</body>
+</html>

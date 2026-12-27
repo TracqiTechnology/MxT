@@ -1,0 +1,988 @@
+<p align="center">
+  <img src="/documentation/images/banner.png" alt="TracQi MxT">
+</p>
+
+<p align="center">
+  <b>Calibrate and optimize Bosch ECUs from the stock BIN and the car's own logs.</b><br>
+  ME7 · MED17 · MED9 · Motronic 3.8x–5.9x
+</p>
+
+<p align="center">
+  <a href="https://opensource.org/licenses/Apache-2.0"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
+  <a href="https://github.com/TracqiTechnology/MxT/releases/latest"><img src="https://img.shields.io/github/v/release/TracqiTechnology/MxT?color=green" alt="Release"></a>
+  <a href="https://github.com/TracqiTechnology/MxT/actions/workflows/release.yml"><img src="https://github.com/TracqiTechnology/MxT/actions/workflows/release.yml/badge.svg?branch=master" alt="Build"></a>
+  <img src="https://img.shields.io/github/downloads/TracqiTechnology/MxT/total?color=brightgreen" alt="Downloads">
+  <img src="https://img.shields.io/badge/Java-17+-orange.svg" alt="Java 17+">
+  <img src="https://img.shields.io/badge/Kotlin-Compose_Desktop-7F52FF.svg" alt="Kotlin">
+  <img src="https://img.shields.io/badge/Platform-macOS_|_Windows_|_Linux-lightgrey.svg" alt="Platform">
+</p>
+
+<p align="center">
+  <a href="#installation">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#the-workflow-step-by-step">The workflow</a> ·
+  <a href="#what-you-get-for-your-ecu">Your ECU</a> ·
+  <a href="#when-something-is-wrong">Help</a> ·
+  <a href="#details">Details</a>
+</p>
+
+MxT keeps a car's stock BIN, definition files, revisions and logs together, and gives you the tools to turn one revision into the next: fueling and injector scaling, MAF correction, torque and load tables, ignition timing and boost control, a log plotter with a virtual dyno, an Optimizer that corrects boost control and the VE model from WOT logs, and a simulator that previews a draft before you flash it.
+
+> [!WARNING]
+> MxT is free software written by some guy on the internet. ***MxT comes with no warranty.*** Use at your own risk.
+>
+> It is a certainty that MxT will produce garbage outputs at some point and you will damage your engine if you do not know what you are doing. MxT is software that *helps* you calibrate your engine. It does not calibrate your engine for you. It is not a replacement for knowledge of how to calibrate an engine. If you send 25 psi into a motor that can handle 15 psi because you didn't read the output, that's between you and your engine builder.
+
+## Installation
+
+Download the latest release [here](https://github.com/TracqiTechnology/MxT/releases/latest). MxT ships as a **native application**, with no Java to install:
+
+| Platform | Format | Notes |
+|----------|--------|-------|
+| **macOS** | `.dmg` | Apple Silicon. On Intel Macs, use the cross-platform JAR with Java 17+. |
+| **Windows** | `.msi` + `.zip` | Double-click the installer or unzip the portable build and run `MxT.exe`. Both bundle their own runtime. |
+| **Linux** | `.deb` + `.tar.gz` | Debian package or portable archive. |
+| **Cross-platform** | `.jar` | Advanced. Requires **Java 17+** already installed. |
+
+> [!NOTE]
+> **Windows:** builds are currently unsigned, so Windows Defender SmartScreen may say *"Windows protected your PC"* on first run. Click **More info → Run anyway**. Do not use the `.jar` unless you know you have Java 17+.
+>
+> **JAR:** the `.jar` needs [Java **17 or newer**](https://www.oracle.com/java/technologies/downloads/). An older install (e.g. Java 8) fails on launch with a bare *"A Java Exception has occurred"* dialog. If in doubt, use the native package for your platform.
+
+## Quick start
+
+You need the car's stock BIN. A definition file for it (XDF, WinOLS KP or A2L) is what lets MxT read and write maps; keep it in the same folder as the BIN and MxT finds it.
+
+1. Open MxT and choose **I Accept the Risk** on first launch.
+2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **R0**, starts draft R1 and opens **Calibration**. If it needs a definition, add one from **Revisions**. Your own file is never changed.
+3. In a tool's logs bar choose **Import logs into R0…**. To record using **Logger**, mark R0 on the car first.
+4. Work through the tools in **Calibration**. Write buttons such as **Write KFMIOP to R1** target the draft.
+5. **Finish R1**, then **Export R1…** to get the BIN to flash. After flashing, choose **Mark R1 flashed** so that new recordings are filed on R1.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="/documentation/images/workflow/start.png" alt="Start screen: the customer list, and Open a BIN, Open a log and Unfiled under Without a customer"><br>
+      <sub>The start screen</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="/documentation/images/workflow/quick-car.png" alt="A car started from a dropped BIN: Calibration open on draft R1, filed under Unfiled"><br>
+      <sub>A moment after dropping a BIN</sub>
+    </td>
+  </tr>
+</table>
+
+Only want to read a log? Drop the log instead, or choose **Open a log**. It opens in the **Plotter** as a car with no BIN; you can import the BIN later from **Revisions**.
+
+Cars started this way are kept under **Unfiled**. Choose **File under a customer…** when one is worth keeping. If MxT cannot tell the ECU family from the file it asks **Which ECU is this?** before it makes the car.
+
+Nothing to hand? The repository has a stock B5 S4 to try: `example/me7/bin/8D0907551M-0002.bin`, its definition `example/me7/xdf/8D0907551M-20190711.xdf` (add it with **Add definition** on the Revisions page) and ME7Logger logs under `example/me7/logs/`.
+
+## The workflow, step by step
+
+### 1. Add a customer and a car
+
+On **Who are you working with?**, choose **Add customer** and enter a name. Tuning your own car? Then you are the customer.
+
+On the customer's page choose **New car**, then **Choose BIN** and pick the stock BIN. MxT reads the part number from the BIN, proposes the ECU family and a profile, and picks up a definition file it finds next to the BIN; **Change** lets you correct any of it. Name the car and choose **Create**.
+
+<img src="/documentation/images/workflow/me7-new-car.png" alt="New car: the stock BIN, the detected ECU profile and the matching XDF">
+
+- **No BIN yet?** Under **Or start without a BIN**, pick the ECU family and name the car. It opens in the Logger so you can record straight away; import the BIN later with **Import BIN** on the Revisions page.
+- **MED17** cars carry a calibration strategy, **Dyno Spectrum DS1** or **OEM Bosch (experimental)**. MxT takes it from the definitions when they say; otherwise you choose. See [Choosing a calibration strategy](documentation/med17-calibration-guide.md#choosing-a-calibration-strategy).
+
+The car opens on **Revisions**: its definition files at the top, then **R0**, the locked copy of the stock BIN.
+
+### 2. Put logs on the revision
+
+A log belongs to the revision that was on the car when it was recorded. That is how each tool knows which BIN the logs describe.
+
+On **Revisions**, click the log count in the R0 row, then **Import logs into R0…** and pick your files. MxT reads ME7Logger, MxT Logger, Dyno Spectrum DS1 and Zeitronix logs. To record instead, use **Logger**: it saves each recording to the revision marked **On the car**. Choose **Mark on the car** on R0 if you are about to record on the stock BIN.
+
+<img src="/documentation/images/workflow/me7-logs.png" alt="R0 logs: three imported ME7Logger logs, each with Plot and Details">
+
+**Plot** opens a log in the Plotter. **Details** shows what MxT read from the log's header and which tools use it.
+
+### 3. Read the logs in the Plotter
+
+**Plotter** shows every pull in the car's logs. Tick the pulls to compare on the left; filter them by gear, or keep **Good pulls only**.
+
+<img src="/documentation/images/workflow/me7-plotter.png" alt="Plotter: pulls on the left, the dyno readout and three panes of traces">
+
+- **Pulls**, **Sets** and **Full log** change what you compare: single pulls; sets of logs, such as one set per revision, averaged and compared against a baseline; or whole logs over time.
+- **Dyno**, **Boost**, **Fueling** and **Ignition** are ready-made views. Traces with different ranges get their own pane, so each one stays readable.
+- **Channels** lists every channel in the logs. Filter by symbol, name, unit or category, tick a channel, and choose the pane and axis it goes on.
+
+  <img src="/documentation/images/workflow/me7-plotter-channels.png" alt="Plotter with the Channels list open, showing where a channel can be added">
+
+- The readout chip (for example *Wheel · Uncorrected · Imperial*) opens **Dyno setup**: vehicle, tyres and gearing, and smoothing, saved with the car.
+- **EXPORT** offers **Export summary CSV** and **Export chart PNG**. **+ Add CSV…** plots a log that is not filed on the car.
+
+<a id="closed-loop-mlhfm"></a><a id="open-loop"></a>
+
+### 4. Calibrate into a draft
+
+Open **Calibration** and choose **Create draft from R0**. The bar across the top turns to **R1 DRAFT · From R0**: R1 is a copy of R0 that the tools write into. One draft is open at a time.
+
+**Calibration** holds the tools for this car's ECU, in the order to work through them. *Calibrate primary fueling first.* Everything downstream depends on it. Each tab is explained step by step in the guide for your ECU: [ME7](/documentation/me7-calibration-guide.md), [MED17](documentation/med17-calibration-guide.md), [MED9](technical/med9/med9-tuning-workflow.md) or [Motronic](technical/motronic/motronic-tuning-workflow.md).
+
+<img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP calculator on a draft, with the Write KFMIOP to R1 button">
+
+Check the result before writing. For example, **Write KFMIOP to R1** asks you to confirm the torque-table change. MxT stages the write, validates it and commits it in one step; *Written successfully* appears beside the button when it is done.
+
+Tools that read logs show a logs bar, for example *3 logs from R0*, with **Change logs**, **Import logs into R0…** and **Reload**. A draft made from R0 defaults to R0's logs, the logs recorded on the BIN you are correcting.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="/documentation/images/workflow/me7-closed-loop.png" alt="ME7 Closed Loop: MAF voltage derivatives from the three logs on R0"><br>
+      <sub><b>ME7 · Closed Loop.</b> MAF voltage derivatives from R0's logs</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="/documentation/images/workflow/med17-calibration.png" alt="MED17 KFLMIOP loaded from the 404E stock BIN on draft R1"><br>
+      <sub><b>MED17 · KFLMIOP.</b> Torque table from the 404E stock BIN on draft R1</sub>
+    </td>
+  </tr>
+</table>
+
+On ME7, the chip in the draft bar shows the BIN's checksums, for example **CS 68/68 OK** on the 551M. MxT recalculates them on each write to a supported ME7 BIN; if they are ever wrong, **Fix CS** repairs them. For MED17, MED9 and Motronic, MxT does not update checksums: let your flashing tool correct them.
+
+### 5. Optimize from WOT logs
+
+**Optimizer** reads the revision's wide-open-throttle pulls and finds where the chain from torque request to boost breaks. **Signal chain** shows each link and marks the one to **Fix first**.
+
+<img src="/documentation/images/workflow/me7-optimizer.png" alt="Optimizer: the signal chain with PLSOL marked Fix first">
+
+**Boost Control** puts the current KFLDRL and KFLDIMX next to the suggested ones; **VE Model** shows KFPBRK corrections on supported ECUs with a mapped VE model. Write what you accept into the draft. **Pulls** lists every pull the analysis used and how each one was judged.
+
+Work in passes. Address the first flagged link, then finish, flash and collect fresh logs before evaluating the next correction. [How the Optimizer works](#how-the-optimizer-works) has the algorithm.
+
+### 6. Preview the draft in the Simulator
+
+**Simulate** (Beta) calibrates an engine model from the car's logs, then runs the same pull on the base revision and on the draft. **CALIBRATION DIFF** lists the maps you changed; the tabs compare **Boost & Load**, **Fueling & Trims**, **Virtual Dyno** and **Timing & Knock Risk**.
+
+<img src="/documentation/images/workflow/me7-simulate.png" alt="Simulator: base R0 against draft R1 with the calibration diff and simulated traces">
+
+It is an approximate preview. **Plant Fit** says how well the model matches the logs. Always verify with real logs after flashing.
+
+### 7. Finish, flash, log again
+
+Choose **Finish R1** and name the revision. It is frozen from then on, and the next draft starts from it. On ME7 the dialog shows the checksum state before you confirm.
+
+<img src="/documentation/images/workflow/me7-finish.png" alt="Finish R1: name the revision; ME7 checksums valid">
+
+**Export R1…** saves a copy of the BIN to flash with your own tool. Once it is on the car, choose **Mark R1 flashed**, so that the Logger files new logs on R1. Then **Create draft from R1** to start another pass.
+
+<img src="/documentation/images/workflow/me7-revisions.png" alt="Revisions: R1 finished from R0, with R0 still locked">
+
+## How MxT keeps your work
+
+| Term | What it is |
+|---|---|
+| **Customer** | Who the work is for. Cars are grouped under a customer by ECU family. |
+| **Car** | One ECU: its stock BIN, definition files, setup, revisions and logs. |
+| **Definitions** | The XDF, KP or A2L files, registered once for the car. Each revision uses one of them. |
+| **Revision** | A BIN that is frozen. **R0** is the stock BIN; every later revision names the one it came from. |
+| **Draft** | The one revision you are writing. It becomes a revision when you finish it. |
+| **Logs** | Filed on the revision they were recorded on. Recordings made before the car had a BIN appear under Car logs in Revisions. |
+
+MxT works on copies. Your BIN is copied into the car and checked against the original, and R0 is read-only. Deleting a car removes it from MxT and leaves your own files alone.
+
+Back up the project store and any definition files it references outside that folder.
+
+| System | Folder |
+|---|---|
+| macOS | `~/Library/Application Support/MxT` |
+| Windows | `%APPDATA%\MxT` |
+| Linux | `~/.local/share/mxt` (or `$XDG_DATA_HOME/mxt`) |
+
+Each car is a folder under `cars/` holding `car.json`, `revisions/R0.bin`, `revisions/R1.bin` and so on, each revision's logs in `revisions/R<n>/logs/`, and `draft/`.
+
+**Coming from an older MxT?** Each car carries its own ECU family, files and setup. The first time the new version starts, your previous BIN, definitions and settings become a car under a customer named **You**.
+
+## What you get for your ECU
+
+Each ECU family has its own Calibration and Tools tabs. The table lists supported workflows.
+
+| | ME7 | MED17 | MED9 | Motronic 3.8x–5.9x |
+|---|---|---|---|---|
+| **Status** | Stable | Beta | Alpha | Alpha |
+| **Calibration** | Fueling · Closed Loop · Open Loop · PLSOL · KFMIOP · KFMIRL · KFZWOP · KFZW · KFVPDKSD/E · WDKUGDN · LDRPID · Limits & MAP | Fueling · Dual Injection · Fuel Trim · PLSOL · KFLMIOP · KFLMIRL · KFZWOP · KFZW · LDRPID | Fueling · Closed Loop · Open Loop · PLSOL · KFMIOP · KFMIRL · KFZWOP · KFZW · KFVPDKLD · WDKUGDN · LDRPID | Fueling · Closed Loop · Open Loop · KFMDOPT · KFZWOPT · KFZW · KFTLWS · LDRPID |
+| **Optimizer** | Yes | Yes | Yes | Not yet |
+| **Simulate** | Yes | Yes | Yes | Not yet |
+| **Tools** | Axis Rescaler · A2L → ECU Generator · RAM Sniffer | Axis Rescaler · A2L → ECU Generator | Axis Rescaler · A2L → ECU Generator · A2L → XDF Generator · RAM Sniffer | Axis Rescaler · RAM Sniffer |
+| **Logs** | ME7Logger · MxT Logger · Zeitronix | Dyno Spectrum (DS1) · MxT Logger | ME7Logger · MxT Logger · Zeitronix | ME7Logger · MxT Logger · Zeitronix |
+| **Checksums** | Updated on every write | Not updated by MxT | Not updated by MxT | Not updated by MxT |
+| **Guide** | [ME7 Calibration Guide](/documentation/me7-calibration-guide.md) | [MED17 Calibration Guide](documentation/med17-calibration-guide.md) | [MED9 Tuning Workflow](technical/med9/med9-tuning-workflow.md) | [Motronic Tuning Workflow](technical/motronic/motronic-tuning-workflow.md) |
+
+Variant coverage depends on the available definitions. For MED17, [Dyno Spectrum DS1 is the supported workflow and OEM Bosch is experimental](documentation/med17-calibration-guide.md#choosing-a-calibration-strategy). Bundled profiles are included for the Audi B5 S4/RS4 2.7T, B5/B6 A4 1.8T, Audi TT 1.8T, VW Golf/Jetta 1.8T (ME7), Audi RS3/TTRS 2.5T TFSI (MED17), VW/Audi 1.8T AGU (Motronic), and VW Golf GTI 2.0 TFSI (MED9).
+
+On Motronic, the rail still shows **Optimizer** and **Simulate**, which are outside its supported workflow.
+
+On MED9, **Closed Loop** and **Open Loop** open but say that no correction can be calculated: they correct a voltage-based MLHFM, and the MED9 MAF is period-based.
+
+[Platform Differences](#platform-differences) compares the four ECU families map by map, and the [tool catalog](#tool-catalog) describes each tab.
+
+## So, Do I Actually Need This?
+
+MxT has two major workflows, **Calibration** and **Optimization**, and who needs each is different.
+
+**Optimizer: yes, you probably need it.** The Optimizer analyzes WOT logs and corrects your boost control (KFLDRL/KFLDIMX) and volumetric efficiency model (KFPBRK) so that actual pressure tracks requested pressure and actual load tracks requested load. This is useful at **any power level**: even a completely stock K03 car benefits from having an accurate VE model and properly linearized wastegate duty cycle. If your car runs a supported Bosch ECU and you datalog, the Optimizer can improve your tune.
+
+**Calibration: only if you've changed hardware.** The Calibration tools (fueling, MAF scaling, torque/load tables, ignition timing, throttle transition) are for engines where the base maps no longer match reality, typically because you've upgraded turbos, injectors, MAF housings, or increased the MAP sensor limit.
+
+For detailed hardware reference charts, turbo compressor maps, and "how much calibration do I need?" guidance, see your platform's guide:
+- **ME7:** [ME7 Hardware Reference](/documentation/me7-calibration-guide.md#do-i-need-calibration-me7-hardware-reference): turbo airflow charts, MAF limits, load/HP tables, and KKK compressor maps for K03 through RS2
+- **MED17:** [MED17 Hardware Reference](documentation/med17-calibration-guide.md#do-i-need-calibration-med17-hardware-reference): 2.5T-specific thresholds and aftermarket turbo context
+- **Motronic:** [Motronic Tuning Workflow](technical/motronic/motronic-tuning-workflow.md): Alpha. What each tab does on Motronic, MLHFM correction, and which tools are not validated for ms/rev load
+- **MED9:** [MED9 Tuning Workflow](technical/med9/med9-tuning-workflow.md): Alpha. What each tab does on MED9, KRKATE and injector scaling, and which tabs refuse
+
+Before you change a map, read [How ME7 Actually Works](#how-me7-actually-works-read-this-first). Everything revolves around requested load, and no hardware adds power until the tune requests more of it.
+
+## The rest of the car's rail
+
+### Logger
+
+**Logger** records from the car into the revision marked **On the car**. On a car with no BIN yet, recordings are kept as **Car logs**.
+
+1. Open the **Connection** tab and pick the **Logger Mode**: the **ME7Logger.exe** wrapper (Windows), or MxT's own protocols, KWP2000 over K-line and UDS over CAN, which are Alpha.
+2. Choose the files and the port the mode asks for, then **Connect**.
+3. Pick what to record on the **Variables** tab.
+4. **Start Logging**. **Live Data** shows current values and **Chart** plots them; **Stop** saves the recording.
+
+<img src="/documentation/images/workflow/me7-logger.png" alt="Logger recording into R0, with live values">
+
+Mark the flashed revision from **Revisions** before recording. When a recording is saved the Logger lists the pulls it found and offers to plot them. [Data Logger](#data-logger) has the setup in full.
+
+### Tools
+
+The **Tools** rail item contains **Axis Rescaler** (move a pasted map onto new axes), **A2L → ECU Generator** (ME7Logger `.ecu` and `.cfg` files from a DAMOS A2L), **A2L → XDF Generator** (an XDF from a MED9.1 A2L) and **RAM Sniffer** (find RAM variable addresses in an unknown BIN). Which of them a car shows depends on its ECU family.
+
+### Setup
+
+**Setup** is the car's configuration: its files, its profile, and which definition each tool uses.
+
+- **Load Files** shows the car's BIN and its XDF, A2L and WinOLS KP files.
+- **Quick Setup** applies the map and log-header assignments bundled in a profile.
+- **Map Definitions** lists each map a tool needs and the definition assigned to it. Many XDFs define the same map several times in different units. ***Pay attention to the units!*** Picking the wrong one is the most common setup mistake, and MxT cannot save you from it. [Unit assumptions](#unit-assumptions) lists what MxT expects.
+- **Log Headers** maps MxT's signals to the column names in your logs. Dyno Spectrum (DS1) logs are detected automatically and need no header setup.
+
+**Calibration**, **Optimizer** and **Simulate** require a BIN and a loaded definition. Assign any missing map in **Setup** before using the affected calculator.
+
+## Feature Maturity & Bug Reporting
+
+MxT uses a three-tier stability system. The app displays badges on affected features so you always know what you're working with.
+
+| Tier | Badge | What's in it | What it means |
+|------|-------|-------------|---------------|
+| **Stable** | none | ME7 calibration path | Battle-tested by the community for years. Hundreds of write-readback tests. The math is validated. |
+| **Beta** | Yellow `BETA` | MED17 calibration, Simulate, and single tabs such as ME7 Limits & MAP | Functional and actively used. Edge cases are still being discovered. |
+| **Alpha** | Red `ALPHA` | Data Logger, RAM Sniffer, A2L generators, Motronic 3/5, MED9 | Compiles, mostly works, actively seeking testers. Use these features but verify outputs independently. |
+
+**Found a bug?** Use **Help → Report Issue...** in the app. It copies diagnostic info to your clipboard and opens the [issue tracker](https://github.com/TracqiTechnology/MxT/issues). You can also file issues directly on GitHub using the bug report, feature request, or calibration data templates.
+
+## When something is wrong
+
+| You see | What to do |
+|---|---|
+| **Calibration**, **Optimizer** and **Simulate** are greyed out | Load the BIN and a definition in **Setup**, or add the definition from **Revisions**. |
+| *No logs in R0 yet* | Choose **Import logs into R0…** or **Open Logger** in the same bar. |
+| A tool says it reads none of the revision's logs | The logs are of a kind that tool does not read. The message names the kinds it does. |
+| *No revision is marked as on the car* in the Logger | Open **Revisions** and choose **Mark on the car** on the revision that is flashed. |
+| **CS … bad** in the draft bar (ME7) | Choose **Fix CS**. |
+| *ME7 checksums NOT auto-updated* | MxT could not update this image's checksums and says why. Run ME7Sum on the exported BIN before flashing. |
+| A map shows values that make no sense | Check its definition and units in **Setup → Map Definitions**. |
+| Windows says *"Windows protected your PC"* | **More info → Run anyway**. Builds are unsigned for now. |
+| *"A Java Exception has occurred"* when starting the `.jar` | Your Java is older than 17. Use the native package instead. |
+
+Anything else: **Help → Report Issue...**, or the [issue tracker](https://github.com/TracqiTechnology/MxT/issues).
+
+## Details
+
+The reference behind the guide above. Each section opens on a click.
+
+### How ME7 Actually Works (Read This First)
+
+<details>
+<summary>The signal chain from pedal to boost, and why hardware alone adds no power</summary>
+
+Everything in ME7 revolves around requested load (or cylinder fill). Understand this and everything else makes sense. Skip it and you'll spend weeks chasing symptoms.
+
+* Read [Engine load](https://s4wiki.com/wiki/Load)
+
+Here's the signal chain: the driver pushes the accelerator pedal, which makes a torque request. That torque request gets mapped to a load request. ME7 then calculates how much pressure (boost) is required to achieve that load — and that calculation depends heavily on hardware (engine, turbo, intercooler) and weather (cold, dry air is denser than hot, humid air). Tuning ME7 means calibrating the various maps so this model accurately reflects *your* hardware in *your* conditions. If the model is wrong, ME7 knows something doesn't add up and protects the engine by pulling power at various levels of intervention.
+
+Here's the part people miss: **no amount of hardware modifications will increase power if actual load already equals or exceeds requested load.** Bigger turbo, bigger intercooler, better exhaust — none of it matters if the ECU is already capping output. ME7 uses interventions to *decrease* actual load to match the request. You must calibrate the tune to *request more load* before you'll see more power.
+
+MxT provides the calculations that let you get airflow, pressure, and load measurements right — so the model works instead of fighting you.
+
+</details>
+
+### How MED17 Works (Same Idea, Modern Execution)
+
+<details>
+<summary>What changes from ME7: an adaptive VE model, dual injection and DS1 logs</summary>
+
+MED17 follows the same torque-based architecture as ME7 — torque request → load request → pressure target → boost control. The driver model, torque monitoring, and intervention logic are conceptually identical. The differences are in the details: MED17 uses an adaptive volumetric efficiency model instead of the static KFURL/KFPBRK maps, it has dual injection (port + direct) with separate injector characterization for each bank, and the logging ecosystem is Dyno Spectrum (DS1) instead of ME7Logger.
+
+If you understand ME7's signal chain, you understand MED17's. The map names change (KFMIOP → KFLMIOP, KFMIRL → KFLMIRL), the log signal names change (`pvdks_w` → `psrg_w`, `pssol_w` → `pvds_w`), but the physics doesn't.
+
+</details>
+
+### How Motronic 3/5 Works (ME7's Predecessor)
+
+<details>
+<summary>No MAP sensor, load in ms/rev, FGAT0 and KHFM</summary>
+
+Motronic 3.8x–5.9x uses the same torque-based architecture as ME7 — torque request → load request → boost control — but with one critical difference: **there is no MAP sensor**. Engine load is inferred entirely from the MAF sensor and expressed in **ms/rev** (injection on-time), not percentage. Every map axis that says "load" on ME7 says "ms/rev" on Motronic.
+
+The MAF linearization curve (MLHFM) is 256 points instead of ME7's 512. The fuel constant is FGAT0, a dimensionless multiplier scaled by ×128 — when you swap injectors, you multiply FGAT0 by (old_flow / new_flow). The companion constant KHFM converts airflow (kg/h) into the ms/rev load unit; changing injectors or MAF housing requires recalculating KHFM as well, because it shifts the load axis of every map in the ECU.
+
+Fuel correction works as on ME7: the Closed Loop and Open Loop tabs correct the MAF linearization curve (MLHFM), here its 256 points, and write MLHFM back to the BIN.
+
+Boost control uses load-based maps (KFLDP/KFLDS/KFLDTV in ms/rev) instead of pressure-based maps (KFLDRL in mbar). The torque model is one-directional: KFMDOPT maps RPM × load to torque in Nm, but there is no inverse map (no KFMIRL equivalent). Ignition timing uses KFZWOPT and KFZW — same concept as ME7, different map names.
+
+Motronic runs on a C166 16-bit processor and logs via K-line serial using ME7Logger `.ecu` files. The RAM Sniffer and the Logger support Motronic binaries natively.
+
+</details>
+
+### How MED9 Works (Direct Injection ME7)
+
+<details>
+<summary>Direct injection, a period-based MAF, KRKATE and fuel-quality map sets</summary>
+
+MED9 shares ME7's torque-based architecture and most of its map names — KFMIOP, KFMIRL, KFZW, KFPBRK all work the same way. The critical difference is **direct injection only**: Bosch HDEV injectors firing directly into the combustion chamber at 50–110 bar rail pressure from a mechanically-driven high-pressure fuel pump (HPFP).
+
+The MAF sensor is **period/frequency-based** (MSHFMTPH, µs → kg/h) rather than voltage-based. MxT's Closed Loop and Open Loop tabs correct a voltage-based MLHFM, so on MED9 they say that no correction can be calculated or written.
+
+The fuel constant is KRKATE (ms/%, same physics as KRKTE but with fuel pressure correction). Unlike port injection where rail pressure is fixed by a vacuum-referenced regulator, DI injector flow varies with HPFP rail pressure — the HPFP is the critical constraint for power scaling on K04 and larger turbo builds.
+
+Some MED9.1 software versions provide multiple KFZW/KFZW2 ignition map sets selected by **VKKRAQU** (VariantenKriteriumKraftstoffqualität), the long-coding fuel-quality selector used for regional octane grades. Map counts and suffixes depend on the software version; these are fuel-quality variants, not simply extra knock-management maps. LDRXN variants can also depend on gearbox coding. The contributor to [issue #108](https://github.com/TracqiTechnology/MxT/issues/108) reports LDRXN_A_1/2/3 for manual gearboxes and LDRXN_A_0/4/5 for DSG/Multitronic on the described variants; verify the selection logic against the specific ECU software before applying that mapping elsewhere.
+
+The [MED9.1 Multimap Tool](https://github.com/EliasTuning/MED9.1-Multimap-Tool) uses the VKKRAQU map selection mechanism for runtime switching and requires adaptation to the target binary. MxT does not currently install that patch; selecting calibration maps in MxT does not change the ECU's runtime switching logic.
+
+The throttle transition map is KFVPDKLD (same concept as ME7's KFVPDKSD). The static VE model (KFURL/KFPBRK) works like ME7's, not MED17's adaptive model.
+
+MED9 runs on a **Motorola MPC562 (PowerPC 32-bit, Big-Endian)** with a 2 MB BIN (vs ME7's 512 KB–1 MB). Logging uses KWP2000 over K-line (same physical connection as ME7) or CAN/CCP depending on the variant.
+
+</details>
+
+### Platform Differences
+
+<details>
+<summary>ME7, MED17, Motronic 3/5 and MED9 compared, map by map</summary>
+
+The physics doesn't change between platforms. The ECU's opinion about how to manage it does.
+
+| Feature | ME7 | MED17 | Motronic 3/5 | MED9 |
+|---------|-----|-------|--------------|------|
+| **Injection** | Port only | Dual (port + direct). Two KRKTEs, two TVUBs. Split ratio varies across the map. | Port only | Direct only (Bosch HDEV, 50–110 bar HPFP) |
+| **Air Metering** | MAF voltage (MLHFM, 512 pts, V → kg/h) | Pressure-based. Adaptive VE model (`fupsrl_w`) — no MAF to calibrate. | MAF voltage (MLHFM, 256 pts, V → kg/h) | MAF period (MSHFMTPH, µs → kg/h) |
+| **Fuel Constant** | KRKTE (ms/%) | Dual KRKTE (port + direct, ms/%) | FGAT0 (dimensionless × 128) + KHFM (MAF-to-load constant) | KRKATE (ms/%); the Injector Scaling sub-tab applies the rail-pressure correction |
+| **MAF Scaling** | MLHFM linearization via Closed Loop + Open Loop | N/A — adaptive VE handles air metering | MLHFM linearization (same tools, 256-pt curve) | Period-based (MSHFMTPH) — no Closed/Open Loop correction in MxT yet |
+| **VE Model** | KFURL / KFPBRK (static). Recalibrate by hand or Optimizer. | Adaptive (`fupsrls_w` / `pbrint_w`). ECU adjusts continuously. | Static, no MAP sensor — load inferred entirely from MAF | Static (KFURL / KFPBRK), same as ME7 |
+| **Torque Tables** | KFMIOP / KFMIRL (load ↔ torque, %) | KFLMIOP / KFLMIRL (same math). DS1 auto-detects scalar mode. | KFMDOPT (torque at optimum timing, Nm). One-directional — no inverse map. | KFMIOP / KFMIRL (same as ME7) |
+| **Ignition Timing** | KFZWOP + KFZW/2 (single map set) | KFZWOP + KFZW/2. DS1 multi-switch: up to 6 fuel-blend maps. | KFZWOPT + KFZW (same concept, different names) | KFZWOP + software-dependent KFZW/KFZW2 sets; supported MED9.1 versions select fuel-quality variants via VKKRAQU |
+| **Throttle Model** | KFVPDKSD + WDKUGDN (throttle body choke) | Internal — not calibratable here | N/A — no throttle transition map | KFVPDKLD (same concept as KFVPDKSD) |
+| **Boost Control** | KFLDRL / KFLDIMX (pressure-based, mbar) | Same maps, same PID algorithm | KFLDP / KFLDS / KFLDTV (load-based, ms/rev) | KFLDRL / KFLDIMX (same as ME7) |
+| **Fuel Trim** | Closed Loop (narrowband O2 + trims) / Open Loop (wideband) → correct MLHFM | `rk_w` STFT/LTFT → correct base fuel mass map | Closed Loop / Open Loop → correct MLHFM (same tools, 256-pt curve) | Not available in MxT for MED9 (no MLHFM) |
+| **Log Format** | ME7Logger CSV (K-line serial) | Dyno Spectrum (DS1) CSV. MxT adapter translates automatically. | ME7Logger CSV (K-line serial) | ME7Logger CSV or MxT Logger CSV (K-line KWP2000) |
+| **Optimizer** | 3-phase: boost → VE (KFPBRK) → intervention. MAF saturation detection + MAP auto-classification. | 3-phase: boost → VE (adaptive validation) → intervention. Persistent errors → mechanical issue. | Not supported yet: no Motronic optimizer chain (no MAP sensor, load in ms/rev). | 3-phase: boost → VE (KFPBRK) → intervention. Same as ME7. |
+| **Architecture** | C166 16-bit, 512 KB–1 MB BIN | TriCore 32-bit, large BIN | C166 16-bit | MPC562 (PowerPC 32-bit BE), 2 MB BIN |
+
+A car shows only the tabs that apply to its ECU family. MxT detects the family from the stock BIN when you create the car (**+ New car**), and you can correct it there.
+
+</details>
+
+### Tool Catalog
+
+<details>
+<summary>Every Calibration tab, the ECU families that have it and what it is for</summary>
+
+If you've modified engine hardware, the base maps in your BIN no longer match reality. This is where things get real. Calibrate in order: start from the stock BIN (R0), create a draft and work through each tab.
+
+*It is critical that you calibrate primary fueling first.* This is not a suggestion. This is not a "best practice." If you skip this, everything downstream is built on a lie.
+
+For step-by-step instructions, screenshots, and algorithm descriptions, see the platform-specific calibration guides:
+- **[ME7 Calibration Guide](/documentation/me7-calibration-guide.md)**: B5 S4 2.7T, 1.8T platforms
+- **[MED17 Calibration Guide](documentation/med17-calibration-guide.md)**: RS3/TTRS 2.5T, EA855 EVO platforms
+- **[Motronic Tuning Workflow](technical/motronic/motronic-tuning-workflow.md)**: Alpha. 1.8T AGU and Motronic 3.8x–5.9x platforms
+- **[MED9 Tuning Workflow](technical/med9/med9-tuning-workflow.md)**: Alpha. Golf GTI 2.0 TFSI and MED9.x platforms
+
+| Tab | ECU families | Description |
+|------|:--------:|-------------|
+| [**Fueling**](/documentation/me7-calibration-guide.md#fueling-krkte--injector-scaling) | All | Calculate the injector constant and dead time from first principles. The foundation for everything else. The fuel constant differs by family: see [Platform Differences](#platform-differences). |
+| **[Dual Injection](documentation/med17-calibration-guide.md#fueling-dual-injection--krkte_pfi--krkte_gdi)** | MED17 | Port and direct injector scaling (KRKATE_PFI, KRKATE_GDI, TVUB) and fuel split calculator. Two banks of injectors means two banks of math. |
+| **[Fuel Trim](documentation/med17-calibration-guide.md#fuel-trim-rk_w-correction)** | MED17 | Correct the base fuel mass map from DS1 STFT/LTFT logs. MED17's equivalent of Closed Loop MLHFM: same idea, different correction target. |
+| **[Closed Loop MLHFM](/documentation/me7-calibration-guide.md#closed-loop-mlhfm)** | ME7, Motronic, MED9 | MAF linearization correction via narrowband O2 + fuel trims at part-throttle. On MED9 the tab opens but calculates nothing: its MAF is period-based. |
+| **[Open Loop MLHFM](/documentation/me7-calibration-guide.md#open-loop-mlhfm)** | ME7, Motronic, MED9 | MAF linearization correction via wideband O2 at WOT. On MED9 the tab opens but calculates nothing. |
+| **[PLSOL](/documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion)** | ME7, MED17, MED9 | Pressure ↔ load ↔ airflow ↔ horsepower sanity check calculator, with a WOT log overlay: actual data points from the revision's logs on the chart, and automatic KFURL auto-fill (ME7) or `fupsrls_w` extraction (MED17). |
+| **[KFMIOP / KFLMIOP](/documentation/me7-calibration-guide.md#kfmiop-loadfill-to-torque)** | All | Rescale the optimum torque table for a new MAP sensor limit. On MED17 with DS1, auto-detects scalar mode and switches to single-value rescaling. Named KFMDOPT on Motronic. |
+| **[KFMIRL / KFLMIRL](/documentation/me7-calibration-guide.md#kfmirl-torque-request-to-loadfill-request)** | ME7, MED17, MED9 | Invert KFMIOP to produce the torque-to-load lookup table. DS1 scalar mode rescales KFMIRL along its own load axis to the target max load. Motronic has no inverse map. |
+| **[KFZWOP](/documentation/me7-calibration-guide.md#kfzwop-optimal-ignition-timing)** | All | Extrapolate optimal ignition timing to the new load range. Check the output: extrapolation doesn't know about detonation. You do. Named KFZWOPT on Motronic. |
+| **[KFZW/2](/documentation/me7-calibration-guide.md#kfzw2-ignition-timing)** | All | Extrapolate ignition timing to the new load range. On MED17 with DS1, supports multi-switch mode with up to 6 fuel-blend maps (Gasoline 0/1/2, Ethanol 0/1/2) and rescales them all simultaneously. |
+| **[KFVPDKSD](/documentation/me7-calibration-guide.md#kfvpdksd-throttle-transition)** | ME7, MED9 | Calculate throttle-to-boost handoff pressure ratios from logged data. Named KFVPDKLD on MED9. |
+| **[WDKUGDN](/documentation/me7-calibration-guide.md#wdkugdn-throttle-body-choke-point)** | ME7, MED9, Motronic | Calculate throttle body choke point from displacement. **Not** an alpha-N map; that's BGSRM's job. The tab is labelled KFTLWS on Motronic. |
+| **[Alpha-N Diagnostic](/documentation/me7-calibration-guide.md#alpha-n-calibration--diagnostic-tool)** | ME7 | A sub-tab of WDKUGDN. Compare MAF vs throttle-model airflow and identify which VE maps need calibrating. Classifies error as additive, multiplicative, or RPM-dependent. |
+| **[LDRPID](/documentation/me7-calibration-guide.md#ldrpid-feed-forward-pid)** | All | Generate feed-forward PID linearization (KFLDRL/KFLDIMX) from WOT logs. One of the highest-value calibrations you can do, stock or modified. |
+| **[Limits & MAP](/documentation/me7-calibration-guide.md#limits--map-beta)** | ME7 | Beta. MAP sensor linearization (DSLGRAD / DSLOFS, with 5120 mode for 3 to 5 bar sensors), boost limits and protection, and WOT fueling tables. Cross-check the result in your editor and on low-boost logs before full-boost pulls. |
+
+</details>
+
+### Unit assumptions
+
+<details>
+<summary>The units MxT expects from each map definition</summary>
+
+In **Setup → Map Definitions** you tell MxT what definition you want to use for *all* fields, unless a profile has already assigned them. This is necessary because many XDF files have multiple definitions for the same map using different units. ***Pay attention to the units!*** Seriously — picking the wrong unit definition is the single most common setup mistake, and MxT cannot save you from it.
+
+MxT makes the following assumptions about units:
+
+* KRKTE - ms/%
+* MLHFM - kg/h
+* KFMIOP - %
+* KFMIRL - %
+* KFZWOP - grad KW
+* KFZW - grad KW
+* KFVPDKSD - unitless
+* WDKUGDN - %
+* KFWDKMSN - %
+* KFLDRL - %
+* KFLDIMX - %
+* KFPBRK - unitless (multiplier)
+* KFPBRKNW - unitless (multiplier)
+* KFPRG - hPa
+
+**MED17 unit assumptions:**
+
+* KRKTE (Port) - ms/%
+* KRKTE (Direct) - ms/%
+* TVUB (Port) - ms
+* KFLMIOP - %
+* KFLMIRL - %
+* KFZWOP - grad KW
+* KFZW - grad KW
+* KFLDRL - %
+* KFLDIMX - %
+
+The definition picker filters as you type. A profile made for another ECU family is refused: the car carries its ECU.
+
+<img src="/documentation/images/configuration.png" alt="Setup: the car's files, Quick Setup and the map definitions" width="800">
+
+</details>
+
+### Log Headers
+
+<details>
+<summary>ME7Logger header names, and how Dyno Spectrum (DS1) signals map to them</summary>
+
+Some tools can parse logs automatically to suggest calibrations. The catch: there are often many names for the same logged parameter, and MxT can't guess which one you're using.
+
+You *must* define the headers for the parameters that the log parser uses in **Setup → Log Headers**. A bundled profile sets them for you.
+
+#### MED17 Log Headers (Dyno Spectrum / DS1)
+
+MED17 cars typically use Dyno Spectrum (DS1) for logging. The signal names differ from ME7Logger:
+
+| Parameter | DS1 Header | ME7 Equivalent | Description |
+|-----------|-------------------|----------------|-------------|
+| RPM | `nmot_w` | `nmot` | Engine speed |
+| Throttle Plate Angle | `wdkba` | `wdkba` | Throttle position (degrees) |
+| Wastegate Duty Cycle | `tvldste_w` | `ldtvm` | Final WGDC output (%) |
+| Barometric Pressure | `pu_w` | `pus_w` | Ambient barometric pressure (mbar) |
+| Absolute Pressure | `psrg_w` | `pvdks_w` | Actual absolute manifold pressure (mbar) |
+| Requested Pressure | `pvds_w` | `pssol_w` | ECU's requested manifold pressure (mbar) |
+| Requested Load | `rlsol_w` | `rlsol_w` | ECU's requested load (%) |
+| Engine Load | `rl_w` | `rl_w` | Actual measured engine load (%) |
+| Live VE | `fupsrls_w` | — | Live volumetric efficiency (MED17 only) |
+| Gear | `gangi` | `gangi` | Current gear |
+
+MxT detects DS1 logs and matches these names from the CSV headers by itself. No log header setup is needed for them.
+
+<img src="/documentation/images/med17/configuration_med17.png" alt="Setup on a MED17 car" width="800">
+
+</details>
+
+### XDF Format Support
+
+MxT implements the **full** TunerPro XDF format. This means any ECU binary that has a valid XDF file can be loaded — the parser is not limited to the B5 S4 MBox format. We reverse-engineered every field, every flag, every stride mode. The XDF spec is not publicly documented, so we had to figure it out the hard way.
+
+<details>
+<summary>Supported ECUs and supported XDF features</summary>
+
+#### Supported ECUs
+
+| ECU | Application | Notes |
+|-----|-------------|-------|
+| **ME7 MBox (8D0907551M)** | Audi B5 S4 2.7T | Primary supported ECU — example XDF included |
+| **ME7 ABox** | Audi B5 S4 2.7T | Same engine family, compatible maps |
+| **ME7 RS4 (8D0907551R)** | Audi B5 RS4 2.7T | Higher boost maps; same VE model |
+| **ME7 1.8T (A4/TT/Golf)** | Various 1.8T platforms | Same ME7 software generation; maps compatible |
+| **ME7.1** | Later Audi/VW platforms | Compatible when XDF is available |
+| **MED17.1.62 (8S0907404x)** | Audi RS3 / TTRS 2.5T TFSI (EA855 EVO) | Full support — dual injection, DS1 logs |
+| **MED17.1 (4.0T)** | Audi RS6/RS7/S6/S7 4.0T TFSI | Compatible when XDF is available |
+| **MED17.1 (5.2 V10)** | Audi R8 / Lamborghini Huracán 5.2 V10 | Compatible when XDF is available |
+| **Motronic 3.8x–5.9x** | VW/Audi 1.8T (AGU, AEB, etc.) | Alpha — C166 16-bit, MAF-based (256-pt MLHFM), load in ms/rev, FGAT0/KHFM fueling, K-line logging |
+| **MED9.x** | VW Golf GTI 2.0 TFSI, Audi A4 2.0 TFSI, SEAT Leon 2.0 TFSI | Alpha — MPC562 (PowerPC 32-bit BE), 2 MB BIN, direct injection (HDEV), period-based MAF, KRKATE fueling, KWP2000/K-line logging |
+
+XDF files for many of these can be found at [files.s4wiki.com/defs/](https://files.s4wiki.com/defs/) and the [Nefarious Motorsports forums](http://nefariousmotorsports.com/forum).
+
+#### Supported XDF Features
+
+| Feature | Support | Notes |
+|---------|---------|-------|
+| `XDFHEADER` BASEOFFSET | Full | Applied to all addresses at parse time |
+| `DEFAULTS` (lsbfirst, signed, float, datasizeinbits) | Full | Inherited as fallbacks when per-axis values are absent |
+| `CATEGORY` name map | Full | Available for future UI filtering |
+| `CATEGORYMEM` table grouping | Full | Category indices stored per-table |
+| `XDFTABLE` (1-D, 2-D, 3-D maps) | Full | All axis combinations supported |
+| `XDFCONSTANT` (scalar values) | Full | |
+| 8/16/32-bit integer data (signed / unsigned) | Full | |
+| 32-bit IEEE-754 float data | Full | |
+| Little-endian byte order | Full | Default for all ME7 ECUs |
+| Big-endian byte order | Full | Per-axis via `mmedtypeflags` bit 1 or `DEFAULTS lsbfirst="0"` |
+| `mmedmajorstridebits` row stride / padding | Full | Negative = virtual axis (LABEL values used) |
+| `mmedminorstridebits` element padding | Full | Interleaved data layouts |
+| Column-major data layout (`mmedtypeflags` bit 2) | Full | Automatically transposed to row-major |
+| Virtual / shared axes (negative stride) | Full | Falls back to `LABEL` breakpoint values |
+| `LABEL` axis breakpoint values | Full | Used when axis has no binary address |
+| `<decimalpl>` display precision | Parsed | Stored in `AxisDefinition.decimalPl` |
+| `<min>` / `<max>` range hints | Parsed | Stored in `AxisDefinition.min/max` |
+| `XDFPATCH` code patches | Not supported | No byte-patch UI |
+| `XDFFLAG` bitfields | Not supported | No bitfield editor UI |
+| `DALINK` / `uniqueid` cross-references | Not needed | All standard ME7 XDFs use `uniqueid="0x0"` |
+
+</details>
+
+#### Write-Back (Equation Inversion)
+
+<details>
+<summary>How values are converted back to raw integers when MxT writes a map</summary>
+
+When MxT writes a corrected map back to the binary, it analytically inverts the XDF's forward equation to convert engineering-unit values back to raw integers. No GraalVM round-trip, no numerical solver — just algebra:
+
+| Forward Equation | Inverse Applied |
+|-----------------|----------------|
+| `A * X` | `X / A` |
+| `A * X + B` | `(X - B) / A` |
+| `A * X - B` | `(X + B) / A` |
+| `X * A` | `X / A` |
+| `X + B` | `X - B` |
+| `X - B` | `X + B` |
+| `X / A` | `X * A` |
+| Anything else | `X` (pass-through — safe for identity equations) |
+
+These cover every equation form produced by the Bosch ME7 TunerPro translators for standard map types.
+
+</details>
+
+### WinOLS Support (KP + CSV)
+
+MxT imports WinOLS CSV exports and supported `.kp` map-pack layouts. KP coverage depends on the record layout and encoding; recognizing the file container alone does not guarantee that every map can be imported.
+
+**An XDF file, WinOLS CSV export, or KP file is sufficient for binary reading and writing.** Any combination works — MxT merges definitions with priority: XDF > CSV > KP.
+
+<details>
+<summary>What KP files are, how MxT merges them, address verification and known limitations</summary>
+
+#### What KP files are
+
+WinOLS `.kp` files (EVC GmbH — https://www.evc.de) are **proprietary binary containers**, NOT XML. The format is:
+
+```
+[WinOLS binary header]   — WinOLS proprietary metadata
+[Embedded ZIP archive]   — standard DEFLATE
+  └── intern             — proprietary binary record database
+```
+
+MxT reverse-engineered the binary record layout and can extract map names, addresses, dimensions, scaling factors, units, and axis addresses from each record.
+
+#### How it works
+
+When you add a KP file to a car (on **Revisions** with **Add definition**, in **Setup → Load Files**, or with `WinOLS → Open KP File...` in the menu bar):
+
+1. MxT parses the KP binary and extracts **full map definitions** — name, address, dimensions (cols×rows), scaling factor, units, bit width, and axis addresses
+2. These definitions are merged into BinParser alongside any XDF or CSV definitions
+3. When you open a map selection dialog (e.g. *Select KFPBRK*), MxT:
+   - Shows a **badge** with KP-derived dimensions, units, scaling, and address
+   - **Auto-pre-selects** the definition whose address matches the KP address
+   - Marks the matched definition with a **KP badge** in the list
+
+If no XDF is loaded, KP definitions alone are sufficient to read and write maps in the BIN file.
+
+#### Address verification
+
+KP AR addresses and XDF addresses match perfectly for the `8D0907551M` ECU:
+
+| Map | KP address | XDF address |
+|-----|-----------|------------|
+| KFPBRK | `0x1E3B0` | `0x1E3B0` |
+| MLHFM | `0x13974` | `0x13974` |
+| KFMIRL | `0x14A1C` | `0x14A1C` |
+| KRKTE | `0x1EB44` | `0x1EB44` |
+| KFKHFM | `0x10CCE` | `0x10CCE` |
+
+#### Known limitations
+
+The WinOLS binary format is proprietary with no public specification. Our reverse-engineering covers the core fields (name, address, dimensions, scaling, units, axes) but has these caveats:
+
+- **Legacy scale discrepancy:** Some records in the legacy ME7 reader differ from the CSV reference by a factor of two. Those scales need verification against a matching definition; successful byte readback does not establish correct physical units.
+- **Legacy encoding:** The original ME7 heuristic reader assumes little-endian storage and derives signedness from the scale sign. The counted v2 reader instead preserves explicit map/axis widths, byte order, signedness, scale, and offset.
+- **Counted v2 coverage:** The contributed D915C N46A510 pack yields 10,123 unique address hints and 8,451 full definitions. Unsupported axis modes (including ordinal axes with no physical breakpoints), mirrored/reciprocal data, and conflicting same-name definitions are not promoted to editable maps. Other layouts are not claimed as supported.
+- **Coverage:** ~90 maps with addresses vs. ~393 in a typical XDF. KP definitions fill gaps when combined with XDF/CSV, or work standalone for the maps they cover.
+
+KP files available from https://files.s4wiki.com/defs/ can be used alongside the XDF files from the same source.
+
+</details>
+
+#### KP vs XDF vs CSV coverage
+
+<details>
+<summary>What each definition source provides</summary>
+
+| | XDF | KP | CSV |
+|-|-----|-----|-----|
+| Map definitions | ~393 | ~90 with address | ~90 |
+| Dimensions (cols×rows) | Full | Full | Full |
+| Scaling factors | Full | Full | Full |
+| Axis addresses | Full | Full | Full |
+| Units | Full | Full | Full |
+| Bit width | Full | Derived | Full |
+| Byte order | Full | Explicit in counted v2; assumed LE in legacy reader | Full |
+| Use case | Primary source | Standalone or gap-fill | Standalone or gap-fill |
+
+</details>
+
+### How the Optimizer works
+
+<details>
+<summary>The three phases, sensor saturation detection and how to iterate</summary>
+
+The Optimizer is where MxT goes from "useful calculator" to "how did we live without this."
+
+It's a suggestion engine that analyzes WOT (Wide Open Throttle) logs and recommends corrections to the boost control and volumetric efficiency maps so that **actual pressure tracks pssol** (requested pressure) and **actual load tracks LDRXN** (maximum specified load).
+
+The core philosophy is that ME7's internal physical model — converting between pressure and load via KFURL and KFPBRK — is mathematically sound. If the base maps are calibrated correctly, the ECU's requested values should match reality (barring mechanical limitations such as turbo overspooling, knock limiting, boost leaks, etc.). When there is a discrepancy, the Optimizer identifies exactly *where* the error is and suggests specific map changes to fix it. The model works — you just have to give it the right numbers.
+
+The Optimizer operates in three phases. Each one builds on the last — don't skip ahead.
+
+#### Phase 1: Boost Control (pssol vs. pvdks_w → KFLDRL / KFLDIMX)
+
+Before load can be accurate, the turbo must hit the pressure the ECU is requesting. If `pvdks_w` (actual pressure) does not equal `pssol_w` (requested pressure), the wastegate pre-control (KFLDRL / KFLDIMX) needs adjustment.
+
+**Algorithm:**
+
+1. Filter WOT data (throttle angle ≥ minimum threshold, default 80°)
+2. For each RPM breakpoint in KFLDRL, find log rows where the PID successfully matched actual boost to requested boost (within the MAP tolerance, default ±30 mbar)
+3. At those stable-boost data points, capture the average WGDC (`ldtvm`) the ECU was actually outputting
+4. Suggest replacing each KFLDRL cell with that observed WGDC
+5. Derive KFLDIMX by multiplying the suggested KFLDRL values by (1 + overhead%), default 108%, giving the PID room to operate
+
+**Interpretation:** "At 4000 RPM, you requested 2200 mbar. To hit that, the ECU ultimately used 65% WGDC. The suggested KFLDRL at 4000 RPM is 65%."
+
+#### Phase 2: VE Model (rl vs. rlsol → KFPBRK corrections)
+
+Once Phase 1 is complete (actual pressure tracks pssol), the Optimizer evaluates whether the load is correct. If your MAF is properly scaled but actual load (`rl_w`) consistently misses requested load (`rlsol_w`), the ECU's mathematical conversion between pressure and load needs adjustment via KFPBRK.
+
+**Algorithm:**
+
+1. Prerequisite: Only analyze data points where boost is on-target (`|pvdks_w − pssol_w| ≤ tolerance`)
+2. At each RPM breakpoint, compute the load ratio: `requestedLoad / actualLoad`
+3. Multiply the current KFPBRK cell values by this ratio to produce the suggested KFPBRK
+
+**Interpretation:** A ratio of 1.05 means the ECU needs to request 5% more pressure to achieve the target load — KFPBRK is scaled up by 5% at that RPM.
+
+MED17 does not use KFPBRK — it has an adaptive volumetric efficiency model (`fupsrls_w`). Phase 2 on MED17 still analyzes the load ratio but focuses on validating that the adaptive model is converging correctly. If the load ratio is persistently off, it typically points to a mechanical issue (boost leak, wastegate, turbo limitation) rather than a map that needs editing.
+
+#### Phase 3: Intervention Check (Torque Limiters)
+
+Sometimes LDRXN won't be reached because a torque monitor or intervention is secretly capping the request before it ever reaches the boost controller. These are the invisible walls that make you think your boost control is broken when it's actually working perfectly — it's just being told to target less than you think.
+
+**Algorithm:**
+
+1. Compare `rlsol_w` (the final load request) against the configured LDRXN target
+2. If `rlsol_w < LDRXN × 0.95` during WOT, flag **Torque Intervention Detected**
+3. If `pvdks_w` consistently falls more than 50 mbar below `pssol_w`, flag a **Boost Target Not Reached** warning
+
+#### Sensor Voltage Saturation Detection (ME7)
+
+All ME7 analog sensors output 0–5 V. When a tuned engine pushes a sensor beyond its measurement range, the voltage clips and the ECU can no longer see the real value. The Optimizer detects this automatically and warns you — because garbage in, garbage out.
+
+| Sensor | Log Signal | What Saturates | Stock Max | Upgrade Path |
+|--------|-----------|----------------|-----------|--------------|
+| **MAF (HFM5)** | `uhfm_w` | Airflow exceeds MLHFM top voltage bin | ~4.96 V (~370 g/s) | Rescale MLHFM for larger MAF housing |
+| **MAP (3-bar)** | `pvdks_w` | Boost exceeds sensor ceiling | ~2550 mbar | Upgrade to 4-bar MAP sensor |
+| **MAP (4-bar)** | `pvdks_w` | Boost exceeds sensor ceiling | ~3500 mbar | Upgrade to 5-bar MAP sensor |
+| **MAP (5-bar)** | `pvdks_w` | Boost exceeds sensor ceiling | ~4500 mbar | 6-bar or dual-sensor setup |
+
+When any sensor is saturated, the Optimizer marks solver suggestions at affected operating points as potentially unreliable. A warning banner explains which solvers are affected and why. Include `uhfm_w` (MAF voltage) in your ME7Logger configuration for full saturation detection.
+
+#### Usage
+
+The Optimizer is designed for iterative use. Rome wasn't built in one WOT pull.
+
+1. **First pass:** Fix boost control (Phase 1). Write the suggested KFLDRL and KFLDIMX, then take new logs.
+2. **Second pass:** With boost on-target, fix the VE model (Phase 2). Write the suggested KFPBRK, then take new logs.
+3. **Verify:** On the final pass, both pressure and load charts should show tight tracking between requested and actual values. Warnings should be clear.
+
+If the maps are calibrated correctly, `pssol` should match `pvdks_w` and `rlsol` should match `rl_w` — the ECU's physical model just works. That's the whole point.
+
+For the map definitions and log headers the Optimizer needs (assigned in **Setup**), step-by-step usage, result interpretation, and platform-specific signal names, see the calibration guides:
+- **[ME7 Optimizer](/documentation/me7-calibration-guide.md#optimizer)** — ME7Logger signal names, KFPBRK corrections, MAF voltage saturation
+- **[MED17 Optimizer](documentation/med17-calibration-guide.md#optimizer-med17)** — DS1 signal names, adaptive VE model validation
+
+</details>
+
+### Data Logger
+
+<details>
+<summary>ME7Logger setup, live data, charts, offline logs and the native protocols</summary>
+
+A built-in data logger that replaces external tools like VisualME7Logger. Connect to your ECU, log data in real time, and view results, all without leaving MxT. It is the **Logger** item of a car's rail, and each recording is saved to the revision marked **On the car** (or to the car, as **Car logs**, while it has no BIN).
+
+<img src="/documentation/images/tools/logger_connection.png" alt="Data Logger — Connection Tab" width="800">
+
+#### Setup
+
+1. Open the car and choose **Logger**
+2. In the **Connection** tab, configure:
+   - **ME7Logger.exe** — path to `ME7Logger.exe` (the same binary used by VisualME7Logger)
+   - **COM Port** — serial port connected to your ECU (e.g., `COM3`)
+   - **.ecu File** — `.ecu` characteristics file for your ECU (generate one with the A2L → ECU Generator below, or use a community `.ecu` file)
+   - **.cfg File** — `.cfg` log configuration specifying which variables to log
+3. Click **Connect** to validate the configuration, pick what to log on the **Variables** tab, then **Start Logging**. **Stop** ends the recording and saves it
+
+#### Live Data
+
+The **Live Data** tab displays a real-time table of all logged variables with their current values, aliases, and units. Values update on every sample from the ECU.
+
+#### Charts
+
+The **Chart** tab provides real-time line charts with two view modes, controlled by a toggle at the top:
+
+- **Combined** (default) — All signals overlaid on a single chart. Signals are grouped by unit and assigned to left or right Y axes, so variables with different scales (e.g., RPM vs. %) are readable simultaneously. A color-coded legend identifies each signal.
+- **Individual** — Each signal gets its own dedicated chart with proper X/Y axes, grid lines, and tick labels. Scrollable when logging many variables.
+
+Both views show time on the X axis (seconds) with automatically scaled tick intervals.
+
+#### Loading Existing Logs
+
+You don't need a live ECU connection to use the charts. Click **Open Log File** under **Offline Log Viewer** in the Connection tab to open any ME7Logger CSV file. The data populates the Live Data and Chart tabs for offline analysis.
+
+#### Exporting
+
+Click **Export CSV** to save the current session in ME7Logger-compatible CSV format. The exported file can be opened in MxT, VisualME7Logger, or any spreadsheet application.
+
+#### Dev Mode
+
+Press **Ctrl+Shift+D** on the Data Logger screen to activate demo mode. This replays bundled log fixtures through the charting system at ~20 samples/second — useful for exploring the UI without an ECU connection. Press again to stop; the session auto-saves to your Desktop.
+
+#### Native Protocol Support (Alpha)
+
+In addition to wrapping ME7Logger.exe, the Data Logger includes built-in diagnostic protocol implementations:
+
+| Protocol | Standard | ECU Targets | Adapter |
+|----------|----------|-------------|---------|
+| **KWP2000 (K-Line)** | ISO 14230 | ME7, Motronic, MED9 | K-Line serial adapter (e.g., Ross-Tech HEX-COM) |
+| **UDS (CAN)** | ISO 14229 | MED17 | SLCAN (USB-to-CAN) or PCAN adapter |
+
+These protocols allow native logging without ME7Logger.exe — useful on macOS/Linux where ME7Logger is unavailable, or for MED17 ECUs that ME7Logger doesn't support.
+
+> **Note:** Native protocol support is **ALPHA**. The ME7Logger.exe wrapper remains the recommended path for ME7 users on Windows.
+
+</details>
+
+### RAM Sniffer
+
+<details>
+<summary>Find RAM variable addresses in an unknown BIN from a known reference</summary>
+
+The RAM Sniffer discovers RAM variable addresses in unknown ECU binaries using byte-pattern signatures from a known reference. If you have a DAMOS file or `.ecu` file for one ECU variant, the sniffer can locate the same variables in a different variant's binary — even when the addresses have moved.
+
+<img src="/documentation/images/tools/ram_sniffer.png" alt="RAM Sniffer in Tools" width="800">
+
+#### Workflow
+
+1. Open a car and choose **Tools → RAM Sniffer**
+2. Select the **Platform** of the target ECU
+3. **Load Reference** (a DAMOS `.dam`, an `.ecu` or an A2L file) and **Load Ref BIN/HEX**
+4. Click **Build Signatures**: the sniffer builds a signature database from instruction patterns surrounding each known RAM address
+5. **Load Target BIN**
+6. Click **Sniff**: the sniffer searches for matching instruction patterns and resolves relocated addresses
+7. Review results, filter by **Min confidence**, and **Save .ecu + .cfg**
+
+#### Supported Platforms
+
+| Platform | Architecture | Address Width |
+|----------|-------------|--------------|
+| Motronic 3.8x–5.9x | C166/C167 (16-bit) | 2 bytes |
+| ME7 | C166/C167 (16-bit) | 2 bytes |
+| MED9 | MPC562 (PowerPC 32-bit BE) | 4 bytes |
+| MED17 | TriCore (32-bit) | 4 bytes |
+
+#### Confidence Scoring
+
+Each discovered address is ranked by match quality. Results with multiple agreeing signature matches score higher than single-match results. Use **Min confidence** (All, >60%, >90%) to hide low-quality matches.
+
+#### Export
+
+The sniffer generates `.ecu` and `.cfg` files compatible with ME7Logger and the built-in Data Logger. Load the exported files directly into the Logger's Connection tab.
+
+> **Note:** RAM Sniffer is **ALPHA**. Verify discovered addresses against known-good references before using them for live ECU logging.
+
+The RAM Sniffer tab is shown on ME7, MED9 and Motronic cars.
+
+</details>
+
+### A2L → ECU Generator
+
+<details>
+<summary>ME7Logger .ecu and .cfg files from a DAMOS A2L</summary>
+
+Convert DAMOS A2L files into ME7Logger-compatible `.ecu` and `.cfg` files. If you have a DAMOS export for your ECU, this tool generates the logging configuration files automatically — no manual editing required.
+
+<img src="/documentation/images/tools/a2l_generator.png" alt="A2L → ECU Generator" width="800">
+
+#### Usage
+
+1. Open a car and choose **Tools → A2L → ECU Generator**
+2. Click **Load A2L** and select your DAMOS `.a2l` file
+3. The parser extracts all loggable signals (typically 9,000–14,000+ entries) and displays them in a searchable table
+4. Review and edit the metadata fields:
+   - **Part Number** — ECU part number (e.g., `06F 906 056 S`)
+   - **SW Number** — Software version identifier
+   - **Engine ID** — Engine description (e.g., `2.0L TFSI`)
+5. Click **Save .ecu + .cfg** to generate both files
+
+#### What Gets Generated
+
+**`.ecu` file** — Complete ECU characteristics file containing every loggable variable with:
+- RAM address, data size, bitmask
+- Scaling formula (factor + offset, or inverse scaling)
+- Human-readable alias (44 well-known signals auto-aliased)
+- Unit and description from the A2L source
+
+**`.cfg` file** — Ready-to-use log configuration with:
+- Reference to the generated `.ecu` file
+- **Basic Variables** preset — 18 essential tuning signals (engine speed, load, MAF, boost, fuel trims, ignition, temperatures)
+- **LDRPID Variables** preset — 13 boost control signals for PID tuning
+
+#### Signal Browser
+
+The table shows all parsed entries with columns for Name, Alias, Address, Size, Unit, Factor, and Description. Use the search field to filter by any column — useful for finding specific signals in ECUs with thousands of variables.
+
+#### Conversion Math
+
+The generator handles two conversion types from A2L rational function coefficients:
+
+- **Linear** (most signals): `Value = Factor × raw - Offset`
+- **Inverse** (~25 signals): `Value = Factor / (raw - Offset)` — used for temperature sensors and similar non-linear conversions
+
+For technical details on the A2L parsing pipeline and conversion formulas, see [A2L → ECU Pipeline](/technical/a2l-ecu-pipeline.md).
+
+The A2L → ECU Generator tab is shown on ME7, MED17 and MED9 cars.
+
+</details>
+
+### A2L → XDF Generator
+
+<details>
+<summary>A TunerPro-compatible XDF from a MED9.1 A2L</summary>
+
+Generate a TunerPro-compatible XDF calibration file from the CHARACTERISTIC blocks of a MED9.1 A2L. The tab is shown on MED9 cars.
+
+<img src="/documentation/images/med9/tools_xdf_generator_med9.png" alt="A2L to XDF Generator in MED9 Tools" width="800">
+
+1. Load the A2L for the car in **Setup → Load Files → A2L Calibration File (MED9)**
+2. Open **Tools → A2L → XDF Generator**. It shows how many scalar values (VALUE), 1D curves (CURVE) and 2D maps (MAP) it will write
+3. Click **Generate & Save XDF** and choose where to save it
+
+The XDF is written for the MED9 MPC562: PowerPC Big-Endian, `BASEOFFSET = 0`. VAL_BLK and ASCII characteristics are not supported.
+
+> **Note:** A2L → XDF Generator is **ALPHA**.
+
+</details>
+
+### Axis Rescaler
+
+<details>
+<summary>Move a map onto new axis breakpoints</summary>
+
+<img src="/documentation/images/tools/axis_rescaler.png" alt="Axis Rescaler in Tools" width="800">
+
+Rescale any map onto new axes, for example when a load axis has to reach further than the stock one. It works on pasted data and needs no BIN.
+
+1. Open a car and choose **Tools → Axis Rescaler**
+2. Set the input **Rows** and **Cols**, then paste the map, or use **Paste Complete TSV Map** to paste a map with its axes in one go
+3. Set the output dimensions and edit or paste the output X and Y axes
+4. Choose the interpolation, **Bilinear (default)** or **Monotone cubic**, and click **Rescale**
+5. **Copy to Clipboard** copies the result with its axes
+
+Exact source intersections are copied unchanged. Cells outside the source range hold the nearest edge value by default, which is what the ECU itself used there. **Extrapolate linearly** extends them from the two outermost source breakpoints instead, bounded to the source map's value range unless **Cap to source min/max** is unchecked. Either way they are starting guesses, not calibrated values: review them before raising load or rpm.
+
+</details>
+
+### AI Agent MCP Server & Headless CLI
+
+<details>
+<summary>Agent integrations and headless commands</summary>
+
+MxT includes a zero-dependency **Model Context Protocol (MCP)** server over stdio JSON-RPC 2.0 and an upgraded headless CLI sharing the same `MxTAgentEngine` — giving Claude Desktop, Cursor, Antigravity, VS Code, or scripts direct access to local project cars/drafts, ME7 & MED17 calibrators, the Virtual Dyno, multi-log Aggregate Sets, and the 50 Hz closed-loop plant simulator with draft-only write safety and `BinWriter` round-trip validation.
+
+- **Launch MCP server:** `MxT --mcp` (packaged app), `bin/mxt-mcp`, or `./gradlew -q --console=plain mcp`
+- **Launch headless CLI/REPL:** `MxT --cli`, `bin/mxtcli`, or `./gradlew -q cli`
+- **Setup guide & tool reference:** [Agent & MCP Guide](/documentation/agent-mcp-guide.md)
+- **Bundled Bosch-FR tuning skill:** [mxt-ecu-tuner/SKILL.md](/documentation/skills/mxt-ecu-tuner/SKILL.md)
+
+</details>
+
+## For contributors
+
+The architecture is described in [docs/ARCHITECTURE.md](/docs/ARCHITECTURE.md), testing in [TESTING.md](/TESTING.md), and how to regenerate the screenshots, and audit this documentation against the app, in [documentation/maintaining-docs.md](documentation/maintaining-docs.md).
+
+### Private MED17 test data
+
+The MED17 XDFs, stock BINs and Dyno Spectrum logs that the regular suite reads
+are private. They live in `TracqiTechnology/me7-internal` under
+`mxt-fixtures/med17-test-data`, and every Gradle test run copies them into
+`example/med17/` and `src/test/resources/logs/` after checking each file against
+`tools/private-test-data/med17-test-data-v1.json`. Those paths are git-ignored.
+
+With access, clone me7-internal next to mxt (or pass its path):
+
+```sh
+./gradlew test -PmxtInternalFixtures=/path/to/me7-internal
+```
+
+Without it, tests that need the data are skipped, and everything else still runs.
+Pull requests from this repository run with the data required; pull requests
+from forks run without it, and a separate "Fork view" job checks that the suite
+passes that way.
+
+### Contributor fixture checks
+
+Public attachments from [Volvo ME7 #89](https://github.com/TracqiTechnology/MxT/issues/89) and [MED9 #93](https://github.com/TracqiTechnology/MxT/issues/93) have a separate, SHA-256-pinned regression suite:
+
+```sh
+python3 tools/fixtures/fetch_contributed.py
+./gradlew contributedFixtureTest
+```
+
+Downloads stay under `build/contributed-fixtures`; source URLs and hashes are in `tools/fixtures/contributed.json`. PR CI runs this suite alongside the normal platform regressions.
+
+<details>
+<summary>What the contributed fixtures cover</summary>
+
+The four actual A2Ls yield 7,540 (D9156), 7,485 (D915A 41W200), 8,051 (D915A N43J050), and 8,774 (D915E) calibration definitions. Tests cover all supported VALUE/CURVE/MAP characteristics, XDF export/reimport, encoding metadata, and address bounds. VAL_BLK/ASCII characteristics remain unsupported. Matching BINs were not supplied in #93, so this does not verify decoded calibration values against those ECU versions.
+
+D915C N46A510 is a binary WinOLS KP file despite its `.a2l` filename. Rename a copy to `.kp` and open it through the WinOLS KP workflow. Its counted v2 records yield 10,123 address hints and 8,451 full definitions. Fixture tests verify the encoding metadata and use an explicitly synthetic BIN to check signed values, mixed axis widths, big-endian storage, column-major maps, identity writes, and localized edits. A matching N46A510 BIN is still needed for real calibration-value validation.
+
+The contributed Volvo `2350WRHJ` XDF / `VVT16` BIN pair passes byte-identical MLHFM writes and localized cell edit/readback checks, including signed airflow values. Its 129 voltage labels are empty and decode as zeros, so MAF correction is blocked until a definition with verified voltage breakpoints is available. Horizontal curves with valid axes are normalized for calculation and restored to their original layout for writing. Tests of valid horizontal axes use explicitly synthetic breakpoints, not inferred Volvo calibration data. These checks establish file handling, not vehicle or flashing validation.
+
+</details>
+
+---
+
+*MxT is free software. It comes with no warranty. If you send 25 psi into a motor that can handle 15 psi because you didn't read the output, that's between you and your engine builder.*
+
+*Built with mass quantities of coffee by [TracQi Technology](https://github.com/TracqiTechnology).*
