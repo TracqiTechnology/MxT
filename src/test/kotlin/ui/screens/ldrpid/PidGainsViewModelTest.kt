@@ -8,6 +8,7 @@ import data.project.Revision
 import data.project.draft.Draft
 import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
+import data.writer.BinWriter
 import di.FakeBinWriteGateway
 import di.FakeCalibrationRepository
 import di.FakeLogSessionRepository
@@ -406,6 +407,51 @@ class PidGainsViewModelTest {
                     )
                 }
             }
+            vm.close()
+        } finally {
+            koin.close()
+        }
+    }
+
+    @Test
+    fun `MED17 offers no write for an optimizer step smaller than one stored count`(@TempDir tmp: File) = runTest {
+        val bin = File(tmp, "rs3.bin").apply { writeBytes(ByteArray(64)) }
+        // Whole counts: at 3.0 every raise of at most 30 % is stored as 3 again.
+        val q0Def = fakeTableDef("KFLDRQ0", "KFLDRQ0", "%/100hPa", rows = 4, cols = 4, xUnit = "hPa", yUnit = "rpm")
+        val q1Def = fakeTableDef("KFLDRQ1", "KFLDRQ1", "%/100hPa", rows = 4, cols = 4, xUnit = "hPa", yUnit = "rpm")
+        val three = Map3d(lde, rpm, Array(4) { Array(4) { 3.0 } })
+        val tables = listOf(q0Def to three, q1Def to three, q2Def to three, drlDef to drl, imxDef to imx)
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = tables, tableDefinitions = tables.map { it.first }, binFile = bin, mapSource = bin)
+        )
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ0, q0Def to three)
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ1, q1Def to three)
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to three)
+        cal.assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drl)
+        cal.assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imx)
+        val writer = FakeBinWriteGateway(
+            WriteTarget.ToDraft(Draft(carId = "rs3", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
+        ).apply { storedValueResolver = BinWriter::storedValue }
+        val logs = FakeLogSessionRepository().apply { nextLdrpidLogs = overshoot }
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, binWriter = writer, logsFactory = { logs }))
+        )
+        try {
+            val context = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "med17-step")
+            val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+            vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log", hasLogs = true)
+            advanceUntilIdle()
+
+            val optimized = assertNotNull(vm.uiState.value.optimization?.suggestedKfldrq2)
+            assertTrue(optimized.zAxis.any { row -> row.any { it > 3.0 && it < 4.0 } }, "the overshoot raises D by less than a count")
+            val state = vm.uiState.value
+            for (name in listOf("KFLDRQ0", "KFLDRQ1", "KFLDRQ2")) {
+                for (row in assertNotNull(state.suggested(name)).zAxis) {
+                    for (value in row) assertEquals(kotlin.math.floor(value), value, "$name suggests a value the map cannot store")
+                }
+            }
+            assertFalse("KFLDRQ2" in state.writes.map { it.first.tableName })
             vm.close()
         } finally {
             koin.close()

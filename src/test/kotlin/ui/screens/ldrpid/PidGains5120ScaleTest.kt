@@ -226,7 +226,11 @@ class PidGains5120ScaleTest {
             val q2Entry = state.maps["KFLDRQ2"]!!
             assertTrue(q2Entry.first.zAxis.equation.contains("0.025"), "Expected 0.025 view on 5120, got ${q2Entry.first.zAxis.equation}")
             assertEquals(stockShownQ2, q2Entry.second.zAxis.map { it.toList() })
-            assertEquals(stockCalcQ2, state.suggested("KFLDRQ2")!!.zAxis.map { it.toList() })
+            // The limit 0.6 * 7.4 = 4.44 at 4000 rpm is the one cell these two steps round differently:
+            // 88 counts of 0.05 on the stock car, 177 counts of 0.025 on the 5120 car.
+            assertEquals(listOf(0.0, 4.4, 4.4, 0.0), stockCalcQ2!![5])
+            val calc5120Q2 = stockCalcQ2!!.toMutableList().apply { set(5, listOf(0.0, 4.425, 4.425, 0.0)) }
+            assertEquals(calc5120Q2, state.suggested("KFLDRQ2")!!.zAxis.map { it.toList() })
             assertEquals(stockShownQ0, state.maps["LDRQ0DY"]!!.second.zAxis.map { it.toList() })
             assertEquals(stockCalcQ0, state.suggested("LDRQ0DY")!!.zAxis.map { it.toList() })
 
@@ -238,6 +242,118 @@ class PidGains5120ScaleTest {
             assertEquals(500, readU16Le(after, 0x1D958 + 6 * 2))
             // Axis bytes stay untouched (write is z only).
             assertEquals(before.sliceArray(0x10070 until 0x10074).toList(), after.sliceArray(0x10070 until 0x10074).toList())
+        }
+    }
+
+    /** What the app does after a confirmed write: it reads the BIN again and publishes the tables. */
+    private fun TestScope.readBack(bin: File, cal: FakeCalibrationRepository, defs: List<TableDefinition>) {
+        val parsed = bin.inputStream().use { BinParser.parseToList(it, defs) }
+        cal.updateState { it.copy(tables = parsed, readCommit = it.readCommit + 1, writeCommit = it.writeCommit + 1) }
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, parsed.first { it.first.tableName == "KFLDRQ2" })
+        advanceUntilIdle()
+    }
+
+    private fun sweepForEmax(emax: Double): PidSweepInputs = sweepForEmax800().copy(
+        fullLoadOverAmbientHpa = mapOf(2520.0 to 450.0 + emax, 3000.0 to 450.0 + emax)
+    )
+
+    private fun PidGainsViewModel.suggestedAt(symbol: String, row: Int, column: Int): Double =
+        assertNotNull(uiState.value.suggested(symbol)).zAxis[row][column]
+
+    private fun PidGainsViewModel.writtenNames(): List<String> = uiState.value.writes.map { it.first.tableName }
+
+    private fun PidGainsViewModel.fileMap(symbol: String): Map3d = assertNotNull(uiState.value.maps[symbol]).second
+
+    /** LDRQ0DY as the file holds it, with [value] typed at 4000 rpm. */
+    private fun PidGainsViewModel.typePGainAt4000(value: Double) {
+        val file = fileMap("LDRQ0DY")
+        val z = Array(file.zAxis.size) { file.zAxis[it].clone() }
+        z[0][10] = value
+        edit("LDRQ0DY", Map3d(file.xAxis, file.yAxis, z))
+    }
+
+    private fun PidGainsViewModel.write() {
+        requestWrite()
+        assertEquals(BinWriteOutcome.Success, confirmWrite())
+    }
+
+    // KFLDRQ2 is 8 rpm rows by 4 deviation columns from 0x1D8EE; row 5 is 4000 rpm, column 1 is 300 hPa.
+    // LDRQ0DY is 16 cells from 0x1D958; cell 10 is 4000 rpm, stock 148 counts = 7.4.
+
+    @Test
+    fun `a KFLDRQ2 limit is rounded down to the step of the definition in use`(@TempDir dir: File) = runTest {
+        // emax 800 leaves LDRQ0DY at 7.4, so the limit is 0.6 * 7.4 = 4.44.
+        // Steps of 0.05 hold 4.40 (88 counts), steps of 0.025 hold 4.425 (177 counts).
+        listOf(Triple(stockBin, false, 4.40 to 88), Triple(bin5120, true, 4.425 to 177)).forEach { (source, hack, expected) ->
+            val (limit, counts) = expected
+            openPage(File(dir, "$hack").apply { mkdirs() }, source, hack) { vm, bin, _, cal, defs ->
+                vm.onSweepChanged(sweepForEmax800())
+                assertEquals(limit, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
+
+                vm.write()
+                readBack(bin, cal, defs)
+
+                assertEquals(counts, readRow(bin.readBytes(), 0x1D8EE, row = 5, cols = 4)[1])
+                assertEquals(emptyList(), vm.writtenNames())
+            }
+        }
+    }
+
+    @Test
+    fun `KFLDRQ2 is limited by the LDRQ0DY the same write stores, and the band is then settled`(@TempDir dir: File) = runTest {
+        openPage(dir, stockBin, hack5120 = false) { vm, bin, _, cal, defs ->
+            // emax 1410: P = 7.092, stored as 141 counts = 7.05. 0.6 * 7.05 = 4.23, stored as 84 counts = 4.20.
+            vm.onSweepChanged(sweepForEmax(1410.0))
+            assertEquals(7.05, vm.suggestedAt("LDRQ0DY", 0, 10), 1e-9)
+            assertEquals(4.20, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
+
+            vm.write()
+            readBack(bin, cal, defs)
+
+            val after = bin.readBytes()
+            assertEquals(141, readU16Le(after, 0x1D958 + 10 * 2))
+            assertEquals(84, readRow(after, 0x1D8EE, row = 5, cols = 4)[1])
+            assertEquals(emptyList(), vm.writtenNames())
+        }
+    }
+
+    @Test
+    fun `typing and resetting LDRQ0DY updates the KFLDRQ2 suggestion at once`(@TempDir dir: File) = runTest {
+        openPage(dir, stockBin, hack5120 = false) { vm, bin, _, _, _ ->
+            vm.onSweepChanged(sweepForEmax800())
+
+            // 5.09 is stored as 101 counts = 5.05. 0.6 * 5.05 = 3.03, stored as 60 counts = 3.00.
+            vm.typePGainAt4000(5.09)
+            assertEquals(3.00, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
+
+            vm.reset("LDRQ0DY")
+            assertEquals(4.40, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
+
+            vm.typePGainAt4000(5.09)
+            vm.write()
+            val after = bin.readBytes()
+            assertEquals(101, readU16Le(after, 0x1D958 + 10 * 2))
+            assertEquals(60, readRow(after, 0x1D8EE, row = 5, cols = 4)[1])
+        }
+    }
+
+    @Test
+    fun `a KFLDRQ2 typed back to the file stays unwritten after a write until its inputs change`(@TempDir dir: File) = runTest {
+        openPage(dir, stockBin, hack5120 = false) { vm, bin, _, cal, defs ->
+            vm.onSweepChanged(sweepForEmax(1410.0))
+            vm.edit("KFLDRQ2", vm.fileMap("KFLDRQ2"))
+            assertEquals(listOf("LDRQ0DY"), vm.writtenNames())
+
+            vm.write()
+            readBack(bin, cal, defs)
+            assertEquals(380, readRow(bin.readBytes(), 0x1D8EE, row = 5, cols = 4)[1])
+            assertEquals(emptyList(), vm.writtenNames())
+
+            // A lower P gain is a new limit: emax 2000 gives P = 5.0.
+            vm.onSweepChanged(sweepForEmax(2000.0))
+            assertTrue("KFLDRQ2" in vm.writtenNames(), "written: ${vm.writtenNames()}")
+            assertEquals(3.00, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
+            assertEquals(3.00, vm.uiState.value.calculated("KFLDRQ2")!!.zAxis[5][1], 1e-9)
         }
     }
 

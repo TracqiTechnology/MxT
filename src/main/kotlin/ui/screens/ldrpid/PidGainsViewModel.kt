@@ -67,6 +67,9 @@ data class PidSweepInputs(
     val pressureHpaPerUnit: Double = 1.0
 )
 
+/** A suggestion the tuner typed back to the file's values and then wrote past, so it is not offered again. */
+data class PidDeclinedSuggestion(val method: PidGainMethod, val suggestion: Map3d)
+
 /** Mode of the single pinned write band on the PID gains view. */
 sealed interface OscillationBandMode {
     data object Dynamic : OscillationBandMode
@@ -98,6 +101,8 @@ data class PidGainsUiState(
     val dynamicMethods: Map<String, PidGainMethod> = emptyMap(),
     /** A gain map as the tuner typed it over the suggestion. */
     val edited: Map<String, Map3d> = emptyMap(),
+    /** Entries of [edited] kept across a write for as long as the suggestion stays the one that was declined. */
+    val declined: Map<String, PidDeclinedSuggestion> = emptyMap(),
     val tracking: List<BoostTracking.Row> = emptyList(),
     /** A gain optimization needs both of these. */
     val hasKfldrl: Boolean = false,
@@ -397,14 +402,22 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     }
 
     fun edit(symbol: String, map: Map3d) {
-        _uiState.update {
-            if (it.isFileOnly(symbol)) it
-            else it.copy(edited = it.edited + (symbol to map), writeOutcome = null)
+        synchronized(stateLock) {
+            _uiState.update {
+                if (it.isFileOnly(symbol)) it
+                else recomputeDynamic(
+                    it.copy(edited = it.edited + (symbol to map), declined = it.declined - symbol, writeOutcome = null)
+                )
+            }
         }
     }
 
     fun reset(symbol: String) {
-        _uiState.update { it.copy(edited = it.edited - symbol, writeOutcome = null) }
+        synchronized(stateLock) {
+            _uiState.update {
+                recomputeDynamic(it.copy(edited = it.edited - symbol, declined = it.declined - symbol, writeOutcome = null))
+            }
+        }
     }
 
     fun setSteadyTicked(ticked: Boolean) {
@@ -439,7 +452,9 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         logsByRevision: Map<File, Int> = emptyMap()
     ) {
         synchronized(stateLock) {
-            logSignature = signature?.takeIf { hasLogs && files.isNotEmpty() }
+            val nextSignature = signature?.takeIf { hasLogs && files.isNotEmpty() }
+            if (nextSignature != logSignature) _uiState.update { it.copy(declined = emptyMap()) }
+            logSignature = nextSignature
             logFiles = files
             logLabel = label.orEmpty()
             this.logsByRevision = logsByRevision
@@ -695,7 +710,9 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         waitingKey = null
         val defaultGain = steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()
             ?.takeIf { it.isFinite() && it > 0.0 }?.times(steadyPToReal)?.let(::formatGain).orEmpty()
+        val sameSources = !hackChanged && previous != null && previous.sameEditorSources(next, cal.firstDraftWrite)
         _uiState.update {
+            val declined = if (sameSources) declinedAcrossWrite(it, entries) else emptyMap()
             recomputeDynamic(
                 it.copy(
                     entries = entries,
@@ -711,7 +728,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     gainForRunText = it.gainForRunText.ifBlank { defaultGain },
                     writeBlockReason = session.ecuModule.workflow.ldrpidWriteBlockedReason(kfldrl?.first, kfldimx?.first),
                     optimization = null,
-                    edited = emptyMap(),
+                    edited = it.edited.filterKeys(declined::containsKey),
+                    declined = declined,
                     tracking = emptyList(),
                     oscillationResult = null,
                     steadyResult = null,
@@ -722,6 +740,24 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             )
         }
         return false
+    }
+
+    /** Maps typed back to the file's values that the new tables [next] leave as they were. */
+    private fun declinedAcrossWrite(
+        state: PidGainsUiState,
+        next: List<PidGainEntry>
+    ): Map<String, PidDeclinedSuggestion> = buildMap {
+        for ((symbol, typed) in state.edited) {
+            val (oldDef, oldMap) = state.maps[symbol] ?: continue
+            val (newDef, newMap) = next.firstOrNull { it.symbol == symbol }?.table ?: continue
+            if (oldDef != newDef || !typed.zAxis.contentDeepEquals(oldMap.zAxis) ||
+                !newMap.zAxis.contentDeepEquals(oldMap.zAxis)
+            ) continue
+            val declined = state.declined[symbol]
+                ?: state.suggested(symbol)?.let { PidDeclinedSuggestion(state.method(symbol), it) }
+                ?: continue
+            put(symbol, declined)
+        }
     }
 
     private fun resolveScaledView(
@@ -803,7 +839,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     recomputeDynamic(
                         it.copy(
                             optimization = null,
-                            edited = if (!keepEdits && isNewChange) emptyMap() else it.edited,
+                            edited = if (!keepEdits && isNewChange) it.edited.filterKeys(it.declined::containsKey) else it.edited,
                             tracking = emptyList(),
                             oscillationResult = null,
                             steadyResult = null,
@@ -843,7 +879,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     it.copy(
                         hasLogs = if (filteredFiles != null) resolvedFiles.isNotEmpty() else it.hasLogs,
                         optimization = null,
-                        edited = if (preserveEdits) it.edited else emptyMap(),
+                        edited = if (preserveEdits) it.edited else it.edited.filterKeys(it.declined::containsKey),
                         tracking = emptyList(),
                         oscillationResult = null,
                         steadyResult = null,
@@ -893,11 +929,13 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     if (frP != null) {
                         val realFileP = scaleZ(entry.table.second, pScale)
                         val realLowered = lowerDynamicP(realFileP, frP, state.factorState, lastOperatingPoints, pRpmOnX)
-                        suggestions[entry.symbol] = scaleZ(realLowered, 1.0 / pScale)
+                        val suggestion = stored(entry, scaleZ(realLowered, 1.0 / pScale))
+                        suggestions[entry.symbol] = suggestion
                         methods[entry.symbol] = PidGainMethod.FR_SWEEP
-                        pMapForD = state.edited[entry.symbol]?.let { scaleZ(it, pScale) } ?: realLowered
+                        // The D limit follows the P gain the same write stores.
+                        pMapForD = scaleZ(state.edited[entry.symbol]?.let { stored(entry, it) } ?: suggestion, pScale)
                     } else if (is2dMap && state.optimization?.suggestedKfldrq0 != null) {
-                        suggestions[entry.symbol] = state.optimization.suggestedKfldrq0!!
+                        suggestions[entry.symbol] = stored(entry, state.optimization.suggestedKfldrq0!!)
                         methods[entry.symbol] = PidGainMethod.OPTIMIZER
                     } else {
                         methods[entry.symbol] = PidGainMethod.FILE_ONLY
@@ -906,7 +944,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 PidGainRole.DYNAMIC_I -> {
                     val is2dMap = state.is2d(entry.table.second)
                     if (is2dMap && state.optimization?.suggestedKfldrq1 != null) {
-                        suggestions[entry.symbol] = state.optimization.suggestedKfldrq1!!
+                        suggestions[entry.symbol] = stored(entry, state.optimization.suggestedKfldrq1!!)
                         methods[entry.symbol] = PidGainMethod.OPTIMIZER
                     } else {
                         // 1D LDRQ1DY has no FR formula: file-only, never suggested or written.
@@ -940,10 +978,10 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                             rpmOnXAxis = dRpmOnX
                         )
                         val cappedInNormScale = scaleZ(capped, normZScale / dScale)
-                        suggestions[entry.symbol] = normD?.writeDenormalize(cappedInNormScale) ?: cappedInNormScale
+                        suggestions[entry.symbol] = stored(entry, normD?.writeDenormalize(cappedInNormScale) ?: cappedInNormScale)
                         methods[entry.symbol] = PidGainMethod.FR_SWEEP
                     } else if (state.optimization?.suggestedKfldrq2 != null) {
-                        suggestions[entry.symbol] = state.optimization.suggestedKfldrq2!!
+                        suggestions[entry.symbol] = stored(entry, state.optimization.suggestedKfldrq2!!)
                         methods[entry.symbol] = PidGainMethod.OPTIMIZER
                     } else {
                         methods[entry.symbol] = PidGainMethod.FILE_ONLY
@@ -951,7 +989,31 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 }
             }
         }
-        return state.copy(dynamicSuggestions = suggestions, dynamicMethods = methods)
+        // A declined suggestion that comes out differently has new inputs, so it is offered again.
+        val changed = state.declined.filter { (symbol, declined) ->
+            val suggestion = suggestions[symbol]
+            suggestion != null && methods[symbol] == declined.method &&
+                !suggestion.zAxis.contentDeepEquals(declined.suggestion.zAxis)
+        }.keys
+        return state.copy(
+            dynamicSuggestions = suggestions,
+            dynamicMethods = methods,
+            edited = state.edited - changed,
+            declined = state.declined - changed
+        )
+    }
+
+    /**
+     * [map] as the BIN reads it back once written. The writer truncates to the step of the definition in use, so a
+     * limit is never exceeded and a written suggestion equals the file.
+     */
+    private fun stored(entry: PidGainEntry, map: Map3d): Map3d {
+        val axis = entry.table.first.zAxis
+        return Map3d(
+            map.xAxis.clone(),
+            map.yAxis.clone(),
+            Array(map.zAxis.size) { r -> Array(map.zAxis[r].size) { c -> session.binWriter.storedValue(axis, map.zAxis[r][c]) } }
+        )
     }
 
     private fun scaleZ(map: Map3d, factor: Double): Map3d {
