@@ -362,7 +362,9 @@ class FuelTrimViewModel(
                         val wotExcluded = FuelTrimUiMapper.wotExcludedCount(diagResult)
                         lastWotExcludedCount = wotExcluded
                         val switchDetection = FuelTrimAnalyzer.detectActiveMapSwitchDetailed(outcome.mergedData)
-                        _uiState.update { state ->
+                        // One publish: the log and the map switch it selects are never shown apart.
+                        rebuildDerivedState { state ->
+                            ensureActive() // A newer load may have started while this one waited for its turn.
                             state.copy(
                                 loadedLogData = outcome.mergedData,
                                 trimResult = analyzed,
@@ -378,7 +380,6 @@ class FuelTrimViewModel(
                                 showProgress = false
                             )
                         }
-                        rebuildDerivedState()
                     }
                     is FuelTrimLogOutcome.Failed -> {
                         ensureActive()
@@ -845,21 +846,25 @@ class FuelTrimViewModel(
         val binName = cal.binFile?.name ?: ""
         val tablesKey = binPath to availableNames
 
+        // A picked switch outlives a re-read and a new draft; other tables mean another definition.
+        if (availableNames.isNotEmpty()) {
+            if (lastTableNames != availableNames) switchPicked = false
+            lastTableNames = availableNames
+        }
+        // The update below runs again when the page changes meanwhile (a click, a typed filter), so what this
+        // rebuild compares with is read before it and replaced only after it.
+        val previousTablesKey = lastTablesKey
+        val previousSelectionKey = lastSelectionKey
+        var publishedSelectionKey = previousSelectionKey
+
         _uiState.update { prev ->
             val mutated = mutate(prev)
-            // A picked switch outlives a re-read and a new draft; other tables mean another definition.
-            if (availableNames.isNotEmpty()) {
-                if (lastTableNames != availableNames) switchPicked = false
-                lastTableNames = availableNames
-            }
             // With no tables (a BIN being read again) the switch stays.
             val selectedSwitch = when {
                 switches.isEmpty() || (switchPicked && mutated.selectedSwitch in switches) -> mutated.selectedSwitch
                 else -> resolveDefaultMapSwitch(switches, mutated.settings.targetMapSwitch ?: mutated.mapSwitchDetection?.index)
             }
-            val previousTablesKey = lastTablesKey
             val tablesChanged = previousTablesKey != tablesKey
-            lastTablesKey = tablesKey
             val selectionKey = listOf(tablesKey, mutated.selectActiveSwitchOnly, selectedSwitch, rkwDef)
             val firstWrite = previousTablesKey != null && previousTablesKey.second == availableNames &&
                 cal.firstDraftWrite?.moves(File(previousTablesKey.first), cal.binFile) == true
@@ -868,8 +873,8 @@ class FuelTrimViewModel(
             } else {
                 selectionKey
             }
-            val selectionChanged = lastSelectionKey != comparableSelection
-            lastSelectionKey = selectionKey
+            val selectionChanged = previousSelectionKey != comparableSelection
+            publishedSelectionKey = selectionKey
             val selectedTables = when {
                 !selectionChanged -> mutated.selectedTables
                 availableRkwTables.isEmpty() -> emptySet()
@@ -982,6 +987,8 @@ class FuelTrimViewModel(
                 canWrite = canWrite
             )
         }
+        lastTablesKey = tablesKey
+        lastSelectionKey = publishedSelectionKey
     }
 
     private fun differsFromDraft(
