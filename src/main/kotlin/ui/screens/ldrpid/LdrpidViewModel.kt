@@ -1,5 +1,8 @@
 package ui.screens.ldrpid
 
+import domain.session.PidGainMap
+import domain.session.optimizePidGains
+
 import data.contract.Me7LogFileContract
 import data.parser.xdf.TableDefinition
 import data.project.Revision
@@ -32,6 +35,8 @@ import domain.port.CarLogLibraryRepository.Companion.UNASSIGNED_REVISION
 import domain.port.ProjectWorkspaceState
 import domain.port.WorkspaceOpenDraft
 import domain.port.CalibrationMapSlot
+import domain.session.BoostRevisionReader
+import domain.session.restoreBoostOrientation
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -850,9 +855,9 @@ class LdrpidViewModel(
     }
 
     private fun kfldrlWrite(state: LdrpidUiState): Pair<TableDefinition, Map3d>? {
-        val (definition, stored) = state.kfldrlPair ?: return null
+        val stored = state.kfldrlPair ?: return null
         val map = state.kfldrlMap ?: return null
-        return definition to if (EcuCalibrationSnapshot.isRpmOnXAxis(stored)) Map3d.transpose(map) else map
+        return restoreBoostOrientation(stored, map)
     }
 
     private fun kfldimxPlan(state: LdrpidUiState): SharedAxisWritePlan? {
@@ -1179,53 +1184,19 @@ class LdrpidViewModel(
 
     /** One load's read cache. The source is captured with the selected calibration and log files. */
     private inner class SweepRead(val source: SweepSource) {
-        private val oscillationSpec = session.ecuModule.workflow.oscillationRun
-        private val limiterMax: (TableDefinition) -> Double? = { def ->
-            session.binWriter.encodableRange(def.zAxis)?.endInclusive
-        }
-        val maps = BoostRunMaps.resolve(
-            source.tables, source.kfldrl, source.hack5120, source.definitions, oscillationSpec
-        )
-        private val cached = mutableMapOf<Int, FixedDutyRevision.Snapshot?>()
-        private val definitions = (listOfNotNull(
-            maps.kfldrl, maps.cut?.table, maps.kfldrlLowLift, maps.baseBoost,
-            maps.baseBoostFactor, maps.fallbackDuty, maps.cwmdapp, maps.tvldmx
-        ).map { it.first } + maps.steadyGains?.definitions.orEmpty()).distinct()
-
-        private fun read(number: Int): FixedDutyRevision.Snapshot? {
-            if (number in cached) return cached[number]
+        private val historyReader = BoostRevisionReader(
+            session.ecuModule.workflow, session.binWriter,
+            source.tables, source.definitions, source.kfldrl, source.hack5120, source.parents,
+        ) { number, definitions ->
             val bin = source.workspace.revisions.firstOrNull { it.number == number }
-            val loaded = if (bin?.hasOpenDefinition == false) null else {
-                source.workspace.openCarId?.let { carId -> session.calibration.findRevisionBin(carId, number) }
-                    ?.let { session.calibration.readTablesFromBin(it, definitions).getOrNull() }
-                    ?.let { tables ->
-                        val byDefinition = tables.toMap()
-                        val drl = byDefinition[maps.kfldrl.first]
-                        if (drl == null || !definitions.all { it in byDefinition }) null
-                        else FixedDutyRevision.Snapshot(
-                            number, source.parents[number],
-                            BoostRunMaps.resolve(tables, maps.kfldrl.first to drl, source.hack5120, oscillationSpec = oscillationSpec)
-                        )
-                    }
-            }
-            cached[number] = loaded
-            return loaded
+            if (bin?.hasOpenDefinition == false) null
+            else source.workspace.openCarId?.let { carId -> session.calibration.findRevisionBin(carId, number) }
+                ?.let { session.calibration.readTablesFromBin(it, definitions).getOrNull() }
         }
+        val maps = historyReader.maps
 
-        fun isOscillationRunRevision(number: Int): Boolean {
-            val snapshot = read(number) ?: return false
-            return FixedDutyRevision.resolve(snapshot, draft = false, ::read, limiterMax).holdsOscillationRun
-        }
-
-        fun logProvenance(number: Int): LogProvenance {
-            val snapshot = read(number) ?: return LogProvenance.Unverified
-            val history = FixedDutyRevision.resolve(snapshot, draft = false, ::read, limiterMax)
-            if (history.refusal != null || history.holdsOscillationRun) return LogProvenance.Unverified
-            return history.heldDuty?.let { LogProvenance.HeldRun(it) } ?: LogProvenance.Ordinary
-        }
-
-        fun isRunRevision(number: Int): Boolean =
-            isOscillationRunRevision(number) || logProvenance(number) is LogProvenance.HeldRun
+        fun isOscillationRunRevision(number: Int) = historyReader.isOscillationRunRevision(number)
+        fun logProvenance(number: Int) = historyReader.logProvenance(number)
 
         fun context(pressureUnit: Double = 1.0, logRevisions: Set<Int> = emptySet()): FixedDutyContext {
             val workspace = source.workspace
@@ -1241,7 +1212,7 @@ class LdrpidViewModel(
             val number = draft?.number ?: revision?.number
             val parent = draft?.parent ?: source.parents[number]
             val snapshot = FixedDutyRevision.Snapshot(number ?: 0, parent, maps)
-            val history = FixedDutyRevision.resolve(snapshot, draft != null, ::read, limiterMax)
+            val history = historyReader.resolve(snapshot, draft != null)
             val cut = maps.cut?.table
             val cutScale = when (cut?.first?.zAxis?.unit?.lowercase(Locale.ROOT)) {
                 "psi" -> 68.9476
@@ -1273,10 +1244,10 @@ class LdrpidViewModel(
                 }
             }
             val checkedLogRevisions = logRevisions.filter { it != UNASSIGNED_REVISION }.toSet()
-            val runLogRevisions = checkedLogRevisions.filterTo(mutableSetOf()) { isRunRevision(it) }
+            val runLogRevisions = checkedLogRevisions.filterTo(mutableSetOf()) { historyReader.isRunRevision(it) }
             return FixedDutyContext(
                 maps, history, number, draft != null,
-                draft != null && read(draft.parent)?.maps?.kfldrl?.second != maps.kfldrl.second,
+                draft != null && historyReader.read(draft.parent)?.maps?.kfldrl?.second != maps.kfldrl.second,
                 1.0 / pressureUnit, cutScale, cutAxisScale,
                 runLogRevisions = runLogRevisions,
                 checkedLogRevisions = checkedLogRevisions

@@ -68,6 +68,7 @@ fun ProjectRail(
     modifier: Modifier = Modifier,
 ) {
     val c = projectColors()
+    val flow = LocalCarFlow.current
     val projectRepo = rememberAppProjectRepository()
     val calRepo = rememberCalibrationRepository()
     val recordingCoordinator = rememberRecordingCoordinator()
@@ -167,6 +168,8 @@ fun ProjectRail(
                                 item.calibrationGroup != null || item == CarRailItem.SIMULATE -> isConfigured
                                 else -> true
                             }
+                            val dot = item.calibrationGroup?.let { flow.status(workflow.offeredSteps(it, calState.tables)).toDot() }
+                                ?: TqStepStatus.NONE
                             NavRailSubItem(
                                 item.label,
                                 selected = (screen as? AppScreen.Car)?.section?.railItem == item,
@@ -175,7 +178,8 @@ fun ProjectRail(
                                     if (group != null) navState.openGroup(group)
                                     else navState.openCarSection(item.section())
                                 },
-                                modifier = Modifier.testTag("rail-sub-${item.label}"),
+                                modifier = Modifier.testTag("rail-sub-${item.label}").stepStatusSemantics(dot),
+                                trailing = if (dot == TqStepStatus.NONE) null else ({ StepStatusDot(dot) }),
                                 enabled = enabled,
                             )
                         }

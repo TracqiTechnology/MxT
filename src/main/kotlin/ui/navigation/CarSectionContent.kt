@@ -4,14 +4,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import data.project.Car
 import data.project.draft.DraftCar
+import di.LocalCarScope
+import di.LocalMxTKoin
 import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import di.rememberProjectWorkspace
+import domain.session.CarFlowHistory
+import domain.session.CarFlowService
 import ui.components.DraftBanner
 import ui.screens.configuration.AutoApplyProfile
 import ui.screens.configuration.ConfigurationScreen
@@ -30,6 +37,16 @@ import java.io.File
  */
 @Composable
 fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
+    val scope = LocalCarScope.current
+    val koin = LocalMxTKoin.current
+    val history = remember(koin) { koin.getOrNull<CarFlowHistory>() }
+    LaunchedEffect(scope, history, car.id) {
+        val service = scope?.getOrNull<CarFlowService>() ?: return@LaunchedEffect
+        withFrameNanos { }
+        service.start()
+        service.state.collect { history?.record(car.id, it) }
+    }
+
     val wsState by rememberProjectWorkspace().state.collectAsState()
     val calState by rememberCalibrationRepository().state.collectAsState()
     val projects = rememberAppProjectRepository()

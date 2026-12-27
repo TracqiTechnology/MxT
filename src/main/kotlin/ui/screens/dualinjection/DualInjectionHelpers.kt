@@ -11,6 +11,7 @@ import domain.model.pfi.Med17InjectorCalculator
 import domain.model.pfi.Med17InjectorInput
 import domain.model.pfi.Med17InjectorResult
 import domain.model.pfi.PfiShareCalculator
+import domain.session.calculatePfiReversal
 import domain.model.pfi.PfiShareResult
 import domain.model.pfi.PressureCompensationMode
 import domain.model.pfi.ReversePfiResult
@@ -327,38 +328,11 @@ internal object DualInjectionHelpers {
             val hasLogDi = loadedLogData?.get(Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER)
                 ?.any { it.isFinite() && it > 0.05 } == true
 
-            val (logDriven, reverse) = if (loadedLogData != null && hasLogDi &&
-                split.reverseCalcMode == ReverseCalcMode.LOG_DRIVEN
-            ) {
-                val tuned = PfiShareCalculator.autoTunePfiFromLog(
-                    logData = loadedLogData,
-                    targetDiOnTimeMs = targetDi,
-                    rpmBins = PfiShareCalculator.DEFAULT_2D_RPM_BINS,
-                    loadBins = loadBins,
-                    portKrkte = pKrkte,
-                    directKrkte = dKrkte,
-                    diMaxOnTimeMs = targetDi,
-                    pressureContext = pressureCtx,
-                    targetLambda = lambda,
-                    portDeadTimeMs = deadTime,
-                    diWindowCrankDeg = diWindowDeg,
-                    targetMapSwitch = split.selectedSwitch.takeIf { split.switches.isNotEmpty() },
-                )
-                tuned to tuned.reverseResult
-            } else {
-                null to PfiShareCalculator.reverseCalculate(
-                    targetDiOnTimeMs = targetDi,
-                    rpmBins = PfiShareCalculator.DEFAULT_2D_RPM_BINS,
-                    loadBins = loadBins,
-                    portKrkte = pKrkte,
-                    directKrkte = dKrkte,
-                    diMaxOnTimeMs = targetDi,
-                    pressureContext = pressureCtx,
-                    targetLambda = lambda,
-                    portDeadTimeMs = deadTime,
-                    diWindowCrankDeg = diWindowDeg,
-                )
-            }
+            val (logDriven, reverse) = calculatePfiReversal(
+                loadedLogData, hasLogDi && split.reverseCalcMode == ReverseCalcMode.LOG_DRIVEN,
+                targetDi, loadBins, pKrkte, dKrkte, pressureCtx, lambda, deadTime, diWindowDeg,
+                split.selectedSwitch.takeIf { split.switches.isNotEmpty() },
+            )
 
             if (target == null || currentPctMap == null) {
                 return state.copy(
@@ -454,45 +428,11 @@ internal object DualInjectionHelpers {
         selectedSwitch: Int,
         allSwitches: Boolean,
         result: Med17InjectorResult,
-    ): List<Pair<TableDefinition, Map3d>> {
-        val writes = mutableListOf<Pair<TableDefinition, Map3d>>()
-        val seen = HashSet<TableDefinition>()
-        fun addScalar(def: TableDefinition?, value: Double) {
-            // Once per table; two tables on the same bytes both stay, for [sharedBytesRefusal].
-            if (def != null && seen.add(def)) {
-                writes += def to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(value)))
-            }
-        }
-        if (catalog.hasSwitchSlots) {
-            if (allSwitches) {
-                catalog.gasolineSlots.forEach { addScalar(it.definition, result.krkteE0MsPerPct) }
-                catalog.ethanolSlots.forEach { addScalar(it.definition, result.krkteE100MsPerPct) }
-                // The native word, also where Setup names one of the switch copies as KRKATE.
-                val copies = (catalog.gasolineSlots + catalog.ethanolSlots).map { it.definition }
-                addScalar(nativeMap?.first?.takeUnless { it in copies } ?: catalog.nativeTables.firstOrNull()?.first, result.krkteE0MsPerPct)
-            } else {
-                val gas = catalog.gasolineSlots.firstOrNull { it.mapSwitchIndex == selectedSwitch }
-                val eth = catalog.ethanolSlots.firstOrNull { it.mapSwitchIndex == selectedSwitch }
-                addScalar(gas?.definition, result.krkteE0MsPerPct)
-                addScalar(eth?.definition, result.krkteE100MsPerPct)
-            }
-        } else {
-            addScalar(nativeMap?.first ?: catalog.nativeTables.firstOrNull()?.first, result.krkteE0MsPerPct)
-        }
-        return writes
-    }
+    ): List<Pair<TableDefinition, Map3d>> =
+        domain.session.resolveInjectorWriteBatch(catalog, nativeMap, selectedSwitch, allSwitches, result)
 
-    /** Why [writes] cannot go in as one batch: two of its constants sit on the same bytes. Null when none do. */
-    fun sharedBytesRefusal(writes: List<Pair<TableDefinition, Map3d>>): String? {
-        fun bytes(def: TableDefinition) = def.zAxis.address until def.zAxis.address + def.zAxis.sizeBits / 8
-        for ((i, write) in writes.withIndex()) {
-            val mine = bytes(write.first)
-            val other = writes.drop(i + 1).firstOrNull { bytes(it.first).let { b -> b.first <= mine.last && mine.first <= b.last } }
-                ?: continue
-            return "'${write.first.tableName}' and '${other.first.tableName}' share bytes"
-        }
-        return null
-    }
+    fun sharedBytesRefusal(writes: List<Pair<TableDefinition, Map3d>>): String? =
+        domain.session.injectorSharedBytesRefusal(writes)
 
     /** The tables a write of PFI share fills. */
     private fun pfiShareTargets(split: SplitCalculatorTabState): List<Pair<TableDefinition, Map3d>> {
@@ -579,11 +519,7 @@ internal object DualInjectionHelpers {
         return if (raw.startsWith("-")) "−" + raw.substring(1) else raw
     }
 
-    fun formatCompact(value: Double): String {
-        if (!value.isFinite()) return ""
-        val s = String.format(Locale.ROOT, "%.4f", value).trimEnd('0')
-        return if (s.endsWith('.')) "${s}0" else s
-    }
+    fun formatCompact(value: Double): String = domain.session.formatInjectorInput(value)
 
     private fun evaluateInjector(
         ef: Med17EngineFuelInputs,

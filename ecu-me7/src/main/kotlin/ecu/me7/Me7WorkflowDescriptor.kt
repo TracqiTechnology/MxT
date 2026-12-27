@@ -90,6 +90,15 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         )
     )
 
+    override val quietStops: Map<CalibrationStepId, Set<String>> = mapOf(
+        CalibrationStepId.INJECTORS to setOf("FKKVS"),
+        CalibrationStepId.ALPHA_N to emptySet(),
+        CalibrationStepId.TORQUE_TIMING to setOf("Pedal"),
+        CalibrationStepId.BOOST_CONTROL to setOf("Faults"),
+        CalibrationStepId.INTAKE_TEMP to emptySet(),
+        CalibrationStepId.OPEN_LOOP to setOf("Lambda Target"),
+    )
+
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
         ToolsWorkflowId.AXIS_RESCALER,
         ToolsWorkflowId.LIMIT_MAPS

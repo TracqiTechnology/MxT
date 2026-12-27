@@ -9,9 +9,13 @@ import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
 import data.project.CarContext
 import di.ProvideCarScope
+import di.LocalMxTKoin
 import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import di.rememberProjectWorkspace
+import domain.session.CarFlow
+import domain.session.CarFlowHistory
+import domain.session.currentFlow
 import ui.components.tq.ScreenGround
 import ui.theme.TqTheme
 import ui.screens.projects.ChooseCustomerScreen
@@ -39,6 +43,10 @@ fun MxTApp(
     val customer by projectRepo.openCustomer.collectAsState()
     val car by projectRepo.openCar.collectAsState()
     val family by projectRepo.openEcuFamily.collectAsState()
+    val koin = LocalMxTKoin.current
+    val flowHistory = remember(koin) { koin.getOrNull<CarFlowHistory>() }
+    val scans = flowHistory?.scans?.collectAsState()?.value.orEmpty()
+    val carFlow = scans.currentFlow(car) ?: CarFlow()
 
     // The open car carries the ECU family; Calibration, Tools, Simulate and Logger follow it.
     remember(family) { navState.syncEcuFamily(family) }
@@ -62,6 +70,7 @@ fun MxTApp(
         LocalNavigationState provides navState,
         LocalCarContext provides appCarContext,
         LocalQuickStart provides quickStart,
+        LocalCarFlow provides carFlow,
     ) {
         ui.screens.logger.RecordingGuardDialog()
         ScreenGround(modifier = Modifier.fillMaxSize().quickStartDropTarget(quickStart)) {

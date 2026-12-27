@@ -14,6 +14,7 @@ import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.KfvpdksdLogOutcome
 import domain.session.CarSession
+import domain.session.calculateThrottleHandoff
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -425,17 +426,10 @@ class KfvpdksdViewModel(
         } else null
 
         val kfvpdksdResult = if (achievedRatio != null && rescaledPressureRatio != null && kfvpdksdPair != null) {
-            val (definition, kfvpdksdMap) = kfvpdksdPair
-            val suggestion = Kfvpdksd.generate(
-                achievedRatio,
-                kfvpdksdMap.yAxis,
-                rescaledPressureRatio,
-                throttled = session.binWriter.decodeRaw(definition.zAxis, Kfvpdksd.throttledCounts(effectivePspvdkug).toLong()),
-                open = session.binWriter.decodeRaw(definition.zAxis, Kfvpdksd.OPEN_COUNTS.toLong()),
-                smoothTransitionCells = if (smoothRamp) 2 else 0
+            calculateThrottleHandoff(
+                kfvpdksdPair, achievedRatio, rescaledPressureRatio, unsampledRows,
+                effectivePspvdkug, smoothRamp, session.binWriter,
             )
-            // Nothing is invented for an rpm the logs never reached at full throttle
-            Kfvpdksd.keepCurrentRows(definition, kfvpdksdMap, rescaledPressureRatio, suggestion, unsampledRows)
         } else null
 
         val autoOutputMap = if (kfvpdksdResult != null && rescaledPressureRatio != null && inputKfvpdksd != null) {
