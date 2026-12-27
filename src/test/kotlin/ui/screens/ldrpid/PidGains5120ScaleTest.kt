@@ -10,6 +10,7 @@ import data.project.CarContext
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
 import data.writer.BinWriter
+import di.FakeBinWriteGateway
 import di.FakeCalibrationRepository
 import di.FakeCarSettingsRepository
 import di.FakeLogSessionRepository
@@ -53,7 +54,7 @@ class PidGains5120ScaleTest {
         private val binFile: File,
         private val knownDefs: List<TableDefinition>,
         private val target: WriteTarget
-    ) : BinWriteGateway {
+    ) : BinWriteGateway by FakeBinWriteGateway(target) {
         private val _commitCount = MutableStateFlow(0L)
         override val commitCount: StateFlow<Long> = _commitCount
         private val _writeTargetFlow = MutableStateFlow(target)
@@ -86,6 +87,8 @@ class PidGains5120ScaleTest {
         ): BinWriteOutcome = writeBatchToDraft(writes)
         override fun writeToDraft(definition: TableDefinition, values: Map3d): BinWriteOutcome =
             writeBatchToDraft(listOf(definition to values))
+        override fun writeToDraft(definition: TableDefinition, values: Map3d, asked: WriteTarget): BinWriteOutcome =
+            if (asked == target) writeToDraft(definition, values) else BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED)
     }
 
     private fun readU16Le(bytes: ByteArray, offset: Int): Int =

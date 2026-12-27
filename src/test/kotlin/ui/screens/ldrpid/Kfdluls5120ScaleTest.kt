@@ -12,6 +12,7 @@ import data.project.Revision
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
 import data.writer.BinWriter
+import di.FakeBinWriteGateway
 import di.FakeCalibrationRepository
 import di.FakeCarSettingsRepository
 import di.FakeLogSessionRepository
@@ -68,7 +69,7 @@ class Kfdluls5120ScaleTest {
         private val binFile: File,
         private val defs: List<TableDefinition>,
         private val target: WriteTarget
-    ) : BinWriteGateway {
+    ) : BinWriteGateway by FakeBinWriteGateway(target) {
         private val _commitCount = MutableStateFlow(0L)
         override val commitCount: StateFlow<Long> = _commitCount
         private val _writeTargetFlow = MutableStateFlow(target)
@@ -87,8 +88,12 @@ class Kfdluls5120ScaleTest {
         override fun writeBatchToDraft(writes: List<Pair<TableDefinition, Map3d>>): BinWriteOutcome {
             BinWriter.writeBatch(binFile, writes, defs); _commitCount.value += 1L; return BinWriteOutcome.Success
         }
+        override fun writeBatchToDraft(writes: List<Pair<TableDefinition, Map3d>>, asked: WriteTarget): BinWriteOutcome =
+            if (asked == target) writeBatchToDraft(writes) else BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED)
         override fun writeToDraft(definition: TableDefinition, values: Map3d): BinWriteOutcome =
             writeBatchToDraft(listOf(definition to values))
+        override fun writeToDraft(definition: TableDefinition, values: Map3d, asked: WriteTarget): BinWriteOutcome =
+            if (asked == target) writeToDraft(definition, values) else BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED)
     }
 
     private fun readCutRow(bytes: ByteArray, addr: Int, row: Int, cols: Int = 8): List<Int> =
