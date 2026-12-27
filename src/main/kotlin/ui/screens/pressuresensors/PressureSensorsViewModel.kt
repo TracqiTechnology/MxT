@@ -92,6 +92,12 @@ internal class PressureSensorsViewModel(private val session: CarSession) : Close
         validation?.cancel()
         write = null
         active = null
+        val pending = pendingWrite
+        if (pending != null && target is WriteTarget.Refused && cal.binFile != pending.snapshot.calibration.binFile &&
+            session.workspace.state.value.revisions.any { it.file == cal.binFile }
+        ) {
+            dismissWrite()
+        }
         val previous = _state.value
         if (cal.isReading || cal.isRereadPending || cal.readCommit < (waitingForCommit ?: 0L)) {
             _state.value = previous.copy(loading = true, target = target, canWrite = false)
