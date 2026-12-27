@@ -55,7 +55,14 @@ data class EngineLogSample(
     val knockLogged: Boolean = true,           // false: the log has no retard, and maxKnockRetardDeg is 0 for want of one
     val iatLogged: Boolean = true,             // false: the log has no intake temperature, and iatC is the usual one
     val camFactor: Double = Double.NaN,        // ME7 fnwue: 0 = intake cam at rest (KFZW), 1 = switched (KFZW2)
-    val manifoldMbar: Double = Double.NaN      // ME7 ps_w, after the throttle; actualMapMbar is the pressure before it
+    val manifoldMbar: Double = Double.NaN,     // ME7 ps_w, after the throttle; actualMapMbar is the pressure before it
+    val fuelBlendPct: Double = Double.NaN,     // DS1 blendfuel (%)
+    val ignitionBlendPct: Double = Double.NaN, // DS1 blendignition (%)
+    val loadBlendPct: Double = Double.NaN,     // DS1 blendload (%)
+    val intakeCamFactor: Double = Double.NaN,  // MED17 fwnwe: 0 = reference position, 1 = desired
+    val exhaustCamFactor: Double = Double.NaN, // MED17 fwnwa: 0 = reference position, 1 = desired
+    val flapFactor: Double = Double.NaN,       // MED17 flb_w: 0 = charge-motion flap open, 1 = closed
+    val valveLiftState: Int = -1               // MED17 Ign_bVlvLExNxtIAs: 0 = first lift, else the special one
 ) {
     val relativeBoostMbar: Double
         get() = if (actualMapMbar.isFinite() && baroMbar.isFinite()) actualMapMbar - baroMbar else Double.NaN
@@ -91,6 +98,11 @@ data class LoggedWotPull(
  * in a single pass with zero dependency on UI state or global parser singletons.
  */
 object PlantLogLoader {
+    /** The map switch, fuel and mix columns, under each name the DS1 reader takes them by. */
+    private val DS1_ROW_CHANNEL_KEYS = listOf(
+        "mapswitch", "ethanolpercent", "eth", "ethanol", "injsys_rateth", "blendfuel", "blendignition",
+        "blendload", "fwnwe", "fwnwa", "flb_w", "flb", "ign_bvlvlexnxtias"
+    )
 
     /**
      * Load all compatible log files for [platform] into a flat list of [EngineLogSample]s.
@@ -345,6 +357,8 @@ object PlantLogLoader {
                 // channel is populated on every row). Sample-and-hold each channel within its freshness window.
                 var lastVal = DoubleArray(0)
                 var lastTime = DoubleArray(0)
+                // For a row channel, a cell that is not a finite number ends the hold; a blank one does not.
+                var rowChannelCols: Set<Int> = emptySet()
 
                 for (rec in parser) {
                     if (colMap == null) {
@@ -385,6 +399,7 @@ object PlantLogLoader {
                             knockCols = kr
                             lastVal = DoubleArray(colCount) { Double.NaN }
                             lastTime = DoubleArray(colCount) { Double.NEGATIVE_INFINITY }
+                            rowChannelCols = DS1_ROW_CHANNEL_KEYS.mapNotNull { map[it] }.toSet()
                         }
                         continue
                     }
@@ -401,6 +416,8 @@ object PlantLogLoader {
                         if (v.isFinite()) {
                             lastVal[i] = v
                             lastTime[i] = time
+                        } else if (i in rowChannelCols && !rec.get(i).isBlankCell()) {
+                            lastVal[i] = Double.NaN
                         }
                     }
 
@@ -426,8 +443,11 @@ object PlantLogLoader {
                     val pssol = held(0.50, "pvds_w", "pssol_w", "plsol_w", "plsol")
                     val pvdks = held(0.50, "pvdg1_w", "psrg_w", "pvdks_w")
                     val wgdc = held(0.50, "ldtvm_w", "tvldste_w", "ldtvm")
+                    // The MxT Logger's OBD trims are in percent; they stand in where no factor is logged.
                     val stft = held(0.75, "frm_w", "fr_w", "fr_w_b1")
+                        .let { if (it.isFinite()) it else 1.0 + held(0.75, "stft_pct") / 100.0 }
                     val ltft = held(30.0, "longft1_w", "fra_w")
+                        .let { if (it.isFinite()) it else 1.0 + held(30.0, "ltft_pct") / 100.0 }
                     val blr = held(1.0, "b_lr", "b_lrs")
                     val targetLam = held(0.75, "lamsbg_w")
                     val actualLam = held(0.75, "lamsoni_w")
@@ -477,7 +497,15 @@ object PlantLogLoader {
                         pfiShareFrac = pfiShare,
                         batteryVolts = vBat,
                         mapSwitch = mapSwitch,
-                        ethanolPct = ethPct
+                        ethanolPct = ethPct,
+                        fuelBlendPct = held(30.0, "blendfuel"),
+                        ignitionBlendPct = held(30.0, "blendignition"),
+                        loadBlendPct = held(30.0, "blendload"),
+                        intakeCamFactor = held(0.50, "fwnwe"),
+                        exhaustCamFactor = held(0.50, "fwnwa"),
+                        flapFactor = held(0.50, "flb_w", "flb"),
+                        valveLiftState = held(0.50, "ign_bvlvlexnxtias")
+                            .let { if (it.isFinite()) Math.round(it).toInt() else -1 }
                     )
                 }
             }
@@ -563,6 +591,8 @@ object PlantLogLoader {
         }
         return raw.trim().takeIf { it.isNotEmpty() }
     }
+
+    private fun String.isBlankCell(): Boolean = trim().removeSurrounding("\"").isBlank()
 
     private fun org.apache.commons.csv.CSVRecord.getOrNull(idx: Int): String? =
         if (idx in 0 until size()) get(idx) else null
