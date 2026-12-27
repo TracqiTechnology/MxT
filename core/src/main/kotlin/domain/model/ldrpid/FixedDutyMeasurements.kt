@@ -8,7 +8,15 @@ import kotlin.math.abs
 
 /** Log provenance is preserved for a sweep even where the file's KFLDRL axis has no matching breakpoint. */
 object FixedDutyMeasurements {
-    data class LogGroup(val commandedDuty: Int?, val values: Map<Header, List<Double>>)
+    sealed interface LogProvenance {
+        data class HeldRun(val duty: Int) : LogProvenance
+        data object Ordinary : LogProvenance
+        data object Unverified : LogProvenance
+    }
+
+    data class LogGroup(val provenance: LogProvenance, val values: Map<Header, List<Double>>) {
+        internal val commandedDuty: Int? get() = (provenance as? LogProvenance.HeldRun)?.duty
+    }
 
     data class Cell(val boost: Double, val ambient: Double, val count: Int)
 
@@ -103,7 +111,11 @@ object FixedDutyMeasurements {
         val rpmList = rpm.toList()
         val olderGrid = List(20) { it * 5.0 }
 
-        for ((commanded, values) in groups) {
+        for (group in groups) {
+            val commanded = group.commandedDuty
+            val values = group.values
+            // Keep these rows in the ordinary proposal, but they cannot qualify a guided run or baseline.
+            val canGuideSweep = group.provenance != LogProvenance.Unverified
             val adjusted = if (correctTemperatures) {
                 LdrpidTansCorrection.apply(values, minThrottle, pooledLogHasTans = true).values
             } else values
@@ -119,7 +131,7 @@ object FixedDutyMeasurements {
                 val qualifies = tps[i] >= BoostAgreement.WOT_TPS_THRESHOLD && x[i].isFinite() && wg[i].isFinite() && p[i] > baro[i] &&
                     p[i].isFinite() && baro[i].isFinite() &&
                     (!filterTransients || !LdrpidCalculator.isSpoolTransient(i, p, wg, time))
-                if (qualifies && rpm.isNotEmpty() && (commanded == null || matches)) {
+                if (canGuideSweep && qualifies && rpm.isNotEmpty() && (commanded == null || matches)) {
                     val duty = commanded ?: if (wg[i] in 0.0..<5.0) 0
                     else maxOf(5, Index.getInsertIndex(olderGrid, wg[i]) * 5)
                     val rows = (if (commanded == null) older else held).getOrPut(duty) {

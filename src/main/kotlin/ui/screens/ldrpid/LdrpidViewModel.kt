@@ -9,6 +9,7 @@ import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
 import domain.model.ldrpid.BoostRunMaps
 import domain.model.ldrpid.FixedDutyMeasurements
+import domain.model.ldrpid.FixedDutyMeasurements.LogProvenance
 import domain.model.ldrpid.FixedDutyRevision
 import domain.model.ldrpid.FixedDutyRun
 import domain.model.ldrpid.FixedDutySweep
@@ -26,6 +27,7 @@ import domain.model.optimizer.PidGainOptimizer
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.AppProjectRepository
 import domain.port.BinWriteOutcome
+import domain.port.CarLogLibraryRepository.Companion.UNASSIGNED_REVISION
 import domain.port.ProjectWorkspaceState
 import domain.port.CalibrationMapSlot
 import domain.session.CarSession
@@ -1073,7 +1075,7 @@ class LdrpidViewModel(
             maps.baseBoostFactor, maps.fallbackDuty, maps.cwmdapp, maps.tvldmx
         ).map { it.first }.distinct()
 
-        fun read(number: Int): FixedDutyRevision.Snapshot? {
+        private fun read(number: Int): FixedDutyRevision.Snapshot? {
             if (number in cached) return cached[number]
             val metadata = source.revisions.firstOrNull { it.number == number }
             val bin = source.workspace.revisions.firstOrNull { it.number == number }
@@ -1092,6 +1094,13 @@ class LdrpidViewModel(
             }
             cached[number] = loaded
             return loaded
+        }
+
+        fun logProvenance(number: Int): LogProvenance {
+            val snapshot = read(number) ?: return LogProvenance.Unverified
+            val history = FixedDutyRevision.resolve(snapshot, draft = false, ::read)
+            if (history.refusal != null) return LogProvenance.Unverified
+            return history.heldDuty?.let { LogProvenance.HeldRun(it) } ?: LogProvenance.Ordinary
         }
 
         fun context(pressureUnit: Double = 1.0): FixedDutyContext {
@@ -1317,18 +1326,23 @@ class LdrpidViewModel(
                     }
                 }
                 val groups = withContext(session.dispatchers.io) {
+                    val provenanceByRevision = mutableMapOf<Int, LogProvenance>()
                     req.files.groupBy { file ->
-                        req.logsByRevision[file]?.let { sweepRead?.read(it)?.duty }
+                        val revision = req.logsByRevision[file]
+                        if (revision == null || revision == UNASSIGNED_REVISION) LogProvenance.Ordinary
+                        else provenanceByRevision.getOrPut(revision) {
+                            sweepRead?.logProvenance(revision) ?: LogProvenance.Unverified
+                        }
                     }
                 }
-                val sweepGroups = groups.mapNotNull { (duty, files) ->
+                val sweepGroups = groups.mapNotNull { (provenance, files) ->
                     val parsed = if (files == req.files) parsedLogs else try {
                         read(kfldimxSlope, files) { _, _ -> }
                     } catch (_: IllegalArgumentException) {
                         // The pooled parse can succeed while a subset contains only incomplete logs.
                         null
                     }
-                    parsed?.let { FixedDutyMeasurements.LogGroup(duty, it.me7FormatValues) }
+                    parsed?.let { FixedDutyMeasurements.LogGroup(provenance, it.me7FormatValues) }
                 }
                 val computed = withContext(session.dispatchers.default) {
                     val normalizedValues = parsedLogs.me7FormatValues

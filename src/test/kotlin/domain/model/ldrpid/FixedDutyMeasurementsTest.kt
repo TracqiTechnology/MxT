@@ -47,7 +47,7 @@ class FixedDutyMeasurementsTest {
     }
 
     private fun group(commanded: Int, actual: Double, boost: Double) = FixedDutyMeasurements.LogGroup(
-        commanded,
+        FixedDutyMeasurements.LogProvenance.HeldRun(commanded),
         mapOf(
             Header.RPM_COLUMN_HEADER to rpm.flatMap { List(3) { _ -> it } },
             Header.THROTTLE_PLATE_ANGLE_HEADER to List(9) { 95.0 },
