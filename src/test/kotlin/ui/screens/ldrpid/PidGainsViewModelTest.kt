@@ -242,6 +242,133 @@ class PidGainsViewModelTest {
             assertTrue(s.showNoBaselineBanner)
             assertFalse(s.canOfferSteadyTick)
             assertEquals(PidGainMethod.OPTIMIZER, s.method("KFLDRQ2"))
+            val q2Suggested = assertNotNull(s.suggested("KFLDRQ2"))
+            // Without a 0% baseline, 1D LDRQ0DY is never passed as a reference P cap: row 1 (3500 rpm)
+            // stays above 0.6 * 20.0 = 12.0 (same as without LDRQ0DY).
+            assertTrue(
+                q2Suggested.zAxis[1].all { it >= 30.0 * 0.75 - 1e-6 && it <= 30.0 * 1.30 + 1e-6 },
+                "Expected KFLDRQ2 row 1 within 0.75..1.30 of 30.0, got ${q2Suggested.zAxis[1].toList()}"
+            )
+            assertTrue(
+                q2Suggested.zAxis[1].any { it > 30.0 },
+                "Overshoot pull must raise KFLDRQ2 above 30.0 without a 0% baseline, got ${q2Suggested.zAxis[1].toList()}"
+            )
+            assertNull(s.suggested("LDRQ0DY"))
+            vm.close()
+        } finally {
+            koin.close()
+        }
+    }
+
+    @Test
+    fun `without baseline 1D LDRQ0DY and LDRQ1DY do not change KFLDRQ2 suggestion or exceed 0_75 to 1_30`(@TempDir tmp: File) = runTest {
+        val bin = File(tmp, "s4.bin").apply { writeBytes(ByteArray(64)) }
+        val pDef = fakeTableDef("LDRQ0DY", "LDRQ0DY", "%/100hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val pMap = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(5.0, 10.0, 10.0, 10.0)))
+        val iDef = fakeTableDef("LDRQ1DY", "LDRQ1DY", "%/100hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val iMap = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(4.0, 4.0, 4.0, 4.0)))
+
+        suspend fun runCase(with1d: Boolean): PidGainsUiState {
+            val tables = buildList {
+                if (with1d) {
+                    add(pDef to pMap)
+                    add(iDef to iMap)
+                }
+                add(q2Def to q2)
+                add(drlDef to drl)
+                add(imxDef to imx)
+            }
+            val cal = FakeCalibrationRepository(
+                CalibrationState(tables = tables, tableDefinitions = tables.map { it.first }, binFile = bin, mapSource = bin)
+            )
+            cal.assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to q2)
+            cal.assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drl)
+            cal.assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imx)
+            val writer = FakeBinWriteGateway(
+                WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
+            )
+            val logs = FakeLogSessionRepository().apply { nextLdrpidLogs = overshoot }
+            val koin = MxTKoin.createApplication(
+                listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, binWriter = writer, logsFactory = { logs }))
+            )
+            return try {
+                val context = CarContext.forPlatform(EcuPlatform.ME7)
+                val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "ldrpid-pid-1d-$with1d")
+                val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+                vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log", hasLogs = true)
+                advanceUntilIdle()
+                vm.uiState.value.also { vm.close() }
+            } finally {
+                koin.close()
+            }
+        }
+
+        val without1d = runCase(with1d = false)
+        val with1d = runCase(with1d = true)
+        val expected = assertNotNull(without1d.suggested("KFLDRQ2")).zAxis
+        val actual = assertNotNull(with1d.suggested("KFLDRQ2")).zAxis
+        assertEquals(
+            expected.map { it.toList() },
+            actual.map { it.toList() },
+            "Adding 1D LDRQ0DY and LDRQ1DY must not change KFLDRQ2 suggestion without a 0% baseline"
+        )
+        for (r in actual.indices) {
+            for (c in actual[r].indices) {
+                val was = q2.zAxis[r][c]
+                val now = actual[r][c]
+                if (now == was) continue
+                if (rpm[r] < 2500.0) {
+                    assertEquals(0.0, now, 1e-6, "Below 2500 rpm KFLDRQ2 must be 0")
+                } else if (was > 0.0) {
+                    assertTrue(
+                        now in (was * 0.75 - 1e-6)..(was * 1.30 + 1e-6),
+                        "KFLDRQ2[$r][$c] moved from $was to $now (outside 0.75..1.30)"
+                    )
+                }
+            }
+        }
+        assertNull(with1d.suggested("LDRQ0DY"))
+        assertNull(with1d.suggested("LDRQ1DY"))
+        val writeNames = with1d.writes.map { it.first.tableName }.toSet()
+        assertFalse("LDRQ0DY" in writeNames, "LDRQ0DY must not be written without a baseline")
+        assertFalse("LDRQ1DY" in writeNames, "LDRQ1DY must not be written without a baseline")
+    }
+
+    @Test
+    fun `MED17 car with 2D KFLDRQ0 and KFLDRQ1 keeps optimizer suggestions for all three maps`(@TempDir tmp: File) = runTest {
+        val bin = File(tmp, "rs3.bin").apply { writeBytes(ByteArray(64)) }
+        val q0Def = fakeTableDef("KFLDRQ0", "KFLDRQ0", "%/100hPa", rows = 4, cols = 4, xUnit = "hPa", yUnit = "rpm")
+        val q1Def = fakeTableDef("KFLDRQ1", "KFLDRQ1", "%/100hPa", rows = 4, cols = 4, xUnit = "hPa", yUnit = "rpm")
+        val q0 = Map3d(lde, rpm, Array(4) { Array(4) { 10.0 } })
+        val q1 = Map3d(lde, rpm, Array(4) { Array(4) { 5.0 } })
+        val tables = listOf(q0Def to q0, q1Def to q1, q2Def to q2, drlDef to drl, imxDef to imx)
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = tables, tableDefinitions = tables.map { it.first }, binFile = bin, mapSource = bin)
+        )
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ0, q0Def to q0)
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ1, q1Def to q1)
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to q2)
+        cal.assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drl)
+        cal.assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imx)
+        val writer = FakeBinWriteGateway(
+            WriteTarget.ToDraft(Draft(carId = "rs3", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
+        )
+        val logs = FakeLogSessionRepository().apply { nextLdrpidLogs = overshoot }
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, binWriter = writer, logsFactory = { logs }))
+        )
+        try {
+            val context = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "med17-2d-opt")
+            val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+            vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log", hasLogs = true)
+            advanceUntilIdle()
+            val s = vm.uiState.value
+            assertEquals(PidGainMethod.OPTIMIZER, s.method("KFLDRQ0"))
+            assertEquals(PidGainMethod.OPTIMIZER, s.method("KFLDRQ1"))
+            assertEquals(PidGainMethod.OPTIMIZER, s.method("KFLDRQ2"))
+            assertNotNull(s.suggested("KFLDRQ0"))
+            assertNotNull(s.suggested("KFLDRQ1"))
             assertNotNull(s.suggested("KFLDRQ2"))
             vm.close()
         } finally {

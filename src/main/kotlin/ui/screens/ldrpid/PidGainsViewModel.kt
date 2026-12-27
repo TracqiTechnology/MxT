@@ -973,7 +973,9 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 fun normFor(role: PidGainRole): EcuMapCatalog.NormalizedPidMap? =
                     entries.firstOrNull { it.role == role }?.let { normalizedPidMaps[it.symbol] }
 
-                fun gain(role: PidGainRole) = entries.firstOrNull { it.role == role }?.let { entry ->
+                fun gain(role: PidGainRole) = entries.firstOrNull {
+                    it.role == role && (role == PidGainRole.DYNAMIC_D || (it.table.second.xAxis.size > 1 && it.table.second.yAxis.size > 1))
+                }?.let { entry ->
                     val (definition, map) = entry.table
                     val norm = normalizedPidMaps[entry.symbol]
                     val analysis = norm?.forAnalysis ?: map
