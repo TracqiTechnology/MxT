@@ -36,7 +36,9 @@ import java.nio.file.Files
 import java.util.UUID
 import java.util.prefs.Preferences
 import kotlin.test.AfterTest
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
@@ -235,4 +237,12 @@ abstract class ProjectReplayTest : ReplayTestBase() {
     }
 
     protected fun assertNotWritable(file: File) = assertTrue(!file.canWrite(), "${file.name} must be read-only")
+
+    protected fun assertFinishedRevisionLocked(file: File, number: Int) {
+        val before = file.readBytes()
+        val writer = requireNotNull(projectFixture).binWriter
+        val refused = assertFailsWith<IllegalStateException> { writer.writeBatchToFile(file, emptyList()) }
+        assertEquals("Rev. $number is finished; MxT writes only into the draft.", refused.message)
+        assertContentEquals(before, file.readBytes())
+    }
 }

@@ -568,7 +568,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                     "The first write from finished Rev. 1 opens draft Rev. 2"
                 )
                 assertNotWritable(r0)
-                assertNotWritable(finishedR1)
+                assertFinishedRevisionLocked(finishedR1, 1)
                 finalR1Bytes = finishedR1.readBytes()
                 assertContentEquals(afterOpt, finalR1Bytes, "Finished R1.bin must equal the draft after Step 12")
                 assertContentEquals(stockBytes, r0.readBytes(), "R0.bin must remain 100% byte-identical to stock")
@@ -580,7 +580,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
         // ── STEP 14: Full app restart from disk ───────────────────────────
         val restartedStore = restart(storeRoot)
-        assertNotWritable(restartedStore.revisionBin(carId, 1))
+        assertFinishedRevisionLocked(restartedStore.revisionBin(carId, 1), 1)
         assertContentEquals(finalR1Bytes, restartedStore.revisionBin(carId, 1).readBytes(), "R1 survives restart")
         assertContentEquals(stockBytes, restartedStore.revisionBin(carId, 0).readBytes(), "R0 untouched after restart")
         assertAll12Me7StepsIntact(

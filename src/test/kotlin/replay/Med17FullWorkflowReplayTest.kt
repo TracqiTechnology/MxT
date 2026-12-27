@@ -632,7 +632,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                     "$pairLabel: The first write from finished Rev. 1 opens draft Rev. 2"
                 )
                 assertNotWritable(r0)
-                assertNotWritable(finishedR1)
+                assertFinishedRevisionLocked(finishedR1, 1)
                 finalR1Bytes = finishedR1.readBytes()
                 assertContentEquals(afterOpt, finalR1Bytes, "$pairLabel: Finished R1 must match final draft")
                 assertContentEquals(stockBytes, r0.readBytes(), "$pairLabel: R0 must stay 100% untouched")
@@ -646,7 +646,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
         // ── STEP 12: Full app restart from disk ───────────────────────────
         val restarted = restart(storeRoot)
-        assertNotWritable(restarted.revisionBin(carId, 1))
+        assertFinishedRevisionLocked(restarted.revisionBin(carId, 1), 1)
         assertContentEquals(finalR1Bytes, restarted.revisionBin(carId, 1).readBytes(), "$pairLabel: R1 survives restart")
         assertContentEquals(stockBytes, restarted.revisionBin(carId, 0).readBytes(), "$pairLabel: R0 untouched after restart")
         assertAll10Med17StepsIntact(

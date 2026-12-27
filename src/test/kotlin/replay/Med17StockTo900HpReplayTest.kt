@@ -874,7 +874,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
         // =================================================================
         val restartedStore = restart(storeRoot)
         val persistedR2 = restartedStore.revisionBin(carId, 2)
-        assertNotWritable(persistedR2)
+        assertFinishedRevisionLocked(persistedR2, 2)
         assertContentEquals(stockBytes, restartedStore.revisionBin(carId, 0).readBytes(), "R0 untouched after restart")
         assertContentEquals(r1FinishedBytes, restartedStore.revisionBin(carId, 1).readBytes(), "R1 untouched after restart")
         assertContentEquals(r2FinishedBytes, persistedR2.readBytes(), "R2 survives restart byte-for-byte")
