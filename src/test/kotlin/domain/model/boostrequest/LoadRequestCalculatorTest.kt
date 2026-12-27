@@ -2,6 +2,7 @@ package domain.model.boostrequest
 
 import data.writer.BinWriter
 import data.model.EcuPlatform
+import support.PrivateTestData
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -208,7 +209,7 @@ class LoadRequestCalculatorTest {
 
     @Test
     fun `beside a 16-bit KFLDHBN the page writes the table the app reads and names the other`() {
-        val both = readTables(File("example/me7/s4/8D0907551M-20190711-kfldhbn16.xdf"), bin)
+        val both = readTables(PrivateTestData.file("example/me7/s4/8D0907551M-20190711-kfldhbn16.xdf"), bin)
 
         val ceiling = assertNotNull(LoadRequestFile.resolve(EcuPlatform.ME7, both, emptyMap(), false).ceiling.valueOrNull())
 
