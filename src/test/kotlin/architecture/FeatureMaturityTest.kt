@@ -11,11 +11,22 @@ import support.InMemoryPreferencesFactory
 class FeatureMaturityTest {
     @Test
     fun `desktop UI has no Alpha or Beta feature labels`() {
-        val sources = File("src/main/kotlin")
-            .walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .toList()
-        assertTrue(sources.isNotEmpty(), "Desktop Kotlin sources are missing")
+        val roots = listOf(
+            "src/main/kotlin",
+            "core/src/main/kotlin",
+            "ecu-me7/src/main/kotlin",
+            "ecu-med17/src/main/kotlin",
+            "ecu-med9/src/main/kotlin",
+            "ecu-motronic/src/main/kotlin",
+        )
+        val sources = roots.flatMap { path ->
+            val root = File(path)
+            assertTrue(root.isDirectory, "Kotlin source root is missing: $path")
+            root.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .toList()
+                .also { assertTrue(it.isNotEmpty(), "No Kotlin sources in $path") }
+        }
 
         val stringLiteral = Regex(""""(?:\\.|[^"\\])*"""")
         // A maturity word can stand alone or qualify another label. Hyphenated
