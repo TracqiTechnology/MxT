@@ -671,6 +671,7 @@ private fun captureMe7Documentation() {
 
     // Intake Temp: the boost chart, loads/limits, and the four map panels
     captureScreenWithLogData("me7_intake_temp.png") { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
+    captureMe7Kftarx()
     captureInteractive(
         filename = "me7_intake_temp_limits.png",
         waitMs = 3500,
@@ -1251,6 +1252,23 @@ private fun tap(scene: ImageComposeScene, x: Float, y: Float, frame: IntArray) {
     scene.sendPointerEvent(PointerEventType.Release, at)
     repeat(12) { scene.render((frame[0]++) * 16_000_000L); Thread.sleep(16) }
 }
+
+private fun captureMe7Kftarx() = captureInteractive(
+    filename = "me7_intake_temp_kftarx.png",
+    readyTags = setOf("iat-KFTARX-original-root", "iat-KFTARX-calculated-root"),
+    interact = { scene, frame ->
+        val panel = scene.taggedNodes().getValue("iat-panel-KFTARX")
+        val viewport = generateSequence(panel.parent) { it.parent }
+            .first { it.config.getOrNull(SemanticsActions.ScrollBy) != null }
+        val scroll = checkNotNull(viewport.config[SemanticsActions.ScrollBy].action)
+        check(scroll(0f, panel.positionInRoot.y - viewport.positionInRoot.y))
+        check(waitFor(timeoutMs = 5000) {
+            scene.render((frame[0]++) * 16_000_000L)
+            val bounds = scene.taggedNodes().getValue("iat-panel-KFTARX").boundsInRoot
+            bounds.height > 0f && bounds.top < viewport.boundsInRoot.top + 32f
+        }) { "KFTARX panel did not scroll into view" }
+    },
+) { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
 
 /** Renders [content], waits for [readyTags] or [waitMs], runs [interact], settles, and writes [filename]. */
 private fun captureInteractive(

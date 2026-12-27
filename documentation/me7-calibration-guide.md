@@ -1280,7 +1280,7 @@ The maps that follow, each with its own view of what is in the file beside what 
   its standard error over at least five logs. It moves the cold side only, by 3 % at most each time and never further than
   3 % from the ECU's standard curve.
 
-<img src="/documentation/images/me7_intake_temp_kftarx.png" alt="Intake Temp, KFTARX view: the factors in the file beside the proposed ones" width="800">
+<img src="/documentation/images/me7_intake_temp_kftarx.png" alt="Intake Temp KFTARX panel showing the original and calculated factors side by side" width="800">
 
 #### Usage
 
