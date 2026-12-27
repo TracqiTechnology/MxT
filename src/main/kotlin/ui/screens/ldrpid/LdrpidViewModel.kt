@@ -29,6 +29,7 @@ import domain.port.AppProjectRepository
 import domain.port.BinWriteOutcome
 import domain.port.CarLogLibraryRepository.Companion.UNASSIGNED_REVISION
 import domain.port.ProjectWorkspaceState
+import domain.port.WorkspaceOpenDraft
 import domain.port.CalibrationMapSlot
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
@@ -677,7 +678,7 @@ class LdrpidViewModel(
         }
         val calibration = session.calibration.state.value
         check(matchesView && source.file != null && calibration.mapSource == source.file &&
-            !calibration.isReading && !calibration.isRereadPending && source.workspace == session.workspace.state.value
+            !calibration.isReading && !calibration.isRereadPending && source.workspace == SweepWorkspace(session.workspace.state.value)
         ) { reading }
         if (duty != 0) {
             val currentHistory = SweepRead(source).context().history
@@ -1120,9 +1121,24 @@ class LdrpidViewModel(
         return clearStaleNothingToWriteRefusal(next)
     }
 
+    /** What a sweep reads of the workspace. Saving the car publishes a new state that is none of these. */
+    private data class SweepWorkspace(
+        val openCarId: String?,
+        val binFile: File,
+        val openDraft: WorkspaceOpenDraft?,
+        val revisions: List<SweepRevision>
+    ) {
+        constructor(state: ProjectWorkspaceState) : this(
+            state.openCarId, state.binFile, state.openDraft,
+            state.revisions.map { SweepRevision(it.number, it.file, it.hasOpenDefinition) }
+        )
+    }
+
+    private data class SweepRevision(val number: Int, val file: File, val hasOpenDefinition: Boolean)
+
     private data class SweepSource(
-        val workspace: ProjectWorkspaceState,
-        val revisions: List<Revision>,
+        val workspace: SweepWorkspace,
+        val parents: Map<Int, Int?>,
         val tables: List<Pair<TableDefinition, Map3d>>,
         val definitions: List<TableDefinition>,
         val kfldrl: Pair<TableDefinition, Map3d>,
@@ -1141,7 +1157,6 @@ class LdrpidViewModel(
 
         private fun read(number: Int): FixedDutyRevision.Snapshot? {
             if (number in cached) return cached[number]
-            val metadata = source.revisions.firstOrNull { it.number == number }
             val bin = source.workspace.revisions.firstOrNull { it.number == number }
             val loaded = if (bin?.hasOpenDefinition == false) null else {
                 source.workspace.openCarId?.let { carId -> session.calibration.findRevisionBin(carId, number) }
@@ -1151,7 +1166,7 @@ class LdrpidViewModel(
                         val drl = byDefinition[maps.kfldrl.first]
                         if (drl == null || !definitions.all { it in byDefinition }) null
                         else FixedDutyRevision.Snapshot(
-                            number, metadata?.parent,
+                            number, source.parents[number],
                             BoostRunMaps.resolve(tables, maps.kfldrl.first to drl, source.hack5120)
                         )
                     }
@@ -1179,7 +1194,7 @@ class LdrpidViewModel(
                 sourceTarget?.carId == workspace.openCarId && it.number == sourceTarget?.parent
             }
             val number = draft?.number ?: revision?.number
-            val parent = draft?.parent ?: source.revisions.firstOrNull { it.number == number }?.parent
+            val parent = draft?.parent ?: source.parents[number]
             val snapshot = FixedDutyRevision.Snapshot(number ?: 0, parent, maps)
             val history = FixedDutyRevision.resolve(snapshot, draft != null, ::read)
             val cut = maps.cut?.table
@@ -1198,9 +1213,8 @@ class LdrpidViewModel(
     }
 
     private fun SweepSource.sameRevisionLine(other: SweepSource): Boolean =
-        file == other.file && hack5120 == other.hack5120 && revisions == other.revisions &&
-            workspace.openCarId == other.workspace.openCarId && workspace.openDraft == other.workspace.openDraft &&
-            workspace.revisions == other.workspace.revisions
+        file == other.file && hack5120 == other.hack5120 && parents == other.parents &&
+            workspace.copy(binFile = other.workspace.binFile) == other.workspace
 
     private fun maybeTriggerLogLoad() {
         var toLaunch: LoadRequest? = null
@@ -1208,14 +1222,14 @@ class LdrpidViewModel(
         synchronized(stateLock) {
             val state = _uiState.value
             val calibration = session.calibration.state.value
-            val workspace = session.workspace.state.value
+            val workspace = SweepWorkspace(session.workspace.state.value)
             val firstDraftActive = calibration.firstDraftWrite != null
             // The first-write transition keeps the parent's tables mounted until the new BIN is decoded.
             val waitingForDraft = firstDraftActive && calibration.isReading
             val mapsKnown = state.kfldrlPair != null && state.kfldimxPair != null && !waitingForDraft
             val source = state.kfldrlPair?.takeUnless { calibration.isReading }?.let {
                 SweepSource(
-                    workspace, activeRevisions, calibration.tables, calibration.allTableDefinitions, it,
+                    workspace, activeRevisions.associate { it.number to it.parent }, calibration.tables, calibration.allTableDefinitions, it,
                     calibration.binFile, session.settings.hack5120.value
                 )
             }

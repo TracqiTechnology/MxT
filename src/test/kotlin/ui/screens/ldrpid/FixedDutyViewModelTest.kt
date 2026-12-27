@@ -199,6 +199,46 @@ class FixedDutyViewModelTest {
         }
     }
 
+    @Test
+    fun `a typed KFLDRL comes back with its strategy after the car is saved`(@TempDir dir: File) = runTest {
+        page(dir) { vm, _, workspace, _, _, _ ->
+            vm.onToolLogsChanged("pull", listOf(File(dir, "pull.csv")), "Pull", hasLogs = true)
+            advanceUntilIdle()
+            val typed = Map3d(assertNotNull(vm.uiState.value.kfldrlMap)).also { it.zAxis[0][1] = 12.5 }
+            vm.editKfldrl(typed)
+            for (feedForward in listOf(true, false)) {
+                workspace.publishSavedCar()
+                vm.setFeedForward(feedForward)
+                advanceUntilIdle()
+                assertEquals(feedForward, vm.uiState.value.feedForward)
+                assertNotNull(vm.uiState.value.proposal)
+            }
+            assertEquals(typed, vm.uiState.value.editedKfldrl)
+        }
+    }
+
+    @Test
+    fun `a run is written when the car is saved around its question`(@TempDir dir: File) = runTest {
+        page(dir) { vm, _, workspace, writer, draft, _ ->
+            advanceUntilIdle()
+            workspace.publishSavedCar()
+            vm.requestRunWrite(WriteTarget.ToDraft(draft))
+            assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
+            workspace.publishSavedCar()
+            advanceUntilIdle()
+            assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite())
+            assertEquals(1L, writer.commitCount.value)
+        }
+    }
+
+    /** What any save of the car publishes: a new draft version, and here Rev. 0 marked as the one on the car. */
+    private fun FakeProjectWorkspaceRepository.publishSavedCar() = updateState { state ->
+        state.copy(
+            draftVersion = state.draftVersion + 1,
+            revisions = state.revisions.map { it.copy(onTheCar = !it.onTheCar) }
+        )
+    }
+
     private fun TestScope.page(
         dir: File,
         heldDraft: Boolean = false,
