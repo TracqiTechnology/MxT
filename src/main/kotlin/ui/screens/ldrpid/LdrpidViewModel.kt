@@ -757,7 +757,7 @@ class LdrpidViewModel(
         )
         val previous = lastIdentity
         val pairsChanged = previous != null && previous.maps.take(2) != identity.maps.take(2)
-        val sourcesChanged = previous != null && !previous.sameSources(identity)
+        val sourcesChanged = previous != null && !previous.sameEditorSources(identity, cal.firstDraftWrite)
         lastIdentity = identity
 
         val conflicts = kfldimxPair?.let { kfldimxAxisConflicts(cal.tables, it) } ?: emptyList()

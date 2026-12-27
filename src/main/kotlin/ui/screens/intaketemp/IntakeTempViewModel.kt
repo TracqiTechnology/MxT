@@ -1,6 +1,7 @@
 package ui.screens.intaketemp
 
 import data.parser.xdf.TableDefinition
+import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.intaketemp.BoostVsIatChartData
@@ -146,7 +147,8 @@ class IntakeTempViewModel(
     /** The file and the KFTARX the edits were made for. */
     private class Opened(val file: File, val bytes: ByteArray, val kftarx: TableDefinition?) {
         /** A draft is a copy of the revision it is made from, and what was set by hand there still holds. */
-        fun sameCar(other: Opened): Boolean = kftarx == other.kftarx && (file == other.file || bytes.contentEquals(other.bytes))
+        fun sameCar(other: Opened, firstDraftWrite: FirstDraftWrite?): Boolean = kftarx == other.kftarx &&
+            (file == other.file || firstDraftWrite?.moves(file, other.file) == true || bytes.contentEquals(other.bytes))
     }
     private var opened: Opened? = null
 
@@ -315,7 +317,7 @@ class IntakeTempViewModel(
                 val tables = IntakeTempTables.resolve(calibration.tables, session.calibration.findMap(CalibrationMapSlot.KFLDRL), bin)
                 file = Opened(source.canonicalFile, bin, tables.kftarx?.first)
                 val state = _uiState.value
-                val sameCar = synchronized(lock) { opened }?.sameCar(file) != false
+                val sameCar = synchronized(lock) { opened }?.sameCar(file, calibration.firstDraftWrite) != false
                 val cells = tables.kftarx?.second?.let(IntakeTempCalibrator::cells).orEmpty()
                 val edits = if (!sameCar) emptyMap() else state.edits.filterKeys { it in cells }
                 val snapshot = EcuCalibrationSnapshot.fromMapList(

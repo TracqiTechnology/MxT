@@ -90,6 +90,7 @@ class FirstDraftCalibrationTransitionTest {
     @Test
     fun `a first draft that cannot be read drops the retained maps and reports a read error`() {
         withStock(registered = true) { fixture, car, _, _ ->
+            val definition = assertNotNull(fixture.findMap(CalibrationMapSlot.KRKTE)).first
             val draft = whileHoldingParse(fixture) {
                 writeFirstDraft(fixture, car).also {
                     fixture.awaitCalibrationState { state -> state.binFile == it.binFile && state.isReading }
@@ -99,7 +100,9 @@ class FirstDraftCalibrationTransitionTest {
             val failed = fixture.awaitCalibrationState { it.binFile == draft.binFile && it.binParseError != null }
             assertTrue(failed.tables.isEmpty())
             assertNull(failed.mapSource)
-            assertNull(failed.firstDraftWrite)
+            val refusal = assertIs<WriteTarget.Refused>(fixture.binWriter.resolveWriteTarget())
+            val value = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.0766)))
+            assertEquals(BinWriteOutcome.Error(refusal.reason), fixture.binWriter.writeToDraft(definition, value))
         }
     }
 
@@ -115,7 +118,6 @@ class FirstDraftCalibrationTransitionTest {
                     awaitParse = false, awaitDefinitions = false,
                 ).also {
                     assertMapsCleared(fixture, otherBin)
-                    assertNull(fixture.calibration.state.value.firstDraftWrite)
                 }
             }
             fixture.awaitCalibrationState { it.mapSource == otherBin && !it.isRereadPending }

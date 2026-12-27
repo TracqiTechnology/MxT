@@ -798,10 +798,18 @@ class FuelTrimViewModel(
                 switches.isEmpty() || (switchPicked && mutated.selectedSwitch in switches) -> mutated.selectedSwitch
                 else -> resolveDefaultMapSwitch(switches, mutated.settings.targetMapSwitch ?: mutated.mapSwitchDetection?.index)
             }
-            val tablesChanged = lastTablesKey != tablesKey
+            val previousTablesKey = lastTablesKey
+            val tablesChanged = previousTablesKey != tablesKey
             lastTablesKey = tablesKey
             val selectionKey = listOf(tablesKey, mutated.selectActiveSwitchOnly, selectedSwitch, rkwDef)
-            val selectionChanged = lastSelectionKey != selectionKey
+            val firstWrite = previousTablesKey != null && previousTablesKey.second == availableNames &&
+                cal.firstDraftWrite?.moves(File(previousTablesKey.first), cal.binFile) == true
+            val comparableSelection = if (firstWrite) {
+                listOf(previousTablesKey, mutated.selectActiveSwitchOnly, selectedSwitch, rkwDef)
+            } else {
+                selectionKey
+            }
+            val selectionChanged = lastSelectionKey != comparableSelection
             lastSelectionKey = selectionKey
             val selectedTables = when {
                 !selectionChanged -> mutated.selectedTables

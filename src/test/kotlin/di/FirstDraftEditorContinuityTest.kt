@@ -2,6 +2,7 @@ package di
 
 import data.model.EcuPlatform
 import data.project.CarContext
+import data.project.draft.DraftCar
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.port.BinWriteOutcome
@@ -42,6 +43,7 @@ import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FirstDraftEditorContinuityTest {
@@ -235,13 +237,18 @@ class FirstDraftEditorContinuityTest {
             Editor(scope, context).use { editor ->
                 val gateway = editor.session.binWriter
                 editor.session.calibration.state.await { it.mapSource == source && it.tables.isNotEmpty() }
-                if (openDraft) assertIs<WriteTarget.ToDraft>(gateway.resolveWriteTarget())
-                else assertIs<WriteTarget.ToNewDraft>(gateway.resolveWriteTarget())
+                if (openDraft) {
+                    assertIs<WriteTarget.ToDraft>(gateway.resolveWriteTarget())
+                } else {
+                    assertNull(fixture.drafts.draftOf(DraftCar(opened.car.id, fixture.store.carDir(opened.car.id))))
+                }
                 val observe = editor.edit()
                 val commits = gateway.commitCount.value
                 assertEquals(BinWriteOutcome.Success, editor.write())
                 assertEquals(commits + 1, gateway.commitCount.value)
                 val draft = assertIs<WriteTarget.ToDraft>(gateway.resolveWriteTarget()).draft
+                assertEquals(1, draft.number)
+                assertEquals(0, draft.parent)
                 editor.session.calibration.state.await { it.mapSource == draft.binFile && !it.isRereadPending }
                 return observe()
             }
