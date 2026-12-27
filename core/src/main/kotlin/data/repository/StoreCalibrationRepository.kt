@@ -525,7 +525,8 @@ class StoreCalibrationRepository(
         val strategy = car.setup.calibrationStrategy
         builtFamilies?.let { (from, built, families) -> if (from === library && built == strategy) return families }
         val hidden = car.excludedDefinitions(cachedTables.map { it.first })
-        return carFamilies.families(car, cachedTables.filterNot { it.first in hidden }, library).also { builtFamilies = Triple(library, strategy, it) }
+        val visible = cachedTables.filterNot { it.first in hidden }
+        return carFamilies.families(car, visible, library).also { builtFamilies = Triple(library, strategy, it) }
     }
 
     private fun emitIfCurrent(generation: Int, sequence: Long, carId: String?, snapshot: CalibrationState) {
