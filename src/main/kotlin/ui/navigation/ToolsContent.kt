@@ -11,8 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
-import ui.components.StabilityBadge
 import ui.theme.TqTheme
 import ui.screens.a2ltoxdf.A2lToXdfScreen
 import ui.screens.axisrescaler.AxisRescalerScreen
@@ -53,15 +51,7 @@ fun ToolsContent(navState: NavigationState) {
                         onClick = { navState.selectToolsTab(tab) },
                         selectedContentColor = TqTheme.colors.text,
                         unselectedContentColor = TqTheme.colors.text2,
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(tab.label, style = TqTheme.typography.labelMedium)
-                                StabilityBadge(tab.stability)
-                            }
-                        }
+                        text = { Text(tab.label, style = TqTheme.typography.labelMedium) }
                     )
                 }
             }

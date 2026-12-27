@@ -110,7 +110,7 @@ By the groups and steps of the car's rail.
 
 **Air Model**
 
-4. MAP Sensor: [Limits & MAP (Beta)](#limits--map-beta)
+4. MAP Sensor: [Limits & MAP](#limits--map)
 5. [VE Model](#ve-model)
 6. Alpha-N: [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
 7. [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
@@ -128,7 +128,7 @@ By the groups and steps of the car's rail.
 13. Boost Request: [PLSOL - Pressure to Load Conversion](#plsol---pressure-to-load-conversion)
 14. Throttle Handoff: [KFVPDKSD (Throttle Transition)](#kfvpdksd-throttle-transition)
 15. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
-16. [Intake Temp (Beta)](#intake-temp-beta)
+16. [Intake Temp](#intake-temp)
 
 ---
 
@@ -136,7 +136,7 @@ By the groups and steps of the car's rail.
 
 ### Fueling (KRKTE & Injector Scaling)
 
-The **Injectors** step consolidates fuel-injector calibration into three views: **KRKTE**, **Injector Scaling** and **FKKVS** (Beta). **KRKTE** writes directly from the pinned write band (`In Rev. n <bin> → Calculated <calc> ms/% <change>`); when a value is not in the file it shows only the calculated side. On **Injector Scaling**, **TVUB** and **TEMIN** stay in view together, so each keeps its own write button inside its own panel. On **FKKVS**, the original and editable, paste-able calculated table appear side by side with a pinned write band.
+The **Injectors** step consolidates fuel-injector calibration into three views: **KRKTE**, **Injector Scaling** and **FKKVS**. **KRKTE** writes directly from the pinned write band (`In Rev. n <bin> → Calculated <calc> ms/% <change>`); when a value is not in the file it shows only the calculated side. On **Injector Scaling**, **TVUB** and **TEMIN** stay in view together, so each keeps its own write button inside its own panel. On **FKKVS**, the original and editable, paste-able calculated table appear side by side with a pinned write band.
 
 **What is on the car is said once, in Setup.** *On the car* holds the injector size, the MAF housing and the MAP sensor range in mbar absolute. KRKTE, the *New* flow rate of Injector Scaling and the Open Loop filter start from that injector size, and a size typed on KRKTE, as the *New* flow rate or in the Open Loop filter is the same value. *New car* asks for the injectors. A part left *Unspecified* leaves each page on its own default. Changing a part never writes to the BIN.
 
@@ -214,7 +214,7 @@ KFLF (Lambdakennfeld bei Teillast — "Lambda map at partial load") is **misname
 - **Always reset ECU adaptations** after flashing new injector calibration, then drive with the MAF connected to re-learn fuel trim adaptations
 - If the new injectors shift lambda enough to trigger O2 adaptation (KFKHFM), the MAF reading changes, which affects the msndko_w/fkmsdk_w learning — **verify alpha-n accuracy** with [MAF vs throttle model](#alpha-n-calibration--diagnostic-tool) on **Air Model → Alpha-N** after re-learning
 
-#### FKKVS (Beta)
+#### FKKVS
 
 FKKVS is the correction factor for the fuel supply system: a 16×16 map over injection time (`ti_b1`) and RPM that multiplies the effective injection time. It absorbs what KRKTE, TVUB and MLHFM cannot: rail pulsation on a returnless system and the non-linear region of an injector at short pulse widths. Come back to this sub-tab after the injector constant, the dead time and the MAF are calibrated, because it corrects whatever trim is left.
 
@@ -230,7 +230,7 @@ Some definitions list the injection-time axis with a rounded 0.004 ms per count.
 
 <img src="/documentation/images/fkkvs.png" alt="FKKVS: the current map beside the proposed one" width="800">
 
-> **Beta.** Review every modified cell before writing, and confirm the closed-loop trims on a fresh log after flashing.
+> Review every modified cell before writing, and confirm the closed-loop trims on a fresh log after flashing.
 
 ---
 
@@ -441,7 +441,7 @@ Write the corrected MLHFM into the draft, **Finish** the draft, export it and fl
 
 ## Air Model
 
-### Limits & MAP (Beta)
+### Limits & MAP
 
 Open **Air Model → MAP Sensor** on an ME7 car with a draft to linearize `DSLGRAD` and `DSLOFS`
 from two datasheet voltage/pressure points (`Stock`, `2.5 bar`, `3.0 bar`, `4.0 bar`, or custom
@@ -636,7 +636,7 @@ where:
 | **KFURL** | VE slope (%/hPa per RPM) — how much load each hPa of pressure produces | Yes | No — read from BIN |
 | **KFPBRK** | Combustion chamber correction (RPM × load → factor) — accounts for chamber shape, valve timing, flow losses | Yes | Previously used constant `1.016`, now parameterized |
 | **KFPRG** | Residual gas offset (hPa per RPM) — the manifold pressure at which cylinder filling = 0 | Yes | Previously hardcoded `70.0 hPa`, now parameterized |
-| **FWFTBRTA** | Weighting of the filling over intake air temperature; KFFWTBR says how far the coolant warms the air | Yes, from logs on [Intake Temp](#load-and-boost-in-cold-air) | A simplified formula only where the definition has neither map |
+| **FWFTBRTA** | Weighting of the filling over intake air temperature; KFFWTBR says how far the coolant warms the air | Yes, from logs on [Intake Temp](#intake-temp) | A simplified formula only where the definition has neither map |
 | **PSMXN** | Max manifold pressure cap — physical limit on pressure in the VE model | No | N/A |
 | **KUMSRL** | Mass flow → load conversion constant — depends on displacement and cylinder count | No | Implicit in KFURL calculation |
 
@@ -943,7 +943,7 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 * A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells are past the original axis range, and whether they were extrapolated or hold the edge value
 * **Write KFZW to Rev. 1**
 
-#### Knock overlay (Beta)
+#### Knock overlay
 
 The **Knock** pill on the **Torque & Timing** page projects logged knock retard (`° crank`) over `rpm × load`. It reads `dwkrz_0` to `dwkrz_5` (or `dwkrz_1` to `dwkrz_6`) from the selected revision's logs and counts samples at 40% load or more.
 
@@ -953,7 +953,7 @@ The **Knock** pill on the **Torque & Timing** page projects logged knock retard 
 
 <img src="/documentation/images/kfzw_knock.png" alt="KFZW, Knock: logged knock retard projected onto the timing map" width="800">
 
-> **Beta.** Verify the affected cells against fuel quality, intake temperature and mechanical noise before writing, and confirm knock-free pulls on a fresh log.
+> Verify the affected cells against fuel quality, intake temperature and mechanical noise before writing, and confirm knock-free pulls on a fresh log.
 
 ---
 
@@ -1240,7 +1240,7 @@ One practical tip: at RPM ranges where the turbo can't produce enough boost to c
 
 ---
 
-### Intake Temp (Beta)
+### Intake Temp
 
 Cold air is denser. The turbo spools faster and the same boost puts more air in the cylinders. A file that lowers the
 load request in the cold (KFTARX below 1) asks for less boost just when the turbo makes more, and the ECU then closes
@@ -1280,7 +1280,7 @@ The maps that follow, each with its own view of what is in the file beside what 
   its standard error over at least five logs. It moves the cold side only, by 3 % at most each time and never further than
   3 % from the ECU's standard curve.
 
-<img src="/documentation/images/me7_intake_temp_kftarx.png" alt="Intake Temp, KFTARX view: the factors in the file beside the proposed ones" width="800">
+<img src="/documentation/images/me7_intake_temp_kftarx.png" alt="Intake Temp KFTARX panel showing the original and calculated factors side by side" width="800">
 
 #### Usage
 

@@ -18,7 +18,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
-import data.model.StabilityLevel
 import data.project.revLabel
 import di.rememberSimulatorViewModel
 import domain.model.simulator.Me7Simulator
@@ -31,7 +30,6 @@ import ecu.registry.EcuModules
 import ui.components.ChartSeries
 import ui.components.InfoTooltip
 import ui.components.LineChart
-import ui.components.StabilityBadge
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
 import ui.components.tq.PlateVariant
@@ -97,23 +95,12 @@ fun SimulatorScreen() {
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        "Engine & ECU Simulator",
-                        style = ProjectType.h1(),
-                        color = c.text,
-                        modifier = Modifier.testTag("sim-title")
-                    )
-                    StabilityBadge(StabilityLevel.BETA, compact = true)
-                }
-            }
+            Text(
+                "Engine & ECU Simulator",
+                style = ProjectType.h1(),
+                color = c.text,
+                modifier = Modifier.weight(1f).testTag("sim-title")
+            )
 
             comparison?.plant?.summary?.let { sum ->
                 AccuracyBadge(sum, state.accuracy, tq)
