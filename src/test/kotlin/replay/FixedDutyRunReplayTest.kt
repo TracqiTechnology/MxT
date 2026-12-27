@@ -28,6 +28,7 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.performTextReplacement
 import data.model.EcuPlatform
 import di.rememberLdrpidViewModel
+import domain.port.BinWriteOutcome
 import support.runReplayUiTest
 import ui.components.LocalFileChooser
 import ui.screens.ldrpid.LdrpidScreen
@@ -78,7 +79,8 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             onNodeWithTag("ldrpid-empty").assertTextEquals("No logs yet")
             capture("next-run-light")
             runOnIdle { viewModel.requestRunWrite(tune.fixture.binWriter.resolveWriteTarget(), duty = 10) }
-            awaitText("Write the 0 % baseline run first.")
+            assertEquals(BinWriteOutcome.Error("Write the 0 % baseline run first."), viewModel.uiState.value.writeOutcome)
+            awaitText("Write failed: Write the 0 % baseline run first.")
             assertContentEquals(stock, tune.binFile.readBytes())
             writeRun(0, 1)
             capture("run-written-light")
@@ -95,7 +97,9 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             awaitAction("Write 10 % run to Rev. 2")
             val inherited = nextDraft.binFile.readBytes()
             runOnIdle { viewModel.requestRunWrite(tune.fixture.binWriter.resolveWriteTarget(), duty = 15) }
-            awaitText("A run may be at most 10 % above the 0 % already measured.")
+            val gapReason = "A run may be at most 10 % above the 0 % already measured."
+            assertEquals(BinWriteOutcome.Error(gapReason), viewModel.uiState.value.writeOutcome)
+            awaitText("Write failed: $gapReason")
             assertContentEquals(inherited, nextDraft.binFile.readBytes())
             dark.value = true
             onNodeWithTag("ldrpid-run-less").requestFocus().assertIsFocused()
