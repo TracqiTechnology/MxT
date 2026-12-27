@@ -635,10 +635,15 @@ class LdrpidViewModel(
         check(state.writeBlockReason == null) { state.writeBlockReason.orEmpty() }
         check(!state.showProgress && !state.fixedDutyLoading) { "Reading the logs and sweep's original maps." }
         check(target == session.binWriter.resolveWriteTarget()) { "The draft changed. Nothing was written." }
+        val source = checkNotNull(lastSweepSource) { "Reading the draft's calibration. Nothing was written." }
+        val calibration = session.calibration.state.value
+        check(source.file == target.draft.binFile && calibration.mapSource == target.draft.binFile &&
+            !calibration.isReading && !calibration.isRereadPending && source.workspace == session.workspace.state.value
+        ) { "Reading the draft's calibration. Nothing was written." }
         val context = state.fixedDuty
         if (duty != 0) {
-            val currentHistory = lastSweepSource?.let { SweepRead(it).context().history }
-            val refusal = currentHistory?.refusal ?: context?.history?.refusal
+            val currentHistory = SweepRead(source).context().history
+            val refusal = currentHistory.refusal ?: context?.history?.refusal
             check(refusal == null) { refusal.orEmpty() }
             check(currentHistory == context?.history) { "The sweep's original maps changed. Nothing was written." }
         }
