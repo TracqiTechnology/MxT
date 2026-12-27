@@ -374,6 +374,7 @@ class LdrpidViewModel(
     private var activeRevisions: List<Revision> = session.context.car?.revisions.orEmpty()
     private var lastSweepSource: SweepSource? = null
     private var lastLoadTriggerKey: String? = null
+    private var lastTableEditorInputs: Pair<Boolean, List<Any?>>? = null
     private var chosenAtReach: Int? = null
     private var sweepWriteInProgress = false
     private val parked = mutableMapOf<Boolean, Parked>()
@@ -512,6 +513,7 @@ class LdrpidViewModel(
                 _uiState.update {
                     it.copy(
                         useTheseLogs = false, chosenDuty = null,
+                        editedKfldrl = null, editedKfldimx = null,
                         measuredBaselineEdits = emptyMap(), sweepEdits = emptyMap(), sweepTicks = emptyMap()
                     )
                 }
@@ -547,6 +549,7 @@ class LdrpidViewModel(
                 // The gains were read off the old axis.
                 _uiState.update { it.copy(pidOptimization = null) }
                 recomputeFromNonLinearLocked(current, scaledKfldimx(pair, chosen))
+                lastTableEditorInputs = state.feedForward to readFrom(state)
             } else {
                 // The other strategies bin the log rows on KFLDIMX's load axis, so the logs are read again.
                 lastLoadTriggerKey = null
@@ -1236,6 +1239,11 @@ class LdrpidViewModel(
             ).joinToString("|")
 
             val sameSelection = triggerKey == lastLoadTriggerKey
+            // Refresh the exact BIN's calculations without clearing edits whose inputs are the same.
+            // applyCalibrationSnapshot already clears these edits when their maps or editor source change.
+            val editorInputs = state.feedForward to readFrom(state)
+            val keepTableEdits = editorInputs == lastTableEditorInputs
+            lastTableEditorInputs = editorInputs
             if (sameSelection && !changedSource) return
             if (changedSource) parked.clear()
             lastLoadTriggerKey = triggerKey
@@ -1263,7 +1271,7 @@ class LdrpidViewModel(
                 val runId = loadRun.incrementAndGet()
                 _uiState.update {
                     clearStaleNothingToWriteRefusal(
-                        clearDerivedState(it).copy(
+                        clearDerivedState(it, keepTableEdits).copy(
                             logDirName = if (waitingForDraft) it.logDirName else "No Directory Selected",
                             fixedDutyLoading = source != null || waitingForDraft
                         )
@@ -1284,7 +1292,7 @@ class LdrpidViewModel(
 
             _uiState.update {
                 clearStaleNothingToWriteRefusal(
-                    clearDerivedState(it).copy(
+                    clearDerivedState(it, keepTableEdits).copy(
                         writeOutcome = it.writeOutcome.takeIf { firstDraftActive },
                         logDirName = activeLogLabel,
                         showProgress = true,
@@ -1587,11 +1595,11 @@ class LdrpidViewModel(
         }
     }
 
-    private fun clearDerivedState(state: LdrpidUiState): LdrpidUiState = state.copy(
+    private fun clearDerivedState(state: LdrpidUiState, keepTableEdits: Boolean = false): LdrpidUiState = state.copy(
         proposal = null,
         fixedDuty = null,
-        editedKfldrl = null,
-        editedKfldimx = null,
+        editedKfldrl = state.editedKfldrl.takeIf { keepTableEdits },
+        editedKfldimx = state.editedKfldimx.takeIf { keepTableEdits },
         tracking = emptyList(),
         logDiagnostics = emptyList(),
         pidOptimization = null,
