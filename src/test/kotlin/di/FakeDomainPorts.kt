@@ -193,6 +193,14 @@ class FakeCalibrationRepository(
         _state.update { it.copy(mapSelectionVersion = it.mapSelectionVersion + 1) }
     }
 
+    /** A read of the BIN after a write: the slot's table and the counters change in one publication. */
+    fun publishReread(slot: CalibrationMapSlot, pair: Pair<TableDefinition, Map3d>) {
+        slotMaps[slot] = pair
+        _state.update {
+            it.copy(tables = listOf(pair), readCommit = it.readCommit + 1, writeCommit = it.writeCommit + 1)
+        }
+    }
+
     override fun findMap(slot: CalibrationMapSlot): Pair<TableDefinition, Map3d>? = slotMaps[slot]
 
     override fun selectMap(slot: CalibrationMapSlot, definition: TableDefinition) {

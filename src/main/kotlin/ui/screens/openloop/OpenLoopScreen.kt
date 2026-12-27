@@ -37,6 +37,7 @@ import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
 import ui.screens.fueling.Med9MlhfmUnavailable
 import ui.screens.fueling.MlhfmChartAndTables
+import ui.screens.fueling.mlhfmSeries
 import ui.screens.fueling.PolynomialFitBandControls
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogs
@@ -192,7 +193,8 @@ fun OpenLoopScreen(
             modifier = Modifier.weight(1f),
             band = {
                 WriteBand(
-                    title = "MLHFM",
+                    title = state.startingMlhfm?.let { "MLHFM · " + state.housing.onCarMm?.let(state.housing::label) }
+                        ?: "MLHFM",
                     what = "MLHFM",
                     target = writeTarget,
                     onWrite = { vm.writeFromMlhfmTab() },
@@ -260,6 +262,10 @@ fun OpenLoopScreen(
                         onOffset = vm::setManualOffset,
                     )
                 }
+
+                if (state.selectedTab == 0 && state.hasMap) {
+                    ui.screens.fueling.MafHousingPlate(state.housing, onInFile = vm::setHousingInFile, onOnCar = vm::setHousingOnCar)
+                }
             }
         }
     }
@@ -315,7 +321,9 @@ private fun OpenLoopMlhfmView(
 
     val correction = state.correction
     val effective = state.effectiveMlhfm
-    if (correction == null || effective == null) {
+    val file = state.mlhfmPair?.second
+    // Without a correction the logs' pairing is what there is to show, with or without a curve beside it.
+    val pairing: @Composable () -> Unit = {
         ui.components.tq.Plate(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val emptyMessage = when {
@@ -333,39 +341,26 @@ private fun OpenLoopMlhfmView(
                 }
             }
         }
+    }
+    if (file == null || effective == null) {
+        pairing()
         return
     }
+    if (correction == null) pairing()
 
-    val inputPoints = remember(correction) {
-        correction.inputMlhfm.yAxis.indices.map { i ->
-            correction.inputMlhfm.yAxis[i] to correction.inputMlhfm.zAxis[i][0]
-        }
-    }
-    val correctedPoints = remember(correction) {
-        correction.correctedMlhfm.yAxis.indices.map { i ->
-            correction.correctedMlhfm.yAxis[i] to correction.correctedMlhfm.zAxis[i][0]
-        }
-    }
-    val fitPoints = remember(correction) {
-        if (correction.fitMlhfm.yAxis.isNotEmpty()) {
-            correction.fitMlhfm.yAxis.indices.map { i ->
-                correction.fitMlhfm.yAxis[i] to correction.fitMlhfm.zAxis[i][0]
-            }
-        } else emptyList()
-    }
-    val allSeries = remember(correction, state.activeRevisionLabel, tq) {
-        buildList {
-            add(ChartSeries("In ${state.activeRevisionLabel}", inputPoints, tq.violet, showLine = true, showPoints = false))
-            add(ChartSeries("Corrected", correctedPoints, tq.chartRed, showLine = true, showPoints = false))
-            if (fitPoints.isNotEmpty()) {
-                add(ChartSeries("Fitted", fitPoints, tq.chartBlue, showLine = true, showPoints = false))
-            }
-        }
+    val allSeries = remember(file, correction, state.startingMlhfm, state.housing, state.activeRevisionLabel, tq) {
+        mlhfmSeries(
+            tq, state.activeRevisionLabel, file,
+            starting = state.startingMlhfm,
+            startingLabel = state.housing.onCarMm?.let(state.housing::label),
+            corrected = correction?.correctedMlhfm,
+            fitted = correction?.fitMlhfm,
+        )
     }
 
     MlhfmChartAndTables(
         series = allSeries,
-        original = correction.inputMlhfm,
+        original = file,
         calculated = effective,
         onEdited = onEdited,
         onMapPasted = onMapPasted,

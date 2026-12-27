@@ -28,7 +28,9 @@ import ui.components.tq.TqViewPills
 import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
 import ui.screens.fueling.Med9MlhfmUnavailable
+import ui.screens.fueling.MafHousingPlate
 import ui.screens.fueling.MlhfmChartAndTables
+import ui.screens.fueling.mlhfmSeries
 import ui.screens.fueling.PolynomialFitBandControls
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogs
@@ -170,7 +172,8 @@ fun ClosedLoopScreen(
             modifier = Modifier.weight(1f),
             band = {
                 WriteBand(
-                    title = "MLHFM",
+                    title = state.startingMlhfm?.let { "MLHFM · " + state.housing.onCarMm?.let(state.housing::label) }
+                        ?: "MLHFM",
                     what = "MLHFM",
                     target = writeTarget,
                     onWrite = { showWriteConfirmation = true },
@@ -246,6 +249,10 @@ fun ClosedLoopScreen(
                         state = state,
                         toolLogs = toolLogs,
                     )
+                }
+
+                if (state.selectedTab == 0 && state.hasMap) {
+                    MafHousingPlate(state.housing, onInFile = vm::setHousingInFile, onOnCar = vm::setHousingOnCar)
                 }
             }
         }
@@ -326,7 +333,8 @@ private fun ClosedLoopMlhfmView(
 
     val correction = state.correction
     val effective = state.effectiveMlhfm
-    if (correction == null || effective == null) {
+    val file = state.mlhfmPair?.second
+    if (file == null || effective == null) {
         if (state.logProblem == null) {
             val emptyMessage = when {
                 toolLogs != null && toolLogs.logs.isEmpty() -> toolLogs.label
@@ -339,36 +347,19 @@ private fun ClosedLoopMlhfmView(
         return
     }
 
-    val inputPoints = remember(correction) {
-        correction.inputMlhfm.yAxis.indices.map { i ->
-            correction.inputMlhfm.yAxis[i] to correction.inputMlhfm.zAxis[i][0]
-        }
-    }
-    val correctedPoints = remember(correction) {
-        correction.correctedMlhfm.yAxis.indices.map { i ->
-            correction.correctedMlhfm.yAxis[i] to correction.correctedMlhfm.zAxis[i][0]
-        }
-    }
-    val fitPoints = remember(correction) {
-        if (correction.fitMlhfm.yAxis.isNotEmpty()) {
-            correction.fitMlhfm.yAxis.indices.map { i ->
-                correction.fitMlhfm.yAxis[i] to correction.fitMlhfm.zAxis[i][0]
-            }
-        } else emptyList()
-    }
-    val series = remember(correction, state.activeRevisionLabel, tq) {
-        buildList {
-            add(ChartSeries("In ${state.activeRevisionLabel}", inputPoints, tq.violet, showLine = true, showPoints = false))
-            add(ChartSeries("Corrected", correctedPoints, tq.chartRed, showLine = true, showPoints = false))
-            if (fitPoints.isNotEmpty()) {
-                add(ChartSeries("Fitted", fitPoints, tq.chartBlue, showLine = true, showPoints = false))
-            }
-        }
+    val series = remember(file, correction, state.startingMlhfm, state.housing, state.activeRevisionLabel, tq) {
+        mlhfmSeries(
+            tq, state.activeRevisionLabel, file,
+            starting = state.startingMlhfm,
+            startingLabel = state.housing.onCarMm?.let(state.housing::label),
+            corrected = correction?.correctedMlhfm,
+            fitted = correction?.fitMlhfm,
+        )
     }
 
     MlhfmChartAndTables(
         series = series,
-        original = correction.inputMlhfm,
+        original = file,
         calculated = effective,
         onEdited = onEdited,
         onMapPasted = onMapPasted,
