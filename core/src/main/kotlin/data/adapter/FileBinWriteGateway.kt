@@ -1,8 +1,10 @@
 package data.adapter
 
+import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.Car
+import data.project.ProjectPlatforms
 import data.project.draft.Draft
 import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
@@ -11,6 +13,9 @@ import data.writer.BinWriter
 import domain.math.map.Map3d
 import domain.model.me7.Me7Checksum
 import domain.model.med17.Med17Checksum
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.CalibrationPlatformService
+import domain.model.platform.PlatformPair
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import ecu.registry.EcuModules
@@ -49,6 +54,7 @@ class FileBinWriteGateway(
     private val withDraftLock: (() -> BinWriteOutcome) -> BinWriteOutcome = { it() },
     private val firstDraftWrite: () -> FirstDraftWrite? = { null },
     private val isReadingFirstDraft: (Draft) -> Boolean = { false },
+    private val standaloneFamily: () -> EcuPlatform? = { null },
 ) : BinWriteGateway, WriteCommitObservable {
 
     /** Pre/post file freshness stamp captured synchronously around each committed BIN write. */
@@ -122,14 +128,27 @@ class FileBinWriteGateway(
     }
 
     /** Validate at the write boundary as well as in previews, including headless and retained callers. */
-    private fun definitionsForWrite(writes: List<Pair<TableDefinition, Map3d>>): List<TableDefinition> {
+    private fun definitionsForWrite(file: File, writes: List<Pair<TableDefinition, Map3d>>): List<TableDefinition> {
         val definitions = knownDefinitionsProvider()
-        val car = activeCar() ?: return definitions
-        val strategy = car.setup.calibrationStrategy ?: return definitions
-        val policy = EcuModules.forPlatform(car.family).calibrationStrategies ?: return definitions
-        val refusal = policy.writeRefusal(strategy, definitions, writes.map { it.first })
+        val car = activeCar()
+        val family = car?.family ?: standaloneFamily()
+        if (family != EcuPlatform.MED17) return definitions
+        val policy = EcuModules.forPlatform(family).calibrationStrategies ?: return definitions
+        val platform = if (car == null || (!car.definitions.hasDefinitionSource && car.definitions.winOlsCsv == null)) {
+            val pair = PlatformPair(
+                CalibrationPlatformService.definition(family, definitions),
+                CalibrationPlatformService.binary(family, file, definitions),
+            )
+            CalibrationPlatformService.effectiveMed17Binary(pair, car?.setup?.calibrationStrategy)
+        } else ProjectPlatforms.resolve(car, file).effectiveMed17Binary
+        val known = when (platform) {
+            CalibrationPlatform.MED17_DS1 -> (definitions + car?.let(ProjectPlatforms::librarySwitchDefinitions).orEmpty()).distinct()
+            CalibrationPlatform.STOCK -> definitions.filterNot(policy::isSwitchDefinition)
+            else -> definitions
+        }
+        val refusal = policy.platformWriteRefusal(platform, known, writes.map { it.first })
         check(refusal == null) { "Refusing to write '${writes.firstOrNull()?.first?.tableName}'. $refusal" }
-        return definitions
+        return known
     }
 
     override fun writeBatchToFile(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
@@ -142,7 +161,7 @@ class FileBinWriteGateway(
         lockedReasonForFile(file)?.let { throw IllegalStateException(it) }
         val preLen = if (file.isFile) file.length() else 0L
         val preMod = if (file.isFile) file.lastModified() else 0L
-        val checksumStatus = BinWriter.writeBatch(file, writes, knownDefinitions = definitionsForWrite(writes))
+        val checksumStatus = BinWriter.writeBatch(file, writes, knownDefinitions = definitionsForWrite(file, writes))
         val postLen = if (file.isFile) file.length() else 0L
         val postMod = if (file.isFile) file.lastModified() else 0L
         val stamp = WriteCommitStamp(file.absoluteFile, preLen, preMod, postLen, postMod)
@@ -157,7 +176,7 @@ class FileBinWriteGateway(
     }
 
     override fun checkBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
-        BinWriter.checkBatch(file, writes, knownDefinitions = definitionsForWrite(writes))
+        BinWriter.checkBatch(file, writes, knownDefinitions = definitionsForWrite(file, writes))
     }
 
     override fun changedCellCount(file: File, definition: TableDefinition, values: Map3d): Result<Int> =

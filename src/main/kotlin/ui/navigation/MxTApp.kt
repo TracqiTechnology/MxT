@@ -54,8 +54,8 @@ fun MxTApp(
 
     navState.syncOpen(hasCustomer = customer != null, hasCar = car != null)
     val screen = navState.screen
-    val appCarContext = remember(car, family) {
-        car?.let { CarContext.forCar(it) } ?: CarContext.forPlatform(family ?: EcuPlatform.ME7)
+    val appCarContext = remember(car, family, calState.platformPair) {
+        car?.let(projectRepo::carContext) ?: CarContext.forPlatform(family ?: EcuPlatform.ME7)
     }
 
     CompositionLocalProvider(
@@ -77,11 +77,10 @@ fun MxTApp(
                         AppScreen.CustomerHome -> CustomerHomeScreen(navState)
                         AppScreen.NewCar -> NewCarScreen(navState)
                         is AppScreen.Car -> car?.let { activeCar ->
-                            key(activeCar.id, activeCar.setup.calibrationStrategy) {
-                                val scopedCarContext = remember(activeCar) { CarContext.forCar(activeCar) }
+                            key(activeCar.id, appCarContext.module) {
                                 ProvideCarScope(
-                                    carContext = scopedCarContext,
-                                    scopeKey = "car-${activeCar.id}-${activeCar.hack5120}-${activeCar.setup.calibrationStrategy}"
+                                    carContext = appCarContext,
+                                    scopeKey = "car-${activeCar.id}-${appCarContext.hack5120}-${appCarContext.module.javaClass.name}"
                                 ) {
                                     CarSectionContent(screen.section, activeCar, navState)
                                 }

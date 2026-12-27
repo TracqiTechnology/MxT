@@ -186,11 +186,6 @@ class Me7ProtectionViewModel(
         }
     }
 
-    fun setHack5120(enabled: Boolean) {
-        session.settings.setHack5120(enabled)
-        rebuildState { it.copy(hack5120 = enabled) }
-    }
-
     // ── MAP Sensor Calculator ─────────────────────────────────────────────
 
     fun selectMapPill(pill: MapSensorPill) {

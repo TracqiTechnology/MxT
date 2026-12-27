@@ -173,11 +173,12 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     openSection("Setup")
                     waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.tables.isNotEmpty() }
                     pickMaps()
-                    if (halved) {
-                        // Setup sees the halved pressures in KFURL or DSLGRAD, and offers the mode; a KP without them does not.
-                        if (proof.defines("KFURL") || proof.defines("DSLGRAD")) waitForTag("setup-5120-hint")
-                        if (!ticked("setup-5120-toggle")) press("setup-5120-toggle")
+                    val fixture = projectFixture!!
+                    if (halved && fixture.calibration.state.value.platformPair.binary == domain.model.platform.CalibrationPlatform.CANNOT_TELL) {
+                        // A timing-only definition has no pressure-map evidence. Exercise legacy revision fallback.
+                        store.setHack5120(carId, true)
                     }
+                    assertEquals(halved, fixture.settings.hack5120.value, "$name: resolved BIN pressure scale")
                     openStep(CalibrationStepId.INJECTORS)
                     waitForTag("draft-bar")
                     click("draft-create")
@@ -1078,7 +1079,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val before = bin()
             val (slope, offset) = ecu(before)
             val newSlope = slope * (1 + tune.by(0.05)); val newOffset = offset * (1 + tune.by(0.05))
-            assertEquals(halved, ticked("map-wizard-5120"), "$name: the sensor page's 5120 mode is Setup's")
+            assertEquals(halved, projectFixture!!.settings.hack5120.value, "$name: MAP Sensor uses the BIN pressure scale")
             // The write band shows, per map, the value in the revision, an arrow and the value to write.
             fun banded() = Regex("DSLGRAD · In .*? (-?[\\d.]+) → (-?[\\d.]+) hPa/V DSLOFS · In .*? (-?[\\d.]+) → (-?[\\d.]+) hPa")
                 .find(textUnder("map-sensor-write-band"))?.groupValues?.drop(1)

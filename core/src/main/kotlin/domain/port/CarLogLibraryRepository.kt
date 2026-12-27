@@ -45,6 +45,13 @@ interface CarLogLibraryRepository {
      */
     fun analysisSnapshot(car: Car): CarLogAnalysisSnapshot = CarLogAnalysisSnapshot.EMPTY
 
+    /**
+     * Resolved 5120 pressure scale by revision number for [car], including unassigned logs at -1.
+     * An absent key is still being read. Implementations without files have only stored values.
+     */
+    fun resolvedRevisionHack5120(car: Car): Map<Int, Boolean> =
+        car.revisions.associate { it.number to car.hack5120For(it.number) } + (UNASSIGNED_REVISION to car.hack5120)
+
     /** The revision marked on the car, or `null` when none is marked. */
     fun onTheCar(car: Car): Revision?
 

@@ -86,9 +86,9 @@ class Wave4AViewModelTest {
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "me7-prot")
             val vm = scope.get<Me7ProtectionViewModel> { parametersOf(ctx) }
 
-            // Toggle 5120 mode -> persisted through CarSettingsRepository and halves ECU slope/offset
+            // A resolved 5120 BIN halves the ECU slope and offset.
             val nativeSlope = vm.uiState.value.calcResult!!.ecuDslgradHpaPerV
-            vm.setHack5120(true)
+            settings.setHack5120(true)
             assertTrue(settings.hack5120.value)
             assertTrue(vm.uiState.value.hack5120)
             assertEquals(nativeSlope * 0.5, vm.uiState.value.calcResult!!.ecuDslgradHpaPerV, 1e-6)

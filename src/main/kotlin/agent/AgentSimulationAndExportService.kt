@@ -121,7 +121,7 @@ internal object AgentSimulationAndExportService {
                 val iat = args.dbl("iat_c") ?: 25.0
                 val gear = args.int("gear") ?: 3
                 val mapSwitch = args.str("map_switch") ?: "Gasoline 0"
-                val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
+                val ecuModule = engine.ecuModule
                 val selectedMaps = engine.activeCar()?.setup?.maps.orEmpty()
                 val snap = EcuCalibrationSnapshot.fromMapList(
                     mapList = engine.mapList,
@@ -188,7 +188,7 @@ internal object AgentSimulationAndExportService {
                         intakeAirTemp = 25.0,
                     )
                 }
-                val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
+                val ecuModule = engine.ecuModule
                 val kfldrlPair = engine.findMap("KFLDRL")
                 val norm = ecuModule.mapCatalog.normalizeOptimizerMaps(
                     mapList = engine.mapList,

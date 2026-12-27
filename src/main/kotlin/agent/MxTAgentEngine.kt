@@ -8,7 +8,6 @@ import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.logs.RevisionLogStore
 import data.model.EcuPlatform
-import data.parser.bin.BinParser
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
@@ -34,7 +33,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.io.Closeable
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Shared headless stateful tuning & analysis engine backing BOTH:
@@ -73,6 +71,7 @@ class MxTAgentEngine(
                 definitionsInBin + excludedDefinitions
             },
             activeCar = ::activeCar,
+            standaloneFamily = { platform },
         )
     }
 
@@ -106,16 +105,12 @@ class MxTAgentEngine(
      */
     internal fun hack5120Of(file: File): Boolean {
         val car = activeCar() ?: return hack5120
-        val set = store.hack5120Of(car, file) ?: return hack5120
-        return set || detects5120(store.revisionHolding(car, file)?.let { store.revisionBin(car.id, it.number) } ?: file)
+        return store.hack5120Of(car, file) ?: hack5120
     }
 
-    private val detected5120 = ConcurrentHashMap<List<Any?>, Boolean>()
-
-    private fun detects5120(bin: File): Boolean = tableDefs.isNotEmpty() && bin.isFile &&
-        detected5120.getOrPut(listOf(bin.path, bin.lastModified(), bin.length(), definitionFile, platform)) {
-            AgentProjectService.detects5120(platform, bin.inputStream().use { BinParser.parseToList(it, tableDefs) })
-        }
+    internal var resolvedModule: ecu.api.EcuModule? = null
+    internal val ecuModule: ecu.api.EcuModule
+        get() = resolvedModule?.takeIf { it.platform == platform } ?: ecu.registry.EcuModules.forPlatform(platform)
 
     internal var tableDefs: List<TableDefinition> = emptyList()
     /** [tableDefs] on the axes [mapList] was read from, as in [domain.port.CalibrationState.definitionsInBin]. */
@@ -345,6 +340,7 @@ class MxTAgentEngine(
         activeBinFile = null
         definitionFile = null
         definitionFormat = null
+        resolvedModule = null
         tableDefs = emptyList()
         excludedDefinitions = emptySet()
         mapList = emptyList()

@@ -9,6 +9,8 @@ import data.project.CarDefinitions
 import data.project.MapAssignment
 import data.project.draft.FirstDraftWrite
 import domain.math.map.Map3d
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.PlatformPair
 import ecu.api.CalibrationStrategy
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -93,6 +95,10 @@ data class CalibrationState(
     val excludedDefinitions: List<TableDefinition> = emptyList(),
     /** The first-write move recognized by this reader, until its BIN or definition changes again. */
     val firstDraftWrite: FirstDraftWrite? = null,
+    val platformPair: PlatformPair = PlatformPair(CalibrationPlatform.CANNOT_TELL, CalibrationPlatform.CANNOT_TELL),
+    val definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
+    val hiddenDs1Tables: Boolean = false,
+    val hasMed17Switches: Boolean = true,
 ) {
     val allTableDefinitions: List<TableDefinition> get() =
         if (excludedDefinitions.isEmpty()) tableDefinitions else tableDefinitions + excludedDefinitions

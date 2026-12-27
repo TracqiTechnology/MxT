@@ -124,6 +124,10 @@ private fun writeImage(filename: String, bytes: ByteArray) {
 fun main() {
     Locale.setDefault(Locale.ENGLISH)
     outputRoot.mkdirs()
+    if (System.getenv("MXT_PLATFORM_DOCS_ONLY") == "1") {
+        capturePlatformDocumentation()
+        return
+    }
 
     // --- Brand banner ---
     initProjectStore(File(ProjectStore.appDataDir(), "banner"))
@@ -250,6 +254,45 @@ private fun captureQuickCar() {
     writeImage("workflow/quick-car.png", data.bytes)
     scene.close()
     println(" done")
+}
+
+/** Regenerate the guide images affected by file-driven platform selection. */
+private fun capturePlatformDocumentation() {
+    fun setup() = NavigationState().also { it.navigateToCar(CarSection.Setup) }
+    initProjectStore(File(ProjectStore.appDataDir(), "platform-docs-me7"))
+    try {
+        openCarWithFiles(
+            ProjectMigration.CUSTOMER_NAME, "2000 Audi S4 551M", EcuPlatform.ME7,
+            File("binaries/me7/8D0907551M-0002.bin"), File("binaries/me7/8D0907551M-0002.xdf"),
+            setup = CarSetup(hardware = CarHardware(injectorCcMin = 349.0, mafHousingMm = 73.0, mapSensorRangeMbar = 2500.0)),
+        )
+        captureScreen("configuration.png", width = 1440, height = 1100) { MxTApp(setup()) }
+        val car = checkNotNull(harnessController.openCar.value)
+        harnessController.updateCarSetup(car.id) { current ->
+            current.copy(hardware = current.hardware.copy(mapSensorRangeMbar = 3000.0, mapSensor = MapSensorPill.BAR_3_0.points()))
+        }
+        openDraft()
+        captureScreen("me7_limits_and_map.png", width = 1440, height = 1100) {
+            MxTApp(carNavState().also { it.openStep(CalibrationStepId.MAP_SENSOR) })
+        }
+    } finally {
+        harnessKoinApp.close()
+    }
+
+    val bin = File("example/med17/404E/MED17_1_62_STOCK.bin")
+    val xdf = File("example/med17/404E/404E_normal.xdf")
+    check(bin.isFile && xdf.isFile) { "The MED17 guide screenshots need the private test fixtures." }
+    initProjectStore(File(ProjectStore.appDataDir(), "platform-docs-med17"))
+    try {
+        captureMed17NewCar("med17/new_car_med17.png", bin, xdf, "MED17 404E")
+        openCarWithFiles(
+            ProjectMigration.CUSTOMER_NAME, "MED17 404E", EcuPlatform.MED17, bin, xdf,
+            setup = CarSetup(hardware = CarHardware(portCcMinAt3Bar = 145.0, directCcMinAt100Bar = 1077.0)),
+        )
+        captureScreen("med17/configuration_med17.png", width = 1440, height = 960) { MxTApp(setup()) }
+    } finally {
+        harnessKoinApp.close()
+    }
 }
 
 /**
@@ -938,14 +981,13 @@ private fun captureMe7TestSuite() {
 
 /**
  * Every MED17 documentation screenshot uses the single MED17 example car ("MED17 404E" under "You"),
- * with DS1 calibration strategy confirmed and draft R1 open for every Calibration capture.
+ * with DS1 detected and draft R1 open for every Calibration capture.
  */
 private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
     println("\n--- MED17 Screenshots ---")
     File(outputRoot, "med17").mkdirs()
 
-    // New car strategy picker for MED17 404E (before creating the car)
-    captureMed17NewCarStrategy("med17/strategy_med17.png", med17Bin, med17Xdf, "MED17 404E")
+    captureMed17NewCar("med17/new_car_med17.png", med17Bin, med17Xdf, "MED17 404E")
 
     openCarWithFiles(
         customerName = ProjectMigration.CUSTOMER_NAME,
@@ -1095,9 +1137,9 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
     captureDs1LogDetail(med17LogDir)
 }
 
-/** New car on MED17: stock 404E BIN beside 404E_normal.xdf, showing the DS1 vs OEM Bosch strategy picker. */
-private fun captureMed17NewCarStrategy(filename: String, med17Bin: File, med17Xdf: File, carName: String) {
-    print("Capturing $filename (MED17 strategy picker)...")
+/** New car on MED17 with a matched definition and profile. */
+private fun captureMed17NewCar(filename: String, med17Bin: File, med17Xdf: File, carName: String) {
+    print("Capturing $filename (New car)...")
     val customer = projectStore.customers.value.first { it.name == ProjectMigration.CUSTOMER_NAME }
     harnessController.openCustomer(customer.id)
     val folder = File(ProjectStore.appDataDir(), "med17-user-folder").also { it.mkdirs() }
@@ -1124,6 +1166,7 @@ private fun captureMed17NewCarStrategy(filename: String, med17Bin: File, med17Xd
     }) { "$filename did not finish MED17 BIN detection" }
     renderFor(scene, 1200) { frame[0]++ }
     scene.setTagText("new-car-name", carName, frame)
+    if ("new-car-profile-option-0" in scene.taggedNodes()) scene.clickTag("new-car-profile-option-0", frame)
     renderFor(scene, 400) { frame[0]++ }
     val image = scene.render(800_000_000L + frame[0] * 16_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename")

@@ -25,15 +25,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
 import data.project.Car
-import data.project.CarSetup
 import di.rememberAppProjectRepository
-import di.rememberCalibrationRepository
 import di.rememberRecordingCoordinator
 import domain.port.AppProjectRepository
-import domain.port.CalibrationRepository
 import domain.port.QuickStartRefused
 import domain.port.RecordingCoordinator
-import ecu.api.CalibrationStrategy
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
 import kotlinx.coroutines.CoroutineDispatcher
@@ -41,7 +37,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import ui.components.CalibrationStrategyPicker
 import ui.components.FileChooser
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPrimaryButton
@@ -54,9 +49,6 @@ import java.io.File
 sealed interface QuickDialog {
     /** "Which ECU is this?": [families] are all the app's families for a BIN, only the plausible ones for a log. */
     data class Family(val fileName: String, val families: List<EcuPlatform>) : QuickDialog
-
-    /** The calibration strategy of [family], asked only when the definitions recommend none. */
-    data class Strategy(val fileName: String, val family: EcuPlatform) : QuickDialog
 
     /** A file that cannot start a car, with the reason as the screen shows it. */
     data class Failure(val fileName: String, val reason: String) : QuickDialog
@@ -74,7 +66,6 @@ class QuickStart(
     private val projectRepo: AppProjectRepository,
     private val recordingCoordinator: RecordingCoordinator,
     private val navState: NavigationState,
-    private val calibration: CalibrationRepository,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val cpu: CoroutineDispatcher = Dispatchers.Default,
@@ -91,7 +82,6 @@ class QuickStart(
     var dragging by mutableStateOf(false)
 
     private var onFamilyChosen: ((EcuPlatform) -> Unit)? = null
-    private var onStrategyChosen: ((CalibrationStrategy) -> Unit)? = null
 
     private val idle: Boolean get() = busyWith == null && dialog == null
 
@@ -141,18 +131,9 @@ class QuickStart(
         next(family)
     }
 
-    /** Create at the strategy dialog, with the strategy the user chose. */
-    fun chooseStrategy(strategy: CalibrationStrategy) {
-        val next = onStrategyChosen ?: return
-        onStrategyChosen = null
-        dialog = null
-        next(strategy)
-    }
-
     /** Cancel or OK at a dialog: nothing was written, so there is nothing to undo. */
     fun dismiss() {
         onFamilyChosen = null
-        onStrategyChosen = null
         dialog = null
         busyWith = null
     }
@@ -180,47 +161,18 @@ class QuickStart(
         }
     }
 
-    private suspend fun makeBinCar(file: File, detection: data.project.Detection, family: EcuPlatform) {
+    private fun makeBinCar(file: File, detection: data.project.Detection, family: EcuPlatform) {
         busyWith = file.name
         try {
-            val definitions = detection.definitions.picked
-            if (!calibration.supportsCalibrationStrategies(family)) {
-                buildBinCar(file, detection, family, null)
-                return
-            }
-            // The question belongs here, before anything is written. The definitions' recommendation is taken as
-            // the New car screen takes it on Create; only when there is none is the user asked.
-            val recommended = withContext(cpu) { calibration.recommendStrategy(family, definitions) }
-            if (recommended != null) {
-                buildBinCar(file, detection, family, recommended)
-            } else {
-                busyWith = null
-                onStrategyChosen = { strategy -> scope.launch { buildBinCar(file, detection, family, strategy) } }
-                dialog = QuickDialog.Strategy(file.name, family)
-            }
-        } catch (e: QuickStartRefused) {
-            fail(file, e.reason)
-        } catch (e: Exception) {
-            fail(file, e.message ?: e.javaClass.simpleName)
-        }
-    }
-
-    private suspend fun buildBinCar(
-        file: File, detection: data.project.Detection, family: EcuPlatform, strategy: CalibrationStrategy?,
-    ) {
-        busyWith = file.name
-        try {
-            // OEM Bosch uses manual map assignments, so no DS1 profile is attached (as on the New car screen).
-            val detected = detection.preselectedProfile
-                ?.takeIf { strategy != CalibrationStrategy.OEM && it.ecuPlatform == family.name }
-            val profile = if (strategy == CalibrationStrategy.OEM) Car.NO_PROFILE else detected?.name
+            val detected = detection.preselectedProfile?.takeIf { it.ecuPlatform == family.name }
+            val profile = detected?.name ?: Car.NO_PROFILE.takeIf { family == EcuPlatform.MED17 }
             val profileSource = detected?.let { Car.sourceOf(it, projectRepo.defaultProfiles.value) }
             landing(file, { car: Car -> calibrationLanding(family, car) }) {
                 projectRepo.startCarFromBin(
                     bin = file, name = carName(file), family = family,
                     definitions = detection.definitions.picked, profileName = profile,
                     partNumber = detection.matchedPartNumber?.takeIf { family in detection.families },
-                    setup = CarSetup(calibrationStrategy = strategy), profileSource = profileSource,
+                    profileSource = profileSource,
                 )
             }
         } catch (e: QuickStartRefused) {
@@ -305,10 +257,9 @@ class QuickStart(
 fun rememberQuickStart(navState: NavigationState): QuickStart {
     val projectRepo = rememberAppProjectRepository()
     val recordingCoordinator = rememberRecordingCoordinator()
-    val calibration = rememberCalibrationRepository()
     val scope = rememberCoroutineScope()
-    return remember(projectRepo, recordingCoordinator, calibration, navState) {
-        QuickStart(projectRepo, recordingCoordinator, navState, calibration, scope)
+    return remember(projectRepo, recordingCoordinator, navState) {
+        QuickStart(projectRepo, recordingCoordinator, navState, scope)
     }
 }
 
@@ -361,7 +312,6 @@ fun QuickStartHost(quickStart: QuickStart) {
             confirmButton = { TqPrimaryButton("OK", onClick = quickStart::dismiss, modifier = Modifier.testTag("quick-error-ok")) },
             modifier = Modifier.testTag("quick-error-dialog"),
         )
-        is QuickDialog.Strategy -> StrategyDialog(d, onCreate = quickStart::chooseStrategy, onCancel = quickStart::dismiss)
         null -> Unit
     }
     if (quickStart.dragging) {
@@ -399,32 +349,5 @@ private fun FamilyDialog(d: QuickDialog.Family, onChoose: (EcuPlatform) -> Unit,
         },
         dismissButton = { TqOutlineButton("Cancel", onClick = onCancel, modifier = Modifier.testTag("quick-family-cancel")) },
         modifier = Modifier.testTag("quick-family-dialog"),
-    )
-}
-
-@Composable
-private fun StrategyDialog(d: QuickDialog.Strategy, onCreate: (CalibrationStrategy) -> Unit, onCancel: () -> Unit) {
-    var selection by remember(d) { mutableStateOf<CalibrationStrategy?>(null) }
-    AlertDialog(
-        onDismissRequest = onCancel,
-        title = { Text("Calibration strategy for ${d.family.shortName}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "The definitions next to ${d.fileName} don't say which one this car uses. A car is made once you choose.",
-                    style = ProjectType.small(), color = projectColors().text2,
-                )
-                CalibrationStrategyPicker(selection = selection, recommendation = null, onSelect = { selection = it })
-            }
-        },
-        confirmButton = {
-            // As on the New car screen: with nothing recommended, Create waits for a concrete choice.
-            TqPrimaryButton(
-                "Create", onClick = { selection?.let(onCreate) }, enabled = selection != null,
-                modifier = Modifier.testTag("quick-strategy-create"),
-            )
-        },
-        dismissButton = { TqOutlineButton("Cancel", onClick = onCancel, modifier = Modifier.testTag("quick-strategy-cancel")) },
-        modifier = Modifier.testTag("quick-strategy-dialog"),
     )
 }

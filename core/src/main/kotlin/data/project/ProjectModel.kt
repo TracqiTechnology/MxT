@@ -3,6 +3,9 @@ package data.project
 import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
+import domain.model.presets.EnginePresets
+import domain.model.presets.FuelPresets
+import domain.model.presets.InjectorPresets
 import ecu.api.CalibrationStrategy
 import kotlinx.serialization.Serializable
 
@@ -88,10 +91,12 @@ data class CarHardware(
     val mapSensor: MapSensorPoints? = null,
     /** Only while unresolved; [injectorCcMin] is null then. */
     val legacyInjectorConflict: LegacyInjectorConflict? = null,
+    /** Physical ME7 MAP sensor range in mbar absolute. */
+    val mapSensorRangeMbar: Double? = null,
 ) {
     /** This hardware with a conflict settled by a chosen size; throws on a value that no part can have. */
     fun validated(): CarHardware {
-        listOf(injectorCcMin, portCcMinAt3Bar, directCcMinAt100Bar, mafHousingMm).forEach {
+        listOf(injectorCcMin, portCcMinAt3Bar, directCcMinAt100Bar, mafHousingMm, mapSensorRangeMbar).forEach {
             require(it == null || (it.isFinite() && it > 0.0)) { "A hardware size must be a number above 0, not $it" }
         }
         require(pressureSensorsBar == null || pressureSensorsBar in PRESSURE_SENSOR_RANGES_BAR) {
@@ -164,6 +169,31 @@ data class CarSetup(
     /** The MAF housing diameter (mm) each MLHFM curve of this car was made for, by the curve's fingerprint. */
     val mlhfmHousingByCurve: Map<String, Double> = emptyMap(),
 )
+
+/** Seed calculator defaults only when creating a new unconfigured MED17 car. */
+internal fun CarSetup.forNewCar(family: EcuPlatform): CarSetup {
+    if (family != EcuPlatform.MED17 || settings != null) return this
+    val engine = EnginePresets.EA855_EVO_2_5T
+    val displacement = engine.displacementCc / 1000.0
+    val injector = InjectorPresets.DAZA_PFI.flowRateCcPerMin
+    val fuel = FuelPresets.E0
+    val base = ConfigurationProfile(ecuPlatform = family.name)
+    return copy(settings = base.copy(
+        primaryFueling = base.primaryFueling.copy(
+            displacement = displacement,
+            numCylinders = engine.cylinderCount,
+            gasolineGramsPerCcm = fuel.densityGPerCc,
+            fuelInjectorSize = injector,
+        ),
+        plsol = base.plsol.copy(displacement = displacement),
+        wdkugdn = base.wdkugdn.copy(displacement = displacement),
+        openLoopFueling = base.openLoopFueling.copy(
+            fuelInjectorSize = injector,
+            gasolineGramsPerCcm = fuel.densityGPerCc,
+            numFuelInjectors = engine.cylinderCount.toDouble(),
+        ),
+    ))
+}
 
 /** How MxT names revision [number] to the user. Its files stay `R<number>.bin`; on screen "R8" would read as the Audi. */
 fun revLabel(number: Int): String = "Rev. $number"

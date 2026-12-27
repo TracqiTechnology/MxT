@@ -68,6 +68,8 @@ class RevisionLogAnalyzer(
         val headerConfig: LogHeaderConfig,
         val fuelDefinitions: List<TableDefinition>,
         val revisionBins: Map<Int, File>,
+        val revisionHack5120: Map<Int, Boolean> =
+            car.revisions.associate { it.number to car.hack5120For(it.number) } + (RevisionLogStore.UNASSIGNED_REVISION to car.hack5120),
     ) {
         val headersHash: Int = headerConfig.hashCode()
         val fuelDefsSignature: String = FuelChangeBoundary.definitionsSignature(fuelDefinitions)
@@ -79,7 +81,7 @@ class RevisionLogAnalyzer(
         lastModified = log.file.lastModified(),
         sha256 = log.sha256,
         headersHash = req.headersHash,
-        hack5120Fallback = req.car.hack5120For(log.revision),
+        hack5120Fallback = req.revisionHack5120.getValue(log.revision),
     )
 
     private fun binKey(file: File, defsSignature: String): BinSliceKey = BinSliceKey(

@@ -15,7 +15,6 @@ import domain.model.me7.Me7Checksum
 import domain.model.med17.Med17Checksum
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
-import ecu.api.CalibrationStrategy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +61,6 @@ class PinnedBinWriteGateway(
     private val delegate: BinWriteGateway,
     private val controller: AppProjectController,
     private val carId: String,
-    private val strategy: CalibrationStrategy? = controller.openCar.value?.setup?.calibrationStrategy,
 ) : BinWriteGateway, WriteCommitObservable, Closeable {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -90,7 +88,7 @@ class PinnedBinWriteGateway(
         WriteTarget.Refused("Active car changed — reopen this car before writing")
 
     private fun isCurrent(car: Car?): Boolean =
-        !isClosed && car?.id == carId && car.setup.calibrationStrategy == strategy
+        !isClosed && car?.id == carId
 
     private fun filterTarget(car: Car?, target: WriteTarget): WriteTarget {
         if (!isCurrent(car)) return inactiveReason()

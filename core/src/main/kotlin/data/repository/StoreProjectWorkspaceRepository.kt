@@ -144,7 +144,7 @@ class StoreProjectWorkspaceRepository(
 
     override fun hack5120Of(log: File): Boolean {
         val car = currentCar() ?: return false
-        return controller.store.hack5120Of(car, log) ?: car.hack5120
+        return controller.store.hack5120Of(car, log) ?: controller.store.platformOfOpenBin(car).hack5120
     }
 
     override fun openBinRevision(): Int? {
@@ -242,7 +242,7 @@ class StoreProjectWorkspaceRepository(
                         name = rev.name,
                         onTheCar = rev.onTheCar,
                         file = f,
-                        hack5120 = car.hack5120For(rev.number),
+                        hack5120 = car.family == EcuPlatform.ME7 && controller.store.platformOfRevision(car, rev).hack5120,
                         hasOpenDefinition = car.definitionFor(rev.number)?.definitions?.normalized() == car.definitions.normalized(),
                     )
                 } else null
@@ -257,7 +257,7 @@ class StoreProjectWorkspaceRepository(
             openCarId = car?.id,
             openCarFamily = car?.family,
             openCarVin = car?.vin,
-            openCarHack5120 = car?.hack5120 ?: false,
+            openCarHack5120 = car?.family == EcuPlatform.ME7 && controller.store.platformOfOpenBin(car).hack5120,
             openCarProfileName = car?.profileName,
             xdfFile = car?.definitions?.xdf?.let(::File) ?: File(""),
             binFile = car?.workingBin?.let(::File) ?: File(""),
@@ -277,7 +277,7 @@ class StoreProjectWorkspaceRepository(
                     number = it.number,
                     parent = it.parent,
                     binFile = it.binFile,
-                    hack5120 = controller.store.hack5120Of(car, it.binFile) ?: car.hack5120,
+                    hack5120 = car.family == EcuPlatform.ME7 && controller.store.platformOfDraft(car, it.binFile, it.definitionId).hack5120,
                 )
             },
             draftVersion = drafts.version.value,

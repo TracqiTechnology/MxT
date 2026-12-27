@@ -493,7 +493,7 @@ MxT makes the following assumptions about units:
 
 The definition picker filters as you type. A profile made for another ECU family is refused: the car carries its ECU.
 
-<img src="/documentation/images/configuration.png" alt="Setup: the car's files, Quick Setup and the map definitions" width="800">
+<img src="/documentation/images/configuration.png" alt="Setup with the car files, hardware and map definitions" width="800">
 
 </details>
 

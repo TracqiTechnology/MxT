@@ -4,6 +4,7 @@ import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
 import data.project.Car
+import data.project.CarContext
 import data.project.CarDefinitions
 import data.project.CarSetup
 import data.project.Customer
@@ -65,6 +66,8 @@ interface AppProjectRepository {
         setup: CarSetup = CarSetup(),
         profileSource: String? = null,
     ): Car
+
+    fun carContext(car: Car): CarContext = CarContext.forCar(car)
 
     fun openCar(id: String)
     fun closeCar()

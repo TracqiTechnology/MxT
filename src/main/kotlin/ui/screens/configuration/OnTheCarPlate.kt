@@ -17,12 +17,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import data.model.EcuPlatform
 import data.project.Car
 import data.project.CarHardware
+import data.project.MapSensorPoints
 import di.rememberCalibrationRepository
-import domain.model.me7.MapSensorWizard.MapSensorPill
+import domain.model.me7.MapSensorWizard
 import domain.model.presets.InjectorPresets
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
 import ui.components.parseDecimalOrNull
 import ui.components.tq.Plate
@@ -32,7 +33,6 @@ import ui.components.tq.TqQuietLink
 import ui.components.tq.TqTableRowDivider
 import ui.screens.dualinjection.DualInjectionHelpers
 import ui.screens.fueling.MafHousingPicker
-import ui.screens.me7maps.pill
 import ui.screens.me7maps.points
 import ui.theme.TqTheme
 import java.math.BigDecimal
@@ -133,40 +133,31 @@ internal fun OnTheCarPlate(
                     ) { mm -> onChange { it.copy(mafHousingMm = mm) } }
                 }
             }
-            if (workflow.calibrationGroups.any { CalibrationStepId.MAP_SENSOR in it.steps }) {
+            if (car.family == EcuPlatform.ME7) {
                 TqTableRowDivider()
-                PickerRow(
-                    label = "MAP sensor",
-                    selected = hardware.mapSensor,
-                    options = MapSensorPill.entries.map { it.points() },
-                    text = { it.pill()?.label ?: "Custom" },
-                    tag = "setup-map-sensor",
-                ) { points -> onChange { it.copy(mapSensor = points) } }
-            }
-        }
-        if (workflow.calibrationGroups.any { CalibrationStepId.PRESSURE_SENSORS in it.steps }) {
-            val ranges = state.pressureRanges
-            val saved = hardware.pressureSensorsBar
-            if (!ranges.isNullOrEmpty() || saved != null) {
-                TqTableRowDivider()
-                PickerRow(
-                    label = "Pressure sensors",
-                    selected = saved,
-                    options = ranges.orEmpty(),
-                    text = { "$it bar" },
-                    tag = "setup-pressure-sensors",
-                ) { bar -> onChange { it.copy(pressureSensorsBar = bar) } }
-                if (saved != null && ranges != null && saved !in ranges) {
-                    Text(
-                        "Not available on this car",
-                        style = TqTheme.typography.bodySmall,
-                        color = TqTheme.colors.warn,
-                        modifier = Modifier.padding(bottom = 8.dp).testTag("setup-pressure-sensors-unavailable"),
-                    )
+                NumberRow("MAP sensor range", car.id, displayedMapSensorRange(hardware), "setup-map-sensor", unit = "mbar abs") { range ->
+                    val preset = MapSensorWizard.PRESETS.firstOrNull { it.maxPressureBar * 1000.0 == range }
+                    onChange {
+                        it.copy(
+                            mapSensorRangeMbar = range,
+                            mapSensor = preset?.let { MapSensorPoints(it.v1, it.p1Hpa, it.v2, it.p2Hpa) },
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+private fun displayedMapSensorRange(hardware: CarHardware): Double? {
+    val points = hardware.mapSensor ?: return hardware.mapSensorRangeMbar
+    if (points == MapSensorWizard.MapSensorPill.STOCK.points()) {
+        return MapSensorWizard.PRESETS.first().maxPressureBar * 1000.0
+    }
+    val preset = MapSensorWizard.PRESETS.firstOrNull {
+        points == MapSensorPoints(it.v1, it.p1Hpa, it.v2, it.p2Hpa)
+    }
+    return preset?.let { it.maxPressureBar * 1000.0 } ?: kotlin.math.round(points.p2Hpa)
 }
 
 /** A pill picker whose first choice says nothing is said. A saved value outside [options] is listed too. */
@@ -197,7 +188,14 @@ private fun <T : Any> PickerRow(
  * "Clear" takes the size back.
  */
 @Composable
-private fun NumberRow(label: String, carId: String, value: Double?, tag: String, onCommit: (Double?) -> Unit) {
+private fun NumberRow(
+    label: String,
+    carId: String,
+    value: Double?,
+    tag: String,
+    unit: String = "cc/min",
+    onCommit: (Double?) -> Unit,
+) {
     var draft by remember(carId, tag) { mutableStateOf(value?.let(::sizeText).orEmpty()) }
     LaunchedEffect(carId, value) {
         if (draft.parseDecimalOrNull() != value) draft = value?.let(::sizeText).orEmpty()
@@ -217,7 +215,7 @@ private fun NumberRow(label: String, carId: String, value: Double?, tag: String,
                 modifier = Modifier.width(NUMBER_FIELD_WIDTH * LocalDensity.current.fontScale.coerceAtLeast(1f))
                     .testTag(tag),
             )
-            Text("cc/min", style = TqTheme.typography.monoNumbers, color = TqTheme.colors.text3)
+            Text(unit, style = TqTheme.typography.monoNumbers, color = TqTheme.colors.text3)
         }
     }
 }

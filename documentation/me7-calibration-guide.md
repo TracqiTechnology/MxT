@@ -14,7 +14,7 @@ The calibration tools in this guide are tabs of **Calibration** on a car's rail.
 
 The tools share the same car, draft and logs:
 
-* **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. **Attach KP / A2L…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
+* **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. MxT reads the definition and BIN separately for stock or 5120 pressure scale. The definition picker names a mismatch beside the file, and a definition with both views uses the scale of the BIN. **Attach KP / A2L…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KRKTE to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
 * **Tools read the revision's logs (and pool agreeing revisions).** Logs are filed on the revision that was on the car when they were recorded. Single-revision tools read the active revision; Boost Control, VE Model, Boost Request, Throttle Handoff and Intake Temp pool every revision whose measured WOT boost agrees with the revision on the car (revisions that differ are left out and named on the bar). Boost Control, VE Model and Throttle Handoff pool only revisions logged at the default revision's pressure scale, so a 5120 sensor's halved logs and stock-scale ones are never read together (the picker says *5120 differs*). A tool's logs bar reads for example *3 logs from Rev. 0* or *55 logs · 8 revisions*, alongside inline notices for excluded revisions or logs missing a needed channel (*Rev. 312 left out*, *5 without tans*). Clicking the summary or **Change logs** opens the revision-level picker, **Import logs into Rev. 0…** adds more, and **Open Logger** takes you to the Logger when no logs are selected.
 
@@ -138,7 +138,7 @@ By the groups and steps of the car's rail.
 
 The **Injectors** step consolidates fuel-injector calibration into three views: **KRKTE**, **Injector Scaling** and **FKKVS** (Beta). **KRKTE** writes directly from the pinned write band (`In Rev. n <bin> → Calculated <calc> ms/% <change>`); when a value is not in the file it shows only the calculated side. On **Injector Scaling**, **TVUB** and **TEMIN** stay in view together, so each keeps its own write button inside its own panel. On **FKKVS**, the original and editable, paste-able calculated table appear side by side with a pinned write band.
 
-**What is on the car is said once, in Setup.** *On the car* holds the injector size, the MAF housing and the MAP sensor. KRKTE, the *New* flow rate of Injector Scaling and the Open Loop filter start from that injector size, and a size typed on KRKTE, as the *New* flow rate or in the Open Loop filter is the same value. *New car* asks for the injectors. A part left *Unspecified* leaves each page on its own default. Changing a part never writes to the BIN.
+**What is on the car is said once, in Setup.** *On the car* holds the injector size, the MAF housing and the MAP sensor range in mbar absolute. KRKTE, the *New* flow rate of Injector Scaling and the Open Loop filter start from that injector size, and a size typed on KRKTE, as the *New* flow rate or in the Open Loop filter is the same value. *New car* asks for the injectors. A part left *Unspecified* leaves each page on its own default. Changing a part never writes to the BIN.
 
 #### KRKTE (Primary Fueling)
 
@@ -448,7 +448,7 @@ from two datasheet voltage/pressure points (`Stock`, `2.5 bar`, `3.0 bar`, `4.0 
 coordinates) and compare the proposed curve against the open file and the ECU's `5,120 hPa` limit
 before writing both scalars atomically.
 
-The page opens on the MAP sensor saved in Setup's *On the car*; with none saved it shows the file's own. A sensor picked or typed here is the car's sensor. It reaches the BIN only from the write band.
+Enter the sensor range under **Setup → On the car → MAP sensor range**. Entering 2500, 3000, 4000 or 5000 mbar saves the matching preset's datasheet points. For other ranges, enter the points on the MAP Sensor page. With no points saved, the page opens on the sensor it reads from the BIN. Use the write band to put the points into the draft.
 
 <img src="/documentation/images/me7_limits_and_map.png" alt="ME7 MAP Sensor on draft Rev. 1, comparing the open file curve against the proposed sensor and 5,120 hPa limit">
 
@@ -478,8 +478,8 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 - KFPRG is fitted to what is left after KFURL's shape over engine speed, and KFPBRK to what is left after the KFURL and KFPRG the write holds, so one write does not correct the same error twice. When boost tracks `pssol_w` within 30 mbar, only the matching samples correct KFPBRK and each map row within 2% of the file stays as it is. With no matching samples or no `pssol_w`, every sample is used and the whole map stays as it is if all corrections are within 2%
 - Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. A hand edit can still be written
 - A fit needs 20 usable samples
-- Logs from a 5120 hPa sensor put the page in 5120 mode, whatever the car's setting
-- Nothing is written while KFURL is defined twice; choose one in Setup
+- MxT normalizes each log using its barometric pressure and uses the revision's scale when the samples are inconclusive.
+- When KFURL has stock and 5120 views at the same address, MxT uses the BIN's corresponding view. For different KFURL maps, choose the map in Setup.
 
 ---
 

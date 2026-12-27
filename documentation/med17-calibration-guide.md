@@ -14,7 +14,7 @@ The calibration tools in this guide are tabs of **Calibration** on a MED17 car's
 
 The tools share the same car, draft and logs:
 
-* **Setup holds the car.** Its name, customer, BIN, calibration strategy and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise). A profile under **Profiles** applies its assignments. DS1 logs need no log header setup.
+* **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise). A profile under **Profiles** applies its assignments. DS1 logs need no log header setup.
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KFLMIOP to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT does not update MED17 checksums: your flashing tool has to.
 * **Tools read the revision's logs (and pool agreeing revisions).** Logs are filed on the revision that was on the car when they were recorded. Boost Control and Intake Temp pool every revision whose measured WOT boost agrees with the revision on the car; PFI Share, Fuel Trim and Boost Request pool revisions since the last fueling map change in the BIN. A tool's logs bar reads for example *3 logs from Rev. 0* or *55 logs · 8 revisions*, alongside inline notices for excluded revisions or logs missing a needed channel. Clicking the summary or **Change logs** opens the revision-level picker, **Import logs into Rev. 0…** adds more, and **Open Logger** takes you to the Logger when no logs are selected.
 
@@ -44,17 +44,17 @@ The most significant architectural difference is the adaptive VE model. ME7 uses
 
 ---
 
-## Choosing a calibration strategy
+## Stock and DS1 calibration
 
-Select MED17 in **New car**. You can review or change the strategy later in **Setup**.
+Select MED17 in **New car** and load its definition. The file lists identify **Stock** and **DS1** definitions where MxT can tell.
 
-<img src="/documentation/images/med17/strategy_med17.png" alt="New car on MED17: choosing between the Dyno Spectrum DS1 and OEM Bosch strategies" width="800">
+<img src="/documentation/images/med17/new_car_med17.png" alt="New car on MED17 with the definition and matching profiles" width="800">
 
-- **Dyno Spectrum DS1** is the supported MED17 workflow. MxT looks for switch maps separately for injector scaling, port injection share, fuel trim and main ignition. A car can have switched ignition and native fuel trim. Check the slot and fuel bank before writing.
-- **Automatic** suggests a strategy from the selected definitions. A definition lists available maps and cannot confirm which firmware is installed. **Create** saves the displayed choice for a new car. In Setup, the apply button names the strategy it saves. When the evidence is inconclusive, select a strategy manually. You can defer this step if you start with logging only.
-- **OEM Bosch (experimental)** is available for native definitions. Assign native maps manually. DS1 profiles and switch maps are hidden. Definitions with DS1 switch maps are read-only in this mode. Load native definitions to edit.
+- With a stock definition, the pages find the native Bosch tables by name and keep the available maps writable in the draft.
+- With a DS1 definition and a DS1 binary, the pages use switch tables where they exist. A car can have switched ignition and native fuel trim.
+- When the definition and binary differ, the car bar shows the mismatch beside the definition. The native tables remain available. DS1 switch writes require a binary that supports those targets. Moving a shared axis on a DS1 binary also includes the switch tables from the car's DS1 definition where they share that axis.
 
-Changing profiles or definitions leaves the confirmed strategy in place. Existing cars retain their previous DS1-aware map discovery until you confirm a choice. Switching strategies preserves stored map assignments. Review them before editing a different definition set.
+A new MED17 car without a profile opens with the 2.5 TFSI engine and fuel defaults. Each revision keeps its definition. Existing projects use saved strategy values when the binary evidence is inconclusive.
 
 ---
 
@@ -309,7 +309,7 @@ Open **Air Model → Pressure Sensors** to see the calibration before the thrott
 
 Analog definitions show factor in hPa/V and offer Bosch PST 3 (0 261 230 280), Bosch PST 4 (0 261 230 423) and Link MAP5EU (101-0295). SENT definitions show factor in hPa/count and offer Infineon KP276A1201 at 4 bar. The SENT 3 bar option is available when the car's Rev. 0 contains a qualifying factory pair. Use the actual fitted part, including its interface.
 
-The range is saved with the car: **Setup → On the car → Pressure sensors** and the selection on this page are the same value, and changing either writes nothing to the BIN. With a saved range the page opens on it, even when the file holds another. A saved range this car cannot have stays saved, with nothing selected and nothing to write, until you pick another.
+The Pressure Sensors page saves your chosen range with the car. The page reopens on the saved range even when the file holds another. A saved range this car cannot have stays saved until you choose an available part. Use the write band to apply the selected range to the draft.
 
 A sheet preset uses each sensor's transfer line and sets the physical upper diagnostic limit 100 hPa above the rated endpoint. The factory SENT option restores Rev. 0's transfer, identity and upper limits. Confirm the write to apply all six analog or all ten SENT values in one batch to the active draft. A missing or ambiguous constant, unsafe shared storage or a value the definition cannot encode prevents the batch.
 
