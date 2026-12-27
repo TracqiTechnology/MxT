@@ -55,7 +55,14 @@ data class EngineLogSample(
     val knockLogged: Boolean = true,           // false: the log has no retard, and maxKnockRetardDeg is 0 for want of one
     val iatLogged: Boolean = true,             // false: the log has no intake temperature, and iatC is the usual one
     val camFactor: Double = Double.NaN,        // ME7 fnwue: 0 = intake cam at rest (KFZW), 1 = switched (KFZW2)
-    val manifoldMbar: Double = Double.NaN      // ME7 ps_w, after the throttle; actualMapMbar is the pressure before it
+    val manifoldMbar: Double = Double.NaN,     // ME7 ps_w, after the throttle; actualMapMbar is the pressure before it
+    val fuelBlendPct: Double = Double.NaN,     // DS1 blendfuel (%)
+    val ignitionBlendPct: Double = Double.NaN, // DS1 blendignition (%)
+    val loadBlendPct: Double = Double.NaN,     // DS1 blendload (%)
+    val intakeCamFactor: Double = Double.NaN,  // MED17 fwnwe: 0 = reference position, 1 = desired
+    val exhaustCamFactor: Double = Double.NaN, // MED17 fwnwa: 0 = reference position, 1 = desired
+    val flapFactor: Double = Double.NaN,       // MED17 flb_w: 0 = charge-motion flap open, 1 = closed
+    val valveLiftState: Int = -1               // MED17 Ign_bVlvLExNxtIAs: 0 = first lift, else the special one
 ) {
     val relativeBoostMbar: Double
         get() = if (actualMapMbar.isFinite() && baroMbar.isFinite()) actualMapMbar - baroMbar else Double.NaN
@@ -426,8 +433,11 @@ object PlantLogLoader {
                     val pssol = held(0.50, "pvds_w", "pssol_w", "plsol_w", "plsol")
                     val pvdks = held(0.50, "pvdg1_w", "psrg_w", "pvdks_w")
                     val wgdc = held(0.50, "ldtvm_w", "tvldste_w", "ldtvm")
+                    // The MxT Logger's OBD trims are in percent; they stand in where no factor is logged.
                     val stft = held(0.75, "frm_w", "fr_w", "fr_w_b1")
+                        .let { if (it.isFinite()) it else 1.0 + held(0.75, "stft_pct") / 100.0 }
                     val ltft = held(30.0, "longft1_w", "fra_w")
+                        .let { if (it.isFinite()) it else 1.0 + held(30.0, "ltft_pct") / 100.0 }
                     val blr = held(1.0, "b_lr", "b_lrs")
                     val targetLam = held(0.75, "lamsbg_w")
                     val actualLam = held(0.75, "lamsoni_w")
@@ -477,7 +487,15 @@ object PlantLogLoader {
                         pfiShareFrac = pfiShare,
                         batteryVolts = vBat,
                         mapSwitch = mapSwitch,
-                        ethanolPct = ethPct
+                        ethanolPct = ethPct,
+                        fuelBlendPct = held(30.0, "blendfuel"),
+                        ignitionBlendPct = held(30.0, "blendignition"),
+                        loadBlendPct = held(30.0, "blendload"),
+                        intakeCamFactor = held(0.50, "fwnwe"),
+                        exhaustCamFactor = held(0.50, "fwnwa"),
+                        flapFactor = held(0.50, "flb_w", "flb"),
+                        valveLiftState = held(0.50, "ign_bvlvlexnxtias")
+                            .let { if (it.isFinite()) Math.round(it).toInt() else -1 }
                     )
                 }
             }
