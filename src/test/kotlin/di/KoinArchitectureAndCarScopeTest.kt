@@ -40,6 +40,7 @@ import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
+import ui.screens.pressuresensors.PressureSensorsViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
@@ -292,6 +293,7 @@ class KoinArchitectureAndCarScopeTest {
                 val med17Vms = listOf(
                     med17Scope.get<FuelTrimViewModel> { parametersOf(med17Ctx) },
                     med17Scope.get<DualInjectionViewModel> { parametersOf(med17Ctx) },
+                    med17Scope.get<PressureSensorsViewModel> { parametersOf(med17Ctx) },
                 )
                 (me7Vms + med17Vms).forEach { it.close() }
                 val me7Axes = me7Session.sharedAxes as data.repository.CarSharedAxisWorkspace
