@@ -2136,4 +2136,200 @@ class StandardUdsDidAndMed17Test {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `StandardUdsDids decodes 4G0906014D tanslin 0x149E and sump oil temp toel_w 0x11BD and defaults V8 bank-2 channels`() {
+        val iat = StandardUdsDids.BY_DID[0x149E]
+        assertNotNull(iat, "0x149E tanslin must be defined in StandardUdsDids")
+        assertEquals("tanslin", iat!!.name)
+        assertEquals("C", iat.unit)
+        assertEquals(1, iat.dataLength)
+        assertTrue(iat.defaultSelected, "tanslin must be defaultSelected on MED17")
+        assertFalse(iat.supportsObdMode01)
+        // Verified raw 0x66 (102) from 4G0906014D scan -> 102 * 0.75 - 48.0 = 28.50 C
+        assertEquals(28.5, iat.decode(byteArrayOf(0x66)), 1e-6)
+        assertEquals(-48.0, iat.decode(byteArrayOf(0x00)), 1e-6)
+
+        val oil = StandardUdsDids.BY_DID[0x11BD]
+        assertNotNull(oil, "0x11BD toel_w must be defined in StandardUdsDids")
+        assertEquals("toel_w", oil!!.name)
+        assertEquals("C", oil.unit)
+        assertEquals(2, oil.dataLength)
+        assertTrue(oil.defaultSelected, "toel_w must be defaultSelected on MED17")
+        assertFalse(oil.supportsObdMode01)
+        // Verified raw 0x0C11 (3089) from 4G0906014D scan -> 3089 * 0.1 - 273.14 = 35.76 C
+        assertEquals(35.76, oil.decode(byteArrayOf(0x0C, 0x11)), 1e-6)
+        // Sub-zero sump oil temp: raw 0x0A15 (2581) -> 258.1 - 273.14 = -15.04 C
+        assertEquals(-15.04, oil.decode(byteArrayOf(0x0A, 0x15)), 1e-6)
+
+        for (v8Name in listOf("psr2_w", "pvd2_w", "prist2_w", "tavso_w", "tavso2_w")) {
+            val spec = StandardUdsDids.BY_NAME[v8Name]
+            assertNotNull(spec, "$v8Name must exist in StandardUdsDids")
+            assertTrue(spec!!.defaultSelected, "$v8Name must be defaultSelected so V8 ECUs log both banks automatically")
+        }
+    }
+
+    @Test
+    fun `Standard UDS 0x22 isolates 10-byte 0xF470 and batches 0xF4xx and VAG 0x1xxx pools independently with per-chunk fallback`() = runBlocking {
+        val payloads = mapOf(
+            0xF40C to byteArrayOf(0x0A, 0x66), // nmot_w: 2662 / 4 = 665.5 rpm
+            0xF40B to byteArrayOf(26), // pvdks_w: 26 * 10 = 260.0 mbar
+            0xF470 to byteArrayOf(0x12, 0x00, 0x00, 0x0C, 0x75, 0x00, 0x00, 0x0C, 0x7E, 0x00), // pvdks_ext_w: 0x0C75 * 0.3125 = 996.5625 mbar
+            0xF433 to byteArrayOf(100), // pus_w: 100 * 10 = 1000.0 mbar
+            0xF411 to byteArrayOf(0x1E), // wdkba: 30 * 100 / 255 = 11.76470588 %
+            0x11F1 to byteArrayOf(0x27, 0xBC.toByte()), // pvds_w: 10172 * 0.078125 = 794.6875 mbar
+            0x11EE to byteArrayOf(0x32, 0x4C), // pvdg1_w: 12876 * 0.078125 = 1005.9375 mbar
+            0x15BE to byteArrayOf(0x31, 0xFB.toByte()), // pvd2_w: 12795 * 0.078125 = 999.609375 mbar
+            0x139C to byteArrayOf(0x4B, 0x1E), // tavso_w: 19230 * 0.0234375 - 273.15 = 177.553125 C
+            0x139D to byteArrayOf(0x4B, 0x46), // tavso2_w: 19270 * 0.0234375 - 273.15 = 178.490625 C
+            0x15A0 to byteArrayOf(0x16, 0x71), // prist2_w: 5745 * 0.0005 = 2.8725 MPa
+        )
+
+        val udsReadHistory = java.util.concurrent.CopyOnWriteArrayList<List<Int>>()
+
+        val med17Transport = object : CanTransport {
+            private val rxQueue = ArrayDeque<CanFrame>()
+            private var pendingMultiFrame: ByteArray? = null
+
+            override suspend fun open(config: CanConfig) {}
+
+            override suspend fun sendFrame(id: Int, data: ByteArray) {
+                if (id != 0x7E0 || data.isEmpty()) return
+                val pci = (data[0].toInt() and 0xF0) ushr 4
+                if (pci == 0x3) {
+                    val full = pendingMultiFrame ?: return
+                    pendingMultiFrame = null
+                    var offset = 6
+                    var seq = 1
+                    while (offset < full.size) {
+                        val cf = ByteArray(8)
+                        cf[0] = (0x20 or (seq and 0x0F)).toByte()
+                        val chunk = minOf(7, full.size - offset)
+                        full.copyInto(cf, 1, offset, offset + chunk)
+                        rxQueue.addLast(CanFrame(0x7E8, cf))
+                        offset += chunk
+                        seq = (seq + 1) and 0x0F
+                    }
+                    return
+                }
+                // Simulate an ECU that only accepts Single-Frame UDS 0x22 requests (<= 3 DIDs)
+                if (pci != 0x0) return
+                val len = data[0].toInt() and 0x0F
+                if (len <= 0 || 1 + len > data.size) return
+                val req = data.copyOfRange(1, 1 + len)
+                val reply = when (req[0].toInt() and 0xFF) {
+                    0x10 -> byteArrayOf(0x50, req.getOrElse(1) { 0x01 })
+                    0x22 -> {
+                        val count = (req.size - 1) / 2
+                        val dids = (0 until count).map { i ->
+                            ((req[1 + i * 2].toInt() and 0xFF) shl 8) or (req[2 + i * 2].toInt() and 0xFF)
+                        }
+                        udsReadHistory.add(dids)
+                        val hasObd = dids.any { (it and 0xFF00) == 0xF400 }
+                        val hasVag = dids.any { it in 0x0800..0xEFFF }
+                        // 1. 10-byte 0xF470 rejects multi-DID 0x22; 2. Cross-handler (0xF4xx + 0x1xxx) rejects multi-DID 0x22;
+                        // 3. 0x15A0 drops/corrupts its multi-frame CF (IsoTpException) so ONLY its chunk [0x139C, 0x139D, 0x15A0]
+                        //    splits to 1-DID single-frame reads without aborting the logging session!
+                        if (count > 1 && 0x15A0 in dids) {
+                            // Emit First Frame (13 bytes) followed by out-of-sequence CF2 (0x22 instead of 0x21) -> IsoTpException!
+                            rxQueue.addLast(CanFrame(0x7E8, byteArrayOf(0x10, 0x0D, 0x62, 0x13, 0x9C.toByte(), 0x4B, 0x1E, 0x13)))
+                            rxQueue.addLast(CanFrame(0x7E8, byteArrayOf(0x22, 0x9D.toByte(), 0x4B, 0x46, 0x15, 0xA0.toByte(), 0x16, 0x71)))
+                            return
+                        }
+                        if (count > 1 && (0xF470 in dids || (hasObd && hasVag))) {
+                            byteArrayOf(0x7F, 0x22, 0x31)
+                        } else {
+                            val out = ArrayList<Byte>()
+                            out.add(0x62)
+                            var ok = true
+                            for (d in dids) {
+                                val p = payloads[d]
+                                if (p == null) {
+                                    ok = false
+                                    break
+                                }
+                                out.add((d ushr 8).toByte())
+                                out.add((d and 0xFF).toByte())
+                                for (b in p) out.add(b)
+                            }
+                            if (!ok) byteArrayOf(0x7F, 0x22, 0x31) else out.toByteArray()
+                        }
+                    }
+                    else -> byteArrayOf(0x7F, req[0], 0x11)
+                }
+                if (reply.size <= 7) {
+                    val sf = ByteArray(8)
+                    sf[0] = reply.size.toByte()
+                    reply.copyInto(sf, 1)
+                    rxQueue.addLast(CanFrame(0x7E8, sf))
+                } else {
+                    val ff = ByteArray(8)
+                    ff[0] = (0x10 or ((reply.size ushr 8) and 0x0F)).toByte()
+                    ff[1] = (reply.size and 0xFF).toByte()
+                    reply.copyInto(ff, 2, 0, 6)
+                    pendingMultiFrame = reply
+                    rxQueue.addLast(CanFrame(0x7E8, ff))
+                }
+            }
+
+            override suspend fun receiveFrame(timeout: Long): CanFrame? =
+                if (rxQueue.isNotEmpty()) rxQueue.removeFirst() else null
+
+            override fun close() {}
+        }
+
+        val logger = UdsNativeLogger(med17Transport, littleEndian = true)
+        val selected = listOf(
+            "nmot_w", "pvdks_w", "pvdks_ext_w", "pus_w", "wdkba",
+            "pvds_w", "pvdg1_w", "pvd2_w", "tavso_w", "tavso2_w", "prist2_w",
+        )
+        logger.connect(
+            LoggerConfig(
+                loggerMode = LoggerMode.NATIVE_UDS,
+                udsLoggingMethod = UdsLoggingMethod.STANDARD_DID,
+                selectedVariableNames = selected,
+                samplesPerSecond = 50,
+            ),
+        )
+        logger.startLogging()
+        delay(220)
+        logger.stopLogging()
+
+        val samples = logger.session.value!!.samples.toList()
+        assertTrue(samples.size >= 2, "Expected >= 2 polled samples, got ${samples.size}")
+        val last = samples.last()
+        assertEquals(665.5, last.values[1], 1e-4)
+        assertEquals(260.0, last.values[2], 1e-4)
+        assertEquals(996.5625, last.values[3], 1e-4)
+        assertEquals(1000.0, last.values[4], 1e-4)
+        assertEquals(11.7647, last.values[5], 1e-3)
+        assertEquals(794.6875, last.values[6], 1e-4)
+        assertEquals(1005.9375, last.values[7], 1e-4)
+        assertEquals(999.609375, last.values[8], 1e-4)
+        assertEquals(177.553125, last.values[9], 1e-4)
+        assertEquals(178.490625, last.values[10], 1e-4)
+        assertEquals(2.8725, last.values[11], 1e-4)
+
+        val snapshot = udsReadHistory.toList()
+        // Both OBD short pool [0xF40C, 0xF40B, 0xF433] and VAG RdSg short pool [0x11F1, 0x11EE, 0x15BE] must stay 3-DID batched
+        // across probe + >= 2 poll ticks even after [0x139C, 0x139D, 0x15A0] split to single-DID reads and 0xF470 ran isolated!
+        assertTrue(
+            snapshot.count { it == listOf(0xF40C, 0xF40B, 0xF433) } >= 3,
+            "Short 0xF4xx pool must remain 3-DID batched across probe + poll ticks despite 10-byte 0xF470: $snapshot",
+        )
+        assertTrue(
+            snapshot.count { it == listOf(0x11F1, 0x11EE, 0x15BE) } >= 3,
+            "VAG 0x1xxx RdSg pool must remain 3-DID batched across probe + poll ticks despite sibling chunk split: $snapshot",
+        )
+        assertEquals(
+            1,
+            snapshot.count { it == listOf(0x139C, 0x139D, 0x15A0) },
+            "Failing chunk [0x139C, 0x139D, 0x15A0] must be split permanently after 1 rejection: $snapshot",
+        )
+        assertTrue(
+            snapshot.none { it.size > 1 && 0xF470 in it },
+            "10-byte multi-frame 0xF470 must never be mixed into a multi-DID request: $snapshot",
+        )
+        logger.disconnect()
+    }
 }

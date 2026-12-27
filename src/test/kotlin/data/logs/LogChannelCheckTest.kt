@@ -173,6 +173,43 @@ class LogChannelCheckTest {
     }
 
     @Test
+    fun `MED17 UDS recordings with tanslin satisfy intake air temperature in LogChannelCheck and Med17LogParser`() {
+        val med17Car = car(EcuPlatform.MED17)
+        val udsLogWithTanslin = stored(
+            LogKind.MXT_LOGGER_CSV,
+            listOf(
+                "TimeStamp", "nmot_w", "wdkba", "ldtvm_w", "pvdg1_w", "psrg_w",
+                "pvds_w", "rlsol_w", "pu_w", "rl_w", "tanslin",
+            ),
+        )
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.LDRPID, udsLogWithTanslin))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.OPTIMIZER, udsLogWithTanslin))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.INTAKE_TEMP, udsLogWithTanslin))
+
+        val csv = File.createTempFile("med17_tanslin_", ".csv")
+        try {
+            csv.writeText(
+                """
+                ; MxT Logger Export
+                TimeStamp, nmot_w, wdkba, ldtvm_w, pvdg1_w, psrg_w, pvds_w, rlsol_w, pu_w, rl_w, tanslin
+                sec.ms, rpm, %, %, mbar, mbar, mbar, %, mbar, %, C
+                "TIME","EngineSpeed","ThrottlePlateAngle","WastegateDutyCycle","PreThrottlePressureActual","ManifoldPressureActualB1","BoostPressureSpecified","RequestedEngineLoad","BaroPressureSensor","AbsoluteEngineLoad","IntakeAirTemperatureLinear"
+                0.100, 3500.0, 99.6, 68.0, 2150.0, 2120.0, 2160.0, 175.0, 1006.1, 173.5, 28.5
+                """.trimIndent() + "\n",
+            )
+            val parser = Med17LogParser()
+            val opt = parser.parseLogFile(Med17LogParser.LogType.OPTIMIZER, csv)
+            assertEquals(listOf(28.5), opt.getValue( data.contract.Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER))
+            val ldr = parser.parseLogFile(Med17LogParser.LogType.LDRPID, csv)
+            assertEquals(listOf(28.5), ldr.getValue(data.contract.Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER))
+            val plsol = parser.parseLogFile(Med17LogParser.LogType.PLSOL, csv)
+            assertEquals(listOf(28.5), plsol.getValue(data.contract.Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER))
+        } finally {
+            csv.delete()
+        }
+    }
+
+    @Test
     fun `WDKUGDN respects custom INTAKE_CAM_ANGLE_HEADER override`() {
         val defaultCar = car(EcuPlatform.ME7)
         val logWithWnwi = stored(LogKind.ME7LOGGER_CSV, listOf("TIME", "nmot", "wdkba", "wnwi_w"))
