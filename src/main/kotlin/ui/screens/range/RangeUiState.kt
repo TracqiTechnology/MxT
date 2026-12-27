@@ -68,6 +68,8 @@ data class RangeUiState(
     val missingAll: String? = null,
     /** The BIN's maps are still being read. */
     val reading: Boolean = true,
+    val readingLogs: Boolean = false,
+    val unreadLogs: List<String> = emptyList(),
     val pending: RangePendingWrite? = null,
     val writeOutcome: BinWriteOutcome? = null,
 ) {

@@ -1,5 +1,6 @@
 package ui.screens.range
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -39,6 +40,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import di.rememberRangeViewModel
@@ -56,8 +58,10 @@ import ui.components.WriteBand
 import ui.components.rememberWriteTarget
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
-import ui.components.tq.TqLink
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPillField
+import ui.components.tq.TqPrimaryButton
 import ui.components.tq.TqQuietLink
 import ui.components.tq.TqTableHeaderCell
 import ui.components.tq.TqTableRowDivider
@@ -66,6 +70,7 @@ import ui.screens.dualinjection.shownRevisionLabel
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
+import ui.components.tq.TqShapes
 import ui.theme.TqTheme
 
 private val TICK_COLUMN = 48.dp
@@ -129,6 +134,20 @@ fun RangeScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             toolLogs?.let { ToolLogsBar(it) }
+            if (state.readingLogs) {
+                Text(
+                    "Reading the logs…",
+                    style = TqTheme.typography.bodyMedium, color = colors.text2,
+                    modifier = Modifier.testTag("range-reading-logs"),
+                )
+            }
+            if (state.unreadLogs.isNotEmpty()) {
+                Text(
+                    "Could not read ${state.unreadLogs.joinToString()}",
+                    style = TqTheme.typography.bodyMedium, color = colors.warn,
+                    modifier = Modifier.testTag("range-unread-logs"),
+                )
+            }
 
             when {
                 state.reading -> Text(
@@ -168,7 +187,9 @@ fun RangeScreen(
     state.pending?.let { pending ->
         AlertDialog(
             onDismissRequest = vm::dismissWrite,
-            title = { Text(pending.title) },
+            shape = TqShapes.Plate,
+            containerColor = colors.plate1,
+            title = { Text(pending.title, style = TqTheme.typography.titleMedium, color = colors.text) },
             text = {
                 Column(
                     Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
@@ -183,11 +204,12 @@ fun RangeScreen(
                 }
             },
             confirmButton = {
-                TextButton(modifier = Modifier.testTag("write-confirm-yes"), onClick = vm::confirmWrite) { Text("Yes") }
+                TqPrimaryButton(
+                    "Yes", onClick = vm::confirmWrite, size = TqButtonSize.MEDIUM,
+                    modifier = Modifier.testTag("write-confirm-yes"),
+                )
             },
-            dismissButton = {
-                TextButton(onClick = vm::dismissWrite) { Text("No") }
-            },
+            dismissButton = { TqOutlineButton("No", onClick = vm::dismissWrite, size = TqButtonSize.MEDIUM) },
         )
     }
 }
@@ -238,7 +260,11 @@ private fun AxisRow(row: RangeAxisRowUi, selected: Boolean, vm: RangeViewModel) 
         modifier = Modifier.width(NUMBER_COLUMN).padding(horizontal = 8.dp).testTag("range-$tag-${row.id}"),
     )
 
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp)
+            .background(if (selected) colors.violetFill else Color.Transparent),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Box(Modifier.width(TICK_COLUMN)) {
             if (row.tickable) {
                 Checkbox(
@@ -250,9 +276,11 @@ private fun AxisRow(row: RangeAxisRowUi, selected: Boolean, vm: RangeViewModel) 
             }
         }
         Column(Modifier.weight(1f)) {
-            val link = Modifier.testTag("range-axis-${row.id}")
-            if (selected) TqLink(row.label, onClick = { vm.select(row.id) }, modifier = link)
-            else TqQuietLink(row.label, onClick = { vm.select(row.id) }, modifier = link)
+            TqQuietLink(
+                row.label,
+                onClick = { vm.select(row.id) },
+                modifier = Modifier.testTag("range-axis-${row.id}").semantics { this.selected = selected },
+            )
             row.missingMapName?.let {
                 Text(
                     "$it is not in this definition",

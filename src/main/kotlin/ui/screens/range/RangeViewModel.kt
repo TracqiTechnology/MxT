@@ -1,11 +1,12 @@
 package ui.screens.range
 
+import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.range.RangeAnchorAxis
 import domain.model.range.RangeAxes
-import domain.model.range.RangeCodec
 import domain.model.range.RangeAxis
+import domain.model.range.RangeCodec
 import domain.model.range.RangeMapOnAxis
 import domain.model.range.RangeProposal
 import domain.model.range.RangeQuantity
@@ -20,6 +21,10 @@ import domain.model.range.RangeWritePlanner
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
 import domain.session.CarSession
+import java.io.Closeable
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -36,15 +41,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
-import java.io.Closeable
-import java.io.File
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.coroutineContext
 
 private const val WAITING_FOR_REREAD = "Waiting for the BIN to re-read"
 
 /** The highest load and rpm the car's logs reached. */
-private data class Logged(val load: Double? = null, val rpm: Double? = null)
+private data class Logged(
+    val load: Double? = null,
+    val rpm: Double? = null,
+    val reading: Boolean = false,
+    /** The names of the logs that could not be read. */
+    val unread: List<String> = emptyList(),
+)
 
 /** What the page is worked out from: the open file, the logs, and what the tuner chose. */
 private data class Inputs(
@@ -92,7 +99,10 @@ class RangeViewModel(
 
     /** The axes of the file's maps, and the rows proposed for them; both go when the maps change. */
     private var axesOf: Pair<CalibrationState, List<RangeAxis>>? = null
-    private val proposals = ConcurrentHashMap<Pair<RangeStorageKey, Double>, Result<RangeProposal>>()
+    private val proposals = ConcurrentHashMap<Pair<RangeStorage, Double>, Result<RangeProposal>>()
+
+    /** The maps last read: the ones what was chosen is about. */
+    private var chosenFor: List<Pair<TableDefinition, Map3d>> = emptyList()
 
     init {
         scope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -104,11 +114,12 @@ class RangeViewModel(
     }
 
     private fun onCalibration(calibration: CalibrationState) {
+        // A file still being read has no maps yet; what was chosen holds until it is read.
+        val read = calibration.tables.isNotEmpty() || calibration.binParseError != null
+        val others = read && chosenFor.isNotEmpty() && calibration.tables != chosenFor
+        if (calibration.tables.isNotEmpty()) chosenFor = calibration.tables
         inputs.update { current ->
-            val before = current.calibration.tables
-            // A file still being read has no maps yet; what was chosen holds until it is read.
-            val read = calibration.tables.isNotEmpty() || calibration.binParseError != null
-            if (read && before.isNotEmpty() && calibration.tables != before) {
+            if (others) {
                 Inputs(calibration, current.logged, selected = current.selected)
             } else {
                 current.copy(calibration = calibration)
@@ -123,9 +134,11 @@ class RangeViewModel(
         logJob?.cancel()
         inputs.update { it.copy(logged = Logged()) }
         if (files.isEmpty()) return
+        inputs.update { it.copy(logged = Logged(reading = true)) }
         logJob = scope.launch {
             var load: Double? = null
             var rpm: Double? = null
+            val unread = mutableListOf<String>()
             for (file in files) {
                 val summary = try {
                     session.logs.summarizeKfmiopEnvelope(session.ecuModule, listOf(file), null)
@@ -133,13 +146,14 @@ class RangeViewModel(
                     throw e
                 } catch (e: Exception) {
                     System.err.println("Range: could not read ${file.name}: ${e.message}")
+                    unread += file.name
                     null
                 } ?: continue
                 ensureActive()
                 load = maxOf(load ?: summary.peakLoadPercent, summary.peakLoadPercent)
                 if (summary.peakRpm > 0.0) rpm = maxOf(rpm ?: summary.peakRpm, summary.peakRpm)
             }
-            inputs.update { it.copy(logged = Logged(load, rpm)) }
+            inputs.update { it.copy(logged = Logged(load, rpm, unread = unread.toList())) }
         }
     }
 
@@ -215,6 +229,8 @@ class RangeViewModel(
                 missingAll = derived.stretches.takeIf { all -> all.isNotEmpty() && all.all { it.axis.isMissing } }
                     ?.first()?.axis?.spec?.missingMapName,
                 reading = reading,
+                readingLogs = now.logged.reading,
+                unreadLogs = now.logged.unread,
                 pending = previous.pending?.takeIf { it.batch == derived.plan.batch },
             )
         }
@@ -267,7 +283,11 @@ class RangeViewModel(
         val table = first.owner.first.tableName
         var refusal: String? = null
 
-        val typed = now.tops[axis.id]?.let { it.parseDecimalOrNull() ?: fileTop }
+        val text = now.tops[axis.id]
+        val typed = text?.let { it.parseDecimalOrNull() ?: fileTop }
+        if (text != null && text.parseDecimalOrNull() == null) {
+            refusal = "Refusing to write '$table': the new top is not a number"
+        }
         val top: Double? = when {
             typed != null -> typed
             logged != null && runsPast -> RangeRow.proposedTop(first.axis, logged, table, session.binWriter)
@@ -305,7 +325,7 @@ class RangeViewModel(
         RangeRow.validate(storage.axis, storage.breakpoints, row, storage.owner.first.tableName, session.binWriter)
 
     private fun propose(storage: RangeStorage, top: Double): Result<RangeProposal> =
-        proposals.getOrPut(storage.key to top) {
+        proposals.getOrPut(storage to top) {
             RangeRow.propose(
                 storage.breakpoints, top, storage.axis, storage.owner.first.tableName,
                 storage.readers.map { RangeMapOnAxis(it.kind, it.definition.zAxis, it.map, it.along) }

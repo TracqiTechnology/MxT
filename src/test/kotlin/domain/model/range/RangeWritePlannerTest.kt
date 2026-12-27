@@ -141,6 +141,24 @@ class RangeWritePlannerTest {
     }
 
     @Test
+    fun `two rows that give one storage different breakpoints refuse the whole batch`() {
+        bin.map("FUEL a", 0x1000, load, rpm, listOf(before, before))
+        val axes = axes(row("load", RangeAnchorAxis.X, "FUEL a"), row("load-again", RangeAnchorAxis.X, "FUEL a"))
+
+        val plan = plan(
+            axes,
+            choice(
+                "load" to listOf(0x100 to listOf(10, 20, 30, 40, 50, 60, 80, 90)),
+                "load-again" to listOf(0x100 to listOf(10, 20, 30, 40, 50, 70, 80, 90)),
+                axes = axes
+            )
+        )
+
+        assertTrue(plan.refusal.orEmpty().startsWith("Refusing to write 'FUEL a'"), "${plan.refusal}")
+        assertEquals(emptyList(), plan.batch)
+    }
+
+    @Test
     fun `rows equal to the file's write nothing`() {
         bin.map("FUEL a", 0x1000, load, rpm, listOf(before, before))
 

@@ -60,6 +60,14 @@ import domain.model.range.RangeSyntheticBin
 import domain.port.AppProjectRepository
 import domain.port.BinWriteGateway
 import domain.session.CarSession
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import domain.port.LogSessionRepository
+import domain.math.map.Map3d
+import domain.port.DispatcherProvider
+import ecu.api.EcuModule
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.koin.dsl.module
 import support.nodeText
@@ -141,20 +149,25 @@ class RangeScreenTest {
         currentRpmCeiling = null, exceedsCurrentLoadCeiling = false, exceedsCurrentRpmCeiling = false,
     )
 
-    private fun viewModel(rows: RangeSpec = spec): RangeViewModel {
+    private fun viewModel(
+        rows: RangeSpec = spec,
+        writer: BinWriteGateway = gateway,
+        logsRepository: LogSessionRepository = logs,
+        dispatcherProvider: DispatcherProvider = dispatchers,
+    ): RangeViewModel {
         val session = CarSession(
             context = CarContext.forPlatform(EcuPlatform.MED17),
             calibration = calibration,
-            binWriter = gateway,
+            binWriter = writer,
             settings = FakeCarSettingsRepository(),
-            logs = logs,
+            logs = logsRepository,
             sharedAxes = FakeSharedAxisWorkspace(),
             workspace = FakeProjectWorkspaceRepository(),
             simulator = FakeSimulationGateway(),
             plotter = FakeLogPlotterRepository(),
             loggerGateway = FakeLoggerGateway(),
             exporter = FakeCalibrationExportGateway(),
-            dispatchers = dispatchers,
+            dispatchers = dispatcherProvider,
         )
         return RangeViewModel(session, rows)
     }
@@ -166,6 +179,7 @@ class RangeScreenTest {
         rows: RangeSpec = spec,
         writer: BinWriteGateway = gateway,
         loadLogs: Boolean = true,
+        logsRepository: LogSessionRepository = logs,
         onOpenSetup: () -> Unit = {},
         test: ComposeUiTest.(RangeViewModel) -> Unit,
     ) {
@@ -177,7 +191,7 @@ class RangeScreenTest {
             allowOverride = true,
         )
         if (car != null) koinApp.koin.get<AppProjectRepository>().openCar(car.id)
-        val vm = viewModel(rows)
+        val vm = viewModel(rows, logsRepository = logsRepository)
         try {
             runDesktopComposeUiTest(width = width, height = 1600) {
                 setContent {
@@ -365,6 +379,191 @@ class RangeScreenTest {
         vm.requestWrite(draft)
         assertNull(vm.uiState.value.pending)
         assertNothingWritten()
+    }
+
+    /** Logs whose summaries are answered by file name. */
+    private fun logsBy(answer: suspend (String) -> Kfmiop.LoggedEnvelopeSummary?) =
+        object : LogSessionRepository by logs {
+            override suspend fun summarizeKfmiopEnvelope(
+                ecuModule: EcuModule,
+                files: List<File>,
+                normalizedKfmiop: Map3d?,
+            ): Kfmiop.LoggedEnvelopeSummary? = answer(files.single().name)
+        }
+
+    /** A view model whose page is only worked out when asked, so a question stays open while things change. */
+    private fun stale(writer: BinWriteGateway = gateway, test: (RangeViewModel) -> Unit) {
+        val queue = StandardTestDispatcher()
+        val vm = viewModel(writer = writer, dispatcherProvider = TestDispatcherProvider(queue))
+        try {
+            vm.syncLogs("one", listOf(File("run.csv")))
+            queue.scheduler.advanceUntilIdle()
+            vm.requestWrite(draft)
+            assertTrue(vm.uiState.value.pending != null, "the question is open")
+            test(vm)
+        } finally {
+            vm.close()
+        }
+    }
+
+    @Test
+    fun `Yes writes nothing when the maps changed since the question`() = stale { vm ->
+        calibration.updateState { state ->
+            state.copy(
+                tables = state.tables.map { (definition, map) ->
+                    definition to Map3d(map.xAxis, map.yAxis, Array(map.zAxis.size) { r ->
+                        Array(map.zAxis[r].size) { c -> map.zAxis[r][c] / 2 }
+                    })
+                }
+            )
+        }
+        assertTrue(vm.uiState.value.pending != null, "the page has not caught up yet")
+
+        vm.confirmWrite()
+
+        assertNothingWritten()
+    }
+
+    @Test
+    fun `Yes writes nothing when the draft changed since the question`() {
+        var target: WriteTarget = draft
+        val moving = object : BinWriteGateway by gateway {
+            override fun resolveWriteTarget() = target
+        }
+        stale(writer = moving) { vm ->
+            target = WriteTarget.ToDraft(Draft("car", 4, 3, bin.file, Instant.EPOCH))
+
+            vm.confirmWrite()
+
+            assertNothingWritten()
+        }
+    }
+
+    @Test
+    fun `a batch the writer cannot take is refused in the band`() {
+        bin.map("OTHER short", 0x1200, bin.axis("x", 0x104, listOf(40, 60, 80, 100)), rpm, List(3) { listOf(1, 2, 3, 4) })
+        calibration.updateState { bin.calibration() }
+        page { vm ->
+            val before = bin.file.readBytes()
+
+            val reason = nodeText("write-target-reason")
+            assertTrue(reason.startsWith("Refusing") && "OTHER short" in reason, reason)
+            writeButton().assertIsNotEnabled()
+            vm.requestWrite(draft)
+            assertNull(vm.uiState.value.pending)
+            assertContentEquals(before, bin.file.readBytes())
+        }
+    }
+
+    @Test
+    fun `the highest load and rpm of all the logs are taken`() = page(
+        loadLogs = false,
+        logsRepository = logsBy { if (it == "a.csv") envelope(130.0, 3100.0) else envelope(110.0, 3400.0) },
+    ) { vm ->
+        vm.syncLogs("two", listOf(File("a.csv"), File("b.csv")))
+        waitForIdle()
+
+        assertEquals("130", nodeText("range-logged-load-fuel"))
+        assertEquals("3400", nodeText("range-logged-rpm-fuel"))
+    }
+
+    @Test
+    fun `while the logs are read the page says so`() {
+        val gate = CompletableDeferred<Unit>()
+        page(loadLogs = false, logsRepository = logsBy { gate.await(); envelope(130.0, 3400.0) }) { vm ->
+            vm.syncLogs("one", listOf(File("run.csv")))
+            waitForIdle()
+
+            onNodeWithTag("range-reading-logs").assertIsDisplayed()
+
+            gate.complete(Unit)
+            waitForIdle()
+            assertTrue(!onAllNodesWithTagExists("range-reading-logs"))
+        }
+    }
+
+    @Test
+    fun `a log that cannot be read is named`() = page(
+        loadLogs = false,
+        logsRepository = logsBy { if (it == "bad.csv") error("not a log") else envelope(130.0, 3400.0) },
+    ) { vm ->
+        vm.syncLogs("two", listOf(File("run.csv"), File("bad.csv")))
+        waitForIdle()
+
+        assertEquals("Could not read bad.csv", nodeText("range-unread-logs"))
+        assertEquals("130", nodeText("range-logged-load-fuel"))
+    }
+
+    @Test
+    fun `a top that is not a number is refused and says so`() = page { vm ->
+        select("load-fuel")
+        onNodeWithTag("range-top-field").performTextReplacement("14o")
+        waitForIdle()
+
+        val reason = nodeText("write-target-reason")
+        assertEquals("Refusing to write 'FUEL mass': the new top is not a number", reason)
+        writeButton().assertIsNotEnabled()
+        vm.requestWrite(draft)
+        assertNull(vm.uiState.value.pending)
+    }
+
+    @Test
+    fun `the selected axis is marked as selected`() = page {
+        onNodeWithTag("range-axis-load-fuel").assertIsSelected()
+        select("load-ign")
+
+        onNodeWithTag("range-axis-load-ign").assertIsSelected()
+        onNodeWithTag("range-axis-load-fuel").assertIsNotSelected()
+    }
+
+    @Test
+    fun `a cell left open is dropped when a tick changes`() = page { vm ->
+        select("load-fuel")
+        val before = shownRow()
+        val editor = hasSetTextAction() and hasAnyAncestor(hasTestTag("range-breakpoints-new_root"))
+        val cell = onNodeWithTag("range-breakpoints-new_cell_0_4")
+        cell.performScrollTo().performClick()
+        cell.performClick()
+        waitForIdle()
+        onNode(editor).performTextReplacement("95")
+
+        vm.setTicked("load-fuel", false)
+        waitForIdle()
+        onNodeWithTag("range-top-field").performClick()
+        waitForIdle()
+
+        assertTrue(onAllNodes(editor).fetchSemanticsNodes().isEmpty(), "the edit is gone")
+        assertEquals(before, shownRow())
+    }
+
+    @Test
+    fun `while the BIN is re-read after a write the band says so`() = page { vm ->
+        calibration.updateState { it.copy(writeCommit = it.readCommit + 1) }
+        waitForIdle()
+
+        assertEquals("Waiting for the BIN to re-read", nodeText("write-target-reason"))
+        writeButton().assertIsNotEnabled()
+        vm.requestWrite(draft)
+        assertNull(vm.uiState.value.pending)
+        assertNothingWritten()
+    }
+
+    @Test
+    fun `what was chosen for one BIN goes when another is read after it`() = page { vm ->
+        vm.setTicked("load-ign", false)
+        val keys = vm.uiState.value.selected!!.breakpoints.first().keys
+        vm.setBreakpoints("load-fuel", keys, listOf(10.0, 30.0, 50.0, 70.0, 90.0, 130.0))
+        val read = calibration.state.value.tables
+
+        // Another BIN is opened: there are no maps while it is read.
+        calibration.updateState { it.copy(tables = emptyList()) }
+        calibration.updateState { it.copy(tables = read.dropLast(1) + read.takeLast(1).map { (definition, map) ->
+            definition to Map3d(map.xAxis, map.yAxis, Array(map.zAxis.size) { r -> map.zAxis[r].map { it + 1 }.toTypedArray() })
+        }) }
+        waitForIdle()
+
+        onNodeWithTag("range-tick-load-ign").assertIsOn()
+        assertNotEquals("30", cell(1).substringBefore('.'))
     }
 
     @Test
