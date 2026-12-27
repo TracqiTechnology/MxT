@@ -252,6 +252,14 @@ Log at a variety of RPM and load conditions — idle, cruise, part-throttle, lig
 
 ---
 
+## Pressure Sensors
+
+Open **Air Model → Pressure Sensors** to see the calibration before the throttle and in the manifold. Both positions use the same range selection. An exact match selects that preset. A custom or mixed pair shows each sensor's readings with no selection. Highest reading is an absolute pressure in hPa.
+
+Analog definitions show factor in hPa/V and offer Bosch PST 3 (0 261 230 280), Bosch PST 4 (0 261 230 423) and Link MAP5EU (101-0295). SENT definitions show factor in hPa/count and offer Infineon KP276A1201 at 4 bar. The SENT 3 bar option is available when the car's Rev. 0 contains a qualifying factory pair. Use the actual fitted part, including its interface.
+
+A sheet preset uses each sensor's transfer line and sets the physical upper diagnostic limit 100 hPa above the rated endpoint. The factory SENT option restores Rev. 0's transfer, identity and upper limits. Confirm the write to apply all six analog or all ten SENT values in one batch to the active draft. A missing or ambiguous constant, unsafe shared storage or a value the definition cannot encode prevents the batch.
+
 ## Torque & Timing
 
 ### KFLMIOP (Load/Fill to Torque)
