@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import data.logs.ImportResult
 import data.model.EcuPlatform
+import data.project.draft.Draft
 import di.rememberLdrpidViewModel
 import domain.port.CarLogLibraryRepository.ToolLogChoice
 import org.junit.jupiter.api.io.TempDir
@@ -39,9 +40,9 @@ class FixedDutyLogProvenanceReplayTest : ReplayTestBase() {
         val car = assertNotNull(draftCar).car
         setFlatDuty(tune.binFile, dutyWord = 2000)
         tune.fixture.drafts.finish(car, "Ordinary flat tune")
-        tune.fixture.drafts.create(car, fromParent = 1)
+        val draft = tune.fixture.drafts.create(car, fromParent = 1)
 
-        assertSweep(tune, logRevision = 1, loggedDuty = 10, reach = 0, goal = 0, band = FixedDutyBandMode.Finish) {
+        assertSweep(tune, draft, logRevision = 1, loggedDuty = 10, reach = 0, goal = 0, band = FixedDutyBandMode.Finish) {
             assertNull(assertNotNull(it.fixedDuty).history.heldDuty, "The active draft inherits an ordinary tune")
         }
     }
@@ -49,8 +50,9 @@ class FixedDutyLogProvenanceReplayTest : ReplayTestBase() {
     @Test
     fun `flat stock logs supply the older baseline and its goal`(@TempDir directory: File) {
         val tune = loadMe7(directory, flatStock = true)
+        val draft = assertNotNull(draftCar).draft
 
-        assertSweep(tune, logRevision = 0, loggedDuty = 20, reach = 0, goal = 10, band = FixedDutyBandMode.Next(10)) {
+        assertSweep(tune, draft, logRevision = 0, loggedDuty = 20, reach = 0, goal = 10, band = FixedDutyBandMode.Next(10)) {
             assertNull(assertNotNull(it.fixedDuty).history.heldDuty)
         }
     }
@@ -61,10 +63,10 @@ class FixedDutyLogProvenanceReplayTest : ReplayTestBase() {
         val fixture = tune.fixture
         val car = assertNotNull(draftCar).car
         fixture.drafts.finish(car, "Historical tune")
-        fixture.drafts.create(car, fromParent = 0)
+        val draft = fixture.drafts.create(car, fromParent = 0)
         assertTrue(fixture.store.revisionBin(car.id, 1).delete(), "The historical BIN must be absent")
 
-        assertSweep(tune, logRevision = 1, loggedDuty = 10, reach = -1, goal = 50, band = FixedDutyBandMode.Next(0)) {
+        assertSweep(tune, draft, logRevision = 1, loggedDuty = 10, reach = -1, goal = 50, band = FixedDutyBandMode.Next(0)) {
             assertNull(assertNotNull(it.fixedDuty).history.refusal, "The open draft's own line is readable")
         }
     }
@@ -78,10 +80,10 @@ class FixedDutyLogProvenanceReplayTest : ReplayTestBase() {
         val historical = fixture.drafts.create(car, fromParent = 1)
         setFlatDuty(historical.binFile, dutyWord = 2000)
         fixture.drafts.finish(car, "Historical flat tune")
-        fixture.drafts.create(car, fromParent = 0)
+        val draft = fixture.drafts.create(car, fromParent = 0)
         assertTrue(fixture.store.revisionBin(car.id, 1).delete(), "Only the historical ancestor must be absent")
 
-        assertSweep(tune, logRevision = 2, loggedDuty = 10, reach = -1, goal = 50, band = FixedDutyBandMode.Next(0)) {
+        assertSweep(tune, draft, logRevision = 2, loggedDuty = 10, reach = -1, goal = 50, band = FixedDutyBandMode.Next(0)) {
             assertNull(assertNotNull(it.fixedDuty).history.refusal, "The open draft's own line is readable")
         }
     }
@@ -114,6 +116,7 @@ class FixedDutyLogProvenanceReplayTest : ReplayTestBase() {
 
     private fun assertSweep(
         tune: LoadedTune,
+        draft: Draft,
         logRevision: Int,
         loggedDuty: Int,
         reach: Int,
@@ -123,7 +126,9 @@ class FixedDutyLogProvenanceReplayTest : ReplayTestBase() {
     ) {
         val fixture = tune.fixture
         val car = assertNotNull(fixture.openCar)
-        val draft = assertNotNull(fixture.drafts.current.value)
+        awaitFlow(fixture.drafts.current, "open draft Rev. ${draft.number}") {
+            it?.number == draft.number && it.binFile == draft.binFile
+        }
         val log = File(fixture.root, "pull.csv").apply {
             writeText(buildString {
                 appendLine("TimeStamp,TIME,nmot,wdkba,pus_w,ldtvm,pvdks_w,plsol_w,tans,gangi")
@@ -151,8 +156,9 @@ class FixedDutyLogProvenanceReplayTest : ReplayTestBase() {
             }
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                 val state = vm.uiState.value
+                val context = state.fixedDuty
                 !state.showProgress && !state.fixedDutyLoading &&
-                    state.fixedDuty?.revision == draft.number && state.proposal != null
+                    context?.revision == draft.number && context.draft && state.proposal != null
             }
             val state = vm.uiState.value
             checkHistory(state)
