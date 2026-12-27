@@ -64,6 +64,9 @@ data class WriteBandValue(
     val afterLabel: String? = null,
 )
 
+/** A draft lifecycle action in the band, independent of whether a map can be written. */
+data class WriteBandAction(val label: String, val onClick: () -> Unit, val enabled: Boolean = true)
+
 /**
  * Calculator write band (`WriteBand`, `FuelingOutput`): chamfered plate pinned under a calculator
  * showing [title], optional before -> after [values] (or calculated-only when
@@ -95,10 +98,11 @@ fun WriteBand(
     reason: String? = null,
     status: BinWriteStatus? = null,
     controls: @Composable RowScope.() -> Unit = {},
+    action: WriteBandAction? = null,
     options: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = TqTheme.colors
-    val activeReason = reason?.takeIf { it.isNotBlank() } ?: (target as? WriteTarget.Refused)?.reason
+    val activeReason = reason?.takeIf { it.isNotBlank() } ?: (target as? WriteTarget.Refused)?.reason?.takeIf { action == null }
     val (writeClick, copying) = rememberFirstWriteClick(target, onWrite)
     val canWrite = enabled && activeReason == null && target.isWritable && !copying
     val shape = TqShapes.Plate
@@ -153,9 +157,9 @@ fun WriteBand(
                         options()
                     }
                     TqPrimaryButton(
-                        text = target.writeLabel(what),
-                        onClick = writeClick,
-                        enabled = canWrite,
+                        text = action?.label ?: target.writeLabel(what),
+                        onClick = action?.onClick ?: writeClick,
+                        enabled = action?.enabled ?: canWrite,
                         size = TqButtonSize.MEDIUM,
                     )
                 }

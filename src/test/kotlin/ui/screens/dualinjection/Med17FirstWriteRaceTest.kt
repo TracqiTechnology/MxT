@@ -105,7 +105,9 @@ class Med17FirstWriteRaceTest {
                 fixture.controller.openRevision(0)
                 waitUntil(timeoutMillis = 10_000) {
                     val cal = session.calibration.state.value
-                    cal.mapSource == stock && !cal.isReading && !cal.isRereadPending
+                    // The view model takes the revision over after it is published, and clears the edit and the outcome
+                    // together. Wait for the edit: the page also drops a success by itself after three seconds.
+                    cal.mapSource == stock && !cal.isReading && !cal.isRereadPending && !vm.uiState.value.port.tvubEdited
                 }
                 waitForIdle()
                 assertEquals(null, vm.uiState.value.port.writeOutcome)

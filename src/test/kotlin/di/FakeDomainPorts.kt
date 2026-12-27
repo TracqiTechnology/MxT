@@ -188,6 +188,7 @@ class FakeCalibrationRepository(
     val switchMapSlots = mutableListOf<TableDefinition>()
     val binTables = mutableMapOf<File, List<Pair<TableDefinition, Map3d>>>()
     val revisionBins = mutableMapOf<Pair<String, Int>, File>()
+    var beforeReadTablesFromBin: ((File) -> Unit)? = null
 
     fun updateState(transform: (CalibrationState) -> CalibrationState) {
         _state.update(transform)
@@ -266,6 +267,7 @@ class FakeCalibrationRepository(
         binFile: File,
         definitions: List<TableDefinition>
     ): Result<List<Pair<TableDefinition, Map3d>>> = runCatching {
+        beforeReadTablesFromBin?.invoke(binFile)
         val available = binTables[binFile] ?: error("No fake BIN tables registered for ${binFile.name}")
         definitions.map { def ->
             available.firstOrNull { it.first.tableName == def.tableName }
@@ -299,6 +301,8 @@ class FakeBinWriteGateway(
     val writtenBatches = mutableListOf<Pair<File?, List<Pair<TableDefinition, Map3d>>>>()
 
     var nextSingleOutcome: BinWriteOutcome? = null
+    var nextBatchOutcome: BinWriteOutcome.Error? = null
+    var beforeWriteBatchToDraft: (() -> Unit)? = null
     var afterSingleWrite: (() -> Unit)? = null
     var failBatchWith: Exception? = null
     val failingTableNames = mutableSetOf<String>()
@@ -328,6 +332,8 @@ class FakeBinWriteGateway(
 
     override fun writeBatchToDraft(writes: List<Pair<TableDefinition, Map3d>>): BinWriteOutcome {
         if (writeTarget is WriteTarget.Refused) return BinWriteOutcome.Error((writeTarget as WriteTarget.Refused).reason)
+        beforeWriteBatchToDraft?.invoke()
+        nextBatchOutcome?.let { return it }
         failBatchWith?.let { return BinWriteOutcome.Error(it.message ?: it.javaClass.simpleName) }
         val bad = writes.firstOrNull { it.first.tableName in failingTableNames }
         if (bad != null) return BinWriteOutcome.Error("Out of range on ${bad.first.tableName}")

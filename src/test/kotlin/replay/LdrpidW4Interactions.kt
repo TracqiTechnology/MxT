@@ -157,13 +157,29 @@ object LdrpidW4Interactions {
 
     /** The one write button of KFLDRL and KFLDIMX. */
     private val writeButton = hasClickAction() and hasText("Write", substring = true) and
-        hasAnyAncestor(hasTestTag("ldrpid-write-band"))
+        !hasText("% run", substring = true) and hasAnyAncestor(hasTestTag("ldrpid-write-band"))
+
+    fun ComposeUiTest.useExistingBoostLogs() {
+        val use = onAllNodes(hasTestTag("ldrpid-use-these-logs"))
+        if (use.fetchSemanticsNodes().isNotEmpty()) {
+            use[0].performClick()
+            waitForIdle()
+        }
+    }
+
+    /** Waits until the write band offers [map] from the logs; without fixed-duty runs that is behind "Use these logs". */
+    fun ComposeUiTest.awaitMapOffered(map: String, timeoutMillis: Long = 45_000) =
+        waitUntil("Boost Control offers $map", timeoutMillis) {
+            useExistingBoostLogs()
+            exists("ldrpid-write-${map.lowercase()}-tick")
+        }
 
     fun ComposeUiTest.ldrpidWriteOffered(): Boolean =
         onAllNodes(writeButton and isEnabled()).fetchSemanticsNodes().isNotEmpty()
 
     /** Ticks [map] in the write band and unticks the other one, so the button writes [map] alone. */
     fun ComposeUiTest.tickOnly(map: String) {
+        useExistingBoostLogs()
         for (other in listOf("KFLDRL", "KFLDIMX")) {
             val tick = hasTestTag("ldrpid-write-${other.lowercase()}-tick")
             val node = onAllNodes(tick).fetchSemanticsNodes().firstOrNull() ?: continue

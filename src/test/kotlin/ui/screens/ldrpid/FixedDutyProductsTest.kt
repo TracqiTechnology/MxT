@@ -1,0 +1,57 @@
+package ui.screens.ldrpid
+
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
+import domain.model.ldrpid.BoostControlProposal
+import domain.model.ldrpid.BoostRunMaps
+import domain.model.ldrpid.FixedDutyMeasurements
+import domain.model.ldrpid.FixedDutyRevision
+import domain.model.ldrpid.LdrpidCalculator
+import domain.model.optimizer.OptimizerCalculator.BoostControlMode
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertNotNull
+
+class FixedDutyProductsTest {
+    @Test
+    fun `absolute base boost keeps the ambient paired with its rpm despite duplicate breakpoints`() {
+        val rpm = arrayOf(2000.0, 2000.0, 3000.0)
+        val duty = arrayOf(0.0, 10.0)
+        val drl = Map3d(duty, rpm, Array(3) { arrayOf(0.0, 10.0) })
+        val imx = Map3d(arrayOf(100.0, 150.0), rpm, Array(3) { arrayOf(20.0, 40.0) })
+        val axis = AxisDefinition("z", 0, 0x100, 2, 8, 2, 2, "hPa", "10 * X", "X", emptyList())
+        val definition = TableDefinition("KFDLULS", "", axis, null, axis)
+        val cut = Map3d(arrayOf(1000.0, 1500.0), arrayOf(2000.0, 3000.0), Array(2) { arrayOf(600.0, 600.0) })
+        val cutMap = BoostRunMaps.CutMap("KFDLULS", definition to cut, BoostRunMaps.CutKind.OVER_REQUEST_BY_RPM_AND_REQUEST)
+        val maps = BoostRunMaps(
+            TableDefinition("KFLDRL", "", null, null, axis) to drl,
+            cutMap, null, null, null, null, null, null
+        )
+        val snapshot = FixedDutyRevision.Snapshot(0, null, maps)
+        val curve = FixedDutyMeasurements.Curve(
+            rpm = rpm,
+            held = emptyMap(),
+            older = mapOf(0 to listOf(
+                FixedDutyMeasurements.Cell(400.0, 900.0, 4),
+                FixedDutyMeasurements.Cell(400.0, 950.0, 4),
+                FixedDutyMeasurements.Cell(400.0, 1000.0, 4)
+            )),
+            nativeDuties = duty
+        )
+        val state = LdrpidUiState(
+            fixedDuty = FixedDutyContext(maps, FixedDutyRevision.Resolution(snapshot, null, null), 0, false, false, 1.0, 1.0),
+            proposal = BoostControlProposal.Proposal(
+                BoostControlMode.BOSCH_LINEARIZED_PID,
+                LdrpidCalculator.LdrpidResult(drl, drl, drl, imx),
+                drl, imx, false, false, null, null, emptyArray(), emptyArray(), 0, false,
+                sweepCurve = curve
+            )
+        )
+        val actual = assertNotNull(state.sweepProducts()[FixedDutyMap.CUT]).zAxis
+        // The last 2000 rpm row gives 1350 hPa absolute, and 3000 rpm gives 1400 hPa.
+        // The 1000 hPa request is below both (base minus 500); 1500 hPa is above both (350).
+        assertContentEquals(arrayOf(850.0, 350.0), actual[0])
+        assertContentEquals(arrayOf(900.0, 350.0), actual[1])
+    }
+}

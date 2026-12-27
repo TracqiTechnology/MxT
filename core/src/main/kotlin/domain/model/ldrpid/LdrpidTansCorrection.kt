@@ -29,13 +29,17 @@ object LdrpidTansCorrection {
      * Rows without tans are pooled as they are only when no row has it. Once one does, they are left out (their
      * throttle angle is blanked, so no table counts them) and counted.
      */
-    fun apply(values: Map<Header, List<Double>>, minThrottleAngle: Double = 80.0): Result {
+    fun apply(
+        values: Map<Header, List<Double>>,
+        minThrottleAngle: Double = 80.0,
+        pooledLogHasTans: Boolean = false
+    ): Result {
         val tans = values[Header.INTAKE_TEMPERATURE_HEADER].orEmpty()
         val throttle = values[Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty()
         val boost = values[Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER].orEmpty()
         val baro = values[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()
         fun temperature(row: Int): Double? = tans.getOrNull(row)?.takeIf { it.isFinite() && it > -273.15 }
-        if (tans.indices.none { temperature(it) != null }) return Result(values, 0, false)
+        if (!pooledLogHasTans && tans.indices.none { temperature(it) != null }) return Result(values, 0, false)
 
         val correctedBoost = boost.toMutableList()
         val usedThrottle = throttle.toMutableList()

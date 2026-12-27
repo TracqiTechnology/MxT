@@ -45,7 +45,14 @@ import java.io.File
 data class SignalChainLogs(val signature: String, val selection: String, val files: List<File>, val label: String)
 
 /** What a step's own page reads, as that page passes it to its view model. */
-data class StepLogs(val signature: String?, val files: List<File>, val label: String?, val hasLogs: Boolean)
+data class StepLogs(
+    val signature: String?,
+    val files: List<File>,
+    val label: String?,
+    val hasLogs: Boolean,
+    /** The revision each log was recorded on. */
+    val revisions: Map<File, Int>,
+)
 
 data class SignalChainUiState(
     val platform: EcuPlatform = EcuPlatform.ME7,
@@ -143,7 +150,7 @@ class SignalChainViewModel(
     /** The pages Signal Chain writes read their own logs; they are passed the ones each page would pass. */
     fun onStepLogs(ve: StepLogs, ldrpid: StepLogs) {
         veModel.onToolLogsChanged(ve.signature, ve.files, ve.label, ve.hasLogs)
-        boost.onToolLogsChanged(ldrpid.signature, ldrpid.files, ldrpid.label, ldrpid.hasLogs)
+        boost.onToolLogsChanged(ldrpid.signature, ldrpid.files, ldrpid.label, ldrpid.hasLogs, ldrpid.revisions)
     }
 
     fun tick(step: ChainStep, ticked: Boolean) = writes.tick(step, ticked)

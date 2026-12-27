@@ -64,7 +64,7 @@ class DualInjectionViewModel(
     private var lastProfileVersion: Int = session.settings.profileVersion.value
     private var loadedSignature: String? = null
     private var lastInjectors: Pair<Double?, Double?> = injectorsOnCar()
-    private var lastBin: File? = session.calibration.state.value.mapSource?.canonicalFile
+    private var lastBin: File? = session.calibration.state.value.binFile?.canonicalFile
     private var lastBinIdentity: Pair<File?, Int> =
         session.calibration.state.value.mapSource?.canonicalFile to session.calibration.state.value.tables.size
 
@@ -82,11 +82,13 @@ class DualInjectionViewModel(
             session.calibration.state.collect { cal ->
                 val identity = cal.mapSource?.canonicalFile to cal.tables.size
                 val firstWrite = cal.firstDraftWrite?.moves(lastBinIdentity.first, cal.binFile) == true
-                val binChanged = !firstWrite && identity != lastBinIdentity
+                // The open BIN, which changes before its tables arrive: when revisions change quickly, the tables
+                // of one in between may never get here. Unlike binChanged, a second read of the same file does not set it.
+                val opened = cal.binFile?.canonicalFile
+                val otherBin = opened != null && opened != lastBin && cal.firstDraftWrite?.moves(lastBin, opened) != true
+                lastBin = opened ?: lastBin
+                val binChanged = otherBin || (!firstWrite && identity != lastBinIdentity)
                 lastBinIdentity = identity
-                // Not binChanged, which a second read of the same file after a write sets too.
-                val otherBin = !firstWrite && identity.first != null && identity.first != lastBin
-                lastBin = identity.first ?: lastBin
                 _uiState.update { before ->
                     val current = if (otherBin) before.copy(split = before.split.copy(averageTables = false)) else before
                     val cleaned = if (binChanged) {

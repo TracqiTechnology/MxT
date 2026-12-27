@@ -2,10 +2,19 @@ package ui.screens.ldrpid
 
 import data.contract.Me7LogFileContract
 import data.parser.xdf.TableDefinition
+import data.project.Revision
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
+import domain.model.ldrpid.BoostRunMaps
+import domain.model.ldrpid.FixedDutyMeasurements
+import domain.model.ldrpid.FixedDutyMeasurements.LogProvenance
+import domain.model.ldrpid.FixedDutyRevision
+import domain.model.ldrpid.FixedDutyRun
+import domain.model.ldrpid.FixedDutySweep
+import domain.model.ldrpid.OverboostCut
+import domain.model.me7.Hack5120Mode
 import domain.model.ldrpid.KfldimxAxisConflict
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.ldrpid.kfldimxAxisConflicts
@@ -16,7 +25,11 @@ import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import domain.model.optimizer.PidGainOptimizer
 import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.port.AppProjectRepository
 import domain.port.BinWriteOutcome
+import domain.port.CarLogLibraryRepository.Companion.UNASSIGNED_REVISION
+import domain.port.ProjectWorkspaceState
+import domain.port.WorkspaceOpenDraft
 import domain.port.CalibrationMapSlot
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
@@ -34,6 +47,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.components.isWritable
 import ui.components.writeQuestion
 import java.io.Closeable
 import java.io.File
@@ -58,7 +72,11 @@ enum class BoostControlView(val label: String) {
     KFLDRL("KFLDRL"),
     KFLDIMX("KFLDIMX"),
     TRACKING("Tracking"),
-    PID_GAINS("PID gains")
+    PID_GAINS("PID gains"),
+    KFDLULS("KFDLULS"),
+    KFDPVDPU("KFDPVDPU"),
+    KFLDRL_LOW_LIFT("KFLDRL low lift"),
+    PROTECTION("Protection")
 }
 
 /** The two maps the page's one write can take. */
@@ -154,8 +172,59 @@ data class LdrpidUiState(
     val writeKfldrlOutcome: BinWriteOutcome? = null,
     val writeKfldimxOutcome: BinWriteOutcome? = null,
     val writeOutcome: BinWriteOutcome? = null,
-    val pendingWrite: LdrpidPendingWrite? = null
+    val pendingWrite: LdrpidPendingWrite? = null,
+    val fixedDuty: FixedDutyContext? = null,
+    val fixedDutyLoading: Boolean = false,
+    val chosenDuty: Int? = null,
+    val useTheseLogs: Boolean = false,
+    val loggedRevisions: Set<Int> = emptySet(),
+    val lastWrittenRun: Pair<Int, Int>? = null,
+    val measuredBaselineEdits: Map<Double, Double> = emptyMap(),
+    val sweepEdits: Map<FixedDutyMap, Map3d> = emptyMap(),
+    val sweepTicks: Map<FixedDutyMap, Boolean> = emptyMap(),
+    val pendingSweepWrite: PendingSweepWrite? = null
 ) {
+    val sweep: FixedDutySweep.State get() = proposal?.sweepCurve?.sweep(chosenDuty)
+        ?: FixedDutySweep.of(emptyMap(), IntArray(0), emptyArray())
+    val bandMode: FixedDutyBandMode
+        get() {
+            val context = fixedDuty
+            val revision = context?.revision
+            val written = lastWrittenRun?.takeIf { it.first == revision }?.second
+            val duty = written ?: context?.activeDuty
+            return when {
+                writeBlockReason != null || context == null -> FixedDutyBandMode.Finish
+                revision != null && duty != null && context.draft && (written != null || context.inDraftChanged) ->
+                    FixedDutyBandMode.Written(duty, revision)
+                revision != null && duty != null && !context.draft && revision !in loggedRevisions ->
+                    FixedDutyBandMode.Import(duty, revision)
+                showsBoostStrategy && !feedForward && !invertThroughKfldrl && !kfldimxFromSteadyDuty &&
+                    !sweep.complete && !useTheseLogs -> FixedDutyBandMode.Next(sweep.next)
+                else -> FixedDutyBandMode.Finish
+            }
+        }
+    val views: List<BoostControlView>
+        get() = buildList {
+            add(BoostControlView.MEASURED)
+            if (fixedDuty?.current?.baseBoost != null) add(BoostControlView.KFDPVDPU)
+            add(BoostControlView.KFLDRL)
+            if (fixedDuty?.current?.kfldrlLowLift != null) add(BoostControlView.KFLDRL_LOW_LIFT)
+            add(BoostControlView.KFLDIMX)
+            val maps = fixedDuty?.current
+            add(if (maps?.cut?.symbol == "KLDLUL" || maps?.fallbackDuty != null ||
+                (maps?.cut == null && maps?.missingCutName == "KLDLUL")
+            ) BoostControlView.PROTECTION else BoostControlView.KFDLULS)
+            add(BoostControlView.TRACKING)
+            add(BoostControlView.PID_GAINS)
+        }
+    fun forces(map: FixedDutyMap): Boolean = when (map) {
+        FixedDutyMap.CUT -> fixedDuty?.forceCut == true
+        FixedDutyMap.LOW_LIFT -> fixedDuty?.forceCut == true
+        else -> false
+    }
+    fun includes(map: FixedDutyMap): Boolean = forces(map) ||
+        (sweepTicks[map] ?: (map in sweepEdits || 0 in sweep.runs))
+
     val nonLinearMap: Map3d? get() = proposal?.measured?.nonLinearOutput
     val linearMap: Map3d? get() = proposal?.measured?.linearOutput
     val kfldrlMap: Map3d? get() = editedKfldrl ?: proposal?.kfldrl
@@ -284,7 +353,8 @@ data class LdrpidUiState(
  * [CarSession]. The PID gains view has its own, [PidGainsViewModel].
  */
 class LdrpidViewModel(
-    private val session: CarSession
+    private val session: CarSession,
+    private val projects: AppProjectRepository? = null
 ) : Closeable {
 
     private val viewModelScope = CoroutineScope(
@@ -301,7 +371,13 @@ class LdrpidViewModel(
     private var activeLogFiles: List<File> = emptyList()
     private var activeLogLabel: String = "No Directory Selected"
     private var activeHasLogs: Boolean = false
+    private var sweepLogsByRevision: Map<File, Int> = emptyMap()
+    private var activeRevisions: List<Revision> = session.context.car?.revisions.orEmpty()
+    private var lastSweepSource: SweepSource? = null
     private var lastLoadTriggerKey: String? = null
+    private var lastTableEditorInputs: Pair<Boolean, List<Any?>>? = null
+    private var chosenAtReach: Int? = null
+    private var sweepWriteInProgress = false
     private val parked = mutableMapOf<Boolean, Parked>()
 
     private val _uiState: MutableStateFlow<LdrpidUiState>
@@ -321,6 +397,19 @@ class LdrpidViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.feedForward.drop(1).collect {
                 onCalibrationChanged()
+            }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            session.workspace.state.collect { maybeTriggerLogLoad() }
+        }
+        projects?.let { repo ->
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                repo.openCar.collect {
+                    synchronized(stateLock) {
+                        activeRevisions = it?.takeIf { car -> car.id == session.context.carId }?.revisions.orEmpty()
+                    }
+                    maybeTriggerLogLoad()
+                }
             }
         }
         // The logs are read for a 5120 hPa car or not: the flag alone reads them again.
@@ -415,9 +504,26 @@ class LdrpidViewModel(
         signature: String?,
         files: List<File>,
         label: String?,
-        hasLogs: Boolean
+        hasLogs: Boolean,
+        logsByRevision: Map<File, Int>? = null,
+        availableRevisions: Set<Int>? = null
     ) {
         synchronized(stateLock) {
+            if (signature != activeLogSignature || files != activeLogFiles) {
+                chosenAtReach = null
+                _uiState.update {
+                    it.copy(
+                        useTheseLogs = false, chosenDuty = null,
+                        editedKfldrl = null, editedKfldimx = null,
+                        measuredBaselineEdits = emptyMap(), sweepEdits = emptyMap(), sweepTicks = emptyMap()
+                    )
+                }
+            }
+            if (logsByRevision != null && sweepLogsByRevision != logsByRevision) {
+                sweepLogsByRevision = logsByRevision
+                lastLoadTriggerKey = null
+            }
+            if (availableRevisions != null) _uiState.update { it.copy(loggedRevisions = availableRevisions) }
             activeLogSignature = signature
             activeLogFiles = files
             activeLogLabel = label ?: "No Directory Selected"
@@ -444,6 +550,7 @@ class LdrpidViewModel(
                 // The gains were read off the old axis.
                 _uiState.update { it.copy(pidOptimization = null) }
                 recomputeFromNonLinearLocked(current, scaledKfldimx(pair, chosen))
+                lastTableEditorInputs = state.feedForward to readFrom(state)
             } else {
                 // The other strategies bin the log rows on KFLDIMX's load axis, so the logs are read again.
                 lastLoadTriggerKey = null
@@ -491,6 +598,9 @@ class LdrpidViewModel(
     /** What [requestWrite] would ask about and [confirmWrite] would write, for Signal Chain. */
     fun stepWrite(): StepWrite {
         val state = _uiState.value
+        val refusal = state.fixedDuty?.warning ?: state.fixedDuty?.history?.refusal
+        if (refusal != null) return StepWrite.Refused(refusal)
+        if (state.fixedDutyLoading) return StepWrite.Refused("Reading the sweep's original maps.")
         if (state.nothingToWrite) return StepWrite.Nothing(state.nothingToWriteReason)
         state.writeBlockReason?.let { return StepWrite.Refused(it) }
         val kfldrl = if (state.writesKfldrl) kfldrlWrite(state) else null
@@ -506,6 +616,207 @@ class LdrpidViewModel(
         return StepWrite.Ready(names, batch, warnings) { outcome ->
             _uiState.update { it.copy(writeOutcome = outcome) }
         }
+    }
+
+    fun useTheseLogs() = _uiState.update { it.copy(useTheseLogs = true, writeOutcome = null) }
+
+    fun stepDuty(step: Int) {
+        synchronized(stateLock) {
+            val sweep = _uiState.value.sweep
+            chosenAtReach = sweep.reach
+            _uiState.update { it.copy(chosenDuty = (sweep.next + step).coerceIn(sweep.lo, sweep.hi), writeOutcome = null) }
+        }
+    }
+
+    fun editSweepMap(map: FixedDutyMap, edited: Map3d?) = _uiState.update {
+        it.copy(
+            sweepEdits = if (edited == null) it.sweepEdits - map else it.sweepEdits + (map to edited),
+            writeOutcome = null
+        )
+    }
+
+    fun tickSweepMap(map: FixedDutyMap, ticked: Boolean) = _uiState.update {
+        it.copy(sweepTicks = it.sweepTicks + (map to ticked), writeOutcome = null)
+    }
+
+    fun requestRunWrite(target: WriteTarget, duty: Int = _uiState.value.sweep.next) =
+        requestSweepWrite(target, duty)
+
+    fun requestFinishingWrite(target: WriteTarget) = requestSweepWrite(target, null)
+
+    private fun requestSweepWrite(target: WriteTarget, duty: Int?) {
+        synchronized(stateLock) {
+            if (sweepWriteInProgress) return
+            val state = _uiState.value
+            try {
+                val pending = sweepWrite(state, target, duty)
+                _uiState.update { it.copy(pendingSweepWrite = pending, writeOutcome = null) }
+            } catch (e: Exception) {
+                val failed = BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
+                _uiState.update { it.copy(pendingSweepWrite = null, writeOutcome = failed) }
+            }
+        }
+    }
+
+    private fun sweepWrite(state: LdrpidUiState, target: WriteTarget, duty: Int?): PendingSweepWrite {
+        check(target.isWritable) { (target as WriteTarget.Refused).reason }
+        check(state.writeBlockReason == null) { state.writeBlockReason.orEmpty() }
+        check(!state.showProgress && !state.fixedDutyLoading) { "Reading the logs and sweep's original maps." }
+        check(target == session.binWriter.resolveWriteTarget()) { WriteTarget.DRAFT_CHANGED }
+        val reading = "Reading the calibration. Nothing was written."
+        val source = checkNotNull(lastSweepSource) { reading }
+        val file = checkNotNull(when (target) {
+            is WriteTarget.ToDraft -> target.draft.binFile
+            is WriteTarget.ToNewDraft -> source.workspace.revisions.firstOrNull { it.number == target.parent }?.file
+            is WriteTarget.Refused -> error(target.reason)
+        }) { reading }
+        val context = state.fixedDuty
+        val matchesView = when (target) {
+            is WriteTarget.ToDraft -> source.file == file
+            is WriteTarget.ToNewDraft -> context?.revision == target.parent
+            is WriteTarget.Refused -> false
+        }
+        val calibration = session.calibration.state.value
+        check(matchesView && source.file != null && calibration.mapSource == source.file &&
+            !calibration.isReading && !calibration.isRereadPending && source.workspace == SweepWorkspace(session.workspace.state.value)
+        ) { reading }
+        if (duty != 0) {
+            val currentHistory = SweepRead(source).context().history
+            val refusal = currentHistory.refusal ?: context?.history?.refusal
+            check(refusal == null) { refusal.orEmpty() }
+            check(currentHistory == context?.history) { "The sweep's original maps changed. Nothing was written." }
+        }
+
+        fun validate(batch: List<Pair<TableDefinition, Map3d>>) {
+            session.binWriter.checkBatch(file, batch)
+        }
+        if (duty != null) {
+            val maps = requireNotNull(context?.current) { "KFLDRL is not in this definition." }
+            val result = FixedDutyRun.plan(
+                duty, state.sweep, maps,
+                cutChange = { runCut(state, duty) },
+                validate = { batch ->
+                    runCatching { validate(batch) }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+                }
+            )
+            return when (result) {
+                is FixedDutyRun.RunPlan.Refused -> error(result.reason)
+                is FixedDutyRun.RunPlan.Write -> PendingSweepWrite(
+                    target, loadRun.get(), session.binWriter.commitCount.value, duty,
+                    result.batch.map { it.first.tableName }, result.batch, null, emptyList()
+                )
+            }
+        }
+
+        val plan = if (state.writesKfldimx) kfldimxPlan(state) else null
+        val drl = if (context?.activeDuty != null) {
+            val original = requireNotNull(context.originals).kfldrl
+            val transposed = EcuCalibrationSnapshot.isRpmOnXAxis(original.second)
+            val normalized = if (transposed) Map3d.transpose(original.second) else original.second
+            val selected = state.proposal?.kfldrlToWrite(state.editedKfldrl, normalized, true) ?: normalized
+            original.first to if (transposed) Map3d.transpose(selected) else selected
+        } else if (state.writesKfldrl) kfldrlWrite(state) else null
+        val extras = finishingExtras(state)
+        val names = finishingNames(drl != null, plan != null, extras.map { it.first })
+        val batch = listOfNotNull(drl) + plan?.buildBatch().orEmpty() + extras.map { it.second }
+        require(batch.isNotEmpty()) { state.nothingToWriteReason }
+        validate(batch)
+        val warnings = if (plan == null) emptyList() else axisWarnings(state)
+        return PendingSweepWrite(target, loadRun.get(), session.binWriter.commitCount.value, null, names, batch, plan, warnings)
+    }
+
+    private fun runCut(state: LdrpidUiState, duty: Int): FixedDutyRun.CutChange? {
+        val context = state.fixedDuty ?: return null
+        val current = context.current.cut ?: return null
+        val original = context.originals?.cut ?: return null
+        val curve = state.proposal?.sweepCurve ?: return null
+        val scale = context.pressureHpaPerUnit
+        val axis = current.table.first.zAxis
+        return OverboostCut.forRun(
+            duty, curve.measuredOverAmbient(scale, runsOnly = true), curve.counts(runsOnly = true),
+            state.tracking.map { row -> row.copy(requested = row.requested?.times(scale)) }, state.sweep,
+            original.table.second, current.table.second, context.cutHpaPerUnit
+        ) { value ->
+            val stored = session.binWriter.storedValue(axis, value)
+            if (stored >= value) stored
+            else {
+                val slope = Hack5120Mode.linearSlope(axis) ?: error("Refusing to write '${current.symbol}'. Unknown pressure scale.")
+                session.binWriter.storedValue(axis, value + slope / 2.0 + 1e-8)
+            }
+        }
+    }
+
+    fun previewRunCut(state: LdrpidUiState, duty: Int): FixedDutyRun.CutChange? =
+        runCatching { runCut(state, duty) }.getOrNull()
+
+    private fun finishingExtras(state: LdrpidUiState): List<Pair<String, Pair<TableDefinition, Map3d>>> {
+        val context = state.fixedDuty ?: return emptyList()
+        val products = state.sweepProducts() + state.sweepEdits
+        return FixedDutyMap.entries.mapNotNull { map ->
+            val definition = map.table(context.current)?.first ?: return@mapNotNull null
+            val proposed = products[map]?.takeIf { state.includes(map) } ?: return@mapNotNull null
+            val symbol = if (map == FixedDutyMap.CUT) context.current.cut?.symbol ?: map.symbol else map.symbol
+            symbol to (definition to proposed)
+        }
+    }
+
+    private fun finishingNames(drl: Boolean, imx: Boolean, extras: List<String>) = buildList {
+        if ("KFDPVDPU" in extras) add("KFDPVDPU")
+        if (drl) add("KFLDRL")
+        if ("KFLDRLAVS" in extras) add("KFLDRLAVS")
+        if (imx) add("KFLDIMX")
+        addAll(extras.filterNot { it == "KFDPVDPU" || it == "KFLDRLAVS" })
+    }
+
+    fun finishingNames(state: LdrpidUiState): List<String> = finishingNames(
+        state.writesKfldrl || state.fixedDuty?.activeDuty != null, state.writesKfldimx,
+        finishingExtras(state).map { it.first }
+    )
+
+    fun dismissSweepWrite() = _uiState.update { it.copy(pendingSweepWrite = null) }
+
+    fun confirmSweepWrite(target: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome? {
+        val pending = synchronized(stateLock) {
+            val asked = _uiState.value.pendingSweepWrite ?: return null
+            dismissSweepWrite()
+            val refusal = if (target != asked.target || target != session.binWriter.resolveWriteTarget()) {
+                WriteTarget.DRAFT_CHANGED
+            } else {
+                val rebuilt = runCatching { sweepWrite(_uiState.value, target, asked.duty) }.getOrNull()
+                if (rebuilt == null || asked.load != rebuilt.load || asked.commit != rebuilt.commit || asked.batch != rebuilt.batch) {
+                    "The page changed while the question was open. Nothing was written."
+                } else null
+            }
+            if (refusal != null) {
+                val error = BinWriteOutcome.Error(refusal)
+                _uiState.update { it.copy(writeOutcome = error) }
+                return error
+            }
+            sweepWriteInProgress = true
+            asked
+        }
+
+        // Publishing the draft can synchronously notify this view model of a calibration change.
+        val outcome = try {
+            session.binWriter.writeBatchToDraft(pending.batch, asked = pending.target)
+        } catch (e: Exception) {
+            BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
+        }
+
+        synchronized(stateLock) {
+            sweepWriteInProgress = false
+            if (outcome == BinWriteOutcome.Success) chosenAtReach = null
+            _uiState.update {
+                it.copy(
+                    writeOutcome = outcome,
+                    chosenDuty = if (outcome == BinWriteOutcome.Success) null else it.chosenDuty,
+                    lastWrittenRun = if (outcome == BinWriteOutcome.Success) pending.duty?.let { duty ->
+                        pending.revision to duty
+                    } else it.lastWrittenRun
+                )
+            }
+        }
+        return outcome
     }
 
     private fun kfldrlWrite(state: LdrpidUiState): Pair<TableDefinition, Map3d>? {
@@ -665,7 +976,7 @@ class LdrpidViewModel(
     )
 
     private fun onCalibrationChanged() {
-        synchronized(stateLock) {
+        val contextGone = synchronized(stateLock) {
             val previous = lastIdentity
             val snap = computeCalibrationSnapshotLocked()
             val loading = _uiState.value.showProgress
@@ -676,6 +987,7 @@ class LdrpidViewModel(
                 loadJob?.cancel()
             }
             if (restart) lastLoadTriggerKey = null
+            if (snap.sourcesChanged) chosenAtReach = null
             if (snap.pairsChanged || snap.sourcesChanged) parked.clear()
             else if (snap.feedForward != _uiState.value.feedForward) park(_uiState.value)
             _uiState.update { prev ->
@@ -688,8 +1000,9 @@ class LdrpidViewModel(
                     )
                 }
             }
+            snap.pairsChanged
         }
-        maybeTriggerLogLoad()
+        maybeTriggerLogLoad(contextGone)
     }
 
     /** What a strategy showed when the tuner switched away from it, and what it was read from. */
@@ -800,17 +1113,131 @@ class LdrpidViewModel(
             // A confirmation still open was built from the maps that are gone.
             next = clearDerivedState(next).copy(kfldimxAxisChoice = 0, pendingWrite = null)
         }
-        // "Written" stays after the tables of the old maps are gone; it says nothing about another BIN.
-        if (snap.sourcesChanged) next = next.copy(writeOutcome = null)
+        if (snap.sourcesChanged) {
+            next = next.copy(
+                writeOutcome = null, chosenDuty = null,
+                measuredBaselineEdits = emptyMap(), sweepEdits = emptyMap(), sweepTicks = emptyMap()
+            )
+        }
         return clearStaleNothingToWriteRefusal(next)
     }
 
-    private fun maybeTriggerLogLoad() {
+    /** What a sweep reads of the workspace. Saving the car publishes a new state that is none of these. */
+    private data class SweepWorkspace(
+        val openCarId: String?,
+        val binFile: File,
+        val openDraft: WorkspaceOpenDraft?,
+        val revisions: List<SweepRevision>
+    ) {
+        constructor(state: ProjectWorkspaceState) : this(
+            state.openCarId, state.binFile, state.openDraft,
+            state.revisions.map { SweepRevision(it.number, it.file, it.hasOpenDefinition) }
+        )
+    }
+
+    private data class SweepRevision(val number: Int, val file: File, val hasOpenDefinition: Boolean)
+
+    private data class SweepSource(
+        val workspace: SweepWorkspace,
+        val parents: Map<Int, Int?>,
+        val tables: List<Pair<TableDefinition, Map3d>>,
+        val definitions: List<TableDefinition>,
+        val kfldrl: Pair<TableDefinition, Map3d>,
+        val file: File?,
+        val hack5120: Boolean
+    )
+
+    /** One load's read cache. The source is captured with the selected calibration and log files. */
+    private inner class SweepRead(val source: SweepSource) {
+        val maps = BoostRunMaps.resolve(source.tables, source.kfldrl, source.hack5120, source.definitions)
+        private val cached = mutableMapOf<Int, FixedDutyRevision.Snapshot?>()
+        private val definitions = listOfNotNull(
+            maps.kfldrl, maps.cut?.table, maps.kfldrlLowLift, maps.baseBoost,
+            maps.baseBoostFactor, maps.fallbackDuty, maps.cwmdapp, maps.tvldmx
+        ).map { it.first }.distinct()
+
+        private fun read(number: Int): FixedDutyRevision.Snapshot? {
+            if (number in cached) return cached[number]
+            val bin = source.workspace.revisions.firstOrNull { it.number == number }
+            val loaded = if (bin?.hasOpenDefinition == false) null else {
+                source.workspace.openCarId?.let { carId -> session.calibration.findRevisionBin(carId, number) }
+                    ?.let { session.calibration.readTablesFromBin(it, definitions).getOrNull() }
+                    ?.let { tables ->
+                        val byDefinition = tables.toMap()
+                        val drl = byDefinition[maps.kfldrl.first]
+                        if (drl == null || !definitions.all { it in byDefinition }) null
+                        else FixedDutyRevision.Snapshot(
+                            number, source.parents[number],
+                            BoostRunMaps.resolve(tables, maps.kfldrl.first to drl, source.hack5120)
+                        )
+                    }
+            }
+            cached[number] = loaded
+            return loaded
+        }
+
+        fun logProvenance(number: Int): LogProvenance {
+            val snapshot = read(number) ?: return LogProvenance.Unverified
+            val history = FixedDutyRevision.resolve(snapshot, draft = false, ::read)
+            if (history.refusal != null) return LogProvenance.Unverified
+            return history.heldDuty?.let { LogProvenance.HeldRun(it) } ?: LogProvenance.Ordinary
+        }
+
+        fun context(pressureUnit: Double = 1.0): FixedDutyContext {
+            val workspace = source.workspace
+            val draft = workspace.openDraft?.takeIf { it.binFile == source.file }
+            val viewedRevision = workspace.revisions.firstOrNull { it.file == source.file }
+            // The gateway can resolve an older car's viewed file to its identical registered parent.
+            val sourceTarget = if (draft == null && viewedRevision == null && source.file == workspace.binFile &&
+                source.file == session.calibration.state.value.mapSource
+            ) session.binWriter.resolveWriteTarget() as? WriteTarget.ToNewDraft else null
+            val revision = viewedRevision ?: workspace.revisions.firstOrNull {
+                sourceTarget?.carId == workspace.openCarId && it.number == sourceTarget?.parent
+            }
+            val number = draft?.number ?: revision?.number
+            val parent = draft?.parent ?: source.parents[number]
+            val snapshot = FixedDutyRevision.Snapshot(number ?: 0, parent, maps)
+            val history = FixedDutyRevision.resolve(snapshot, draft != null, ::read)
+            val cut = maps.cut?.table
+            val cutScale = when (cut?.first?.zAxis?.unit?.lowercase(Locale.ROOT)) {
+                "psi" -> 68.9476
+                "bar" -> 1000.0
+                "kpa" -> 10.0
+                else -> if (source.hack5120 && (Hack5120Mode.linearSlope(cut?.first?.zAxis) ?: 20.0) < 15.0) 2.0 else 1.0
+            }
+            return FixedDutyContext(
+                maps, history, number, draft != null,
+                draft != null && read(draft.parent)?.maps?.kfldrl?.second != maps.kfldrl.second,
+                1.0 / pressureUnit, cutScale
+            )
+        }
+    }
+
+    private fun SweepSource.sameRevisionLine(other: SweepSource): Boolean =
+        file == other.file && hack5120 == other.hack5120 && parents == other.parents &&
+            workspace.copy(binFile = other.workspace.binFile) == other.workspace
+
+    /** [contextGone]: what the page knew of the revisions went with the maps, and is read again. */
+    private fun maybeTriggerLogLoad(contextGone: Boolean = false) {
         var toLaunch: LoadRequest? = null
 
         synchronized(stateLock) {
             val state = _uiState.value
-            val mapsKnown = state.kfldrlPair != null && state.kfldimxPair != null
+            val calibration = session.calibration.state.value
+            val workspace = SweepWorkspace(session.workspace.state.value)
+            val firstDraftActive = calibration.firstDraftWrite != null
+            // The first-write transition keeps the parent's tables mounted until the new BIN is decoded.
+            val waitingForDraft = firstDraftActive && calibration.isReading
+            val mapsKnown = state.kfldrlPair != null && state.kfldimxPair != null && !waitingForDraft
+            val source = state.kfldrlPair?.takeUnless { calibration.isReading }?.let {
+                SweepSource(
+                    workspace, activeRevisions.associate { it.number to it.parent }, calibration.tables, calibration.allTableDefinitions, it,
+                    calibration.binFile, session.settings.hack5120.value
+                )
+            }
+            val previousSource = lastSweepSource
+            val changedSource = contextGone || source != previousSource
+            lastSweepSource = source
             val triggerKey = listOf(
                 activeLogSignature ?: "none",
                 activeHasLogs.toString(),
@@ -827,8 +1254,31 @@ class LdrpidViewModel(
                 session.settings.optimizerSettings.value.run { "$mapToleranceMbar/$kfldimxOverheadPercent/$minThrottleAngle" }
             ).joinToString("|")
 
-            if (triggerKey == lastLoadTriggerKey) return
+            val sameSelection = triggerKey == lastLoadTriggerKey
+            // Refresh the exact BIN's calculations without clearing edits whose inputs are the same.
+            // applyCalibrationSnapshot already clears these edits when their maps or editor source change.
+            val editorInputs = state.feedForward to readFrom(state)
+            val keepTableEdits = editorInputs == lastTableEditorInputs
+            lastTableEditorInputs = editorInputs
+            if (sameSelection && !changedSource) return
+            if (changedSource) parked.clear()
             lastLoadTriggerKey = triggerKey
+
+            // Ordinary map edits invalidate the calculated tables until Reload, as before.
+            // Refresh the revision warning independently unless entering or leaving a held run.
+            if (sameSelection && source != null && previousSource != null && source.sameRevisionLine(previousSource) &&
+                FixedDutyRun.heldDuty(source.kfldrl.second) == null && FixedDutyRun.heldDuty(previousSource.kfldrl.second) == null
+            ) {
+                if (state.showProgress && source.tables == previousSource.tables) return
+                // Logs that were still being read are read again below, with the new tables.
+                if (!state.showProgress) {
+                    loadJob?.cancel()
+                    val runId = loadRun.incrementAndGet()
+                    _uiState.update { it.copy(fixedDutyLoading = true) }
+                    loadSweepContext(source, runId)
+                    return
+                }
+            }
 
             loadJob?.cancel()
             if (state.writeBlockReason != null) {
@@ -836,25 +1286,17 @@ class LdrpidViewModel(
                 _uiState.update { clearStaleNothingToWriteRefusal(clearDerivedState(it)) }
                 return
             }
-            if (!activeHasLogs || activeLogSignature == null) {
-                loadRun.incrementAndGet()
+            if (!activeHasLogs || activeLogSignature == null || !mapsKnown) {
+                val runId = loadRun.incrementAndGet()
                 _uiState.update {
                     clearStaleNothingToWriteRefusal(
-                        clearDerivedState(it).copy(logDirName = "No Directory Selected")
+                        clearDerivedState(it, keepTableEdits).copy(
+                            logDirName = if (waitingForDraft) it.logDirName else "No Directory Selected",
+                            fixedDutyLoading = source != null || waitingForDraft
+                        )
                     )
                 }
-                return
-            }
-            if (!mapsKnown) {
-                loadRun.incrementAndGet()
-                _uiState.update {
-                    it.copy(
-                        consistencyWarning = null,
-                        setpointLine = null,
-                        logDirName = "No Directory Selected",
-                        showProgress = false
-                    )
-                }
+                if (source != null) loadSweepContext(source, runId)
                 return
             }
 
@@ -869,10 +1311,11 @@ class LdrpidViewModel(
 
             _uiState.update {
                 clearStaleNothingToWriteRefusal(
-                    clearDerivedState(it).copy(
-                        writeOutcome = null,
+                    clearDerivedState(it, keepTableEdits).copy(
+                        writeOutcome = it.writeOutcome.takeIf { firstDraftActive },
                         logDirName = activeLogLabel,
                         showProgress = true,
+                        fixedDutyLoading = source != null,
                         progressValue = 0
                     )
                 )
@@ -880,6 +1323,8 @@ class LdrpidViewModel(
 
             toLaunch = LoadRequest(
                 runId = runId,
+                source = source,
+                logsByRevision = sweepLogsByRevision,
                 files = activeLogFiles.toList(),
                 label = activeLogLabel,
                 derivedChoice = derivedChoice,
@@ -907,8 +1352,19 @@ class LdrpidViewModel(
         toLaunch?.let { req -> launchLogLoad(req) }
     }
 
+    private fun loadSweepContext(source: SweepSource, runId: Long) {
+        loadJob = viewModelScope.launch(session.dispatchers.io) {
+            val context = SweepRead(source).context()
+            synchronized(stateLock) {
+                if (runId == loadRun.get()) _uiState.update { it.withSweepContext(context) }
+            }
+        }
+    }
+
     private data class LoadRequest(
         val runId: Long,
+        val source: SweepSource?,
+        val logsByRevision: Map<File, Int>,
         val files: List<File>,
         val label: String,
         val derivedChoice: Int,
@@ -939,9 +1395,10 @@ class LdrpidViewModel(
                 val drlRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(req.kfldrlPair.second)
                 val imxPressureAxis = if (imxRpmOnX) req.kfldimxScaled.first.yAxis else req.kfldimxScaled.first.xAxis
                 val kfldimxSlope = BoostControlProposal.loadAxisSlope(req.kfldimxScaled)
-                suspend fun read(slope: Double?, onProgress: (Int, Int) -> Unit) = session.logs.parseLdrpidLogs(
+                suspend fun read(slope: Double?, files: List<File> = req.files, onProgress: (Int, Int) -> Unit) =
+                    session.logs.parseLdrpidLogs(
                     ecuModule = session.ecuModule,
-                    files = req.files,
+                    files = files,
                     label = req.label,
                     emptyMessage = null,
                     kfldimxXSlope = slope,
@@ -966,12 +1423,38 @@ class LdrpidViewModel(
                     )
                 }
 
+                val sweepRead = req.source?.let { withContext(session.dispatchers.io) { SweepRead(it) } }
+                val context = sweepRead?.let {
+                    withContext(session.dispatchers.io) {
+                        it.context(BoostControlProposal.pressureUnitOf(parsedLogs.me7FormatValues))
+                    }
+                }
+                val groups = withContext(session.dispatchers.io) {
+                    val provenanceByRevision = mutableMapOf<Int, LogProvenance>()
+                    req.files.groupBy { file ->
+                        val revision = req.logsByRevision[file]
+                        if (revision == null || revision == UNASSIGNED_REVISION) LogProvenance.Ordinary
+                        else provenanceByRevision.getOrPut(revision) {
+                            sweepRead?.logProvenance(revision) ?: LogProvenance.Unverified
+                        }
+                    }
+                }
+                val sweepGroups = groups.mapNotNull { (provenance, files) ->
+                    val parsed = if (files == req.files) parsedLogs else try {
+                        read(kfldimxSlope, files) { _, _ -> }
+                    } catch (_: IllegalArgumentException) {
+                        // The pooled parse can succeed while a subset contains only incomplete logs.
+                        null
+                    }
+                    parsed?.let { FixedDutyMeasurements.LogGroup(provenance, it.me7FormatValues) }
+                }
                 val computed = withContext(session.dispatchers.default) {
                     val normalizedValues = parsedLogs.me7FormatValues
                     val setup = session.settings.optimizerSettings.value
                     val inputs = BoostControlProposal.inputs(
                         values = normalizedValues,
-                        kfldrl = req.kfldrlPair.second,
+                        kfldrl = if (context?.activeDuty != null) requireNotNull(context.originals).kfldrl.second
+                            else req.kfldrlPair.second,
                         kfldimx = req.kfldimxScaled,
                         gateway = session.binWriter,
                         options = BoostControlProposal.Options(
@@ -991,7 +1474,7 @@ class LdrpidViewModel(
                     )
                     val drlWorking = inputs.kfldrl
                     val imxWorking = inputs.kfldimx
-                    val result = BoostControlProposal.propose(inputs)
+                    val result = BoostControlProposal.propose(inputs.copy(sweepLogs = sweepGroups))
                     val pidOpt = optimizePidGains(
                         values = normalizedValues,
                         q0 = req.q0Map?.let { PidGainMap(it, req.q0MaxEncodable) },
@@ -1023,7 +1506,8 @@ class LdrpidViewModel(
                         return@synchronized
                     }
                     _uiState.update { prev ->
-                        val updated = prev.copy(
+                        val updated = prev.withSweepContext(context).copy(
+                            chosenDuty = prev.chosenDuty.takeIf { chosenAtReach == result.sweepCurve?.sweep()?.reach },
                             logDirName = parsedLogs.skippedNote ?: prev.logDirName,
                             proposal = result,
                             tracking = tracking,
@@ -1035,13 +1519,14 @@ class LdrpidViewModel(
                         clearStaleNothingToWriteRefusal(updated)
                     }
                     val now = _uiState.value
-                    if (choiceChanged) {
-                        val current = now.nonLinearMap
-                        val pair = now.kfldimxPair
-                        if (current != null && pair != null) {
-                            val chosen = now.kfldimxConflicts.getOrNull(now.kfldimxAxisChoice - 1)
-                            recomputeFromNonLinearLocked(current, scaledKfldimx(pair, chosen))
-                        }
+                    val current = now.nonLinearMap
+                    val pair = now.kfldimxPair
+                    if (current != null && pair != null && (choiceChanged || now.measuredBaselineEdits.isNotEmpty())) {
+                        val chosen = now.kfldimxConflicts.getOrNull(now.kfldimxAxisChoice - 1)
+                        recomputeFromNonLinearLocked(
+                            current.withTypedBaseline(now.measuredBaselineEdits), scaledKfldimx(pair, chosen),
+                            keepWriteOutcome = true
+                        )
                     }
                 }
                 if (readAgain) maybeTriggerLogLoad()
@@ -1053,28 +1538,49 @@ class LdrpidViewModel(
                     it.copy(
                         consistencyWarning = null,
                         logDirName = "Error: ${e.message}",
-                        showProgress = false
+                        showProgress = false,
+                        fixedDutyLoading = false
                     )
                 }
             }
         }
     }
 
+    private fun LdrpidUiState.withSweepContext(context: FixedDutyContext?): LdrpidUiState {
+        val latest = lastWrittenRun?.takeIf { it.first == context?.revision &&
+            context?.current?.kfldrl?.second?.let { map -> FixedDutyRun.heldDuty(map) }?.let { held -> kotlin.math.abs(held - it.second) < 0.1 } == true
+        }
+        val next = copy(fixedDuty = context, fixedDutyLoading = false, lastWrittenRun = latest)
+        return if (next.view in next.views) next else next.copy(view = BoostControlView.MEASURED)
+    }
+
+    private fun Map3d.withTypedBaseline(edits: Map<Double, Double>): Map3d {
+        val zero = xAxis.indexOfFirst { kotlin.math.abs(it) < 0.01 }
+        if (zero < 0 || edits.isEmpty()) return this
+        return Map3d(this).also { measured ->
+            for ((row, rpm) in yAxis.withIndex()) {
+                edits[rpm]?.let { measured.zAxis[row][zero] = it * 0.0145038 }
+            }
+        }
+    }
+
     private fun recomputeFromNonLinearLocked(
         editedNonLinear: Map3d,
-        kfldimxDef: Pair<TableDefinition, Map3d>?
+        kfldimxDef: Pair<TableDefinition, Map3d>?,
+        keepWriteOutcome: Boolean = false
     ) {
         val state = _uiState.value
         val kfldrlDef = state.kfldrlPair ?: return
         kfldimxDef ?: return
         val proposal = state.proposal ?: return
-        val drlRpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kfldrlDef.second)
+        val drlSource = state.fixedDuty?.takeIf { it.activeDuty != null }?.originals?.kfldrl?.second ?: kfldrlDef.second
+        val drlRpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(drlSource)
         val imxRpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kfldimxDef.second)
         val imxPressureAxis = if (imxRpmOnX) kfldimxDef.first.yAxis else kfldimxDef.first.xAxis
         val result = BoostControlProposal.repropose(
             previous = proposal,
             edited = editedNonLinear,
-            kfldrl = if (drlRpmOnX) Map3d.transpose(kfldrlDef.second) else kfldrlDef.second,
+            kfldrl = if (drlRpmOnX) Map3d.transpose(drlSource) else drlSource,
             kfldimx = if (imxRpmOnX) Map3d.transpose(kfldimxDef.second) else kfldimxDef.second,
             options = BoostControlProposal.Options(
                 invertThroughKfldrl = state.invertThroughKfldrl,
@@ -1085,23 +1591,34 @@ class LdrpidViewModel(
             ),
             storedLoad = { storedLoad(kfldimxDef.first, imxRpmOnX, it) }
         )
+        val zero = editedNonLinear.xAxis.indexOfFirst { kotlin.math.abs(it) < 0.01 }
+        val baselineChanges = if (zero < 0) emptyMap() else buildMap {
+            for (row in editedNonLinear.yAxis.indices) {
+                val now = editedNonLinear.zAxis[row][zero]
+                if (now != proposal.measured.nonLinearOutput.zAxis[row][zero]) {
+                    put(editedNonLinear.yAxis[row], now / 0.0145038)
+                }
+            }
+        }
         _uiState.update { prev ->
             clearStaleNothingToWriteRefusal(
                 // A recomputed table replaces what was typed over the one before.
                 prev.copy(
                     proposal = result,
+                    measuredBaselineEdits = prev.measuredBaselineEdits + baselineChanges,
                     editedKfldrl = if (prev.linearizes) null else prev.editedKfldrl,
                     editedKfldimx = if (prev.linearizes) null else prev.editedKfldimx,
-                    writeOutcome = null
+                    writeOutcome = prev.writeOutcome.takeIf { keepWriteOutcome }
                 )
             )
         }
     }
 
-    private fun clearDerivedState(state: LdrpidUiState): LdrpidUiState = state.copy(
+    private fun clearDerivedState(state: LdrpidUiState, keepTableEdits: Boolean = false): LdrpidUiState = state.copy(
         proposal = null,
-        editedKfldrl = null,
-        editedKfldimx = null,
+        fixedDuty = null,
+        editedKfldrl = state.editedKfldrl.takeIf { keepTableEdits },
+        editedKfldimx = state.editedKfldimx.takeIf { keepTableEdits },
         tracking = emptyList(),
         logDiagnostics = emptyList(),
         pidOptimization = null,

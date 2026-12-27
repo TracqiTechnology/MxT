@@ -53,6 +53,10 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithTag("ldrpid-use-these-logs").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag("ldrpid-use-these-logs").performClick()
         onNodeWithText("KFLDRL · KFLDIMX").assertExists()
         onNodeWithText("Write 2 maps to Rev. 1").assertExists()
     }
@@ -63,6 +67,10 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithTag("ldrpid-use-these-logs").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag("ldrpid-use-these-logs").performClick()
         onNodeWithText("Write 2 maps to Rev. 1").assertIsNotEnabled()
         onAllNodesWithText("Are you sure you want to write", substring = true).assertCountEquals(0)
     }
@@ -150,6 +158,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
                 }
                 onNodeWithTag("ldrpid-nonlinear-cell-$row-$col")
                     .assertTextEquals("14.5")
+                onNodeWithTag("ldrpid-use-these-logs").performClick()
                 onNodeWithText("Write 2 maps to Rev. 1").assertIsEnabled()
 
                 onNodeWithText("Tracking").performClick()

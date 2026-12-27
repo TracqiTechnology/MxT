@@ -54,6 +54,8 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
@@ -384,6 +386,14 @@ class SignalChainWriteReplayTest {
     }
 
     @Test
+    fun `opening Boost Control does not read again the logs Signal Chain handed it`() = session { _, app ->
+        app.awaitBand()
+        val read = assertNotNull(app.boost.uiState.value.proposal, "Signal Chain's logs were not read for Boost Control")
+        app.open(Page.BOOST)
+        assertSame(read, app.boost.uiState.value.proposal, "The same logs were read again when the page opened")
+    }
+
+    @Test
     fun `a change of logs on Signal Chain drops the map handed to the page, also while the page is closed`() =
         session { open, app ->
             app.followTorqueLink()
@@ -693,6 +703,7 @@ class SignalChainWriteReplayTest {
         fun writeOnPage(target: Page) {
             open(target)
             val band = if (target == Page.VE) "vemodel-write-band" else "ldrpid-write-band"
+            if (band == "ldrpid-write-band") with(LdrpidW4Interactions) { ui.useExistingBoostLogs() }
             val button = ComposeInteractions.bandWriteButton(band)
             ui.waitUntil(timeoutMillis = 60_000) {
                 ui.onAllNodes(button and isEnabled()).fetchSemanticsNodes().isNotEmpty()

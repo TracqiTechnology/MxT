@@ -429,6 +429,7 @@ private fun stepLogs(logs: ToolLogs?) = StepLogs(
     files = logs?.files.orEmpty(),
     label = logs?.label,
     hasLogs = logs != null && logs.logs.isNotEmpty(),
+    revisions = logs?.logs.orEmpty().associate { it.file to it.revision },
 )
 
 /** The ticked steps and the one write of what their pages hold. */

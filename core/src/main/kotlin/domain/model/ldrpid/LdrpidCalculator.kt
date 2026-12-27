@@ -62,7 +62,7 @@ object LdrpidCalculator {
      * A degenerate axis is one with ≤1 rows, or one where <30% of WOT log RPM samples
      * fall within its range.
      */
-    private fun deriveRpmAxis(
+    internal fun deriveRpmAxis(
         values: Map<Me7LogFileContract.Header, List<Double>>,
         existingAxis: Array<Double>,
         numRows: Int = DEFAULT_RPM_ROWS
@@ -103,7 +103,7 @@ object LdrpidCalculator {
     /**
      * Derive a sensible duty cycle axis when the map's X axis is degenerate.
      */
-    private fun deriveDutyAxis(
+    internal fun deriveDutyAxis(
         existingAxis: Array<Double>,
         numCols: Int = DEFAULT_DUTY_COLS
     ): Array<Double> {
@@ -139,11 +139,29 @@ object LdrpidCalculator {
 
     private class Pooled(val table: Map3d, val counts: Array<IntArray>, val ambient: Array<DoubleArray>)
 
+    internal fun isSpoolTransient(
+        row: Int,
+        pressure: List<Double>,
+        duty: List<Double>,
+        timestamps: List<Double>?
+    ): Boolean {
+        if (row == 0) return false
+        val previousTime = timestamps?.getOrNull(row - 1)
+        val time = timestamps?.getOrNull(row)
+        val interval = if (previousTime != null && time != null && previousTime.isFinite() &&
+            time.isFinite() && time > previousTime && time - previousTime < 2.0
+        ) time - previousTime else null
+        val deltaPressure = kotlin.math.abs(pressure[row] - pressure[row - 1])
+        val deltaDuty = kotlin.math.abs(duty[row] - duty[row - 1])
+        return (if (interval != null) deltaPressure / interval > 1500.0 else deltaPressure > 120.0) || deltaDuty > 15.0
+    }
+
     private fun pool(
         values: Map<Me7LogFileContract.Header, List<Double>>,
         kfldrlMap: Map3d,
         wastegateSpringPsi: Double?,
-        filterTransients: Boolean
+        filterTransients: Boolean,
+        sweepCurve: FixedDutyMeasurements.Curve? = null
     ): Pooled {
         val throttlePlateAngles = values[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]!!
         val rpms = values[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!
@@ -152,7 +170,7 @@ object LdrpidCalculator {
         val absoluteBoostPressures = values[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!
         val timestamps = values[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
 
-        val rpmAxis = deriveRpmAxis(values, kfldrlMap.yAxis)
+        val rpmAxis = sweepCurve?.rpm ?: deriveRpmAxis(values, kfldrlMap.yAxis)
         val dutyAxis = deriveDutyAxis(kfldrlMap.xAxis)
 
         val nonLinearTable = Array(rpmAxis.size) { Array(dutyAxis.size) { 0.0 } }
@@ -178,19 +196,7 @@ object LdrpidCalculator {
                 !barometricPressure.isFinite() || !absoluteBoostPressure.isFinite()
             ) continue
             if (tps >= 80) {
-                if (filterTransients && i > 0) {
-                    val prevP = absoluteBoostPressures[i - 1]
-                    val prevWg = dutyCycles[i - 1]
-                    val prevT = timestamps?.getOrNull(i - 1)
-                    val curT = timestamps?.getOrNull(i)
-                    val dt = if (prevT != null && curT != null && prevT.isFinite() && curT.isFinite() && curT > prevT && curT - prevT < 2.0) {
-                        curT - prevT
-                    } else null
-                    val dp = kotlin.math.abs(absoluteBoostPressure - prevP)
-                    val dwg = kotlin.math.abs(dutyCycle - prevWg)
-                    val rapidBoostRamp = if (dt != null) (dp / dt) > 1500.0 else dp > 120.0
-                    if (rapidBoostRamp || dwg > 15.0) continue
-                }
+                if (filterTransients && isSpoolTransient(i, absoluteBoostPressures, dutyCycles, timestamps)) continue
                 val relativeBoostPressure = absoluteBoostPressure - barometricPressure
 
                 val rpmIndex = Index.getInsertIndex(rpmAxis.toList(), rpm)
@@ -215,12 +221,17 @@ object LdrpidCalculator {
             }
         }
 
-        for (rowIdx in nonLinearTable.indices) {
-            fillUnmeasuredCells(nonLinearTable[rowIdx], sampleCounts[rowIdx], dutyAxis, wastegateSpringPsi)
-        }
-
-        for (j in ambient.indices) {
-            for (k in ambient[j].indices) ambient[j][k] /= count[j][k]
+        val measuredRuns = sweepCurve?.sweep()?.runs.orEmpty()
+        for (row in ambient.indices) {
+            for (column in ambient[row].indices) {
+                ambient[row][column] /= count[row][column]
+                if (sampleCounts[row][column] != 0) continue
+                val interpolation = sweepCurve?.interpolated(dutyAxis[column], row, measuredRuns) ?: continue
+                nonLinearTable[row][column] = interpolation.boost * 0.0145038
+                ambient[row][column] = interpolation.ambient
+                sampleCounts[row][column] = interpolation.count
+            }
+            fillUnmeasuredCells(nonLinearTable[row], sampleCounts[row], dutyAxis, wastegateSpringPsi)
         }
         return Pooled(Map3d(dutyAxis, rpmAxis, nonLinearTable), sampleCounts, ambient)
     }
@@ -694,9 +705,10 @@ object LdrpidCalculator {
         wastegateSpringPsi: Double? = null,
         filterTransients: Boolean = false,
         allowExpandPastNative: Boolean = false,
-        maxEncodableX: Double? = null
+        maxEncodableX: Double? = null,
+        sweepCurve: FixedDutyMeasurements.Curve? = null
     ): LdrpidResult {
-        val pooled = pool(values, kfldrlMap, wastegateSpringPsi, filterTransients)
+        val pooled = pool(values, kfldrlMap, wastegateSpringPsi, filterTransients, sweepCurve)
         val measuredNonLinear = pooled.table
         val nonLinearCounts = pooled.counts
         val result = deriveTables(
