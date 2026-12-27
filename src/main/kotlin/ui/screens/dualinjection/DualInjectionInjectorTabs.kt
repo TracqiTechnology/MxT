@@ -218,7 +218,7 @@ private fun InjectorCalculatorPlates(
     val engineFuel = state.engineFuel
     val flowRate = if (isPort) state.port.flowRate else state.direct.flowRate
     val ratedPressure = if (isPort) state.port.ratedPressure else state.direct.ratedPressure
-    val errorMessage = if (isPort) state.port.errorMessage else state.direct.errorMessage
+    val errorMessage = (if (isPort) state.port.errorMessage else state.direct.errorMessage) ?: state.hardwareError
     val cylDisp = if (isPort) state.port.result?.cylinderDisplacementDm3 else state.direct.result?.cylinderDisplacementDm3
     val warnings = if (isPort) state.port.result?.warnings.orEmpty() else state.direct.result?.warnings.orEmpty()
 

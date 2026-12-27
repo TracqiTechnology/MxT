@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
@@ -69,6 +70,9 @@ import java.awt.KeyboardFocusManager
 import java.io.File
 import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
+
+/** Below this the Car and On the car plates stack. */
+private val SIDE_BY_SIDE_MIN_WIDTH = 760.dp
 
 /** How many map slots Setup offers for [family]. */
 internal fun mapSlotsForFamily(family: EcuPlatform): Int =
@@ -184,25 +188,46 @@ fun ConfigurationScreen(
                 )
             }
 
-            // 2. Car plate (Name, Customer, Workflow, VIN, Working BIN)
-            CarSetupPlate(
-                car = car,
-                platform = platform,
-                customers = customers,
-                state = state,
-                onRenameCar = { name ->
-                    if (name.isNotBlank()) projects.setCarName(name)
-                },
-                onSelectCustomer = { customer ->
-                    if (car != null && car.customerId != customer.id) {
-                        projects.fileCarUnderCustomer(car.id, customer.id)
-                        projects.openCustomer(customer.id)
+            // 2. Car plate (Name, Customer, Workflow, VIN, Working BIN), and beside it what is bolted to the car
+            val carPlate: @Composable (Modifier) -> Unit = { plateModifier ->
+                CarSetupPlate(
+                    modifier = plateModifier,
+                    car = car,
+                    platform = platform,
+                    customers = customers,
+                    state = state,
+                    onRenameCar = { name ->
+                        if (name.isNotBlank()) projects.setCarName(name)
+                    },
+                    onSelectCustomer = { customer ->
+                        if (car != null && car.customerId != customer.id) {
+                            projects.fileCarUnderCustomer(car.id, customer.id)
+                            projects.openCustomer(customer.id)
+                        }
+                    },
+                    onAddCustomer = { addingCustomer = true },
+                    onVinChanged = vm::onVinChanged,
+                    onChooseBin = ::chooseWorkingBin,
+                )
+            }
+            if (car != null && car.id == state.openCarId) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth >= SIDE_BY_SIDE_MIN_WIDTH) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            carPlate(Modifier.weight(1f))
+                            OnTheCarPlate(car, state, vm::onHardwareChanged, Modifier.weight(1f))
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            carPlate(Modifier.fillMaxWidth())
+                            OnTheCarPlate(car, state, vm::onHardwareChanged, Modifier.fillMaxWidth())
+                        }
                     }
-                },
-                onAddCustomer = { addingCustomer = true },
-                onVinChanged = vm::onVinChanged,
-                onChooseBin = ::chooseWorkingBin,
-            )
+                }
+                state.hardwareError?.let { SetupErrorBanner(it) }
+            } else {
+                carPlate(Modifier.fillMaxWidth())
+            }
 
             // MED17 calibration strategy picker (already built from Plate + TqSegmented + TqPrimaryButton)
             val strategies = context.module.calibrationStrategies
@@ -346,6 +371,7 @@ private fun NoBinSetupBanner(onImport: () -> Unit) {
 
 @Composable
 private fun CarSetupPlate(
+    modifier: Modifier,
     car: Car?,
     platform: EcuPlatform,
     customers: List<Customer>,
@@ -369,7 +395,7 @@ private fun CarSetupPlate(
         }
     }
 
-    Plate(modifier = Modifier.fillMaxWidth()) {
+    Plate(modifier = modifier) {
         Text(
             text = "Car",
             style = type.titleMedium,
@@ -531,9 +557,11 @@ private fun CustomerMenuOption(
     }
 }
 
+/** [labelWidth] null: the label takes what the control leaves. */
 @Composable
-private fun SetupKeyValueRow(
+internal fun SetupKeyValueRow(
     label: String,
+    labelWidth: Dp? = 120.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = TqTheme.colors
@@ -547,9 +575,9 @@ private fun SetupKeyValueRow(
             text = label,
             style = type.bodyMedium,
             color = colors.text2,
-            modifier = Modifier.width(120.dp),
+            modifier = if (labelWidth == null) Modifier.weight(1f) else Modifier.width(labelWidth),
         )
-        Box(modifier = Modifier.weight(1f), content = content)
+        Box(modifier = if (labelWidth == null) Modifier else Modifier.weight(1f), content = content)
     }
 }
 

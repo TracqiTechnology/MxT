@@ -235,6 +235,8 @@ fun OpenLoopScreen(
                     }
                 }
 
+                state.hardwareError?.let { Text(it, style = TqTheme.typography.bodySmall, color = tq.bad) }
+
                 when (state.selectedTab) {
                     0 -> OpenLoopMlhfmView(
                         state = state,

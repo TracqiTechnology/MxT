@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
+import ui.screens.configuration.sizeText
 import java.io.Closeable
 import java.io.File
 import java.util.Locale
@@ -260,6 +261,10 @@ class FuelingViewModel(
     private var fkkvsJob: Job? = null
     private var lastFkkvsFiles: List<File> = emptyList()
     private var lastFkkvsInput: FkkvsInput? = null
+    private var lastInjectorCcMin: Double? = session.settings.hardware.value.injectorCcMin
+
+    /** The new injectors start from the ones the car has. */
+    private fun carInjectorText(): String = lastInjectorCcMin?.let(::sizeText).orEmpty()
 
     /** What an FKKVS result is worked out from; files by path, size and time of last change. */
     private data class FkkvsInput(
@@ -277,6 +282,7 @@ class FuelingViewModel(
             FuelingUiState(
                 primaryTabLabel = workflow.nomenclature.fuelingPrimaryTabLabel,
                 krkteLabel = workflow.nomenclature.krkteLabel,
+                newFlowRate = carInjectorText(),
                 hasDualInjection = caps.hasDualInjection,
                 usesFgat0 = caps.usesFgat0InsteadOfKrkte,
                 hasFkkvsTab = caps.hasFkkvsTab,
@@ -295,6 +301,19 @@ class FuelingViewModel(
                 val nextBase = _uiState.value.fkkvsPair?.second
                 if (prevBase != nextBase && lastFkkvsFiles.isNotEmpty()) {
                     refreshFkkvsAnalysis(lastFkkvsFiles)
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.hardware.collect { hardware ->
+                if (hardware.injectorCcMin == lastInjectorCcMin) return@collect
+                lastInjectorCcMin = hardware.injectorCcMin
+                // What was worked out for the old injectors goes with them.
+                _uiState.update {
+                    projectCalibration(
+                        it.copy(newFlowRate = carInjectorText(), scalingResult = null, tvubResult = null, errorMessage = null),
+                        forceTeminTextSync = false,
+                    )
                 }
             }
         }
@@ -395,7 +414,7 @@ class FuelingViewModel(
                     oldPressure = "3.0",
                     oldOperatingPressure = "",
                     oldDeadTime = "",
-                    newFlowRate = "",
+                    newFlowRate = carInjectorText(),
                     newPressure = "3.0",
                     newOperatingPressure = "",
                     newDeadTime = "",

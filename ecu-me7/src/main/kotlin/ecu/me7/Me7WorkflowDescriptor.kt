@@ -30,6 +30,15 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         plsolSubtitle = "Requested Boost"
     )
 
+    override val mafHousings = listOf(
+        // S4wiki "Mass air flow", table "Various stock MAF housing diameters": S4 73 mm, RS4 83 mm
+        // (https://s4wiki.com/wiki/Mass_air_flow).
+        EcuWorkflowDescriptor.MafHousing("Stock 73 mm", 73.0),
+        EcuWorkflowDescriptor.MafHousing("83 mm RS4", 83.0),
+        // "constant 85mm inside diameter": https://www.034motorsport.com/maf-housing-2-7t-hitachi-85mm-id.html
+        EcuWorkflowDescriptor.MafHousing("85 mm Hitachi", 85.0),
+    )
+
     override val capabilities = EcuWorkflowDescriptor.Capabilities(
         hasDualInjection = false,
         hasFuelTrimRkw = false,

@@ -31,6 +31,17 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         plsolSubtitle = "Requested Boost"
     )
 
+    override val mafHousings = listOf(
+        // "Stock MAF housing ID is about 2.45" (62mm), and VR6 housing ID is about 2.75" (70mm)" (1.8T):
+        // https://www.audiforums.com/forum/b5-models-69/maf-diameters-191226/
+        EcuWorkflowDescriptor.MafHousing("Stock 62 mm", 62.0),
+        // TT 225 / VR6, listed under "maf housing diameters(id)":
+        // https://www.audiworld.com/forums/tt-mk1-discussion-9/tt-maf-housing-diameter-i-want-complete-my-chart-1880457/
+        EcuWorkflowDescriptor.MafHousing("70 mm", 70.0),
+        // RS4: S4wiki "Mass air flow", table "Various stock MAF housing diameters" (https://s4wiki.com/wiki/Mass_air_flow).
+        EcuWorkflowDescriptor.MafHousing("83 mm", 83.0),
+    )
+
     override val capabilities = EcuWorkflowDescriptor.Capabilities(
         hasDualInjection = false,
         hasFuelTrimRkw = false,

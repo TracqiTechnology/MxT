@@ -5,6 +5,7 @@ import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
+import data.project.CarHardware
 import data.project.revLabel
 import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.KfurlSolver
@@ -53,6 +54,9 @@ data class ConfigurationUiState(
     val platform: EcuPlatform = EcuPlatform.ME7,
     val hasOpenCar: Boolean = false,
     val openCarId: String? = null,
+    /** What is bolted to the open car. */
+    val hardware: CarHardware = CarHardware(),
+    val hardwareError: String? = null,
     val vinText: String = "",
     val showHack5120Card: Boolean = false,
     val hack5120Enabled: Boolean = false,
@@ -152,10 +156,21 @@ class ConfigurationViewModel(
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.hardware.collect { hardware ->
+                _uiState.update { it.copy(hardware = hardware) }
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.optimizerSettings.collect {
                 recomputeState()
             }
         }
+    }
+
+    /** Saves a part fitted to the car. Only `car.json` changes; no BIN is touched. */
+    fun onHardwareChanged(change: (CarHardware) -> CarHardware) {
+        val error = session.settings.saveHardware(change)
+        _uiState.update { it.copy(hardwareError = error) }
     }
 
     fun setPlatform(platform: EcuPlatform) {
@@ -435,7 +450,7 @@ class ConfigurationViewModel(
             } else null
             val kfurlMissingReason = if (kfurlTables.size > 1 && selectedKfurl == null) {
                 "This definition file holds KFURL ${kfurlTables.size} times: select the table this BIN uses. " +
-                    "Until then the Optimizer does not suggest KFPBRK."
+                    "Until then VE Model and Signal Chain do not offer KFURL, KFPRG or KFPBRK."
             } else null
 
             val platformName = platform.name

@@ -111,6 +111,18 @@ interface CalibrationRepository {
     fun supportsCalibrationStrategies(family: EcuPlatform): Boolean
     suspend fun recommendStrategy(family: EcuPlatform, definitions: CarDefinitions): CalibrationStrategy?
 
+    /**
+     * Reads [bin] with [definitions] as a car on [strategy] would, without changing the open project,
+     * and returns what [hasPortInjection] says of its tables. Null when they could not be read.
+     */
+    suspend fun previewPortInjection(
+        family: EcuPlatform,
+        definitions: CarDefinitions,
+        bin: File,
+        strategy: CalibrationStrategy?,
+        hasPortInjection: (List<Pair<TableDefinition, Map3d>>) -> Boolean,
+    ): Boolean?
+
     /** Resolve the currently assigned `(TableDefinition, Map3d)` for [slot], or `null` if unassigned/absent. */
     fun findMap(slot: CalibrationMapSlot): Pair<TableDefinition, Map3d>?
 

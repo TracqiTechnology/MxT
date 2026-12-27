@@ -124,6 +124,12 @@ interface EcuWorkflowDescriptor {
         val displaysAbsoluteBoostMbar: Boolean = false
     )
 
+    /** A MAF housing by the diameter of its bore, which is what airflow scales with. */
+    data class MafHousing(val label: String, val diameterMm: Double)
+
+    /** The housings Setup and the MLHFM pages offer, the stock one first. A diameter needs a source beside it. */
+    val mafHousings: List<MafHousing> get() = emptyList()
+
     val platform: EcuPlatform
     val stability: StabilityLevel
     val nomenclature: Nomenclature

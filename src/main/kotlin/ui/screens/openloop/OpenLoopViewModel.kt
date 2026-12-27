@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.screens.configuration.saveHardware
 import java.io.Closeable
 import java.io.File
 
@@ -91,7 +92,9 @@ data class OpenLoopUiState(
     val selectedTab: Int = 0,
     val fitError: String? = null,
     val mlhfmWriteOutcome: BinWriteOutcome? = null,
-    val correctionWriteOutcome: BinWriteOutcome? = null
+    val correctionWriteOutcome: BinWriteOutcome? = null,
+    /** Set when the injector size could not be saved to the car. */
+    val hardwareError: String? = null
 ) {
     val hasMap: Boolean get() = mlhfmPair != null
     val hasMe7Logs: Boolean get() = me7Logs.isNotEmpty()
@@ -258,7 +261,11 @@ class OpenLoopViewModel(
                 session.logs.openLoopLogs,
                 session.logs.widebandLogs,
                 session.workspace.state,
-                combine(session.settings.profileVersion, combine(filterTick, session.logs.manualOffsets) { _, offsets -> offsets }) { _, offsets -> offsets }
+                combine(
+                    session.settings.profileVersion,
+                    // The car's injector size is one of the filter's inputs.
+                    combine(filterTick, session.logs.manualOffsets, session.settings.hardware) { _, offsets, _ -> offsets },
+                ) { _, offsets -> offsets }
             ) { cal, me7Logs, widebandLogs, _, offsets ->
                 ObservedInputs(
                     binLoaded = cal.binLoaded,
@@ -474,7 +481,17 @@ class OpenLoopViewModel(
     fun setManualOffset(key: LogPairKey, offsetSeconds: Double?) = session.logs.setManualOffset(key, offsetSeconds)
 
     fun saveFilterSettings(settings: OpenLoopFilterSettings) {
-        session.settings.saveOpenLoopSettings(settings)
+        val saved = session.settings.loadOpenLoopSettings().fuelInjectorSize
+        var next = settings
+        // A MED17 car's injectors are its port and direct ones; this size is only the filter's there.
+        if (!session.ecuModule.workflow.capabilities.hasDualInjection && settings.fuelInjectorSize != saved) {
+            val error = session.settings.saveHardware {
+                it.copy(injectorCcMin = settings.fuelInjectorSize, legacyInjectorConflict = null)
+            }
+            _uiState.update { it.copy(hardwareError = error) }
+            if (error != null) next = settings.copy(fuelInjectorSize = saved)
+        }
+        session.settings.saveOpenLoopSettings(next)
         filterTick.update { it + 1 }
     }
 

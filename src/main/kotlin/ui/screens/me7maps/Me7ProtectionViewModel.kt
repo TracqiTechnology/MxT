@@ -2,6 +2,7 @@ package ui.screens.me7maps
 
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
+import data.project.MapSensorPoints
 import data.project.revLabel
 import domain.math.map.Map3d
 import domain.model.me7.Hack5120Mode
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
+import ui.screens.configuration.saveHardware
 import java.io.Closeable
 import java.io.File
 import java.util.Locale
@@ -98,6 +100,8 @@ data class Me7ProtectionUiState(
     val mapSensorChanged: Boolean = false,
     val mapSensorRefusalReason: String? = null,
     val mapSensorWriteOutcome: BinWriteOutcome? = null,
+    /** Set when the sensor could not be saved to the car. */
+    val hardwareError: String? = null,
     // Limit Maps editor groups (12 maps; KFTARX and KFMIZUFIL live on their dedicated pages)
     val protectionEditor: Me7EditorGroupState = Me7EditorGroupState(
         specs = Me7ProtectionMaps.LIMIT_MAP_SPECS.filter { !it.isFuelingGroup }
@@ -131,6 +135,8 @@ class Me7ProtectionViewModel(
     /** The four points are still the file's own sensor, not typed or picked. */
     private var pointsFromFile = false
     private var pointsHack5120 = false
+    /** The car's sensor the four points were last set from. */
+    private var sensorOnCar: MapSensorPoints? = null
 
     private val _uiState: MutableStateFlow<Me7ProtectionUiState>
     val uiState: StateFlow<Me7ProtectionUiState>
@@ -142,6 +148,11 @@ class Me7ProtectionViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect {
                 rebuildState()
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.hardware.collect {
+                if (it.mapSensor != sensorOnCar) rebuildState()
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -181,15 +192,8 @@ class Me7ProtectionViewModel(
 
     fun selectMapPill(pill: MapSensorPill) {
         pointsFromFile = false
-        rebuildState {
-            it.copy(
-                selectedPill = pill,
-                v1Text = String.format(Locale.ROOT, "%.2f", pill.v1),
-                p1Text = formatPressure(pill.p1Hpa),
-                v2Text = String.format(Locale.ROOT, "%.2f", pill.v2),
-                p2Text = formatPressure(pill.p2Hpa)
-            )
-        }
+        saveSensor(pill.points())
+        rebuildState { it.showing(pill.points()) }
     }
 
     fun selectMapPreset(index: Int) {
@@ -205,7 +209,34 @@ class Me7ProtectionViewModel(
     private fun typedPoint(change: (Me7ProtectionUiState) -> Me7ProtectionUiState) {
         pointsFromFile = false
         rebuildState(change)
+        // Points that make a line are the car's sensor; anything else is still being typed.
+        typedSensor(_uiState.value)?.takeIf { it.v2 > it.v1 && it.p1Hpa >= 0.0 && it.p2Hpa > it.p1Hpa }?.let(::saveSensor)
     }
+
+    private fun saveSensor(sensor: MapSensorPoints) {
+        val error = session.settings.saveHardware { it.copy(mapSensor = sensor) }
+        updateState { it.copy(hardwareError = error) }
+    }
+
+    private fun typedSensor(state: Me7ProtectionUiState): MapSensorPoints? {
+        val v1 = state.v1Text.parseDecimalOrNull()?.takeIf { it.isFinite() } ?: return null
+        val p1 = state.p1Text.parseDecimalOrNull()?.takeIf { it.isFinite() } ?: return null
+        val v2 = state.v2Text.parseDecimalOrNull()?.takeIf { it.isFinite() } ?: return null
+        val p2 = state.p2Text.parseDecimalOrNull()?.takeIf { it.isFinite() } ?: return null
+        return MapSensorPoints(v1, p1, v2, p2)
+    }
+
+    private fun Me7ProtectionUiState.showing(sensor: MapSensorPoints) = copy(
+        selectedPill = sensor.pill(),
+        v1Text = formatVolts(sensor.v1),
+        p1Text = formatPressure(sensor.p1Hpa),
+        v2Text = formatVolts(sensor.v2),
+        p2Text = formatPressure(sensor.p2Hpa)
+    )
+
+    /** Two decimals, unless the car's value has more. */
+    private fun formatVolts(volts: Double): String =
+        String.format(Locale.ROOT, "%.2f", volts).takeIf { it.toDouble() == volts } ?: volts.toString()
 
     fun requestMapSensorWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val s = _uiState.value
@@ -489,13 +520,25 @@ class Me7ProtectionViewModel(
             } else null)
 
         var working = state
+        val sensor = session.settings.hardware.value.mapSensor
+        if (sensor != sensorOnCar) {
+            sensorOnCar = sensor
+            if (sensor == null) {
+                // Back to what the file holds, read again below.
+                lastMapSensorSource = null
+                working = working.showing(MapSensorPill.STOCK.points())
+            } else if (typedSensor(working) != sensor) {
+                working = working.showing(sensor)
+            }
+        }
+        if (sensor != null) pointsFromFile = false
         // Only where the new setting makes the file a known sensor that it was not: the file is 5120 already. On
         // a stock file, turning it on starts the conversion, so the sensor shown stays and the ECU's values halve.
         val rereadFor5120 = pointsFromFile && pointsHack5120 != hack5120 &&
             dslgradPair != null && dslofsPair != null &&
             MapSensorWizard.matchingPill(dslgradPair, dslofsPair, hack5120) != null &&
             MapSensorWizard.matchingPill(dslgradPair, dslofsPair, pointsHack5120) == null
-        if (dslgradPair != null && dslofsPair != null && (dslRawKey != lastMapSensorSource || rereadFor5120)) {
+        if (sensor == null && dslgradPair != null && dslofsPair != null && (dslRawKey != lastMapSensorSource || rereadFor5120)) {
             lastMapSensorSource = dslRawKey
             pointsFromFile = true
             pointsHack5120 = hack5120

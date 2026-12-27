@@ -124,8 +124,6 @@ class StoreCarSettingsRepository(
 
     private fun refreshFromCar(car: Car?) {
         val profile = profileOf(car)
-        _hardware.value = car?.setup?.hardware ?: CarHardware()
-        _mlhfmHousingByCurve.value = car?.setup?.mlhfmHousingByCurve.orEmpty()
         _hack5120.value = car?.hack5120 ?: false
         _feedForward.value = car?.setup?.feedForward == true
         _wdkugdnLogHeaders.value = readWdkugdnHeaders(profile)
@@ -138,6 +136,9 @@ class StoreCarSettingsRepository(
         _primaryFuelingSettings.value = readPrimaryFueling(profile)
         _dualInjectionSettings.value = readDualInjection(profile)
         _optimizerSettings.value = readOptimizer(profile)
+        // Last: whoever hears of new hardware finds the settings above already carrying it.
+        _mlhfmHousingByCurve.value = car?.setup?.mlhfmHousingByCurve.orEmpty()
+        _hardware.value = car?.setup?.hardware ?: CarHardware()
     }
 
     /** The car as saved; null when there is none to save to. */

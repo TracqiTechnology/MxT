@@ -165,6 +165,16 @@ class FakeCalibrationRepository(
         EcuModules.forPlatform(family).calibrationStrategies != null
     override suspend fun recommendStrategy(family: EcuPlatform, definitions: CarDefinitions): CalibrationStrategy? = null
 
+    var portInjectionPreview: Boolean? = null
+
+    override suspend fun previewPortInjection(
+        family: data.model.EcuPlatform,
+        definitions: data.project.CarDefinitions,
+        bin: java.io.File,
+        strategy: ecu.api.CalibrationStrategy?,
+        hasPortInjection: (List<Pair<data.parser.xdf.TableDefinition, domain.math.map.Map3d>>) -> Boolean,
+    ): Boolean? = portInjectionPreview
+
     val slotMaps = mutableMapOf<CalibrationMapSlot, Pair<TableDefinition, Map3d>>()
     override fun selectedMapAssignments(): Map<String, MapAssignment> = slotMaps.entries.associate { (slot, map) ->
         slot.storageKey to MapAssignment(map.first.tableName, map.first.tableDescription, map.first.zAxis.unit)
