@@ -370,7 +370,9 @@ private fun LoadLimitPlate(
         }
         val other = ethanol.load
         val originalsDiffer = other != null && other.loads != table.loads
-        val proposalsDiffer = other != null && ethanol.loads != gasoline.loads
+        // Each fuel marks its own capping cells, so one table stands for both only where those agree too.
+        val proposalsDiffer = other != null &&
+            (ethanol.loads != gasoline.loads || ethanol.cappingLoads != gasoline.cappingLoads)
         fun map(loads: List<List<Double>>) = Map3d(
             table.rpm.toTypedArray(), table.intakeC.toTypedArray(),
             Array(loads.size) { loads[it].toTypedArray() }

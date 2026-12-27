@@ -1,5 +1,6 @@
 package ui.screens.plsol
 
+import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import data.project.revLabel
 import domain.math.map.Map3d
@@ -25,6 +26,7 @@ import domain.port.CalibrationState
 import domain.session.CarSession
 import ui.components.BinWriteStatus
 import ui.components.MapCellCommit
+import ui.components.isWritable
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 import java.io.File
@@ -88,15 +90,23 @@ data class BoostRequestWrite(
     val canWrite: Boolean get() = !reading && refusal == null && writes.isNotEmpty()
 }
 
-/** The entries kept while the car is open, each with the identity of the map it was typed over. */
+/** Where an entry was typed: the open BIN and everything else that gives its map a meaning. */
+internal data class EntrySource(val bin: File?, val context: String, val identity: String?) {
+    /** The first write copies the open BIN into the draft: the same file under its new path. */
+    fun isStill(now: EntrySource, firstDraftWrite: FirstDraftWrite?): Boolean =
+        context == now.context && identity == now.identity &&
+            (bin == now.bin || firstDraftWrite?.moves(bin, now.bin) == true)
+}
+
+/** The entries kept while the car is open, each with the source of the map it was typed over. */
 class BoostRequestEdits {
     internal var load = LoadRequestEdits()
-    internal val loadIds = mutableMapOf<String, String>()
+    internal val loadSources = mutableMapOf<String, EntrySource>()
     internal val switches = mutableMapOf<Int, Ds1SwitchEdits>()
-    internal val switchIds = mutableMapOf<Int, String>()
+    internal val switchSources = mutableMapOf<Int, EntrySource>()
     internal var ceiling: Double? = null
     internal var ceilingText: String? = null
-    internal var ceilingId: String? = null
+    internal var ceilingSource: EntrySource? = null
     var mapSwitch: Int = 0
     var allSwitches: Boolean = false
 }
@@ -144,8 +154,10 @@ class BoostRequestEditor(
         return result.copy(readLabel = readLabel, reading = reading)
     }
 
-    private fun context(calibration: CalibrationState): String = listOf(
-        calibration.binFile?.path,
+    private fun source(calibration: CalibrationState, identity: String?) =
+        EntrySource(calibration.binFile, context(), identity)
+
+    private fun context(): String = listOf(
         session.settings.hack5120.value,
         profileVersion(),
         session.ecuModule.platform,
@@ -172,7 +184,7 @@ class BoostRequestEditor(
 
     private fun evaluateLoad(state: PlsolUiState, calibration: CalibrationState, reading: Boolean): BoostRequestWrite {
         val file = files(calibration).first!!
-        if (!reading) dropStaleLoadEdits(file, context(calibration))
+        if (!reading) dropStaleLoadEdits(file, calibration)
         val baro = state.barometricPressure.parseDecimalOrNull()?.takeIf { it > 0.0 }
         val iat = state.intakeAirTemp.parseDecimalOrNull()?.takeIf { it > -273.0 }
         val kfurl = state.kfurl.parseDecimalOrNull()?.takeIf { it > 0.0 }
@@ -221,11 +233,11 @@ class BoostRequestEditor(
         return most
     }
 
-    private fun dropStaleLoadEdits(file: LoadRequestFile, context: String) {
+    private fun dropStaleLoadEdits(file: LoadRequestFile, calibration: CalibrationState) {
         fun keep(name: String, identity: String?, drop: () -> Unit) {
-            val current = "$context#$identity"
-            val before = edits.loadIds.put(name, current)
-            if (before != null && before != current) drop()
+            val current = source(calibration, identity)
+            val before = edits.loadSources.put(name, current)
+            if (before != null && !before.isStill(current, calibration.firstDraftWrite)) drop()
         }
         keep("ldrxn", file.ldrxn.valueOrNull()?.identity) { edits.load = edits.load.copy(ldrxn = emptyMap()) }
         keep("knock", file.knock.valueOrNull()?.identity) { edits.load = edits.load.copy(knock = emptyMap()) }
@@ -300,7 +312,7 @@ class BoostRequestEditor(
         val file = files(calibration).second!!
         val picked = edits.mapSwitch.takeIf { it in file.switches } ?: file.switches.firstOrNull() ?: 0
         edits.mapSwitch = picked
-        if (!reading) dropStaleSwitchEdits(file, context(calibration))
+        if (!reading) dropStaleSwitchEdits(file, calibration)
         val saved = session.settings.plsolSettings.value
         val baro = state.barometricPressure.parseDecimalOrNull()?.takeIf { it > 0.0 }
         val conditions = Ds1Conditions(
@@ -362,28 +374,37 @@ class BoostRequestEditor(
         )
     }
 
-    private fun dropStaleSwitchEdits(file: Ds1LimitFile, context: String) {
+    private fun dropStaleSwitchEdits(file: Ds1LimitFile, calibration: CalibrationState) {
+        fun stale(before: EntrySource?, now: EntrySource) =
+            before != null && !before.isStill(now, calibration.firstDraftWrite)
         for (switch in file.switches) {
-            val current = context + Ds1Fuel.entries.joinToString("#") { fuel ->
+            val current = source(calibration, Ds1Fuel.entries.joinToString("#") { fuel ->
                 "${file.boost[fuel to switch]?.identity}#${file.load[fuel to switch]?.identity}"
-            }
-            val before = edits.switchIds.put(switch, current)
-            if (before != null && before != current) edits.switches.remove(switch)
+            })
+            if (stale(edits.switchSources.put(switch, current), current)) edits.switches.remove(switch)
         }
-        val ceiling = "$context#${file.ceiling.valueOrNull()?.identity}"
-        if (edits.ceilingId != null && edits.ceilingId != ceiling) {
+        val ceiling = source(calibration, file.ceiling.valueOrNull()?.identity)
+        if (stale(edits.ceilingSource, ceiling)) {
             edits.ceiling = null
             edits.ceilingText = null
         }
-        edits.ceilingId = ceiling
+        edits.ceilingSource = ceiling
     }
 
     /** Boost in mbar absolute; [shown] is the view it was typed over. Each typed cell goes to both fuels. */
     fun enterSwitchBoost(cells: List<MapCellCommit>, shown: Ds1RequestView) {
         val table = shown.proposal.fuels.first { it.fuel == Ds1Fuel.GASOLINE }.boost ?: return
         val before = edits.switches[shown.mapSwitch] ?: Ds1SwitchEdits()
-        val entries = cells.mapNotNull { cell -> table.rpm.getOrNull(cell.column)?.let { it to cell.value } }
-        edits.switches[shown.mapSwitch] = before.copy(boost = before.boost + entries)
+        var boost = before.boost
+        for (cell in cells) {
+            val rpm = table.rpm.getOrNull(cell.column) ?: continue
+            val changes = Ds1LimitCalculator.changesBoost(
+                shown.file, shown.mapSwitch, rpm, cell.value, shown.conditions.baroMbar, storage
+            )
+            // Typed back to what the file asks, the engine speed stays unchanged at any later ambient pressure.
+            boost = if (changes) boost + (rpm to cell.value) else boost - rpm
+        }
+        edits.switches[shown.mapSwitch] = before.copy(boost = boost)
     }
 
     /** Rows are intake temperatures, columns engine speeds; each typed cell goes to both fuels. */
@@ -413,33 +434,38 @@ class BoostRequestEditor(
     /** The confirmation for [write], or why the writer would refuse it. */
     fun confirmation(write: BoostRequestWrite, target: WriteTarget): Pair<PendingBoostWrite?, BinWriteStatus> {
         val file = session.calibration.state.value.binFile
-        if (!write.canWrite || file == null || target !is WriteTarget.ToDraft) return null to BinWriteStatus.Idle
+        if (!write.canWrite || file == null || !target.isWritable) return null to BinWriteStatus.Idle
         val refused = runCatching { session.binWriter.checkBatch(file, write.writes) }.exceptionOrNull()
         if (refused != null) return null to BinWriteStatus.Blocked(refused.message ?: "The writer refused these maps")
-        val names = write.writes.map { it.first.tableName }
-        val scope = write.ds1?.let { if (it.allSwitches) "All 10 map switches" else "Map switch ${it.mapSwitch}" }
-        val message = buildList {
-            scope?.let { add(it) }
-            addAll(write.warnings)
-            add(names.joinToString("\n"))
-        }.joinToString("\n")
         return PendingBoostWrite(
             title = target.writeQuestion(titleOf(write)),
-            message = message,
+            message = messageOf(write),
             writes = write.writes.map { (definition, map) -> definition to Map3d(map) },
             file = file,
             target = target,
         ) to BinWriteStatus.Idle
     }
 
+    /** What the question says of [write]: its scope, what holds it back and the maps it writes. */
+    private fun messageOf(write: BoostRequestWrite): String = buildList {
+        write.ds1?.let { add(if (it.allSwitches) "All 10 map switches" else "Map switch ${it.mapSwitch}") }
+        addAll(write.warnings)
+        add(write.writes.joinToString("\n") { it.first.tableName })
+    }.joinToString("\n")
+
     /** Writes what [pending] showed, only if it is still what the page would write to the same draft. */
     fun write(pending: PendingBoostWrite, now: BoostRequestWrite?): BinWriteStatus {
+        val target = session.binWriter.resolveWriteTarget()
+        if (target !is WriteTarget.Refused && target != pending.target) {
+            return BinWriteStatus.Error(WriteTarget.DRAFT_CHANGED)
+        }
+        // A warning that came or went with late data is a change too, also where the bytes are the same.
         val unchanged = now != null && now.canWrite &&
             session.calibration.state.value.binFile == pending.file &&
-            session.binWriter.resolveWriteTarget() == pending.target &&
-            now.writes == pending.writes
+            now.writes == pending.writes &&
+            messageOf(now) == pending.message
         if (!unchanged) return BinWriteStatus.Blocked("The request or the file changed. Check it and write again.")
-        return when (val outcome = session.binWriter.writeBatchToDraft(pending.writes)) {
+        return when (val outcome = session.binWriter.writeBatchToDraft(pending.writes, asked = pending.target)) {
             BinWriteOutcome.Success -> BinWriteStatus.Success
             is BinWriteOutcome.Error -> BinWriteStatus.Error(outcome.message)
         }

@@ -452,7 +452,7 @@ class PlsolViewModel(
         loadGeneration.incrementAndGet()
         loadJob?.cancel()
         loadJob = null
-        _uiState.update {
+        updateLogs {
             it.copy(
                 hasLogs = false,
                 loggedPoints = emptyList(),
@@ -466,12 +466,18 @@ class PlsolViewModel(
         }
     }
 
+    /** A change to the loaded logs; what the page shows of them is worked out again. */
+    private fun updateLogs(change: (PlsolUiState) -> PlsolUiState) {
+        val fallback = session.settings.plsolSettings.value
+        _uiState.update { recomputeChart(change(it), fallback) }
+    }
+
     /** Reads [files] and overlays their WOT points while auto-filling observed baro/IAT/KFURL/pbrints. */
     fun loadLogFiles(files: List<File>, label: String) {
         val runId = loadGeneration.incrementAndGet()
         loadJob?.cancel()
         // Clear stale WOT points immediately so an earlier log never lingers during load or refusal (#303).
-        _uiState.update {
+        updateLogs {
             it.copy(
                 logDirName = label,
                 logProblem = null,
@@ -648,7 +654,7 @@ class PlsolViewModel(
                 throw e
             } catch (e: Exception) {
                 if (runId == loadGeneration.get()) {
-                    _uiState.update {
+                    updateLogs {
                         it.copy(
                             hasLogs = false,
                             loggedPoints = emptyList(),

@@ -235,10 +235,24 @@ data class Ds1Proposal(
 
 object Ds1LimitCalculator {
 
+    /** Whether [mbar] typed at [rpm] changes either fuel of [mapSwitch] at this ambient pressure. */
+    fun changesBoost(
+        file: Ds1LimitFile,
+        mapSwitch: Int,
+        rpm: Double,
+        mbar: Double,
+        baroMbar: Double,
+        storage: ValueStorage,
+    ): Boolean = Ds1Fuel.entries.any { fuel ->
+        val table = file.boost[fuel to mapSwitch] ?: return@any false
+        val r = table.rpm.indexOf(rpm)
+        r >= 0 && rowWith(table, r, mbar, baroMbar, storage) {} != table.ratios[r]
+    }
+
     fun propose(
         file: Ds1LimitFile,
         picked: Int,
-        edits: Ds1SwitchEdits,
+        entries: Ds1SwitchEdits,
         ceilingEdit: Double?,
         allSwitches: Boolean,
         conditions: Ds1Conditions,
@@ -251,10 +265,13 @@ object Ds1LimitCalculator {
         val baroOk = conditions.baroMbar.isFinite() && conditions.baroMbar > 0.0
         if (!baroOk) refuse("Enter the ambient pressure as a number")
         val baro = if (baroOk) conditions.baroMbar else 1.0
+        // An entry that changes neither fuel of the picked switch asks for nothing, on no map switch.
+        val edits = entries.copy(
+            boost = entries.boost.filter { (rpm, mbar) -> changesBoost(file, picked, rpm, mbar, baro, storage) }
+        )
 
         val targets = if (allSwitches) (0 until Ds1LimitFile.SWITCH_COUNT).toList() else listOf(picked)
         val writes = mutableListOf<MapWrite>()
-        var changedRows = emptySet<Int>()
 
         val leadBoost = file.boost[Ds1Fuel.GASOLINE to picked]
         val leadLoad = file.load[Ds1Fuel.GASOLINE to picked]
@@ -291,8 +308,9 @@ object Ds1LimitCalculator {
                         rowWith(boost, r, typed, baro, storage, ::refuse).also {
                             if (it != row) {
                                 requestedMax = maxOf(requestedMax ?: typed, typed)
-                                // A changed row is flat: one ratio over every ambient pressure.
-                                val mbar = it.first() * baro
+                                // A changed row is flat: one ratio over every ambient pressure. The file's count may
+                                // lie just under what was typed.
+                                val mbar = maxOf(typed, it.first() * baro)
                                 changedMax = maxOf(changedMax ?: mbar, mbar)
                             }
                         }
@@ -363,14 +381,7 @@ object Ds1LimitCalculator {
             val typed = edits.boost[lead.rpm[r]] ?: return@map views.first().fileMbar[r] / baro
             interpolate(lead.ambientMbar, rowWith(lead, r, typed, baro, storage) {}, baro)
         }.orEmpty()
-        changedRows = lead?.rpm?.indices?.filter { r ->
-            val typed = edits.boost[lead.rpm[r]] ?: return@filter false
-            Ds1Fuel.entries.any { fuel ->
-                file.boost[fuel to picked]?.let { table ->
-                    r < table.ratios.size && rowWith(table, r, typed, baro, storage) {} != table.ratios[r]
-                } == true
-            }
-        }?.toSet().orEmpty()
+        val changedRows = lead?.rpm?.indices?.filter { r -> lead.rpm[r] in edits.boost }?.toSet().orEmpty()
 
         val capped = requestedMax?.takeIf { asked -> ceilingMbar != null && asked > ceilingMbar!! }
         return Ds1Proposal(views, changedRows, ratios, ceilingMbar, raised, capped, changedMax, writes, refusal)

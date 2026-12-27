@@ -20,7 +20,8 @@ import java.util.Locale
 
 private const val KNOCK_OF_PRIMARY = 0.85
 private const val COOLANT_C = 96.0
-private const val CEILING_SLACK_MBAR = 0.5
+/** The rounding of the load to pressure conversion, nothing a tuner types. */
+private const val CEILING_SLACK_MBAR = 1e-6
 
 /** KFLDHBN read as engine speed across and intake temperature down, whichever way round the file stores it. */
 class CeilingTable(

@@ -192,4 +192,26 @@ class Ds1LimitCalculatorTest {
         assertEquals(listOf(0, 1), file.switches)
         assertNotNull(file.problem(Ds1LimitFile.BOOST, Ds1Fuel.GASOLINE, 2))
     }
+
+    @Test
+    fun `an entry that changes neither fuel of the picked switch changes no switch`() {
+        // Switch 2 asks for 2.25 * 960 = 2160 mbar already; switch 5 asks for 2.5 * 960.
+        val others = tables().map { (definition, map) ->
+            if (definition.tableName.endsWith(" 5")) definition to Map3d(map.xAxis, map.yAxis, Array(map.zAxis.size) { r ->
+                if (definition.zAxis.unit == "%") map.zAxis[r] else Array(map.zAxis[r].size) { 2.5 }
+            }) else definition to map
+        }
+
+        val proposal = propose(others, Ds1SwitchEdits(boost = mapOf(4000.0 to 2160.0)), all = true)
+
+        assertEquals(emptyList(), names(proposal))
+    }
+
+    @Test
+    fun `a changed boost is judged as typed, not as the lower value the file stores`() {
+        // 2400.05 / 960 is stored as 2.5, which is 2400 mbar.
+        val proposal = propose(tables(), Ds1SwitchEdits(boost = mapOf(4000.0 to 2400.05)))
+
+        assertEquals(2400.05, assertNotNull(proposal.changedBoostMbar), 1e-9)
+    }
 }

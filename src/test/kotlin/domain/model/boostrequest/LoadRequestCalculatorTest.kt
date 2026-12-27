@@ -164,6 +164,18 @@ class LoadRequestCalculatorTest {
     }
 
     @Test
+    fun `a request a fraction of a millibar above the ceiling is named`() {
+        // A ratio of 2.0 at 950 mbar allows 1900 absolute: 950 mbar of boost.
+        val ceiling = mapOf((0.0 to 3000.0) to 2.0, (20.25 to 3000.0) to 2.0)
+        fun capped(mbar: Double) = LoadRequestCalculator.propose(
+            file, boost(3000.0, mbar).copy(ceiling = ceiling), conditions.copy(baroMbar = 950.0), writerStorage
+        ).cappedRpm
+
+        assertEquals(false, 3000.0 in capped(950.0))
+        assertEquals(true, 3000.0 in capped(950.4))
+    }
+
+    @Test
     fun `a ceiling entry writes only KFLDHBN and lifts the warning`() {
         val ceiling = mapOf((0.0 to 4000.0) to 2.0, (20.25 to 4000.0) to 2.0)
         val alone = propose(LoadRequestEdits(ceiling = ceiling))
