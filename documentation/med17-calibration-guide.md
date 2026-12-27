@@ -262,6 +262,8 @@ Open **Air Model → Pressure Sensors** to see the calibration before the thrott
 
 Analog definitions show factor in hPa/V and offer Bosch PST 3 (0 261 230 280), Bosch PST 4 (0 261 230 423) and Link MAP5EU (101-0295). SENT definitions show factor in hPa/count and offer Infineon KP276A1201 at 4 bar. The SENT 3 bar option is available when the car's Rev. 0 contains a qualifying factory pair. Use the actual fitted part, including its interface.
 
+The range is saved with the car: **Setup → On the car → Pressure sensors** and the selection on this page are the same value, and changing either writes nothing to the BIN. With a saved range the page opens on it, even when the file holds another. A saved range this car cannot have stays saved, with nothing selected and nothing to write, until you pick another.
+
 A sheet preset uses each sensor's transfer line and sets the physical upper diagnostic limit 100 hPa above the rated endpoint. The factory SENT option restores Rev. 0's transfer, identity and upper limits. Confirm the write to apply all six analog or all ten SENT values in one batch to the active draft. A missing or ambiguous constant, unsafe shared storage or a value the definition cannot encode prevents the batch.
 
 ## Torque & Timing

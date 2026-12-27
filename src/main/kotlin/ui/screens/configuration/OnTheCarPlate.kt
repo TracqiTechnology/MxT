@@ -141,6 +141,28 @@ internal fun OnTheCarPlate(
                 ) { points -> onChange { it.copy(mapSensor = points) } }
             }
         }
+        if (workflow.calibrationGroups.any { CalibrationStepId.PRESSURE_SENSORS in it.steps }) {
+            val ranges = state.pressureRanges
+            val saved = hardware.pressureSensorsBar
+            if (!ranges.isNullOrEmpty() || saved != null) {
+                TqTableRowDivider()
+                PickerRow(
+                    label = "Pressure sensors",
+                    selected = saved,
+                    options = ranges.orEmpty(),
+                    text = { "$it bar" },
+                    tag = "setup-pressure-sensors",
+                ) { bar -> onChange { it.copy(pressureSensorsBar = bar) } }
+                if (saved != null && ranges != null && saved !in ranges) {
+                    Text(
+                        "Not available on this car",
+                        style = TqTheme.typography.bodySmall,
+                        color = TqTheme.colors.warn,
+                        modifier = Modifier.padding(bottom = 8.dp).testTag("setup-pressure-sensors-unavailable"),
+                    )
+                }
+            }
+        }
     }
 }
 

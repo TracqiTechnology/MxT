@@ -7,6 +7,9 @@ import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
 import data.project.CarHardware
 import data.project.revLabel
+import domain.model.med17.PressureSensorInterface
+import domain.model.med17.pressureSensorRanges
+import domain.model.med17.resolvePressureSensors
 import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.KfurlSolver
 import domain.port.CalibrationMapSlot
@@ -14,6 +17,7 @@ import domain.port.CalibrationState
 import domain.port.OptimizerSettings
 import domain.port.ProjectWorkspaceState
 import domain.session.CarSession
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -24,8 +28,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ui.components.parseDecimalOrNull
 import java.io.Closeable
 import java.io.File
@@ -57,6 +63,8 @@ data class ConfigurationUiState(
     /** What is bolted to the open car. */
     val hardware: CarHardware = CarHardware(),
     val hardwareError: String? = null,
+    /** The pressure sensor ranges this car can have; null while its file is not read. */
+    val pressureRanges: List<Int>? = null,
     val vinText: String = "",
     val showHack5120Card: Boolean = false,
     val hack5120Enabled: Boolean = false,
@@ -160,11 +168,30 @@ class ConfigurationViewModel(
                 _uiState.update { it.copy(hardware = hardware) }
             }
         }
+        if (session.ecuModule.workflow.calibrationGroups.any { CalibrationStepId.PRESSURE_SENSORS in it.steps }) {
+            viewModelScope.launch {
+                session.calibration.state.collectLatest { cal ->
+                    val ranges = if (cal.isReading || cal.isRereadPending || cal.tables.isEmpty()) null
+                    else withContext(session.dispatchers.io) { pressureRangesOf(cal) }
+                    _uiState.update { it.copy(pressureRanges = ranges) }
+                }
+            }
+        }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.optimizerSettings.collect {
                 recomputeState()
             }
         }
+    }
+
+    /** A digital sensor's factory range comes from Rev. 0, so those cars' ranges need that file too. */
+    private fun pressureRangesOf(cal: CalibrationState): List<Int> {
+        val definition = resolvePressureSensors(cal.tables)
+        val original = if (definition.interfaceType == PressureSensorInterface.Sent && definition.issue == null) {
+            session.context.carId?.let { session.calibration.findRevisionBin(it, 0) }
+                ?.let { session.calibration.readTablesFromBin(it, definition.definitions).getOrNull() }
+        } else null
+        return pressureSensorRanges(cal.tables, original)
     }
 
     /** Saves a part fitted to the car. Only `car.json` changes; no BIN is touched. */

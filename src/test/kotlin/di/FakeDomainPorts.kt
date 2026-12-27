@@ -364,7 +364,10 @@ class FakeCarSettingsRepository(
 
     private val _hardware = MutableStateFlow(initialHardware)
     override val hardware: StateFlow<CarHardware> = _hardware.asStateFlow()
+    /** Set to make saving the parts on the car fail, as a car.json that cannot be written does. */
+    var hardwareSaveFailure: Throwable? = null
     override fun updateHardware(change: (CarHardware) -> CarHardware) {
+        hardwareSaveFailure?.let { throw it }
         val next = change(_hardware.value).validated()
         _hardware.value = next
         next.injectorCcMin?.let { size ->

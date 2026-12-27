@@ -2,8 +2,13 @@ package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -21,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 
 /**
@@ -154,4 +160,94 @@ class CarHardwareReplayTest : ProjectReplayTest() {
         assertContentEquals(stock, draftBin.readBytes(), "No write was asked for")
         assertContentEquals(stock, opened.r0Bin!!.readBytes())
     }
+
+    private fun SkikoComposeUiTest.writeOffered() = onAllNodes(
+        hasText("values to Rev. 1", substring = true) and hasClickAction() and isEnabled(),
+    ).fetchSemanticsNodes().isNotEmpty()
+
+    private fun SkikoComposeUiTest.pressurePage() {
+        openStep(CalibrationStepId.PRESSURE_SENSORS)
+        waitForTag("pressure-sensors-4-bar")
+    }
+
+    private fun SkikoComposeUiTest.setupRange(shown: String) {
+        openSection("Setup")
+        waitUntil("Setup shows $shown", timeoutMillis = WAIT_MS) {
+            exists("setup-pressure-sensors") && text("setup-pressure-sensors").startsWith(shown)
+        }
+    }
+
+    private fun savedRange() = projectFixture!!.settings.hardware.value.pressureSensorsBar
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a digital MED17 car's sensor range is one value in Setup and on Pressure Sensors, and writes nothing`() {
+        val store = tempDir("mxt-store")
+        firstStart(store)
+        val fixture = projectFixture!!
+        val bin = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+            .copyTo(File(tempDir(), "MED17_1_62_STOCK.bin"))
+        val stock = bin.readBytes()
+        val opened = fixture.openCar(
+            family = EcuPlatform.MED17,
+            bin = bin,
+            xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf"),
+            carName = "TT RS",
+            setup = CarSetup(calibrationStrategy = CalibrationStrategy.DS1),
+            openDraft = true,
+        )
+        val draftBin = fixture.workspace.state.value.openDraft!!.binFile
+
+        app(FakeFileChooser()) {
+            // Nothing saved: the page shows the file's own 3 bar, and saves nothing by showing it.
+            pressurePage()
+            waitUntil("the file's range is picked", timeoutMillis = WAIT_MS) { isPicked(3) }
+            assertNull(savedRange())
+
+            // A digital car has 3 bar (its factory file) and 4 bar; there is no 5 bar part.
+            openSection("Setup")
+            waitForTag("setup-pressure-sensors")
+            click("setup-pressure-sensors")
+            onNodeWithTag("setup-pressure-sensors-option-3 bar", useUnmergedTree = true).assertExists()
+            onNodeWithTag("setup-pressure-sensors-option-5 bar", useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithTag("setup-pressure-sensors-option-4 bar", useUnmergedTree = true).performClick()
+            waitForIdle()
+            assertEquals(4, savedRange())
+
+            // The page opens on the saved range though the file holds another, and offers the write.
+            pressurePage()
+            waitUntil("4 bar is picked", timeoutMillis = WAIT_MS) { isPicked(4) && writeOffered() }
+
+            click("pressure-sensors-3-bar")
+            assertEquals(3, savedRange(), "A pick on the page is the car's range")
+            waitUntil("nothing to write for the file's own range", timeoutMillis = WAIT_MS) { isPicked(3) && !writeOffered() }
+            setupRange("3 bar")
+
+            // A range this car cannot have stays saved, and is neither picked nor offered.
+            pressurePage()
+            projectFixture!!.settings.updateHardware { it.copy(pressureSensorsBar = 5) }
+            waitUntil("no range is picked", timeoutMillis = WAIT_MS) { !isPicked(3) && !isPicked(4) && !writeOffered() }
+            assertEquals(5, savedRange())
+            waitUntil("the page says why", timeoutMillis = WAIT_MS) {
+                onAllNodesWithText("5 bar is not available on this car", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            setupRange("5 bar")
+            waitForTag("setup-pressure-sensors-unavailable")
+            pickOption("setup-pressure-sensors", "4 bar")
+            assertEquals(4, savedRange())
+        }
+        assertContentEquals(stock, draftBin.readBytes(), "No write was asked for")
+        assertContentEquals(stock, opened.r0Bin!!.readBytes())
+
+        restart(store)
+        app(FakeFileChooser()) {
+            pressurePage()
+            waitUntil("4 bar is still picked", timeoutMillis = WAIT_MS) { isPicked(4) }
+            setupRange("4 bar")
+        }
+        assertContentEquals(stock, draftBin.readBytes())
+    }
+
+    private fun SkikoComposeUiTest.isPicked(bar: Int) =
+        onAllNodes(hasTestTag("pressure-sensors-$bar-bar") and isSelected()).fetchSemanticsNodes().isNotEmpty()
 }
