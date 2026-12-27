@@ -134,7 +134,10 @@ class RangeFirstWriteTest {
         listOf("ignition-load", "lambda-target-load", "fuel-mass-rpm").forEach { range.setTicked(it, false) }
         val ignition = typeRow("ignition-load")
         range.setTop("lambda-target-load", "300")
-        typeRow("fuel-mass-load")
+        // Below what the log reaches, so once it is written there is something to propose again.
+        range.setTop("fuel-mass-load", "420")
+        await("the lower top is taken") { state -> state.rows.first { it.id == "fuel-mass-load" }.newTop == 420.0 }
+        val mass = typeRow("fuel-mass-load")
         val oldTop = row("fuel-mass-load").fileTop!!
 
         ask()
@@ -146,10 +149,11 @@ class RangeFirstWriteTest {
         assertFalse(row("fuel-mass-rpm").ticked, "rpm stays unticked")
         assertEquals(300.0, row("lambda-target-load").newTop)
         assertEquals(ignition, select("ignition-load").breakpoints.first().new)
-        // The axis that was written holds what was typed: nothing is left to write for it.
-        val written = select("fuel-mass-load")
-        assertEquals(written.breakpoints.first().old, written.breakpoints.first().new)
-        assertNull(row("fuel-mass-load").newTop)
+        // The axis that was written holds what was typed, and what was typed for it is gone: the log is proposed for.
+        val written = select("fuel-mass-load").breakpoints.first()
+        assertEquals(mass, written.old)
+        assertTrue(written.new.last() > 420.0, "proposed: ${written.new}")
+        assertTrue(row("fuel-mass-load").ticked)
     }
 
     @Test
