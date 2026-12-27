@@ -95,6 +95,30 @@ class BoostRequestWriteScreenTest {
         }
 
     @Test
+    fun `MED9 writes LDXRN and its KFLDHBN, and has no knock limit to move`() =
+        onBoostRequest(
+            EcuPlatform.MED9,
+            File("binaries/med9/1K0907115S_STOCK.bin"),
+            File("binaries/med9/1K0907115S.xdf"),
+        ) { draft ->
+            val before = draft.readBytes()
+            onNodeWithText("LDRXNZK is not in this definition").assertExists()
+            editCell("plsol-ldrxn-cell-0-7", "150")
+            onNodeWithTag("plsol-ceiling-root").performScrollTo()
+            editCell("plsol-ceiling-cell-0-1", "2")
+
+            clickBandWrite("plsol-write-band")
+            confirm()
+
+            val bytes = draft.readBytes()
+            // 150 % is raw 6400, most significant byte first, in the eighth cell of LDXRN.
+            assertContentEquals(byteArrayOf(0x19, 0x00), bytes.copyOfRange(0x1CF338, 0x1CF33A))
+            // 2.0 is raw 128: coldest intake temperature, second engine speed.
+            assertEquals(128.toByte(), bytes[0x1CF2C9])
+            assertContentEquals(before.copyOfRange(0x1CF32A, 0x1CF338), bytes.copyOfRange(0x1CF32A, 0x1CF338))
+        }
+
+    @Test
     fun `typing back what the file gives writes nothing`() =
         onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { _ ->
             click("plsol-unit-mbar")
