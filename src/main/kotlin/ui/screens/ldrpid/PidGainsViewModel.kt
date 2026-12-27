@@ -102,8 +102,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         synchronized(stateLock) { readCalibrationLocked() }
         viewModelScope.launch {
             session.calibration.state.collectLatest {
-                synchronized(stateLock) { readCalibrationLocked() }
-                loadIfStale()
+                val keepEdits = synchronized(stateLock) { readCalibrationLocked() }
+                loadIfStale(keepEdits)
             }
         }
     }
@@ -183,7 +183,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         viewModelScope.cancel()
     }
 
-    private fun readCalibrationLocked() {
+    private fun readCalibrationLocked(): Boolean {
         val cal = session.calibration.state.value
         val slots = mapOf(
             PidGain.KFLDRQ0 to CalibrationMapSlot.KFLDRQ0,
@@ -195,8 +195,20 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         val kfldimx = session.calibration.findMap(CalibrationMapSlot.KFLDIMX)
         val next = BoostCalibrationIdentity.of(cal, listOf(kfldrl, kfldimx) + PidGain.entries.map { maps[it] })
         val previous = identity
-        if (next == previous) return
+        if (next == previous) return false
         identity = next
+        val continuesEditor = previous != null && previous.bin != next.bin && previous.maps == next.maps &&
+            previous.sameEditorSources(next, cal.firstDraftWrite)
+        if (continuesEditor) {
+            if (loadJob?.isActive == true) {
+                loadRun.incrementAndGet()
+                loadJob?.cancel()
+                loadedKey = null
+            } else {
+                loadedKey = loadedKey?.takeIf { it.second == previous }?.copy(second = next)
+            }
+            return true
+        }
         // The choice was made about these maps of this file; KFLDRL and KFLDIMX lead the list.
         if (previous != null && (previous.maps.take(2) != next.maps.take(2) || !previous.sameSources(next))) {
             kfldimxAxisChoice = 0
@@ -219,9 +231,10 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 pendingWrite = null
             )
         }
+        return false
     }
 
-    private fun loadIfStale() {
+    private fun loadIfStale(keepEdits: Boolean = false) {
         synchronized(stateLock) {
             val key = Triple(logSignature, identity, kfldimxAxisChoice)
             if (key == loadedKey) return
@@ -230,7 +243,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             loadJob?.cancel()
             _uiState.update {
                 it.copy(
-                    optimization = null, edited = emptyMap(), tracking = emptyList(), showProgress = false,
+                    optimization = null, edited = if (keepEdits) it.edited else emptyMap(), tracking = emptyList(), showProgress = false,
                     loadError = null, pendingWrite = null
                 )
             }

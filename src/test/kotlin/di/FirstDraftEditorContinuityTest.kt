@@ -27,6 +27,7 @@ import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
 import ui.screens.fueling.FuelingViewModel
 import ui.screens.intaketemp.IntakeTempViewModel
+import ui.screens.kfmiop.KfmiopAxisConvention
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
@@ -36,6 +37,7 @@ import ui.screens.ldrpid.PidGain
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.openloop.OpenLoopViewModel
+import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
 import java.io.Closeable
@@ -95,6 +97,29 @@ class FirstDraftEditorContinuityTest {
         vm.updateEditedYAxis(arrayOf(axis))
         observe(axis.toList()) { runBlocking { session.sharedAxes.kfmiopEditedYAxis.first()?.toList() } }
     }
+
+    @Test
+    fun `Torque and Timing offers the same proposal and repeat write after writing KFMIOP`() =
+        compare(write = Editor::writeKfmiop) {
+            val vm = torqueTiming
+            vm.updateDesiredMaxMapPressure("3500")
+            vm.updateDesiredMaxBoostPressure("1800")
+            assertTrue(vm.uiState.value.batchSummary.canWrite)
+            val written = {
+                val state = vm.uiState.value
+                val file = assertNotNull(session.calibration.state.value.binFile)
+                val page = state.kfmiopState
+                val proposal = assertNotNull(page.publishedKfmiop)
+                val definition = assertNotNull(page.kfmiopPair).first
+                val stored = KfmiopAxisConvention.denormalize(proposal, page.storedRpmOnX)
+                val changedCells = session.binWriter.changedCellCount(file, definition, stored).getOrThrow()
+                vm.requestWrite()
+                val repeat = vm.uiState.value.pendingWrite?.plan?.buildBatch()
+                vm.dismissWrite()
+                listOf(proposal, page.kfmirl.output, changedCells, state.batchSummary, state.writeOutcome, repeat)
+            }
+            written
+        }
 
     @Test
     fun `Torque and Timing has the same KFZW switch edit after KRKTE writes`() = compare {
@@ -257,6 +282,7 @@ class FirstDraftEditorContinuityTest {
 
     private class Editor(val scope: Scope, val context: CarContext) : Closeable {
         val session = scope.get<CarSession> { parametersOf(context) }
+        val torqueTiming by lazy { viewModel<TorqueTimingViewModel>() }
         private val models = mutableListOf<Closeable>()
 
         inline fun <reified T : Closeable> viewModel(): T = scope.get<T> { parametersOf(context) }.also(models::add)
@@ -285,6 +311,14 @@ class FirstDraftEditorContinuityTest {
             vm.updateTargetTeminText("0.55")
             vm.requestTeminWrite()
             return vm.confirmWrite()
+        }
+
+        fun writeKfmiop(): BinWriteOutcome? {
+            torqueTiming.requestWrite()
+            assertTrue(assertNotNull(torqueTiming.uiState.value.pendingWrite).plan.buildBatch().any { (definition, _) ->
+                definition.tableName == "KFMIOP"
+            })
+            return torqueTiming.confirmWrite()
         }
 
         fun writePortInjector(): BinWriteOutcome {
