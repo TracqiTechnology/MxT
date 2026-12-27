@@ -1,0 +1,174 @@
+package replay
+
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.test.ExperimentalTestApi
+import data.logs.ImportResult
+import data.model.EcuPlatform
+import data.project.draft.Draft
+import di.rememberLdrpidViewModel
+import domain.port.BinWriteOutcome
+import support.PrivateTestData
+import support.RequiresPrivateTestData
+import support.runReplayUiTest
+import ui.screens.ldrpid.LdrpidViewModel
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+@RequiresPrivateTestData
+class Med17FixedDutyReplayTest : ReplayTestBase() {
+    /**
+     * The 404E and 404H XDFs subtract 0x980000 from the embedded table addresses below.
+     * Duty words are little-endian at 0.005% per count; KLDLUL pressure words are little-endian at 0.078125 hPa per count.
+     */
+    private data class Layout(
+        val box: String,
+        val duty: IntRange,
+        val cut: IntRange,
+        val nonPositiveCutColumns: Int,
+        val lowLift: IntRange? = null
+    )
+
+    @Test
+    fun `404E batches the held duty and raised cut then finishes with all five maps`() =
+        sweep(Layout("404E", 0x4D7B8 until 0x4D8F8, 0x3E24A until 0x3E25A, 6))
+
+    @Test
+    fun `404H runs with both lift tables and restores low lift when it finishes`() =
+        sweep(Layout("404H", 0x550A4 until 0x55224, 0x45E12 until 0x45E22, 4, 0x55224 until 0x553A4))
+
+    private fun sweep(layout: Layout) {
+        val stock = PrivateTestData.file("example/med17/${layout.box}/MED17_1_62_STOCK.bin")
+        val tune = loadTune(
+            platform = EcuPlatform.MED17,
+            xdfSource = PrivateTestData.file("example/med17/${layout.box}/${layout.box}_normal.xdf"),
+            binSource = stock,
+            profileResource = "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json",
+            xdfReady = { it.isNotEmpty() },
+            mapsReady = { it.isNotEmpty() }
+        )
+        val original = tune.binFile.readBytes()
+        val fixture = tune.fixture
+        val car = requireNotNull(draftCar).car
+        lateinit var vm: LdrpidViewModel
+        runReplayUiTest {
+            setFixtureContent {
+                val scoped = rememberLdrpidViewModel()
+                SideEffect { vm = scoped }
+            }
+
+            fun awaitReady(draft: Draft, reach: Int) {
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    val state = vm.uiState.value
+                    !state.showProgress && !state.fixedDutyLoading && state.fixedDuty?.revision == draft.number &&
+                        state.fixedDuty?.draft == true && state.sweep.reach == reach
+                }
+            }
+
+            fun importHeld(revision: Int, boost: Int, duty: Double): File {
+                val log = File(fixture.root, "held-$revision.csv").apply {
+                    writeText(buildString {
+                        appendLine("DS1 firmware:test,MED17")
+                        appendLine("Time(s),Engine speed(nmot_w) (1/min),Throttle(wdkba) (%),Baro(pu_w) (hPa),WGDC(tvldste_w) (%),Manifold abs press(psrg_w) (hPa),Requested pressure(pvds_w) (hPa)")
+                        listOf(2000, 3000, 4000).forEachIndexed { row, rpm ->
+                            repeat(4) { line -> appendLine("${row * 4 + line},$rpm,95,1000,$duty,$boost,1000") }
+                        }
+                    })
+                }
+                val imported = fixture.logLibrary.import(requireNotNull(fixture.openCar), revision, listOf(log)).single()
+                return assertIs<ImportResult.Imported>(imported).log.file
+            }
+
+            fun writeRun(duty: Int) {
+                runOnIdle {
+                    val target = fixture.binWriter.resolveWriteTarget()
+                    vm.requestRunWrite(target, duty)
+                    assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
+                    assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite(target))
+                }
+            }
+
+            awaitReady(requireNotNull(fixture.drafts.current.value), -1)
+            writeRun(0)
+            assertRun(layout, original, tune.binFile.readBytes(), 0, 0)
+            fixture.drafts.finish(car, "Baseline")
+            val baseline = importHeld(1, 1800, 1.2)
+            val second = fixture.drafts.create(car, fromParent = 1)
+            runOnIdle { vm.onToolLogsChanged("baseline", listOf(baseline), "Baseline", true, mapOf(baseline to 1), setOf(1)) }
+            awaitReady(second, 0)
+            writeRun(10)
+            // One measured duty: predicted 800 hPa above ambient. The request is ambient, so
+            // 800 + 150 = 950 hPa, exactly 12160 counts. 10% at 0.005%/count is 2000.
+            assertRun(layout, original, second.binFile.readBytes(), 2000, 12160)
+            fixture.drafts.finish(car, "Ten percent")
+            val ten = importHeld(2, 1850, 10.0)
+            val final = fixture.drafts.create(car, fromParent = 2)
+            val beforeFinish = final.binFile.readBytes()
+            runOnIdle {
+                vm.onToolLogsChanged("sweep", listOf(baseline, ten), "Sweep", true, mapOf(baseline to 1, ten to 2), setOf(1, 2))
+            }
+            awaitReady(final, 10)
+
+            val parentBin = fixture.store.revisionBin(car.id, 1)
+            val savedParent = parentBin.readBytes()
+            try {
+                assertTrue(parentBin.delete(), "Cannot remove the test copy of Rev. 1")
+                runOnIdle {
+                    val target = fixture.binWriter.resolveWriteTarget()
+                    vm.requestRunWrite(target, 20)
+                    val run = assertIs<BinWriteOutcome.Error>(vm.uiState.value.writeOutcome)
+                    assertTrue(run.message.contains("Rev. 1"), run.message)
+                    vm.requestFinishingWrite(target)
+                    val finish = assertIs<BinWriteOutcome.Error>(vm.uiState.value.writeOutcome)
+                    assertTrue(finish.message.contains("Rev. 1"), finish.message)
+                }
+                assertContentEquals(beforeFinish, final.binFile.readBytes())
+            } finally {
+                parentBin.writeBytes(savedParent)
+            }
+
+            runOnIdle {
+                vm.useTheseLogs()
+                val target = fixture.binWriter.resolveWriteTarget()
+                vm.requestFinishingWrite(target)
+                val question = assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
+                val names = if (layout.lowLift == null) listOf("KFDPVDPU", "KFLDRL", "KFLDIMX", "KLDLUL", "KFTVLDREW")
+                    else listOf("KFDPVDPU", "KFLDRL", "KFLDRLAVS", "KFLDIMX", "KLDLUL", "KFTVLDREW")
+                assertEquals(names, question.names)
+                assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite(target))
+            }
+            val finalBytes = final.binFile.readBytes()
+            // For the 1800 hPa measured base, KLDLUL is 1300 hPa up to zero on the deviation axis and
+            // 350 hPa above zero. The linked x axes at 0x3E23A (404E) and 0x45E02 (404H)
+            // have six and four non-positive breakpoints respectively, at 0.078125 hPa/count.
+            val expectedCut = ByteArray(16) { offset ->
+                val word = if (offset / 2 < layout.nonPositiveCutColumns) 16640 else 4480
+                (word shr (offset % 2 * 8)).toByte()
+            }
+            assertContentEquals(expectedCut, finalBytes.copyOfRange(layout.cut.first, layout.cut.last + 1))
+            layout.lowLift?.let { cells ->
+                assertContentEquals(original.copyOfRange(cells.first, cells.last + 1), finalBytes.copyOfRange(cells.first, cells.last + 1))
+            }
+        }
+        assertContentEquals(stock.readBytes(), requireNotNull(draftCar).r0.readBytes())
+    }
+
+    private fun assertRun(layout: Layout, original: ByteArray, actual: ByteArray, dutyWord: Int, minCutWord: Int) {
+        val expected = original.copyOf()
+        for (range in listOfNotNull(layout.duty, layout.lowLift)) {
+            for (offset in range) expected[offset] = (dutyWord shr ((offset - range.first) % 2 * 8)).toByte()
+        }
+        for (offset in layout.cut step 2) {
+            val word = (original[offset].toInt() and 255) or ((original[offset + 1].toInt() and 255) shl 8)
+            val raised = maxOf(minCutWord, word)
+            expected[offset] = raised.toByte()
+            expected[offset + 1] = (raised shr 8).toByte()
+        }
+        assertContentEquals(expected, actual, "${layout.box} run BIN")
+    }
+}
