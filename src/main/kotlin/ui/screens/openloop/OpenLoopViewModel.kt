@@ -48,6 +48,7 @@ import ui.screens.fueling.LOGS_BEING_READ
 import ui.screens.fueling.FILE_HOUSING_UNKNOWN
 import ui.screens.fueling.MafHousingUiState
 import ui.screens.fueling.MlhfmHousing
+import ui.screens.fueling.MlhfmWrites
 import java.io.Closeable
 import java.io.File
 
@@ -277,7 +278,8 @@ object OpenLoopUiMapper {
  * child coroutines of [CarSession.scope] and cancel automatically on car close/switch.
  */
 class OpenLoopViewModel(
-    private val session: CarSession
+    private val session: CarSession,
+    writes: MlhfmWrites = MlhfmWrites()
 ) : Closeable {
     private val viewModelScope = CoroutineScope(
         SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default
@@ -294,7 +296,7 @@ class OpenLoopViewModel(
     private val filterTick = MutableStateFlow(0)
     private val matcher = OpenLoopLogMatcher()
     private var calculationJob: Job? = null
-    private val mafHousing = MlhfmHousing(session)
+    private val mafHousing = MlhfmHousing(session, writes)
     /** The file's and the car's housing the curve choice and its edits were made for. */
     private var housingPair: Pair<Double?, Double?>? = null
     private var me7LoadJob: Job? = null

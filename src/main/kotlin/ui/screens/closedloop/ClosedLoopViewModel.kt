@@ -39,6 +39,7 @@ import ui.screens.fueling.FILE_HOUSING_UNKNOWN
 import ui.screens.fueling.LOGS_BEING_READ
 import ui.screens.fueling.MafHousingUiState
 import ui.screens.fueling.MlhfmHousing
+import ui.screens.fueling.MlhfmWrites
 import java.io.Closeable
 import java.io.File
 
@@ -166,7 +167,8 @@ object ClosedLoopUiMapper {
  * automatically cancelled when the car closes or switches — eliminating stale-emit races.
  */
 class ClosedLoopViewModel(
-    private val session: CarSession
+    private val session: CarSession,
+    writes: MlhfmWrites = MlhfmWrites()
 ) : Closeable {
     private val viewModelScope = CoroutineScope(
         SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default
@@ -184,7 +186,7 @@ class ClosedLoopViewModel(
     private var correctionJob: Job? = null
     private var logLoadJob: Job? = null
     private var lastToolSignature: String? = null
-    private val mafHousing = MlhfmHousing(session)
+    private val mafHousing = MlhfmHousing(session, writes)
     /** The file's and the car's housing the curve choice and its edits were made for. */
     private var housingPair: Pair<Double?, Double?>? = null
 

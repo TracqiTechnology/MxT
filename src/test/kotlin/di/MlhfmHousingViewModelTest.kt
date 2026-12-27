@@ -75,6 +75,8 @@ class MlhfmHousingViewModelTest {
         val gateway: FakeBinWriteGateway,
         val logs: FakeLogSessionRepository,
         val openLoop: () -> OpenLoopViewModel,
+        /** Closed Loop as the app builds it again after the page was left. */
+        val reopenClosedLoop: () -> ClosedLoopViewModel,
     ) {
         /** The flows of each MLHFM write the gateway took. */
         fun written() = gateway.writtenSingles.map { write -> write.second.zAxis.map { it[0] } }
@@ -117,9 +119,15 @@ class MlhfmHousingViewModelTest {
         try {
             val context = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(app.koin, context, "cl-housing")
-            Session(scope.get { parametersOf(context) }, calibration, settings, gateway, logsRepo) {
-                scope.get { parametersOf(context) }
-            }.block()
+            Session(
+                vm = scope.get { parametersOf(context) },
+                calibration = calibration,
+                settings = settings,
+                gateway = gateway,
+                logs = logsRepo,
+                openLoop = { scope.get { parametersOf(context) } },
+                reopenClosedLoop = { scope.get { parametersOf(context) } },
+            ).block()
             scope.close()
         } finally {
             app.close()
@@ -617,6 +625,29 @@ class MlhfmHousingViewModelTest {
             assertEquals("Reading the logs", open.refusal)
             advanceUntilIdle()
             assertFlows({ 118.8 * (it + 1) }, open.effective?.flows(), "Open Loop after the reread")
+        }
+    }
+
+    @Test
+    fun `a page left during the reread keeps the write it is waiting for`() = runTest {
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0) {
+            vm.writeMlhfmToDraft()
+            // Gone to Setup to clear the car's housing, before the calibration has even heard of the write.
+            vm.close()
+            settings.updateHardware { it.copy(mafHousingMm = null) }
+            val back = reopenClosedLoop()
+            advanceUntilIdle()
+
+            assertEquals("Reading the BIN…", back.uiState.value.writeRefusal)
+            back.writeMlhfmToDraft()
+            assertEquals(1, written().size)
+
+            writeLanded()
+            readAgain(gateway.writtenSingles.single().second)
+            advanceUntilIdle()
+
+            assertEquals(90.0, savedFor(onNinety))
+            assertNull(back.uiState.value.writeRefusal)
         }
     }
 

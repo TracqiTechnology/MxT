@@ -158,46 +158,51 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
         lateinit var written: ByteArray
 
         app(FakeFileChooser()) {
-            openSection("Setup")
-            waitForTag("setup-maf-housing")
-            pick("setup-maf-housing", "70 mm")
-            closedLoop()
-            waitForTag("maf-housing")
-            pick("maf-housing-in-file", "Stock 62 mm")
-            awaitCell("calculated", 176.229)
+            // Released on a failure too: closing the fixture waits for the held work.
+            try {
+                openSection("Setup")
+                waitForTag("setup-maf-housing")
+                pick("setup-maf-housing", "70 mm")
+                closedLoop()
+                waitForTag("maf-housing")
+                pick("maf-housing-in-file", "Stock 62 mm")
+                awaitCell("calculated", 176.229)
 
-            assertTrue(isBandWriteEnabled("cl-write-band"))
-            clickFuelingBandWrite("cl-write-band")
-            waitForTag("cl-write-confirm-yes")
-            gate.holdOnly {
-                onNodeWithTag("cl-write-confirm-yes").performClick()
-                waitForIdle()
+                assertTrue(isBandWriteEnabled("cl-write-band"))
+                clickFuelingBandWrite("cl-write-band")
+                waitForTag("cl-write-confirm-yes")
+                gate.holdOnly {
+                    onNodeWithTag("cl-write-confirm-yes").performClick()
+                    waitForIdle()
+                }
+                written = draftBin.readBytes()
+                assertContentEquals(byteArrayOf(0xc1.toByte(), 0x0b), written.copyOfRange(row128, row128 + 2))
+                awaitRefusal("cl-write-band", "Reading the BIN…")
+
+                openSection("Setup")
+                waitForTag("setup-maf-housing")
+                pick("setup-maf-housing", "Unspecified")
+                closedLoop()
+                awaitRefusal("cl-write-band", "Reading the BIN…")
+                openStep(CalibrationStepId.OPEN_LOOP)
+                awaitRefusal("ol-write-band", "Reading the BIN…")
+
+                openSection("Setup")
+                waitForTag("setup-maf-housing")
+                pick("setup-maf-housing", "82 mm")
+                closedLoop()
+                awaitRefusal("cl-write-band", "Reading the BIN…")
+                assertContentEquals(written, draftBin.readBytes(), "Nothing more was written")
+
+                gate.release()
+                gate.awaitQuiescent()
+                // The curve read is the 70 mm one, 176.125 at row 128; for 82 mm it is that × (82/70)².
+                awaitCell("original", 176.125)
+                awaitCell("calculated", 176.125 * 6724.0 / 4900.0)
+                assertTrue(isBandWriteEnabled("cl-write-band"))
+            } finally {
+                gate.release()
             }
-            written = draftBin.readBytes()
-            assertContentEquals(byteArrayOf(0xc1.toByte(), 0x0b), written.copyOfRange(row128, row128 + 2))
-            awaitRefusal("cl-write-band", "Reading the BIN…")
-
-            openSection("Setup")
-            waitForTag("setup-maf-housing")
-            pick("setup-maf-housing", "Unspecified")
-            closedLoop()
-            awaitRefusal("cl-write-band", "Reading the BIN…")
-            openStep(CalibrationStepId.OPEN_LOOP)
-            awaitRefusal("ol-write-band", "Reading the BIN…")
-
-            openSection("Setup")
-            waitForTag("setup-maf-housing")
-            pick("setup-maf-housing", "76 mm")
-            closedLoop()
-            awaitRefusal("cl-write-band", "Reading the BIN…")
-            assertContentEquals(written, draftBin.readBytes(), "Nothing more was written")
-
-            gate.release()
-            gate.awaitQuiescent()
-            // The curve read is the 70 mm one, 176.125 at row 128; for 76 mm it is that × (76/70)².
-            awaitCell("original", 176.125)
-            awaitCell("calculated", 176.125 * 5776.0 / 4900.0)
-            assertTrue(isBandWriteEnabled("cl-write-band"))
         }
         assertContentEquals(written, draftBin.readBytes())
     }

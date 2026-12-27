@@ -49,41 +49,53 @@ internal const val LOGS_BEING_READ = "Reading the logs"
  */
 internal class OwnReadBack(val correction: Any?, val edit: Map3d?)
 
+/** A write to MLHFM: what was submitted, and the housings it was made for. */
+internal class SubmittedMlhfm(
+    val commit: Long,
+    val definition: TableDefinition,
+    val curve: Map3d,
+    /** The curve the BIN held, which [inFileMm] is about. */
+    val fileKey: String?,
+    val inFileMm: Double?,
+    val onCarMm: Double?,
+    /** The computed log correction [curve] was taken from; null for a starting curve. */
+    val correction: Any?,
+    val edit: Map3d?,
+) {
+    /** The BIN has been read since, and the housing of the curve written dealt with. */
+    var recorded = false
+}
+
+/** A written curve whose housing the car could not keep. */
+internal class UnsavedHousing(val key: String, val diameterMm: Double, val message: String)
+
+/**
+ * What Closed Loop and Open Loop have written to MLHFM. It stays with the open car: a page left while its write is
+ * read back, for Setup say, must still know of it when it is built again.
+ */
+class MlhfmWrites {
+    internal var last: SubmittedMlhfm? = null
+    internal var unsaved: UnsavedHousing? = null
+    internal var error: String? = null
+}
+
 /**
  * Which housing each MLHFM curve of the car was made for, as Closed Loop and Open Loop use it. A curve is scaled
  * only while the file's and the car's housings are both said and differ, and a curve written for the car's housing
  * is saved as that, so it is never scaled a second time.
  */
-internal class MlhfmHousing(private val session: CarSession) {
-    /** A write that has not been seen in the BIN yet: what was submitted, and the housings it was made for. */
-    private data class Submitted(
-        val commit: Long,
-        val definition: TableDefinition,
-        val curve: Map3d,
-        /** The curve the BIN held, which [inFileMm] is about. */
-        val fileKey: String?,
-        val inFileMm: Double?,
-        val onCarMm: Double?,
-        /** The computed log correction [curve] was taken from; null for a starting curve. */
-        val correction: Any?,
-        val edit: Map3d?,
-    )
-
-    /** A written curve whose housing the car could not keep. */
-    private data class Unsaved(val key: String, val diameterMm: Double, val message: String)
-
-    private var submitted: Submitted? = null
-    private var unsaved: Unsaved? = null
-    private var error: String? = null
+internal class MlhfmHousing(private val session: CarSession, private val writes: MlhfmWrites) {
+    /** The written commit whose reread this page has been told about. */
+    private var seenCommit: Long? = null
 
     fun state(curve: Pair<TableDefinition, Map3d>?): MafHousingUiState {
         val key = curve?.let(::keyOf)
-        val lost = unsaved?.takeIf { it.key == key }
+        val lost = writes.unsaved?.takeIf { it.key == key }
         return MafHousingUiState(
             options = session.ecuModule.workflow.mafHousings,
             inFileMm = key?.let { session.settings.mlhfmHousingByCurve.value[it] },
             onCarMm = session.settings.hardware.value.mafHousingMm,
-            error = lost?.message ?: error,
+            error = lost?.message ?: writes.error,
             canRetry = lost != null,
             curveKey = key,
         )
@@ -103,13 +115,13 @@ internal class MlhfmHousing(private val session: CarSession) {
     }
 
     /**
-     * A write is on its way to the BIN and not read back yet, so the page's curve is the old one. That holds for this
-     * page's own write whatever the car is said to have since, and for any write while a housing is said.
+     * A write is on its way to the BIN and not read back yet, so the page's curve is the old one. That holds for a
+     * write of MLHFM whatever the car is said to have since, and for any write while a housing is said.
      */
     fun rereadPending(housing: MafHousingUiState): Boolean {
         val calibration = session.calibration.state.value
-        val ownUnread = submitted?.let { calibration.readCommit < it.commit } == true
-        return ownUnread || (housing.anySaid && calibration.isRereadPending)
+        val curveUnread = writes.last?.let { calibration.readCommit < it.commit } == true
+        return curveUnread || (housing.anySaid && calibration.isRereadPending)
     }
 
     /**
@@ -126,12 +138,12 @@ internal class MlhfmHousing(private val session: CarSession) {
         succeeded: (T) -> Boolean,
         write: () -> T,
     ): T {
-        val previous = submitted
+        val previous = writes.last
         val onCar = session.settings.hardware.value.mafHousingMm
         val inFile = housing.curveKey?.let { session.settings.mlhfmHousingByCurve.value[it] }
         // A car with neither housing said has nothing to keep track of.
         if (onCar != null || inFile != null) {
-            submitted = Submitted(
+            writes.last = SubmittedMlhfm(
                 session.binWriter.commitCount.value + 1, definition, curve, housing.curveKey, inFile, onCar,
                 correction, edit,
             )
@@ -140,19 +152,21 @@ internal class MlhfmHousing(private val session: CarSession) {
         try {
             return write().also { done = succeeded(it) }
         } finally {
-            if (!done) submitted = previous
+            if (!done) writes.last = previous
         }
     }
 
     /**
-     * Looks at a BIN read again after this page's write, and saves the housing of the curve written. Null when [after]
-     * is not that reread.
+     * Looks at a BIN read again after a write of MLHFM, and saves the housing of the curve written, once. Null when
+     * this page has been told of that reread before, or [after] is not it.
      */
     fun noteReadBack(after: Pair<TableDefinition, Map3d>?): OwnReadBack? {
-        val written = submitted ?: return null
+        val written = writes.last?.takeIf { it.commit != seenCommit } ?: return null
         val calibration = session.calibration.state.value
         if (calibration.isRereadPending || calibration.isReading || calibration.readCommit < written.commit) return null
-        submitted = null
+        seenCommit = written.commit
+        val record = !written.recorded
+        written.recorded = true
         val curve = after?.takeIf {
             it.first.tableName == written.definition.tableName && it.first.zAxis.address == written.definition.zAxis.address
         }
@@ -163,12 +177,12 @@ internal class MlhfmHousing(private val session: CarSession) {
         // Asked before the written curve's own housing is saved below.
         val sameHousings = session.settings.hardware.value.mafHousingMm == written.onCarMm &&
             written.fileKey?.let { session.settings.mlhfmHousingByCurve.value[it] } == written.inFileMm
-        written.onCarMm?.let { onCar ->
+        written.onCarMm?.takeIf { record }?.let { onCar ->
             val key = keyOf(curve)
             when (val saved = session.settings.mlhfmHousingByCurve.value[key]) {
                 null -> keep(key, onCar)
                 onCar -> Unit
-                else -> error = "This curve is already saved as ${state(curve).label(saved)}"
+                else -> writes.error = "This curve is already saved as ${state(curve).label(saved)}"
             }
         }
         return if (sameHousings) OwnReadBack(written.correction, written.edit) else OwnReadBack(null, null)
@@ -176,27 +190,27 @@ internal class MlhfmHousing(private val session: CarSession) {
 
     /** Saves the housing of a written curve again. The BIN is not written. */
     fun retry() {
-        unsaved?.let { keep(it.key, it.diameterMm) }
+        writes.unsaved?.let { keep(it.key, it.diameterMm) }
     }
 
     /** The tuner says which housing the file's curve was made for. */
     fun setInFile(curve: Pair<TableDefinition, Map3d>?, mm: Double) {
         if (curve == null) return
-        error = null
+        writes.error = null
         val key = keyOf(curve)
         runCatching { session.settings.recordMlhfmHousing(key, mm) }
-            .onSuccess { if (unsaved?.key == key) unsaved = null }
-            .onFailure { error = "Could not save: ${it.message}" }
+            .onSuccess { if (writes.unsaved?.key == key) writes.unsaved = null }
+            .onFailure { writes.error = "Could not save: ${it.message}" }
     }
 
     fun setOnCar(mm: Double?) {
-        error = session.settings.saveHardware { it.copy(mafHousingMm = mm) }
+        writes.error = session.settings.saveHardware { it.copy(mafHousingMm = mm) }
     }
 
     private fun keep(key: String, mm: Double) {
         runCatching { session.settings.recordMlhfmHousing(key, mm) }
-            .onSuccess { unsaved = null }
-            .onFailure { unsaved = Unsaved(key, mm, "MLHFM was written, but its housing was not saved: ${it.message}") }
+            .onSuccess { writes.unsaved = null }
+            .onFailure { writes.unsaved = UnsavedHousing(key, mm, "MLHFM was written, but its housing was not saved: ${it.message}") }
     }
 
     private fun keyOf(curve: Pair<TableDefinition, Map3d>) = HousingScaling.curveKey(curve.first, curve.second)

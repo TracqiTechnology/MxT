@@ -135,6 +135,7 @@ import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
+import ui.screens.fueling.MlhfmWrites
 import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.plotter.LogPlotterViewModel
@@ -1388,11 +1389,13 @@ fun fakeMxTModule(
                 dispatchers = get()
             )
         }
+        // A written MLHFM waits for its reread with the open car, not with the page that wrote it.
+        scoped { (_: CarContext) -> MlhfmWrites() }
         factory { (carContext: CarContext) ->
-            ClosedLoopViewModel(session = get { parametersOf(carContext) })
+            ClosedLoopViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
-            OpenLoopViewModel(session = get { parametersOf(carContext) })
+            OpenLoopViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
             FuelTrimViewModel(session = get { parametersOf(carContext) })
