@@ -119,6 +119,9 @@ runs all of them when it can't tell. See the list with `skyhook affected`.
 - The BIN sweep in `real-files.yml` runs only when the change reaches it.
 - A later push to the same pull request leaves out what already passed and
   nothing has changed for.
+- A test process in which no test starts or ends for 30 minutes is ended by
+  `support.HangGuard`. The log then has a line with `HANG:`, the test and the
+  stack of every thread.
 
 ## Installed customer workflows
 
