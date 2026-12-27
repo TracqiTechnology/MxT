@@ -362,7 +362,9 @@ class FuelTrimViewModel(
                         val wotExcluded = FuelTrimUiMapper.wotExcludedCount(diagResult)
                         lastWotExcludedCount = wotExcluded
                         val switchDetection = FuelTrimAnalyzer.detectActiveMapSwitchDetailed(outcome.mergedData)
-                        _uiState.update { state ->
+                        // One publish: the log and the map switch it selects are never shown apart.
+                        rebuildDerivedState { state ->
+                            ensureActive() // A newer load may have started while this one waited for its turn.
                             state.copy(
                                 loadedLogData = outcome.mergedData,
                                 trimResult = analyzed,
@@ -378,7 +380,6 @@ class FuelTrimViewModel(
                                 showProgress = false
                             )
                         }
-                        rebuildDerivedState()
                     }
                     is FuelTrimLogOutcome.Failed -> {
                         ensureActive()

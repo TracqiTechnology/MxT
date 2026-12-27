@@ -14,6 +14,7 @@ import domain.port.FuelTrimLogOutcome
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -21,6 +22,7 @@ import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
+import ui.screens.fueltrim.FuelTrimUiState
 import ui.screens.fueltrim.FuelTrimViewModel
 import java.io.File
 import kotlin.test.assertEquals
@@ -289,6 +291,51 @@ class FuelTrimViewModelTest {
             advanceUntilIdle()
 
             assertEquals(1, vm.uiState.value.selectedSwitch)
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `a loaded log is never shown with the map switch of the one before it`(@TempDir tmp: File) = runTest {
+        val r1Bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(32)) }
+        val tables = listOf(
+            syntheticRkwTable("Rel fuel mass fac inj type corr HO1 Gasoline 0", "InjSys_RelMCorHom1_MAP Gasoline 0 rl_w(%) vs nmot_w(1/min) = --"),
+            syntheticRkwTable("Rel fuel mass fac inj type corr HO1 Gasoline 1", "InjSys_RelMCorHom1_MAP Gasoline 1 rl_w(%) vs nmot_w(1/min) = --"),
+        )
+        val cal = FakeCalibrationRepository(CalibrationState(tables = tables, binFile = r1Bin, mapSource = r1Bin))
+        cal.assignSlot(CalibrationMapSlot.RKW, tables.first())
+        cal.revisionBins["car-1" to 0] = r1Bin
+        cal.binTables[r1Bin] = tables
+        val target = WriteTarget.ToDraft(Draft("car-1", 1, 0, r1Bin, java.time.Instant.EPOCH))
+        fun logOnSwitch(index: Double) = FuelTrimLogOutcome.Loaded(
+            syntheticMed17Logs() + (Header.MAP_SWITCH_HEADER to List(25) { index }), loadedCount = 1, skipped = emptyList()
+        )
+        val logsRepo = FakeLogSessionRepository().apply { nextFuelTrimOutcome = logOnSwitch(0.0) }
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, FakeBinWriteGateway(target), FakeCarSettingsRepository()) { logsRepo })
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ft-switch-with-log")
+            val vm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
+            vm.syncToolContext("car-1", "a", listOf(File(tmp, "a.csv")), setOf(0), hasLogs = true, writeTarget = target)
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.selectedSwitch, "premise: the first log ran on switch 0")
+
+            // Every state the page could draw, not only the last one.
+            val shown = mutableListOf<FuelTrimUiState>()
+            val watching = launch(Dispatchers.Unconfined) { vm.uiState.collect { shown += it } }
+            logsRepo.nextFuelTrimOutcome = logOnSwitch(1.0)
+            vm.syncToolContext("car-1", "b", listOf(File(tmp, "b.csv")), setOf(0), hasLogs = true, writeTarget = target)
+            advanceUntilIdle()
+            watching.cancel()
+
+            val withSecondLog = shown.filter { it.mapSwitchDetection?.index == 1 }
+            assertTrue(withSecondLog.isNotEmpty(), "premise: the second log was shown")
+            assertEquals(listOf(1), withSecondLog.map { it.selectedSwitch }.distinct(), "map switch shown with the second log")
             vm.close()
             scope.close()
         } finally {
