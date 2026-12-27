@@ -11,6 +11,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -217,6 +218,24 @@ class EngineSpeedReplayTest : ReplayTestBase() {
                 await("the warning", "Temperature axes differ")
                 onNodeWithTag("idle-axes-differ").assertIsDisplayed()
                 save("idle-axes-differ")
+            }
+        }
+    }
+
+    @Test
+    fun `a zero dwell row stays on the page while the page says Torque`() {
+        // Stock with KFTSRL's last row zeroed and FTOMN left as it is.
+        val zeroed = File.createTempFile("zero-row-", ".bin").apply {
+            deleteOnExit()
+            writeBytes(bin.readBytes().apply { fill(0, 0x1A4C4, 0x1A4CE) })
+        }
+        LogsCar.install(EcuPlatform.ME7, zeroed, xdf).use {
+            runReplayUiTest(size = Size(1440f, 1000f), testTimeout = 5.minutes) {
+                showCarApp(FakeFileChooser(), NavigationState())
+                openStep(CalibrationStepId.REV_LIMIT)
+                await("the page's rows", "Overspeed fault at")
+                onNodeWithTag("cut-by-TORQUE").assertIsSelected()
+                onNodeWithTag("dwell-cell-8-0", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
             }
         }
     }
