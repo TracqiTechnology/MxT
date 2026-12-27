@@ -79,7 +79,8 @@ class MapTableTypedCellsTest {
                 typed.performClick().assertIsSelected()
                 val selected = typed.captureToImage().toPixelMap()
                 assertTrue(resemblesEdge(selected[selected.width / 2, 2]))
-                assertEquals(if (dark) Color.White else Color(0xFF15121D), selected[selected.width / 2, 0])
+                // The outermost pixel is the table separator. The next one is the selected border.
+                assertEquals(if (dark) Color.White else Color(0xFF15121D), selected[selected.width / 2, 1])
             }
         }
     }
