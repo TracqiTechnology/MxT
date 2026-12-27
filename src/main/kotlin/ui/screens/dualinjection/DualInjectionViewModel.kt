@@ -7,8 +7,10 @@ import domain.model.pfi.PressureCompensationMode
 import domain.model.presets.FuelPresets
 import ui.components.parseDecimalOrNull
 import kotlin.math.roundToInt
+import kotlin.math.abs
 import kotlin.math.sqrt
 import data.contract.Med17LogFileContract
+import data.project.CarHardware
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
@@ -35,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ui.screens.configuration.saveHardware
 import java.io.Closeable
 import ui.components.writeQuestion
 import java.io.File
@@ -60,6 +63,7 @@ class DualInjectionViewModel(
     private var loadedLogData: Map<Med17LogFileContract.Header, List<Double>>? = null
     private var lastProfileVersion: Int = session.settings.profileVersion.value
     private var loadedSignature: String? = null
+    private var lastInjectors: Pair<Double?, Double?> = injectorsOnCar()
     private var lastBin: File? = session.calibration.state.value.mapSource?.canonicalFile
     private var lastBinIdentity: Pair<File?, Int> =
         session.calibration.state.value.mapSource?.canonicalFile to session.calibration.state.value.tables.size
@@ -104,6 +108,9 @@ class DualInjectionViewModel(
                     projectCalibration(cleaned)
                 }
             }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.hardware.collect { showInjectorsOnCar() }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.profileVersion.collect { ver ->
@@ -982,14 +989,63 @@ class DualInjectionViewModel(
     private fun savePortInjectorSize() {
         val port = _uiState.value.port
         val size = sizeAtReference(port.flowRate, port.ratedPressure, Med17InjectorCalculator.DEFAULT_PFI_REFERENCE_PRESSURE_BAR)
-        if (size != null) saveDualPrefs { it.copy(portInjectorFlowRateCcMin = size) }
+        if (size != null) saveInjectorsOnCar { it.copy(portCcMinAt3Bar = size) }
     }
 
     private fun saveDirectInjectorSize() {
         val direct = _uiState.value.direct
         val size = sizeAtReference(direct.flowRate, direct.ratedPressure, Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR)
-        if (size != null) saveDualPrefs { it.copy(directInjectorFlowRateCcMin = size) }
+        if (size != null) saveInjectorsOnCar { it.copy(directCcMinAt100Bar = size) }
     }
+
+    private fun saveInjectorsOnCar(change: (CarHardware) -> CarHardware) {
+        val error = session.settings.saveHardware(change)
+        _uiState.update { it.copy(hardwareError = error) }
+    }
+
+    private fun injectorsOnCar(): Pair<Double?, Double?> =
+        session.settings.hardware.value.let { it.portCcMinAt3Bar to it.directCcMinAt100Bar }
+
+    /** Shows the car's injectors where they changed. A size typed here keeps the rated pressure it was typed at. */
+    private fun showInjectorsOnCar() {
+        val next = injectorsOnCar()
+        val previous = lastInjectors
+        if (next == previous) return
+        lastInjectors = next
+        val saved = session.settings.loadDualInjectionSettings()
+        val (port, direct) = next
+        _uiState.update { state ->
+            var shown = state
+            if (next.first != previous.first && !sameSize(
+                    sizeAtReference(shown.port.flowRate, shown.port.ratedPressure, Med17InjectorCalculator.DEFAULT_PFI_REFERENCE_PRESSURE_BAR),
+                    port,
+                )
+            ) {
+                shown = shown.copy(
+                    port = shown.port.copy(
+                        flowRate = DualInjectionHelpers.formatCompact(port ?: saved.portInjectorFlowRateCcMin),
+                        ratedPressure = DualInjectionHelpers.formatCompact(Med17InjectorCalculator.DEFAULT_PFI_REFERENCE_PRESSURE_BAR),
+                    ),
+                )
+            }
+            if (next.second != previous.second && !sameSize(
+                    sizeAtReference(shown.direct.flowRate, shown.direct.ratedPressure, Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR),
+                    direct,
+                )
+            ) {
+                shown = shown.copy(
+                    direct = shown.direct.copy(
+                        flowRate = DualInjectionHelpers.formatCompact(direct ?: saved.directInjectorFlowRateCcMin),
+                        ratedPressure = DualInjectionHelpers.formatCompact(Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR),
+                    ),
+                )
+            }
+            projectCalibration(DualInjectionHelpers.recomputeInjectorCalculations(shown))
+        }
+    }
+
+    private fun sameSize(typed: Double?, saved: Double?): Boolean =
+        typed != null && saved != null && abs(typed - saved) <= 1e-9 * saved
 
     /**
      * The flow the injector has at the pressure KRKATE is calibrated at. It is what is saved, so that the page,

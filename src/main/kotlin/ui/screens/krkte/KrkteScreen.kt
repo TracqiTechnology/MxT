@@ -453,6 +453,7 @@ private fun TqFuelInjectorPlate(
                 tooltip = "Static injector flow rate (cc/min). If operating fuel rail pressure differs from the datasheet rated pressure (e.g. 3-bar rated injector on 4-bar ME7 FPR), enable the rail-pressure adjustment below.",
                 onValueChange = { vm.updateFuelInjectorSize(it) },
             )
+            state.hardwareError?.let { Text(it, style = TqTheme.typography.bodySmall, color = tq.bad) }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(

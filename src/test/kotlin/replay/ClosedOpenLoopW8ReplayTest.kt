@@ -250,6 +250,57 @@ class ClosedOpenLoopW8ReplayTest {
         assertTrue(bandHasText(bandTag, "Written successfully"), "$what: expected Written successfully in $bandTag")
     }
 
+    @Test
+    fun `a new MAF housing opens on the starting curve with logs picked, and the band writes the curve chosen`() {
+        ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
+            val log = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
+            motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
+                val stock = s.bytes()
+                val chooser = FakeFileChooser()
+
+                app(chooser) {
+                    openStep(CalibrationStepId.CLOSED_LOOP)
+                    importOnTool(chooser, listOf(log))
+                    awaitLabel("1 log from Rev. 0")
+                    openMlhfmTab("cl-tab-0")
+                    fun pick(picker: String, option: String) {
+                        onNodeWithTag(picker).performScrollTo().performClick()
+                        waitForIdle()
+                        onNodeWithTag("$picker-option-$option").performClick()
+                        waitForIdle()
+                    }
+                    pick("maf-housing-on-car", "70 mm")
+                    pick("maf-housing-in-file", "Stock 62 mm")
+                    assertTrue(waitFor(30_000) { exists("cl-curve-choice-log") }, "the logs offer a second curve")
+
+                    // 305 kg/h at 62 mm is 388.8 kg/h at 70 mm; the logs' trims are no part of it.
+                    fun shownAtTheTop() = tagText("mlhfm-calculated-cell-178-0").toDouble()
+                    assertEquals(305.0 * (70.0 * 70.0) / (62.0 * 62.0), shownAtTheTop(), 0.1)
+                    val starting = shownRows()
+                    onNodeWithTag("cl-curve-choice-log").performScrollTo().performClick()
+                    assertTrue(waitFor(30_000) { shownRows() != starting }, "the log correction of the starting curve")
+                    onNodeWithTag("cl-curve-choice-starting").performScrollTo().performClick()
+                    waitForIdle()
+                    assertEquals(starting, shownRows())
+
+                    clickFuelingBandWrite("cl-write-band")
+                    onNodeWithTag("cl-write-confirm-yes").performClick()
+                    waitForIdle()
+                    val written = s.bytes()
+                    rows.forEach { row ->
+                        val flow = word(stock, row.bin) * 0.125 - 200.0
+                        val scaled = if (flow <= 0.0) flow else flow * (70.0 * 70.0) / (62.0 * 62.0)
+                        val expected = (scaled + 200.0) / 0.125
+                        assertEquals(expected, word(written, row.bin).toDouble(), 1.0, "row ${row.bin}")
+                    }
+                    // Read again, the file's curve is the car's housing's: one curve, corrected by the logs as ever.
+                    assertTrue(waitFor(120_000) { !exists("cl-curve-choice-log") && exists("mlhfm-calculated-cell-178-0") })
+                    assertTrue(tagText("maf-housing-in-file").startsWith("70 mm"), tagText("maf-housing-in-file"))
+                }
+            }
+        }
+    }
+
     private fun motronic(xdf: File, bin: File, session: (ReplaySession) -> Unit) =
         ClosedOpenLoopW8.open(xdf, bin, ClosedOpenLoopW8.MOTRONIC_PROFILE).use(session)
 

@@ -21,9 +21,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.screens.configuration.saveHardware
 import java.io.Closeable
 import java.io.File
 
@@ -74,7 +77,6 @@ internal class PressureSensorsViewModel(private val session: CarSession) : Close
 
     private var active: Snapshot? = null
     private var previousSource: Source? = null
-    private var selection: Int? = null
     private var write: Write? = null
     private var pendingWrite: Write? = null
     private var validation: Job? = null
@@ -85,6 +87,36 @@ internal class PressureSensorsViewModel(private val session: CarSession) : Close
             combine(repo.state, gateway.writeTargetFlow, gateway.commitCount, ::Triple).collectLatest { (cal, target, commit) ->
                 refresh(cal, target, commit)
             }
+        }
+        // The range saved with the car is the pick: a change made in Setup reaches the open page.
+        scope.launch {
+            session.settings.hardware.map { it.pressureSensorsBar }.distinctUntilChanged().collect {
+                active?.let(::show)
+            }
+        }
+    }
+
+    /** The car's saved range, else the file's; none when the car's is one this file cannot hold. */
+    private fun carRange(presets: List<PressureSensorPreset>, matched: PressureSensorPreset?): PressureSensorPreset? {
+        val saved = session.settings.hardware.value.pressureSensorsBar ?: return matched
+        return presets.singleOrNull { it.bar == saved }
+    }
+
+    private fun show(snapshot: Snapshot) {
+        validation?.cancel()
+        write = null
+        pendingWrite = null
+        val ui = _state.value
+        _state.value = ui.copy(selected = carRange(snapshot.presets, ui.matched), outcome = null, confirmation = null, canWrite = false)
+        prepare(snapshot)
+        noteUnavailable()
+    }
+
+    private fun noteUnavailable() {
+        val saved = session.settings.hardware.value.pressureSensorsBar ?: return
+        val ui = _state.value
+        if (ui.selected == null && ui.definition?.issue == null) {
+            _state.value = ui.copy(reason = "$saved bar is not available on this car")
         }
     }
 
@@ -107,7 +139,6 @@ internal class PressureSensorsViewModel(private val session: CarSession) : Close
         val parseError = cal.xdfParseError ?: cal.a2lParseError ?: cal.binParseError
         if (cal.binFile == null || parseError != null) {
             previousSource = null
-            selection = null
             _state.value = PressureSensorsUiState(loading = false, target = target,
                 reason = parseError ?: "No BIN is loaded", confirmation = pendingWrite?.target)
             return
@@ -128,13 +159,12 @@ internal class PressureSensorsViewModel(private val session: CarSession) : Close
         val source = Source(cal.binFile, cal.xdfSource, definition, presets)
         val sameSource = source == previousSource
         val firstWrite = cal.firstDraftWrite?.moves(previousSource?.bin, source.bin) == true
-        if (!sameSource && !firstWrite) selection = matched?.bar
         previousSource = source
         val snapshot = Snapshot(cal, target, commit, definition, presets)
         active = snapshot
         _state.value = PressureSensorsUiState(
             loading = false, target = target, definition = definition, presets = presets, matched = matched,
-            selected = presets.singleOrNull { it.bar == selection },
+            selected = carRange(presets, matched),
             reason = definition.issue, openSetup = definition.issue != null,
             confirmation = pendingWrite?.target,
             outcome = _state.value.outcome.takeIf {
@@ -144,17 +174,20 @@ internal class PressureSensorsViewModel(private val session: CarSession) : Close
             },
         )
         prepare(snapshot)
+        noteUnavailable()
     }
 
+    /** Saves the range with the car; the BIN changes only from the write band. */
     fun select(bar: Int) {
         val snapshot = active ?: return
-        val preset = snapshot.presets.singleOrNull { it.bar == bar } ?: return
-        validation?.cancel()
-        write = null
-        pendingWrite = null
-        selection = bar
-        _state.value = _state.value.copy(selected = preset, outcome = null, confirmation = null, canWrite = false)
-        prepare(snapshot)
+        if (snapshot.presets.none { it.bar == bar }) return
+        val error = session.settings.saveHardware { it.copy(pressureSensorsBar = bar) }
+        if (error != null) {
+            _state.value = _state.value.copy(reason = error)
+            return
+        }
+        // The same range picked again changes nothing the collector sees, so the band is prepared here.
+        show(snapshot)
     }
 
     private fun prepare(snapshot: Snapshot) {

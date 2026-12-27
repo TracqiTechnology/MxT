@@ -1,5 +1,6 @@
 package domain.port
 
+import data.project.CarHardware
 import domain.model.fueltrim.FuelTrimSettings
 import kotlinx.coroutines.flow.StateFlow
 
@@ -132,6 +133,21 @@ interface CarSettingsRepository {
     /** Saves the choice with the car; [feedForward] keeps its value if the save fails. */
     fun setFeedForward(enabled: Boolean)
 
+    /** What is bolted to the car; a null value is not said yet. */
+    val hardware: StateFlow<CarHardware>
+
+    /**
+     * Applies [change] to the car's latest hardware and saves it; the calculator settings follow. Throws, changing
+     * nothing, when there is no car, a value is one no part can have, or the save fails.
+     */
+    fun updateHardware(change: (CarHardware) -> CarHardware)
+
+    /** The MAF housing diameter (mm) each MLHFM curve of this car was made for, by the curve's fingerprint. */
+    val mlhfmHousingByCurve: StateFlow<Map<String, Double>>
+
+    /** Throws, changing nothing, when there is no car or the save fails. */
+    fun recordMlhfmHousing(curveKey: String, diameterMm: Double)
+
     val profileVersion: StateFlow<Int>
     /** ME7 5120-hack mode of the BIN that is open. Each revision has its own. */
     val hack5120: StateFlow<Boolean>
@@ -150,7 +166,10 @@ interface CarSettingsRepository {
     fun saveClosedLoopSettings(settings: ClosedLoopFilterSettings)
 
     fun loadOpenLoopSettings(): OpenLoopFilterSettings
-    fun saveOpenLoopSettings(settings: OpenLoopFilterSettings)
+    /**
+     * Saves the filter and [hardwareChange] to the car in one save: both, or, throwing, neither.
+     */
+    fun saveOpenLoopSettings(settings: OpenLoopFilterSettings, hardwareChange: (CarHardware) -> CarHardware = { it })
 
     fun loadFuelTrimSettings(): FuelTrimSettings
     fun saveFuelTrimSettings(settings: FuelTrimSettings)

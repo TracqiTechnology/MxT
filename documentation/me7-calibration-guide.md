@@ -138,6 +138,8 @@ By the groups and steps of the car's rail.
 
 The **Injectors** step consolidates fuel-injector calibration into three views: **KRKTE**, **Injector Scaling** and **FKKVS** (Beta). **KRKTE** writes directly from the pinned write band (`In Rev. n <bin> → Calculated <calc> ms/% <change>`); when a value is not in the file it shows only the calculated side. On **Injector Scaling**, **TVUB** and **TEMIN** stay in view together, so each keeps its own write button inside its own panel. On **FKKVS**, the original and editable, paste-able calculated table appear side by side with a pinned write band.
 
+**What is on the car is said once, in Setup.** *On the car* holds the injector size, the MAF housing and the MAP sensor. KRKTE, the *New* flow rate of Injector Scaling and the Open Loop filter start from that injector size, and a size typed on KRKTE, as the *New* flow rate or in the Open Loop filter is the same value. *New car* asks for the injectors. A part left *Unspecified* leaves each page on its own default. Changing a part never writes to the BIN.
+
 #### KRKTE (Primary Fueling)
 
 * Read [Primary Fueling](https://s4wiki.com/wiki/Tuning#Primary) first
@@ -256,6 +258,28 @@ A 5-point moving average is applied to smooth the corrections before the optiona
 
 The corrected kg/hr transformation for MLHFM is calculated as **current_kg/hr * (tot_corr + 1)**.
 
+#### A new MAF housing
+
+The sensor's voltage follows the speed of the air past it, so at one voltage the mass flow goes with the area of the bore. When the housing on the car differs from the one the file's MLHFM was made for, MxT offers the file's curve times **(on the car / in the file)²** as the starting curve:
+
+```
+new kg/h = (kg/h in the file - MLOFS) × (D on car / D in file)² + MLOFS
+```
+
+`MLOFS` is the offset set in *Configure Filter* (0 for a definition that already subtracts it); values at or below it are not scaled.
+
+1. Pick the housing on the car in Setup, or under *MAF housing* below the MLHFM chart. For a housing that is not listed, choose **Other** and type its inner diameter in mm.
+2. Under *MAF housing*, say which housing the curve **In the file** was made for. MxT asks once for each curve; it cannot read it from the BIN. Until you do, nothing is written from that curve.
+3. Check the starting curve beside the file's and write it from the Closed Loop write band.
+4. Drive, log, and correct the written curve as usual.
+
+With logs already selected, the page still opens on the **Starting curve**. **Log correction** shows the starting curve corrected by those logs, and is what the band writes while it is chosen. Trims recorded while the ECU ran the file's curve on the new housing already contain the housing's error, so correcting the starting curve with them counts it twice: after a housing change, write the starting curve and take new logs. A written curve is saved as the car's housing and is never scaled a second time. A curve MxT did not write (another tool, a paste into the BIN) is unknown until you say which housing it is for.
+
+**The area ratio holds only for the same sensor.** It moves one sensor's curve to another bore. A different sensor has its own curve, so take its flow data from its maker instead of scaling the stock one:
+
+* The PMAS HPX has its own flow table and a 6-pin connector ([MS4X sensor data](https://www.ms4x.net/index.php?title=Aftermarket_Upgrade_Sensor_Data)). It is not in the list.
+* The listed **85 mm Hitachi** housing takes a Hitachi sensor; 034Motorsport sells a [separate 85 mm housing for the Bosch sensor](https://store.034motorsport.com/maf-housing-b5-audi-s4-rs4-2-7t-with-bosch-sensor-85mm-id.html). Scale to the Hitachi only from a curve made for a Hitachi sensor. For the Bosch one, choose **Other** and type 85.
+
 #### Usage
 
 The key to closed loop correction is data volume. Narrowband O2 sensors are noisy, slow, and only accurate near stoichiometry — so the algorithm depends on averaging hundreds of samples per voltage bin to estimate the real correction. More data, better results. There are no shortcuts here.
@@ -344,6 +368,8 @@ The AFR % error is calculated as **(raw AFR - interpolated AFR) / interpolated A
 
 The corrected kg/hr transformation for MLHFM is calculated as current_kg/hr * ((AFRerror% / 100) + 1).
 
+With a new MAF housing, Open Loop starts from the same starting curve as Closed Loop (see [A new MAF housing](#a-new-maf-housing)): the wideband corrects the curve for the housing on the car. Without a paired wideband log Open Loop only shows the starting curve; write it from Closed Loop.
+
 #### Usage
 
 Open loop reads two logs of the same drive: one from ME7Logger, one from the Zeitronix. Record both on the same computer, so that their clocks agree. MxT finds the open-loop pulls in each ME7 log, finds the Zeitronix log recorded with it, and reads the AFR at the moment of each ME7 sample.
@@ -421,6 +447,8 @@ Open **Air Model → MAP Sensor** on an ME7 car with a draft to linearize `DSLGR
 from two datasheet voltage/pressure points (`Stock`, `2.5 bar`, `3.0 bar`, `4.0 bar`, or custom
 coordinates) and compare the proposed curve against the open file and the ECU's `5,120 hPa` limit
 before writing both scalars atomically.
+
+The page opens on the MAP sensor saved in Setup's *On the car*; with none saved it shows the file's own. A sensor picked or typed here is the car's sensor. It reaches the BIN only from the write band.
 
 <img src="/documentation/images/me7_limits_and_map.png" alt="ME7 MAP Sensor on draft Rev. 1, comparing the open file curve against the proposed sensor and 5,120 hPa limit">
 

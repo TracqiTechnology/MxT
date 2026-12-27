@@ -27,6 +27,7 @@ import data.profile.MapDefinitionRef
 import data.project.Car
 import data.project.CarContext
 import data.project.CarDefinitions
+import data.project.CarHardware
 import data.project.CarSetup
 import data.project.Customer
 import data.project.DefinitionEntry
@@ -134,6 +135,7 @@ import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
+import ui.screens.fueling.MlhfmWrites
 import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.plotter.LogPlotterViewModel
@@ -158,11 +160,25 @@ class FakeCalibrationRepository(
 ) : CalibrationRepository {
 
     private val _state = MutableStateFlow(initialState)
-    override val state: StateFlow<CalibrationState> = _state.asStateFlow()
+    /** Allows a test to pause delivery to collectors after a new snapshot becomes visible to readers. */
+    var pendingDelivery: CalibrationState? = null
+    override val state: StateFlow<CalibrationState> = object : StateFlow<CalibrationState> by _state {
+        override val value: CalibrationState get() = pendingDelivery ?: _state.value
+    }
 
     override fun supportsCalibrationStrategies(family: EcuPlatform) =
         EcuModules.forPlatform(family).calibrationStrategies != null
     override suspend fun recommendStrategy(family: EcuPlatform, definitions: CarDefinitions): CalibrationStrategy? = null
+
+    var portInjectionPreview: Boolean? = null
+
+    override suspend fun previewPortInjection(
+        family: data.model.EcuPlatform,
+        definitions: data.project.CarDefinitions,
+        bin: java.io.File,
+        strategy: ecu.api.CalibrationStrategy?,
+        hasPortInjection: (List<Pair<data.parser.xdf.TableDefinition, domain.math.map.Map3d>>) -> Boolean,
+    ): Boolean? = portInjectionPreview
 
     val slotMaps = mutableMapOf<CalibrationMapSlot, Pair<TableDefinition, Map3d>>()
     override fun selectedMapAssignments(): Map<String, MapAssignment> = slotMaps.entries.associate { (slot, map) ->
@@ -182,7 +198,26 @@ class FakeCalibrationRepository(
         _state.update { it.copy(mapSelectionVersion = it.mapSelectionVersion + 1) }
     }
 
-    override fun findMap(slot: CalibrationMapSlot): Pair<TableDefinition, Map3d>? = slotMaps[slot]
+    /** A read of the BIN after a write: the slot's table and the counters change in one publication. */
+    fun publishReread(slot: CalibrationMapSlot, pair: Pair<TableDefinition, Map3d>) {
+        slotMaps[slot] = pair
+        _state.update {
+            it.copy(tables = listOf(pair), readCommit = it.readCommit + 1, writeCommit = it.writeCommit + 1)
+        }
+    }
+
+    /** Test seam for a calibration publication between resolving a map and using it. */
+    var afterMapLookup: (() -> Unit)? = null
+
+    override fun findMap(slot: CalibrationMapSlot): Pair<TableDefinition, Map3d>? =
+        slotMaps[slot].also { afterMapLookup?.invoke() }
+
+    override fun findMapByStorageKey(
+        storageKey: String,
+        tables: List<Pair<TableDefinition, Map3d>>,
+    ): Pair<TableDefinition, Map3d>? =
+        domain.model.calibration.MapSlotResolver.resolve(selectedMapAssignments()[storageKey], tables)
+            .also { afterMapLookup?.invoke() }
 
     override fun selectMap(slot: CalibrationMapSlot, definition: TableDefinition) {
         val found = _state.value.tables.firstOrNull {
@@ -264,6 +299,7 @@ class FakeBinWriteGateway(
     val writtenBatches = mutableListOf<Pair<File?, List<Pair<TableDefinition, Map3d>>>>()
 
     var nextSingleOutcome: BinWriteOutcome? = null
+    var afterSingleWrite: (() -> Unit)? = null
     var failBatchWith: Exception? = null
     val failingTableNames = mutableSetOf<String>()
     var changedCellOverride: Int? = null
@@ -286,6 +322,7 @@ class FakeBinWriteGateway(
         if (writeTarget is WriteTarget.Refused) return BinWriteOutcome.Error((writeTarget as WriteTarget.Refused).reason)
         writtenSingles += definition to values
         _commitCount.update { it + 1 }
+        afterSingleWrite?.invoke()
         return BinWriteOutcome.Success
     }
 
@@ -340,7 +377,33 @@ class FakeCarSettingsRepository(
     initialHack5120: Boolean = false,
     initialWdkugdnHeaders: WdkugdnLogHeaders = WdkugdnLogHeaders(),
     initialFeedForward: Boolean = false,
+    initialHardware: CarHardware = CarHardware(),
 ) : CarSettingsRepository {
+
+    private val _hardware = MutableStateFlow(initialHardware)
+    override val hardware: StateFlow<CarHardware> = _hardware.asStateFlow()
+    /** Set to make saving the parts on the car fail, as a car.json that cannot be written does. */
+    var hardwareSaveFailure: Throwable? = null
+    override fun updateHardware(change: (CarHardware) -> CarHardware) {
+        hardwareSaveFailure?.let { throw it }
+        val next = change(_hardware.value).validated()
+        _hardware.value = next
+        next.injectorCcMin?.let { size ->
+            _primaryFuelingSettings.value = _primaryFuelingSettings.value.copy(fuelInjectorSize = size)
+            _openLoopSettings.value = _openLoopSettings.value.copy(fuelInjectorSize = size)
+        }
+        next.portCcMinAt3Bar?.let { _dualInjectionSettings.value = _dualInjectionSettings.value.copy(portInjectorFlowRateCcMin = it) }
+        next.directCcMinAt100Bar?.let { _dualInjectionSettings.value = _dualInjectionSettings.value.copy(directInjectorFlowRateCcMin = it) }
+    }
+
+    private val _mlhfmHousingByCurve = MutableStateFlow<Map<String, Double>>(emptyMap())
+    override val mlhfmHousingByCurve: StateFlow<Map<String, Double>> = _mlhfmHousingByCurve.asStateFlow()
+    /** Set to make saving which housing a curve was made for fail. */
+    var housingRecordFailure: Throwable? = null
+    override fun recordMlhfmHousing(curveKey: String, diameterMm: Double) {
+        housingRecordFailure?.let { throw it }
+        _mlhfmHousingByCurve.value += curveKey to diameterMm
+    }
 
     private val _feedForward = MutableStateFlow(initialFeedForward)
     override val feedForward: StateFlow<Boolean> = _feedForward.asStateFlow()
@@ -388,7 +451,9 @@ class FakeCarSettingsRepository(
     }
 
     override fun loadOpenLoopSettings(): OpenLoopFilterSettings = _openLoopSettings.value
-    override fun saveOpenLoopSettings(settings: OpenLoopFilterSettings) {
+    override fun saveOpenLoopSettings(settings: OpenLoopFilterSettings, hardwareChange: (CarHardware) -> CarHardware) {
+        val next = hardwareChange(_hardware.value)
+        if (next != _hardware.value) updateHardware { next }
         _openLoopSettings.value = settings
     }
 
@@ -1341,11 +1406,13 @@ fun fakeMxTModule(
                 dispatchers = get()
             )
         }
+        // A written MLHFM waits for its reread with the open car, not with the page that wrote it.
+        scoped { (_: CarContext) -> MlhfmWrites() }
         factory { (carContext: CarContext) ->
-            ClosedLoopViewModel(session = get { parametersOf(carContext) })
+            ClosedLoopViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
-            OpenLoopViewModel(session = get { parametersOf(carContext) })
+            OpenLoopViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
             FuelTrimViewModel(session = get { parametersOf(carContext) })

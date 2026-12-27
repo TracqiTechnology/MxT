@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
+import ui.screens.configuration.saveHardware
 import java.io.Closeable
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
@@ -110,7 +111,9 @@ data class KrkteUiState(
     val canWrite: Boolean = false,
     val canWriteDs1Slots: Boolean = false,
     val pendingWrite: KrktePendingWrite? = null,
-    val writeOutcome: BinWriteOutcome? = null
+    val writeOutcome: BinWriteOutcome? = null,
+    /** Set when the injector size could not be saved to the car. */
+    val hardwareError: String? = null
 ) {
     val krkteMapConfigured: Boolean get() = krkteMapPair != null
     val krkteMapName: String? get() = krkteMapPair?.first?.tableName
@@ -136,6 +139,7 @@ class KrkteViewModel(
     private val usesFgat0 = workflow.capabilities.usesFgat0InsteadOfKrkte
 
     private var lastProfileVersion: Int = session.settings.profileVersion.value
+    private var lastInjectorCcMin: Double? = session.settings.hardware.value.injectorCcMin
 
     private val _uiState: MutableStateFlow<KrkteUiState>
     val uiState: StateFlow<KrkteUiState>
@@ -172,6 +176,18 @@ class KrkteViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.workspace.state.collect {
                 _uiState.update { current -> projectDerived(current) }
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.hardware.collect { hardware ->
+                if (hardware.injectorCcMin == lastInjectorCcMin) return@collect
+                lastInjectorCcMin = hardware.injectorCcMin
+                val size = hardware.injectorCcMin ?: session.settings.loadPrimaryFuelingSettings().fuelInjectorSize
+                _uiState.update { current ->
+                    // The same value as typed here stays as typed.
+                    if (current.fuelInjectorSize.parseDecimalOrNull() == size) current
+                    else projectDerived(current.copy(fuelInjectorSize = size.toString()))
+                }
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -234,8 +250,14 @@ class KrkteViewModel(
     }
 
     fun updateFuelInjectorSize(value: String) {
-        value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { v ->
-            savePrefs { it.copy(fuelInjectorSize = v) }
+        value.parseDecimalOrNull()?.takeIf { it.isFinite() && it > 0.0 }?.let { v ->
+            if (hasDualInjection) {
+                // A MED17 car's injectors are its port and direct ones.
+                savePrefs { it.copy(fuelInjectorSize = v) }
+            } else {
+                val error = session.settings.saveHardware { it.copy(injectorCcMin = v, legacyInjectorConflict = null) }
+                _uiState.update { it.copy(hardwareError = error) }
+            }
         }
         mutateAndProject { it.copy(fuelInjectorSize = value) }
     }
