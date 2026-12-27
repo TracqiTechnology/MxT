@@ -159,7 +159,7 @@ Work in passes. Address the first flagged link, then finish, flash and collect f
 
 ### 6. Preview the draft in the Simulator
 
-**Simulate** (Beta) calibrates an engine model from the car's logs, then runs the same pull on the base revision and on the draft. **CALIBRATION DIFF** lists the maps you changed; the tabs compare **Boost & Load**, **Fueling & Trims**, **Virtual Dyno** and **Timing & Knock Risk**.
+**Simulate** calibrates an engine model from the car's logs, then runs the same pull on the base revision and on the draft. **CALIBRATION DIFF** lists the maps you changed; the tabs compare **Boost & Load**, **Fueling & Trims**, **Virtual Dyno** and **Timing & Knock Risk**.
 
 <img src="/documentation/images/workflow/me7-simulate.png" alt="Simulator: base Rev. 0 against draft Rev. 1 with the calibration diff and simulated traces">
 
@@ -208,7 +208,6 @@ Each ECU family has its own Calibration and Tools tabs. The table lists supporte
 
 | | ME7 | MED17 | MED9 | Motronic 3.8x–5.9x |
 |---|---|---|---|---|
-| **Status** | Stable | Beta | Alpha | Alpha |
 | **Range** | — | Range (load and rpm axes the logs run past) | — | — |
 | **Fueling** | Injectors · Closed Loop · Open Loop | Injectors · PFI Share · Fuel Trim | Injectors · Closed Loop · Open Loop | Injectors · Closed Loop · Open Loop |
 | **Air Model** | MAP Sensor · VE Model · Alpha-N | — | VE Model · Alpha-N | Alpha-N |
@@ -239,8 +238,8 @@ MxT covers both **Hardware calibration** and **Log-driven optimization** across 
 For detailed hardware reference charts, turbo compressor maps, and "how much calibration do I need?" guidance, see your platform's guide:
 - **ME7:** [ME7 Hardware Reference](documentation/me7-calibration-guide.md#do-i-need-calibration-me7-hardware-reference): turbo airflow charts, MAF limits, load/HP tables, and KKK compressor maps for K03 through RS2
 - **MED17:** [MED17 Hardware Reference](documentation/med17-calibration-guide.md#do-i-need-calibration-med17-hardware-reference): 2.5T-specific thresholds and aftermarket turbo context
-- **Motronic:** [Motronic Tuning Workflow](technical/motronic/motronic-tuning-workflow.md): Alpha. What each tab does on Motronic, MLHFM correction, and which tools are not validated for ms/rev load
-- **MED9:** [MED9 Tuning Workflow](technical/med9/med9-tuning-workflow.md): Alpha. What each tab does on MED9, KRKATE and injector scaling, and which tabs refuse
+- **Motronic:** [Motronic Tuning Workflow](technical/motronic/motronic-tuning-workflow.md): What each tab does on Motronic, MLHFM correction, and which tools are not validated for ms/rev load
+- **MED9:** [MED9 Tuning Workflow](technical/med9/med9-tuning-workflow.md): What each tab does on MED9, KRKATE and injector scaling, and which tabs refuse
 
 Before you change a map, read [How ME7 Actually Works](#how-me7-actually-works-read-this-first). Everything revolves around requested load, and no hardware adds power until the tune requests more of it.
 
@@ -250,7 +249,7 @@ Before you change a map, read [How ME7 Actually Works](#how-me7-actually-works-r
 
 **Logger** records from the car into the revision marked **On the car**. On a car with no BIN yet, recordings are kept as **Car logs**.
 
-1. Press **Connection** and pick how to reach the ECU: the **ME7Logger.exe** wrapper (Windows), or MxT's own protocols, KWP2000 over K-line and UDS over CAN, which are Alpha.
+1. Press **Connection** and pick how to reach the ECU: the **ME7Logger.exe** wrapper (Windows), or MxT's own protocols, KWP2000 over K-line and UDS over CAN.
 2. Choose the files and the port the mode asks for, then **Connect**.
 3. Press **Edit signals** to pick what to record.
 4. **Start logging**. The page shows the live values, the boost chart and the pulls as they are found; **Stop** saves the recording.
@@ -276,15 +275,7 @@ The **Tools** rail item contains **Axis Rescaler** (move a pasted map onto new a
 
 **Fueling**, **Air Model**, **Torque & Timing**, **Boost** and **Simulate** require a BIN and a loaded definition. Assign any missing map in **Setup** before using the affected calculator.
 
-## Feature Maturity & Bug Reporting
-
-MxT uses a three-tier stability system. The app displays badges on affected features so you always know what you're working with.
-
-| Tier | Badge | What's in it | What it means |
-|------|-------|-------------|---------------|
-| **Stable** | none | ME7 calibration path | Battle-tested by the community for years. Hundreds of write-readback tests. The math is validated. |
-| **Beta** | Yellow `BETA` | MED17 calibration, Simulate, and single tabs such as ME7 Intake Temp and Limit Maps | Functional and actively used. Edge cases are still being discovered. |
-| **Alpha** | Red `ALPHA` | Data Logger, RAM Sniffer, A2L generators, Motronic 3/5, MED9 | Compiles, mostly works, actively seeking testers. Use these features but verify outputs independently. |
+## Bug Reporting
 
 **Found a bug?** Use **Help → Report Issue...** in the app. It copies diagnostic info to your clipboard and opens the [issue tracker](https://github.com/TracqiTechnology/MxT/issues). You can also file issues directly on GitHub using the bug report, feature request, or calibration data templates.
 
@@ -414,8 +405,8 @@ If you've modified engine hardware, the base maps in your BIN no longer match re
 For step-by-step instructions, screenshots, and algorithm descriptions, see the platform-specific calibration guides:
 - **[ME7 Calibration Guide](documentation/me7-calibration-guide.md)**: B5 S4 2.7T, 1.8T platforms
 - **[MED17 Calibration Guide](documentation/med17-calibration-guide.md)**: RS3/TTRS 2.5T, EA855 EVO platforms
-- **[Motronic Tuning Workflow](technical/motronic/motronic-tuning-workflow.md)**: Alpha. 1.8T AGU and Motronic 3.8x–5.9x platforms
-- **[MED9 Tuning Workflow](technical/med9/med9-tuning-workflow.md)**: Alpha. Golf GTI 2.0 TFSI and MED9.x platforms
+- **[Motronic Tuning Workflow](technical/motronic/motronic-tuning-workflow.md)**: 1.8T AGU and Motronic 3.8x–5.9x platforms
+- **[MED9 Tuning Workflow](technical/med9/med9-tuning-workflow.md)**: Golf GTI 2.0 TFSI and MED9.x platforms
 
 #### Fueling
 
@@ -431,7 +422,7 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 
 | Tab | ECU families | Description |
 |------|:--------:|-------------|
-| **[MAP Sensor and Limit Maps](documentation/me7-calibration-guide.md#limits--map-beta)** | ME7 | Beta. MAP sensor linearization (DSLGRAD / DSLOFS, with 5120 mode for 3 to 5 bar sensors) on Air Model; boost protection and WOT fueling tables under Tools → Limit Maps. Cross-check the result in your editor and on low-boost logs before full-boost pulls. |
+| **[MAP Sensor and Limit Maps](documentation/me7-calibration-guide.md#limits--map)** | ME7 | MAP sensor linearization (DSLGRAD / DSLOFS, with 5120 mode for 3 to 5 bar sensors) on Air Model; boost protection and WOT fueling tables under Tools → Limit Maps. Cross-check the result in your editor and on low-boost logs before full-boost pulls. |
 | **[VE Model](documentation/me7-calibration-guide.md#ve-model)** | ME7, MED9 | Fit KFURL, KFPRG and KFPBRK to the manifold pressures in your logs and write the ones that changed together. |
 | **[Alpha-N](documentation/me7-calibration-guide.md#wdkugdn-throttle-body-choke-point)** | ME7, MED9, Motronic | Calculate WDKUGDN, the throttle angle where the pressure ratio `pspvdk` is 0.95, from KFURL, KFPRG, KUMSRL, KLAF and KFWDKMSN with the cam angle from the logs (**not** an alpha-N map; that's BGSRM's job); view KFMSNWDK and KFWDKMSN; and [compare MAF with throttle-model airflow](documentation/me7-calibration-guide.md#alpha-n-calibration--diagnostic-tool), classifying the error as additive, multiplicative or RPM-dependent. |
 
@@ -452,7 +443,7 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 | **[PLSOL](documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion)** | ME7, MED17, MED9 | Ask for boost or load and write it: LDRXN, LDRXNZK and KFLDHBN (ME7, MED9), or the boost and load limits of each DS1 map switch (MED17). Pressure ↔ load ↔ airflow ↔ horsepower charts with a WOT log overlay, and automatic KFURL auto-fill (ME7) or `fupsrls_w` extraction (MED17). |
 | **[KFVPDKSD](documentation/me7-calibration-guide.md#kfvpdksd-throttle-transition)** | ME7, MED9 | Calculate throttle-to-boost handoff pressure ratios from logged data. Named KFVPDKLD on MED9. |
 | **[LDRPID](documentation/me7-calibration-guide.md#ldrpid-feed-forward-pid)** | All | Generate feed-forward PID linearization (KFLDRL/KFLDIMX) from WOT logs. One of the highest-value calibrations you can do, stock or modified. |
-| **[Intake Temp](documentation/me7-calibration-guide.md#intake-temp-beta)** | ME7 | Beta. Load and boost by intake air temperature (KFTARX, LDIATA, KFLDRL, FWFTBRTA) from the ECU's own model and full-pedal logs. Cold air adds the load that the same boost fills, up to the peak load, knock, injector and compressor limits. |
+| **[Intake Temp](documentation/me7-calibration-guide.md#intake-temp)** | ME7 | Load and boost by intake air temperature (KFTARX, LDIATA, KFLDRL, FWFTBRTA) from the ECU's own model and full-pedal logs. Cold air adds the load that the same boost fills, up to the peak load, knock, injector and compressor limits. |
 
 </details>
 
@@ -549,8 +540,8 @@ MxT implements the **full** TunerPro XDF format. This means any ECU binary that 
 | **MED17.1.62 (8S0907404x)** | Audi RS3 / TTRS 2.5T TFSI (EA855 EVO) | Full support — bundled DAZA & DNWA DS1 profiles, dual injection, DS1 logs |
 | **MED17.1 (4.0T)** | Audi RS6/RS7/S6/S7 4.0T TFSI | Compatible via manual XDF map assignment (bundled DS1 profiles target 2.5T DAZA/DNWA) |
 | **MED17.1 (5.2 V10)** | Audi R8 / Lamborghini Huracán 5.2 V10 | Compatible via manual XDF map assignment (bundled DS1 profiles target 2.5T DAZA/DNWA) |
-| **Motronic 3.8x–5.9x** | VW/Audi 1.8T (AGU, AEB, etc.) | Alpha — C166 16-bit, MAF-based (256-pt MLHFM), load in ms/rev, FGAT0/KHFM fueling, K-line logging |
-| **MED9.x** | VW Golf GTI 2.0 TFSI, Audi A4 2.0 TFSI, SEAT Leon 2.0 TFSI | Alpha — MPC562 (PowerPC 32-bit BE), 2 MB BIN, direct injection (HDEV), period-based MAF, KRKATE fueling, KWP2000/K-line logging |
+| **Motronic 3.8x–5.9x** | VW/Audi 1.8T (AGU, AEB, etc.) | C166 16-bit, MAF-based (256-pt MLHFM), load in ms/rev, FGAT0/KHFM fueling, K-line logging |
+| **MED9.x** | VW Golf GTI 2.0 TFSI, Audi A4 2.0 TFSI, SEAT Leon 2.0 TFSI | MPC562 (PowerPC 32-bit BE), 2 MB BIN, direct injection (HDEV), period-based MAF, KRKATE fueling, KWP2000/K-line logging |
 
 XDF files for many of these can be found at [files.s4wiki.com/defs/](https://files.s4wiki.com/defs/) and the [Nefarious Motorsports forums](http://nefariousmotorsports.com/forum).
 
@@ -811,7 +802,7 @@ Click **Export CSV** to save the current session in ME7Logger-compatible CSV for
 
 Press **Ctrl+Shift+D** on the Data Logger screen to activate demo mode. This replays bundled log fixtures through the charting system at ~20 samples/second — useful for exploring the UI without an ECU connection. Press again to stop; the session auto-saves to your Desktop.
 
-#### Native Protocol Support (Alpha)
+#### Native Protocol Support
 
 In addition to wrapping ME7Logger.exe, the Data Logger includes built-in diagnostic protocol implementations:
 
@@ -822,7 +813,7 @@ In addition to wrapping ME7Logger.exe, the Data Logger includes built-in diagnos
 
 These protocols allow native logging without ME7Logger.exe — useful on macOS/Linux where ME7Logger is unavailable, or for MED17 ECUs that ME7Logger doesn't support.
 
-> **Note:** Native protocol support is **ALPHA**. The ME7Logger.exe wrapper remains the recommended path for ME7 users on Windows.
+> **Note:** The ME7Logger.exe wrapper remains the recommended path for ME7 users on Windows.
 
 </details>
 
@@ -862,7 +853,7 @@ Each discovered address is ranked by match quality. Results with multiple agreei
 
 The sniffer generates `.ecu` and `.cfg` files compatible with ME7Logger and the built-in Data Logger.
 
-> **Note:** RAM Sniffer is **ALPHA**. Verify discovered addresses against known-good references before using them for live ECU logging.
+> **Note:** Verify discovered addresses against known-good references before using them for live ECU logging.
 
 It is offered on ME7, MED9 and Motronic cars.
 
@@ -929,8 +920,6 @@ Generate a TunerPro-compatible XDF calibration file from the CHARACTERISTIC bloc
 3. Click **Generate & Save XDF** and choose where to save it
 
 The XDF is written for the MED9 MPC562: PowerPC Big-Endian, `BASEOFFSET = 0`. VAL_BLK and ASCII characteristics are not supported.
-
-> **Note:** A2L → XDF Generator is **ALPHA**.
 
 </details>
 

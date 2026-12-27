@@ -45,7 +45,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Compose UI tests for Intake Temp (`BETA`) ([IntakeTempScreen]):
+ * Compose UI tests for Intake Temp ([IntakeTempScreen]):
  * - Boost-against-intake-temperature chart panel
  * - Four separate map panels (`KFTARX`, `LDIATA`, `FWFTBRTA`, `KFLDRL`), each with its own
  *   editable/paste-able original-vs-calculated tables and its own `WriteBand`

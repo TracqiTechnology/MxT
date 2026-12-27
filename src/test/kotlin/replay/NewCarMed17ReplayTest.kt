@@ -61,7 +61,8 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
             waitForTag("new-car-detection")
 
             assertText("new-car-family-chip", "MED17")
-            assertTrue(exists("new-car-tier-chip"), "MED17 is not Stable: it shows its tier")
+            onNodeWithText("Alpha", ignoreCase = true, useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithText("Beta", ignoreCase = true, useUnmergedTree = true).assertDoesNotExist()
             assertText("new-car-definitions-line", "${xdfSource.name} found next to the BIN")
             assertEquals(2, (0..5).count { exists("new-car-profile-option-$it") }, "both fitting profiles are offered")
             assertText("new-car-profile-line", "2 profiles match \u2014 choose one")
@@ -153,7 +154,8 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
 
             // the same outcome as for the stock BIN
             assertText("new-car-family-chip", "MED17")
-            assertTrue(exists("new-car-tier-chip"))
+            onNodeWithText("Alpha", ignoreCase = true, useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithText("Beta", ignoreCase = true, useUnmergedTree = true).assertDoesNotExist()
             assertText("new-car-definitions-line", "${xdfSource.name} found next to the BIN")
             assertEquals(2, (0..5).count { exists("new-car-profile-option-$it") }, "both fitting profiles are offered")
             assertText("new-car-profile-line", "2 profiles match \u2014 choose one")

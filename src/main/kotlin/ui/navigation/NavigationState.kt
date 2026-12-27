@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import data.model.EcuPlatform
-import data.model.StabilityLevel
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import ecu.api.EcuWorkflowDescriptor
@@ -19,7 +18,6 @@ import ecu.registry.EcuModules
  */
 enum class CarRailItem(
     val label: String,
-    val stability: StabilityLevel = StabilityLevel.STABLE,
     val calibrationGroup: CalibrationGroupId? = null,
 ) {
     REVISIONS("Revisions"),
@@ -31,7 +29,7 @@ enum class CarRailItem(
     TORQUE_TIMING(CalibrationGroupId.TORQUE_TIMING.label, calibrationGroup = CalibrationGroupId.TORQUE_TIMING),
     BOOST(CalibrationGroupId.BOOST.label, calibrationGroup = CalibrationGroupId.BOOST),
     ENGINE_SPEED(CalibrationGroupId.ENGINE_SPEED.label, calibrationGroup = CalibrationGroupId.ENGINE_SPEED),
-    SIMULATE("Simulate", StabilityLevel.BETA),
+    SIMULATE("Simulate"),
     TOOLS("Tools"),
     SETUP("Setup"),
 }
