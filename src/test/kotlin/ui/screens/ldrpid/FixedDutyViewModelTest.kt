@@ -231,6 +231,62 @@ class FixedDutyViewModelTest {
         }
     }
 
+    @Test
+    fun `a write clears the calculated tables while the revisions are still read`(@TempDir dir: File) = runTest {
+        page(dir) { vm, calibration, _, _, _, _ ->
+            vm.onToolLogsChanged("pull", listOf(File(dir, "pull.csv")), "Pull", hasLogs = true)
+            advanceUntilIdle()
+            assertNotNull(vm.uiState.value.proposal)
+            // Another map was written a moment ago, so what the revisions hold is being read again.
+            calibration.updateState { it.copy(tables = it.tables + otherMap()) }
+            assertTrue(vm.uiState.value.fixedDutyLoading)
+
+            val drl = assertNotNull(vm.uiState.value.kfldrlPair)
+            val written = drl.first to Map3d(drl.second).also { it.zAxis[0][1] = 12.5 }
+            calibration.updateState { state -> state.copy(tables = state.tables.map { if (it.first == drl.first) written else it }) }
+            calibration.assignSlot(CalibrationMapSlot.KFLDRL, written)
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals(written, state.kfldrlPair)
+            assertNull(state.proposal, "The logs were read again without Reload")
+            assertEquals(written, state.fixedDuty?.current?.kfldrl)
+            assertEquals(false, state.fixedDutyLoading)
+        }
+    }
+
+    @Test
+    fun `another map written while the logs are read leaves the page with its tables`(@TempDir dir: File) = runTest {
+        page(dir) { vm, calibration, _, _, _, _ ->
+            advanceUntilIdle()
+            vm.onToolLogsChanged("pull", listOf(File(dir, "pull.csv")), "Pull", hasLogs = true)
+            assertTrue(vm.uiState.value.showProgress)
+            calibration.updateState { it.copy(tables = it.tables + otherMap()) }
+            advanceUntilIdle()
+            assertEquals(false, vm.uiState.value.showProgress, "The page still says that it reads the logs")
+            assertNotNull(vm.uiState.value.proposal)
+        }
+    }
+
+    @Test
+    fun `another KFLDIMX leaves the page knowing its revision`(@TempDir dir: File) = runTest {
+        for (reading in listOf(false, true)) page(dir) { vm, calibration, _, _, _, _ ->
+            if (!reading) advanceUntilIdle()
+            val imx = assertNotNull(vm.uiState.value.kfldimxPair)
+            val picked = imx.first to Map3d(imx.second).also { it.zAxis[0][1] = 30.0 }
+            calibration.assignSlot(CalibrationMapSlot.KFLDIMX, picked)
+            calibration.updateState { it.copy(mapSelectionVersion = it.mapSelectionVersion + 1) }
+            advanceUntilIdle()
+            assertEquals(picked, vm.uiState.value.kfldimxPair)
+            assertEquals(1, vm.uiState.value.fixedDuty?.revision, "reading=$reading")
+            assertEquals(false, vm.uiState.value.fixedDutyLoading, "reading=$reading")
+        }
+    }
+
+    /** A map that Boost Control does not read. */
+    private fun otherMap() = fakeTableDef("KFMIOP", "KFMIOP", "%", rows = 1, cols = 1, xUnit = "%", yUnit = "1/min") to
+        Map3d(arrayOf(100.0), arrayOf(3000.0), arrayOf(arrayOf(89.0)))
+
     /** What any save of the car publishes: a new draft version, and here Rev. 0 marked as the one on the car. */
     private fun FakeProjectWorkspaceRepository.publishSavedCar() = updateState { state ->
         state.copy(

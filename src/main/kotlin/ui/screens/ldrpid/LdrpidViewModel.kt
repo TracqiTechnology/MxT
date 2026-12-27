@@ -976,10 +976,10 @@ class LdrpidViewModel(
     )
 
     private fun onCalibrationChanged() {
-        synchronized(stateLock) {
+        val contextGone = synchronized(stateLock) {
             val previous = lastIdentity
             val snap = computeCalibrationSnapshotLocked()
-            val loading = _uiState.value.run { showProgress || fixedDutyLoading }
+            val loading = _uiState.value.showProgress
             // A load still running was started on what is gone: it must not land, and the logs are read again.
             val restart = snap.sourcesChanged || (loading && previous != lastIdentity)
             if (restart || snap.pairsChanged) {
@@ -1000,8 +1000,9 @@ class LdrpidViewModel(
                     )
                 }
             }
+            snap.pairsChanged
         }
-        maybeTriggerLogLoad()
+        maybeTriggerLogLoad(contextGone)
     }
 
     /** What a strategy showed when the tuner switched away from it, and what it was read from. */
@@ -1216,7 +1217,8 @@ class LdrpidViewModel(
         file == other.file && hack5120 == other.hack5120 && parents == other.parents &&
             workspace.copy(binFile = other.workspace.binFile) == other.workspace
 
-    private fun maybeTriggerLogLoad() {
+    /** [contextGone]: what the page knew of the revisions went with the maps, and is read again. */
+    private fun maybeTriggerLogLoad(contextGone: Boolean = false) {
         var toLaunch: LoadRequest? = null
 
         synchronized(stateLock) {
@@ -1234,7 +1236,7 @@ class LdrpidViewModel(
                 )
             }
             val previousSource = lastSweepSource
-            val changedSource = source != previousSource
+            val changedSource = contextGone || source != previousSource
             lastSweepSource = source
             val triggerKey = listOf(
                 activeLogSignature ?: "none",
@@ -1268,11 +1270,14 @@ class LdrpidViewModel(
                 FixedDutyRun.heldDuty(source.kfldrl.second) == null && FixedDutyRun.heldDuty(previousSource.kfldrl.second) == null
             ) {
                 if (state.showProgress && source.tables == previousSource.tables) return
-                loadJob?.cancel()
-                val runId = loadRun.incrementAndGet()
-                _uiState.update { it.copy(fixedDutyLoading = true) }
-                loadSweepContext(source, runId)
-                return
+                // Logs that were still being read are read again below, with the new tables.
+                if (!state.showProgress) {
+                    loadJob?.cancel()
+                    val runId = loadRun.incrementAndGet()
+                    _uiState.update { it.copy(fixedDutyLoading = true) }
+                    loadSweepContext(source, runId)
+                    return
+                }
             }
 
             loadJob?.cancel()

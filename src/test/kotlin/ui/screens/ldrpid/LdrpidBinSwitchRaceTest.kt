@@ -56,6 +56,20 @@ class LdrpidBinSwitchRaceTest {
     }
 
     @Test
+    fun `a load started before a write does not land after it`(@TempDir tmp: File) = runTest {
+        race(tmp) { cal, _ ->
+            val (definition, map) = assertNotNull(cal.state.value.tables.firstOrNull { it.first.tableName == "KFLDRL" })
+            val written = definition to Map3d(map).also { it.zAxis[0][1] = 45.0 }
+            // A write is published first with the tables from before it, and again once the BIN was read back.
+            cal.updateState { it.copy(writeCommit = it.writeCommit + 1) }
+            cal.updateState { state ->
+                state.copy(readCommit = state.writeCommit, tables = state.tables.map { if (it.first == definition) written else it })
+            }
+            cal.assignSlot(CalibrationMapSlot.KFLDRL, written)
+        }
+    }
+
+    @Test
     fun `a write confirmation left open over one BIN is gone on the next one`(@TempDir tmp: File) = runTest {
         page(tmp) { vm, cal, _ ->
             vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log from Rev. 0", hasLogs = true)
