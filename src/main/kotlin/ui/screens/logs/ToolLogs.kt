@@ -244,6 +244,7 @@ enum class LogTool(
     FKKVS("fkkvs", "FKKVS Linearization", LogConsumer.FKKVS),
     KFZW("kfzw", "KFZW Knock Overlay", LogConsumer.KFZW_KNOCK),
     INTAKE_TEMP("intake-temp", "Intake temperature", LogConsumer.INTAKE_TEMP, scope = LogScope.AGREEING_REVISIONS),
+    RANGE("range", "Range", LogConsumer.PLSOL, scope = LogScope.EVERY_REVISION),
     SIMULATOR("simulator", "Simulate", LogConsumer.SIMULATOR);
 
     /** The tool reads the logs of every revision unless the user picked some. */
@@ -253,7 +254,8 @@ enum class LogTool(
         val module = EcuModules.forPlatform(family)
         // VE Model reads the Optimizer's kind of log, and only a family with the step has the tool.
         return module.logs.supportsConsumer(consumer) &&
-            (this != VE_MODEL || module.workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps })
+            (this != VE_MODEL || module.workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps }) &&
+            (this != RANGE || module.workflow.calibrationGroups.any { CalibrationStepId.RANGE in it.steps })
     }
 
     /** The kinds this tool's parser reads for a car of [family]: delegated to the family's [ecu.api.EcuLogAdapter]. */
@@ -283,6 +285,7 @@ enum class LogTool(
         FKKVS -> CalibrationStepId.INJECTORS
         KFZW -> CalibrationStepId.TORQUE_TIMING
         INTAKE_TEMP -> CalibrationStepId.INTAKE_TEMP
+        RANGE -> CalibrationStepId.RANGE
         SIMULATOR -> null
     }
 
