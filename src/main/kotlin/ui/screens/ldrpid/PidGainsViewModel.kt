@@ -86,6 +86,9 @@ data class PidGainsPendingWrite(
 data class PidGainsUiState(
     val entries: List<PidGainEntry> = emptyList(),
     val normalizedPidMaps: Map<String, EcuMapCatalog.NormalizedPidMap> = emptyMap(),
+    val dynamicToReal: Map<String, Double> = emptyMap(),
+    val steadyPToReal: Double = 1.0,
+    val steadyIToReal: Double = 1.0,
     val chosenSymbol: String? = null,
     val optimization: PidGainOptimizer.PidOptimizationResult? = null,
     /** Dynamic suggestions keyed by symbol (excludes FILE_ONLY maps such as 1D LDRQ1DY). */
@@ -218,7 +221,7 @@ data class PidGainsUiState(
                 val baseSteady = runContext?.history?.oscillationBase?.maps?.steadyGains
                 if (baseSteady != null) {
                     val resultToApply = if (steadyTicked) steadyResult else null
-                    for ((def, map) in OscillationRun.restore(steadyMaps, baseSteady, resultToApply)) {
+                    for ((def, map) in OscillationRun.restore(steadyMaps, baseSteady, resultToApply, steadyPToReal, steadyIToReal)) {
                         if (seenDefs.add(def)) add(def to map)
                     }
                 }
@@ -363,7 +366,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 val keptWritten = state.lastWrittenOscRun?.takeIf { it.first == context?.revision && nextHolds }
                 val defaultGain = state.gainForRunText.ifBlank {
                     state.steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()
-                        ?.takeIf { it.isFinite() && it > 0.0 }?.let(::formatGain).orEmpty()
+                        ?.takeIf { it.isFinite() && it > 0.0 }?.times(state.steadyPToReal)?.let(::formatGain).orEmpty()
                 }
                 recomputeDynamic(
                     state.copy(
@@ -414,7 +417,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     fun stepGainForRun(delta: Double) {
         _uiState.update { state ->
             val current = parseGain(state.gainForRunText)
-                ?: state.steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()
+                ?: state.steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()?.times(state.steadyPToReal)
                 ?: 0.0
             val next = maxOf(0.0, current + delta)
             state.copy(gainForRunText = formatGain(next), writeOutcome = null)
@@ -464,6 +467,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             sampleTimeSec = state.oscillationSpec?.sampleTimeSec,
             encodableMax = { def -> session.binWriter.encodableRange(def.zAxis)?.endInclusive },
             storedGain = { def, value -> session.binWriter.storedValue(def.zAxis, value) },
+            steadyPToReal = state.steadyPToReal,
             validate = { batch ->
                 if (targetFile == null) null
                 else runCatching { session.binWriter.checkBatch(targetFile, batch) }.exceptionOrNull()
@@ -578,7 +582,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
 
     private fun readCalibrationLocked(): Boolean {
         val cal = session.calibration.state.value
-        val hack5120 = session.settings.hack5120.value
+        val has5120 = session.ecuModule.workflow.capabilities.has5120Hack
+        val hack5120 = has5120 && session.settings.hack5120.value
         val spec = session.ecuModule.workflow.oscillationRun
         val tables = cal.tables
 
@@ -628,6 +633,29 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         }
 
         val steadyMaps = SteadyGainMaps.resolve(tables, hack5120, spec)
+        val steadyPToReal = SteadyGainMaps.toRealScale(steadyMaps.steadyP?.first, has5120 && hack5120)
+        val steadyIToReal = SteadyGainMaps.toRealScale(steadyMaps.steadyI?.first, has5120 && hack5120)
+        val pDefForScale = entries.firstOrNull { it.role == PidGainRole.DYNAMIC_P }?.table?.first
+        val pSlopeForScale = pDefForScale?.let { Hack5120Mode.linearSlope(it.zAxis) }
+        val dynamicToReal = buildMap {
+            for (entry in entries) {
+                val scale = when (entry.role) {
+                    PidGainRole.DYNAMIC_P, PidGainRole.DYNAMIC_I ->
+                        if (has5120) SteadyGainMaps.toRealScale(entry.table.first, hack5120) else 1.0
+                    PidGainRole.DYNAMIC_D -> {
+                        val dSlope = Hack5120Mode.linearSlope(entry.table.first.zAxis)
+                        when {
+                            !has5120 -> 1.0
+                            hack5120 -> normalizedPidMaps[entry.symbol]?.zScale ?: SteadyGainMaps.toRealScale(entry.table.first, true)
+                            pSlopeForScale != null && dSlope != null && pSlopeForScale > 0.035 &&
+                                abs(dSlope * 2.0 - pSlopeForScale) <= pSlopeForScale * 0.1 -> 2.0
+                            else -> 1.0
+                        }
+                    }
+                }
+                put(entry.symbol, scale)
+            }
+        }
         val factorState = GainFactors.resolve(spec?.gainFactors, tables)
         val kfldrl = session.calibration.findMap(CalibrationMapSlot.KFLDRL)
         val kfldimx = session.calibration.findMap(CalibrationMapSlot.KFLDIMX)
@@ -658,12 +686,15 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         loadJob?.cancel()
         loadedKey = null
         val defaultGain = steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()
-            ?.takeIf { it.isFinite() && it > 0.0 }?.let(::formatGain).orEmpty()
+            ?.takeIf { it.isFinite() && it > 0.0 }?.times(steadyPToReal)?.let(::formatGain).orEmpty()
         _uiState.update {
             recomputeDynamic(
                 it.copy(
                     entries = entries,
                     normalizedPidMaps = normalizedPidMaps,
+                    dynamicToReal = dynamicToReal,
+                    steadyPToReal = steadyPToReal,
+                    steadyIToReal = steadyIToReal,
                     hasKfldrl = kfldrl != null,
                     hasKfldimx = kfldimx != null,
                     oscillationSpec = spec,
@@ -763,7 +794,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         val methods = mutableMapOf<String, PidGainMethod>()
 
         val pEntry = state.entries.firstOrNull { it.role == PidGainRole.DYNAMIC_P }
-        var pMapForD: Map3d? = pEntry?.table?.second
+        val pScale = pEntry?.let { state.dynamicToReal[it.symbol] } ?: 1.0
+        var pMapForD: Map3d? = pEntry?.table?.second?.let { scaleZ(it, pScale) }
         var pIs2d = pEntry?.let { state.is2d(it.table.second) } == true
         var pRpmOnX = pEntry?.let { EcuCalibrationSnapshot.isRpmOnXAxis(it.table.second) } == true
         var pDevScale = pEntry?.let { deviationHpaPerUnit(it.table.first) } ?: 1.0
@@ -773,10 +805,11 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 PidGainRole.DYNAMIC_P -> {
                     val is2dMap = state.is2d(entry.table.second)
                     if (frP != null) {
-                        val lowered = lowerDynamicP(entry.table.second, frP, state.factorState, lastOperatingPoints, pRpmOnX)
-                        suggestions[entry.symbol] = lowered
+                        val realFileP = scaleZ(entry.table.second, pScale)
+                        val realLowered = lowerDynamicP(realFileP, frP, state.factorState, lastOperatingPoints, pRpmOnX)
+                        suggestions[entry.symbol] = scaleZ(realLowered, 1.0 / pScale)
                         methods[entry.symbol] = PidGainMethod.FR_SWEEP
-                        pMapForD = state.edited[entry.symbol] ?: lowered
+                        pMapForD = state.edited[entry.symbol]?.let { scaleZ(it, pScale) } ?: realLowered
                     } else if (is2dMap && state.optimization?.suggestedKfldrq0 != null) {
                         suggestions[entry.symbol] = state.optimization.suggestedKfldrq0!!
                         methods[entry.symbol] = PidGainMethod.OPTIMIZER
@@ -798,7 +831,10 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     if (frP != null) {
                         val dDef = entry.table.first
                         val normD = state.normalizedPidMaps[entry.symbol]
-                        val dMap = normD?.forAnalysis ?: entry.table.second
+                        val dScale = state.dynamicToReal[entry.symbol] ?: 1.0
+                        val normZScale = normD?.zScale ?: 1.0
+                        val baseDMap = normD?.forAnalysis ?: entry.table.second
+                        val dMap = scaleZ(baseDMap, dScale / normZScale)
                         val dRpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(dMap)
                         val devScale = deviationHpaPerUnit(dDef)
                         // Captain point 1: KFLDRQ2 with a 0 % baseline uses min(file, FR cap) directly,
@@ -817,7 +853,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                             deviationHpaPerUnit = devScale,
                             rpmOnXAxis = dRpmOnX
                         )
-                        suggestions[entry.symbol] = normD?.writeDenormalize(capped) ?: capped
+                        val cappedInNormScale = scaleZ(capped, normZScale / dScale)
+                        suggestions[entry.symbol] = normD?.writeDenormalize(cappedInNormScale) ?: cappedInNormScale
                         methods[entry.symbol] = PidGainMethod.FR_SWEEP
                     } else if (state.optimization?.suggestedKfldrq2 != null) {
                         suggestions[entry.symbol] = state.optimization.suggestedKfldrq2!!
@@ -829,6 +866,15 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             }
         }
         return state.copy(dynamicSuggestions = suggestions, dynamicMethods = methods)
+    }
+
+    private fun scaleZ(map: Map3d, factor: Double): Map3d {
+        if (factor == 1.0) return map
+        return Map3d(
+            map.xAxis.clone(),
+            map.yAxis.clone(),
+            Array(map.zAxis.size) { r -> Array(map.zAxis[r].size) { c -> map.zAxis[r][c] * factor } }
+        )
     }
 
     private fun lowerDynamicP(
@@ -890,7 +936,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     val (bestIdx, detected) = OscillationDetector.detectBestPullWithIndex(
                         pulls.map { it.first }, signalStepHpa = stepHpa
                     )
-                    val kkrit = steadyMaps.criticalGain()
+                    val kkrit = steadyMaps.criticalGain(_uiState.value.steadyPToReal)
                     val t0 = spec?.sampleTimeSec
                     val steady = if (detected is OscillationDetector.Result.Periodic && kkrit != null && t0 != null) {
                         val pts = pulls.getOrNull(bestIdx)?.second.orEmpty()
@@ -903,7 +949,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     lastOperatingPoints = operatingPoints
                     _uiState.update { state ->
                         val nextGainText = if (oscResult is OscillationDetector.Result.Refused) {
-                            val kkrit = steadyMaps.criticalGain()
+                            val kkrit = steadyMaps.criticalGain(state.steadyPToReal)
                             if (kkrit != null && state.gainForRunText == formatGain(kkrit)) {
                                 formatGain(kkrit + 0.5)
                             } else state.gainForRunText

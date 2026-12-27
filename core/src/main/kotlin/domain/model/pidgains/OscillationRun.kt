@@ -29,6 +29,7 @@ object OscillationRun {
         sampleTimeSec: Double? = SteadyGains.DEFAULT_SAMPLE_TIME_SEC,
         encodableMax: (TableDefinition) -> Double?,
         storedGain: ((TableDefinition, Double) -> Double)? = null,
+        steadyPToReal: Double = 1.0,
         validate: (List<Pair<TableDefinition, Map3d>>) -> String?
     ): RunPlan {
         if (sampleTimeSec == null || !sampleTimeSec.isFinite() || sampleTimeSec <= 0.0) {
@@ -38,13 +39,15 @@ object OscillationRun {
         if (!gainForRun.isFinite() || gainForRun <= 0.0) {
             return RunPlan.Refused("Enter a positive steady P gain for the oscillation run.")
         }
+        val scale = if (steadyPToReal.isFinite() && steadyPToReal > 0.0) steadyPToReal else 1.0
+        val tableGain = gainForRun / scale
         val steadyP = requireNotNull(maps.steadyP)
         val steadyI = requireNotNull(maps.steadyI)
         if (storedGain != null) {
-            val encoded = storedGain(steadyP.first, gainForRun)
-            if (!encoded.isFinite() || abs(encoded - gainForRun) > 1e-6) {
+            val encoded = storedGain(steadyP.first, tableGain)
+            if (!encoded.isFinite() || abs(encoded - tableGain) > 1e-6) {
                 return RunPlan.Refused(
-                    "Refusing to write '${steadyP.first.tableName}': $gainForRun cannot be encoded exactly (nearest step is $encoded)."
+                    "Refusing to write '${steadyP.first.tableName}': $gainForRun cannot be encoded exactly (nearest step is ${encoded * scale})."
                 )
             }
         }
@@ -59,7 +62,7 @@ object OscillationRun {
         }
         val batch = buildList {
             add(steadyI.first to zOnly(SteadyGains.filled(steadyI.second, 0.0)))
-            add(steadyP.first to zOnly(SteadyGains.filled(steadyP.second, gainForRun)))
+            add(steadyP.first to zOnly(SteadyGains.filled(steadyP.second, tableGain)))
             addAll(limiterWrites)
         }
         return validate(batch)?.let { RunPlan.Refused(it) } ?: RunPlan.Write(batch)
@@ -69,18 +72,23 @@ object OscillationRun {
      * Single restore path for leaving an oscillation run (used by both PID gains and Boost Control's other writes).
      *
      * Restores every limiter map to [base]'s values, and sets steady P and steady I to [result] when given
-     * or back to [base]'s values otherwise. All entries are z-only so shared axes are never touched.
+     * (converted from real units via [steadyPToReal]/[steadyIToReal]) or back to [base]'s values otherwise.
+     * All entries are z-only so shared axes are never touched.
      */
     fun restore(
         current: SteadyGainMaps,
         base: SteadyGainMaps,
-        result: SteadyGains.Result? = null
+        result: SteadyGains.Result? = null,
+        steadyPToReal: Double = 1.0,
+        steadyIToReal: Double = 1.0
     ): List<Pair<TableDefinition, Map3d>> = buildList {
+        val pScale = if (steadyPToReal.isFinite() && steadyPToReal > 0.0) steadyPToReal else 1.0
+        val iScale = if (steadyIToReal.isFinite() && steadyIToReal > 0.0) steadyIToReal else 1.0
         val curP = current.steadyP
         val baseP = base.steadyP
         if (curP != null) {
             val targetP = when {
-                result != null -> SteadyGains.filled(curP.second, result.steadyP)
+                result != null -> SteadyGains.filled(curP.second, result.steadyP / pScale)
                 baseP != null -> baseP.second
                 else -> null
             }
@@ -90,7 +98,7 @@ object OscillationRun {
         val baseI = base.steadyI
         if (curI != null) {
             val targetI = when {
-                result?.steadyI != null -> SteadyGains.filled(curI.second, result.steadyI)
+                result?.steadyI != null -> SteadyGains.filled(curI.second, result.steadyI / iScale)
                 baseI != null -> baseI.second
                 else -> null
             }

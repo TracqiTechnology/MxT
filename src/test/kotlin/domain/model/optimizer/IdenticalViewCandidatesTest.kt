@@ -187,8 +187,37 @@ class IdenticalViewCandidatesTest {
         assertEquals(beforeUrlRaw, readU16Le(afterBytes, urlPair.first.zAxis.address), "KFURL round-trip raw count must match original 5120 BIN")
         assertEquals(beforePrgRaw, readU16Le(afterBytes, prgPair.first.zAxis.address), "KFPRG round-trip raw count must match original 5120 BIN")
 
-        // KFDLULS picks the 5120 10.0*X view when hack5120 = true.
+        // KFDLULS picks the 5120 10.0*X view when hack5120 = true (raw write tested in Kfdluls5120ScaleTest).
         val kfdluls = Me7ProtectionMaps.resolve(tables, Me7ProtectionMaps.Me7MapSpec.KFDLULS, hack5120 = true)!!
         assertTrue(kfdluls.first.zAxis.equation.contains("10.0"), "Expected 5120 KFDLULS 10*X view, got ${kfdluls.first.zAxis.equation}")
+    }
+
+    @Test
+    fun `DSLGRAD on 5120 BIN writes identical raw counts before and after parser change`(@TempDir dir: File) {
+        val xdf16 = ReplayFixtures.file("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")
+        ReplayFixtures.require(xdf16)
+        ReplayFixtures.require(bin5120)
+        val (_, rawDefs) = XdfParser.parseToList(FileInputStream(xdf16))
+        val afterDefs = BinParser.mergeDefinitions(rawDefs, emptyList())
+        // Before parser change, mergeDefinitions dropped the second (0.015625) DSLGRAD view, leaving only 0.03125.
+        val beforeDefs = afterDefs.filterNot { it.tableName == "DSLGRAD" && it.zAxis.equation.contains("0.015625") }
+        val sensor = domain.model.me7.MapSensorWizard.calculate(v1 = 0.5, p1Hpa = 100.0, v2 = 4.5, p2Hpa = 4000.0, hack5120 = true)
+
+        val binBefore = File(dir, "dslgrad-before.bin").also { bin5120.copyTo(it, overwrite = true) }
+        val binAfter = File(dir, "dslgrad-after.bin").also { bin5120.copyTo(it, overwrite = true) }
+        val parsedBefore = binBefore.inputStream().use { BinParser.parseToList(it, beforeDefs) }
+        val parsedAfter = binAfter.inputStream().use { BinParser.parseToList(it, afterDefs) }
+        val (gradBefore, ofsBefore) = domain.model.me7.MapSensorWizard.resolveDslDefinitions(parsedBefore)
+        val (gradAfter, ofsAfter) = domain.model.me7.MapSensorWizard.resolveDslDefinitions(parsedAfter)
+        assertTrue(gradBefore!!.first.zAxis.equation.contains("0.03125"))
+        assertTrue(gradAfter!!.first.zAxis.equation.contains("0.015625"))
+
+        val (gValBefore, _) = domain.model.me7.MapSensorWizard.writeValuesForDefinitions(sensor, gradBefore.first, ofsBefore!!.first)
+        val (gValAfter, _) = domain.model.me7.MapSensorWizard.writeValuesForDefinitions(sensor, gradAfter.first, ofsAfter!!.first)
+        BinWriter.writeBatch(binBefore, listOf(gradBefore.first to singleCell(gValBefore)), beforeDefs)
+        BinWriter.writeBatch(binAfter, listOf(gradAfter.first to singleCell(gValAfter)), afterDefs)
+        val rawBefore = readU16Le(binBefore.readBytes(), gradBefore.first.zAxis.address)
+        val rawAfter = readU16Le(binAfter.readBytes(), gradAfter.first.zAxis.address)
+        assertEquals(rawBefore, rawAfter, "DSLGRAD raw counts must match before ($rawBefore) and after ($rawAfter) parser change")
     }
 }

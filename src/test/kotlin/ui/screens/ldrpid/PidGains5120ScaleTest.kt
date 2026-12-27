@@ -342,4 +342,251 @@ class PidGains5120ScaleTest {
             assertEquals("0.050000 * X", picked.zAxis.equation)
         }
     }
+
+    @Test
+    fun `5120 car with stock-only 0_05 gain views writes same raw counts as both views and steady LDRQ1ST`(@TempDir dir: File) = runTest {
+        val gainNames = setOf("KFLDRQ2", "LDRQ0DY", "LDRQ1DY", "LDRQ0S", "LDRQ1ST")
+        val h5120Dir = File(dir, "stock-only-5120").apply { mkdirs() }
+        val bin = File(h5120Dir, bin5120.name)
+        bin5120.copyTo(bin, overwrite = true)
+        val (_, rawDefs) = XdfParser.parseToList(FileInputStream(xdf2017))
+        val merged = BinParser.mergeDefinitions(rawDefs, emptyList())
+        // Drop every 0.025 view of the gains so only the stock 0.05 * X views remain.
+        val stockOnlyDefs = merged.filterNot {
+            it.tableName in gainNames && it.zAxis.equation.contains("0.025")
+        }
+        val parsed = bin.inputStream().use { BinParser.parseToList(it, stockOnlyDefs) }
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = parsed, tableDefinitions = stockOnlyDefs, binFile = bin, mapSource = bin)
+        )
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, parsed.first { it.first.tableName == "KFLDRQ2" })
+        parsed.firstOrNull { it.first.tableName == "KFLDRL" }?.let { cal.assignSlot(CalibrationMapSlot.KFLDRL, it) }
+        parsed.firstOrNull { it.first.tableName == "KFLDIMX" }?.let { cal.assignSlot(CalibrationMapSlot.KFLDIMX, it) }
+
+        val target = WriteTarget.ToDraft(Draft("s4", 1, 0, bin, Instant.EPOCH))
+        val writer = RealBinGateway(bin, stockOnlyDefs, target)
+        val settings = FakeCarSettingsRepository(initialHack5120 = true)
+        val dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler))
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(dispatchers, cal, settings = settings), module { single<BinWriteGateway> { writer } })
+        )
+        try {
+            val context = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "pid-5120-stock-only")
+            val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+            advanceUntilIdle()
+
+            // Dynamic write: same raw counts as with both views.
+            vm.onSweepChanged(sweepForEmax800())
+            vm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            val afterDyn = bin.readBytes()
+            assertEquals(listOf(0, 300, 200, 0), readRow(afterDyn, 0x1D8EE, row = 3, cols = 4))
+            assertEquals(listOf(0, 252, 252, 0), readRow(afterDyn, 0x1D8EE, row = 4, cols = 4))
+            assertEquals(500, readU16Le(afterDyn, 0x1D958 + 6 * 2))
+
+            // Oscillation run at 10.0 real writes 400 counts into stock-only 0.05*X LDRQ0S.
+            vm.setSteadyTicked(true)
+            vm.setGainForRunText("10.0")
+            vm.requestOscillationRunWrite()
+            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            val steadyPAddr = vm.uiState.value.steadyMaps.steadyP!!.first.zAxis.address
+            assertEquals(400, readU16Le(bin.readBytes(), steadyPAddr))
+            vm.close()
+        } finally {
+            koin.close()
+        }
+    }
+
+    @Test
+    fun `stock car with KFLDRQ2 only at 0_025 and LDRQ0DY at 0_05 writes stock raw counts 150 and 100 at 2520 rpm`(@TempDir dir: File) = runTest {
+        val bin = File(dir, stockBin.name)
+        stockBin.copyTo(bin, overwrite = true)
+        val (_, rawDefs) = XdfParser.parseToList(FileInputStream(xdf2017))
+        val merged = BinParser.mergeDefinitions(rawDefs, emptyList())
+        // Mirror private 5120-nyet: KFLDRQ2 only has 0.025*X, while LDRQ0DY keeps 0.05*X.
+        val nyetLikeDefs = merged.filterNot {
+            it.tableName == "KFLDRQ2" && it.zAxis.equation.contains("0.050")
+        }
+        val parsed = bin.inputStream().use { BinParser.parseToList(it, nyetLikeDefs) }
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = parsed, tableDefinitions = nyetLikeDefs, binFile = bin, mapSource = bin)
+        )
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, parsed.first { it.first.tableName == "KFLDRQ2" })
+        parsed.firstOrNull { it.first.tableName == "KFLDRL" }?.let { cal.assignSlot(CalibrationMapSlot.KFLDRL, it) }
+        parsed.firstOrNull { it.first.tableName == "KFLDIMX" }?.let { cal.assignSlot(CalibrationMapSlot.KFLDIMX, it) }
+
+        val target = WriteTarget.ToDraft(Draft("s4", 1, 0, bin, Instant.EPOCH))
+        val writer = RealBinGateway(bin, nyetLikeDefs, target)
+        val settings = FakeCarSettingsRepository(initialHack5120 = false)
+        val dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler))
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(dispatchers, cal, settings = settings), module { single<BinWriteGateway> { writer } })
+        )
+        try {
+            val context = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "pid-stock-nyet-q2")
+            val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+            advanceUntilIdle()
+            vm.onSweepChanged(sweepForEmax800())
+            vm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            val after = bin.readBytes()
+            assertEquals(listOf(0, 150, 100, 0), readRow(after, 0x1D8EE, row = 3, cols = 4))
+            assertEquals(listOf(0, 126, 126, 0), readRow(after, 0x1D8EE, row = 4, cols = 4))
+            assertEquals(250, readU16Le(after, 0x1D958 + 6 * 2))
+            vm.close()
+        } finally {
+            koin.close()
+        }
+    }
+
+    @Test
+    fun `steady result LDRQ0S and LDRQ1ST write exact raw counts on stock, 5120 dual, and 5120 mixed-scale XDFs`(@TempDir dir: File) = runTest {
+        // Kkrit = 10.0 real, period = 0.5 s, T0 = 0.05 s -> steadyP = 4.0 real, steadyI = 0.5 real.
+        // Stock (0.05*X): LDRQ0S = 4.0/0.05 = 80 counts, LDRQ1ST = 0.5/0.05 = 10 counts.
+        // 5120 (0.025*X): LDRQ0S = 4.0/0.025 = 160 counts, LDRQ1ST = 0.5/0.025 = 20 counts.
+        // 5120 mixed (LDRQ0S 0.05*X, LDRQ1ST 0.025*X): LDRQ0S = 4.0/0.5/0.05 = 160 counts, LDRQ1ST = 0.5/1.0/0.025 = 20 counts.
+        val spec = assertNotNull(domain.model.pidgains.SteadyGains.fromOscillation(criticalGain = 10.0, periodSec = 0.5, sampleTimeSec = 0.05))
+        assertEquals(4.0, spec.steadyP, 1e-9)
+        assertEquals(0.5, assertNotNull(spec.steadyI), 1e-9)
+
+        fun verifyRestore(name: String, srcBin: File, hack5120: Boolean, drop025P: Boolean, expectedP: Int, expectedI: Int) {
+            val d = File(dir, name).apply { mkdirs() }
+            val bin = File(d, srcBin.name)
+            srcBin.copyTo(bin, overwrite = true)
+            val (_, rawDefs) = XdfParser.parseToList(FileInputStream(xdf2017))
+            val defs = BinParser.mergeDefinitions(rawDefs, emptyList()).filterNot {
+                drop025P && it.tableName == "LDRQ0S" && it.zAxis.equation.contains("0.025")
+            }
+            val parsed = bin.inputStream().use { BinParser.parseToList(it, defs) }
+            val maps = domain.model.pidgains.SteadyGainMaps.resolve(parsed, hack5120)
+            val pScale = domain.model.pidgains.SteadyGainMaps.toRealScale(maps.steadyP!!.first, hack5120)
+            val iScale = domain.model.pidgains.SteadyGainMaps.toRealScale(maps.steadyI!!.first, hack5120)
+            val batch = domain.model.pidgains.OscillationRun.restore(
+                current = maps, base = maps, result = spec,
+                steadyPToReal = pScale, steadyIToReal = iScale
+            )
+            BinWriter.writeBatch(bin, batch, defs)
+            val after = bin.readBytes()
+            assertEquals(expectedP, readU16Le(after, maps.steadyP!!.first.zAxis.address), "$name LDRQ0S")
+            assertEquals(expectedI, readU16Le(after, maps.steadyI!!.first.zAxis.address), "$name LDRQ1ST")
+        }
+
+        verifyRestore("stock", stockBin, hack5120 = false, drop025P = false, expectedP = 80, expectedI = 10)
+        verifyRestore("5120-dual", bin5120, hack5120 = true, drop025P = false, expectedP = 160, expectedI = 20)
+        verifyRestore("5120-mixed", bin5120, hack5120 = true, drop025P = true, expectedP = 160, expectedI = 20)
+    }
+
+    @Test
+    fun `5120 car through shipped 5120 XDF keeps 20x axis, bins 300 hPa in col 1, writes 920 and 0 252 252 0`(@TempDir dir: File) = runTest {
+        val shipped5120 = ReplayFixtures.file("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.xdf")
+        ReplayFixtures.require(shipped5120)
+        ReplayFixtures.require(bin5120)
+        val bin = File(dir, "5120-shipped.bin").also { bin5120.copyTo(it, overwrite = true) }
+        val (_, rawDefs) = XdfParser.parseToList(FileInputStream(shipped5120))
+        val merged = BinParser.mergeDefinitions(rawDefs, emptyList())
+        val parsed = bin.inputStream().use { BinParser.parseToList(it, merged) }
+        val q2Pair = parsed.first { it.first.tableName == "KFLDRQ2" }
+        assertEquals(listOf(0.0, 300.0, 500.0, 700.0), q2Pair.second.xAxis.toList())
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = parsed, tableDefinitions = merged, binFile = bin, mapSource = bin)
+        )
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, q2Pair)
+        parsed.firstOrNull { it.first.tableName == "KFLDRL" }?.let { cal.assignSlot(CalibrationMapSlot.KFLDRL, it) }
+        parsed.firstOrNull { it.first.tableName == "KFLDIMX" }?.let { cal.assignSlot(CalibrationMapSlot.KFLDIMX, it) }
+        val target = WriteTarget.ToDraft(Draft("s4", 1, 0, bin, Instant.EPOCH))
+        val writer = RealBinGateway(bin, merged, target)
+        val settings = FakeCarSettingsRepository(initialHack5120 = true)
+        val logs = FakeLogSessionRepository().apply { nextLdrpidLogs = overshootAt300HpaLog() }
+        val dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler))
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(dispatchers, cal, settings = settings, logsFactory = { logs }), module { single<BinWriteGateway> { writer } })
+        )
+        try {
+            val context = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "pid-shipped-5120")
+            val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+            vm.onToolLogsChanged("rev0:wot.csv", listOf(File(dir, "wot.csv")), "1 log", hasLogs = true)
+            advanceUntilIdle()
+            val state = vm.uiState.value
+            // Axis must NOT be doubled (already 20*X = 0, 300, 500, 700).
+            assertEquals(listOf(0.0, 300.0, 500.0, 700.0), state.normalizedPidMaps["KFLDRQ2"]!!.forAnalysis!!.xAxis.toList())
+            // Logged 300 hPa adjusts col 1 at 3000 rpm (optimizer path).
+            val optSug = assertNotNull(state.suggested("KFLDRQ2"))
+            val orig = state.maps["KFLDRQ2"]!!.second
+            // Check typed 23.0 writes 920 counts (zero cell first so write is non-empty).
+            val zeroedBytes = bin.readBytes()
+            val cellOff = 0x1D8EE + (4 * 4 + 1) * 2
+            val savedLo = zeroedBytes[cellOff]; val savedHi = zeroedBytes[cellOff + 1]
+            zeroedBytes[cellOff] = 0; zeroedBytes[cellOff + 1] = 0
+            bin.writeBytes(zeroedBytes)
+            val edited23 = Map3d(orig).apply { zAxis[4][1] = 23.0 }
+            // Reset then apply edit against modified cell count via BinWriter.writeBatch.
+            BinWriter.writeBatch(bin, listOf(q2Pair.first to Map3d(emptyArray(), emptyArray(), edited23.zAxis)), merged)
+            assertEquals(920, readU16Le(bin.readBytes(), cellOff))
+            // Restore original bytes and verify FR limit gives [0, 252, 252, 0] at 3000 rpm.
+            val restoreBytes = bin.readBytes(); restoreBytes[cellOff] = savedLo; restoreBytes[cellOff + 1] = savedHi; bin.writeBytes(restoreBytes)
+            // Verify optimizer changed col 1 at 3000 rpm (compare against non-adjusted cols 0 and 3).
+            assertNotEquals(orig.zAxis[4][1], optSug.zAxis[4][1], "300 hPa log must adjust col 1 at 3000 rpm on shipped 5120 XDF")
+            vm.onSweepChanged(sweepForEmax800())
+            vm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            assertEquals(listOf(0, 252, 252, 0), readRow(bin.readBytes(), 0x1D8EE, row = 4, cols = 4))
+            vm.close()
+        } finally {
+            koin.close()
+        }
+    }
+
+    @Test
+    fun `MED17 car with KFLDRQ2 at half of KFLDRQ0 slope gets no 5120 rescaling`(@TempDir dir: File) = runTest {
+        val bin = File(dir, "med17.bin").apply { writeBytes(ByteArray(0x2000)) }
+        val rpm = arrayOf(2000.0, 3000.0, 4000.0)
+        val lde = arrayOf(0.0, 300.0, 500.0)
+        fun zAxis(addr: Int, eq: String) = AxisDefinition(
+            id = "z", type = 0, address = addr, indexCount = 0, sizeBits = 16,
+            rowCount = 3, columnCount = 3, unit = "%/100hPa", equation = eq, varId = "X", axisValues = emptyList()
+        )
+        val q0Def = TableDefinition("KFLDRQ0", "KFLDRQ0", null, null, zAxis(0x100, "0.050000 * X"))
+        val q2Def = TableDefinition("KFLDRQ2", "KFLDRQ2", null, null, zAxis(0x200, "0.025000 * X"))
+        val drlDef = TableDefinition("KFLDRL", "KFLDRL", null, null, zAxis(0x300, "0.01 * X"))
+        val imxDef = TableDefinition("KFLDIMX", "KFLDIMX", null, null, zAxis(0x400, "0.01 * X"))
+        val q0Map = Map3d(lde, rpm, Array(3) { Array(3) { 10.0 } })
+        val q2Map = Map3d(lde, rpm, Array(3) { Array(3) { 5.0 } })
+        val drlMap = Map3d(arrayOf(10.0, 50.0, 90.0), rpm, Array(3) { Array(3) { 50.0 } })
+        val imxMap = Map3d(lde, rpm, Array(3) { Array(3) { 80.0 } })
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = listOf(q0Def to q0Map, q2Def to q2Map, drlDef to drlMap, imxDef to imxMap),
+                tableDefinitions = listOf(q0Def, q2Def, drlDef, imxDef),
+                binFile = bin, mapSource = bin
+            )
+        ).apply {
+            assignSlot(CalibrationMapSlot.KFLDRQ0, q0Def to q0Map)
+            assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to q2Map)
+            assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drlMap)
+            assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imxMap)
+        }
+        val settings = FakeCarSettingsRepository(initialHack5120 = true)
+        val writer = RealBinGateway(bin, listOf(q0Def, q2Def, drlDef, imxDef), WriteTarget.ToDraft(Draft("rs3", 1, 0, bin, Instant.EPOCH)))
+        val dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler))
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(dispatchers, cal, settings = settings), module { single<BinWriteGateway> { writer } })
+        )
+        try {
+            val context = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "med17-no-5120-rescale")
+            val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+            advanceUntilIdle()
+            val state = vm.uiState.value
+            assertEquals(1.0, state.dynamicToReal["KFLDRQ0"] ?: 1.0, 1e-9)
+            assertEquals(1.0, state.dynamicToReal["KFLDRQ2"] ?: 1.0, 1e-9)
+            assertEquals(1.0, state.steadyPToReal, 1e-9)
+            assertEquals(1.0, state.steadyIToReal, 1e-9)
+            vm.close()
+        } finally {
+            koin.close()
+        }
+    }
 }

@@ -88,18 +88,29 @@ data class SteadyGainMaps(
     fun looksLikeOscillationRun(encodableMax: (TableDefinition) -> Double?): Boolean =
         isComplete && isSteadyIZero() && areAllLimitersAtMax(encodableMax)
 
-    /** Reads the uniform steady P gain (`Kkrit`) from this snapshot, or null when absent/non-uniform/<= 0. */
-    fun criticalGain(): Double? {
+    /** Reads the uniform steady P gain (`Kkrit`) in real units (`pToReal` = 0.5 on 5120 with stock 0.05*X). */
+    fun criticalGain(pToReal: Double = 1.0): Double? {
         val z = steadyP?.second?.zAxis ?: return null
         val first = z.firstOrNull()?.firstOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: return null
         val allEqual = z.all { row -> row.isNotEmpty() && row.all { it.isFinite() && abs(it - first) <= GAIN_TOLERANCE } }
-        return first.takeIf { allEqual }
+        return if (allEqual) first * pToReal else null
     }
 
     companion object {
         private const val MAX_TOLERANCE = 1e-6
         private const val GAIN_TOLERANCE = 1e-6
         private val BOUNDARY_CHARS = charArrayOf('_', ' ', '-', ':', '\t')
+
+        /**
+         * Multiplier converting a displayed gain table value into real `%/100 hPa` units:
+         * `0.5` on a 5120 car when the definition uses the stock equation (`slope > 0.035`), matching
+         * `Me7MapCatalog.normalizePid2dMap`; `1.0` otherwise.
+         */
+        fun toRealScale(def: TableDefinition?, hack5120: Boolean): Double {
+            if (!hack5120 || def == null) return 1.0
+            val slope = Hack5120Mode.linearSlope(def.zAxis) ?: return 1.0
+            return if (slope > 0.035) 0.5 else 1.0
+        }
 
         /** Matches [symbol] as a standalone token or after an `LDRPID ` prefix, excluding launch-control variants. */
         fun matchesSymbol(def: TableDefinition, symbol: String): Boolean {
