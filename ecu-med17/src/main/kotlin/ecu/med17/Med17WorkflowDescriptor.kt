@@ -102,6 +102,7 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
     }
 
     override val range: RangeSpec get() = Med17Range.spec
+    override val unlistedCopiesOf: (TableDefinition) -> Boolean = Med17Range::isIgnition
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/med17-calibration-guide.md" + when (step) {
         CalibrationStepId.RANGE -> "#range-stretch-the-axes-the-logs-run-past"

@@ -22,6 +22,7 @@ import data.project.CarDefinitions
 import data.project.ProjectStore
 import data.project.draft.DraftCar
 import data.project.excludedDefinitions
+import domain.model.sharedaxis.AxisFamilies
 import data.project.revLabel
 import domain.math.map.Map3d
 import domain.model.logplotter.VehicleDynoProfile
@@ -593,9 +594,17 @@ internal object AgentProjectService {
             else defs.zip(InlineLayout.resolve(bytes, defs).definitions).filter { (own, _) -> own in hidden }.map { it.second }.toSet()
         engine.tableDefs = InlineLayout.onEcuAxes(bytes, visible)
         engine.mapList = parsed
+        readAxisFamilies(engine, bytes)
         engine.cachedPlant = null
         engine.cachedPlantKey = null
         engine.pendingProposals.clear()
+    }
+
+    /** The maps of each axis over every definition of the open car, from the bytes the open maps were read from. */
+    private fun readAxisFamilies(engine: MxTAgentEngine, bytes: ByteArray) {
+        val car = engine.activeCar()
+        engine.axisFamilies = if (car == null) AxisFamilies.NONE
+            else engine.carFamilies.families(car, engine.mapList, engine.carFamilies.read(car, bytes))
     }
 
     /** The 5120-hack mode set on [bin], a revision or the draft of car [carId], as the store has it now. */
@@ -613,7 +622,9 @@ internal object AgentProjectService {
         if (hack5120 != null) engine.hack5120 = hack5120
         val bin = engine.activeBinFile ?: return
         if (engine.tableDefs.isEmpty() || !bin.isFile) return
-        engine.mapList = FileInputStream(bin).use { BinParser.parseToList(it, engine.tableDefs) }
+        val bytes = bin.readBytes()
+        engine.mapList = BinParser.parseToList(bytes.inputStream(), engine.tableDefs)
+        readAxisFamilies(engine, bytes)
         if (hack5120 != null) engine.hack5120 = hack5120 || detects5120(engine.platform, engine.mapList)
         engine.cachedPlant = null
         engine.cachedPlantKey = null

@@ -9,6 +9,7 @@ import data.project.CarDefinitions
 import data.project.MapAssignment
 import data.project.draft.FirstDraftWrite
 import domain.math.map.Map3d
+import domain.model.sharedaxis.AxisFamilies
 import ecu.api.CalibrationStrategy
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -93,6 +94,8 @@ data class CalibrationState(
     val excludedDefinitions: List<TableDefinition> = emptyList(),
     /** The first-write move recognized by this reader, until its BIN or definition changes again. */
     val firstDraftWrite: FirstDraftWrite? = null,
+    /** The maps of each axis over every definition the car has for this software, from the bytes of [tables]. */
+    val axisFamilies: AxisFamilies = AxisFamilies.NONE,
 ) {
     val allTableDefinitions: List<TableDefinition> get() =
         if (excludedDefinitions.isEmpty()) tableDefinitions else tableDefinitions + excludedDefinitions

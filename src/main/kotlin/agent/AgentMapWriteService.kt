@@ -16,10 +16,14 @@ import agent.AgentJson.str
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.writer.BinWriter
+import domain.model.range.RangeAxes
+import domain.model.sharedaxis.HeldCells
+import ecu.registry.EcuModules
 import domain.math.map.Map3d
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
@@ -273,6 +277,8 @@ internal object AgentMapWriteService {
             primary = primary,
             currentPrimary = currentPrimary,
             postProcessSibling = postProcessSibling,
+            families = engine.axisFamilies,
+            along = axisQuantities(engine),
             checkBatch = engine.binWriteGateway::checkBatch,
         )
         val siblingNames = plan.impacts.flatMap { it.affectedTables }.distinct()
@@ -285,6 +291,7 @@ internal object AgentMapWriteService {
         }
 
         val batch = complete(plan.buildBatch())
+        val held = plan.heldAtLimit()
 
         // Always validate encode + round-trip via gateway BEFORE touching disk.
         val beforeBytes = targetFile.readBytes()
@@ -304,6 +311,7 @@ internal object AgentMapWriteService {
                 put("min_delta", num(cellDelta.minDelta, 4))
                 put("max_delta", num(cellDelta.maxDelta, 4))
                 put("round_trip_valid", true)
+                putHeldAtLimit(held)
             }
         }
 
@@ -327,6 +335,7 @@ internal object AgentMapWriteService {
             put("max_delta", num(cellDelta.maxDelta, 4))
             put("round_trip_valid", true)
             put("checksum", checksumStatusJson(csStatus))
+            putHeldAtLimit(held)
         }
     }
 
@@ -350,9 +359,12 @@ internal object AgentMapWriteService {
             binFile = targetFile,
             writes = writes,
             postProcessSibling = postProcessSibling,
+            families = engine.axisFamilies,
+            along = axisQuantities(engine),
             checkBatch = engine.binWriteGateway::checkBatch,
         )
         val fullBatch = plan.buildBatch()
+        val held = plan.heldAtLimit()
         val beforeBytes = targetFile.readBytes()
         engine.binWriteGateway.checkBatch(targetFile, fullBatch)
         if (dryRun) {
@@ -362,6 +374,7 @@ internal object AgentMapWriteService {
                 put("tables_checked", fullBatch.size)
                 put("shared_axis_siblings", JsonArray(plan.listEntries.map { JsonPrimitive(it) }))
                 put("round_trip_valid", true)
+                putHeldAtLimit(held)
             }
         }
         engine.binWriteGateway.writeBatchToFile(targetFile, fullBatch)
@@ -379,7 +392,18 @@ internal object AgentMapWriteService {
             put("target_bin", targetFile.absolutePath)
             put("round_trip_valid", true)
             put("checksum", checksumStatusJson(csStatus))
+            putHeldAtLimit(held)
         }
+    }
+
+    private fun axisQuantities(engine: MxTAgentEngine) = RangeAxes.quantities(
+        EcuModules.forPlatform(engine.platform).workflow.range, engine.definitionsInBin, engine.mapList,
+    )
+
+    /** The maps that hold at the limit of what they store past an axis' old top, when there are any. */
+    private fun JsonObjectBuilder.putHeldAtLimit(held: List<HeldCells>) {
+        if (held.isEmpty()) return
+        put("held_at_limit", JsonArray(held.map { JsonPrimitive("${it.definition.tableName}: ${it.cells} cells") }))
     }
 
     fun checksumStatusJson(status: BinWriter.ChecksumWriteStatus?): JsonObject = buildJsonObject {

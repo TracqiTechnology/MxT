@@ -16,6 +16,8 @@ import data.project.ProjectStore
 import data.project.draft.Draft
 import data.project.draft.DraftService
 import data.project.draft.StoreBackedDraftProjects
+import domain.model.sharedaxis.AxisFamilies
+import domain.model.sharedaxis.CarAxisFamilies
 import domain.math.map.Map3d
 import domain.model.openloopfueling.align.OpenLoopMe7Log
 import domain.model.logplotter.EtRangeSpec
@@ -121,6 +123,9 @@ class MxTAgentEngine(
     /** [tableDefs] on the axes [mapList] was read from, as in [domain.port.CalibrationState.definitionsInBin]. */
     internal val definitionsInBin: List<TableDefinition> get() = mapList.map { it.first }.ifEmpty { tableDefs }
     internal var excludedDefinitions: Set<TableDefinition> = emptySet()
+    internal val carFamilies = CarAxisFamilies()
+    /** As in [domain.port.CalibrationState.axisFamilies]. */
+    internal var axisFamilies: AxisFamilies = AxisFamilies.NONE
     internal var mapList: List<Pair<TableDefinition, Map3d>> = emptyList()
 
     /** Loaded log file paths in the current session (reused across Plotter, Calibrators, Optimizer & Plant Sim). */
@@ -347,6 +352,7 @@ class MxTAgentEngine(
         definitionFormat = null
         tableDefs = emptyList()
         excludedDefinitions = emptySet()
+        axisFamilies = AxisFamilies.NONE
         mapList = emptyList()
         loadedLogFiles.clear()
         loadedAfrFiles.clear()

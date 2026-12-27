@@ -150,6 +150,12 @@ interface EcuWorkflowDescriptor {
     /** The axes the Range step stretches, or null for a family without it. */
     val range: RangeSpec? get() = null
 
+    /**
+     * The listed maps that software may keep two copies of which no definition lists, straight after the map
+     * (`domain.model.sharedaxis.AxisFamilies` finds them by their bytes). Null where no platform rule says so.
+     */
+    val unlistedCopiesOf: ((TableDefinition) -> Boolean)? get() = null
+
     /** False hides a listed step for this file (e.g., PFI Share without port injection). Default true. */
     fun offersStep(step: CalibrationStepId, tables: List<Pair<TableDefinition, Map3d>>): Boolean = true
 

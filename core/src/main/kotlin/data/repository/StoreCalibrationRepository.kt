@@ -19,6 +19,8 @@ import data.project.draft.FirstDraftWrite
 import data.project.excludedDefinitions
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
+import domain.model.sharedaxis.AxisFamilies
+import domain.model.sharedaxis.CarAxisFamilies
 import domain.port.BinWriteGateway
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationRepository
@@ -93,6 +95,8 @@ class StoreCalibrationRepository(
         val lastModified: Long,
         val writeCommit: Long,
         val selectVersion: Long,
+        /** The other definitions of the car, which the axis families are built from. */
+        val library: List<CarAxisFamilies.EntryStamp>,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
@@ -137,6 +141,10 @@ class StoreCalibrationRepository(
     private var lastBinKey: BinKey? = null
     private var inFlightBinKey: BinKey? = null
     private var cachedTables: List<Pair<TableDefinition, Map3d>> = emptyList()
+    private val carFamilies = CarAxisFamilies()
+    private var cachedLibrary: CarAxisFamilies.Library? = null
+    /** Kept while nothing it is built from changes, so that an unchanged state compares equal. */
+    private var builtFamilies: Triple<CarAxisFamilies.Library, CalibrationStrategy?, AxisFamilies>? = null
     private var cachedMapSource: File? = null
     private var cachedXdfSource: File? = null
     private var cachedBinParseError: String? = null
@@ -192,6 +200,8 @@ class StoreCalibrationRepository(
                 inFlightBinKey = null
                 cachedTables = emptyList()
                 cachedOnEcuAxes = null
+                cachedLibrary = null
+                builtFamilies = null
                 cachedMapSource = null
                 cachedXdfSource = null
                 cachedBinParseError = null
@@ -239,6 +249,7 @@ class StoreCalibrationRepository(
             lastModified = binFile?.takeIf { it.isFile }?.lastModified() ?: 0L,
             writeCommit = writeCommit,
             selectVersion = binSelectVersion,
+            library = carFamilies.stamps(car),
         )
 
         data class TransitionPlan(
@@ -282,6 +293,8 @@ class StoreCalibrationRepository(
                     lastBinKey = null
                     cachedTables = emptyList()
                     cachedOnEcuAxes = null
+                    cachedLibrary = null
+                    builtFamilies = null
                     cachedMapSource = null
                     cachedXdfSource = null
                     cachedBinParseError = null
@@ -313,12 +326,14 @@ class StoreCalibrationRepository(
 
                 var binErr: String? = null
                 var onEcuAxes: List<TableDefinition>? = null
+                var library: CarAxisFamilies.Library? = null
                 val parsedTables = if (!closed && generation == parseGeneration.get() && binFile != null &&
                     (binFile.isFile || plan.firstWrite) && defs.merged.isNotEmpty()
                 ) {
                     try {
                         val bytes = binFile.readBytes()
                         onEcuAxes = InlineLayout.onEcuAxes(bytes, defs.merged)
+                        library = carFamilies.read(car, bytes)
                         BinParser.parseToList(ByteArrayInputStream(bytes), defs.merged)
                     } catch (e: Throwable) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
@@ -340,6 +355,8 @@ class StoreCalibrationRepository(
                         inFlightBinKey = null
                         cachedTables = parsedTables
                         cachedOnEcuAxes = onEcuAxes
+                        cachedLibrary = library
+                        builtFamilies = null
                         cachedMapSource = if (binErr == null && binFile != null && binFile.isFile && parsedTables.isNotEmpty()) binFile else null
                         if (cachedMapSource == null) activeFirstDraftWrite = null
                         cachedXdfSource = if (defs.xdfError == null && defs.xdfDefs.isNotEmpty()) xdfFile else null
@@ -499,7 +516,16 @@ class StoreCalibrationRepository(
             xdfParseError = cachedDefs.xdfError,
             binParseError = cachedBinParseError,
             firstDraftWrite = activeFirstDraftWrite,
+            axisFamilies = familiesLocked(),
         )
+
+    private fun familiesLocked(): AxisFamilies {
+        val library = cachedLibrary ?: return AxisFamilies.NONE
+        val car = currentCar() ?: return AxisFamilies.NONE
+        val strategy = car.setup.calibrationStrategy
+        builtFamilies?.let { (from, built, families) -> if (from === library && built == strategy) return families }
+        return carFamilies.families(car, cachedTables, library).also { builtFamilies = Triple(library, strategy, it) }
+    }
 
     private fun emitIfCurrent(generation: Int, sequence: Long, carId: String?, snapshot: CalibrationState) {
         synchronized(emitLock) {

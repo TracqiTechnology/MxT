@@ -1,9 +1,12 @@
 package domain.model.sharedaxis
 
+import data.parser.xdf.AxisDefinition
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.writer.SharedAxisBatch
 import domain.math.map.Map3d
+import domain.model.range.RangeQuantity
+import domain.model.range.RangeStorageKey
 import java.io.File
 
 /**
@@ -15,7 +18,13 @@ data class SharedAxisWritePlan(
     val impacts: List<SharedAxisQuery.SharedAxisImpact>,
     val listEntries: List<String>,
     val listedMapsResampled: Boolean,
-    val buildBatch: () -> List<Pair<TableDefinition, Map3d>>
+    val buildBatch: () -> List<Pair<TableDefinition, Map3d>>,
+    /** The maps on a moved axis that only the families know: from another definition, or found in the file. */
+    val familyMaps: List<AxisFamilyMap> = emptyList(),
+    /** The slot pairs beside a moved axis's maps that are left alone, see [AxisFamilies]. */
+    val gaps: List<AxisGap> = emptyList(),
+    /** The maps extended past the old top that hold at the limit of their storage in some cells. */
+    val heldAtLimit: () -> List<HeldCells> = { emptyList() },
 ) {
     /** This plan with [map] in the place of the resampled copy of it, or beside the others when the axes stay and it was [edited]. */
     fun with(map: Pair<TableDefinition, Map3d>, edited: Boolean): SharedAxisWritePlan = copy(buildBatch = {
@@ -23,6 +32,9 @@ data class SharedAxisWritePlan(
         if (same.isEmpty() && !edited) others else others + map
     })
 }
+
+/** A map that only follows its axis and, in [cells] cells, holds at the limit of what it stores. */
+data class HeldCells(val definition: TableDefinition, val cells: Int)
 
 /**
  * Pure domain planner for shared-axis sibling resolution, KP reliability checks, and
@@ -73,6 +85,9 @@ object SharedAxisWritePlanner {
     /**
      * Build a [SharedAxisWritePlan] for writing [primary] (plus optional [extraWrites] such as
      * MDNORM) against the active calibration [tableDefinitions], [tables], and [binFile].
+     *
+     * With [families], every map of a moved axis's family is written too. A map on an axis that [along] names load
+     * follows its own slope past the old top ([PastTop]).
      */
     fun planSingleWithSiblings(
         tableDefinitions: List<TableDefinition>,
@@ -83,19 +98,25 @@ object SharedAxisWritePlanner {
         extraWrites: List<Pair<TableDefinition, Map3d>> = emptyList(),
         refuseResampleClaim: Boolean = false,
         postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
+        families: AxisFamilies = AxisFamilies.NONE,
+        along: (AxisDefinition) -> RangeQuantity? = { null },
         checkBatch: (File, List<Pair<TableDefinition, Map3d>>) -> Unit
     ): SharedAxisWritePlan {
         val (primaryDef, primaryMap) = primary
-        val impacts = SharedAxisQuery.affectedTables(tableDefinitions, primaryDef, primaryMap, currentPrimary)
-        val entries = listEntries(impacts, tables)
+        val family = withFamilies(tableDefinitions, tables, listOf(primaryDef), families)
+        val impacts = SharedAxisQuery.affectedTables(family.definitions, primaryDef, primaryMap, currentPrimary)
+        val entries = listEntries(impacts, family.tables)
         val buildBatch: () -> List<Pair<TableDefinition, Map3d>> = {
-            val rawBatch = SharedAxisBatch.build(primary, siblingPairs(impacts, tables), currentPrimary = currentPrimary)
+            val rawBatch = SharedAxisBatch.build(
+                primary, siblingPairs(impacts, family.tables), currentPrimary = currentPrimary,
+                pastTop = { pastTop(it, along, families) },
+            )
             val baseBatch = if (postProcessSibling == null) rawBatch else {
                 rawBatch.mapIndexed { idx, (entryDef, entryMap) ->
                     if (idx == 0 && entryDef == primaryDef) {
                         entryDef to entryMap
                     } else {
-                        val orig = findOriginalSiblingMap(tables, entryDef)
+                        val orig = findOriginalSiblingMap(family.tables, entryDef)
                         if (orig != null) entryDef to postProcessSibling(entryDef, orig, entryMap) else entryDef to entryMap
                     }
                 }
@@ -108,7 +129,7 @@ object SharedAxisWritePlanner {
         } else {
             confirmResamplesListedMaps(
                 impacts = impacts,
-                tables = tables,
+                tables = family.tables,
                 binFile = binFile,
                 confirmBatch = buildBatch,
                 checkBatch = checkBatch
@@ -118,7 +139,10 @@ object SharedAxisWritePlanner {
             impacts = impacts,
             listEntries = entries,
             listedMapsResampled = resampled,
-            buildBatch = buildBatch
+            buildBatch = buildBatch,
+            familyMaps = family.onMoved(impacts),
+            gaps = family.gapsOnMoved(impacts),
+            heldAtLimit = { heldCells(buildBatch(), listOf(primaryDef), family.tables, along, families) },
         )
     }
 
@@ -135,16 +159,19 @@ object SharedAxisWritePlanner {
         postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
         /** Maps of [writes] that are calculated beside another of them: listed with the sharers of the axes it moves. */
         listedToo: Set<Pair<String, Int>> = emptySet(),
+        families: AxisFamilies = AxisFamilies.NONE,
+        along: (AxisDefinition) -> RangeQuantity? = { null },
         checkBatch: (File, List<Pair<TableDefinition, Map3d>>) -> Unit
     ): SharedAxisWritePlan {
+        val family = withFamilies(tableDefinitions, tables, writes.map { it.first }, families)
         // A title can name several maps: the ones that are written are told apart by their cells.
         val inBatch = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address } - listedToo
         val merged = LinkedHashMap<Int, Pair<String, LinkedHashSet<String>>>()
         for ((def, map) in writes) {
-            val current = tables.find { it.first == def }?.second
-            for (impact in SharedAxisQuery.affectedTables(tableDefinitions, def, map, current)) {
+            val current = family.tables.find { it.first == def }?.second
+            for (impact in SharedAxisQuery.affectedTables(family.definitions, def, map, current)) {
                 val axis = listOfNotNull(def.xAxis, def.yAxis).first { it.address == impact.address }
-                val outside = SharedAxisQuery.sharingDefinitions(tableDefinitions, axis, def)
+                val outside = SharedAxisQuery.sharingDefinitions(family.definitions, axis, def)
                     .filterNot { (it.tableName to it.zAxis.address) in inBatch }.map { it.tableName }
                 if (outside.isEmpty()) continue
                 merged.getOrPut(impact.address) { impact.axisLabel to LinkedHashSet() }.second += outside
@@ -153,7 +180,7 @@ object SharedAxisWritePlanner {
         val impacts = merged.map { (address, entry) ->
             SharedAxisQuery.SharedAxisImpact(entry.first, address, entry.second.toList())
         }
-        val entries = listEntries(impacts, tables, written = inBatch)
+        val entries = listEntries(impacts, family.tables, written = inBatch)
         val buildBatch: () -> List<Pair<TableDefinition, Map3d>> = {
             val result = writes.toMutableList()
             if (impacts.isNotEmpty()) {
@@ -161,27 +188,29 @@ object SharedAxisWritePlanner {
                 val stagedSiblings = LinkedHashMap<Pair<String, Int>, Pair<TableDefinition, Map3d>>()
                 for (impact in impacts) {
                     val owner = writes.firstOrNull { (def, map) ->
-                        val current = findOriginalSiblingMap(tables, def)
-                        SharedAxisQuery.affectedTables(tableDefinitions, def, map, current).any { it.address == impact.address }
+                        val current = findOriginalSiblingMap(family.tables, def)
+                        SharedAxisQuery.affectedTables(family.definitions, def, map, current).any { it.address == impact.address }
                     } ?: writes.firstOrNull { (def, _) ->
                         def.xAxis?.address == impact.address || def.yAxis?.address == impact.address
                     } ?: continue
-                    val currentOwner = findOriginalSiblingMap(tables, owner.first)
-                    val siblings = siblingPairs(listOf(impact), tables)
+                    val currentOwner = findOriginalSiblingMap(family.tables, owner.first)
+                    val siblings = siblingPairs(listOf(impact), family.tables)
                         // Another definition of a map in [writes] (the KP's "KFZW2 16" beside the XDF's KFZW2) reads those bytes.
                         .filter { (def, _) -> (def.tableName to def.zAxis.address) !in explicitKeys && writes.none { it.first.zAxis.address == def.zAxis.address } }
                         .map { pair ->
                             val key = pair.first.tableName to pair.first.zAxis.address
                             stagedSiblings[key] ?: pair
                         }
-                    SharedAxisBatch.build(owner, siblings, currentPrimary = currentOwner).drop(1).forEach { entry ->
+                    SharedAxisBatch.build(
+                        owner, siblings, currentPrimary = currentOwner, pastTop = { pastTop(it, along, families) },
+                    ).drop(1).forEach { entry ->
                         val key = entry.first.tableName to entry.first.zAxis.address
                         stagedSiblings[key] = entry
                     }
                 }
                 for ((_, entry) in stagedSiblings) {
                     val processed = if (postProcessSibling != null) {
-                        val orig = findOriginalSiblingMap(tables, entry.first)
+                        val orig = findOriginalSiblingMap(family.tables, entry.first)
                         if (orig != null) entry.first to postProcessSibling(entry.first, orig, entry.second) else entry
                     } else entry
                     result += processed
@@ -191,7 +220,7 @@ object SharedAxisWritePlanner {
         }
         val resampled = confirmResamplesListedMaps(
             impacts = impacts,
-            tables = tables,
+            tables = family.tables,
             binFile = binFile,
             confirmBatch = buildBatch,
             checkBatch = checkBatch
@@ -200,8 +229,81 @@ object SharedAxisWritePlanner {
             impacts = impacts,
             listEntries = entries,
             listedMapsResampled = resampled,
-            buildBatch = buildBatch
+            buildBatch = buildBatch,
+            familyMaps = family.onMoved(impacts),
+            gaps = family.gapsOnMoved(impacts),
+            heldAtLimit = { heldCells(buildBatch(), writes.map { it.first }, family.tables, along, families) },
         )
+    }
+
+    /** The maps a plan looks through: the definition's, and those only the [families] of the written axes add. */
+    private class WithFamilies(
+        val definitions: List<TableDefinition>,
+        val tables: List<Pair<TableDefinition, Map3d>>,
+        private val families: List<Pair<AxisDefinition, AxisFamily>>,
+        private val added: List<AxisFamilyMap>,
+    ) {
+        fun onMoved(impacts: List<SharedAxisQuery.SharedAxisImpact>): List<AxisFamilyMap> {
+            val moved = impacts.mapTo(HashSet()) { it.address }
+            return added.filter { it.definition.xAxis?.address in moved || it.definition.yAxis?.address in moved }
+        }
+
+        fun gapsOnMoved(impacts: List<SharedAxisQuery.SharedAxisImpact>): List<AxisGap> {
+            val moved = impacts.mapTo(HashSet()) { it.address }
+            return families.filter { it.first.address in moved }.flatMap { it.second.gaps }.distinct()
+        }
+    }
+
+    private fun withFamilies(
+        definitions: List<TableDefinition>,
+        tables: List<Pair<TableDefinition, Map3d>>,
+        written: List<TableDefinition>,
+        families: AxisFamilies,
+    ): WithFamilies {
+        val found = written.flatMap { listOfNotNull(it.xAxis, it.yAxis) }
+            .filter { it.address != 0 && it.indexCount > 1 }
+            .distinctBy { RangeStorageKey(it) }
+            .map { it to families.on(it) }
+        val have = (tables.map { it.first } + written).mapTo(HashSet()) { CellStorage(it.zAxis) }
+        val added = found.flatMap { it.second.maps }.filter { have.add(CellStorage(it.definition.zAxis)) }
+        return WithFamilies(
+            definitions + added.map { it.definition },
+            tables + added.map { it.definition to it.map },
+            found,
+            added,
+        )
+    }
+
+    private fun pastTop(
+        definition: TableDefinition,
+        along: (AxisDefinition) -> RangeQuantity?,
+        families: AxisFamilies,
+    ): PastTop =
+        PastTop.of(definition.xAxis?.let(along), definition.yAxis?.let(along), families.isIgnition(definition))
+
+    /** Of the maps in [batch] that only follow the axis, those whose extension leaves what they store. */
+    private fun heldCells(
+        batch: List<Pair<TableDefinition, Map3d>>,
+        written: List<TableDefinition>,
+        tables: List<Pair<TableDefinition, Map3d>>,
+        along: (AxisDefinition) -> RangeQuantity?,
+        families: AxisFamilies,
+    ): List<HeldCells> {
+        val own = written.mapTo(HashSet()) { CellStorage(it.zAxis) }
+        return batch.mapNotNull { (definition, map) ->
+            if (CellStorage(definition.zAxis) in own) return@mapNotNull null
+            val rule = pastTop(definition, along, families)
+            if (!rule.slopeX && !rule.slopeY) return@mapNotNull null
+            val original = findOriginalSiblingMap(tables, definition) ?: return@mapNotNull null
+            val extended = SharedAxisBatch.fill(
+                original,
+                map.xAxis.takeUnless { it.contentEquals(original.xAxis) },
+                map.yAxis.takeUnless { it.contentEquals(original.yAxis) },
+                rule,
+            )
+            val cells = SharedAxisBatch.atStorageLimit(definition, extended).second
+            if (cells == 0) null else HeldCells(definition, cells)
+        }
     }
 
     fun confirmResamplesListedMaps(

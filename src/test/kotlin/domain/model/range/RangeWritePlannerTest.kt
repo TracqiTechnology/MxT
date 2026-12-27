@@ -19,8 +19,8 @@ class RangeWritePlannerTest {
     private val stretched = listOf(10, 20, 30, 40, 55, 70, 80, 100)
     private val before = listOf(0, 10, 20, 30, 40, 60, 80, 100)
 
-    /** Linear inside the old range, the last value held past 80. */
-    private val after = listOf(0, 10, 20, 30, 50, 80, 100, 100)
+    /** Linear inside the old range; past 80 on the line through 70 and 80, which gains 20 every 10. */
+    private val after = listOf(0, 10, 20, 30, 50, 80, 100, 140)
 
     private fun choice(vararg rows: Pair<String, List<Pair<Int, List<Int>>>>, axes: List<RangeAxis>) =
         rows.associate { (id, storages) ->
@@ -77,15 +77,46 @@ class RangeWritePlannerTest {
     }
 
     @Test
-    fun `past the old top the last value holds, with no ignition floor`() {
+    fun `past the old top along load a map goes on through its last two breakpoints`() {
         val retarded = listOf(-40, -35, -30, -25, -22, -20, -18, -16)
         bin.map("FUEL a", 0x1000, load, rpm, listOf(before, before))
         bin.map("IGN b", 0x1100, load, rpm, listOf(retarded, retarded), unit = "Grad KW")
 
         write(loadPlan(values = listOf(10, 20, 30, 40, 60, 80, 90, 100)))
 
-        assertEquals(listOf(0, 10, 20, 30, 60, 100, 100, 100), bin.counts(0x1000, 8))
-        assertEquals(listOf(-40, -35, -30, -25, -20, -16, -16, -16), bin.counts(0x1100, 8))
+        // FUEL gains 20 every 10 past 80, IGN 2.
+        assertEquals(listOf(0, 10, 20, 30, 60, 100, 120, 140), bin.counts(0x1000, 8))
+        assertEquals(listOf(-40, -35, -30, -25, -20, -16, -14, -12), bin.counts(0x1100, 8))
+    }
+
+    @Test
+    fun `an ignition map goes no lower than the floor, a map of another kind does`() {
+        // In half degrees: 40, 34, 28, 22, 16, 10, 4 and -2, losing 6 every 10.
+        val falling = listOf(80, 68, 56, 44, 32, 20, 8, -4)
+        // The second row already reaches -20, which is then the lowest it goes.
+        val low = listOf(-40, 68, 56, 44, 32, 20, 8, -4)
+        bin.map("FUEL a", 0x1000, load, rpm, listOf(falling, falling), perCount = 0.5)
+        bin.map("IGN b", 0x1100, load, rpm, listOf(falling, low), perCount = 0.5, unit = "Grad KW")
+
+        write(loadPlan(values = listOf(20, 30, 40, 50, 60, 70, 100, 120)))
+
+        // At 100 the line reads -14 and at 120 -26.
+        assertEquals(listOf(-28, -52), bin.counts(0x1000, 8).takeLast(2))
+        assertEquals(listOf(-27, -27), bin.counts(0x1100, 16).subList(6, 8))
+        assertEquals(listOf(-28, -40), bin.counts(0x1100, 16).subList(14, 16))
+    }
+
+    @Test
+    fun `a map that leaves what it stores holds at the limit and is counted`() {
+        val high = listOf(0, 0, 0, 0, 0, 0, 20000, 30000)
+        bin.map("FUEL a", 0x1000, load, rpm, listOf(before, before))
+        bin.map("OTHER b", 0x1100, load, rpm, listOf(high, before))
+
+        val plan = loadPlan(values = listOf(10, 20, 30, 40, 50, 80, 90, 100))
+
+        write(plan)
+        assertEquals(listOf(0, 0, 0, 0, 0, 30000, 32767, 32767), bin.counts(0x1100, 8))
+        assertEquals(listOf("OTHER b" to 2), plan.heldAtLimit.map { it.definition.tableName to it.cells })
     }
 
     @Test
@@ -105,7 +136,10 @@ class RangeWritePlannerTest {
         val y = bin.axis("y", 0x500, listOf(1, 2, 3, 4))
         val ramp = List(4) { row -> List(8) { col -> 10 * (row + 1) + col } }
         bin.map("FUEL a", 0x1000, load, y, ramp)
-        val axes = axes(row("load", RangeAnchorAxis.X, "FUEL a"), row("rpm", RangeAnchorAxis.Y, "FUEL a"))
+        val axes = axes(
+            row("load", RangeAnchorAxis.X, "FUEL a"),
+            row("rpm", RangeAnchorAxis.Y, "FUEL a", quantity = RangeQuantity.RPM),
+        )
 
         val plan = plan(
             axes,
@@ -121,8 +155,8 @@ class RangeWritePlannerTest {
         write(plan)
         assertEquals(listOf(10, 20, 30, 40, 50, 60, 80, 90), bin.counts(0x100, 8))
         assertEquals(listOf(1, 2, 4, 5), bin.counts(0x500, 4))
-        // The last row and columns hold the old corner: row 4 (40..47), x 80 and 90 read column 7.
-        assertEquals(listOf(40, 41, 42, 43, 44, 45, 47, 47), bin.counts(0x1000, 32).takeLast(8))
+        // Past rpm 4 the old row 4 (40..47) holds; past load 80 it goes on by 1 every 10.
+        assertEquals(listOf(40, 41, 42, 43, 44, 45, 47, 48), bin.counts(0x1000, 32).takeLast(8))
         // Load 80 is old column 7, rpm 2 is old row 2.
         assertEquals(27, bin.counts(0x1000, 32)[8 + 6])
     }
