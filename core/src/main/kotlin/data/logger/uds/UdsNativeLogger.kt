@@ -926,6 +926,8 @@ class UdsNativeLogger(
         throw e
     } catch (_: UdsException) {
         null
+    } catch (_: IsoTpException) {
+        null
     }
 
     private suspend fun readSingleStandardDidOrNull(

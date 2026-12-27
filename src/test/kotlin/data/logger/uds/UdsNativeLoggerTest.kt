@@ -2228,8 +2228,15 @@ class StandardUdsDidAndMed17Test {
                         val hasObd = dids.any { (it and 0xFF00) == 0xF400 }
                         val hasVag = dids.any { it in 0x0800..0xEFFF }
                         // 1. 10-byte 0xF470 rejects multi-DID 0x22; 2. Cross-handler (0xF4xx + 0x1xxx) rejects multi-DID 0x22;
-                        // 3. 0x15A0 rejects multi-DID so ONLY its chunk [0x139C, 0x139D, 0x15A0] splits to 1-DID!
-                        if (count > 1 && (0xF470 in dids || (hasObd && hasVag) || 0x15A0 in dids)) {
+                        // 3. 0x15A0 drops/corrupts its multi-frame CF (IsoTpException) so ONLY its chunk [0x139C, 0x139D, 0x15A0]
+                        //    splits to 1-DID single-frame reads without aborting the logging session!
+                        if (count > 1 && 0x15A0 in dids) {
+                            // Emit First Frame (13 bytes) followed by out-of-sequence CF2 (0x22 instead of 0x21) -> IsoTpException!
+                            rxQueue.addLast(CanFrame(0x7E8, byteArrayOf(0x10, 0x0D, 0x62, 0x13, 0x9C.toByte(), 0x4B, 0x1E, 0x13)))
+                            rxQueue.addLast(CanFrame(0x7E8, byteArrayOf(0x22, 0x9D.toByte(), 0x4B, 0x46, 0x15, 0xA0.toByte(), 0x16, 0x71)))
+                            return
+                        }
+                        if (count > 1 && (0xF470 in dids || (hasObd && hasVag))) {
                             byteArrayOf(0x7F, 0x22, 0x31)
                         } else {
                             val out = ArrayList<Byte>()
