@@ -1,5 +1,6 @@
 package domain.port
 
+import data.parser.xdf.TableDefinition
 import data.project.draft.Draft
 import data.project.draft.DraftCar
 import data.project.draft.DraftRevision
@@ -35,9 +36,13 @@ interface DraftRepository {
     fun open(car: DraftCar): Draft?
     fun finish(car: DraftCar, name: String): DraftRevision
     fun discard(car: DraftCar): Draft?
+    fun discard(car: DraftCar, expected: Draft): Draft? = if (draftOf(car) == expected) discard(car) else null
     fun discardUnreadable(carId: String): Boolean = false
     fun markFlashed(car: DraftCar, number: Int, on: LocalDate = LocalDate.now())
     fun lockedReason(file: File): String?
+
+    /** Map names differing from the draft's parent; null if either BIN is unavailable. */
+    fun changedMaps(car: DraftCar, definitions: List<TableDefinition>): List<String>? = null
 
     fun parentLogsOf(car: DraftCar, parentRevision: Int): List<File>?
 

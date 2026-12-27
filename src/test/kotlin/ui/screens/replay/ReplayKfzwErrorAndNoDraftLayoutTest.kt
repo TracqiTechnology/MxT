@@ -39,7 +39,7 @@ import kotlin.test.assertTrue
 
 /**
  * The KFZW screen's write rows (404E, real wiring) with a write error showing and then no open
- * draft: the reason beside the disabled Write button ("Create a draft from R1 to write") must stay
+ * draft: the reason beside the disabled Write button ("Open the draft Rev. 2 to write") must stay
  * readable and must not grow the row. A write error stays until the next write, so a refused write
  * followed by Finish shows both at once. Checked at 1024x768 and 1100x800, dark and light.
  */
@@ -112,6 +112,8 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
             val rowBefore = writeRowHeight()
 
             finishDraft()
+            fixture.openDraft()
+            fixture.controller.openRevision(1)
             waitForIdle()
             mainClock.advanceTimeBy(500)
             waitForIdle()

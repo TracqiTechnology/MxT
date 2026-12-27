@@ -38,16 +38,19 @@ enum class LimitMapsGroup(val label: String, val tagSuffix: String) {
 
 /** Pending confirmation dialog for ME7 MAP sensor wizard or Limit Maps table/scalar writes. */
 sealed interface Me7ProtectionPendingWrite {
+    val target: WriteTarget
     val title: String
     val message: String
 
     data class MapSensor(
+        override val target: WriteTarget,
         override val title: String,
         override val message: String,
         val batch: List<Pair<TableDefinition, Map3d>>
     ) : Me7ProtectionPendingWrite
 
     data class TableMap(
+        override val target: WriteTarget,
         override val title: String,
         override val message: String,
         val isFuelingGroup: Boolean,
@@ -226,6 +229,7 @@ class Me7ProtectionViewModel(
         updateState {
             it.copy(
                 pendingWrite = Me7ProtectionPendingWrite.MapSensor(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion("DSLGRAD + DSLOFS"),
                     message = String.format(
                         Locale.ROOT,
@@ -349,6 +353,7 @@ class Me7ProtectionViewModel(
         updateState {
             it.copy(
                 pendingWrite = Me7ProtectionPendingWrite.TableMap(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion(def.tableName),
                     message = "Write updated ${def.tableName} values to the draft BIN? Axes remain untouched.",
                     isFuelingGroup = isFuelingGroup,
@@ -370,12 +375,12 @@ class Me7ProtectionViewModel(
         updateState { it.copy(pendingWrite = null) }
         return when (pending) {
             is Me7ProtectionPendingWrite.MapSensor -> {
-                val outcome = session.binWriter.writeBatchToDraft(pending.batch)
+                val outcome = session.binWriter.writeBatchToDraft(pending.batch, asked = pending.target)
                 updateState { it.copy(mapSensorWriteOutcome = outcome) }
                 outcome
             }
             is Me7ProtectionPendingWrite.TableMap -> {
-                val outcome = session.binWriter.writeToDraft(pending.definition, pending.map)
+                val outcome = session.binWriter.writeToDraft(pending.definition, pending.map, asked = pending.target)
                 updateEditorGroup(pending.isFuelingGroup) { it.copy(writeOutcome = outcome) }
                 outcome
             }

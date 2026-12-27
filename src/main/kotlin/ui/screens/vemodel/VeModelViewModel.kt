@@ -63,6 +63,7 @@ data class VeLoadCurveData(
 
 /** Confirmation dialog payload for an atomic VE Model batch write. */
 data class VeModelPendingWrite(
+    val target: WriteTarget,
     val title: String,
     val message: String,
     val mapNames: List<String>,
@@ -286,6 +287,7 @@ class VeModelViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = VeModelPendingWrite(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion(state.writeBandWhat),
                     message = "Write ${names.joinToString(", ")} to the draft BIN?",
                     mapNames = names,
@@ -302,7 +304,7 @@ class VeModelViewModel(
     fun confirmWrite(): BinWriteOutcome? {
         val pending = _uiState.value.pendingWrite ?: return null
         _uiState.update { it.copy(pendingWrite = null) }
-        val outcome = session.binWriter.writeBatchToDraft(pending.batch)
+        val outcome = session.binWriter.writeBatchToDraft(pending.batch, asked = pending.target)
         recordWrite(outcome, synchronized(stateLock) { parsedKey }, pending.mapNames, pending.batch)
         return outcome
     }

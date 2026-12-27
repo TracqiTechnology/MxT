@@ -33,10 +33,12 @@ import kotlin.math.sqrt
 
 /** Prepared confirmation dialog payload for either a single KRKTE write or a DS1 flex-slot batch write. */
 sealed interface KrktePendingWrite {
+    val target: WriteTarget
     val title: String
     val message: String
 
     data class Single(
+        override val target: WriteTarget,
         override val title: String,
         override val message: String,
         val definition: TableDefinition,
@@ -44,6 +46,7 @@ sealed interface KrktePendingWrite {
     ) : KrktePendingWrite
 
     data class Ds1Slots(
+        override val target: WriteTarget,
         override val title: String,
         override val message: String,
         val gasolineSlots: List<TableDefinition>,
@@ -333,6 +336,7 @@ class KrkteViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = KrktePendingWrite.Single(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion(state.activeLabel),
                     message = "Are you sure you want to write ${state.activeLabel}$writeFuelSuffix to the binary?",
                     definition = def,
@@ -349,6 +353,7 @@ class KrkteViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = KrktePendingWrite.Ds1Slots(
+                    target = writeTarget,
                     title = writeTarget.writeQuestion("All DS1 $injectorKind Slots"),
                     message = "Write ${state.ds1Slots.gasolineSlots.size} Gasoline slots " +
                         "(E0 = ${decimalFormat.format(state.e0Krkte)} ms/%) and " +
@@ -378,14 +383,14 @@ class KrkteViewModel(
         val outcome = when (pending) {
             is KrktePendingWrite.Single -> {
                 val map = Map3d().apply { zAxis = arrayOf(arrayOf(pending.value)) }
-                session.binWriter.writeToDraft(pending.definition, map)
+                session.binWriter.writeToDraft(pending.definition, map, asked = pending.target)
             }
             is KrktePendingWrite.Ds1Slots -> {
                 val e0Map = Map3d().apply { zAxis = arrayOf(arrayOf(pending.e0Value)) }
                 val e100Map = Map3d().apply { zAxis = arrayOf(arrayOf(pending.e100Value)) }
                 val batch = pending.gasolineSlots.map { it to e0Map } +
                     pending.ethanolSlots.map { it to e100Map }
-                session.binWriter.writeBatchToDraft(batch)
+                session.binWriter.writeBatchToDraft(batch, asked = pending.target)
             }
         }
         _uiState.update { it.copy(writeOutcome = outcome) }

@@ -69,15 +69,18 @@ fun FinishDraftDialog(
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var checksumTick by remember { mutableIntStateOf(0) }
-    var checksumReport by remember(openDraft?.binFile, isMe7) { mutableStateOf<Me7Checksum.Me7ChecksumReport?>(null) }
+    val checkMe7 = isMe7 && openDraft != null
+    var checksumChecked by remember(openDraft, checkMe7, checksumTick) { mutableStateOf(!checkMe7) }
+    var checksumReport by remember(openDraft, checkMe7) { mutableStateOf<Me7Checksum.Me7ChecksumReport?>(null) }
 
     LaunchedEffect(openDraft?.binFile, isMe7, checksumTick) {
         val bin = openDraft?.binFile
-        checksumReport = if (!isMe7 || bin == null || !bin.isFile) {
-            null
-        } else {
-            withContext(dispatchers.io) { draftRepo.verifyMe7Checksum(bin) }
-        }
+        checksumReport = if (checkMe7 && bin != null) {
+            withContext(dispatchers.io) {
+                runCatching { draftRepo.verifyMe7Checksum(bin) }.getOrNull()
+            }
+        } else null
+        checksumChecked = true
     }
 
     AlertDialog(
@@ -92,7 +95,21 @@ fun FinishDraftDialog(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().testTag("draft-finish-name"),
                 )
-                checksumReport?.let { report ->
+                if (checkMe7 && checksumChecked && checksumReport == null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StatusDot(StatusKind.Warn, size = 7.dp)
+                        Text(
+                            "ME7 checksums could not be checked",
+                            style = TqTheme.typography.bodySmall,
+                            color = tq.warn,
+                            modifier = Modifier.testTag("finish-checksum-status"),
+                        )
+                    }
+                }
+                checksumReport?.takeIf { checksumChecked }?.let { report ->
                     val (csText, csColor, csKind) = when {
                         report.allValid -> Triple(
                             "ME7 checksums valid (${report.totalBlocks}/${report.totalBlocks} blocks verified)",
@@ -169,11 +186,11 @@ fun FinishDraftDialog(
         confirmButton = {
             TqPrimaryButton(
                 text = title,
-                enabled = !busy && name.isNotBlank(),
+                enabled = !busy && checksumChecked && name.isNotBlank(),
                 size = TqButtonSize.MEDIUM,
                 modifier = Modifier.testTag("draft-finish-confirm"),
                 onClick = {
-                    if (busy || name.isBlank()) return@TqPrimaryButton
+                    if (busy || !checksumChecked || name.isBlank()) return@TqPrimaryButton
                     busy = true
                     error = null
                     val submittedName = name

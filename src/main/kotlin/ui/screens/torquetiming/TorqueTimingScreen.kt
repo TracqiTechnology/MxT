@@ -96,7 +96,7 @@ fun TorqueTimingScreen(
     var showKfmirlPicker by remember { mutableStateOf(false) }
     var showKfzwopPicker by remember { mutableStateOf(false) }
     var showKfzwPicker by remember { mutableStateOf(false) }
-    var pendingMonitorWrite by remember { mutableStateOf<MonitorTable?>(null) }
+    var pendingMonitorWrite by remember { mutableStateOf<Pair<MonitorTable, WriteTarget>?>(null) }
 
     // Synchronize initial pill from explicit parameter or NavigationState.
     val navView = navState?.shownView(CalibrationStepId.TORQUE_TIMING)
@@ -200,13 +200,13 @@ fun TorqueTimingScreen(
     }
 
     // Standalone Torque Monitor confirmation dialog
-    pendingMonitorWrite?.takeIf { it in state.monitorTables }?.let { table ->
+    pendingMonitorWrite?.takeIf { it.first in state.monitorTables }?.let { (table, asked) ->
         AlertDialog(
             onDismissRequest = { pendingMonitorWrite = null },
             containerColor = colors.plate1,
             title = {
                 Text(
-                    writeTarget.writeQuestion(table.definition.tableName),
+                    asked.writeQuestion(table.definition.tableName),
                     style = TqTheme.typography.titleMedium,
                     color = colors.text,
                 )
@@ -224,7 +224,7 @@ fun TorqueTimingScreen(
                     onClick = {
                         val chosen = table
                         pendingMonitorWrite = null
-                        vm.writeMonitor(chosen)
+                        vm.writeMonitor(chosen, asked)
                     },
                     size = TqButtonSize.MEDIUM,
                     modifier = Modifier.testTag("write-confirm-yes"),
@@ -269,7 +269,7 @@ fun TorqueTimingScreen(
                 state = state,
                 writeTarget = writeTarget,
                 onWriteBatch = { vm.requestWrite(writeTarget) },
-                onWriteMonitor = { pendingMonitorWrite = it },
+                onWriteMonitor = { pendingMonitorWrite = it to writeTarget },
                 onKnockMarginChange = { vm.kfzw?.setKnockMarginFactor(it) },
                 onPickKnockSwitches = { vm.kfzw?.pickKnockSwitches(it) },
                 onSetKnockAllSwitches = { vm.kfzw?.setKnockAllSwitches(it) },

@@ -90,12 +90,14 @@ class CarSharedAxisWorkspace(
                 calibration.state.collect { state ->
                     val currentBinPath = state.binFile?.takeIf { it.path.isNotEmpty() }?.absoluteFile?.path
                     synchronized(lock) {
-                        val binChanged = lastObservedBinPath != null && currentBinPath != lastObservedBinPath
+                        val previousBin = lastObservedBinPath?.let(::File)
+                        val binChanged = previousBin != null && currentBinPath != lastObservedBinPath
                         lastObservedBinPath = currentBinPath
-                        if (binChanged) {
-                            tombstoneAllLocked()
-                        } else {
-                            bumpAllLocked()
+                        when {
+                            previousBin != null && state.firstDraftWrite?.moves(previousBin, state.binFile) == true ->
+                                moveFirstDraftAxesLocked(previousBin)
+                            binChanged -> tombstoneAllLocked()
+                            else -> bumpAllLocked()
                         }
                     }
                 }
@@ -167,6 +169,26 @@ class CarSharedAxisWorkspace(
             rebase(_kfmiopY)
             rebase(_kfmiopX)
         }
+    }
+
+    /** Transfers only axes that still belong to the exact parent read by the first write. */
+    private fun moveFirstDraftAxesLocked(source: File) {
+        val targetIdentity = currentIdentity()
+        val sourceIdentity = targetIdentity.copy(binPath = source.path)
+        val sourceStamp = WorkspaceStamp(source.length(), source.lastModified())
+        val draftStamp = currentStamp()
+        fun <T> move(flow: MutableStateFlow<Revisioned<T>>) {
+            val entry = flow.value.entry ?: return
+            if (entry.tombstoned) return
+            val moved = if (entry.identity == sourceIdentity && entry.stamp == sourceStamp) {
+                entry.copy(identity = targetIdentity, stamp = draftStamp)
+            } else {
+                entry.copy(tombstoned = true)
+            }
+            flow.value = Revisioned(nextSeqLocked(), moved)
+        }
+        move(_kfmiopY)
+        move(_kfmiopX)
     }
 
     /**

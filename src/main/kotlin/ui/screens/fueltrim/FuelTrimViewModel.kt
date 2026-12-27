@@ -280,10 +280,10 @@ class FuelTrimViewModel(
         currentLogRevisions = logRevisions
         currentSameFuelRevisions = sameFuelRevisions
         currentReferenceRevision = referenceRevision
-        val draft = (writeTarget as? WriteTarget.ToDraft)?.draft
-        val base = resolveBase(draft?.number, draft?.parent)
+        val draftNumber = writeTarget.draftNumber
+        val base = resolveBase(draftNumber, writeTarget.draftParent)
         val baseRevision = (base as? FuelTrimBase.OfRevision)?.number
-        val baseDraftKey = baseRevision to draft?.number
+        val baseDraftKey = baseRevision to draftNumber
         val resetSelection = lastBaseDraftKey != null && lastBaseDraftKey != baseDraftKey
         lastBaseDraftKey = baseDraftKey
 
@@ -581,8 +581,12 @@ class FuelTrimViewModel(
      * copy in the base revision plus the correction. Refused at once when the BIN or its definitions are no
      * longer the ones on screen (#288).
      */
-    fun executeBulkApply() {
+    fun executeBulkApply(asked: WriteTarget = _uiState.value.writeTarget) {
         val state = _uiState.value
+        if (state.writeTarget != asked) {
+            publishWriteOutcome(BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED))
+            return
+        }
         val diag = state.diagnosticResult ?: return
         val selected = writeTargets(state)
         if (selected.isEmpty()) return
@@ -593,12 +597,12 @@ class FuelTrimViewModel(
         val refusal = liveRefusal(state, target, selected)
             ?: state.baseProblem
             ?: if (sourceBin == null || sourceLabel == null) "No revision to correct from." else null
-        if (refusal != null || target !is WriteTarget.ToDraft || sourceBin == null || sourceLabel == null) {
+        val draftBin = target.destinationSource(session.calibration.state.value.binFile)
+        if (refusal != null || draftBin == null || sourceBin == null || sourceLabel == null) {
             _uiState.update { it.copy(bulkApplyProgress = null) }
             publishWriteOutcome(BinWriteOutcome.Error(refusal ?: "No draft to write to."))
             return
         }
-        val draftBin = target.draft.binFile
         val kept = state.keptCells
         _uiState.update {
             it.copy(
@@ -639,19 +643,19 @@ class FuelTrimViewModel(
                 var ok = 0
                 if (failures.isEmpty() && prepared.isNotEmpty()) {
                     val batch = prepared.map { (table, zOnly) -> table.definition to zOnly }
-                    try {
-                        session.binWriter.writeBatchToFile(draftBin, batch)
-                        ok = prepared.size
-                    } catch (batchErr: Exception) {
-                        for ((table, zOnly) in prepared) {
-                            try {
-                                session.binWriter.checkBatch(draftBin, listOf(table.definition to zOnly))
-                            } catch (e: Exception) {
-                                failures.add("${table.label}: ${e.message ?: e.javaClass.simpleName}")
+                    when (val outcome = session.binWriter.writeBatchToDraft(batch, asked = asked)) {
+                        BinWriteOutcome.Success -> ok = prepared.size
+                        is BinWriteOutcome.Error -> {
+                            if (outcome.message != WriteTarget.DRAFT_CHANGED) {
+                                for ((table, zOnly) in prepared) {
+                                    try {
+                                        session.binWriter.checkBatch(draftBin, listOf(table.definition to zOnly))
+                                    } catch (e: Exception) {
+                                        failures.add("${table.label}: ${e.message ?: e.javaClass.simpleName}")
+                                    }
+                                }
                             }
-                        }
-                        if (failures.isEmpty()) {
-                            failures.add(batchErr.message ?: batchErr.javaClass.simpleName)
+                            if (failures.isEmpty()) failures.add(outcome.message)
                         }
                     }
                 }
@@ -690,15 +694,14 @@ class FuelTrimViewModel(
     /** Why a write computed from [state] must not run on what is loaded now, or null. */
     private fun liveRefusal(state: FuelTrimUiState, target: WriteTarget, writes: List<RkwTarget>): String? {
         val cal = session.calibration.state.value
-        if (target !is WriteTarget.ToDraft) return (target as WriteTarget.Refused).reason
+        if (target is WriteTarget.Refused) return target.reason
+        if (target != state.writeTarget) return WriteTarget.DRAFT_CHANGED
         if (cal.isReading || cal.isRereadPending) {
             return "$FUEL_TRIM_WAITING_FOR_REREAD. Nothing was written; press the write button again " +
                 "once the table has refreshed."
         }
-        val shownDraft = (state.writeTarget as? WriteTarget.ToDraft)?.draft?.number
         val liveDefinitions = cal.tables.mapTo(HashSet()) { it.first }
         val changed = (cal.binFile?.absolutePath ?: "") != state.binFilePath ||
-            target.draft.number != shownDraft ||
             writes.any { it.definition !in liveDefinitions }
         return if (changed) "The open BIN changed before this write ran. Nothing was written." else null
     }
@@ -844,10 +847,18 @@ class FuelTrimViewModel(
                 switches.isEmpty() || (switchPicked && mutated.selectedSwitch in switches) -> mutated.selectedSwitch
                 else -> resolveDefaultMapSwitch(switches, mutated.settings.targetMapSwitch ?: mutated.mapSwitchDetection?.index)
             }
-            val tablesChanged = lastTablesKey != tablesKey
+            val previousTablesKey = lastTablesKey
+            val tablesChanged = previousTablesKey != tablesKey
             lastTablesKey = tablesKey
             val selectionKey = listOf(tablesKey, mutated.selectActiveSwitchOnly, selectedSwitch, rkwDef)
-            val selectionChanged = lastSelectionKey != selectionKey
+            val firstWrite = previousTablesKey != null && previousTablesKey.second == availableNames &&
+                cal.firstDraftWrite?.moves(File(previousTablesKey.first), cal.binFile) == true
+            val comparableSelection = if (firstWrite) {
+                listOf(previousTablesKey, mutated.selectActiveSwitchOnly, selectedSwitch, rkwDef)
+            } else {
+                selectionKey
+            }
+            val selectionChanged = lastSelectionKey != comparableSelection
             lastSelectionKey = selectionKey
             val selectedTables = when {
                 !selectionChanged -> mutated.selectedTables
@@ -867,8 +878,7 @@ class FuelTrimViewModel(
                 )
             )
 
-            val draft = (state.writeTarget as? WriteTarget.ToDraft)?.draft
-            val base = resolveBase(draft?.number, draft?.parent)
+            val base = resolveBase(state.writeTarget.draftNumber, state.writeTarget.draftParent)
             val baseRevision = (base as? FuelTrimBase.OfRevision)?.number
             val baseLabel = (base as? FuelTrimBase.OfRevision)?.label
             val baseBin = baseRevision?.let { rev -> currentCarId?.let { cid -> session.calibration.findRevisionBin(cid, rev) } }
@@ -925,7 +935,7 @@ class FuelTrimViewModel(
                 keptCells = state.keptCells
             )
 
-            val draftBin = draft?.binFile
+            val draftBin = state.writeTarget.destinationSource(cal.binFile)
             val changedCells: Int? = if (shownDef == null || proposedZ == null || draftBin == null || state.trimResult == null) {
                 null
             } else {
@@ -990,4 +1000,24 @@ class FuelTrimViewModel(
     override fun close() {
         viewModelScope.cancel()
     }
+}
+
+private val WriteTarget.draftNumber: Int?
+    get() = when (this) {
+        is WriteTarget.ToDraft -> draft.number
+        is WriteTarget.ToNewDraft -> number
+        is WriteTarget.Refused -> null
+    }
+
+private val WriteTarget.draftParent: Int?
+    get() = when (this) {
+        is WriteTarget.ToDraft -> draft.parent
+        is WriteTarget.ToNewDraft -> parent
+        is WriteTarget.Refused -> null
+    }
+
+private fun WriteTarget.destinationSource(openBin: File?): File? = when (this) {
+    is WriteTarget.ToDraft -> draft.binFile
+    is WriteTarget.ToNewDraft -> openBin
+    is WriteTarget.Refused -> null
 }
