@@ -93,10 +93,17 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
             val gains = pidGainsViewModel ?: rememberPidGainsViewModel()
             val gainsState by gains.uiState.collectAsState()
             LaunchedEffect(gains, state.kfldimxAxisChoice) { gains.onKfldimxAxisChoice(state.kfldimxAxisChoice) }
-            LaunchedEffect(gains, toolLogs?.signature) {
+            LaunchedEffect(gains, state.proposal?.sweepCurve, state.measuredBaselineEdits, state.tracking, state.fixedDuty?.pressureHpaPerUnit) {
+                gains.onSweepChanged(state.pidSweepInputs())
+            }
+            LaunchedEffect(gains, state.fixedDuty, state.loggedRevisions) {
+                gains.onRunContext(state.fixedDuty, state.loggedRevisions)
+            }
+            LaunchedEffect(gains, toolLogs?.signature, toolLogs?.logs) {
                 gains.onToolLogsChanged(
                     toolLogs?.signature, toolLogs?.files.orEmpty(), toolLogs?.label,
-                    toolLogs != null && toolLogs.logs.isNotEmpty()
+                    toolLogs != null && toolLogs.logs.isNotEmpty(),
+                    logsByRevision = toolLogs?.logs.orEmpty().associate { it.file to it.revision }
                 )
             }
             LaunchedEffect(gainsState.writeOutcome) {
@@ -105,26 +112,16 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
                     gains.clearSuccessOutcome()
                 }
             }
-            val names = gainsState.writes.map { it.first.tableName }.ifEmpty { gainsState.maps.values.map { it.first.tableName } }
             PageWithWriteBand(
                 modifier = Modifier.fillMaxSize().padding(16.dp),
-                band = {
-                    WriteBand(
-                        title = names.joinToString(" · ").ifEmpty { "PID gains" },
-                        what = if (names.size > 1) "${names.size} maps" else names.firstOrNull() ?: "PID gains",
-                        target = writeTarget,
-                        onWrite = { gains.requestWrite(writeTarget) },
-                        modifier = Modifier.testTag("ldrpid-pid-write-band"),
-                        enabled = gainsState.writes.isNotEmpty(),
-                        reason = gainsState.writeBlockReason,
-                        status = gainsState.writeOutcome.toWriteStatus(),
-                        controls = { HeldRunNotice(state) }
-                    )
-                }
+                band = { OscillationBand(gainsState, state, writeTarget, gains, toolLogs) }
             ) {
                 views()
                 EmptyLogs(state, toolLogs)
-                PidGainsView(gainsState, display, gains, openSetup)
+                PidGainsView(
+                    gainsState, display, gains, openSetup,
+                    onOpenMeasured = { vm.selectView(BoostControlView.MEASURED) }
+                )
             }
         }
         BoostControlView.TRACKING -> Column(

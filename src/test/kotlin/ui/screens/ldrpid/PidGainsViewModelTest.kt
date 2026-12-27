@@ -16,7 +16,15 @@ import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import data.project.CarContext
+import domain.model.ldrpid.BoostRunMaps
+import domain.model.ldrpid.FixedDutyRevision
+import domain.model.pidgains.OscillationDetector
+import domain.model.pidgains.OscillationSpec
+import domain.model.pidgains.SteadyGainMaps
 import ecu.api.EcuLogAdapter
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.test.assertFalse
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -108,8 +116,8 @@ class PidGainsViewModelTest {
     @Test
     fun `the one write holds the changed gain map without its axes`(@TempDir tmp: File) = runTest {
         page(tmp) { page ->
-            assertEquals(PidGain.KFLDRQ2, page.vm.uiState.value.gain)
-            val suggested = assertNotNull(page.vm.uiState.value.suggested(PidGain.KFLDRQ2))
+            assertEquals("KFLDRQ2", page.vm.uiState.value.gain)
+            val suggested = assertNotNull(page.vm.uiState.value.suggested("KFLDRQ2"))
             assertTrue(suggested.zAxis.any { row -> row.any { it > 30.0 } }, "an overshoot raises D")
 
             page.vm.requestWrite()
@@ -127,15 +135,301 @@ class PidGainsViewModelTest {
     fun `a typed gain is what is written, and reset goes back to the suggestion`(@TempDir tmp: File) = runTest {
         page(tmp) { page ->
             val typed = Map3d(lde, rpm, Array(4) { Array(4) { 31.0 } })
-            page.vm.edit(PidGain.KFLDRQ2, typed)
+            page.vm.edit("KFLDRQ2", typed)
             assertEquals(31.0, page.vm.uiState.value.writes.single().second.zAxis[0][0])
 
-            page.vm.reset(PidGain.KFLDRQ2)
+            page.vm.reset("KFLDRQ2")
 
             assertEquals(
-                page.vm.uiState.value.suggested(PidGain.KFLDRQ2)?.zAxis?.map { it.toList() },
+                page.vm.uiState.value.suggested("KFLDRQ2")?.zAxis?.map { it.toList() },
                 page.vm.uiState.value.writes.single().second.zAxis.map { it.toList() }
             )
+        }
+    }
+
+    @Test
+    fun `KFLDRQ2 with a 0 pct baseline uses FR cap directly and ignores optimizer`(@TempDir tmp: File) = runTest {
+        val bin = File(tmp, "s4.bin").apply { writeBytes(ByteArray(64)) }
+        val pDef = fakeTableDef("LDRQ0DY", "LDRQ0DY", "%/100hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val pMap = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(5.0, 20.0, 20.0, 20.0)))
+        val iDef = fakeTableDef("LDRQ1DY", "LDRQ1DY", "%/100hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val iMap = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(10.0, 10.0, 10.0, 10.0)))
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = listOf(pDef to pMap, iDef to iMap, q2Def to q2, drlDef to drl, imxDef to imx),
+                tableDefinitions = listOf(pDef, iDef, q2Def, drlDef, imxDef),
+                binFile = bin,
+                mapSource = bin
+            )
+        )
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to q2)
+        cal.assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drl)
+        cal.assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imx)
+        val writer = FakeBinWriteGateway(
+            WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
+        )
+        val logs = FakeLogSessionRepository().apply { nextLdrpidLogs = overshoot }
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, binWriter = writer, logsFactory = { logs }))
+        )
+        try {
+            val context = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "ldrpid-pid-fr")
+            val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+            vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log", hasLogs = true)
+            vm.onSweepChanged(
+                PidSweepInputs(
+                    baseOverAmbientHpa = mapOf(3500.0 to 450.0, 5000.0 to 450.0),
+                    fullLoadOverAmbientHpa = mapOf(3500.0 to 1250.0, 5000.0 to 1250.0),
+                    hasBaselineRun = true
+                )
+            )
+            advanceUntilIdle()
+            val s = vm.uiState.value
+            // LDRQ1DY appears in picker, file-only, never suggested or in band/write.
+            assertTrue(s.entries.any { it.symbol == "LDRQ1DY" })
+            assertTrue(s.isFileOnly("LDRQ1DY"))
+            assertNull(s.suggested("LDRQ1DY"))
+            assertFalse("LDRQ1DY" in s.bandMapNames)
+            assertFalse(s.writes.any { it.first.tableName == "LDRQ1DY" })
+
+            // emax = 800 hPa -> P = 12.5 %/100 hPa; 2000 rpm stays 5.0 (never raise), others lowered to 12.5.
+            val pSug = assertNotNull(s.suggested("LDRQ0DY"))
+            assertEquals(listOf(5.0, 12.5, 12.5, 12.5), pSug.zAxis[0].toList())
+
+            // KFLDRQ2 uses FR cap directly (0.6 * 12.5 = 7.5), NOT optimizer's > 30!
+            val q2Sug = assertNotNull(s.suggested("KFLDRQ2"))
+            assertEquals(PidGainMethod.FR_SWEEP, s.method("KFLDRQ2"))
+            assertEquals(listOf(0.0, 0.0, 0.0, 0.0), q2Sug.zAxis[0].toList()) // 2000 rpm < 2500
+            assertEquals(listOf(0.0, 7.5, 7.5, 7.5), q2Sug.zAxis[1].toList()) // 3500 rpm: 50 < 100
+            vm.close()
+        } finally {
+            koin.close()
+        }
+    }
+
+    @Test
+    fun `without baseline 2D KFLDRQ2 keeps optimizer while LDRQ0DY asks for Measured and tick stays hidden`(@TempDir tmp: File) = runTest {
+        val bin = File(tmp, "s4.bin").apply { writeBytes(ByteArray(64)) }
+        val pDef = fakeTableDef("LDRQ0DY", "LDRQ0DY", "%/100hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val pMap = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(5.0, 20.0, 20.0, 20.0)))
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = listOf(pDef to pMap, q2Def to q2, drlDef to drl, imxDef to imx),
+                tableDefinitions = listOf(pDef, q2Def, drlDef, imxDef),
+                binFile = bin,
+                mapSource = bin
+            )
+        )
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to q2)
+        cal.assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drl)
+        cal.assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imx)
+        val writer = FakeBinWriteGateway(
+            WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
+        )
+        val logs = FakeLogSessionRepository().apply { nextLdrpidLogs = overshoot }
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, binWriter = writer, logsFactory = { logs }))
+        )
+        try {
+            val context = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "ldrpid-pid-nobase")
+            val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+            vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log", hasLogs = true)
+            advanceUntilIdle()
+            val s = vm.uiState.value
+            assertTrue(s.activeNeedsBaseline)
+            assertTrue(s.showNoBaselineBanner)
+            assertFalse(s.canOfferSteadyTick)
+            assertEquals(PidGainMethod.OPTIMIZER, s.method("KFLDRQ2"))
+            assertNotNull(s.suggested("KFLDRQ2"))
+            vm.close()
+        } finally {
+            koin.close()
+        }
+    }
+
+    @Test
+    fun `fixed-duty run blocks steady tick and oscillation run hides dynamic suggestions`(@TempDir tmp: File) = runTest {
+        val bin = File(tmp, "s4.bin").apply { writeBytes(ByteArray(64)) }
+        val sPDef = fakeTableDef("LDRQ0S", "LDRQ0S", "%/100hPa", rows = 1, cols = 1, xUnit = "-", yUnit = "-")
+        val sP = Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(10.0)))
+        val sIDef = fakeTableDef("LDRQ1ST", "LDRQ1ST", "%/100hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val sI = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(0.0, 0.0, 0.0, 0.0)))
+        val limDef = fakeTableDef("UMDYLDR", "UMDYLDR", "hPa", rows = 1, cols = 1, xUnit = "-", yUnit = "-")
+        val lim = Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(2550.0)))
+        val sineLogs = EcuLogAdapter.ParsedLdrpidLogs(
+            me7FormatValues = mapOf(
+                Header.TIME_STAMP_COLUMN_HEADER to List(60) { it * 0.05 },
+                Header.RPM_COLUMN_HEADER to List(60) { 4000.0 },
+                Header.THROTTLE_PLATE_ANGLE_HEADER to List(60) { 100.0 },
+                Header.WASTEGATE_DUTY_CYCLE_HEADER to List(60) { 70.0 },
+                Header.BAROMETRIC_PRESSURE_HEADER to List(60) { 1000.0 },
+                Header.REQUESTED_PRESSURE_HEADER to List(60) { 2500.0 },
+                Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to List(60) { 2500.0 - 80.0 * sin(2.0 * PI * 2.0 * it * 0.05) }
+            )
+        )
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = listOf(sPDef to sP, sIDef to sI, limDef to lim, q2Def to q2, drlDef to drl, imxDef to imx),
+                tableDefinitions = listOf(sPDef, sIDef, limDef, q2Def, drlDef, imxDef),
+                binFile = bin,
+                mapSource = bin
+            )
+        )
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to q2)
+        cal.assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drl)
+        cal.assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imx)
+        val writer = FakeBinWriteGateway(
+            WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
+        )
+        val logs = FakeLogSessionRepository().apply { nextLdrpidLogs = sineLogs }
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, binWriter = writer, logsFactory = { logs }))
+        )
+        try {
+            val context = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "ldrpid-pid-osc")
+            val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+            val spec = OscillationSpec("LDRQ0S", "LDRQ1ST", listOf("UMDYLDR"), 0.05)
+            val baseSteady = SteadyGainMaps.resolve(
+                listOf(
+                    sPDef to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(2.0))),
+                    sIDef to Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(0.3, 0.3, 0.3, 0.3))),
+                    limDef to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(100.0)))
+                ),
+                spec = spec
+            )
+            val baseMaps = BoostRunMaps(drlDef to drl, null, null, null, null, null, null, null, steadyGains = baseSteady)
+            val runMaps = baseMaps.copy(steadyGains = SteadyGainMaps.resolve(listOf(sPDef to sP, sIDef to sI, limDef to lim), spec = spec))
+            val baseSnap = FixedDutyRevision.Snapshot(0, null, baseMaps)
+
+            // Fixed-duty run blocks steady tick.
+            vm.onSweepChanged(PidSweepInputs(mapOf(3500.0 to 400.0), mapOf(3500.0 to 1200.0), hasBaselineRun = true))
+            vm.onRunContext(FixedDutyContext(runMaps, FixedDutyRevision.Resolution(baseSnap, heldDuty = 10, retainedCutDuty = null), 1, true, false, 1.0, 1.0))
+            assertFalse(vm.uiState.value.canOfferSteadyTick)
+
+            // Oscillation run hides dynamic suggestions and computes steady P=4.0, I=0.5.
+            vm.onRunContext(FixedDutyContext(runMaps, FixedDutyRevision.Resolution(baseSnap, null, null, oscillationBase = baseSnap), 1, true, false, 1.0, 1.0))
+            vm.onToolLogsChanged("rev1:osc.csv", listOf(File(tmp, "osc.csv")), "1 log", hasLogs = true)
+            advanceUntilIdle()
+            val s = vm.uiState.value
+            assertTrue(s.holdsOscillationRun)
+            assertNull(s.suggested("KFLDRQ2"))
+            val res = assertNotNull(s.steadyResult)
+            assertEquals(4.0, res.steadyP, 0.05)
+            assertEquals(0.5, assertNotNull(res.steadyI), 0.05)
+
+            // Tick on -> writes oscillation result + restores UMDYLDR to base 100.0.
+            vm.setSteadyTicked(true)
+            val onWrites = vm.uiState.value.writes.associateBy { it.first.tableName }
+            assertEquals(4.0, onWrites["LDRQ0S"]!!.second.zAxis[0][0], 0.05)
+            assertEquals(0.5, onWrites["LDRQ1ST"]!!.second.zAxis[0][0], 0.05)
+            assertEquals(100.0, onWrites["UMDYLDR"]!!.second.zAxis[0][0], 1e-6)
+
+            // Tick off -> restores all three to base values!
+            vm.setSteadyTicked(false)
+            val offWrites = vm.uiState.value.writes.associateBy { it.first.tableName }
+            assertEquals(2.0, offWrites["LDRQ0S"]!!.second.zAxis[0][0], 1e-6)
+            assertEquals(0.3, offWrites["LDRQ1ST"]!!.second.zAxis[0][0], 1e-6)
+            assertEquals(100.0, offWrites["UMDYLDR"]!!.second.zAxis[0][0], 1e-6)
+            vm.close()
+        } finally {
+            koin.close()
+        }
+    }
+
+    @Test
+    fun `MED17 missing gear or factor map falls back to optimizer dynamically and restores base steady I`(@TempDir tmp: File) = runTest {
+        val bin = File(tmp, "404e.bin").apply { writeBytes(ByteArray(64)) }
+        val q0Def = fakeTableDef("KFLDRQ0", "KFLDRQ0", "%/100hPa", rows = 4, cols = 4, xUnit = "hPa", yUnit = "rpm")
+        val q1Def = fakeTableDef("KFLDRQ1", "KFLDRQ1", "%/100hPa", rows = 4, cols = 4, xUnit = "hPa", yUnit = "rpm")
+        val q0 = Map3d(lde, rpm, Array(4) { Array(4) { 40.0 } })
+        val q1 = Map3d(lde, rpm, Array(4) { Array(4) { 15.0 } })
+        val sPDef = fakeTableDef("LDRQ0ST", "LDRQ0ST", "%/100hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val sIDef = fakeTableDef("LDRQ1ST", "LDRQ1ST", "%/100hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val limLDef = fakeTableDef("KLUMDYLDRL", "KLUMDYLDRL", "hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val limRDef = fakeTableDef("KLUMDYLDRR", "KLUMDYLDRR", "hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+        val sP = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(10.0, 10.0, 10.0, 10.0)))
+        val sI = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(0.0, 0.0, 0.0, 0.0)))
+        val limL = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(2550.0, 2550.0, 2550.0, 2550.0)))
+        val limR = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(2550.0, 2550.0, 2550.0, 2550.0)))
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = listOf(q0Def to q0, q1Def to q1, q2Def to q2, drlDef to drl, imxDef to imx, sPDef to sP, sIDef to sI, limLDef to limL, limRDef to limR),
+                tableDefinitions = listOf(q0Def, q1Def, q2Def, drlDef, imxDef, sPDef, sIDef, limLDef, limRDef),
+                binFile = bin,
+                mapSource = bin
+            )
+        )
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ0, q0Def to q0)
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ1, q1Def to q1)
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to q2)
+        cal.assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drl)
+        cal.assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imx)
+        val writer = FakeBinWriteGateway(
+            WriteTarget.ToDraft(Draft(carId = "rs3", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
+        )
+        val logs = FakeLogSessionRepository().apply { nextLdrpidLogs = overshoot }
+        val koin = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, binWriter = writer, logsFactory = { logs }))
+        )
+        try {
+            val context = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "ldrpid-pid-med17-fallback")
+            val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+            vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log", hasLogs = true)
+            vm.onSweepChanged(PidSweepInputs(mapOf(3500.0 to 450.0), mapOf(3500.0 to 1250.0), hasBaselineRun = true))
+            advanceUntilIdle()
+
+            // Factor maps are absent -> dynamic FR must NOT apply; optimizer stays for KFLDRQ0/1/2.
+            val dyn = vm.uiState.value
+            assertEquals(PidGainMethod.OPTIMIZER, dyn.method("KFLDRQ0"))
+            assertEquals(PidGainMethod.OPTIMIZER, dyn.method("KFLDRQ1"))
+            assertEquals(PidGainMethod.OPTIMIZER, dyn.method("KFLDRQ2"))
+
+            // On oscillation run with missing factor maps: steadyP = 4.0, steadyI = null -> LDRQ1ST restores to base 0.35!
+            val sineLogs = EcuLogAdapter.ParsedLdrpidLogs(
+                me7FormatValues = mapOf(
+                    Header.TIME_STAMP_COLUMN_HEADER to List(60) { it * 0.05 },
+                    Header.RPM_COLUMN_HEADER to List(60) { 4000.0 },
+                    Header.THROTTLE_PLATE_ANGLE_HEADER to List(60) { 100.0 },
+                    Header.WASTEGATE_DUTY_CYCLE_HEADER to List(60) { 70.0 },
+                    Header.BAROMETRIC_PRESSURE_HEADER to List(60) { 1013.0 },
+                    Header.REQUESTED_PRESSURE_HEADER to List(60) { 2500.0 },
+                    Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to List(60) { 2500.0 - 80.0 * sin(2.0 * PI * 2.0 * it * 0.05) }
+                )
+            )
+            logs.nextLdrpidLogs = sineLogs
+            val spec = assertNotNull(ecu.registry.EcuModules.forPlatform(EcuPlatform.MED17).workflow.oscillationRun)
+            val baseSteady = SteadyGainMaps.resolve(
+                listOf(
+                    sPDef to Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(2.0, 2.0, 2.0, 2.0))),
+                    sIDef to Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(0.35, 0.35, 0.35, 0.35))),
+                    limLDef to Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(100.0, 100.0, 100.0, 100.0))),
+                    limRDef to Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(120.0, 120.0, 120.0, 120.0)))
+                ),
+                spec = spec
+            )
+            val baseMaps = BoostRunMaps(drlDef to drl, null, null, null, null, null, null, null, steadyGains = baseSteady)
+            val runMaps = baseMaps.copy(steadyGains = SteadyGainMaps.resolve(listOf(sPDef to sP, sIDef to sI, limLDef to limL, limRDef to limR), spec = spec))
+            val baseSnap = FixedDutyRevision.Snapshot(0, null, baseMaps)
+            vm.onRunContext(FixedDutyContext(runMaps, FixedDutyRevision.Resolution(baseSnap, null, null, oscillationBase = baseSnap), 1, true, false, 1.0, 1.0))
+            vm.onToolLogsChanged("rev1:osc.csv", listOf(File(tmp, "osc.csv")), "1 log", hasLogs = true)
+            advanceUntilIdle()
+
+            val res = assertNotNull(vm.uiState.value.steadyResult)
+            assertEquals(4.0, res.steadyP, 0.05)
+            assertNull(res.steadyI)
+            vm.setSteadyTicked(true)
+            val writes = vm.uiState.value.writes.associateBy { it.first.tableName }
+            assertEquals(4.0, writes["LDRQ0ST"]!!.second.zAxis[0][0], 0.05)
+            assertEquals(0.35, writes["LDRQ1ST"]!!.second.zAxis[0][0], 1e-6)
+            assertEquals(100.0, writes["KLUMDYLDRL"]!!.second.zAxis[0][0], 1e-6)
+            assertEquals(120.0, writes["KLUMDYLDRR"]!!.second.zAxis[0][0], 1e-6)
+            vm.close()
+        } finally {
+            koin.close()
         }
     }
 

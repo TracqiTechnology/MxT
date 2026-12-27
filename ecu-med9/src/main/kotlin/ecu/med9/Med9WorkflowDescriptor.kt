@@ -2,6 +2,7 @@ package ecu.med9
 
 import data.model.EcuPlatform
 import data.model.StabilityLevel
+import domain.model.pidgains.OscillationSpec
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
@@ -87,6 +88,15 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override val ecuFileSources: List<EcuFileSource> = listOf(EcuFileSource.A2L, EcuFileSource.BIN_SNIFFER)
+
+    // Private A2L example/med9/a2l/D915A_N43J050.A2L: TLDIAN (198864) and TLDIAPN (198884)
+    // use 0.05 s/step (592455); gains use %/100 hPa (591375).
+    override val oscillationRun = OscillationSpec(
+        steadyP = "LDRQ0S",
+        steadyI = "LDRQ1ST",
+        limiters = listOf("UMDYLDR"),
+        sampleTimeSec = 0.05
+    )
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "technical/med9/med9-tuning-workflow.md" + when (step) {
         CalibrationStepId.INJECTORS -> "#fueling-krkate-and-injector-scaling"

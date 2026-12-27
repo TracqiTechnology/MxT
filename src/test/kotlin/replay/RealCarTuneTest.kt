@@ -1124,8 +1124,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             openView("PID gains")
             val before = bin()
             val gains = listOf("q0", "q1", "q2").mapNotNull { q ->
-                press("ldrpid-pid-kfldr$q")
                 val prefix = "ldrpid-pid-kfldr$q"
+                if (!exists(prefix)) return@mapNotNull null
+                press(prefix)
                 if (byTag(Regex("$prefix-calculated-cell-(\\d+)-(\\d+)")).isEmpty()) return@mapNotNull null
                 val was = cells("$prefix-original")
                 val table = proof.shownTable(projectFixture!!.findMap(CalibrationMapSlot.valueOf("KFLDR${q.uppercase()}"))!!.first.tableName, before, was)

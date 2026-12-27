@@ -14,6 +14,7 @@ import domain.model.ldrpid.FixedDutyRevision
 import domain.model.ldrpid.FixedDutyRun
 import domain.model.ldrpid.FixedDutySweep
 import domain.model.ldrpid.OverboostCut
+import domain.model.pidgains.OscillationRun
 import domain.model.me7.Hack5120Mode
 import domain.model.ldrpid.KfldimxAxisConflict
 import domain.model.ldrpid.LdrpidCalculator
@@ -696,15 +697,19 @@ class LdrpidViewModel(
                 duty, state.sweep, maps,
                 cutChange = { runCut(state, duty) },
                 validate = { batch ->
-                    runCatching { validate(batch) }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+                    val withRestore = mergeRestoreBatch(batch, oscillationRestoreExtras(state).map { it.second })
+                    runCatching { validate(withRestore) }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
                 }
             )
             return when (result) {
                 is FixedDutyRun.RunPlan.Refused -> error(result.reason)
-                is FixedDutyRun.RunPlan.Write -> PendingSweepWrite(
-                    target, loadRun.get(), session.binWriter.commitCount.value, duty,
-                    result.batch.map { it.first.tableName }, result.batch, null, emptyList()
-                )
+                is FixedDutyRun.RunPlan.Write -> {
+                    val fullBatch = mergeRestoreBatch(result.batch, oscillationRestoreExtras(state).map { it.second })
+                    PendingSweepWrite(
+                        target, loadRun.get(), session.binWriter.commitCount.value, duty,
+                        fullBatch.map { it.first.tableName }, fullBatch, null, emptyList()
+                    )
+                }
             }
         }
 
@@ -749,15 +754,37 @@ class LdrpidViewModel(
     fun previewRunCut(state: LdrpidUiState, duty: Int): FixedDutyRun.CutChange? =
         runCatching { runCut(state, duty) }.getOrNull()
 
+    private fun oscillationRestoreExtras(state: LdrpidUiState): List<Pair<String, Pair<TableDefinition, Map3d>>> {
+        val context = state.fixedDuty ?: return emptyList()
+        if (!context.holdsOscillationRun) return emptyList()
+        val current = context.current.steadyGains ?: return emptyList()
+        val base = context.history.oscillationBase?.maps?.steadyGains ?: return emptyList()
+        return OscillationRun.restore(current, base, result = null)
+            .map { (def, map) -> def.tableName to (def to map) }
+    }
+
+    private fun mergeRestoreBatch(
+        batch: List<Pair<TableDefinition, Map3d>>,
+        restore: List<Pair<TableDefinition, Map3d>>
+    ): List<Pair<TableDefinition, Map3d>> {
+        if (restore.isEmpty()) return batch
+        val existing = batch.map { it.first }.toSet()
+        return batch + restore.filterNot { it.first in existing }
+    }
+
     private fun finishingExtras(state: LdrpidUiState): List<Pair<String, Pair<TableDefinition, Map3d>>> {
         val context = state.fixedDuty ?: return emptyList()
         val products = state.sweepProducts() + state.sweepEdits
-        return FixedDutyMap.entries.mapNotNull { map ->
+        val sweepExtras = FixedDutyMap.entries.mapNotNull { map ->
             val definition = map.table(context.current)?.first ?: return@mapNotNull null
             val proposed = products[map]?.takeIf { state.includes(map) } ?: return@mapNotNull null
             val symbol = if (map == FixedDutyMap.CUT) context.current.cut?.symbol ?: map.symbol else map.symbol
             symbol to (definition to proposed)
         }
+        val oscExtras = oscillationRestoreExtras(state)
+        if (oscExtras.isEmpty()) return sweepExtras
+        val existing = sweepExtras.map { it.second.first }.toSet()
+        return sweepExtras + oscExtras.filterNot { it.second.first in existing }
     }
 
     private fun finishingNames(drl: Boolean, imx: Boolean, extras: List<String>) = buildList {
@@ -1149,12 +1176,18 @@ class LdrpidViewModel(
 
     /** One load's read cache. The source is captured with the selected calibration and log files. */
     private inner class SweepRead(val source: SweepSource) {
-        val maps = BoostRunMaps.resolve(source.tables, source.kfldrl, source.hack5120, source.definitions)
+        private val oscillationSpec = session.ecuModule.workflow.oscillationRun
+        private val limiterMax: (TableDefinition) -> Double? = { def ->
+            session.binWriter.encodableRange(def.zAxis)?.endInclusive
+        }
+        val maps = BoostRunMaps.resolve(
+            source.tables, source.kfldrl, source.hack5120, source.definitions, oscillationSpec
+        )
         private val cached = mutableMapOf<Int, FixedDutyRevision.Snapshot?>()
-        private val definitions = listOfNotNull(
+        private val definitions = (listOfNotNull(
             maps.kfldrl, maps.cut?.table, maps.kfldrlLowLift, maps.baseBoost,
             maps.baseBoostFactor, maps.fallbackDuty, maps.cwmdapp, maps.tvldmx
-        ).map { it.first }.distinct()
+        ).map { it.first } + maps.steadyGains?.definitions.orEmpty()).distinct()
 
         private fun read(number: Int): FixedDutyRevision.Snapshot? {
             if (number in cached) return cached[number]
@@ -1168,7 +1201,7 @@ class LdrpidViewModel(
                         if (drl == null || !definitions.all { it in byDefinition }) null
                         else FixedDutyRevision.Snapshot(
                             number, source.parents[number],
-                            BoostRunMaps.resolve(tables, maps.kfldrl.first to drl, source.hack5120)
+                            BoostRunMaps.resolve(tables, maps.kfldrl.first to drl, source.hack5120, oscillationSpec = oscillationSpec)
                         )
                     }
             }
@@ -1176,10 +1209,15 @@ class LdrpidViewModel(
             return loaded
         }
 
+        fun isOscillationRunRevision(number: Int): Boolean {
+            val snapshot = read(number) ?: return false
+            return FixedDutyRevision.resolve(snapshot, draft = false, ::read, limiterMax).holdsOscillationRun
+        }
+
         fun logProvenance(number: Int): LogProvenance {
             val snapshot = read(number) ?: return LogProvenance.Unverified
-            val history = FixedDutyRevision.resolve(snapshot, draft = false, ::read)
-            if (history.refusal != null) return LogProvenance.Unverified
+            val history = FixedDutyRevision.resolve(snapshot, draft = false, ::read, limiterMax)
+            if (history.refusal != null || history.holdsOscillationRun) return LogProvenance.Unverified
             return history.heldDuty?.let { LogProvenance.HeldRun(it) } ?: LogProvenance.Ordinary
         }
 
@@ -1197,7 +1235,7 @@ class LdrpidViewModel(
             val number = draft?.number ?: revision?.number
             val parent = draft?.parent ?: source.parents[number]
             val snapshot = FixedDutyRevision.Snapshot(number ?: 0, parent, maps)
-            val history = FixedDutyRevision.resolve(snapshot, draft != null, ::read)
+            val history = FixedDutyRevision.resolve(snapshot, draft != null, ::read, limiterMax)
             val cut = maps.cut?.table
             val cutScale = when (cut?.first?.zAxis?.unit?.lowercase(Locale.ROOT)) {
                 "psi" -> 68.9476
@@ -1448,11 +1486,26 @@ class LdrpidViewModel(
                     }
                     parsed?.let { FixedDutyMeasurements.LogGroup(provenance, it.me7FormatValues) }
                 }
+                val oscRevisions = withContext(session.dispatchers.io) {
+                    req.files.mapNotNull { req.logsByRevision[it] }
+                        .filter { it != UNASSIGNED_REVISION }
+                        .distinct()
+                        .filter { sweepRead?.isOscillationRunRevision(it) == true }
+                        .toSet()
+                }
+                val boostFiles = if (oscRevisions.isEmpty()) req.files
+                    else req.files.filterNot { req.logsByRevision[it] in oscRevisions }
+                val boostLogs = when {
+                    boostFiles == req.files -> parsedLogs
+                    boostFiles.isEmpty() -> null
+                    else -> try { read(kfldimxSlope, boostFiles) { _, _ -> } } catch (_: IllegalArgumentException) { null }
+                }
                 val computed = withContext(session.dispatchers.default) {
                     val normalizedValues = parsedLogs.me7FormatValues
+                    val boostValues = boostLogs?.me7FormatValues
                     val setup = session.settings.optimizerSettings.value
                     val inputs = BoostControlProposal.inputs(
-                        values = normalizedValues,
+                        values = boostValues ?: normalizedValues,
                         kfldrl = if (context?.activeDuty != null) requireNotNull(context.originals).kfldrl.second
                             else req.kfldrlPair.second,
                         kfldimx = req.kfldimxScaled,
@@ -1474,16 +1527,28 @@ class LdrpidViewModel(
                     )
                     val drlWorking = inputs.kfldrl
                     val imxWorking = inputs.kfldimx
-                    val result = BoostControlProposal.propose(inputs.copy(sweepLogs = sweepGroups))
-                    val pidOpt = optimizePidGains(
-                        values = normalizedValues,
-                        q0 = req.q0Map?.let { PidGainMap(it, req.q0MaxEncodable) },
-                        q1 = req.q1Map?.let { PidGainMap(it, req.q1MaxEncodable) },
-                        q2 = req.q2Map?.let { PidGainMap(it, req.q2MaxEncodable) },
-                        kfldrl = drlWorking,
-                        kfldimx = imxWorking,
-                        platform = session.context.family
-                    )
+                    val rawProposal = BoostControlProposal.propose(inputs.copy(sweepLogs = sweepGroups))
+                    val result = if (boostLogs == null) {
+                        rawProposal.copy(
+                            proposesKfldrl = false,
+                            proposesKfldimx = false,
+                            kfldrl = drlWorking,
+                            kfldimx = imxWorking,
+                            kfldrlNote = "Logs driven on an oscillation run cannot feed KFLDRL.",
+                            kfldimxNote = "Logs driven on an oscillation run cannot feed KFLDIMX."
+                        )
+                    } else rawProposal
+                    val pidOpt = boostValues?.let {
+                        optimizePidGains(
+                            values = it,
+                            q0 = req.q0Map?.let { m -> PidGainMap(m, req.q0MaxEncodable) },
+                            q1 = req.q1Map?.let { m -> PidGainMap(m, req.q1MaxEncodable) },
+                            q2 = req.q2Map?.let { m -> PidGainMap(m, req.q2MaxEncodable) },
+                            kfldrl = drlWorking,
+                            kfldimx = imxWorking,
+                            platform = session.context.family
+                        )
+                    }
                     Triple(
                         result,
                         pidOpt,

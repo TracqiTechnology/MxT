@@ -33,7 +33,6 @@ import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.krkte.KrkteViewModel
 import ui.screens.ldrpid.LdrpidViewModel
-import ui.screens.ldrpid.PidGain
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.openloop.OpenLoopViewModel
@@ -167,10 +166,10 @@ class FirstDraftEditorContinuityTest {
     fun `PID Gains has the same gain edit after KRKTE writes`() = compare {
         selectNamedMap(CalibrationMapSlot.KFLDRQ2, "KFLDRQ2")
         val vm = viewModel<PidGainsViewModel>()
-        vm.chooseGain(PidGain.KFLDRQ2)
-        val edit = changed(assertNotNull(vm.uiState.value.maps[PidGain.KFLDRQ2]).second)
-        vm.edit(PidGain.KFLDRQ2, edit)
-        observe(edit) { vm.uiState.value.edited[PidGain.KFLDRQ2] }
+        vm.chooseGain("KFLDRQ2")
+        val edit = changed(assertNotNull(vm.uiState.value.maps["KFLDRQ2"]).second)
+        vm.edit("KFLDRQ2", edit)
+        observe(edit) { vm.uiState.value.edited["KFLDRQ2"] }
     }
 
     @Test

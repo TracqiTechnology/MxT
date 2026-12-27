@@ -35,6 +35,8 @@ data class FixedDutyContext(
     val activeDuty: Int? get() = history.heldDuty
     val warning: String? get() = revision?.let(history::caution)
     val forceCut: Boolean get() = activeDuty != null || history.retainedCut
+    val holdsOscillationRun: Boolean get() = history.holdsOscillationRun
+    val isFixedDutyBlocked: Boolean get() = activeDuty != null || history.retainedCut
 }
 
 data class PendingSweepWrite(

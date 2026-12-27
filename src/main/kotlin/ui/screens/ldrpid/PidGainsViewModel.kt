@@ -1,18 +1,27 @@
 package ui.screens.ldrpid
 
+import data.contract.Me7LogFileContract.Header
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
-import domain.model.ldrpid.BoostControlProposal
 import domain.math.map.Map3d
+import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
+import domain.model.ldrpid.kfldimxAxisConflicts
+import domain.model.ldrpid.scaledKfldimx
+import domain.model.me7.Me7ProtectionMaps
+import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
 import domain.model.optimizer.PidGainOptimizer
+import domain.model.pidgains.DynamicGains
+import domain.model.pidgains.GainFactors
+import domain.model.pidgains.OscillationDetector
+import domain.model.pidgains.OscillationRun
+import domain.model.pidgains.OscillationSpec
+import domain.model.pidgains.SteadyGainMaps
+import domain.model.pidgains.SteadyGains
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.session.CarSession
-import ui.components.writeQuestion
-import domain.model.ldrpid.kfldimxAxisConflicts
-import domain.model.ldrpid.scaledKfldimx
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -26,61 +35,243 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.components.writeQuestion
 import java.io.Closeable
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
-/** The closed-loop gain maps, by the names the Funktionsrahmen gives them. */
-enum class PidGain { KFLDRQ0, KFLDRQ1, KFLDRQ2 }
+/** How a dynamic gain row's suggestion was computed. */
+enum class PidGainMethod { FR_SWEEP, OPTIMIZER, FILE_ONLY }
 
-/** The one write of the page: the gain maps the logs or the tuner changed. */
-data class PidGainsPendingWrite(val target: WriteTarget, val title: String, val message: String, val writes: List<Pair<TableDefinition, Map3d>>)
+/** Which role a gain map fills in the closed-loop controller. */
+enum class PidGainRole { DYNAMIC_P, DYNAMIC_I, DYNAMIC_D }
+
+/** One dynamic gain map present in the open definition. */
+data class PidGainEntry(
+    val symbol: String,
+    val role: PidGainRole,
+    val table: Pair<TableDefinition, Map3d>
+)
+
+/** Sweep inputs pushed from [LdrpidUiState] into [PidGainsViewModel]. */
+data class PidSweepInputs(
+    val baseOverAmbientHpa: Map<Double, Double>,
+    val fullLoadOverAmbientHpa: Map<Double, Double>,
+    val hasBaselineRun: Boolean,
+    val pressureHpaPerUnit: Double = 1.0
+)
+
+/** Mode of the single pinned write band on the PID gains view. */
+sealed interface OscillationBandMode {
+    data object Dynamic : OscillationBandMode
+    data object Run : OscillationBandMode
+    data class Written(val revision: Int) : OscillationBandMode
+    data class Import(val revision: Int) : OscillationBandMode
+}
+
+/** The one write confirmation of the PID gains view. */
+data class PidGainsPendingWrite(
+    val target: WriteTarget,
+    val title: String,
+    val message: String,
+    val writes: List<Pair<TableDefinition, Map3d>>,
+    val isOscillationRun: Boolean = false,
+    val runGain: Double? = null
+)
 
 data class PidGainsUiState(
-    val maps: Map<PidGain, Pair<TableDefinition, Map3d>> = emptyMap(),
-    val chosenGain: PidGain? = null,
+    val entries: List<PidGainEntry> = emptyList(),
+    val chosenSymbol: String? = null,
     val optimization: PidGainOptimizer.PidOptimizationResult? = null,
+    /** Dynamic suggestions keyed by symbol (excludes FILE_ONLY maps such as 1D LDRQ1DY). */
+    val dynamicSuggestions: Map<String, Map3d> = emptyMap(),
+    val dynamicMethods: Map<String, PidGainMethod> = emptyMap(),
     /** A gain map as the tuner typed it over the suggestion. */
-    val edited: Map<PidGain, Map3d> = emptyMap(),
+    val edited: Map<String, Map3d> = emptyMap(),
     val tracking: List<BoostTracking.Row> = emptyList(),
     /** A gain optimization needs both of these. */
     val hasKfldrl: Boolean = false,
     val hasKfldimx: Boolean = false,
+    val hasBaselineRun: Boolean = false,
+    val hasLogs: Boolean = false,
+    val sweepInputs: PidSweepInputs? = null,
+    val oscillationSpec: OscillationSpec? = null,
+    val steadyMaps: SteadyGainMaps = SteadyGainMaps(null, null, emptyList()),
+    val factorState: GainFactors.State = GainFactors.State.None,
+    val runContext: FixedDutyContext? = null,
+    val loggedRevisions: Set<Int> = emptySet(),
+    val lastWrittenOscRun: Pair<Int, Double>? = null,
+    val steadyTicked: Boolean = false,
+    val gainForRunText: String = "",
+    val oscillationResult: OscillationDetector.Result? = null,
+    val steadyResult: SteadyGains.Result? = null,
     val writeBlockReason: String? = null,
     val showProgress: Boolean = false,
     val loadError: String? = null,
     val writeOutcome: BinWriteOutcome? = null,
     val pendingWrite: PidGainsPendingWrite? = null
 ) {
-    /** The gain on show: the picked one, else the first the file has. ME7 has its 2D map only for D. */
-    val gain: PidGain get() = chosenGain ?: PidGain.entries.firstOrNull { it in maps } ?: PidGain.KFLDRQ2
+    /** Map lookup by symbol for convenience. */
+    val maps: Map<String, Pair<TableDefinition, Map3d>>
+        get() = entries.associate { it.symbol to it.table }
 
-    fun suggested(gain: PidGain): Map3d? = when (gain) {
-        PidGain.KFLDRQ0 -> optimization?.suggestedKfldrq0
-        PidGain.KFLDRQ1 -> optimization?.suggestedKfldrq1
-        PidGain.KFLDRQ2 -> optimization?.suggestedKfldrq2
-    }
+    /** The active entry shown in the picker and table. */
+    val activeEntry: PidGainEntry?
+        get() = entries.firstOrNull { it.symbol == chosenSymbol } ?: entries.firstOrNull()
 
-    /** What is written for [gain]: what was typed, else the suggestion. */
-    fun calculated(gain: PidGain): Map3d? = edited[gain] ?: suggested(gain)
+    /** Symbol of the gain currently on show. */
+    val gain: String get() = activeEntry?.symbol ?: "KFLDRQ2"
 
-    /** The maps whose values differ from the file's, z only: their load and rpm axes are shared and stay. */
-    val writes: List<Pair<TableDefinition, Map3d>>
-        get() = PidGain.entries.mapNotNull { gain ->
-            val (definition, current) = maps[gain] ?: return@mapNotNull null
-            val next = calculated(gain) ?: return@mapNotNull null
-            if (next.zAxis.contentDeepEquals(current.zAxis)) null
-            else definition to Map3d(emptyArray(), emptyArray(), next.zAxis)
+    /** True when the open revision holds an oscillation run. */
+    val holdsOscillationRun: Boolean get() = runContext?.holdsOscillationRun == true
+
+    /** Caution text for a held fixed-duty or oscillation run on the open revision. */
+    val runWarning: String? get() = runContext?.warning
+
+    /** True when the open revision holds a fixed-duty run or retained cut (blocks oscillation runs). */
+    val isFixedDutyBlocked: Boolean get() = runContext?.isFixedDutyBlocked == true
+
+    /**
+     * Steady-state tick is offered only when the family defines a grounded sample time and symbols,
+     * the loaded definition holds every steady map and limiter (both L/R on MED17),
+     * no fixed-duty run blocks the closed loop, and either a 0 % baseline exists or an oscillation run is already open.
+     */
+    val canOfferSteadyTick: Boolean
+        get() = oscillationSpec != null &&
+            steadyMaps.isComplete &&
+            !isFixedDutyBlocked &&
+            (hasBaselineRun || holdsOscillationRun)
+
+    /** True when logs are loaded on an oscillation run but no clear oscillation was detected. */
+    val noClearOscillation: Boolean
+        get() = holdsOscillationRun && hasLogs && oscillationResult is OscillationDetector.Result.Refused
+
+    val bandMode: OscillationBandMode
+        get() {
+            val ctx = runContext
+            val rev = ctx?.revision
+            val written = lastWrittenOscRun?.takeIf { it.first == rev }
+            val inOsc = holdsOscillationRun || written != null
+            return when {
+                writeBlockReason != null -> OscillationBandMode.Dynamic
+                inOsc && rev != null && ctx?.draft == true && (written != null || ctx.inDraftChanged) ->
+                    OscillationBandMode.Written(rev)
+                inOsc && rev != null && ctx?.draft == false && rev !in loggedRevisions ->
+                    OscillationBandMode.Import(rev)
+                canOfferSteadyTick && steadyTicked && (!holdsOscillationRun || noClearOscillation) ->
+                    OscillationBandMode.Run
+                else -> OscillationBandMode.Dynamic
+            }
         }
 
-    fun changed(gain: PidGain, row: Int, column: Int): Boolean {
-        val current = maps[gain]?.second?.zAxis?.getOrNull(row)?.getOrNull(column) ?: return false
-        val next = calculated(gain)?.zAxis?.getOrNull(row)?.getOrNull(column) ?: return false
+    /** True when the current view shows the "No 0 % baseline" banner above optimizer maps. */
+    val showNoBaselineBanner: Boolean
+        get() = !hasBaselineRun && !holdsOscillationRun && entries.any {
+            method(it.symbol) == PidGainMethod.OPTIMIZER
+        }
+
+    /** True when the selected gain has no method without a 0 % baseline (e.g., ME7 1D LDRQ0DY). */
+    val activeNeedsBaseline: Boolean
+        get() {
+            val entry = activeEntry ?: return false
+            return !hasBaselineRun && !holdsOscillationRun &&
+                entry.role == PidGainRole.DYNAMIC_P &&
+                !is2d(entry.table.second)
+        }
+
+    /** True when [symbol] is a 1D file-only map (shown in picker, never in band or write). */
+    fun isFileOnly(symbol: String): Boolean =
+        entries.firstOrNull { it.symbol == symbol }?.role == PidGainRole.DYNAMIC_I &&
+            entries.firstOrNull { it.symbol == symbol }?.let { !is2d(it.table.second) } == true
+
+    fun method(symbol: String): PidGainMethod = dynamicMethods[symbol] ?: PidGainMethod.FILE_ONLY
+
+    fun suggested(symbol: String): Map3d? {
+        if (holdsOscillationRun || isFileOnly(symbol)) return null
+        return dynamicSuggestions[symbol]
+    }
+
+    /** What is written for [symbol]: what was typed (unless file-only), else the suggestion. */
+    fun calculated(symbol: String): Map3d? {
+        if (isFileOnly(symbol)) return null
+        return edited[symbol] ?: suggested(symbol)
+    }
+
+    /** Maps that differ from the file's (dynamic + steady restore when leaving an oscillation run). */
+    val writes: List<Pair<TableDefinition, Map3d>>
+        get() = buildList {
+            val seenDefs = mutableSetOf<TableDefinition>()
+            for (entry in entries) {
+                if (isFileOnly(entry.symbol)) continue
+                val (definition, current) = entry.table
+                val next = calculated(entry.symbol) ?: continue
+                if (!next.zAxis.contentDeepEquals(current.zAxis) && seenDefs.add(definition)) {
+                    add(definition to Map3d(emptyArray(), emptyArray(), next.zAxis))
+                }
+            }
+            if (holdsOscillationRun) {
+                val baseSteady = runContext?.history?.oscillationBase?.maps?.steadyGains
+                if (baseSteady != null) {
+                    val resultToApply = if (steadyTicked) steadyResult else null
+                    for ((def, map) in OscillationRun.restore(steadyMaps, baseSteady, resultToApply)) {
+                        if (seenDefs.add(def)) add(def to map)
+                    }
+                }
+            }
+        }
+
+    /** Names shown in the write band when in [OscillationBandMode.Dynamic]. */
+    val bandMapNames: List<String>
+        get() {
+            val changed = writes.map { it.first.tableName }
+            if (changed.isNotEmpty()) return changed
+            return entries.filterNot { isFileOnly(it.symbol) }.map { it.table.first.tableName }
+        }
+
+    fun changed(symbol: String, row: Int, column: Int): Boolean {
+        if (isFileOnly(symbol)) return false
+        val current = maps[symbol]?.second?.zAxis?.getOrNull(row)?.getOrNull(column) ?: return false
+        val next = calculated(symbol)?.zAxis?.getOrNull(row)?.getOrNull(column) ?: return false
         return next != current
     }
+
+    /** Base steady-gain values shown beside the oscillation result table when leaving a run. */
+    val baseSteadyP: Map3d? get() = runContext?.history?.oscillationBase?.maps?.steadyGains?.steadyP?.second
+    val baseSteadyI: Map3d? get() = runContext?.history?.oscillationBase?.maps?.steadyGains?.steadyI?.second
+
+    internal fun is2d(map: Map3d): Boolean = map.xAxis.size > 1 && map.yAxis.size > 1
 }
 
-/** The PID gains view of Boost Control: [PidGainOptimizer] over the page's logs, written in one batch. */
+/** Builds [PidSweepInputs] from [LdrpidUiState] using the same baseline scaling as [sweepProducts]. */
+internal fun LdrpidUiState.pidSweepInputs(): PidSweepInputs? {
+    val curve = proposal?.sweepCurve ?: return null
+    val context = fixedDuty
+    val pressureScale = context?.pressureHpaPerUnit ?: 1.0
+    val hasBaselineRun = 0 in sweep.runs
+    val base = if (!hasBaselineRun) emptyMap() else buildMap {
+        curve.rpm.forEachIndexed { row, rpm ->
+            val cell = curve.baseline(row) ?: return@forEachIndexed
+            val boost = measuredBaselineEdits[rpm] ?: cell.boost
+            put(rpm, boost * pressureScale)
+        }
+    }
+    val full = buildMap {
+        for (row in tracking) {
+            val req = row.requested ?: continue
+            if (req.isFinite()) put(row.rpm, req * pressureScale)
+        }
+    }
+    return PidSweepInputs(
+        baseOverAmbientHpa = base,
+        fullLoadOverAmbientHpa = full,
+        hasBaselineRun = hasBaselineRun,
+        pressureHpaPerUnit = pressureScale
+    )
+}
+
+/** The PID gains view of Boost Control: FR dynamic gains, oscillation runs, and [PidGainOptimizer] fallback. */
 class PidGainsViewModel(private val session: CarSession) : Closeable {
 
     private val viewModelScope = CoroutineScope(SupervisorJob() + session.dispatchers.main)
@@ -91,9 +282,21 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     private var logFiles: List<File> = emptyList()
     private var logLabel: String = ""
     private var logSignature: String? = null
+    private var logsByRevision: Map<File, Int> = emptyMap()
     private var identity: BoostCalibrationIdentity? = null
     private var kfldimxAxisChoice = 0
-    private var loadedKey: Triple<String?, BoostCalibrationIdentity?, Int>? = null
+    private var sweepInputs: PidSweepInputs? = null
+    private var runContext: FixedDutyContext? = null
+    private var steadyTickUserChoice: Boolean? = null
+    private var loadedKey: LoadKey? = null
+    private var lastOperatingPoints: List<GainFactors.OperatingPoint> = emptyList()
+
+    private data class LoadKey(
+        val logSignature: String?,
+        val identity: BoostCalibrationIdentity?,
+        val kfldimxAxisChoice: Int,
+        val holdsOscillationRun: Boolean
+    )
 
     private val _uiState = MutableStateFlow(PidGainsUiState())
     val uiState: StateFlow<PidGainsUiState> = _uiState.asStateFlow()
@@ -114,25 +317,169 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         loadIfStale()
     }
 
-    fun chooseGain(gain: PidGain) {
-        _uiState.update { it.copy(chosenGain = gain) }
+    fun onSweepChanged(sweep: PidSweepInputs?) {
+        synchronized(stateLock) {
+            if (sweepInputs == sweep) return
+            sweepInputs = sweep
+            _uiState.update { prev ->
+                recomputeDynamic(
+                    prev.copy(
+                        sweepInputs = sweep,
+                        hasBaselineRun = sweep?.hasBaselineRun == true
+                    )
+                )
+            }
+        }
     }
 
-    fun edit(gain: PidGain, map: Map3d) {
-        _uiState.update { it.copy(edited = it.edited + (gain to map), writeOutcome = null) }
+    fun onRunContext(context: FixedDutyContext?, loggedRevisions: Set<Int> = emptySet()) {
+        val needsReload = synchronized(stateLock) {
+            val prev = runContext
+            val prevHolds = prev?.holdsOscillationRun == true
+            val nextHolds = context?.holdsOscillationRun == true
+            val revChanged = prev?.revision != context?.revision
+            runContext = context
+            if (revChanged) {
+                steadyTickUserChoice = null
+            }
+            val nextTick = when {
+                context?.isFixedDutyBlocked == true -> false
+                steadyTickUserChoice != null -> steadyTickUserChoice!!
+                nextHolds -> true
+                else -> _uiState.value.steadyTicked
+            }
+            _uiState.update { state ->
+                val keptWritten = state.lastWrittenOscRun?.takeIf { it.first == context?.revision && nextHolds }
+                val defaultGain = state.gainForRunText.ifBlank {
+                    state.steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()
+                        ?.takeIf { it.isFinite() && it > 0.0 }?.let(::formatGain).orEmpty()
+                }
+                recomputeDynamic(
+                    state.copy(
+                        runContext = context,
+                        loggedRevisions = loggedRevisions,
+                        lastWrittenOscRun = keptWritten,
+                        steadyTicked = nextTick && (context?.isFixedDutyBlocked != true),
+                        gainForRunText = defaultGain,
+                        oscillationResult = if (nextHolds) state.oscillationResult else null,
+                        steadyResult = if (nextHolds) state.steadyResult else null
+                    )
+                )
+            }
+            prevHolds != nextHolds || (nextHolds && revChanged)
+        }
+        if (needsReload) loadIfStale()
     }
 
-    fun reset(gain: PidGain) {
-        _uiState.update { it.copy(edited = it.edited - gain, writeOutcome = null) }
+    fun chooseGain(symbol: String) {
+        _uiState.update { it.copy(chosenSymbol = symbol) }
     }
 
-    fun onToolLogsChanged(signature: String?, files: List<File>, label: String?, hasLogs: Boolean) {
+    fun edit(symbol: String, map: Map3d) {
+        _uiState.update {
+            if (it.isFileOnly(symbol)) it
+            else it.copy(edited = it.edited + (symbol to map), writeOutcome = null)
+        }
+    }
+
+    fun reset(symbol: String) {
+        _uiState.update { it.copy(edited = it.edited - symbol, writeOutcome = null) }
+    }
+
+    fun setSteadyTicked(ticked: Boolean) {
+        synchronized(stateLock) {
+            steadyTickUserChoice = ticked
+            _uiState.update {
+                val allowed = ticked && it.canOfferSteadyTick
+                it.copy(steadyTicked = allowed, writeOutcome = null)
+            }
+        }
+    }
+
+    fun setGainForRunText(text: String) {
+        _uiState.update { it.copy(gainForRunText = text, writeOutcome = null) }
+    }
+
+    fun stepGainForRun(delta: Double) {
+        _uiState.update { state ->
+            val current = parseGain(state.gainForRunText)
+                ?: state.steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()
+                ?: 0.0
+            val next = maxOf(0.0, current + delta)
+            state.copy(gainForRunText = formatGain(next), writeOutcome = null)
+        }
+    }
+
+    fun onToolLogsChanged(
+        signature: String?,
+        files: List<File>,
+        label: String?,
+        hasLogs: Boolean,
+        logsByRevision: Map<File, Int> = emptyMap()
+    ) {
         synchronized(stateLock) {
             logSignature = signature?.takeIf { hasLogs && files.isNotEmpty() }
             logFiles = files
             logLabel = label.orEmpty()
+            this.logsByRevision = logsByRevision
+            _uiState.update { it.copy(hasLogs = hasLogs && files.isNotEmpty()) }
         }
         loadIfStale()
+    }
+
+    fun requestOscillationRunWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
+        val state = _uiState.value
+        state.writeBlockReason?.let { reason ->
+            _uiState.update { it.copy(writeOutcome = BinWriteOutcome.Error(reason)) }
+            return
+        }
+        if (state.isFixedDutyBlocked) {
+            _uiState.update {
+                it.copy(writeOutcome = BinWriteOutcome.Error(state.runWarning ?: "Cannot run oscillation test during a fixed-duty run."))
+            }
+            return
+        }
+        val gainValue = parseGain(state.gainForRunText)
+        if (gainValue == null || !gainValue.isFinite() || gainValue <= 0.0) {
+            _uiState.update {
+                it.copy(writeOutcome = BinWriteOutcome.Error("Enter a positive steady P gain for the oscillation run."))
+            }
+            return
+        }
+        val targetFile = targetBinFile(writeTarget)
+        val plan = OscillationRun.plan(
+            gainForRun = gainValue,
+            maps = state.steadyMaps,
+            sampleTimeSec = state.oscillationSpec?.sampleTimeSec,
+            encodableMax = { def -> session.binWriter.encodableRange(def.zAxis)?.endInclusive },
+            storedGain = { def, value -> session.binWriter.storedValue(def.zAxis, value) },
+            validate = { batch ->
+                if (targetFile == null) null
+                else runCatching { session.binWriter.checkBatch(targetFile, batch) }.exceptionOrNull()
+                    ?.let { it.message ?: it.javaClass.simpleName }
+            }
+        )
+        when (plan) {
+            is OscillationRun.RunPlan.Refused -> {
+                _uiState.update { it.copy(writeOutcome = BinWriteOutcome.Error(plan.reason)) }
+            }
+            is OscillationRun.RunPlan.Write -> {
+                val names = plan.batch.joinToString(", ") { it.first.tableName }
+                _uiState.update {
+                    it.copy(
+                        writeOutcome = null,
+                        pendingWrite = PidGainsPendingWrite(
+                            target = writeTarget,
+                            title = writeTarget.writeQuestion("oscillation run"),
+                            message = "Are you sure you want to write the oscillation run ($names) to the binary?",
+                            writes = plan.batch,
+                            isOscillationRun = true,
+                            runGain = gainValue
+                        )
+                    )
+                }
+            }
+        }
     }
 
     fun requestWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
@@ -143,6 +490,16 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         }
         val writes = state.writes
         if (writes.isEmpty()) return
+        val targetFile = targetBinFile(writeTarget)
+        if (targetFile != null) {
+            val checkErr = runCatching { session.binWriter.checkBatch(targetFile, writes) }.exceptionOrNull()
+            if (checkErr != null) {
+                _uiState.update {
+                    it.copy(writeOutcome = BinWriteOutcome.Error(checkErr.message ?: checkErr.javaClass.simpleName))
+                }
+                return
+            }
+        }
         val names = writes.joinToString(" and ") { it.first.tableName }
         _uiState.update {
             it.copy(
@@ -165,11 +522,30 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         val pending = _uiState.value.pendingWrite ?: return null
         _uiState.update { it.copy(pendingWrite = null) }
         val outcome = try {
-            session.binWriter.writeBatchToDraft(pending.writes, asked = pending.target)
+            val target = pending.target
+            if (target != session.binWriter.resolveWriteTarget()) {
+                BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED)
+            } else {
+                val targetFile = targetBinFile(target)
+                if (targetFile != null) {
+                    session.binWriter.checkBatch(targetFile, pending.writes)
+                }
+                session.binWriter.writeBatchToDraft(pending.writes, asked = target)
+            }
         } catch (e: Exception) {
             BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
         }
-        _uiState.update { it.copy(writeOutcome = outcome) }
+        _uiState.update { state ->
+            val rev = when (val t = pending.target) {
+                is WriteTarget.ToDraft -> t.draft.number
+                is WriteTarget.ToNewDraft -> t.number
+                is WriteTarget.Refused -> null
+            }
+            val writtenOsc = if (outcome is BinWriteOutcome.Success && pending.isOscillationRun && rev != null && pending.runGain != null) {
+                rev to pending.runGain
+            } else state.lastWrittenOscRun
+            state.copy(writeOutcome = outcome, lastWrittenOscRun = writtenOsc)
+        }
         return outcome
     }
 
@@ -183,17 +559,48 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         viewModelScope.cancel()
     }
 
+    private fun targetBinFile(target: WriteTarget): File? = when (target) {
+        is WriteTarget.ToDraft -> target.draft.binFile
+        is WriteTarget.ToNewDraft -> session.workspace.state.value.revisions.firstOrNull { it.number == target.parent }?.file
+        is WriteTarget.Refused -> null
+    }
+
     private fun readCalibrationLocked(): Boolean {
         val cal = session.calibration.state.value
-        val slots = mapOf(
-            PidGain.KFLDRQ0 to CalibrationMapSlot.KFLDRQ0,
-            PidGain.KFLDRQ1 to CalibrationMapSlot.KFLDRQ1,
-            PidGain.KFLDRQ2 to CalibrationMapSlot.KFLDRQ2
-        )
-        val maps = slots.mapNotNull { (gain, slot) -> session.calibration.findMap(slot)?.let { gain to it } }.toMap()
+        val hack5120 = session.settings.hack5120.value
+        val spec = session.ecuModule.workflow.oscillationRun
+        val tables = cal.tables
+
+        val entries = buildList {
+            // Dynamic P: ME7/MED9 LDRQ0DY, or MED17 KFLDRQ0.
+            val q0 = session.calibration.findMap(CalibrationMapSlot.KFLDRQ0)
+            val dy0 = Me7ProtectionMaps.resolve(tables, Me7MapSpec.LDRQ0DY, hack5120)
+                ?: tables.firstOrNull { (d, m) -> SteadyGainMaps.matchesSymbol(d, "LDRQ0DY") && m.zAxis.any { it.isNotEmpty() } }
+            when {
+                dy0 != null -> add(PidGainEntry(dy0.first.tableName.trim(), PidGainRole.DYNAMIC_P, dy0))
+                q0 != null -> add(PidGainEntry("KFLDRQ0", PidGainRole.DYNAMIC_P, q0))
+            }
+            // Dynamic I: 2D KFLDRQ1 (keeps optimizer), or 1D LDRQ1DY (file-only, per Captain point 3).
+            val q1 = session.calibration.findMap(CalibrationMapSlot.KFLDRQ1)
+            val dy1 = Me7ProtectionMaps.resolve(tables, Me7MapSpec.LDRQ1DY, hack5120)
+                ?: tables.firstOrNull { (d, m) -> SteadyGainMaps.matchesSymbol(d, "LDRQ1DY") && m.zAxis.any { it.isNotEmpty() } }
+            when {
+                q1 != null -> add(PidGainEntry("KFLDRQ1", PidGainRole.DYNAMIC_I, q1))
+                dy1 != null -> add(PidGainEntry(dy1.first.tableName.trim(), PidGainRole.DYNAMIC_I, dy1))
+            }
+            // Dynamic D: KFLDRQ2.
+            val q2 = session.calibration.findMap(CalibrationMapSlot.KFLDRQ2)
+                ?: Me7ProtectionMaps.resolve(tables, Me7MapSpec.KFLDRQ2, hack5120)
+            if (q2 != null) add(PidGainEntry("KFLDRQ2", PidGainRole.DYNAMIC_D, q2))
+        }
+
+        val steadyMaps = SteadyGainMaps.resolve(tables, hack5120, spec)
+        val factorState = GainFactors.resolve(spec?.gainFactors, tables)
         val kfldrl = session.calibration.findMap(CalibrationMapSlot.KFLDRL)
         val kfldimx = session.calibration.findMap(CalibrationMapSlot.KFLDIMX)
-        val next = BoostCalibrationIdentity.of(cal, listOf(kfldrl, kfldimx) + PidGain.entries.map { maps[it] })
+        val idTables = listOf(kfldrl, kfldimx) + entries.map { it.table } + steadyMaps.steadyP + steadyMaps.steadyI +
+            steadyMaps.limiters.map { it.table }
+        val next = BoostCalibrationIdentity.of(cal, idTables)
         val previous = identity
         if (next == previous) return false
         identity = next
@@ -205,30 +612,38 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 loadJob?.cancel()
                 loadedKey = null
             } else {
-                loadedKey = loadedKey?.takeIf { it.second == previous }?.copy(second = next)
+                loadedKey = loadedKey?.takeIf { it.identity == previous }?.copy(identity = next)
             }
             return true
         }
-        // The choice was made about these maps of this file; KFLDRL and KFLDIMX lead the list.
         if (previous != null && (previous.maps.take(2) != next.maps.take(2) || !previous.sameSources(next))) {
             kfldimxAxisChoice = 0
         }
-        // What was calculated belongs to the maps and BIN that are gone.
         loadRun.incrementAndGet()
         loadJob?.cancel()
         loadedKey = null
+        val defaultGain = steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 }?.let(::formatGain).orEmpty()
         _uiState.update {
-            it.copy(
-                maps = maps,
-                hasKfldrl = kfldrl != null,
-                hasKfldimx = kfldimx != null,
-                writeBlockReason = session.ecuModule.workflow.ldrpidWriteBlockedReason(kfldrl?.first, kfldimx?.first),
-                optimization = null,
-                edited = emptyMap(),
-                tracking = emptyList(),
-                showProgress = false,
-                loadError = null,
-                pendingWrite = null
+            recomputeDynamic(
+                it.copy(
+                    entries = entries,
+                    hasKfldrl = kfldrl != null,
+                    hasKfldimx = kfldimx != null,
+                    oscillationSpec = spec,
+                    steadyMaps = steadyMaps,
+                    factorState = factorState,
+                    gainForRunText = it.gainForRunText.ifBlank { defaultGain },
+                    writeBlockReason = session.ecuModule.workflow.ldrpidWriteBlockedReason(kfldrl?.first, kfldimx?.first),
+                    optimization = null,
+                    edited = emptyMap(),
+                    tracking = emptyList(),
+                    oscillationResult = null,
+                    steadyResult = null,
+                    showProgress = false,
+                    loadError = null,
+                    pendingWrite = null
+                )
             )
         }
         return false
@@ -236,15 +651,24 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
 
     private fun loadIfStale(keepEdits: Boolean = false) {
         synchronized(stateLock) {
-            val key = Triple(logSignature, identity, kfldimxAxisChoice)
+            val holdsOsc = runContext?.holdsOscillationRun == true
+            val key = LoadKey(logSignature, identity, kfldimxAxisChoice, holdsOsc)
             if (key == loadedKey) return
             loadedKey = key
             val runId = loadRun.incrementAndGet()
             loadJob?.cancel()
             _uiState.update {
-                it.copy(
-                    optimization = null, edited = if (keepEdits) it.edited else emptyMap(), tracking = emptyList(), showProgress = false,
-                    loadError = null, pendingWrite = null
+                recomputeDynamic(
+                    it.copy(
+                        optimization = null,
+                        edited = if (keepEdits) it.edited else emptyMap(),
+                        tracking = emptyList(),
+                        oscillationResult = null,
+                        steadyResult = null,
+                        showProgress = false,
+                        loadError = null,
+                        pendingWrite = null
+                    )
                 )
             }
             val state = _uiState.value
@@ -255,17 +679,131 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             }
             if (logSignature == null || kfldrl == null || kfldimx == null || state.writeBlockReason != null) return
             _uiState.update { it.copy(showProgress = true) }
-            loadJob = load(runId, logFiles.toList(), logLabel, state.maps, kfldrl, kfldimx)
+            loadJob = load(
+                runId, logFiles.toList(), logLabel, state.entries, kfldrl, kfldimx,
+                holdsOsc, state.steadyMaps, state.oscillationSpec, state.factorState
+            )
         }
+    }
+
+    private fun recomputeDynamic(state: PidGainsUiState): PidGainsUiState {
+        if (state.holdsOscillationRun) {
+            return state.copy(dynamicSuggestions = emptyMap(), dynamicMethods = emptyMap())
+        }
+        val sweep = state.sweepInputs
+        val hasBaseline = sweep?.hasBaselineRun == true
+        val emax = if (sweep != null && hasBaseline) {
+            DynamicGains.emaxHpa(sweep.fullLoadOverAmbientHpa, sweep.baseOverAmbientHpa)
+        } else null
+        val frPBase = emax?.let { DynamicGains.pGain(it) }
+        val factorsOk = GainFactors.canApplyDynamicFr(state.factorState, lastOperatingPoints)
+        val frP = if (hasBaseline && factorsOk) frPBase else null
+
+        val suggestions = mutableMapOf<String, Map3d>()
+        val methods = mutableMapOf<String, PidGainMethod>()
+
+        val pEntry = state.entries.firstOrNull { it.role == PidGainRole.DYNAMIC_P }
+        var pMapForD: Map3d? = pEntry?.table?.second
+        var pIs2d = pEntry?.let { state.is2d(it.table.second) } == true
+        var pRpmOnX = pEntry?.let { EcuCalibrationSnapshot.isRpmOnXAxis(it.table.second) } == true
+        var pDevScale = pEntry?.let { deviationHpaPerUnit(it.table.first) } ?: 1.0
+
+        for (entry in state.entries) {
+            when (entry.role) {
+                PidGainRole.DYNAMIC_P -> {
+                    val is2dMap = state.is2d(entry.table.second)
+                    if (frP != null) {
+                        val lowered = lowerDynamicP(entry.table.second, frP, state.factorState, lastOperatingPoints, pRpmOnX)
+                        suggestions[entry.symbol] = lowered
+                        methods[entry.symbol] = PidGainMethod.FR_SWEEP
+                        pMapForD = state.edited[entry.symbol] ?: lowered
+                    } else if (is2dMap && state.optimization?.suggestedKfldrq0 != null) {
+                        suggestions[entry.symbol] = state.optimization.suggestedKfldrq0!!
+                        methods[entry.symbol] = PidGainMethod.OPTIMIZER
+                    } else {
+                        methods[entry.symbol] = PidGainMethod.FILE_ONLY
+                    }
+                }
+                PidGainRole.DYNAMIC_I -> {
+                    val is2dMap = state.is2d(entry.table.second)
+                    if (is2dMap && state.optimization?.suggestedKfldrq1 != null) {
+                        suggestions[entry.symbol] = state.optimization.suggestedKfldrq1!!
+                        methods[entry.symbol] = PidGainMethod.OPTIMIZER
+                    } else {
+                        // 1D LDRQ1DY has no FR formula: file-only, never suggested or written.
+                        methods[entry.symbol] = PidGainMethod.FILE_ONLY
+                    }
+                }
+                PidGainRole.DYNAMIC_D -> {
+                    if (frP != null) {
+                        val dDef = entry.table.first
+                        val dMap = entry.table.second
+                        val dRpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(dMap)
+                        val devScale = deviationHpaPerUnit(dDef)
+                        // Captain point 1: KFLDRQ2 with a 0 % baseline uses min(file, FR cap) directly,
+                        // NOT starting from PidGainOptimizer.
+                        val capped = DynamicGains.dGainCap(
+                            kfldrq2 = dMap,
+                            pGainAtRpm = { rpm, devHpa ->
+                                val baseP = when {
+                                    pMapForD != null && pIs2d -> DynamicGains.interpolate2d(pMapForD, rpm, devHpa, pDevScale, pRpmOnX)
+                                    pMapForD != null -> DynamicGains.interpolate1d(pMapForD, rpm, pRpmOnX)
+                                    else -> frP
+                                }
+                                val ratio = GainFactors.minF0OverF2(state.factorState, lastOperatingPoints, rpm) ?: 1.0
+                                baseP * ratio
+                            },
+                            deviationHpaPerUnit = devScale,
+                            rpmOnXAxis = dRpmOnX
+                        )
+                        suggestions[entry.symbol] = capped
+                        methods[entry.symbol] = PidGainMethod.FR_SWEEP
+                    } else if (state.optimization?.suggestedKfldrq2 != null) {
+                        suggestions[entry.symbol] = state.optimization.suggestedKfldrq2!!
+                        methods[entry.symbol] = PidGainMethod.OPTIMIZER
+                    } else {
+                        methods[entry.symbol] = PidGainMethod.FILE_ONLY
+                    }
+                }
+            }
+        }
+        return state.copy(dynamicSuggestions = suggestions, dynamicMethods = methods)
+    }
+
+    private fun lowerDynamicP(
+        file: Map3d,
+        frPBase: Double,
+        factorState: GainFactors.State,
+        points: List<GainFactors.OperatingPoint>,
+        rpmOnXAxis: Boolean
+    ): Map3d {
+        if (factorState is GainFactors.State.None) {
+            return DynamicGains.lowered(file, frPBase)
+        }
+        val nextZ = Array(file.zAxis.size) { row ->
+            val src = file.zAxis[row]
+            Array(src.size) { col ->
+                val current = src[col]
+                if (!current.isFinite() || current <= 0.0) return@Array current
+                val rpm = if (rpmOnXAxis) file.xAxis.getOrNull(col) else file.yAxis.getOrNull(row)
+                val maxF0 = rpm?.let { GainFactors.maxF0(factorState, points, it) } ?: return@Array current
+                minOf(current, frPBase / maxF0)
+            }
+        }
+        return Map3d(file.xAxis.clone(), file.yAxis.clone(), nextZ)
     }
 
     private fun load(
         runId: Long,
         files: List<File>,
         label: String,
-        maps: Map<PidGain, Pair<TableDefinition, Map3d>>,
+        entries: List<PidGainEntry>,
         kfldrl: Pair<TableDefinition, Map3d>,
-        kfldimx: Pair<TableDefinition, Map3d>
+        kfldimx: Pair<TableDefinition, Map3d>,
+        holdsOscillationRun: Boolean,
+        steadyMaps: SteadyGainMaps,
+        spec: OscillationSpec?,
+        factorState: GainFactors.State
     ): Job = viewModelScope.launch {
         try {
             fun rowsByRpm(map: Map3d) = if (EcuCalibrationSnapshot.isRpmOnXAxis(map)) Map3d.transpose(map) else map
@@ -280,18 +818,75 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 carIs5120 = session.settings.hack5120.value
             )
             ensureActive()
+            val pressureScale = 1.0 / BoostControlProposal.pressureUnitOf(logs.me7FormatValues)
+            val operatingPoints = extractOperatingPoints(logs.me7FormatValues, pressureScale)
+
+            if (holdsOscillationRun) {
+                val (oscResult, steadyResult, tracking) = withContext(session.dispatchers.default) {
+                    val pulls = extractOscillationPulls(logs.me7FormatValues, pressureScale)
+                    val stepHpa = estimateSignalStepHpa(pulls.map { it.first }, pressureScale)
+                    val (bestIdx, detected) = OscillationDetector.detectBestPullWithIndex(
+                        pulls.map { it.first }, signalStepHpa = stepHpa
+                    )
+                    val kkrit = steadyMaps.criticalGain()
+                    val t0 = spec?.sampleTimeSec
+                    val steady = if (detected is OscillationDetector.Result.Periodic && kkrit != null && t0 != null) {
+                        val pts = pulls.getOrNull(bestIdx)?.second.orEmpty()
+                        GainFactors.steadyFromOscillation(kkrit, detected.periodSec, t0, factorState, pts)
+                    } else null
+                    Triple(detected, steady, BoostTracking.perRpm(logs.me7FormatValues, drl.yAxis))
+                }
+                synchronized(stateLock) {
+                    if (runId != loadRun.get()) return@synchronized
+                    lastOperatingPoints = operatingPoints
+                    _uiState.update { state ->
+                        val nextGainText = if (oscResult is OscillationDetector.Result.Refused) {
+                            val kkrit = steadyMaps.criticalGain()
+                            if (kkrit != null && state.gainForRunText == formatGain(kkrit)) {
+                                formatGain(kkrit + 0.5)
+                            } else state.gainForRunText
+                        } else state.gainForRunText
+                        state.copy(
+                            optimization = null,
+                            dynamicSuggestions = emptyMap(),
+                            dynamicMethods = emptyMap(),
+                            oscillationResult = oscResult,
+                            steadyResult = steadyResult,
+                            tracking = tracking,
+                            gainForRunText = nextGainText,
+                            showProgress = false
+                        )
+                    }
+                }
+                return@launch
+            }
+
             val (optimization, tracking) = withContext(session.dispatchers.default) {
-                fun gain(gain: PidGain) = maps[gain]?.let { (definition, map) ->
+                fun gain(role: PidGainRole) = entries.firstOrNull { it.role == role }?.table?.let { (definition, map) ->
                     PidGainMap(map, session.binWriter.encodableRange(definition.zAxis)?.endInclusive)
                 }
                 optimizePidGains(
-                    logs.me7FormatValues, gain(PidGain.KFLDRQ0), gain(PidGain.KFLDRQ1), gain(PidGain.KFLDRQ2),
+                    logs.me7FormatValues,
+                    gain(PidGainRole.DYNAMIC_P),
+                    gain(PidGainRole.DYNAMIC_I),
+                    gain(PidGainRole.DYNAMIC_D),
                     drl, imx, session.context.family
                 ) to BoostTracking.perRpm(logs.me7FormatValues, drl.yAxis)
             }
             synchronized(stateLock) {
                 if (runId != loadRun.get()) return@synchronized
-                _uiState.update { it.copy(optimization = optimization, tracking = tracking, showProgress = false) }
+                lastOperatingPoints = operatingPoints
+                _uiState.update {
+                    recomputeDynamic(
+                        it.copy(
+                            optimization = optimization,
+                            tracking = tracking,
+                            oscillationResult = null,
+                            steadyResult = null,
+                            showProgress = false
+                        )
+                    )
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -299,5 +894,105 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             if (runId != loadRun.get()) return@launch
             _uiState.update { it.copy(loadError = "Error: ${e.message}", showProgress = false) }
         }
+    }
+
+    private fun extractOperatingPoints(
+        values: Map<Header, List<Double>>,
+        pressureScale: Double
+    ): List<GainFactors.OperatingPoint> {
+        val rpm = values[Header.RPM_COLUMN_HEADER].orEmpty()
+        val throttle = values[Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty()
+        val gear = values[Header.SELECTED_GEAR_HEADER].orEmpty()
+        val baro = values[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()
+        val n = minOf(rpm.size, throttle.size)
+        return buildList {
+            for (i in 0 until n) {
+                if (throttle[i] < 80.0 || !rpm[i].isFinite()) continue
+                val g = gear.getOrNull(i)?.takeIf { it.isFinite() }
+                val b = baro.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 }?.times(pressureScale)
+                add(GainFactors.OperatingPoint(rpm[i], g, b))
+            }
+        }
+    }
+
+    private fun extractOscillationPulls(
+        values: Map<Header, List<Double>>,
+        pressureScale: Double
+    ): List<Pair<List<OscillationDetector.Sample>, List<GainFactors.OperatingPoint>>> {
+        val time = values[Header.TIME_STAMP_COLUMN_HEADER].orEmpty()
+        val rpm = values[Header.RPM_COLUMN_HEADER].orEmpty()
+        val throttle = values[Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty()
+        val req = values[Header.REQUESTED_PRESSURE_HEADER].orEmpty()
+        val act = values[Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER].orEmpty()
+        val gear = values[Header.SELECTED_GEAR_HEADER].orEmpty()
+        val baro = values[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()
+        val n = minOf(req.size, act.size, throttle.size)
+        if (n == 0) return emptyList()
+
+        val pulls = mutableListOf<Pair<MutableList<OscillationDetector.Sample>, MutableList<GainFactors.OperatingPoint>>>()
+        var currentSamples: MutableList<OscillationDetector.Sample>? = null
+        var currentPoints: MutableList<GainFactors.OperatingPoint>? = null
+        var prevTime: Double? = null
+
+        for (i in 0 until n) {
+            if (throttle[i] < 80.0) {
+                currentSamples = null
+                currentPoints = null
+                prevTime = null
+                continue
+            }
+            val t = time.getOrNull(i) ?: Double.NaN
+            val dev = (req[i] - act[i]) * pressureScale
+            val gapTooLarge = prevTime != null && t.isFinite() && prevTime.isFinite() && (t - prevTime) > 0.5
+            if (currentSamples == null || currentPoints == null || gapTooLarge) {
+                currentSamples = mutableListOf()
+                currentPoints = mutableListOf()
+                pulls += currentSamples to currentPoints
+            }
+            currentSamples.add(OscillationDetector.Sample(t, dev))
+            val r = rpm.getOrNull(i) ?: Double.NaN
+            val g = gear.getOrNull(i)?.takeIf { it.isFinite() }
+            val b = baro.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 }?.times(pressureScale)
+            currentPoints.add(GainFactors.OperatingPoint(r, g, b))
+            prevTime = t
+        }
+        return pulls
+    }
+
+    private fun estimateSignalStepHpa(
+        pulls: List<List<OscillationDetector.Sample>>,
+        pressureScale: Double
+    ): Double {
+        val defaultStep = OscillationDetector.DEFAULT_SIGNAL_STEP_HPA * pressureScale
+        var minStep = Double.POSITIVE_INFINITY
+        for (pull in pulls) {
+            val values = pull.map { it.deviationHpa }.filter { it.isFinite() }.distinct().sorted()
+            for (i in 1 until values.size) {
+                val diff = values[i] - values[i - 1]
+                if (diff >= 0.5 && diff < minStep) minStep = diff
+            }
+        }
+        return if (minStep.isFinite()) minOf(minStep, defaultStep) else defaultStep
+    }
+
+    private fun deviationHpaPerUnit(def: TableDefinition): Double {
+        val unit = if (def.xAxis?.unit.equals("rpm", ignoreCase = true) ||
+            def.xAxis?.unit.equals("upm", ignoreCase = true) ||
+            def.xAxis?.unit.equals("1/min", ignoreCase = true)
+        ) def.yAxis?.unit else def.xAxis?.unit
+        return when (unit?.trim()?.lowercase(Locale.ROOT)) {
+            "bar" -> 1000.0
+            "kpa" -> 10.0
+            "psi" -> 68.9476
+            else -> 1.0
+        }
+    }
+
+    private fun parseGain(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
+
+    private fun formatGain(value: Double): String {
+        val rounded = (value * 100.0).toLong() / 100.0
+        return if (abs(rounded - rounded.toLong()) < 1e-6) rounded.toLong().toString()
+        else String.format(Locale.ROOT, "%.2f", rounded).trimEnd('0').trimEnd('.')
     }
 }

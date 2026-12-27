@@ -2,6 +2,7 @@ package ecu.me7
 
 import data.model.EcuPlatform
 import data.model.StabilityLevel
+import domain.model.pidgains.OscillationSpec
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
@@ -97,6 +98,14 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override val ecuFileSources: List<EcuFileSource> = listOf(EcuFileSource.A2L, EcuFileSource.BIN_SNIFFER)
+
+    // ME7 Funktionsrahmen me7-raw.txt line 144467 (T0 = 0.05 s)
+    override val oscillationRun = OscillationSpec(
+        steadyP = "LDRQ0S",
+        steadyI = "LDRQ1ST",
+        limiters = listOf("UMDYLDR"),
+        sampleTimeSec = 0.05
+    )
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/me7-calibration-guide.md" + when (step) {
         CalibrationStepId.INJECTORS -> "#fueling-krkte--injector-scaling"
