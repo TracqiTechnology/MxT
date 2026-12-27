@@ -1238,6 +1238,8 @@ Both maps are written into the draft together from the band: **Write 2 maps to R
 
 **PID gains** suggests **LDRQ0DY**, **KFLDRQ2**, and (opt-in) steady-state gains **LDRQ0S** and **LDRQ1ST** beside the map in the file. **LDRQ1DY** is shown with the file's values only because the Funktionsrahmen gives no numeric formula for it, and it is never written by this view.
 
+Hand edits in the selected dynamic gain turn amber. The count above the table tracks that map's edits. **Reset** restores its suggestion, and typing after a write makes the changed gain available to write again.
+
 - With a **0 % baseline** run in the sweep, **LDRQ0DY** is `100 % / emax` (`emax` = mean full-load requested boost minus mean 0 %-duty base boost over the shared rpm rows, in % per 100 hPa). **KFLDRQ2** is capped at `0` below 2500 rpm and outside 100–500 hPa of deviation, and at `0.6 × LDRQ0DY` otherwise. Suggestions only lower a cell (`min(file, calculated)`); cells already lower or zero are left unchanged.
 - Without a 0 % baseline, **LDRQ0DY** shows **No 0 % baseline** with **Open Measured**, and **KFLDRQ2** keeps the existing log-based optimizer suggestion.
 - **Steady-state gains** (tick in the write band, available when a 0 % baseline exists and the definition carries `LDRQ0S`, `LDRQ1ST`, and `UMDYLDR`, and not blocked by a fixed-duty run) runs the Ziegler-Nichols oscillation test: it writes `LDRQ1ST = 0`, `LDRQ0S` to the gain you enter, and `UMDYLDR` to its largest encodable value in one atomic draft batch.
