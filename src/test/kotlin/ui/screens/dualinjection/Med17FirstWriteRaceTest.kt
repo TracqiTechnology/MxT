@@ -9,7 +9,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarContext
-import data.project.draft.WriteTarget
 import di.ProvideCarScope
 import di.rememberDualInjectionViewModel
 import domain.port.BinWriteOutcome
@@ -71,12 +70,15 @@ class Med17FirstWriteRaceTest {
                     onNode(write).assertIsNotEnabled()
 
                     val competing = fixture.openDraft()
-                    fixture.awaitCalibrationState { !it.isReading && it.mapSource == competing.binFile }
+                    fixture.awaitCalibrationState { !it.isReading && !it.isRereadPending && it.mapSource == competing.binFile }
                     gate.release()
                     gate.awaitQuiescent()
                     waitUntil(timeoutMillis = 10_000) { vm.uiState.value.port.writeOutcome != null }
 
-                    assertEquals(BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED), vm.uiState.value.port.writeOutcome)
+                    assertEquals(
+                        BinWriteOutcome.Error("The draft changed while the question was open. Nothing was written."),
+                        vm.uiState.value.port.writeOutcome,
+                    )
                     assertContentEquals(before, competing.binFile.readBytes())
                     assertContentEquals(before, stock.readBytes())
                 }

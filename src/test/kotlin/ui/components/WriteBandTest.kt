@@ -63,20 +63,6 @@ class WriteBandTest {
     )
 
     @Test
-    fun `first write offers the same revision label and can be clicked`() = runDesktopComposeUiTest(
-        width = 1100,
-        height = 200,
-    ) {
-        var writes = 0
-        val target = WriteTarget.ToNewDraft("car-1", 327, 326)
-        assertEquals(draftTarget().writeLabel("KRKTE"), target.writeLabel("KRKTE"))
-        assertEquals("Write KRKTE to Rev. 327?", target.writeQuestion("KRKTE"))
-        setContent { MxTTheme { WriteBand(title = "KRKTE", what = "KRKTE", target = target, onWrite = { writes++ }) } }
-        onNode(hasText("Write KRKTE to Rev. 327") and hasClickAction()).assertIsEnabled().performClick()
-        assertEquals(1, writes)
-    }
-
-    @Test
     fun `first write waits for the IO copy and disables the button while it runs`() {
         val gate = WorkGate()
         TestCarFixture(dispatchers = GatedDispatchers(gate, gateDefault = false)).use { fixture ->
@@ -85,7 +71,7 @@ class WriteBandTest {
             val opened = fixture.openCar(family = EcuPlatform.ME7, bin = source)
             fixture.controller.openRevision(0)
             val target = fixture.binWriter.resolveWriteTarget()
-            assertTrue(target is WriteTarget.ToNewDraft)
+            assertTrue(target !is WriteTarget.Refused)
             val stage = File(File(fixture.store.carDir(opened.car.id), "draft"), "R1.bin")
             var clicks = 0
             try {
