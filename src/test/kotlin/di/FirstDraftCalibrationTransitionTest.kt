@@ -11,8 +11,6 @@ import domain.port.CalibrationMapSlot
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
 import support.TestCarFixture
 import java.io.File
 import kotlin.test.assertContentEquals
@@ -29,9 +27,17 @@ class FirstDraftCalibrationTransitionTest {
     private val stockSource get() = File("example/me7/bin/8D0907551M-0002.bin")
     private val definitionSource get() = File("example/me7/xdf/8D0907551M-20190711.xdf")
 
-    @ParameterizedTest
-    @ValueSource(booleans = [false, true])
-    fun `only the first write keeps the loaded maps through its reread`(registered: Boolean) {
+    @Test
+    fun `only the first write from a picked BIN keeps the loaded maps through its reread`() {
+        assertFirstWriteKeepsLoadedMaps(registered = false)
+    }
+
+    @Test
+    fun `only the first write from a registered revision keeps the loaded maps through its reread`() {
+        assertFirstWriteKeepsLoadedMaps(registered = true)
+    }
+
+    private fun assertFirstWriteKeepsLoadedMaps(registered: Boolean) {
         withStock(registered) { fixture, car, openedBin, xdf ->
             val initial = fixture.calibration.state.value
             val stockBytes = openedBin.readBytes()
