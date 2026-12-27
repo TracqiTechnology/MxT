@@ -79,24 +79,66 @@ The 2.5T cars make insane power very easily and get into high load territory fas
 
 By the groups and steps of the car's rail.
 
+**Range**
+
+1. [Range (Stretch the Axes the Logs Run Past)](#range-stretch-the-axes-the-logs-run-past)
+
 **Fueling**
 
-1. Injectors: [Fueling (KRKATE & Injector Scaling)](#fueling-krkate--injector-scaling)
-2. PFI Share: [Dual Injection (KRKATE_PFI & KRKATE_GDI)](#dual-injection-krkate_pfi--krkate_gdi)
-3. Fuel Trim: [Fuel Trim (rk_w Correction)](#fuel-trim-rk_w-correction)
+2. Injectors: [Fueling (KRKATE & Injector Scaling)](#fueling-krkate--injector-scaling)
+3. PFI Share: [Dual Injection (KRKATE_PFI & KRKATE_GDI)](#dual-injection-krkate_pfi--krkate_gdi)
+4. Fuel Trim: [Fuel Trim (rk_w Correction)](#fuel-trim-rk_w-correction)
+
+**Air Model**
+
+5. [Pressure Sensors](#pressure-sensors)
 
 **Torque & Timing**
 
-4. [KFLMIOP (Load/Fill to Torque)](#kflmiop-loadfill-to-torque)
-5. [KFLMIRL (Torque to Load/Fill)](#kflmirl-torque-to-loadfill)
-6. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
-7. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
+6. [KFLMIOP (Load/Fill to Torque)](#kflmiop-loadfill-to-torque)
+7. [KFLMIRL (Torque to Load/Fill)](#kflmirl-torque-to-loadfill)
+8. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
+9. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
 
 **Boost**
 
-8. [Signal Chain](#optimizer-med17)
-9. Boost Request: [PLSOL (Pressure to Load Conversion)](#plsol-pressure-to-load-conversion)
-10. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
+10. [Signal Chain](#optimizer-med17)
+11. Boost Request: [PLSOL (Pressure to Load Conversion)](#plsol-pressure-to-load-conversion)
+12. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
+
+---
+
+## Range
+
+### Range (Stretch the Axes the Logs Run Past)
+
+A car that makes more than the file was built for runs off the end of its load or rpm axes. Past the last breakpoint
+the ECU holds the last column or row, and no calculator can correct what the axis does not reach. **Range** is the
+first step: it stretches those axes, and every map on them, before anything else is tuned.
+
+The **Axes** table has a row for each axis MxT stretches: load for the fuel mass factor, ignition and lambda target
+maps, and rpm for the fuel mass factor maps. It shows the maps on the axis, the top in the file, the highest value in
+the logs and the new top. An axis the logs run past is ticked, with the next value the axis can store at or above the
+logged one. Type another top to change it. The highest logged load and rpm are taken from the pulls in the logs of
+every revision.
+
+**What happens to the breakpoints.** The number of breakpoints stays the same. The lower half stays where it was, the
+old top stays a breakpoint and the new top is the last one. MxT puts at least one breakpoint between the two tops and
+keeps old breakpoints in the other places. Of the ways to choose them, it proposes the one that changes the maps least
+at or below the old top: least added ignition advance, least change of a lambda target toward lean and least change of
+a fuel mass factor, each compared with a plain stretch of the upper half. Edit or paste the **Rescaled** row to use your
+own breakpoints.
+
+**What changes.** Every map on a moved axis is read off at the new breakpoints, linear between the old ones. So a map
+keeps its value at each new breakpoint up to the old top, but between the last kept breakpoint and the old top a value
+can change, because a breakpoint there may be gone. **Largest change** shows how much, per kind of map; check it before
+you write. Past the old top the last value is held until you tune it. Only maps the definition names are moved: a map
+on the same axis that no definition names keeps its old cells and reads them on the new breakpoints.
+
+**Writing.** The button names the number of axes and maps. The write moves every ticked axis and all of its maps into
+the draft in one step, or writes nothing. MxT refuses it when another table overlaps an axis, or when a map cannot be
+resampled or stored. After the write the other steps read the new axes. Fuel Trim's **Load axis ends at** note links
+here while its logs run past the fuel mass load axis.
 
 ---
 
@@ -219,6 +261,11 @@ The FuelTrimAnalyzer works as follows:
 5. **Flag warnings:** Cells where the trim correction exceeds +/-3% (and cells hitting binary encoding limits or unlogged neighbors) are flagged with diagnostic warnings and sample counts
 
 Every written table is corrected from its own words in the base revision, not from the configured table's. The base is the revision the draft starts from. The logs must come from that revision or from one with the same fueling maps.
+
+When the draft has another load or rpm axis than the base revision, with the same number of breakpoints, as after
+[Range](#range-stretch-the-axes-the-logs-run-past), Fuel Trim first reads each base table at the draft's breakpoints,
+with Range's resampling and rounding, and sorts the log samples into them. A cell the logs do not correct then holds
+what Range wrote. With another number of breakpoints MxT refuses the write.
 
 #### What to Log (DS1)
 
