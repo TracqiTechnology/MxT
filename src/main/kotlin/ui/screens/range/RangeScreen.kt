@@ -69,7 +69,7 @@ import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 
 private val TICK_COLUMN = 48.dp
-private val NUMBER_COLUMN = 96.dp
+private val NUMBER_COLUMN = 112.dp
 private val ROW_LABEL_COLUMN = 92.dp
 
 /**
