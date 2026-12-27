@@ -302,7 +302,7 @@ private fun capturePlatformDocumentation() {
         val carId = checkNotNull(harnessController.openCar.value).id
         runBlocking {
             withTimeout(15_000) {
-                harnessCalibration.state.first { it.carContext?.carId == carId && it.definitionPlatforms.isNotEmpty() }
+                harnessCalibration.state.first { it.platformAnswer?.carId == carId && it.definitionPlatforms.isNotEmpty() }
             }
         }
     }

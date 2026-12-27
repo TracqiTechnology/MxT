@@ -27,10 +27,15 @@ fun currentCarContext(): CarContext {
     val car by projectRepo.openCar.collectAsState()
     val family by projectRepo.openEcuFamily.collectAsState()
     val calibration by rememberCalibrationRepository().state.collectAsState()
-    calibration.carContext?.takeIf { it.carId == car?.id }?.let { return it }
-    return remember(car, family) {
-        val platform = family ?: car?.family ?: EcuPlatform.ME7
-        CarContext.forPlatform(platform).copy(car = car?.takeIf { it.family == platform })
+    val openedCar = car
+    val platform = calibration.platformAnswer?.takeIf { it.carId == openedCar?.id }?.platform
+    return remember(openedCar, family, platform) {
+        if (openedCar != null && platform != null) {
+            CarContext.forCar(openedCar, platform)
+        } else {
+            val fallbackFamily = family ?: openedCar?.family ?: EcuPlatform.ME7
+            CarContext.forPlatform(fallbackFamily).copy(car = openedCar?.takeIf { it.family == fallbackFamily })
+        }
     }
 }
 

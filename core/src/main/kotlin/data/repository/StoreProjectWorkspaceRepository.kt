@@ -231,8 +231,8 @@ class StoreProjectWorkspaceRepository(
     private fun snapshotNow(): ProjectWorkspaceState {
         val car = currentCar()
         val calState = calibration.state.value
-        val carContext = calState.carContext?.takeIf { it.carId == car?.id }
-        val revisionScales = if (carContext == null) emptyMap() else calState.revisionHack5120
+        val platform = calState.platformAnswer?.takeIf { it.carId == car?.id }?.platform
+        val revisionScales = if (platform == null) emptyMap() else calState.revisionHack5120
         val draftCar = car?.let { DraftCar(it.id, controller.carDir(it.id)) }
         val openDraft = draftCar?.let { (drafts.stateOf(it) as? DraftState.Open)?.draft }
         val revisions = if (car != null) {
@@ -259,7 +259,7 @@ class StoreProjectWorkspaceRepository(
             openCarId = car?.id,
             openCarFamily = car?.family,
             openCarVin = car?.vin,
-            openCarHack5120 = car?.family == EcuPlatform.ME7 && (carContext?.hack5120 ?: car.hack5120),
+            openCarHack5120 = car?.family == EcuPlatform.ME7 && (platform?.hack5120 ?: car.hack5120),
             openCarProfileName = car?.profileName,
             xdfFile = car?.definitions?.xdf?.let(::File) ?: File(""),
             binFile = car?.workingBin?.let(::File) ?: File(""),

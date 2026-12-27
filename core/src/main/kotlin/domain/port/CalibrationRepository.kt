@@ -5,9 +5,9 @@ import data.parser.csv.WinOlsCsvMapDefinition
 import data.parser.kp.KpMapDefinition
 import data.parser.kp.KpMapHint
 import data.parser.xdf.TableDefinition
-import data.project.CarContext
 import data.project.CarDefinitions
 import data.project.MapAssignment
+import data.project.ResolvedProjectPlatform
 import data.project.draft.FirstDraftWrite
 import domain.math.map.Map3d
 import domain.model.platform.CalibrationPlatform
@@ -68,6 +68,11 @@ enum class CalibrationMapSlot(
 }
 
 /**
+ * Platform judgement for a specific car, available before its table data finishes loading.
+ */
+data class CalibrationPlatformAnswer(val carId: String, val platform: ResolvedProjectPlatform)
+
+/**
  * Immutable snapshot of the open car's loaded calibration tables, definitions, BIN file,
  * secondary definition hints (KP / WinOLS CSV / A2L), and parse/write commit counters.
  */
@@ -100,8 +105,7 @@ data class CalibrationState(
     val definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
     val hiddenDs1Tables: Boolean = false,
     val hasMed17Switches: Boolean = true,
-    /** The car's published platform, available before its table data finishes loading. */
-    val carContext: CarContext? = null,
+    val platformAnswer: CalibrationPlatformAnswer? = null,
     val revisionHack5120: Map<Int, Boolean> = emptyMap(),
 ) {
     val allTableDefinitions: List<TableDefinition> get() =

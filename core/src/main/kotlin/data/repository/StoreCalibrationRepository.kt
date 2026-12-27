@@ -13,7 +13,6 @@ import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.profile.MapDefinitionRef
 import data.project.Car
-import data.project.CarContext
 import data.project.CarDefinitions
 import data.project.MapAssignment
 import data.project.ResolvedProjectPlatform
@@ -25,6 +24,7 @@ import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
 import domain.port.BinWriteGateway
 import domain.port.CalibrationMapSlot
+import domain.port.CalibrationPlatformAnswer
 import domain.port.CalibrationRepository
 import domain.port.CalibrationState
 import domain.port.DispatcherProvider
@@ -620,7 +620,6 @@ class StoreCalibrationRepository(
 
     private fun withPlatform(car: Car, snapshot: CalibrationState, data: PlatformSnapshot): CalibrationState {
         val platform = data.resolved
-        val context = CarContext.forCar(car, platform)
         val definitions = snapshot.definitionsInBin
         val hidden = definitions.filterTo(hashSetOf()) { table ->
             platform.effectiveMed17Binary == CalibrationPlatform.STOCK &&
@@ -661,8 +660,8 @@ class StoreCalibrationRepository(
             platformPair = platform.pair,
             definitionPlatforms = data.definitionPlatforms.orEmpty(),
             hiddenDs1Tables = hidden.isNotEmpty(),
-            hasMed17Switches = car.family != EcuPlatform.MED17 || context.module.workflow.capabilities.hasMultiSwitchKfzw,
-            carContext = context,
+            hasMed17Switches = car.family != EcuPlatform.MED17 || platform.module(car.family).workflow.capabilities.hasMultiSwitchKfzw,
+            platformAnswer = CalibrationPlatformAnswer(data.carId, platform),
             revisionHack5120 = data.revisionHack5120.orEmpty(),
         )
     }

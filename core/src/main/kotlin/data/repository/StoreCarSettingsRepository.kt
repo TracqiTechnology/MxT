@@ -67,7 +67,7 @@ class StoreCarSettingsRepository(
     private fun resolvedHack5120(car: Car?): Boolean {
         if (car?.family != EcuPlatform.ME7) return false
         val state = calibrationState ?: return controller.store.platformOfOpenBin(car).hack5120
-        return state.value.carContext?.takeIf { it.carId == car.id }?.hack5120 ?: car.hack5120
+        return state.value.platformAnswer?.takeIf { it.carId == car.id }?.platform?.hack5120 ?: car.hack5120
     }
 
     private fun currentProfile(): ConfigurationProfile = profileOf(currentCar())

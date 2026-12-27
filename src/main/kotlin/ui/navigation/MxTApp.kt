@@ -7,6 +7,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import data.project.CarContext
 import di.ProvideCarScope
 import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
@@ -53,7 +54,11 @@ fun MxTApp(
 
     navState.syncOpen(hasCustomer = customer != null, hasCar = car != null)
     val screen = navState.screen
-    val appCarContext = calState.carContext?.takeIf { it.carId == car?.id }
+    val openedCar = car
+    val platform = calState.platformAnswer?.takeIf { it.carId == openedCar?.id }?.platform
+    val appCarContext = remember(openedCar, platform) {
+        if (openedCar != null && platform != null) CarContext.forCar(openedCar, platform) else null
+    }
 
     CompositionLocalProvider(
         LocalNavigationState provides navState,
