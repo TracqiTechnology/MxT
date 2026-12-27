@@ -23,9 +23,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.TestFactory
+import org.junit.jupiter.api.function.Executable
 import org.koin.core.parameter.parametersOf
 import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.fueling.CurveChoice
@@ -466,7 +466,7 @@ class MlhfmHousingViewModelTest {
     private interface Page {
         val effective: Map3d?
         val refusal: String?
-        fun write()
+        fun write(): BinWriteOutcome?
         fun chooseLog()
         fun edit(curve: Map3d)
         fun setCar(mm: Double?)
@@ -484,7 +484,7 @@ class MlhfmHousingViewModelTest {
             object : Page {
                 override val effective get() = session.vm.uiState.value.effectiveMlhfm
                 override val refusal get() = session.vm.uiState.value.writeRefusal
-                override fun write() { session.vm.writeMlhfmToDraft() }
+                override fun write() = session.vm.writeMlhfmToDraft()
                 override fun chooseLog() = session.vm.chooseCurve(CurveChoice.LOG)
                 override fun edit(curve: Map3d) = session.vm.editMlhfm(curve)
                 override fun setCar(mm: Double?) = session.vm.setHousingOnCar(mm)
@@ -505,7 +505,7 @@ class MlhfmHousingViewModelTest {
             object : Page {
                 override val effective get() = vm.uiState.value.effectiveMlhfm
                 override val refusal get() = vm.uiState.value.writeRefusal
-                override fun write() { vm.writeFromMlhfmTab() }
+                override fun write() = vm.writeFromMlhfmTab()
                 override fun chooseLog() = vm.chooseCurve(CurveChoice.LOG)
                 override fun edit(curve: Map3d) = vm.editMlhfm(curve)
                 override fun setCar(mm: Double?) = vm.setHousingOnCar(mm)
@@ -546,17 +546,30 @@ class MlhfmHousingViewModelTest {
     /** What the band wrote: the 90 mm starting curve, or the log correction edited to 108 kg/h at the first cell. */
     private enum class Written(val firstFlow: Double) { STARTING(90.0), EDITED_LOG(108.0) }
 
-    @TestFactory
-    fun `from a write to the reread nothing is written, and afterwards nothing of the old bytes`(): List<DynamicTest> =
-        Loop.entries.flatMap { loop ->
-            Written.entries.flatMap { written ->
-                Change.entries.map { change ->
-                    DynamicTest.dynamicTest("$loop loop, $written written, then $change") {
-                        runTest { betweenWriteAndReread(loop, written, change) }
-                    }
-                }
+    @Test
+    fun `Closed Loop protects the reread after writing a starting curve`() =
+        rereadScenarios(Loop.CLOSED, Written.STARTING)
+
+    @Test
+    fun `Closed Loop protects the reread after writing an edited log correction`() =
+        rereadScenarios(Loop.CLOSED, Written.EDITED_LOG)
+
+    @Test
+    fun `Open Loop protects the reread after writing a starting curve`() =
+        rereadScenarios(Loop.OPEN, Written.STARTING)
+
+    @Test
+    fun `Open Loop protects the reread after writing an edited log correction`() =
+        rereadScenarios(Loop.OPEN, Written.EDITED_LOG)
+
+    private fun rereadScenarios(loop: Loop, written: Written) =
+        assertAll(Change.entries.map { change ->
+            Executable {
+                assertAll("After $change", Executable {
+                    runTest { betweenWriteAndReread(loop, written, change) }
+                })
             }
-        }
+        })
 
     private fun TestScope.betweenWriteAndReread(loop: Loop, what: Written, change: Change) {
         closedLoop(onCarMm = 90.0, inFileMm = 60.0, trims = trimmedByTenPercent) {
@@ -604,6 +617,95 @@ class MlhfmHousingViewModelTest {
             assertEquals(2, written().size)
             assertFlows(corrected, written().last(), "What the band writes after the reread")
         }
+    }
+
+    @Test
+    fun `Closed Loop records a reread published during the preceding curve lookup`() = runTest {
+        rereadDuringLookup(Loop.CLOSED)
+    }
+
+    @Test
+    fun `Open Loop records a reread published during the preceding curve lookup`() = runTest {
+        rereadDuringLookup(Loop.OPEN)
+    }
+
+    private fun TestScope.rereadDuringLookup(loop: Loop) {
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0, trims = trimmedByTenPercent) {
+            if (loop == Loop.OPEN) vm.close()
+            val page = page(this, loop)
+            page.write()
+            assertFlows({ 90.0 * (it + 1) }, written().single(), "The starting curve written")
+            writeLanded()
+            advanceUntilIdle()
+            assertEquals("Reading the BIN…", page.refusal)
+
+            calibration.afterMapLookup = {
+                calibration.afterMapLookup = null
+                readAgain(onNinety)
+            }
+            calibration.updateState { it.copy(mapSelectionVersion = it.mapSelectionVersion + 1) }
+            advanceUntilIdle()
+
+            assertNull(calibration.afterMapLookup, "The reread arrived between map resolution and use")
+            assertEquals(90.0, savedFor(onNinety), "The housing was recorded for the curve in the reread")
+            assertNull(page.refusal)
+        }
+    }
+
+    @Test
+    fun `a finished BIN reread does not reopen either band until the page applies it`() {
+        assertAll(Loop.entries.map { loop ->
+            Executable {
+                runTest {
+                    closedLoop(onCarMm = 90.0, inFileMm = 60.0, trims = trimmedByTenPercent) {
+                        val page = page(this, loop)
+                        gateway.afterSingleWrite = {
+                            val commit = gateway.commitCount.value
+                            calibration.pendingDelivery = calibration.state.value.copy(
+                                tables = listOf(definition to onNinety), readCommit = commit, writeCommit = commit,
+                            )
+                        }
+                        assertEquals(BinWriteOutcome.Success, page.write())
+                        assertEquals("Reading the BIN…", page.refusal, "$loop still shows the old curve")
+                        calibration.pendingDelivery = null
+                        writeLanded()
+                        readAgain(onNinety)
+                        advanceUntilIdle()
+
+                        assertEquals(90.0, savedFor(onNinety))
+                        assertNull(page.refusal)
+                    }
+                }
+            }
+        })
+    }
+
+    @Test
+    fun `neither loop writes its old proposal over a newly read BIN even with no housing set`() {
+        assertAll(Loop.entries.map { loop ->
+            Executable {
+                runTest {
+                    closedLoop(onCarMm = null, inFileMm = null, trims = trimmedByTenPercent) {
+                        val page = page(this, loop)
+                        val replacement = curve { 55.0 * (it + 1) }
+                        val reread = calibration.state.value.copy(
+                            tables = listOf(definition to replacement), readCommit = 1L, writeCommit = 1L,
+                        )
+                        calibration.slotMaps[CalibrationMapSlot.MLHFM] = definition to replacement
+                        calibration.pendingDelivery = reread
+
+                        assertEquals(BinWriteOutcome.Error("Reading the BIN…"), page.write(), "$loop still shows the old curve")
+                        assertEquals(emptyList(), written())
+
+                        calibration.pendingDelivery = null
+                        calibration.updateState { reread }
+                        advanceUntilIdle()
+                        assertEquals(BinWriteOutcome.Success, page.write())
+                        assertFlows({ 60.5 * (it + 1) }, written().single(), "$loop writes from the new curve")
+                    }
+                }
+            }
+        })
     }
 
     @Test

@@ -160,7 +160,11 @@ class FakeCalibrationRepository(
 ) : CalibrationRepository {
 
     private val _state = MutableStateFlow(initialState)
-    override val state: StateFlow<CalibrationState> = _state.asStateFlow()
+    /** Allows a test to pause delivery to collectors after a new snapshot becomes visible to readers. */
+    var pendingDelivery: CalibrationState? = null
+    override val state: StateFlow<CalibrationState> = object : StateFlow<CalibrationState> by _state {
+        override val value: CalibrationState get() = pendingDelivery ?: _state.value
+    }
 
     override fun supportsCalibrationStrategies(family: EcuPlatform) =
         EcuModules.forPlatform(family).calibrationStrategies != null
@@ -202,7 +206,18 @@ class FakeCalibrationRepository(
         }
     }
 
-    override fun findMap(slot: CalibrationMapSlot): Pair<TableDefinition, Map3d>? = slotMaps[slot]
+    /** Test seam for a calibration publication between resolving a map and using it. */
+    var afterMapLookup: (() -> Unit)? = null
+
+    override fun findMap(slot: CalibrationMapSlot): Pair<TableDefinition, Map3d>? =
+        slotMaps[slot].also { afterMapLookup?.invoke() }
+
+    override fun findMapByStorageKey(
+        storageKey: String,
+        tables: List<Pair<TableDefinition, Map3d>>,
+    ): Pair<TableDefinition, Map3d>? =
+        domain.model.calibration.MapSlotResolver.resolve(selectedMapAssignments()[storageKey], tables)
+            .also { afterMapLookup?.invoke() }
 
     override fun selectMap(slot: CalibrationMapSlot, definition: TableDefinition) {
         val found = _state.value.tables.firstOrNull {
@@ -284,6 +299,7 @@ class FakeBinWriteGateway(
     val writtenBatches = mutableListOf<Pair<File?, List<Pair<TableDefinition, Map3d>>>>()
 
     var nextSingleOutcome: BinWriteOutcome? = null
+    var afterSingleWrite: (() -> Unit)? = null
     var failBatchWith: Exception? = null
     val failingTableNames = mutableSetOf<String>()
     var changedCellOverride: Int? = null
@@ -306,6 +322,7 @@ class FakeBinWriteGateway(
         if (writeTarget is WriteTarget.Refused) return BinWriteOutcome.Error((writeTarget as WriteTarget.Refused).reason)
         writtenSingles += definition to values
         _commitCount.update { it + 1 }
+        afterSingleWrite?.invoke()
         return BinWriteOutcome.Success
     }
 

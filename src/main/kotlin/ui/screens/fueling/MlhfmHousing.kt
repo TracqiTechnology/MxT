@@ -5,6 +5,7 @@ import domain.math.map.Map3d
 import domain.model.me7.MapSensorWizard
 import domain.model.mlhfm.HousingScaling
 import domain.model.mlhfm.MlhfmCurve
+import domain.port.CalibrationState
 import domain.session.CarSession
 import ecu.api.EcuWorkflowDescriptor
 import ui.screens.configuration.saveHardware
@@ -111,15 +112,14 @@ internal class MlhfmHousing(private val session: CarSession, private val writes:
     /** The file's curve moved to the car's housing; null when there is nothing to move. */
     fun starting(curve: Pair<TableDefinition, Map3d>?, housing: MafHousingUiState, mlofsKgH: Double): Map3d? {
         if (curve == null || !housing.differs) return null
-        return HousingScaling.scale(curve.second, housing.inFileMm!!, housing.onCarMm!!, offset(curve, housing, mlofsKgH))
+        return HousingScaling.scale(curve.second, housing.inFileMm!!, housing.onCarMm!!, mlofsKgH)
     }
 
     /**
      * A write is on its way to the BIN and not read back yet, so the page's curve is the old one. That holds for a
      * write of MLHFM whatever the car is said to have since, and for any write while a housing is said.
      */
-    fun rereadPending(housing: MafHousingUiState): Boolean {
-        val calibration = session.calibration.state.value
+    fun rereadPending(calibration: CalibrationState, housing: MafHousingUiState): Boolean {
         val curveUnread = writes.last?.let { calibration.readCommit < it.commit } == true
         return curveUnread || (housing.anySaid && calibration.isRereadPending)
     }
@@ -139,8 +139,8 @@ internal class MlhfmHousing(private val session: CarSession, private val writes:
         write: () -> T,
     ): T {
         val previous = writes.last
-        val onCar = session.settings.hardware.value.mafHousingMm
-        val inFile = housing.curveKey?.let { session.settings.mlhfmHousingByCurve.value[it] }
+        val onCar = housing.onCarMm
+        val inFile = housing.inFileMm
         // A car with neither housing said has nothing to keep track of.
         if (onCar != null || inFile != null) {
             writes.last = SubmittedMlhfm(
@@ -160,9 +160,8 @@ internal class MlhfmHousing(private val session: CarSession, private val writes:
      * Looks at a BIN read again after a write of MLHFM, and saves the housing of the curve written, once. Null when
      * this page has been told of that reread before, or [after] is not it.
      */
-    fun noteReadBack(after: Pair<TableDefinition, Map3d>?): OwnReadBack? {
+    fun noteReadBack(calibration: CalibrationState, after: Pair<TableDefinition, Map3d>?): OwnReadBack? {
         val written = writes.last?.takeIf { it.commit != seenCommit } ?: return null
-        val calibration = session.calibration.state.value
         if (calibration.isRereadPending || calibration.isReading || calibration.readCommit < written.commit) return null
         seenCommit = written.commit
         val record = !written.recorded
