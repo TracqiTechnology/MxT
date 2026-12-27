@@ -43,6 +43,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.round
 
 /** How a dynamic gain row's suggestion was computed. */
 enum class PidGainMethod { FR_SWEEP, OPTIMIZER, FILE_ONLY }
@@ -1120,7 +1121,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     private fun parseGain(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
 
     private fun formatGain(value: Double): String {
-        val rounded = (value * 100.0).toLong() / 100.0
+        val rounded = round(value * 100.0) / 100.0
         return if (abs(rounded - rounded.toLong()) < 1e-6) rounded.toLong().toString()
         else String.format(Locale.ROOT, "%.2f", rounded).trimEnd('0').trimEnd('.')
     }

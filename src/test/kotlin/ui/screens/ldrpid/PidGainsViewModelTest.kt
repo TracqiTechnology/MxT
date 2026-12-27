@@ -23,6 +23,7 @@ import domain.model.pidgains.OscillationSpec
 import domain.model.pidgains.SteadyGainMaps
 import ecu.api.EcuLogAdapter
 import kotlin.math.PI
+import kotlin.math.round
 import kotlin.math.sin
 import kotlin.test.assertFalse
 import kotlinx.coroutines.CompletableDeferred
@@ -584,6 +585,87 @@ class PidGainsViewModelTest {
         } finally {
             koin.close()
         }
+    }
+
+    @Test
+    fun `default run gain and stepper round 8_2 and 2_3 so oscillation run writes are accepted`(@TempDir tmp: File) = runTest {
+        suspend fun runCase(initialGain: Double, expectedDefault: String, expectedStepped: String) {
+            val bin = File(tmp, "s4-$expectedDefault.bin").apply { writeBytes(ByteArray(64)) }
+            val sPDef = fakeTableDef("LDRQ0S", "LDRQ0S", "%/100hPa", rows = 1, cols = 1, xUnit = "-", yUnit = "-")
+            val sP = Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(initialGain)))
+            val sIDef = fakeTableDef("LDRQ1ST", "LDRQ1ST", "%/100hPa", rows = 1, cols = 4, xUnit = "rpm", yUnit = "-")
+            val sI = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(0.3, 0.3, 0.3, 0.3)))
+            val limDef = fakeTableDef("UMDYLDR", "UMDYLDR", "hPa", rows = 1, cols = 1, xUnit = "-", yUnit = "-")
+            val lim = Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(100.0)))
+            val cal = FakeCalibrationRepository(
+                CalibrationState(
+                    tables = listOf(sPDef to sP, sIDef to sI, limDef to lim, q2Def to q2, drlDef to drl, imxDef to imx),
+                    tableDefinitions = listOf(sPDef, sIDef, limDef, q2Def, drlDef, imxDef),
+                    binFile = bin,
+                    mapSource = bin
+                )
+            )
+            cal.assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to q2)
+            cal.assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drl)
+            cal.assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imx)
+            val writer = FakeBinWriteGateway(
+                WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
+            ).apply {
+                encodableRangeResolver = { axis ->
+                    when (axis) {
+                        limDef.zAxis -> 0.0..2550.0
+                        sPDef.zAxis -> 0.0..100.0
+                        else -> 0.0..100.0
+                    }
+                }
+                storedValueResolver = { axis, value ->
+                    when (axis) {
+                        sPDef.zAxis -> round(value / 0.05) * 0.05
+                        else -> value
+                    }
+                }
+            }
+            val logs = FakeLogSessionRepository().apply { nextLdrpidLogs = overshoot }
+            val koin = MxTKoin.createApplication(
+                listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, binWriter = writer, logsFactory = { logs }))
+            )
+            try {
+                val context = CarContext.forPlatform(EcuPlatform.ME7)
+                val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "ldrpid-pid-round-$expectedDefault")
+                val vm = scope.get<PidGainsViewModel> { parametersOf(context) }
+                advanceUntilIdle()
+
+                assertEquals(expectedDefault, vm.uiState.value.gainForRunText)
+                vm.requestOscillationRunWrite()
+                assertNotNull(
+                    vm.uiState.value.pendingWrite,
+                    "Default gain $expectedDefault must be accepted, got ${vm.uiState.value.writeOutcome}"
+                )
+                assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+                val firstBatch = writer.writtenBatches.last().second.associateBy { it.first.tableName }
+                assertEquals(initialGain, firstBatch["LDRQ0S"]!!.second.zAxis[0][0], 1e-6)
+
+                vm.stepGainForRun(0.5)
+                assertEquals(expectedStepped, vm.uiState.value.gainForRunText)
+                vm.requestOscillationRunWrite()
+                assertNotNull(
+                    vm.uiState.value.pendingWrite,
+                    "Stepped gain $expectedStepped must be accepted, got ${vm.uiState.value.writeOutcome}"
+                )
+                assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+                val steppedBatch = writer.writtenBatches.last().second.associateBy { it.first.tableName }
+                assertEquals(initialGain + 0.5, steppedBatch["LDRQ0S"]!!.second.zAxis[0][0], 1e-6)
+
+                vm.stepGainForRun(-0.5)
+                assertEquals(expectedDefault, vm.uiState.value.gainForRunText)
+                vm.close()
+            } finally {
+                koin.close()
+            }
+        }
+
+        runCase(initialGain = 8.2, expectedDefault = "8.2", expectedStepped = "8.7")
+        runCase(initialGain = 2.3, expectedDefault = "2.3", expectedStepped = "2.8")
     }
 
     @Test
