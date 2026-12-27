@@ -7,10 +7,12 @@ import data.model.EcuPlatform
 import data.project.draft.Draft
 import di.rememberLdrpidViewModel
 import domain.port.BinWriteOutcome
+import domain.port.CalibrationMapSlot
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.runReplayUiTest
 import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.signalchain.StepWrite
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -54,6 +56,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
         )
         val original = tune.binFile.readBytes()
         val fixture = tune.fixture
+        val originalDrl = assertNotNull(fixture.calibration.findMap(CalibrationMapSlot.KFLDRL))
         val car = requireNotNull(draftCar).car
         lateinit var vm: LdrpidViewModel
         runReplayUiTest {
@@ -107,7 +110,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
             assertRun(layout, original, second.binFile.readBytes(), 2000, 12160)
             fixture.drafts.finish(car, "Ten percent")
             val ten = importHeld(2, 1850, 10.0)
-            val final = fixture.drafts.create(car, fromParent = 2)
+            var final = fixture.drafts.create(car, fromParent = 2)
             val beforeFinish = final.binFile.readBytes()
             runOnIdle {
                 vm.onToolLogsChanged("sweep", listOf(baseline, ten), "Sweep", true, mapOf(baseline to 1, ten to 2), setOf(1, 2))
@@ -132,27 +135,66 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 parentBin.writeBytes(savedParent)
             }
 
-            runOnIdle {
-                vm.useTheseLogs()
-                val target = fixture.binWriter.resolveWriteTarget()
-                vm.requestFinishingWrite(target)
-                val question = assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
-                val names = if (layout.lowLift == null) listOf("KFDPVDPU", "KFLDRL", "KFLDIMX", "KLDLUL", "KFTVLDREW")
-                    else listOf("KFDPVDPU", "KFLDRL", "KFLDRLAVS", "KFLDIMX", "KLDLUL", "KFTVLDREW")
-                assertEquals(names, question.names)
-                assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite(target))
+            fun finishAndVerify(draft: Draft) {
+                runOnIdle {
+                    vm.useTheseLogs()
+                    val target = fixture.binWriter.resolveWriteTarget()
+                    vm.requestFinishingWrite(target)
+                    val question = assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
+                    val names = if (layout.lowLift == null) listOf("KFDPVDPU", "KFLDRL", "KFLDIMX", "KLDLUL", "KFTVLDREW")
+                        else listOf("KFDPVDPU", "KFLDRL", "KFLDRLAVS", "KFLDIMX", "KLDLUL", "KFTVLDREW")
+                    assertEquals(names, question.names)
+                    assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite(target))
+                }
+                val finalBytes = draft.binFile.readBytes()
+                // At 1800 hPa base the cut is 1300 hPa up to zero on the deviation axis and 350 hPa above.
+                // X axes at 0x3E23A (404E) and 0x45E02 (404H) have six and four non-positive breakpoints.
+                val expectedCut = ByteArray(16) { offset ->
+                    val word = if (offset / 2 < layout.nonPositiveCutColumns) 16640 else 4480
+                    (word shr (offset % 2 * 8)).toByte()
+                }
+                assertContentEquals(expectedCut, finalBytes.copyOfRange(layout.cut.first, layout.cut.last + 1))
+                layout.lowLift?.let { cells ->
+                    assertContentEquals(
+                        original.copyOfRange(cells.first, cells.last + 1), finalBytes.copyOfRange(cells.first, cells.last + 1)
+                    )
+                }
             }
-            val finalBytes = final.binFile.readBytes()
-            // For the 1800 hPa measured base, KLDLUL is 1300 hPa up to zero on the deviation axis and
-            // 350 hPa above zero. The linked x axes at 0x3E23A (404E) and 0x45E02 (404H)
-            // have six and four non-positive breakpoints respectively, at 0.078125 hPa/count.
-            val expectedCut = ByteArray(16) { offset ->
-                val word = if (offset / 2 < layout.nonPositiveCutColumns) 16640 else 4480
-                (word shr (offset % 2 * 8)).toByte()
-            }
-            assertContentEquals(expectedCut, finalBytes.copyOfRange(layout.cut.first, layout.cut.last + 1))
-            layout.lowLift?.let { cells ->
-                assertContentEquals(original.copyOfRange(cells.first, cells.last + 1), finalBytes.copyOfRange(cells.first, cells.last + 1))
+
+            // Write a third run, so the draft has a higher cut than its 10% parent.
+            writeRun(20)
+            val third = final.binFile.readBytes()
+            // 850 hPa measured at 10%, predicting 900 hPa at 20%, gives 1050 hPa, code 13440.
+            assertRun(layout, original, third, 4000, 13440)
+            if (layout.lowLift == null) {
+                fixture.drafts.discard(car)
+                final = fixture.drafts.create(car, fromParent = 2)
+                assertContentEquals(beforeFinish, final.binFile.readBytes())
+                awaitReady(final, 10)
+                finishAndVerify(final)
+            } else {
+                runOnIdle {
+                    assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(originalDrl.first, originalDrl.second))
+                }
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    vm.uiState.value.fixedDuty?.warning == "Rev. 3 still has a run's overboost cut." &&
+                        !vm.uiState.value.showProgress
+                }
+                runOnIdle { assertIs<StepWrite.Refused>(vm.stepWrite()) }
+                finishAndVerify(final)
+
+                fixture.drafts.discard(car)
+                final = fixture.drafts.create(car, fromParent = 2)
+                awaitReady(final, 10)
+                runOnIdle {
+                    assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(originalDrl.first, originalDrl.second))
+                }
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    vm.uiState.value.fixedDuty?.warning == "Rev. 3 still has the 10 % run's overboost cut." &&
+                        !vm.uiState.value.showProgress
+                }
+                runOnIdle { assertIs<StepWrite.Refused>(vm.stepWrite()) }
+                finishAndVerify(final)
             }
         }
         assertContentEquals(stock.readBytes(), requireNotNull(draftCar).r0.readBytes())
