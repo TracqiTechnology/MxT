@@ -7,8 +7,7 @@ import domain.model.med17.highestSensorReadingMbar
 import domain.model.med17.pressureSensorPresets
 import domain.model.med17.pressureSensorStorageRefusal
 import domain.model.med17.resolvePressureSensors
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
+import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -21,9 +20,25 @@ import support.RequiresPrivateTestData
 
 @RequiresPrivateTestData
 class PressureSensorDefinitionTest {
-    @ParameterizedTest
-    @ValueSource(strings = ["404A", "404E", "404G", "404H", "404J", "404L"])
-    fun verifiesStockDefinition(variant: String) = PublicLog.only(emptyList()) {
+    @Test
+    fun verifiesStockDefinition404A() = verifiesStockDefinition("404A")
+
+    @Test
+    fun verifiesStockDefinition404E() = verifiesStockDefinition("404E")
+
+    @Test
+    fun verifiesStockDefinition404G() = verifiesStockDefinition("404G")
+
+    @Test
+    fun verifiesStockDefinition404H() = verifiesStockDefinition("404H")
+
+    @Test
+    fun verifiesStockDefinition404J() = verifiesStockDefinition("404J")
+
+    @Test
+    fun verifiesStockDefinition404L() = verifiesStockDefinition("404L")
+
+    private fun verifiesStockDefinition(variant: String) = PublicLog.only(emptyList()) {
         val pair = BinSweepPairs.all.single { it.platform == "MED17" && it.label == "$variant stock" }
         val xdf = PrivateTestData.file(pair.xdfPath)
         val bin = PrivateTestData.file(pair.binPath)
