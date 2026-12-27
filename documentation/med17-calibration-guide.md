@@ -170,7 +170,7 @@ pump and 5 ms for a DNWA.
 
 #### PFI Share
 
-1. Open a draft, then the **PFI Share** step
+1. Open **PFI Share** from the revision you want to tune
 2. Choose the logs; the measured DI on-time and port share are read from them
 3. Enter **Target DI on-time**
 4. Compare **Suggested** with **In Rev. n** and **Change**, and edit or paste over the suggested cells if needed

@@ -173,7 +173,7 @@ Choose **Finish Rev. 1** and name the revision. It is frozen from then on, and t
 
 <img src="/documentation/images/workflow/me7-finish.png" alt="Finish Rev. 1: name the revision; ME7 checksums valid">
 
-**Export Rev. 1…** in the Rev. 1 row saves a copy of the BIN to flash with your own tool. Once it is on the car, choose **Mark Rev. 1 flashed**, so that the Logger files new logs on Rev. 1. Then **Create draft from Rev. 1** to start another pass.
+**Export Rev. 1…** in the Rev. 1 row saves a copy of the BIN to flash with your own tool. Once it is on the car, choose **Mark Rev. 1 flashed**, so that the Logger files new logs on Rev. 1. The first write from Rev. 1 opens the draft for the next pass.
 
 <img src="/documentation/images/workflow/me7-revisions.png" alt="Revisions: Rev. 1 finished from Rev. 0, with Rev. 0 still locked">
 

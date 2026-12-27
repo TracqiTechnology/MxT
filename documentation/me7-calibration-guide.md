@@ -314,7 +314,7 @@ The **Logs** view shows the `dMAFv/dt` included/excluded scatter plot (green inc
 
 ##### Iterate
 
-Write the corrected MLHFM into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then create the next draft from that revision and repeat until your STFT/LTFT look clean at idle and part throttle.
+Write the corrected MLHFM into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then write from that revision to open the next draft. Repeat until your STFT/LTFT look clean at idle and part throttle.
 
 If you notice MLHFM getting "bumpy" after several iterations — peaks and valleys that don't correspond to real airflow non-linearities — that's accumulated noise. MxT has a polynomial fit option for exactly this. In the **MLHFM** write band, click **Fit MLHFM** with a reasonable degree (6th degree works well in practice) to smooth the curve while preserving the overall shape.
 
@@ -407,7 +407,7 @@ If MxT refused a pair that belongs together, or a pull looks shifted, move the Z
 
 ##### Iterate
 
-Write the corrected MLHFM into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then create the next draft from that revision and repeat until your WOT AFR matches what ME7 is requesting. Same polynomial fit option as closed loop — use it if the curve gets noisy after multiple iterations.
+Write the corrected MLHFM into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then write from that revision to open the next draft. Repeat until your WOT AFR matches what ME7 is requesting. Same polynomial fit option as closed loop — use it if the curve gets noisy after multiple iterations.
 
 <img src="/documentation/images/open_loop_mlhfm_correction_best_fit.png" alt="Open Loop: the corrected MLHFM after a polynomial fit" width="800">
 
