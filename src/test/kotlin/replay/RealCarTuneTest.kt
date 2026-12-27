@@ -955,7 +955,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val before = bin()
             openStep(CalibrationStepId.PRESSURE_SENSORS)
             waitForTag("pressure-sensors-3-bar")
-            assertEquals(!analog, ticked("pressure-sensors-3-bar"))
+            val threeBar = onNodeWithTag("pressure-sensors-3-bar").fetchSemanticsNode()
+            assertEquals(!analog, threeBar.config.getOrNull(SemanticsProperties.Selected))
             val range = if (analog) 5 else 4
             press("pressure-sensors-$range-bar")
             waitForIdle()
