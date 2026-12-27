@@ -148,7 +148,12 @@ fun LoggerScreen(
                     onStopLogging = vm::stopLogging,
                     onDisconnect = vm::disconnect,
                     onLoadLogFile = vm::loadLogFile,
-                    onExportCsv = vm::exportCsv
+                    onExportCsv = vm::exportCsv,
+                    isScanningDids = state.isScanningDids,
+                    didScanProgress = state.didScanProgress,
+                    didScanResult = state.didScanResult,
+                    onScanDidsToCsv = vm::scanDidsToCsv,
+                    onCancelDidScan = vm::cancelDidScan,
                 )
                 VARIABLES_TAB -> when {
                     state.variablesPage == VariablesPage.A2L -> A2lToEcuPage(

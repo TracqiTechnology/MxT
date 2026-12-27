@@ -3,6 +3,8 @@ package ui.screens.logger
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,8 +29,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -40,6 +45,8 @@ import data.logger.uds.PcanChannel
 import data.logger.uds.PcanChannelInfo
 import data.logger.uds.PcanChannelState
 import data.logger.uds.PcanEnvironmentStatus
+import data.logger.uds.UdsDidScanProgress
+import data.logger.uds.UdsDidScanResult
 import data.logger.uds.UdsProbeResult
 import java.io.File
 import ui.components.LocalFileChooser
@@ -56,6 +63,7 @@ import ui.components.tq.TqQuietLink
 import ui.components.tq.TqSegmented
 import ui.theme.TqTheme
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ConnectionTab(
     visibleModes: List<LoggerMode>,
@@ -119,7 +127,12 @@ internal fun ConnectionTab(
     onStopLogging: () -> Unit,
     onDisconnect: () -> Unit,
     onLoadLogFile: (File) -> Unit,
-    onExportCsv: (File) -> Unit
+    onExportCsv: (File) -> Unit,
+    isScanningDids: Boolean = false,
+    didScanProgress: UdsDidScanProgress? = null,
+    didScanResult: UdsDidScanResult? = null,
+    onScanDidsToCsv: (File) -> Unit = {},
+    onCancelDidScan: () -> Unit = {},
 ) {
     val fileChooser = LocalFileChooser.current
     val colors = TqTheme.colors
@@ -212,6 +225,7 @@ internal fun ConnectionTab(
                         Text(pcanHint, style = type.bodySmall, color = pcanColor, modifier = Modifier.testTag("logger-pcan-status"))
 
                         // PCAN USB Channel selector (PCAN-USB 1..8) + Refresh
+                        val canEditTransport = !isProbing && !isScanningDids
                         val channels = env?.channels?.takeIf { it.isNotEmpty() }
                             ?: PcanChannel.entries.map { PcanChannelInfo(it, PcanChannelState.UNAVAILABLE) }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -221,17 +235,19 @@ internal fun ConnectionTab(
                                     selected = pcanChannel,
                                     onSelect = onPcanChannelChange,
                                     modifier = Modifier.testTag("logger-pcan-channel"),
+                                    enabled = canEditTransport,
                                     label = { id ->
                                         val state = env?.channels?.firstOrNull { it.channel.id == id }?.state
                                         PcanChannel.fromId(id).displayName + (state?.let { " (${it.label})" } ?: "")
                                     },
                                 )
                             }
-                            TqQuietLink("Refresh PCAN adapters", onRefreshPcan)
+                            TqQuietLink("Refresh PCAN adapters", onRefreshPcan, enabled = canEditTransport)
                         }
                     }
 
                     // SLCAN uses a serial port
+                    val canEditTransport = !isProbing && !isScanningDids
                     if (canAdapterType == CanAdapterType.SLCAN) {
                         PortField(
                             label = "SLCAN Serial Port",
@@ -240,13 +256,14 @@ internal fun ConnectionTab(
                             ports = serialPorts,
                             onChange = onComPortChange,
                             onRefresh = onRefreshPorts,
+                            enabled = canEditTransport,
                         )
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        LogField("CAN Bitrate", canBitrate, onCanBitrateChange, 150.dp)
-                        LogField("TX ID (hex)", canTxId, onCanTxIdChange, 120.dp)
-                        LogField("RX ID (hex)", canRxId, onCanRxIdChange, 120.dp)
+                        LogField("CAN Bitrate", canBitrate, onCanBitrateChange, 150.dp, enabled = canEditTransport)
+                        LogField("TX ID (hex)", canTxId, onCanTxIdChange, 120.dp, enabled = canEditTransport)
+                        LogField("RX ID (hex)", canRxId, onCanRxIdChange, 120.dp, enabled = canEditTransport)
                     }
                 }
             }
@@ -283,17 +300,52 @@ internal fun ConnectionTab(
                     (canAdapterType == CanAdapterType.PCAN || comPort.isNotEmpty())
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             when (loggerStatus) {
                 LoggerStatus.DISCONNECTED, LoggerStatus.ERROR -> {
-                    TqPrimaryButton("Connect", onConnect, enabled = connectEnabled, size = TqButtonSize.MEDIUM)
+                    TqPrimaryButton(
+                        "Connect",
+                        onConnect,
+                        enabled = connectEnabled && !isProbing && !isScanningDids,
+                        size = TqButtonSize.MEDIUM,
+                    )
                     if (loggerMode == LoggerMode.NATIVE_UDS) {
                         val canTest = canAdapterType == CanAdapterType.PCAN || comPort.isNotEmpty()
                         TqOutlineButton(
                             if (isProbing) "Testing CAN..." else "Test CAN / Identify ECU",
                             onProbeEcu,
                             Modifier.testTag("logger-probe-ecu"),
-                            enabled = canTest && !isProbing,
+                            enabled = canTest && !isProbing && !isScanningDids,
+                            size = TqButtonSize.MEDIUM,
+                        )
+                        val defaultScanFileName = buildString {
+                            append("uds_0x22_scan")
+                            probeResult?.partNumber?.takeIf { it.isNotBlank() }?.let {
+                                val safe = it.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
+                                if (safe.isNotBlank()) append('_').append(safe)
+                            }
+                            probeResult?.swVersion?.takeIf { it.isNotBlank() }?.let {
+                                val safe = it.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
+                                if (safe.isNotBlank()) append('_').append(safe)
+                            }
+                            append(".csv")
+                        }
+                        TqOutlineButton(
+                            if (isScanningDids) "Cancel DID Scan" else "Scan 0x22 DIDs → CSV",
+                            onClick = {
+                                if (isScanningDids) {
+                                    onCancelDidScan()
+                                } else {
+                                    fileChooser.save("Save UDS 0x22 DID Scan CSV", defaultScanFileName)
+                                        ?.let(onScanDidsToCsv)
+                                }
+                            },
+                            Modifier.testTag(if (isScanningDids) "logger-cancel-did-scan" else "logger-scan-dids"),
+                            enabled = isScanningDids || (canTest && !isProbing),
                             size = TqButtonSize.MEDIUM,
                         )
                     }
@@ -313,6 +365,81 @@ internal fun ConnectionTab(
             }
         }
 
+        if (loggerMode == LoggerMode.NATIVE_UDS && isScanningDids) {
+            Plate(Modifier.fillMaxWidth().testTag("logger-did-scan-progress"), contentPadding = PaddingValues(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val p = didScanProgress
+                    if (p != null) {
+                        val fraction = if (p.totalCount > 0) (p.scannedCount.toFloat() / p.totalCount.toFloat()).coerceIn(0f, 1f) else 0f
+                        CircularProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.primaryText,
+                            trackColor = colors.line,
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.primaryText,
+                        )
+                    }
+                    val progressText = p?.let {
+                        val pct = if (it.totalCount > 0) it.scannedCount * 100.0 / it.totalCount else 0.0
+                        String.format(
+                            java.util.Locale.ROOT,
+                            "Scanning UDS 0x22 DIDs: 0x%04X (%d/%d · %.1f%%) · %d supported",
+                            it.currentDid and 0xFFFF,
+                            it.scannedCount,
+                            it.totalCount,
+                            pct,
+                            it.foundCount,
+                        )
+                    } ?: "Opening CAN adapter for UDS 0x22 DID scan..."
+                    Text(
+                        progressText,
+                        style = if (p != null) type.monoNumbers else type.bodySmall,
+                        color = colors.text,
+                        modifier = Modifier.testTag("logger-did-scan-progress-text"),
+                    )
+                }
+            }
+        }
+
+        if (loggerMode == LoggerMode.NATIVE_UDS && !isScanningDids && didScanResult != null) {
+            val dotKind = when {
+                didScanResult.success -> StatusKind.Ok
+                didScanResult.cancelled -> StatusKind.Warn
+                else -> StatusKind.Bad
+            }
+            val summaryColor = if (!didScanResult.success && !didScanResult.cancelled) colors.bad else colors.text
+            Plate(
+                Modifier
+                    .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("logger-did-scan-result"),
+                contentPadding = PaddingValues(12.dp),
+            ) {
+                SelectionContainer {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatusDot(dotKind)
+                            Text(didScanResult.summary, style = type.bodySmall, color = summaryColor)
+                        }
+                        didScanResult.outputFile?.let { saved ->
+                            Text(
+                                saved.absolutePath,
+                                style = type.bodySmall,
+                                color = colors.text2,
+                                modifier = Modifier.testTag("logger-did-scan-path"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (loggerMode == LoggerMode.NATIVE_UDS && probeResult != null) {
             Plate(Modifier.fillMaxWidth().testTag("logger-probe-result"), contentPadding = PaddingValues(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -321,6 +448,21 @@ internal fun ConnectionTab(
                 }
                 if (!probeResult.vin.isNullOrBlank()) {
                     Text("VIN: ${probeResult.vin}", style = type.bodySmall, color = colors.text2)
+                }
+                val calMeta = buildList {
+                    probeResult.calId?.takeIf { it.isNotBlank() }?.let { add("CALID: $it") }
+                    if (probeResult.cvns.isNotEmpty()) add("CVN: ${probeResult.cvns.joinToString(", ")}")
+                    probeResult.flashStatusByte?.let {
+                        add(String.format(java.util.Locale.ROOT, "Flash status (F1DF): 0x%02X", it))
+                    }
+                }
+                if (calMeta.isNotEmpty()) {
+                    Text(
+                        calMeta.joinToString(" · "),
+                        style = type.bodySmall,
+                        color = colors.text2,
+                        modifier = Modifier.testTag("logger-probe-cal-meta"),
+                    )
                 }
             }
         }
@@ -388,12 +530,13 @@ private fun PortField(
     ports: List<String>,
     onChange: (String) -> Unit,
     onRefresh: () -> Unit,
+    enabled: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        LogField(if (ports.isEmpty()) emptyLabel else label, value, onChange, 350.dp)
+        LogField(if (ports.isEmpty()) emptyLabel else label, value, onChange, 350.dp, enabled = enabled)
         if (ports.isNotEmpty()) {
-            TqPicker(value = "Ports", expanded = expanded, onExpandedChange = { expanded = it }) {
+            TqPicker(value = "Ports", expanded = expanded, onExpandedChange = { expanded = it }, enabled = enabled) {
                 ports.forEach { port ->
                     DropdownMenuItem(
                         text = { Text(port, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text) },
@@ -402,7 +545,7 @@ private fun PortField(
                 }
             }
         }
-        TqQuietLink("Refresh serial ports", onRefresh)
+        TqQuietLink("Refresh serial ports", onRefresh, enabled = enabled)
     }
 }
 

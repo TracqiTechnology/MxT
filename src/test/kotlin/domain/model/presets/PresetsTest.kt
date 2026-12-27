@@ -34,6 +34,13 @@ class PresetsTest {
         assertEquals(names.size, names.distinct().size)
     }
 
+    @Test
+    fun `EA824 4_0T C7 C7_5 S6 S7 preset matches 3993 cc V8 engine specification`() {
+        assertTrue(EnginePresets.EA824_4_0T in EnginePresets.all)
+        assertEquals(3993.0, EnginePresets.EA824_4_0T.displacementCc, 1e-6)
+        assertEquals(8, EnginePresets.EA824_4_0T.cylinderCount)
+    }
+
     // ── Fuel presets ────────────────────────────────────────────
 
     @Test

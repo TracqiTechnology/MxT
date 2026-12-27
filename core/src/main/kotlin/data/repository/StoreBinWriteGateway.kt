@@ -11,6 +11,8 @@ import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import data.writer.BinWriter
 import domain.math.map.Map3d
+import domain.model.me7.Me7Checksum
+import domain.model.med17.Med17Checksum
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import ecu.api.CalibrationStrategy
@@ -146,6 +148,24 @@ class PinnedBinWriteGateway(
 
     override fun storedValue(axis: AxisDefinition, value: Double): Double =
         delegate.storedValue(axis, value)
+
+    override fun fixMe7ChecksumFile(inputFile: File, outputFile: File): Me7Checksum.Me7ChecksumFixResult {
+        if (!isCurrent(controller.openCar.value)) {
+            throw IllegalStateException(inactiveReason().reason)
+        }
+        return delegate.fixMe7ChecksumFile(inputFile, outputFile)
+    }
+
+    override fun fixMed17ChecksumFile(
+        inputFile: File,
+        outputFile: File,
+        referenceFile: File?,
+    ): Med17Checksum.Med17ChecksumFixResult {
+        if (!isCurrent(controller.openCar.value)) {
+            throw IllegalStateException(inactiveReason().reason)
+        }
+        return delegate.fixMed17ChecksumFile(inputFile, outputFile, referenceFile)
+    }
 
     override fun addWriteCommitListener(listener: (FileBinWriteGateway.WriteCommitStamp) -> Unit) {
         (delegate as? WriteCommitObservable)?.addWriteCommitListener(listener)
