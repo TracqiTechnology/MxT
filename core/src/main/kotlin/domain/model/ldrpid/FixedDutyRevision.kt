@@ -52,7 +52,7 @@ object FixedDutyRevision {
             val retainsEarlierCut = run != null && cut != null && cut == run.first.maps.cut?.table?.second &&
                 cut != run.second.maps.cut?.table?.second
             val draftCutRaised = draft && revision === open && duty == null &&
-                cutHigher(revision, base) && cutHigher(revision, earlier.last())
+                cutHigher(revision, base) && cutHigher(revision, earlier.last()) && matchesRunFloor(revision, base)
             resolution = when {
                 flatRun -> {
                     latestRun = revision to base
@@ -81,6 +81,18 @@ object FixedDutyRevision {
         return a.zAxis.size == b.zAxis.size && a.zAxis.indices.any { row ->
             a.zAxis[row].size == b.zAxis[row].size && a.zAxis[row].indices.any { cell ->
                 a.zAxis[row][cell] > b.zAxis[row][cell]
+            }
+        }
+    }
+
+    /** A fixed-duty run raises cells to one floor and keeps every original cell above it. */
+    private fun matchesRunFloor(current: Snapshot, base: Snapshot): Boolean {
+        val raised = current.maps.cut?.table?.second?.zAxis ?: return false
+        val original = base.maps.cut?.table?.second?.zAxis ?: return false
+        val floor = raised.minOfOrNull { it.minOrNull() ?: return false } ?: return false
+        return raised.size == original.size && raised.indices.all { row ->
+            raised[row].size == original[row].size && raised[row].indices.all { cell ->
+                raised[row][cell] == maxOf(original[row][cell], floor)
             }
         }
     }
