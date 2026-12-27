@@ -15,7 +15,6 @@ import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.signalchain.StepWrite
 import java.io.File
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -130,7 +129,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                     val finish = assertIs<BinWriteOutcome.Error>(vm.uiState.value.writeOutcome)
                     assertTrue(finish.message.contains("Rev. 1"), finish.message)
                 }
-                assertContentEquals(beforeFinish, final.binFile.readBytes())
+                assertIdentical(beforeFinish, final.binFile.readBytes(), "Draft after refusal or discard")
             } finally {
                 parentBin.writeBytes(savedParent)
             }
@@ -153,10 +152,11 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                     val word = if (offset / 2 < layout.nonPositiveCutColumns) 16640 else 4480
                     (word shr (offset % 2 * 8)).toByte()
                 }
-                assertContentEquals(expectedCut, finalBytes.copyOfRange(layout.cut.first, layout.cut.last + 1))
+                assertIdentical(expectedCut, finalBytes.copyOfRange(layout.cut.first, layout.cut.last + 1), "KLDLUL")
                 layout.lowLift?.let { cells ->
-                    assertContentEquals(
-                        original.copyOfRange(cells.first, cells.last + 1), finalBytes.copyOfRange(cells.first, cells.last + 1)
+                    assertIdentical(
+                        original.copyOfRange(cells.first, cells.last + 1), finalBytes.copyOfRange(cells.first, cells.last + 1),
+                        "KFLDRLAVS"
                     )
                 }
             }
@@ -169,7 +169,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
             if (layout.lowLift == null) {
                 fixture.drafts.discard(car)
                 final = fixture.drafts.create(car, fromParent = 2)
-                assertContentEquals(beforeFinish, final.binFile.readBytes())
+                assertIdentical(beforeFinish, final.binFile.readBytes(), "Draft after refusal or discard")
                 awaitReady(final, 10)
                 finishAndVerify(final)
             } else {
@@ -197,7 +197,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 finishAndVerify(final)
             }
         }
-        assertContentEquals(stock.readBytes(), requireNotNull(draftCar).r0.readBytes())
+        assertIdentical(stock.readBytes(), requireNotNull(draftCar).r0.readBytes(), "Stock BIN")
     }
 
     private fun assertRun(layout: Layout, original: ByteArray, actual: ByteArray, dutyWord: Int, minCutWord: Int) {
@@ -211,6 +211,12 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
             expected[offset] = raised.toByte()
             expected[offset + 1] = (raised shr 8).toByte()
         }
-        assertContentEquals(expected, actual, "${layout.box} run BIN")
+        assertIdentical(expected, actual, "${layout.box} run BIN")
+    }
+
+    private fun assertIdentical(expected: ByteArray, actual: ByteArray, label: String) {
+        assertEquals(expected.size, actual.size, "$label size")
+        val mismatch = expected.indices.firstOrNull { expected[it] != actual[it] }
+        assertTrue(mismatch == null, "$label differs at offset ${mismatch?.toString(16)}")
     }
 }
