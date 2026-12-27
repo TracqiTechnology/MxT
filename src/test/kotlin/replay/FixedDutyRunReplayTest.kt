@@ -94,7 +94,17 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             val nextDraft = tune.fixture.drafts.create(car.car, fromParent = 1)
             // The baseline's 550 hPa at the one measured duty predicts 550 hPa at the next duty.
             // 550 over ambient - 100 over ambient + 150 margin = 600 hPa = 0x3c.
-            awaitAction("Write 10 % run to Rev. 2")
+            try {
+                awaitAction("Write 10 % run to Rev. 2")
+            } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+                val state = viewModel.uiState.value
+                capture("baseline-load-error-light")
+                throw AssertionError(
+                    "Expected the imported baseline to unlock 10%. Band=${state.bandMode}, " +
+                        "reach=${state.sweep.reach}, log status=${state.logDirName}, " +
+                        "revision=${state.fixedDuty?.revision}, write status=${state.writeOutcome}", e
+                )
+            }
             val inherited = nextDraft.binFile.readBytes()
             runOnIdle { viewModel.requestRunWrite(tune.fixture.binWriter.resolveWriteTarget(), duty = 15) }
             val gapReason = "A run may be at most 10 % above the 0 % already measured."
@@ -142,9 +152,12 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
     private fun log(tune: LoadedTune, name: String, duty: Double, absolute: Int): File =
         File(tune.fixture.root, name).apply {
             writeText(buildString {
-                appendLine("TimeStamp,nmot,wdkba,pus_w,ldtvm,pvdks_w,plsol_w,tans")
+                appendLine("TimeStamp,TIME,nmot,wdkba,pus_w,ldtvm,pvdks_w,plsol_w,tans,gangi")
                 listOf(2000, 3000, 4000).forEachIndexed { row, rpm ->
-                    repeat(4) { line -> appendLine("${row * 4 + line},$rpm,95,1000,$duty,$absolute,1100,20") }
+                    repeat(4) { line ->
+                        val time = row * 4 + line
+                        appendLine("$time,$time,$rpm,95,1000,$duty,$absolute,1100,20,3")
+                    }
                 }
             })
         }

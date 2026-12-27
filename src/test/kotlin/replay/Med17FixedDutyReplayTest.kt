@@ -109,10 +109,15 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
             assertRun(layout, original, second.binFile.readBytes(), 2000, 12160)
             fixture.drafts.finish(car, "Ten percent")
             val ten = importHeld(2, 1850, 10.0)
+            // The 404E native duty axis jumps from 0% to 30%. Supply actual older rows at 30% so
+            // completing from these logs can propose KFLDIMX without extrapolating from the 10% run.
+            val older = if (layout.lowLift == null) importHeld(0, 1950, 30.0) else null
+            val files = listOfNotNull(baseline, ten, older)
+            val revisions = mapOf(baseline to 1, ten to 2) + listOfNotNull(older?.let { it to 0 })
             var final = fixture.drafts.create(car, fromParent = 2)
             val beforeFinish = final.binFile.readBytes()
             runOnIdle {
-                vm.onToolLogsChanged("sweep", listOf(baseline, ten), "Sweep", true, mapOf(baseline to 1, ten to 2), setOf(1, 2))
+                vm.onToolLogsChanged("sweep", files, "Sweep", true, revisions, revisions.values.toSet())
             }
             awaitReady(final, 10)
 
