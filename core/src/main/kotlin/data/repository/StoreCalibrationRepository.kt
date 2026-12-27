@@ -256,7 +256,9 @@ class StoreCalibrationRepository(
             val effectiveBinKey = if (carChanged) null else (inFlightBinKey ?: lastBinKey)
             val dChanged = defKey != effectiveDefKey
             val bPathChanged = binKey.path != effectiveBinKey?.path
-            if (carChanged || dChanged || bPathChanged) activeFirstDraftWrite = null
+            if (carChanged || dChanged || (bPathChanged && activeFirstDraftWrite?.draft?.binFile?.absoluteFile != binFile?.absoluteFile)) {
+                activeFirstDraftWrite = null
+            }
             val firstWrite = binWriteGateway.lastFirstDraftWrite
             if (bPathChanged && firstWrite != null && firstWrite != seenFirstDraftWrite &&
                 firstWrite.draft.carId == activeCarId && firstWrite.draft.binFile.absoluteFile == binFile?.absoluteFile

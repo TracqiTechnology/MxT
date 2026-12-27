@@ -233,7 +233,7 @@ fun mxTStoreAppModule(
             },
             isReadingFirstDraft = { draft ->
                 val state = get<StoreCalibrationRepository>().state.value
-                state.firstDraftWrite?.draft == draft && state.isReading
+                state.firstDraftWrite?.draft == draft && state.mapSource != state.binFile
             },
         )
     }
