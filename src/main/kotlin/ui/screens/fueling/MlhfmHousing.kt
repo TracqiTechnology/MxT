@@ -4,6 +4,7 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.me7.MapSensorWizard
 import domain.model.mlhfm.HousingScaling
+import domain.model.mlhfm.MlhfmCurve
 import domain.session.CarSession
 import ecu.api.EcuWorkflowDescriptor
 import ui.screens.configuration.saveHardware
@@ -39,12 +40,16 @@ internal class MlhfmHousing(private val session: CarSession) {
         error = error,
     )
 
-    /** The file's curve moved to the car's housing; null when there is nothing to move. */
+    /**
+     * The file's curve moved to the car's housing; null when there is nothing to move. Where the filter names no
+     * MLOFS but the curve carries the offset, the offset found is kept out of the scaling.
+     */
     fun starting(curve: Pair<TableDefinition, Map3d>?, housing: MafHousingUiState, mlofsKgH: Double): Map3d? {
         val inFile = housing.inFileMm ?: return null
         val onCar = housing.onCarMm ?: return null
         if (curve == null || inFile == onCar) return null
-        return HousingScaling.scale(curve.second, inFile, onCar, mlofsKgH)
+        val offset = mlofsKgH.takeIf { it > 0.0 } ?: MlhfmCurve.detectMlofsKgH(curve.second)
+        return HousingScaling.scale(curve.second, inFile, onCar, offset)
     }
 
     /**

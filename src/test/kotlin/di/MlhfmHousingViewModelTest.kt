@@ -60,16 +60,16 @@ class MlhfmHousingViewModelTest {
         val settings: FakeCarSettingsRepository,
     )
 
-    private fun TestScope.closedLoop(onCarMm: Double?, inFileMm: Double?, block: Session.() -> Unit) {
+    private fun TestScope.closedLoop(onCarMm: Double?, inFileMm: Double?, file: Map3d = inFile, block: Session.() -> Unit) {
         val bin = File("unused.bin")
-        val pair = definition to inFile
+        val pair = definition to file
         val calibration = FakeCalibrationRepository(CalibrationState(tables = listOf(pair), binFile = bin, mapSource = bin))
         calibration.assignSlot(CalibrationMapSlot.MLHFM, pair)
         val settings = FakeCarSettingsRepository(
             ClosedLoopFilterSettings(minThrottleAngle = 5.0, minRpm = 1000.0, maxDerivative = 500.0),
             initialHardware = CarHardware(mafHousingMm = onCarMm),
         )
-        inFileMm?.let { settings.recordMlhfmHousing(HousingScaling.curveKey(definition, inFile), it) }
+        inFileMm?.let { settings.recordMlhfmHousing(HousingScaling.curveKey(definition, file), it) }
         val logsRepo = FakeLogSessionRepository().apply { nextClosedLoopOutcome = ClosedLoopLogOutcome.Loaded(logs) }
         val app = MxTKoin.createApplication(
             listOf(
@@ -180,6 +180,14 @@ class MlhfmHousingViewModelTest {
 
             assertEquals(70.0, savedFor(onNinety))
             assertEquals("This curve is already saved as 70 mm", vm.uiState.value.housing.error)
+        }
+    }
+
+    @Test
+    fun `a curve that carries the 200 offset is scaled above it, with no MLOFS typed in the filter`() = runTest {
+        val withOffset = curve { 200.0 + 40.0 * it }
+        closedLoop(onCarMm = 90.0, inFileMm = 60.0, file = withOffset) {
+            assertEquals(curve { 200.0 + 90.0 * it }.flows(), vm.uiState.value.startingMlhfm?.flows())
         }
     }
 

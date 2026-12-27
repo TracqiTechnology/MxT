@@ -248,8 +248,13 @@ class KrkteViewModel(
 
     fun updateFuelInjectorSize(value: String) {
         value.parseDecimalOrNull()?.takeIf { it.isFinite() && it > 0.0 }?.let { v ->
-            val error = session.settings.saveHardware { it.copy(injectorCcMin = v, legacyInjectorConflict = null) }
-            _uiState.update { it.copy(hardwareError = error) }
+            if (hasDualInjection) {
+                // A MED17 car's injectors are its port and direct ones.
+                savePrefs { it.copy(fuelInjectorSize = v) }
+            } else {
+                val error = session.settings.saveHardware { it.copy(injectorCcMin = v, legacyInjectorConflict = null) }
+                _uiState.update { it.copy(hardwareError = error) }
+            }
         }
         mutateAndProject { it.copy(fuelInjectorSize = value) }
     }
