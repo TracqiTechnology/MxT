@@ -760,15 +760,20 @@ class BoostRequestWriteScreenTest {
             vm.updatePbrints("100")
             waitForIdle()
             // The pixel just inside a cell's left edge is its fill, clear of the number.
-            fun fill(tag: String): Color {
-                val node = onNodeWithTag(tag)
-                node.performScrollTo()
+            fun fill(table: String): Color {
+                // The table scrolls the page; a cell alone would only scroll inside its own table.
+                onNodeWithTag("$table-root").performScrollTo()
                 waitForIdle()
-                val bounds = node.fetchSemanticsNode().boundsInRoot
-                return onRoot().captureToImage().toPixelMap()[bounds.left.toInt() + 4, bounds.center.y.toInt()]
+                val cell = onNodeWithTag("$table-cell-0-0").fetchSemanticsNode().boundsInRoot
+                val band = onNodeWithTag("plsol-write-band").fetchSemanticsNode().boundsInRoot
+                assertTrue(cell.height > 0 && cell.bottom < band.top, "$table is above the band: $cell, $band")
+                return onRoot().captureToImage().toPixelMap()[cell.left.toInt() + 4, cell.center.y.toInt()]
             }
 
-            onNodeWithTag("plsol-ds1-load-ethanol-cell-0-0").assertExists()
-            assertNotEquals(fill("plsol-ds1-load-cell-0-0"), fill("plsol-ds1-load-ethanol-cell-0-0"))
+            val gasoline = fill("plsol-ds1-load")
+            val ethanol = fill("plsol-ds1-load-ethanol")
+            // A capping cell is warm, the others are the table's violet.
+            assertTrue(gasoline.blue > gasoline.red, "gasoline caps nothing: $gasoline")
+            assertTrue(ethanol.red > ethanol.blue, "ethanol caps: $ethanol")
         }
 }
