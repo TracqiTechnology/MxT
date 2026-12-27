@@ -85,6 +85,8 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.INTAKE_TEMP -> inStepContent(hasTestTag("iat-title"))
                 CalibrationStepId.RANGE -> inStepContent(hasTestTag("range-page"))
                 CalibrationStepId.PRESSURE_SENSORS -> inStepContent(hasTestTag("pressure-sensors-page"))
+                CalibrationStepId.REV_LIMIT -> inStepContent(hasTestTag("rev-limit-page-write-band"))
+                CalibrationStepId.IDLE -> inStepContent(hasTestTag("idle-page-write-band"))
             }
         }
         // Check pills of TORQUE_TIMING

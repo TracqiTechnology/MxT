@@ -64,6 +64,8 @@ import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.pressuresensors.PressureSensorsViewModel
+import ui.screens.enginespeed.IdleViewModel
+import ui.screens.enginespeed.RevLimitViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.fueling.MlhfmWrites
 import ui.screens.openloop.OpenLoopViewModel
@@ -144,6 +146,12 @@ private fun ScopeDSL.registerCarViewModels() {
     }
     factory { (carContext: CarContext) ->
         PressureSensorsViewModel(session = get { parametersOf(carContext) })
+    }
+    factory { (carContext: CarContext) ->
+        RevLimitViewModel(session = get { parametersOf(carContext) }, projects = get())
+    }
+    factory { (carContext: CarContext) ->
+        IdleViewModel(session = get { parametersOf(carContext) })
     }
     // What VE Model has written stays with the open car: leaving the page must not offer it again.
     scoped { (_: CarContext) -> VeModelWrites() }
