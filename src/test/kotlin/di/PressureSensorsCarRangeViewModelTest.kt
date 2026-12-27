@@ -32,11 +32,11 @@ class PressureSensorsCarRangeViewModelTest {
     /** Analog sensors on a line no data sheet has. */
     private val unmatched = PressureSensorsModelTest.analogTables()
 
-    /** The same constants once the 5 bar sensor's line is in them. */
-    private val fiveBarFile: List<Pair<TableDefinition, Map3d>> = run {
+    /** The constants with the [bar] sensor's line in them. */
+    private fun fileHolding(bar: Int): List<Pair<TableDefinition, Map3d>> {
         val definition = resolvePressureSensors(unmatched)
-        val writes = assertNotNull(definition.writes(pressureSensorPresets(definition).single { it.bar == 5 }))
-        unmatched.map { before -> writes.singleOrNull { it.first == before.first } ?: before }
+        val writes = assertNotNull(definition.writes(pressureSensorPresets(definition).single { it.bar == bar }))
+        return unmatched.map { before -> writes.singleOrNull { it.first == before.first } ?: before }
     }
 
     private class Session(
@@ -50,7 +50,7 @@ class PressureSensorsCarRangeViewModelTest {
 
     private fun TestScope.page(
         stored: Int?,
-        tables: List<Pair<TableDefinition, Map3d>> = fiveBarFile,
+        tables: List<Pair<TableDefinition, Map3d>> = fileHolding(5),
         block: Session.() -> Unit,
     ) {
         val bin = File("unused.bin")
@@ -137,14 +137,15 @@ class PressureSensorsCarRangeViewModelTest {
 
     @Test
     fun `a saved range this file cannot hold is kept, and nothing is picked or offered`() = runTest {
-        // Limits that end at 4587 hPa hold 3 and 4 bar, not the 5100 of a 5 bar sensor.
-        val narrow = unmatched.map { (definition, map) ->
+        // Limits that end at 4198 hPa hold 3 and 4 bar (4100 exactly), not the 5100 of a 5 bar sensor.
+        val narrow = fileHolding(4).map { (definition, map) ->
             if (definition.tableName in setOf("PVDMX", "PSRMX")) {
-                definition.copy(zAxis = definition.zAxis.copy(equation = "0.07 * X")) to map
+                definition.copy(zAxis = definition.zAxis.copy(equation = "0.0640625 * X")) to map
             } else definition to map
         }
         page(stored = 5, tables = narrow) {
             assertEquals(listOf(3, 4), vm.state.value.presets.map { it.bar })
+            assertEquals(4, vm.state.value.matched?.bar, "The file holds 4 bar, which is not picked in its place")
             assertNull(selected)
             assertFalse(vm.state.value.canWrite)
             assertEquals(5, stored)
