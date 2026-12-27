@@ -11,6 +11,8 @@ import data.logger.LoggerMode
 import data.logger.LoggerStatus
 import data.logger.uds.CanAdapterType
 import data.logger.uds.PcanEnvironmentStatus
+import data.logger.uds.UdsDidScanProgress
+import data.logger.uds.UdsDidScanResult
 import data.logger.uds.UdsProbeResult
 import data.logs.ImportResult
 import data.logs.StoredLog
@@ -367,6 +369,18 @@ class FakeBinWriteGateway(
 
     override fun storedValue(axis: AxisDefinition, value: Double): Double =
         storedValueResolver(axis, value)
+
+    override fun fixMe7ChecksumFile(inputFile: File, outputFile: File): domain.model.me7.Me7Checksum.Me7ChecksumFixResult =
+        domain.model.me7.Me7Checksum.fixFile(inputFile, outputFile).also { _commitCount.update { c -> c + 1 } }
+
+    override fun fixMed17ChecksumFile(
+        inputFile: File,
+        outputFile: File,
+        referenceFile: File?,
+    ): domain.model.med17.Med17Checksum.Med17ChecksumFixResult =
+        data.writer.BinWriter.fixMed17ChecksumFile(inputFile, outputFile, referenceFile).also {
+            _commitCount.update { c -> c + 1 }
+        }
 }
 
 /** Pure in-memory [CarSettingsRepository] fake (zero `java.util.prefs`). */
@@ -1187,6 +1201,26 @@ class FakeLoggerGateway(
     ): UdsProbeResult {
         probeCalls += adapterType to config
         return nextProbeResult
+    }
+
+    val didScanCalls = mutableListOf<Triple<CanAdapterType, LoggerConfig, File>>()
+    var nextDidScanResult: UdsDidScanResult = UdsDidScanResult(
+        success = true,
+        summary = "Saved 0 supported UDS 0x22 DIDs",
+        foundCount = 0,
+    )
+    var didScanHandler: (suspend (CanAdapterType, LoggerConfig, File, (UdsDidScanProgress) -> Unit) -> UdsDidScanResult)? = null
+
+    override suspend fun scanUdsDidsToCsv(
+        activeLogger: LoggerManager?,
+        adapterType: CanAdapterType,
+        config: LoggerConfig,
+        outputFile: File,
+        onProgress: (UdsDidScanProgress) -> Unit,
+    ): UdsDidScanResult {
+        didScanCalls += Triple(adapterType, config, outputFile)
+        didScanHandler?.let { return it(adapterType, config, outputFile, onProgress) }
+        return nextDidScanResult
     }
 
     override fun parseEcuFile(file: File): EcuFile? =

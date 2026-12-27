@@ -66,6 +66,20 @@ class JSerialCommWrapper(
     override fun clearBreak() {
         port.clearBreak()
     }
+
+    override fun flushInput(): Boolean {
+        if (!port.isOpen) return true
+        var drained = 0
+        while (drained < 4096) {
+            val avail = port.bytesAvailable()
+            if (avail <= 0) break
+            val chunk = ByteArray(avail.coerceAtMost(512))
+            val read = port.readBytes(chunk, chunk.size)
+            if (read <= 0) break
+            drained += read
+        }
+        return true
+    }
 }
 
 /**

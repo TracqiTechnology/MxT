@@ -154,12 +154,8 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
                 BoostControlView.KFDPVDPU -> FixedDutyMapView(state, vm, FixedDutyMap.BASE_BOOST, "KFDPVDPU", "ldrpid-kfdpvdpu", openSetup)
                 BoostControlView.KFLDRL_LOW_LIFT ->
                     FixedDutyMapView(state, vm, FixedDutyMap.LOW_LIFT, "KFLDRL low lift", "ldrpid-kfldrl-lowlift", openSetup)
-                BoostControlView.PROTECTION -> {
+                BoostControlView.PROTECTION ->
                     FixedDutyMapView(state, vm, FixedDutyMap.CUT, "KLDLUL", "ldrpid-kldlul", openSetup)
-                    if (state.fixedDuty?.current?.fallbackDuty != null) {
-                        FixedDutyMapView(state, vm, FixedDutyMap.FALLBACK, "KFTVLDREW", "ldrpid-kftvldrew", openSetup)
-                    }
-                }
                 else -> KfldimxView(state, vm::editKfldimx, vm::resetKfldimx)
             }
         }

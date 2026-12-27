@@ -1,0 +1,27 @@
+<!-- @dsCard group="Plotter" height=270 width=1000 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>PullSummary</title></head>
+<body>
+<div id="root" class="mx-pad mx-stack" style="gap:16px">
+  <section class="mx-plate mx-kpis" aria-label="Pull summary">
+    <div class="mx-kpi"><div class="mx-kicker"><svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M0 4H12" stroke="var(--chart-1)" stroke-width="2" stroke-dasharray="" fill="none"/></svg>Peak power</div><div class="mx-kpi-val">447.0<small>whp</small></div><div class="mx-kpi-sub">@ 5,320 rpm</div></div>
+    <div class="mx-kpi"><div class="mx-kicker"><svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M0 4H12" stroke="var(--chart-2)" stroke-width="2" stroke-dasharray="4 3" fill="none"/></svg>Peak torque</div><div class="mx-kpi-val">443.5<small>lb-ft</small></div><div class="mx-kpi-sub">@ 4,840 rpm</div></div>
+    <div class="mx-kpi"><div class="mx-kicker">Crank est.</div><div class="mx-kpi-val">559<small>bhp</small></div><div class="mx-kpi-sub">20 % loss</div></div>
+    <div class="mx-kpi"><div class="mx-kicker"><svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M0 4H12" stroke="var(--chart-3)" stroke-width="2" stroke-dasharray="" fill="none"/></svg>Peak boost</div><div class="mx-kpi-val">33.2<small>psi</small></div><div class="mx-kpi-sub">3rd gear</div></div>
+    <div class="mx-kpi"><div class="mx-kicker"><svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M0 4H12" stroke="var(--mxt-chart-knock)" stroke-width="2" stroke-dasharray="" fill="none"/></svg>Knock retard</div><div class="mx-kpi-val">−6.00<small>°KW</small></div><div class="mx-kpi-sub"><span class="mx-dot is-warn"></span>84 samples</div></div>
+    <div class="mx-kpi"><div class="mx-kicker">Times</div><div style="margin-top:5px;display:flex;flex-direction:column;gap:3px"><div class="mx-kpi-times"><span class="mx-muted">60–90 mph</span><span>2.80 s</span></div><div class="mx-kpi-times"><span class="mx-muted">4,200–6,500 rpm</span><span>3.07 s</span></div></div></div>
+  </section>
+  <section class="mx-plate" aria-label="Pull comparison" style="padding:4px 6px">
+    <table class="mx-cmp">
+      <thead><tr><th scope="col">Pull</th><th scope="col">Power whp</th><th scope="col">Torque lb-ft</th><th scope="col">Δ power</th><th scope="col">Boost psi</th><th scope="col">60–90 mph s</th><th scope="col">Knock °KW</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><i style="background:var(--chart-1)"></i>R323 · 3rd · Sep 22 10:50</th><td>447.0</td><td>443.5</td><td>Baseline</td><td>33.2</td><td>2.80</td><td>−6.00</td></tr>
+        <tr><th scope="row"><i style="background:var(--chart-3)"></i>R322 · 3rd · Jun 23 17:23</th><td>414.0</td><td>421.2</td><td>−33.0</td><td>31.0</td><td>3.02</td><td>−3.00</td></tr>
+        <tr><th scope="row"><i style="background:var(--chart-2)"></i>R321 · 3rd · Jan 20 14:08</th><td>450.4</td><td>452.6</td><td>+3.4</td><td>33.4</td><td>2.66</td><td>−4.50</td></tr>
+      </tbody>
+    </table>
+  </section>
+</div>
+</body>
+</html>

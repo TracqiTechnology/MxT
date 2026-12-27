@@ -1,0 +1,19 @@
+<!-- @dsCard group="Status" height=260 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>StatusDot</title></head>
+<body>
+<div id="root" class="mx-pad" style="display:grid;gap:12px">
+  <span class="mx-status"><span class="mx-dot is-ok"></span>On the car</span>
+  <span class="mx-status"><span class="mx-dot is-warn"></span>R319 left out</span>
+  <span class="mx-status"><span class="mx-dot is-bad"></span>Checksums not updated</span>
+  <span class="mx-status"><span class="mx-dot is-signal"></span>Recording</span>
+  <span class="mx-status is-small"><span class="mx-dot is-warn"></span>Load axis ends at 200 % <button class="mx-link">Open Range</button></span>
+  <div class="mx-tabs" role="tablist" aria-label="Fueling" style="margin-top:6px">
+    <a class="mx-tab" role="tab" href="#">Injectors <span class="mx-state is-done" aria-label="Written to R6"></span></a>
+    <a class="mx-tab" role="tab" href="#" aria-selected="true">PFI Share <span class="mx-state is-ready" aria-label="Something to write"></span></a>
+    <a class="mx-tab" role="tab" href="#">Fuel Trim</a>
+  </div>
+</div>
+</body>
+</html>

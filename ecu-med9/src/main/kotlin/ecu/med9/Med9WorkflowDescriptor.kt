@@ -1,7 +1,6 @@
 package ecu.med9
 
 import data.model.EcuPlatform
-import data.model.StabilityLevel
 import domain.model.pidgains.OscillationSpec
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
@@ -17,7 +16,6 @@ import ecu.shared.StandardWorkflowCopy
 object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val platform: EcuPlatform = EcuPlatform.MED9
-    override val stability: StabilityLevel = StabilityLevel.ALPHA
 
     override val nomenclature = EcuWorkflowDescriptor.Nomenclature(
         krkteLabel = "KRKATE",

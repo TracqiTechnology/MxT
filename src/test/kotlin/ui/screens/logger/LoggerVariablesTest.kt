@@ -172,8 +172,8 @@ class LoggerVariablesTest : ReplayTestBase() {
     }
 
     private companion object {
-        const val STANDARD_CHANNELS = 26
-        const val STANDARD_DEFAULTS = 20
+        const val STANDARD_CHANNELS = 74
+        const val STANDARD_DEFAULTS = 43
     }
 
     @Test

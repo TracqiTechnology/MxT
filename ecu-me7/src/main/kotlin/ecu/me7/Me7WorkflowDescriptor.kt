@@ -1,7 +1,6 @@
 package ecu.me7
 
 import data.model.EcuPlatform
-import data.model.StabilityLevel
 import domain.model.pidgains.OscillationSpec
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
@@ -17,7 +16,6 @@ import ecu.shared.StandardWorkflowCopy
 object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val platform: EcuPlatform = EcuPlatform.ME7
-    override val stability: StabilityLevel = StabilityLevel.STABLE
 
     override val nomenclature = EcuWorkflowDescriptor.Nomenclature(
         krkteLabel = "KRKTE",
@@ -111,7 +109,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.INJECTORS -> "#fueling-krkte--injector-scaling"
         CalibrationStepId.CLOSED_LOOP -> "#closed-loop-mlhfm"
         CalibrationStepId.OPEN_LOOP -> "#open-loop-mlhfm"
-        CalibrationStepId.MAP_SENSOR -> "#limits--map-beta"
+        CalibrationStepId.MAP_SENSOR -> "#limits--map"
         CalibrationStepId.VE_MODEL -> "#ve-model"
         CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
         CalibrationStepId.ALPHA_N -> "#wdkugdn-throttle-body-choke-point"
@@ -120,7 +118,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.BOOST_REQUEST -> "#plsol---pressure-to-load-conversion"
         CalibrationStepId.THROTTLE_HANDOFF -> "#kfvpdksd-throttle-transition"
         CalibrationStepId.BOOST_CONTROL -> "#ldrpid-feed-forward-pid"
-        CalibrationStepId.INTAKE_TEMP -> "#intake-temp-beta"
+        CalibrationStepId.INTAKE_TEMP -> "#intake-temp"
         else -> ""
     }
 

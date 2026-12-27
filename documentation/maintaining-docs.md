@@ -108,8 +108,7 @@ When auditing the documentation against the current app:
    - its name in the table under "What you get for your ECU" (the lists come from each ECU module's
      `calibrationGroups` and `toolsWorkflows`, and the labels from `CalibrationSteps.kt` and its nomenclature);
    - an entry in the Tool Catalog, and a Platform Differences row wherever behaviour differs between platforms;
-   - for a tool, a section under Details with a description and usage;
-   - the stability tier shown in Feature Maturity (`EcuPlatform.stability`, `StabilityLevel`).
+   - for a tool, a section under Details with a description and usage.
 
    Then read "The workflow, step by step" against the app and check each control label against the source.
    The app's own Help buttons open `README.md#closed-loop-mlhfm` and `README.md#open-loop`; the README keeps
@@ -152,9 +151,9 @@ When auditing the documentation against the current app:
 | File | Role |
 |---|---|
 | `src/screenshots/kotlin/ScreenshotHarness.kt` | Headless screenshot generator |
-| `src/main/kotlin/ui/navigation/CalibrationSteps.kt` | Calibration group/step labels, stability badges and lookup helpers |
+| `src/main/kotlin/ui/navigation/CalibrationSteps.kt` | Calibration group/step labels and lookup helpers |
 | `src/main/kotlin/ui/navigation/ToolsTab.kt` | Authoritative tools tab list and platform assignments |
-| `core/src/main/kotlin/data/model/EcuPlatform.kt` | Platforms, display names and stability tiers |
+| `core/src/main/kotlin/data/model/EcuPlatform.kt` | Platforms and display names |
 | `README.md` | How to use the app, then the reference under Details (landing page) |
 | `documentation/me7-calibration-guide.md` | ME7 step-by-step calibration guide |
 | `documentation/med17-calibration-guide.md` | MED17 step-by-step calibration guide |

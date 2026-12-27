@@ -18,7 +18,7 @@ class AgentArchitectureGuardTest {
         Regex("""\bimport\s+data\.project\.draft\.Drafts\b""") to "Use instance-scoped engine.draftService instead of global Drafts",
         Regex("""\bDrafts\s*\.""") to "Use instance-scoped engine.draftService instead of global Drafts",
         Regex("""\bdata\.preferences\.""") to "Agent and CLI must not read or mutate OS java.util.prefs singletons",
-        Regex("""\bBinWriter\.(writeBatch|checkBatch|write|decodeRaw|encodableRange)\b""") to "Route binary reads/checks/writes through engine.binWriteGateway",
+        Regex("""\bBinWriter\.(writeBatch|checkBatch|write|decodeRaw|encodableRange|fixMed17ChecksumFile|storedValue|changedCellCount)\b""") to "Route binary reads/checks/writes/checksums through engine.binWriteGateway",
         Regex("""\bFiles\.copy\b""") to "Use ProjectStore.copyVerified or DraftService instead of Files.copy (Rule W1)",
     )
 

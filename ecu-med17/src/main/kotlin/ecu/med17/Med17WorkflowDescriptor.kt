@@ -1,7 +1,6 @@
 package ecu.med17
 
 import data.model.EcuPlatform
-import data.model.StabilityLevel
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.pidgains.OscillationSpec
@@ -20,7 +19,6 @@ import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val platform: EcuPlatform = EcuPlatform.MED17
-    override val stability: StabilityLevel = StabilityLevel.BETA
 
     override val nomenclature = EcuWorkflowDescriptor.Nomenclature(
         krkteLabel = "KRKATE",
@@ -89,7 +87,8 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
-        ToolsWorkflowId.AXIS_RESCALER
+        ToolsWorkflowId.AXIS_RESCALER,
+        ToolsWorkflowId.XDF_GENERATOR,
     )
 
     override val ecuFileSources: List<EcuFileSource> = listOf(EcuFileSource.A2L)

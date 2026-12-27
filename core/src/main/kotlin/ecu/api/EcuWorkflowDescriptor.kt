@@ -1,7 +1,6 @@
 package ecu.api
 
 import data.model.EcuPlatform
-import data.model.StabilityLevel
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.pidgains.OscillationSpec
@@ -133,7 +132,6 @@ interface EcuWorkflowDescriptor {
     val mafHousings: List<MafHousing> get() = emptyList()
 
     val platform: EcuPlatform
-    val stability: StabilityLevel
     val nomenclature: Nomenclature
     val capabilities: Capabilities
     val fuelingCopy: FuelingCopy

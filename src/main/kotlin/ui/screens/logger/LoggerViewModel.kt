@@ -15,6 +15,8 @@ import data.logger.uds.CanAdapterType
 import data.logger.uds.PcanChannel
 import data.logger.uds.PcanEnvironmentStatus
 import data.logger.uds.StandardUdsDids
+import data.logger.uds.UdsDidScanProgress
+import data.logger.uds.UdsDidScanResult
 import data.logger.uds.UdsProbeResult
 import data.model.EcuPlatform
 import data.parser.ecu.EcuFile
@@ -109,6 +111,9 @@ data class LoggerUiState(
     val pcanStatus: PcanEnvironmentStatus? = null,
     val probeResult: UdsProbeResult? = null,
     val isProbing: Boolean = false,
+    val isScanningDids: Boolean = false,
+    val didScanProgress: UdsDidScanProgress? = null,
+    val didScanResult: UdsDidScanResult? = null,
     val parsedEcuFile: EcuFile? = null,
     val selectedVariableNames: Set<String> = emptySet(),
     val selectedStandardDidNames: Set<String> = StandardUdsDids.DEFAULTS.map { it.name }.toSet(),
@@ -172,6 +177,10 @@ class LoggerViewModel(
     private var ecuParseJob: Job? = null
     private var cfgParseJob: Job? = null
     private var probeJob: Job? = null
+    private var didScanJob: Job? = null
+    private var didScanOutputFile: File? = null
+    private var didScanStreamedToFile: Boolean = false
+    private var didScanGeneration: Long = 0L
 
     init {
         vmScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -571,7 +580,7 @@ class LoggerViewModel(
 
         synchronized(stateLock) {
             val cur = _uiState.value
-            if (cur.loggerMode == mode) return
+            if (cur.isProbing || cur.isScanningDids || cur.loggerMode == mode) return
             val resolved = resolveModeLoggerLocked(mode, cur.canAdapterType, cur.openCar?.id, boundInjectedLogger)
             staleStandalone = resolved.staleStandalone
             val nextActive = devLoggerRef ?: resolved.modeLogger
@@ -603,6 +612,7 @@ class LoggerViewModel(
 
         synchronized(stateLock) {
             val cur = _uiState.value
+            if (cur.isProbing || cur.isScanningDids) return
             val resolved = resolveModeLoggerLocked(cur.loggerMode, adapterType, cur.openCar?.id, boundInjectedLogger)
             staleStandalone = resolved.staleStandalone
             val nextActive = devLoggerRef ?: resolved.modeLogger
@@ -628,6 +638,7 @@ class LoggerViewModel(
 
     fun selectPcanChannel(channelId: String) {
         synchronized(stateLock) {
+            if (_uiState.value.isProbing || _uiState.value.isScanningDids) return
             _uiState.update { it.copy(pcanChannel = channelId, probeResult = null) }
         }
     }
@@ -793,11 +804,13 @@ class LoggerViewModel(
     fun probeEcu() {
         val snapshot: LoggerUiState
         val active: LoggerManager?
+        val priorScanJob: Job?
         synchronized(stateLock) {
             val cur = _uiState.value
-            if (cur.isProbing || cur.loggerStatus == LoggerStatus.LOGGING) return
+            if (cur.isProbing || cur.isScanningDids || cur.loggerStatus == LoggerStatus.LOGGING) return
             snapshot = cur
             active = activeLoggerRef
+            priorScanJob = didScanJob
             _uiState.update { it.copy(isProbing = true, probeResult = null) }
         }
 
@@ -815,6 +828,7 @@ class LoggerViewModel(
         val job = vmScope.launch {
             val result = try {
                 withContext(session.dispatchers.io) {
+                    priorScanJob?.join()
                     session.loggerGateway.probeUdsEcu(active, snapshot.canAdapterType, cfg)
                 }
             } catch (e: CancellationException) {
@@ -830,14 +844,171 @@ class LoggerViewModel(
         synchronized(stateLock) { probeJob = job }
     }
 
+    fun scanDidsToCsv(outputFile: File) {
+        val snapshot: LoggerUiState
+        val active: LoggerManager?
+        val scanToken: Long
+        val priorHardwareJob: Job?
+        synchronized(stateLock) {
+            val cur = _uiState.value
+            if (
+                cur.isProbing ||
+                cur.isScanningDids ||
+                cur.loggerStatus == LoggerStatus.LOGGING ||
+                cur.loggerStatus == LoggerStatus.CONNECTED ||
+                cur.loggerStatus == LoggerStatus.CONNECTING
+            ) return
+            snapshot = cur
+            active = activeLoggerRef
+            priorHardwareJob = didScanJob ?: probeJob
+            scanToken = ++didScanGeneration
+            didScanOutputFile = outputFile
+            didScanStreamedToFile = false
+            _uiState.update {
+                it.copy(
+                    isScanningDids = true,
+                    didScanProgress = null,
+                    didScanResult = null,
+                )
+            }
+        }
+
+        val cfg = LoggerConfig(
+            loggerMode = LoggerMode.NATIVE_UDS,
+            comPort = snapshot.comPort,
+            canAdapterType = snapshot.canAdapterType,
+            pcanChannel = snapshot.pcanChannel,
+            canBitrate = snapshot.canBitrate.toIntOrNull() ?: 500_000,
+            canTxId = snapshot.canTxId.toIntOrNull(16) ?: 0x7E0,
+            canRxId = snapshot.canRxId.toIntOrNull(16) ?: 0x7E8,
+            udsLoggingMethod = snapshot.udsLoggingMethod,
+        )
+
+        val job = vmScope.launch {
+            val result = try {
+                withContext(session.dispatchers.io) {
+                    priorHardwareJob?.join()
+                    session.loggerGateway.scanUdsDidsToCsv(
+                        activeLogger = active,
+                        adapterType = snapshot.canAdapterType,
+                        config = cfg,
+                        outputFile = outputFile,
+                    ) { progress ->
+                        synchronized(stateLock) {
+                            if (didScanGeneration == scanToken) {
+                                didScanStreamedToFile = true
+                                if (_uiState.value.isScanningDids) {
+                                    _uiState.update { it.copy(didScanProgress = progress) }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                val streamedBeforeCancel = synchronized(stateLock) { didScanStreamedToFile }
+                val partialFile = if (streamedBeforeCancel) outputFile.takeIf { it.isFile && it.length() > 0L } else null
+                synchronized(stateLock) {
+                    if (didScanGeneration == scanToken) {
+                        didScanJob = null
+                        didScanOutputFile = null
+                        didScanStreamedToFile = false
+                        if (_uiState.value.isScanningDids) {
+                            _uiState.update {
+                                it.copy(
+                                    isScanningDids = false,
+                                    didScanProgress = null,
+                                    didScanResult = cancelledDidScanResult(partialFile),
+                                )
+                            }
+                        }
+                    } else if (didScanGeneration == scanToken + 1L && !_uiState.value.isScanningDids) {
+                        didScanJob = null
+                        didScanStreamedToFile = false
+                        if (partialFile != null && _uiState.value.didScanResult?.cancelled == true) {
+                            _uiState.update {
+                                it.copy(didScanResult = cancelledDidScanResult(partialFile))
+                            }
+                        }
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                UdsDidScanResult(
+                    success = false,
+                    summary = "DID scan failed: ${e.message ?: e::class.simpleName}",
+                )
+            }
+            synchronized(stateLock) {
+                if (didScanGeneration == scanToken) {
+                    didScanJob = null
+                    didScanOutputFile = null
+                    didScanStreamedToFile = false
+                    _uiState.update {
+                        it.copy(
+                            isScanningDids = false,
+                            didScanProgress = null,
+                            didScanResult = result,
+                        )
+                    }
+                }
+            }
+        }
+        synchronized(stateLock) {
+            if (didScanGeneration == scanToken) {
+                didScanJob = job
+            }
+        }
+    }
+
+    fun cancelDidScan() {
+        val jobToCancel: Job?
+        synchronized(stateLock) {
+            didScanGeneration++
+            jobToCancel = didScanJob
+            didScanOutputFile = null
+            if (_uiState.value.isScanningDids) {
+                _uiState.update {
+                    it.copy(
+                        isScanningDids = false,
+                        didScanProgress = null,
+                        didScanResult = cancelledDidScanResult(null),
+                    )
+                }
+            }
+        }
+        jobToCancel?.cancel()
+    }
+
+    private fun cancelledDidScanResult(partialFile: File?): UdsDidScanResult =
+        if (partialFile != null) {
+            UdsDidScanResult(
+                success = false,
+                summary = "UDS 0x22 DID scan cancelled (partial snapshot saved to ${partialFile.name}).",
+                outputFile = partialFile,
+                cancelled = true,
+            )
+        } else {
+            UdsDidScanResult(
+                success = false,
+                summary = "UDS 0x22 DID scan cancelled.",
+                cancelled = true,
+            )
+        }
+
     fun connect() {
         val snapshot: LoggerUiState
         val active: LoggerManager
+        val priorScanJob: Job?
         synchronized(stateLock) {
             snapshot = _uiState.value
+            if (snapshot.isProbing || snapshot.isScanningDids) return
             active = activeLoggerRef ?: return
+            priorScanJob = didScanJob
         }
-        vmScope.launch { connect(active, snapshot) }
+        vmScope.launch {
+            priorScanJob?.join()
+            connect(active, snapshot)
+        }
     }
 
     private suspend fun connect(active: LoggerManager, snapshot: LoggerUiState) {
@@ -895,6 +1066,7 @@ class LoggerViewModel(
         val active: LoggerManager
         synchronized(stateLock) {
             snapshot = _uiState.value
+            if (snapshot.isProbing || snapshot.isScanningDids) return
             active = activeLoggerRef ?: return
         }
         if (reconnecting) return
@@ -994,6 +1166,7 @@ class LoggerViewModel(
 
             synchronized(stateLock) {
                 val cur = _uiState.value
+                if (cur.isProbing || cur.isScanningDids) return@launch
                 shouldStart = !cur.devMode || cur.loggerStatus != LoggerStatus.LOGGING
                 existingDev = devLoggerRef
                 nextFile = if (shouldStart) {
