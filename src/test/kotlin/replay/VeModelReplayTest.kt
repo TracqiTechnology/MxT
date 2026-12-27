@@ -202,7 +202,8 @@ class VeModelReplayTest : ProjectReplayTest() {
                 waitForTag("draft-banner")
                 draft
             } else {
-                store.revisionBin(car.id, 0)
+                // New Car displays the picked file. The first write copies the matching registered Rev. 0.
+                bin
             }
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.calibration.state.value.mapSource?.canonicalFile == expectedBin.canonicalFile
