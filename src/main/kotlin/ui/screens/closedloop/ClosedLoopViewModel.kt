@@ -11,6 +11,7 @@ import domain.model.closedloopfueling.ClosedLoopFuelingCorrection
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrectionManager
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.mlhfm.MlhfmFitter
+import data.project.draft.WriteTarget
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.ClosedLoopFilterSettings
@@ -419,12 +420,13 @@ class ClosedLoopViewModel(
         _uiState.update { if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it }
     }
 
-    fun writeMlhfmToDraft(): BinWriteOutcome? {
+    fun writeMlhfmToDraft(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome? {
         val mlhfmToWrite = _uiState.value.effectiveMlhfm ?: return null
         val nativePair = session.calibration.findMap(CalibrationMapSlot.MLHFM) ?: return null
         val outcome = session.binWriter.writeToDraft(
             nativePair.first,
-            MlhfmCurve.forWrite(mlhfmToWrite, nativePair.second)
+            MlhfmCurve.forWrite(mlhfmToWrite, nativePair.second),
+            asked = asked,
         )
         _uiState.update { it.copy(writeOutcome = outcome) }
         return outcome

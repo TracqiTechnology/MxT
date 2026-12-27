@@ -3,6 +3,7 @@ package ui.screens.openloop
 import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
 import data.parser.xdf.TableDefinition
+import data.project.draft.WriteTarget
 import data.project.revLabel
 import domain.math.CurveFitter
 import domain.math.map.Map3d
@@ -583,21 +584,21 @@ class OpenLoopViewModel(
     }
 
     /** Write MLHFM from the MLHFM tab (`editedMlhfm`, else `fitMlhfm` if non-empty, else `correctedMlhfm`). */
-    fun writeFromMlhfmTab(): BinWriteOutcome {
-        val outcome = writeMlhfmInternal(_uiState.value.effectiveMlhfm)
+    fun writeFromMlhfmTab(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome {
+        val outcome = writeMlhfmInternal(_uiState.value.effectiveMlhfm, asked)
         _uiState.update { it.copy(mlhfmWriteOutcome = outcome) }
         return outcome
     }
 
     /** Write MLHFM from the Correction tab (`fitMlhfm`). */
-    fun writeFromCorrectionTab(): BinWriteOutcome {
+    fun writeFromCorrectionTab(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome {
         val mlhfm = _uiState.value.correction?.fitMlhfm
-        val outcome = writeMlhfmInternal(mlhfm)
+        val outcome = writeMlhfmInternal(mlhfm, asked)
         _uiState.update { it.copy(correctionWriteOutcome = outcome) }
         return outcome
     }
 
-    private fun writeMlhfmInternal(mlhfm: Map3d?): BinWriteOutcome {
+    private fun writeMlhfmInternal(mlhfm: Map3d?, asked: WriteTarget): BinWriteOutcome {
         val nativePair = session.calibration.findMap(CalibrationMapSlot.MLHFM)
             ?: return BinWriteOutcome.Error("MLHFM map not configured")
         if (mlhfm == null) return BinWriteOutcome.Error("No correction data available")
@@ -606,7 +607,7 @@ class OpenLoopViewModel(
         } catch (e: Exception) {
             return BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
         }
-        return session.binWriter.writeToDraft(nativePair.first, targetMap)
+        return session.binWriter.writeToDraft(nativePair.first, targetMap, asked = asked)
     }
 
     override fun close() {

@@ -193,11 +193,11 @@ class DraftsTest {
     }
 
     @Test
-    fun `write target moves from no car to refused to the draft to refused after finish`() {
+    fun `write target moves from no car to a first write to the draft and the next revision after finish`() {
         projects.close()
         assertEquals(WriteTarget.Refused("Open a car to write"), drafts.resolveWriteTarget())
         projects.open(car.id)
-        assertEquals(WriteTarget.Refused("Create a draft from Rev. 0 to write"), drafts.resolveWriteTarget())
+        assertEquals(WriteTarget.ToNewDraft(car.id, 1, 0), drafts.resolveWriteTarget())
         val draft = drafts.create(car)
         assertEquals(WriteTarget.ToDraft(draft), drafts.resolveWriteTarget(), "creating a draft opens it")
         openBin.value = r0()
@@ -205,7 +205,7 @@ class DraftsTest {
         drafts.open(car)
         assertEquals(WriteTarget.ToDraft(draft), drafts.resolveWriteTarget())
         drafts.finish(car, "First")
-        assertEquals(WriteTarget.Refused("Create a draft from Rev. 1 to write"), drafts.resolveWriteTarget())
+        assertEquals(WriteTarget.ToNewDraft(car.id, 2, 1), drafts.resolveWriteTarget())
     }
 
     @Test
@@ -300,7 +300,7 @@ class DraftsTest {
     fun `a leftover draft json whose BIN is gone and whose revision is registered is no draft and the next create succeeds`() {
         val draft = finishedLeftover()
         assertEquals(DraftState.None, drafts.stateOf(car))
-        assertEquals(WriteTarget.Refused("Create a draft from Rev. 1 to write"), drafts.resolveWriteTarget())
+        assertEquals(WriteTarget.ToNewDraft(car.id, 2, 1), drafts.resolveWriteTarget())
         releaseLeftover()
         val next = drafts.create(car)
         assertEquals(2, next.number)
@@ -513,7 +513,7 @@ class DraftsTest {
         val target = drafts.resolveWriteTarget()
         assertTrue(racing.fired, "the finish never ran inside resolveWriteTarget, so this proves nothing")
         assertTrue(
-            target is WriteTarget.Refused || target == WriteTarget.ToDraft(opened),
+            target is WriteTarget.Refused || target == WriteTarget.ToDraft(opened) || target == WriteTarget.ToNewDraft(car.id, 2, 1),
             "a write must not be aimed at another draft on a BIN Finish removed, got: $target",
         )
         assertSettled()

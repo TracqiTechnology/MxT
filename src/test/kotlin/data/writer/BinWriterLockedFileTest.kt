@@ -13,9 +13,10 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -68,7 +69,12 @@ class BinWriterLockedFileTest {
             fixture.binWriter.writeBatchToFile(r0, listOf(table() to map()))
         }
         assertContains(e.message!!, "Rev. 0 is the stock BIN and is locked; MxT writes only into the draft.")
-        assertIs<BinWriteOutcome.Error>(fixture.binWriter.writeToDraft(table(), map()))
+        assertEquals(before, sha(r0))
+        assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(table(), map()))
+        val draft = assertNotNull(fixture.drafts.draftOf(draftCar))
+        assertEquals(1, draft.number)
+        assertEquals(0, draft.parent)
+        assertContentEquals(byteArrayOf(1, 0, 2, 0, 3, 0, 4, 0), draft.binFile.readBytes().copyOfRange(0x100, 0x108))
         assertEquals(before, sha(r0))
     }
 
@@ -92,7 +98,12 @@ class BinWriterLockedFileTest {
             fixture.binWriter.writeBatchToFile(r1, listOf(table() to map()))
         }
         assertContains(e.message!!, "Rev. 1 is finished; MxT writes only into the draft.")
-        assertIs<BinWriteOutcome.Error>(fixture.binWriter.writeToDraft(table(), map()))
+        assertEquals(before, sha(r1))
+        assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(table(), map()))
+        val draft = assertNotNull(fixture.drafts.draftOf(draftCar))
+        assertEquals(2, draft.number)
+        assertEquals(1, draft.parent)
+        assertContentEquals(byteArrayOf(1, 0, 2, 0, 3, 0, 4, 0), draft.binFile.readBytes().copyOfRange(0x100, 0x108))
         assertEquals(before, sha(r1))
     }
 

@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -13,6 +14,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,13 +31,18 @@ import data.project.draft.DraftCar
 import data.project.draft.DraftState
 import data.project.draft.ParentLogs
 import data.project.draft.WriteTarget
+import domain.math.map.Map3d
 import domain.model.me7.Me7Checksum
+import domain.port.BinWriteOutcome
 import domain.port.DispatcherProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import replay.FakeFileChooser
 import support.TestCarFixture
+import support.GatedDispatchers
+import support.WorkGate
+import ui.screens.draft.FinishDraftDialog
 import support.onAllNodesWithTagExists
 import ui.theme.MxTTheme
 import java.io.File
@@ -474,6 +482,74 @@ class DraftBannerTest {
     }
 
     @Test
+    fun `changed maps are named and discard asks before returning to stock`() {
+        val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(root, "551m.bin"))
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(root, "551m.xdf"))
+        val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, openDraft = true)
+        val draft = requireNotNull(opened.draft)
+        val stock = requireNotNull(opened.r0Bin)
+        val before = stock.readBytes()
+        fun write(name: String, unit: String, value: Double) {
+            val definition = fixture.defs.first { it.tableName == name && it.zAxis.unit == unit }
+            assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(
+                definition, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(value)))
+            ))
+        }
+        fun ComposeUiTest.capture(name: String) {
+            val folder = System.getenv("MXT_SCREENSHOT_DIR")?.let(::File) ?: return
+            folder.mkdirs()
+            onAllNodes(isRoot()).fetchSemanticsNodes().indices.forEach { index ->
+                val image = onAllNodes(isRoot())[index].captureToImage().toAwtImage()
+                javax.imageio.ImageIO.write(image, "png", File(folder, "$name-$index.png"))
+            }
+        }
+
+        runDesktopComposeUiTest(width = 1207, height = 280) {
+            setContent { MxTTheme { fixture.ProvideKoin { DraftBanner() } } }
+            awaitTag("draft-banner")
+            assertFalse(onAllNodesWithTagExists("draft-changes"))
+            write("KRKTE", "ms/%", 0.0666)
+            awaitTag("draft-changes")
+            onNodeWithTag("draft-changes").assertTextContains("1 change").performClick()
+            onNodeWithText("KRKTE").assertExists()
+            onNodeWithTag("draft-discard").performClick()
+            onNodeWithTag("draft-discard-cancel").performClick()
+            assertTrue(draft.binFile.isFile)
+        }
+
+        write("TEMIN", "ms", 0.8)
+        for (width in listOf(1440, 1100)) for (dark in listOf(true, false)) {
+            runDesktopComposeUiTest(width = width - 233, height = 280) {
+                setContent { MxTTheme(darkTheme = dark) { fixture.ProvideKoin { DraftBanner() } } }
+                awaitTag("draft-changes")
+                onNodeWithTag("draft-changes").assertTextContains("2 changes")
+                assertBarFits(
+                    "changed draft, width $width, dark $dark", width - 233, definitionAtLeast = 0f,
+                    tags = listOf("draft-changes", "draft-context-bin", "draft-export", "draft-finish"),
+                )
+                val state = "${width}-${if (dark) "dark" else "light"}"
+                capture("draft-bar-$state")
+                onNodeWithTag("draft-changes").performClick()
+                onNodeWithText("KRKTE").assertExists()
+                onNodeWithText("TEMIN").assertExists()
+                capture("draft-changes-$state")
+                onNodeWithTag("draft-discard").performClick()
+                onNodeWithText("Discard Rev. 1?").assertExists()
+                capture("draft-discard-$state")
+                if (width == 1100 && !dark) {
+                    onNodeWithTag("draft-discard-confirm").performClick()
+                    awaitTag("draft-bar")
+                    assertFalse(draft.binFile.exists())
+                    assertContentEquals(before, stock.readBytes())
+                    assertEquals(stock, fixture.controller.openBinFlow.value)
+                } else {
+                    onNodeWithTag("draft-discard-cancel").performClick()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a definition picked in the bar before the first draft is the one the draft opens with`() = runComposeUiTest {
         val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
         val kp = File(root, "added-damos.kp").apply { File("example/me7/kp/8D0907551M-20190711.kp").copyTo(this) }
@@ -567,6 +643,38 @@ class DraftBannerTest {
             release.countDown()
             gatedFixture.close()
             executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `Finish is disabled until the checksum result can be shown`() {
+        val gate = WorkGate()
+        TestCarFixture(dispatchers = GatedDispatchers(gate, gateDefault = false)).use { checkedFixture ->
+            val source = File(checkedFixture.root, "stock.bin").apply { writeBytes(ByteArray(64)) }
+            val opened = checkedFixture.openCar(family = EcuPlatform.ME7, bin = source, openDraft = true)
+            val draftCar = requireNotNull(opened.draftCar)
+            try {
+                gate.hold()
+                runComposeUiTest {
+                    setContent {
+                        MxTTheme {
+                            checkedFixture.ProvideKoin {
+                                FinishDraftDialog(draftCar, onFinished = {}, onDismiss = {})
+                            }
+                        }
+                    }
+                    awaitTag("draft-finish-name")
+                    onNodeWithTag("draft-finish-name").performTextInput("Verified revision")
+                    onNodeWithTag("draft-finish-confirm").assertIsNotEnabled()
+                    assertFalse(onAllNodesWithTagExists("finish-checksum-status"))
+                    assertTrue(gate.heldCount > 0)
+                    gate.release()
+                    awaitTag("finish-checksum-status")
+                    onNodeWithTag("draft-finish-confirm").assertIsEnabled()
+                }
+            } finally {
+                gate.release()
+            }
         }
     }
 
