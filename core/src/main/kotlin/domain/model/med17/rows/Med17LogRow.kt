@@ -23,17 +23,14 @@ data class Med17LogRow(
     companion object {
         /**
          * The rows of a log as `Med17LogParser` gives it, one for each engine speed. A DS1 log samples these channels
-         * on some rows only, so each holds its last value until its next sample, and never from one file into the next.
+         * on some ticks only, so each holds its last value until its next sample, and never from one file into the next
+         * ([Med17RowChannels.HELD]). Columns built by hand, without the held ones, are held here row by row.
          */
         fun rows(log: Map<H, List<Double>>): List<Med17LogRow> {
             val fileIndex = log[H.SOURCE_FILE_INDEX_HEADER]?.takeIf { it.isNotEmpty() }
             fun held(header: H): List<Double> =
                 log[header]?.let { FuelTrimAnalyzer.sampleAndHold(it, fileIndex) }.orEmpty()
-            val columns = listOf(
-                H.MAP_SWITCH_HEADER, H.ETHANOL_CONTENT_HEADER, H.FUEL_BLEND_HEADER, H.IGNITION_BLEND_HEADER,
-                H.LOAD_BLEND_HEADER, H.INTAKE_CAM_FACTOR_HEADER, H.EXHAUST_CAM_FACTOR_HEADER, H.FLAP_FACTOR_HEADER,
-                H.VALVE_LIFT_STATE_HEADER
-            ).map(::held)
+            val columns = Med17RowChannels.HELD.map { (logged, ran) -> log[ran] ?: held(logged) }
             return List(log[H.RPM_COLUMN_HEADER].orEmpty().size) { row ->
                 val v = columns.map { it.getOrElse(row) { Double.NaN } }
                 Med17LogRow(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8])

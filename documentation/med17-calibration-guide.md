@@ -280,7 +280,7 @@ what Range wrote. With another number of breakpoints MxT refuses the write.
 | `fr_w` (or `frm_w`) | Short-term fuel trim |
 | `fra_w` | Long-term fuel trim |
 
-MxT's log reader also takes, row by row, the map switch (`mapswitch`), the ethanol content (`ethanolpercent`) and the fuel, ignition and load blends (`blendfuel`, `blendignition`, `blendload`). No page weighs samples by the blends or by the stock file's factors yet. A time column logged in milliseconds under `Time(s)` is read in seconds.
+MxT's log reader also takes, row by row, the map switch (`mapswitch`), the ethanol content (`ethanolpercent`) and the fuel, ignition and load blends (`blendfuel`, `blendignition`, `blendload`). A DS1 log samples them on some rows only, so each row takes the last value up to it; a cell that is not a number leaves the value unknown until the next one. No page weighs samples by the blends or by the stock file's factors yet. A time column logged in milliseconds under `Time(s)` is read in seconds.
 
 Log at a variety of RPM and load conditions — idle, cruise, part-throttle, light boost. The more operating points covered, the more complete the correction. Multiple log files can be loaded simultaneously.
 

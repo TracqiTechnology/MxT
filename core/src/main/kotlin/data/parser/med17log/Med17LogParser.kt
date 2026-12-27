@@ -5,6 +5,7 @@ import data.contract.Med17LogFileContract.Header as H
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
 import domain.model.fueltrim.FuelTrimAnalyzer
+import domain.model.med17.rows.Med17RowChannels
 import org.apache.commons.csv.CSVFormat
 import org.apache.commons.csv.CSVRecord
 import java.io.File
@@ -72,6 +73,9 @@ class Med17LogParser(
             H.FLAP_FACTOR_HEADER,
             H.VALVE_LIFT_STATE_HEADER
         )
+
+        /** Read as a row channel: a cell that is not a finite number is unknown and never costs the row. */
+        private val ROW_CHANNEL_HEADERS = Med17RowChannels.HELD.map { it.first }.toSet()
 
         /**
          * Bug #6: optional fuel-trim channels — additive idle adaptation
@@ -180,7 +184,7 @@ class Med17LogParser(
 
     /** The fuel and mix columns of [logs], file after file, for the same rows as `mergeAlignedLogs` keeps. */
     private fun pooledFuelAndMix(logs: List<Map<H, List<Double>>>): Map<H, List<Double>> =
-        (listOf(H.ETHANOL_CONTENT_HEADER) + ROW_MIX_HEADERS).associateWith { header ->
+        (listOf(H.ETHANOL_CONTENT_HEADER) + ROW_MIX_HEADERS + Med17RowChannels.HELD.map { it.second }).associateWith { header ->
             logs.flatMap { log ->
                 val rows = minOf(log[H.RPM_COLUMN_HEADER].orEmpty().size, log[H.ENGINE_LOAD_HEADER].orEmpty().size)
                 List(rows) { log[header]?.getOrNull(it) ?: Double.NaN }
@@ -246,6 +250,8 @@ class Med17LogParser(
         val timeColumn = map[H.TIME_STAMP_COLUMN_HEADER]
         val firstRow = timeColumn?.size ?: 0
         val rawTimes = mutableListOf<Double>()
+        // What each row channel reads at the tick being parsed. This file's own: nothing comes from an earlier one.
+        val rowValues = mutableMapOf<H, Double>()
 
         try {
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
@@ -327,6 +333,8 @@ class Med17LogParser(
                     // The Logger writes a units row and an alias row between the names and the first sample.
                     if (isLoggerExport && attemptedRows == 0 && rawTime.isNaN()) continue
                     rawTimes.add(rawTime)
+                    // Before the row is chosen: a channel sampled on a tick that is dropped still counts.
+                    takeRowChannels(record, rowValues)
 
                     // Parse data rows
                     attemptedRows++
@@ -340,6 +348,7 @@ class Med17LogParser(
                             LogType.PLSOL -> parsePlsolRow(record, map)
                         }
                         if (primaryRowCount(logType, map) > before) {
+                            for ((logged, ran) in Med17RowChannels.HELD) map[ran]?.add(rowValues[logged] ?: Double.NaN)
                             acceptedRows++
                         } else {
                             rejectedRows++
@@ -434,6 +443,16 @@ class Med17LogParser(
         map[H.RELATIVE_REQUESTED_PRESSURE_HEADER]!!.add(getOptionalDouble(record, H.RELATIVE_REQUESTED_PRESSURE_HEADER))
     }
 
+    /** A blank cell leaves a row channel as it was; one that is not a finite number leaves it unknown. */
+    private fun takeRowChannels(record: CSVRecord, values: MutableMap<H, Double>) {
+        for ((logged, _) in Med17RowChannels.HELD) {
+            val index = columnIndices[logged] ?: continue
+            if (index >= record.size()) continue
+            val cell = record.get(index).trim().removeSurrounding("\"").trim()
+            if (cell.isNotEmpty()) values[logged] = parseLogDouble(cell, currentDelimiter) ?: Double.NaN
+        }
+    }
+
     /** NaN where the log lacks the column or the cell is not a number: an optional channel never costs a row. */
     private fun getOptionalDouble(record: CSVRecord, header: Med17LogFileContract.Header): Double {
         val idx = columnIndices[header] ?: return Double.NaN
@@ -500,8 +519,8 @@ class Med17LogParser(
             ?: getDouble(record, H.STFT_COLUMN_HEADER)
         map[H.STFT_MIXED_COLUMN_HEADER]!!.add(stft ?: Double.NaN)
         map[H.REQUESTED_LAMBDA_HEADER]!!.add(getDouble(record, H.REQUESTED_LAMBDA_HEADER) ?: Double.NaN)
-        map[H.ETHANOL_CONTENT_HEADER]!!.add(getDouble(record, H.ETHANOL_CONTENT_HEADER) ?: Double.NaN)
-        map[H.MAP_SWITCH_HEADER]!!.add(getDouble(record, H.MAP_SWITCH_HEADER) ?: Double.NaN)
+        map[H.ETHANOL_CONTENT_HEADER]!!.add(getOptionalDouble(record, H.ETHANOL_CONTENT_HEADER))
+        map[H.MAP_SWITCH_HEADER]!!.add(getOptionalDouble(record, H.MAP_SWITCH_HEADER))
         map[H.FUEL_PRESSURE_DIRECT_HEADER]!!.add(getDouble(record, H.FUEL_PRESSURE_DIRECT_HEADER) ?: Double.NaN)
         map[H.FUEL_PRESSURE_PORT_HEADER]!!.add(getDouble(record, H.FUEL_PRESSURE_PORT_HEADER) ?: Double.NaN)
         for (header in ROW_MIX_HEADERS) {
@@ -600,7 +619,7 @@ class Med17LogParser(
                 }
             } else if (header in columnIndices) {
                 map[header]?.add(
-                    if (header in ROW_MIX_HEADERS) getOptionalDouble(record, header)
+                    if (header in ROW_CHANNEL_HEADERS) getOptionalDouble(record, header)
                     else getDouble(record, header) ?: Double.NaN
                 )
             }
@@ -704,14 +723,10 @@ class Med17LogParser(
             map[H.PFI_INJECTION_TIME_HEADER]?.add(pfiTime)
         }
         if (H.ETHANOL_CONTENT_HEADER in columnIndices) {
-            map[H.ETHANOL_CONTENT_HEADER]?.add(
-                getDouble(record, H.ETHANOL_CONTENT_HEADER) ?: Double.NaN
-            )
+            map[H.ETHANOL_CONTENT_HEADER]?.add(getOptionalDouble(record, H.ETHANOL_CONTENT_HEADER))
         }
         if (H.MAP_SWITCH_HEADER in columnIndices) {
-            map[H.MAP_SWITCH_HEADER]?.add(
-                getDouble(record, H.MAP_SWITCH_HEADER) ?: Double.NaN
-            )
+            map[H.MAP_SWITCH_HEADER]?.add(getOptionalDouble(record, H.MAP_SWITCH_HEADER))
         }
         if (H.REQUESTED_LAMBDA_HEADER in columnIndices) {
             map[H.REQUESTED_LAMBDA_HEADER]?.add(
@@ -968,6 +983,10 @@ class Med17LogParser(
                 map[H.INTAKE_TEMPERATURE_HEADER] = mutableListOf()
                 map[H.RPM_COLUMN_HEADER] = mutableListOf()
             }
+        }
+
+        if (logType == LogType.OPTIMIZER || logType == LogType.FUEL_TRIM || logType == LogType.PFI_SPLIT) {
+            for ((_, ran) in Med17RowChannels.HELD) map[ran] = mutableListOf()
         }
 
         return map

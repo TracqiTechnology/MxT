@@ -93,6 +93,16 @@ object Med17LogFileContract {
     const val SOURCE_FILE_INDEX_LABEL = "mxt_source_file"
     const val LTFT_FROM_LONGFT_LABEL = "mxt_ltft_longft1"
     const val RKA_LOGGED_LABEL = "mxt_rka_logged"
+    // What each row ran on: a row channel with every tick up to the row taken in, the dropped ones too.
+    const val ROW_MAP_SWITCH_LABEL = "mxt_row_mapswitch"
+    const val ROW_ETHANOL_LABEL = "mxt_row_ethanol"
+    const val ROW_FUEL_BLEND_LABEL = "mxt_row_blendfuel"
+    const val ROW_IGNITION_BLEND_LABEL = "mxt_row_blendignition"
+    const val ROW_LOAD_BLEND_LABEL = "mxt_row_blendload"
+    const val ROW_INTAKE_CAM_FACTOR_LABEL = "mxt_row_fwnwe"
+    const val ROW_EXHAUST_CAM_FACTOR_LABEL = "mxt_row_fwnwa"
+    const val ROW_FLAP_FACTOR_LABEL = "mxt_row_flb"
+    const val ROW_VALVE_LIFT_STATE_LABEL = "mxt_row_valvelift"
 
     enum class Header(val header: String, val title: String) {
         START_TIME_HEADER(START_TIME_LABEL, "Start Time"),
@@ -171,7 +181,16 @@ object Med17LogFileContract {
         // Derived channels (see labels above) — produced by merging, never parsed
         SOURCE_FILE_INDEX_HEADER(SOURCE_FILE_INDEX_LABEL, "Source File Index"),
         LTFT_FROM_LONGFT_HEADER(LTFT_FROM_LONGFT_LABEL, "LTFT From longft1_w"),
-        RKA_LOGGED_HEADER(RKA_LOGGED_LABEL, "rka_w Logged In Source File");
+        RKA_LOGGED_HEADER(RKA_LOGGED_LABEL, "rka_w Logged In Source File"),
+        ROW_MAP_SWITCH_HEADER(ROW_MAP_SWITCH_LABEL, "Row Map Switch"),
+        ROW_ETHANOL_HEADER(ROW_ETHANOL_LABEL, "Row Ethanol Content"),
+        ROW_FUEL_BLEND_HEADER(ROW_FUEL_BLEND_LABEL, "Row Fuel Blend"),
+        ROW_IGNITION_BLEND_HEADER(ROW_IGNITION_BLEND_LABEL, "Row Ignition Blend"),
+        ROW_LOAD_BLEND_HEADER(ROW_LOAD_BLEND_LABEL, "Row Load Blend"),
+        ROW_INTAKE_CAM_FACTOR_HEADER(ROW_INTAKE_CAM_FACTOR_LABEL, "Row Intake Cam Factor"),
+        ROW_EXHAUST_CAM_FACTOR_HEADER(ROW_EXHAUST_CAM_FACTOR_LABEL, "Row Exhaust Cam Factor"),
+        ROW_FLAP_FACTOR_HEADER(ROW_FLAP_FACTOR_LABEL, "Row Charge Motion Flap Factor"),
+        ROW_VALVE_LIFT_STATE_HEADER(ROW_VALVE_LIFT_STATE_LABEL, "Row Valve Lift State");
 
         /** The column name the contract ships with (immutable; per-car overrides live in [LogHeaderConfig]). */
         val defaultHeader: String get() = header

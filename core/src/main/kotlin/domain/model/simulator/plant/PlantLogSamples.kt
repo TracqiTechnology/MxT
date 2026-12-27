@@ -98,6 +98,11 @@ data class LoggedWotPull(
  * in a single pass with zero dependency on UI state or global parser singletons.
  */
 object PlantLogLoader {
+    /** The map switch, fuel and mix columns, under each name the DS1 reader takes them by. */
+    private val DS1_ROW_CHANNEL_KEYS = listOf(
+        "mapswitch", "ethanolpercent", "eth", "ethanol", "injsys_rateth", "blendfuel", "blendignition",
+        "blendload", "fwnwe", "fwnwa", "flb_w", "flb", "ign_bvlvlexnxtias"
+    )
 
     /**
      * Load all compatible log files for [platform] into a flat list of [EngineLogSample]s.
@@ -352,6 +357,8 @@ object PlantLogLoader {
                 // channel is populated on every row). Sample-and-hold each channel within its freshness window.
                 var lastVal = DoubleArray(0)
                 var lastTime = DoubleArray(0)
+                // For a row channel, a cell that is not a finite number ends the hold; a blank one does not.
+                var rowChannelCols: Set<Int> = emptySet()
 
                 for (rec in parser) {
                     if (colMap == null) {
@@ -392,6 +399,7 @@ object PlantLogLoader {
                             knockCols = kr
                             lastVal = DoubleArray(colCount) { Double.NaN }
                             lastTime = DoubleArray(colCount) { Double.NEGATIVE_INFINITY }
+                            rowChannelCols = DS1_ROW_CHANNEL_KEYS.mapNotNull { map[it] }.toSet()
                         }
                         continue
                     }
@@ -408,6 +416,8 @@ object PlantLogLoader {
                         if (v.isFinite()) {
                             lastVal[i] = v
                             lastTime[i] = time
+                        } else if (i in rowChannelCols && !rec.get(i).isBlankCell()) {
+                            lastVal[i] = Double.NaN
                         }
                     }
 
@@ -581,6 +591,8 @@ object PlantLogLoader {
         }
         return raw.trim().takeIf { it.isNotEmpty() }
     }
+
+    private fun String.isBlankCell(): Boolean = trim().removeSurrounding("\"").isBlank()
 
     private fun org.apache.commons.csv.CSVRecord.getOrNull(idx: Int): String? =
         if (idx in 0 until size()) get(idx) else null
