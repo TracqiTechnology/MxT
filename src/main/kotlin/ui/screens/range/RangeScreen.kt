@@ -20,13 +20,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -34,9 +30,6 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -381,7 +374,7 @@ private fun BreakpointsPlate(selected: RangeSelectionUi, revision: String, vm: R
                         testTagPrefix = "range-breakpoints-old$suffix",
                     )
                 }
-                BreakpointRow("Rescaled", keepsTabAfterClick = true) {
+                BreakpointRow("Rescaled") {
                     MapAxis(
                         data = arrayOf(rows.new.toTypedArray()),
                         editable = true,
@@ -396,41 +389,28 @@ private fun BreakpointsPlate(selected: RangeSelectionUi, revision: String, vm: R
 }
 
 @Composable
-private fun BreakpointRow(label: String, keepsTabAfterClick: Boolean = false, axis: @Composable () -> Unit) {
+private fun BreakpointRow(label: String, axis: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             label, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text3,
             modifier = Modifier.width(ROW_LABEL_COLUMN),
         )
-        TabMovesOn(Modifier.weight(1f), keepsTabAfterClick) { axis() }
+        Box(Modifier.weight(1f)) { axis() }
     }
 }
 
-/**
- * [MapAxis] and [MapTable] take every Tab to walk their cells, so focus that reaches one by keyboard would stay in it.
- * Here Tab moves on; with [keepsTabAfterClick], a table that was clicked keeps walking its cells.
- */
+/** [MapTable] takes every Tab to walk its cells, so focus that reaches it by keyboard would stay in it. Here Tab moves on. */
 @Composable
-private fun TabMovesOn(modifier: Modifier = Modifier, keepsTabAfterClick: Boolean = false, content: @Composable () -> Unit) {
+private fun TabMovesOn(content: @Composable () -> Unit) {
     val focus = LocalFocusManager.current
-    var clicked by remember { mutableStateOf(false) }
     Box(
-        modifier
-            .onFocusChanged { if (!it.hasFocus) clicked = false }
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) clicked = true
-                    }
-                }
+        Modifier.onPreviewKeyEvent { event ->
+            if (event.key != Key.Tab) return@onPreviewKeyEvent false
+            if (event.type == KeyEventType.KeyDown) {
+                focus.moveFocus(if (event.isShiftPressed) FocusDirection.Previous else FocusDirection.Next)
             }
-            .onPreviewKeyEvent { event ->
-                if (event.key != Key.Tab || (clicked && keepsTabAfterClick)) return@onPreviewKeyEvent false
-                if (event.type == KeyEventType.KeyDown) {
-                    focus.moveFocus(if (event.isShiftPressed) FocusDirection.Previous else FocusDirection.Next)
-                }
-                true
-            },
+            true
+        },
     ) { content() }
 }
 

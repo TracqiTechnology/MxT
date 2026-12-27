@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -86,6 +88,9 @@ fun MapAxis(
     var hasFocus by remember { mutableStateOf(false) }
     // A mark the keyboard made goes with the focus, so that only one row shows where the keyboard is.
     var markedByKeyboard by remember { mutableStateOf(false) }
+    // A row that was clicked walks its cells with Tab; one the keyboard came to lets Tab go past it.
+    var clickedIn by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
 
     val dataContentKey = data.map { it.toList() }
     LaunchedEffect(dataContentKey) {
@@ -184,17 +189,29 @@ fun MapAxis(
         editSelectsAll = selectAll
     }
 
-    /** Enter and the arrows on the row itself; false leaves the key to the open editor or to whatever is around. */
-    fun handleKey(key: Key): Boolean {
+    /** Tab walks the cells of a clicked row up to the last one, and otherwise leaves. An open editor commits first. */
+    fun handleTab(back: Boolean) {
+        val editing = editingRow >= 0
+        val walks = clickedIn && !back && selectedRow >= 0 &&
+            selectedRow * colCount + selectedCol < rowCount * colCount - 1
+        commitEdit(advanceSelection = walks)
+        // Back from the editor starts at the row, or it would stop there on its way out.
+        if (editing && (walks || back)) axisFocusRequester.requestFocus()
+        if (!walks) focusManager.moveFocus(if (back) FocusDirection.Previous else FocusDirection.Next)
+    }
+
+    /** The keys of the row itself; false leaves the key to the open editor or to whatever is around. */
+    fun handleKey(key: Key, shift: Boolean): Boolean {
         val editing = editingRow >= 0
         when (key) {
-            Key.Enter, Key.NumPadEnter, Key.Tab -> {
-                if (!editing && key != Key.Tab) {
+            Key.Tab -> handleTab(back = shift)
+            Key.Enter, Key.NumPadEnter -> {
+                if (!editing) {
                     if (editable && selectedRow >= 0) openEditor(selectedRow, selectedCol, selectAll = true)
                 } else {
-                    commitEdit(advanceSelection = key == Key.Tab)
+                    commitEdit()
                     // The editor goes with the commit; the keyboard stays on the row.
-                    if (editing) axisFocusRequester.requestFocus()
+                    axisFocusRequester.requestFocus()
                 }
             }
             Key.Escape -> {
@@ -232,6 +249,7 @@ fun MapAxis(
                 // Focus that comes by keyboard needs a cell to stand on.
                 .onFocusChanged {
                     hasFocus = it.hasFocus
+                    if (!it.hasFocus) clickedIn = false
                     if (it.isFocused && selectedRow < 0) {
                         selectedRow = 0
                         selectedCol = 0
@@ -249,7 +267,7 @@ fun MapAxis(
                                 true
                             }
                             meta && event.key == Key.V -> { handlePaste(); true }
-                            else -> handleKey(event.key)
+                            else -> handleKey(event.key, event.isShiftPressed)
                         }
                     } else false
                 }
@@ -298,6 +316,7 @@ fun MapAxis(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) {
+                            clickedIn = true
                             if (editable && selectedRow == r && selectedCol == c) {
                                 openEditor(r, c, selectAll = false)
                             } else {
