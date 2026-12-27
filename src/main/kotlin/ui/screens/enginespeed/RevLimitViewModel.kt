@@ -15,6 +15,7 @@ import domain.port.CalibrationState
 import domain.session.CarSession
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** The rules' plan beside the values each row shows: the proposed one, else the file's. */
 internal class RevLimitView(
@@ -101,7 +102,7 @@ internal class RevLimitViewModel(
             val at: Int = number
             number = car.revisions.firstOrNull { it.number == at }?.parent
             if (workspace.revisions.firstOrNull { it.number == at }?.hasOpenDefinition == false) continue
-            val found = withContext(session.dispatchers.io) { read(carId, at, definitions) }
+            val found = withContext(session.dispatchers.io) { read(carId, at, definitions, open) }
             val dwell = found?.firstOrNull()
             if (dwell == null || dwell.zAxis.isEmpty()) {
                 notes += "${revLabel(at)} could not be read"
@@ -117,8 +118,10 @@ internal class RevLimitViewModel(
         unreadable = notes
     }
 
-    private fun read(carId: String, revision: Int, definitions: List<TableDefinition>): List<Map3d>? {
-        val bin = session.calibration.findRevisionBin(carId, revision)?.takeIf { it.isFile } ?: return null
+    /** A file of another size than the open one, a cut-off copy say, reads as zeros and is no revision to go by. */
+    private fun read(carId: String, revision: Int, definitions: List<TableDefinition>, open: File?): List<Map3d>? {
+        val bin = session.calibration.findRevisionBin(carId, revision)
+            ?.takeIf { it.isFile && it.length() == open?.length() } ?: return null
         return session.calibration.readTablesFromBin(bin, definitions).getOrNull()?.map { it.second }
     }
 }
