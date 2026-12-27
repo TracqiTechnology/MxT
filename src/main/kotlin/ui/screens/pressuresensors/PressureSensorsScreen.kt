@@ -112,7 +112,7 @@ fun PressureSensorsScreen(onOpenSetup: () -> Unit) {
                     modifier = Modifier.testTag("pressure-sensors-write-band"),
                     what = what,
                     target = state.target,
-                    onWrite = viewModel::requestWrite,
+                    onWrite = { viewModel.requestWrite(state.target) },
                     enabled = state.canWrite && !state.busy,
                     reason = state.reason,
                     status = status,
