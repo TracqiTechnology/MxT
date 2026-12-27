@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.scrollBy
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -451,6 +452,14 @@ fun MapTable(
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .semantics {
+                        // The two scroll modifiers share a node. Expose one action for both axes.
+                        scrollBy { dx, dy ->
+                            val horizontal = horizontalScroll.dispatchRawDelta(dx)
+                            val vertical = verticalScroll.dispatchRawDelta(dy)
+                            horizontal != 0f || vertical != 0f
+                        }
+                    }
                     .horizontalScroll(horizontalScroll)
                     .verticalScroll(verticalScroll)
             ) {
