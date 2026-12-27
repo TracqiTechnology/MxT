@@ -22,6 +22,7 @@ import data.repository.StoreLogPlotterRepository
 import data.repository.StoreLoggerGateway
 import data.repository.StoreProjectWorkspaceRepository
 import data.repository.createStoreBinWriteGateway
+import ecu.registry.EcuModules
 import domain.port.A2lToolsGateway
 import domain.port.AppProjectRepository
 import domain.port.BinWriteGateway
@@ -224,7 +225,13 @@ fun mxTStoreAppModule(
     single<AppProjectRepository> { get<AppProjectController>() }
     single<DraftRepository> {
         val ctrl = get<AppProjectController>()
-        StoreDraftRepository(ctrl.draftService, ctrl.logStore, binWriteGatewayProvider = { get<BinWriteGateway>() })
+        StoreDraftRepository(
+            ctrl.draftService, ctrl.logStore, binWriteGatewayProvider = { get<BinWriteGateway>() },
+            pagesFor = { carId ->
+                ctrl.cars.value.firstOrNull { it.id == carId }
+                    ?.let { EcuModules.forPlatform(it.family).workflow.settingsPages }.orEmpty()
+            },
+        )
     }
     single<CarLogLibraryRepository> {
         StoreCarLogLibraryRepository(

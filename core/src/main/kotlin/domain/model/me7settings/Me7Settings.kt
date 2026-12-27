@@ -136,7 +136,8 @@ class SettingsSnapshot(
 object Me7Settings {
     private const val TWO_WORD = "NMAXOG"
     private const val DWELL = "KFTSRL"
-    private val CURVES = setOf("NLLM", "NFSM")
+    /** Curves over an axis that other maps read, which no settings page writes. */
+    val CURVES = setOf("NLLM", "NFSM")
 
     fun read(state: CalibrationState, page: SettingsPage): SettingsSnapshot {
         val tables = LinkedHashMap<String, SettingsTable>()

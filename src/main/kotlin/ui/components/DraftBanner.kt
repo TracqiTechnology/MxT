@@ -539,13 +539,13 @@ private fun OpenDraftBar(
 
     if (showDiscard) {
         val revision = revLabel(draft.number)
-        val mapCount = if (changes.size == 1) "1 changed map is" else "${changes.size} changed maps are"
+        val changeCount = if (changes.size == 1) "1 change is" else "${changes.size} changes are"
         AlertDialog(
             onDismissRequest = { if (!busy) showDiscard = false },
             shape = TqShapes.Plate,
             containerColor = tq.plate1,
             title = { Text("Discard $revision?", style = TqTheme.typography.titleMedium, color = tq.text) },
-            text = { Text("$mapCount removed. ${revLabel(draft.parent)} stays.", color = tq.text2) },
+            text = { Text("$changeCount removed. ${revLabel(draft.parent)} stays.", color = tq.text2) },
             confirmButton = {
                 TqPrimaryButton(
                     text = "Discard $revision",
