@@ -12,6 +12,9 @@ import data.profile.OptimizerConfig
 import data.profile.PlsolConfig
 import data.profile.PrimaryFuelingConfig
 import data.project.Car
+import data.project.CarHardware
+import data.project.withHardware
+import data.project.withoutCleared
 import domain.model.fueltrim.FuelTrimSettings
 import domain.port.CarSettingsRepository
 import domain.port.ClosedLoopFilterSettings
@@ -57,8 +60,10 @@ class StoreCarSettingsRepository(
         controller.openCar.value
     }
 
-    private fun currentProfile(): ConfigurationProfile =
-        currentCar()?.setup?.settings ?: ConfigurationProfile()
+    private fun currentProfile(): ConfigurationProfile = profileOf(currentCar())
+
+    private fun profileOf(car: Car?): ConfigurationProfile =
+        (car?.setup?.settings ?: ConfigurationProfile()).withHardware(car?.setup?.hardware ?: CarHardware())
 
     private val _profileVersion = MutableStateFlow(controller.profileVersion.value)
     override val profileVersion: StateFlow<Int> = _profileVersion.asStateFlow()
@@ -68,6 +73,12 @@ class StoreCarSettingsRepository(
 
     private val _feedForward = MutableStateFlow(currentCar()?.setup?.feedForward == true)
     override val feedForward: StateFlow<Boolean> = _feedForward.asStateFlow()
+
+    private val _hardware = MutableStateFlow(currentCar()?.setup?.hardware ?: CarHardware())
+    override val hardware: StateFlow<CarHardware> = _hardware.asStateFlow()
+
+    private val _mlhfmHousingByCurve = MutableStateFlow(currentCar()?.setup?.mlhfmHousingByCurve.orEmpty())
+    override val mlhfmHousingByCurve: StateFlow<Map<String, Double>> = _mlhfmHousingByCurve.asStateFlow()
 
     private val _wdkugdnLogHeaders = MutableStateFlow(readWdkugdnHeaders(currentProfile()))
     override val wdkugdnLogHeaders: StateFlow<WdkugdnLogHeaders> = _wdkugdnLogHeaders.asStateFlow()
@@ -112,7 +123,9 @@ class StoreCarSettingsRepository(
     }
 
     private fun refreshFromCar(car: Car?) {
-        val profile = car?.setup?.settings ?: ConfigurationProfile()
+        val profile = profileOf(car)
+        _hardware.value = car?.setup?.hardware ?: CarHardware()
+        _mlhfmHousingByCurve.value = car?.setup?.mlhfmHousingByCurve.orEmpty()
         _hack5120.value = car?.hack5120 ?: false
         _feedForward.value = car?.setup?.feedForward == true
         _wdkugdnLogHeaders.value = readWdkugdnHeaders(profile)
@@ -127,12 +140,35 @@ class StoreCarSettingsRepository(
         _optimizerSettings.value = readOptimizer(profile)
     }
 
-    private fun mutateSettings(transform: (ConfigurationProfile) -> ConfigurationProfile) {
-        val car = currentCar() ?: return
-        controller.updateCarSetup(car.id) { setup ->
+    /** The car as saved; null when there is none to save to. */
+    private fun mutateSettings(transform: (ConfigurationProfile) -> ConfigurationProfile): Car? {
+        val car = currentCar() ?: return null
+        return controller.updateCarSetup(car.id) { setup ->
             val base = setup.settings ?: ConfigurationProfile(name = car.name, ecuPlatform = car.family.name)
             setup.copy(settings = transform(base))
         }
+    }
+
+    override fun updateHardware(change: (CarHardware) -> CarHardware) {
+        val car = checkNotNull(currentCar()) { "No car is open" }
+        refreshFromCar(
+            controller.updateCarSetup(car.id) { setup ->
+                val next = change(setup.hardware).validated()
+                if (next == setup.hardware) return@updateCarSetup setup
+                val base = setup.settings ?: ProfileCatalog.normalizeSettingsFromProfile(
+                    ConfigurationProfile(name = car.name, ecuPlatform = car.family.name),
+                )
+                setup.copy(hardware = next, settings = base.withoutCleared(setup.hardware, next).withHardware(next))
+            }
+        )
+    }
+
+    override fun recordMlhfmHousing(curveKey: String, diameterMm: Double) {
+        require(diameterMm.isFinite() && diameterMm > 0.0) { "A housing diameter is a number above 0" }
+        val car = checkNotNull(currentCar()) { "No car is open" }
+        refreshFromCar(
+            controller.updateCarSetup(car.id) { it.copy(mlhfmHousingByCurve = it.mlhfmHousingByCurve + (curveKey to diameterMm)) }
+        )
     }
 
     override fun loadClosedLoopSettings(): ClosedLoopFilterSettings = readClosedLoop(currentProfile())
@@ -153,7 +189,7 @@ class StoreCarSettingsRepository(
 
     override fun loadOpenLoopSettings(): OpenLoopFilterSettings = readOpenLoop(currentProfile())
     override fun saveOpenLoopSettings(settings: OpenLoopFilterSettings) {
-        mutateSettings { p ->
+        val saved = mutateSettings { p ->
             p.copy(
                 openLoopFueling = OpenLoopFuelingConfig(
                     minThrottleAngle = settings.minThrottleAngle,
@@ -173,7 +209,8 @@ class StoreCarSettingsRepository(
                 )
             )
         }
-        _openLoopSettings.value = settings
+        // The car's hardware decides the injector size, whatever was passed.
+        _openLoopSettings.value = saved?.let { settings.copy(fuelInjectorSize = profileOf(it).openLoopFueling.fuelInjectorSize) } ?: settings
     }
 
     override fun loadFuelTrimSettings(): FuelTrimSettings = readFuelTrim(currentProfile())
@@ -236,7 +273,7 @@ class StoreCarSettingsRepository(
 
     override fun loadPrimaryFuelingSettings(): PrimaryFuelingSettings = readPrimaryFueling(currentProfile())
     override fun savePrimaryFuelingSettings(settings: PrimaryFuelingSettings) {
-        mutateSettings { p ->
+        val saved = mutateSettings { p ->
             p.copy(
                 primaryFueling = PrimaryFuelingConfig(
                     airDensity = settings.airDensity,
@@ -252,12 +289,12 @@ class StoreCarSettingsRepository(
                 )
             )
         }
-        _primaryFuelingSettings.value = settings
+        _primaryFuelingSettings.value = saved?.let { settings.copy(fuelInjectorSize = profileOf(it).primaryFueling.fuelInjectorSize) } ?: settings
     }
 
     override fun loadDualInjectionSettings(): DualInjectionSettings = readDualInjection(currentProfile())
     override fun saveDualInjectionSettings(settings: DualInjectionSettings) {
-        mutateSettings { p ->
+        val saved = mutateSettings { p ->
             p.copy(
                 dualInjection = DualInjectionConfig(
                     portInjectorFlowRateCcMin = settings.portInjectorFlowRateCcMin,
@@ -276,7 +313,13 @@ class StoreCarSettingsRepository(
                 )
             )
         }
-        _dualInjectionSettings.value = settings
+        _dualInjectionSettings.value = saved?.let {
+            val dual = profileOf(it).dualInjection
+            settings.copy(
+                portInjectorFlowRateCcMin = dual.portInjectorFlowRateCcMin,
+                directInjectorFlowRateCcMin = dual.directInjectorFlowRateCcMin,
+            )
+        } ?: settings
     }
 
     override fun loadOptimizerSettings(): OptimizerSettings = readOptimizer(currentProfile())

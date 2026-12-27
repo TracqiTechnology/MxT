@@ -27,6 +27,7 @@ import data.profile.MapDefinitionRef
 import data.project.Car
 import data.project.CarContext
 import data.project.CarDefinitions
+import data.project.CarHardware
 import data.project.CarSetup
 import data.project.Customer
 import data.project.DefinitionEntry
@@ -340,7 +341,27 @@ class FakeCarSettingsRepository(
     initialHack5120: Boolean = false,
     initialWdkugdnHeaders: WdkugdnLogHeaders = WdkugdnLogHeaders(),
     initialFeedForward: Boolean = false,
+    initialHardware: CarHardware = CarHardware(),
 ) : CarSettingsRepository {
+
+    private val _hardware = MutableStateFlow(initialHardware)
+    override val hardware: StateFlow<CarHardware> = _hardware.asStateFlow()
+    override fun updateHardware(change: (CarHardware) -> CarHardware) {
+        val next = change(_hardware.value).validated()
+        _hardware.value = next
+        next.injectorCcMin?.let { size ->
+            _primaryFuelingSettings.value = _primaryFuelingSettings.value.copy(fuelInjectorSize = size)
+            _openLoopSettings.value = _openLoopSettings.value.copy(fuelInjectorSize = size)
+        }
+        next.portCcMinAt3Bar?.let { _dualInjectionSettings.value = _dualInjectionSettings.value.copy(portInjectorFlowRateCcMin = it) }
+        next.directCcMinAt100Bar?.let { _dualInjectionSettings.value = _dualInjectionSettings.value.copy(directInjectorFlowRateCcMin = it) }
+    }
+
+    private val _mlhfmHousingByCurve = MutableStateFlow<Map<String, Double>>(emptyMap())
+    override val mlhfmHousingByCurve: StateFlow<Map<String, Double>> = _mlhfmHousingByCurve.asStateFlow()
+    override fun recordMlhfmHousing(curveKey: String, diameterMm: Double) {
+        _mlhfmHousingByCurve.value += curveKey to diameterMm
+    }
 
     private val _feedForward = MutableStateFlow(initialFeedForward)
     override val feedForward: StateFlow<Boolean> = _feedForward.asStateFlow()
