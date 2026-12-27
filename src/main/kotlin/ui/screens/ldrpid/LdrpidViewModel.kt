@@ -736,6 +736,9 @@ class LdrpidViewModel(
         val original = context.originals?.cut ?: return null
         val curve = state.proposal?.sweepCurve ?: return null
         val scale = context.pressureHpaPerUnit
+        if (!context.cutHpaPerUnit.isFinite()) {
+            error("Refusing to write '${current.symbol}'. Unknown pressure scale.")
+        }
         val axis = current.table.first.zAxis
         return OverboostCut.forRun(
             duty, curve.measuredOverAmbient(scale, runsOnly = true), curve.counts(runsOnly = true),
@@ -1241,12 +1244,35 @@ class LdrpidViewModel(
                 "psi" -> 68.9476
                 "bar" -> 1000.0
                 "kpa" -> 10.0
-                else -> if (source.hack5120 && (Hack5120Mode.linearSlope(cut?.first?.zAxis) ?: 20.0) < 15.0) 2.0 else 1.0
+                else -> if (!source.hack5120) 1.0 else when (val s = Hack5120Mode.linearSlope(cut?.first?.zAxis)) {
+                    null -> Double.NaN
+                    else -> when {
+                        kotlin.math.abs(s - 5.0) <= 0.1 -> 2.0
+                        kotlin.math.abs(s - 10.0) <= 0.1 -> 1.0
+                        else -> Double.NaN
+                    }
+                }
+            }
+            val cutPressureAxis = if (cut?.first?.xAxis?.unit.equals("rpm", ignoreCase = true)) {
+                cut?.first?.yAxis
+            } else cut?.first?.xAxis
+            val cutAxisScale = when (cutPressureAxis?.unit?.lowercase(Locale.ROOT)) {
+                "psi" -> 68.9476
+                "bar" -> 1000.0
+                "kpa" -> 10.0
+                else -> if (!source.hack5120) 1.0 else when (val s = Hack5120Mode.linearSlope(cutPressureAxis)) {
+                    null -> null
+                    else -> when {
+                        kotlin.math.abs(s - 10.0) <= 0.1 -> 2.0
+                        kotlin.math.abs(s - 20.0) <= 0.1 -> 1.0
+                        else -> null
+                    }
+                }
             }
             return FixedDutyContext(
                 maps, history, number, draft != null,
                 draft != null && read(draft.parent)?.maps?.kfldrl?.second != maps.kfldrl.second,
-                1.0 / pressureUnit, cutScale
+                1.0 / pressureUnit, cutScale, cutAxisScale
             )
         }
     }
