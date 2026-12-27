@@ -292,7 +292,7 @@ class UdsNativeLogger(
 
             val batchSize = if (totalCount >= 12 && knownValidDidAndLen != null) {
                 val (validDid, validLen) = knownValidDidAndLen!!
-                if (supportsPartialMultiDid0x22(session, validDid, validLen)) 3 else 1
+                detectPartialMultiDidBatchSize(session, validDid, validLen)
             } else {
                 1
             }
@@ -316,7 +316,7 @@ class UdsNativeLogger(
                         req[1 + idx * 2] = ((d shr 8) and 0xFF).toByte()
                         req[2 + idx * 2] = (d and 0xFF).toByte()
                     }
-                    val batchResp = session.sendRawUdsOrNull(req, timeoutMs = SCAN_BATCH_TIMEOUT_MS)
+                    val batchResp = session.sendRawUdsOrNull(req, timeoutMs = SCAN_SINGLE_TIMEOUT_MS)
                     if (batchResp != null) {
                         consecutiveTimeouts = 0
                         batchResp.size >= 3 &&
@@ -324,6 +324,9 @@ class UdsNativeLogger(
                             batchResp[1] == ProtocolConstants.UDS_READ_DATA_BY_ID &&
                             (batchResp[2].toInt() and 0xFF) == NegativeResponseCode.REQUEST_OUT_OF_RANGE.code
                     } else {
+                        // Allow any late in-flight batch reply to settle and drain RX before single-DID fallback
+                        delay(60)
+                        isotp.flushRx()
                         false
                     }
                 } else {
@@ -421,10 +424,11 @@ class UdsNativeLogger(
     }
 
     /**
-     * Verifies ISO 14229-1 §11.2.2 partial multi-DID `0x22` support by testing `[validDid, invalidDid]`
-     * and `[invalidDid, validDid]` in both orders against an explicitly confirmed `NRC 0x31` DID.
+     * Detects whether the ECU supports ISO 14229-1 §11.2.2 partial multi-DID `0x22` responses for
+     * 3-DID single-frame requests (or 2-DID requests, else 1) by testing every position of
+     * [validDid] alongside an explicitly confirmed `NRC 0x31` DID.
      */
-    private suspend fun supportsPartialMultiDid0x22(session: UdsSession, validDid: Int, validPayloadLen: Int): Boolean {
+    private suspend fun detectPartialMultiDidBatchSize(session: UdsSession, validDid: Int, validPayloadLen: Int): Int {
         val validHi = ((validDid shr 8) and 0xFF).toByte()
         val validLo = (validDid and 0xFF).toByte()
         var outOfRangeDid: Int? = null
@@ -437,7 +441,7 @@ class UdsNativeLogger(
                     (candidate and 0xFF).toByte(),
                 ),
                 timeoutMs = SCAN_SINGLE_TIMEOUT_MS,
-            ) ?: return false
+            ) ?: return 1
             if (
                 resp.size >= 3 &&
                 resp[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE &&
@@ -448,23 +452,25 @@ class UdsNativeLogger(
                 break
             }
         }
-        val inv = outOfRangeDid ?: return false
+        val inv = outOfRangeDid ?: return 1
         val invHi = ((inv shr 8) and 0xFF).toByte()
         val invLo = (inv and 0xFF).toByte()
 
-        val firstOrder = session.sendRawUdsOrNull(
-            byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, validHi, validLo, invHi, invLo),
-            timeoutMs = SCAN_SINGLE_TIMEOUT_MS,
-        ) ?: return false
-        if (firstOrder.size != 3 + validPayloadLen || firstOrder[0] != 0x62.toByte() || firstOrder[1] != validHi || firstOrder[2] != validLo) {
-            return false
+        suspend fun matchesSingleValid(req: ByteArray): Boolean {
+            val r = session.sendRawUdsOrNull(req, timeoutMs = SCAN_SINGLE_TIMEOUT_MS) ?: return false
+            return r.size == 3 + validPayloadLen && r[0] == 0x62.toByte() && r[1] == validHi && r[2] == validLo
         }
 
-        val secondOrder = session.sendRawUdsOrNull(
-            byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, invHi, invLo, validHi, validLo),
-            timeoutMs = SCAN_SINGLE_TIMEOUT_MS,
-        ) ?: return false
-        return secondOrder.size == 3 + validPayloadLen && secondOrder[0] == 0x62.toByte() && secondOrder[1] == validHi && secondOrder[2] == validLo
+        val threeDidOk =
+            matchesSingleValid(byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, validHi, validLo, invHi, invLo, invHi, invLo)) &&
+                matchesSingleValid(byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, invHi, invLo, validHi, validLo, invHi, invLo)) &&
+                matchesSingleValid(byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, invHi, invLo, invHi, invLo, validHi, validLo))
+        if (threeDidOk) return 3
+
+        val twoDidOk =
+            matchesSingleValid(byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, validHi, validLo, invHi, invLo)) &&
+                matchesSingleValid(byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, invHi, invLo, validHi, validLo))
+        return if (twoDidOk) 2 else 1
     }
 
     override suspend fun startLogging() {
@@ -1008,7 +1014,6 @@ class UdsNativeLogger(
          */
         internal const val SLCAN_FLOW_CONTROL_STMIN_MS = 5
         private const val OPTIONAL_PROBE_TIMEOUT_MS = 250L
-        private const val SCAN_BATCH_TIMEOUT_MS = 80L
         private const val SCAN_SINGLE_TIMEOUT_MS = 120L
         private const val MAX_CONSECUTIVE_SCAN_TIMEOUTS = 25
         private const val PROGRESS_REPORT_STEP = 256

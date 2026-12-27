@@ -12,6 +12,7 @@ interface SerialPortWrapper {
     fun write(data: ByteArray): Int
     fun setBreak()
     fun clearBreak()
+    fun flushInput() {}
     var baudRate: Int
     var dataBits: Int
     var stopBits: Int

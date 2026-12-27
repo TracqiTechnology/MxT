@@ -393,6 +393,7 @@ data class UdsDidScanResult(
     val outputFile: File? = null,
     val partNumber: String? = null,
     val swVersion: String? = null,
+    val cancelled: Boolean = false,
 )
 
 /** Result returned by [UdsNativeLogger.probeEcu] for the 1-click "Test Connection" button. */

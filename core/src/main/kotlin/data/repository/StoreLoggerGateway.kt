@@ -90,16 +90,24 @@ class StoreLoggerGateway(
         outputFile: File,
         onProgress: (UdsDidScanProgress) -> Unit,
     ): UdsDidScanResult {
-        val uds = activeLogger as? UdsNativeLogger
-        return if (uds != null) {
-            uds.scanDidsToCsv(config, outputFile = outputFile, onProgress = onProgress)
-        } else {
-            val tr: CanTransport = when (adapterType) {
-                CanAdapterType.SLCAN -> SlcanTransport(JSerialCommProvider())
-                CanAdapterType.PCAN -> PcanTransport()
+        if (activeLogger != null) {
+            val activeState = activeLogger.status.value
+            if (
+                activeState == data.logger.LoggerStatus.CONNECTING ||
+                activeState == data.logger.LoggerStatus.CONNECTED ||
+                activeState == data.logger.LoggerStatus.LOGGING
+            ) {
+                return UdsDidScanResult(
+                    success = false,
+                    summary = "Disconnect the active logger session before scanning UDS 0x22 DIDs.",
+                )
             }
-            UdsNativeLogger(tr, littleEndian = true).scanDidsToCsv(config, outputFile = outputFile, onProgress = onProgress)
         }
+        val tr: CanTransport = when (adapterType) {
+            CanAdapterType.SLCAN -> SlcanTransport(JSerialCommProvider())
+            CanAdapterType.PCAN -> PcanTransport()
+        }
+        return UdsNativeLogger(tr, littleEndian = true).scanDidsToCsv(config, outputFile = outputFile, onProgress = onProgress)
     }
 
     override fun parseEcuFile(file: File): EcuFile? =

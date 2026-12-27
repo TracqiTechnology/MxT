@@ -104,6 +104,11 @@ class SlcanTransport(
         }
     }
 
+    override fun flushRx() {
+        readBuffer.clear()
+        runCatching { port?.flushInput() }
+    }
+
     override fun close() {
         try {
             sendCommand("C")  // close CAN channel

@@ -1542,9 +1542,14 @@ class StandardUdsDidAndMed17Test {
             assertEquals(4, progresses.last().foundCount)
 
             // Confirm 3-DID single-frame batch probes (7-byte UDS [0x22, d0_hi, d0_lo, d1_hi, d1_lo, d2_hi, d2_lo]) ran
+            // AND empty chunks (e.g. 0x1009..0x100B) skipped individual 3-byte single-DID queries
             assertTrue(
                 sim.udsRequests.any { it.size == 7 && it[0] == 0x22.toByte() },
                 "ISO 14229-1 partial-response ECU must use 3-DID single-frame batch probes",
+            )
+            assertFalse(
+                sim.udsRequests.any { it.size == 3 && it[0] == 0x22.toByte() && it[1] == 0x10.toByte() && it[2] == 0x09.toByte() },
+                "All-0x31 3-DID batch [0x1009, 0x100A, 0x100B] must skip individual single-DID queries",
             )
 
             val lines = csvFile.readLines(Charsets.UTF_8)
@@ -1590,6 +1595,15 @@ class StandardUdsDidAndMed17Test {
             assertEquals("nmot_w", rpmEntry.knownSignal)
             assertEquals("720.0000", rpmEntry.knownValue)
             assertEquals("rpm", rpmEntry.knownUnit)
+
+            val partEntry = StandardUdsDids.buildDidScanEntry(0xF187, "4G0906014C ".toByteArray())
+            assertEquals("SparePartNumber", partEntry.knownSignal)
+            assertEquals("4G0906014C", partEntry.knownValue)
+            assertEquals("", partEntry.knownUnit)
+
+            val statusEntry = StandardUdsDids.buildDidScanEntry(0xF1DF, byteArrayOf(0x40))
+            assertEquals("FlashProgrammingStatus", statusEntry.knownSignal)
+            assertEquals("0x40", statusEntry.knownValue)
         } finally {
             tempDir.deleteRecursively()
         }
@@ -1822,7 +1836,11 @@ class StandardUdsDidAndMed17Test {
                 advanceUntilIdle()
                 assertFalse(vm.uiState.value.isScanningDids)
                 assertNull(vm.uiState.value.didScanProgress)
+                assertEquals(true, vm.uiState.value.didScanResult?.cancelled)
                 assertEquals("UDS 0x22 DID scan cancelled.", vm.uiState.value.didScanResult?.summary)
+                assertEquals(1, baseFake.didScanCalls.size)
+                assertEquals(outCsv, baseFake.didScanCalls[0].third)
+                assertEquals(0x7E0, baseFake.didScanCalls[0].second.canTxId)
 
                 // Run a second scan to completion
                 finishGate = CompletableDeferred()

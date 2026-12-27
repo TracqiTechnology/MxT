@@ -243,11 +243,12 @@ class PcanTransport(
         val deadline = System.currentTimeMillis() + clampedTimeoutMs
         // Avoid Windows's ~15.6 ms timer quantum on 1–2 ms CAN replies by fast-polling the native
         // PCAN USB driver briefly (~50 µs spacing up to 2.5 ms) before parking with delay(1).
-        val fastPollUntilNs = if (api is JnaPcanBackend) {
-            System.nanoTime() + minOf(FAST_POLL_WINDOW_NS, clampedTimeoutMs * 1_000_000L)
+        val fastPollWindowNs = if (api is JnaPcanBackend) {
+            minOf(FAST_POLL_WINDOW_NS, clampedTimeoutMs * 1_000_000L)
         } else {
             0L
         }
+        val startNs = System.nanoTime()
 
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -264,10 +265,11 @@ class PcanTransport(
                 }
                 status == PCAN_ERROR_QRCVEMPTY || isRecoverableBusWarning(status) -> {
                     if (System.currentTimeMillis() >= deadline) return null
-                    val nowNs = System.nanoTime()
-                    if (nowNs < fastPollUntilNs) {
-                        val pauseUntilNs = minOf(fastPollUntilNs, nowNs + FAST_POLL_STEP_NS)
-                        while (System.nanoTime() < pauseUntilNs) {
+                    val elapsedNs = System.nanoTime() - startNs
+                    if (fastPollWindowNs > 0L && elapsedNs < fastPollWindowNs) {
+                        val stepNs = minOf(fastPollWindowNs - elapsedNs, FAST_POLL_STEP_NS)
+                        val spinStartNs = System.nanoTime()
+                        while (System.nanoTime() - spinStartNs < stepNs) {
                             Thread.onSpinWait()
                         }
                     } else {
