@@ -12,6 +12,7 @@ import data.parser.bin.BinParser
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
+import data.project.CarDefinitions
 import data.project.ProjectStore
 import data.project.draft.Draft
 import data.project.draft.DraftService
@@ -123,6 +124,8 @@ class MxTAgentEngine(
     /** [tableDefs] on the axes [mapList] was read from, as in [domain.port.CalibrationState.definitionsInBin]. */
     internal val definitionsInBin: List<TableDefinition> get() = mapList.map { it.first }.ifEmpty { tableDefs }
     internal var excludedDefinitions: Set<TableDefinition> = emptySet()
+    /** The car definition [tableDefs] were read from, which is not always the car's current one. */
+    internal var loadedCarDefinitions: CarDefinitions? = null
     internal val carFamilies = CarAxisFamilies()
     /** As in [domain.port.CalibrationState.axisFamilies]. */
     internal var axisFamilies: AxisFamilies = AxisFamilies.NONE
@@ -352,6 +355,7 @@ class MxTAgentEngine(
         definitionFormat = null
         tableDefs = emptyList()
         excludedDefinitions = emptySet()
+        loadedCarDefinitions = null
         axisFamilies = AxisFamilies.NONE
         mapList = emptyList()
         loadedLogFiles.clear()

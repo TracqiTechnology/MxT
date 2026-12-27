@@ -271,6 +271,11 @@ class AxisFamiliesTest {
         // The primary's own values stay the caller's.
         assertEquals(ignition.map { it.toDouble() }, batch[0x1200])
         assertEquals(setOf(0x1100, 0x1220, 0x1240), plan.familyMaps.map { it.definition.zAxis.address }.toSet())
+        // The primary is written, not resampled: only its copies are listed under its title.
+        assertEquals(
+            listOf("FUEL a", "FUEL c", "IGN b (z 0x1220)", "IGN b (z 0x1240)"),
+            plan.listEntries.sorted(),
+        )
     }
 
     @Test

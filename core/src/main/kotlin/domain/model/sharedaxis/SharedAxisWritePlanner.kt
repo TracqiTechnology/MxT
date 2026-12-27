@@ -105,7 +105,7 @@ object SharedAxisWritePlanner {
         val (primaryDef, primaryMap) = primary
         val family = withFamilies(tableDefinitions, tables, listOf(primaryDef), families)
         val impacts = SharedAxisQuery.affectedTables(family.definitions, primaryDef, primaryMap, currentPrimary)
-        val entries = listEntries(impacts, family.tables)
+        val entries = listEntries(impacts, family.tables, written = setOf(primaryDef.tableName to primaryDef.zAxis.address))
         val buildBatch: () -> List<Pair<TableDefinition, Map3d>> = {
             val rawBatch = SharedAxisBatch.build(
                 primary, siblingPairs(impacts, family.tables), currentPrimary = currentPrimary,

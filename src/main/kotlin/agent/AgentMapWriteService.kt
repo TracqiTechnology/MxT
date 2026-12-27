@@ -281,7 +281,7 @@ internal object AgentMapWriteService {
             along = axisQuantities(engine),
             checkBatch = engine.binWriteGateway::checkBatch,
         )
-        val siblingNames = plan.impacts.flatMap { it.affectedTables }.distinct()
+        val siblingNames = plan.listEntries
         if (siblingNames.isNotEmpty() && !confirmSharedAxes) {
             return errorObj(
                 "Shared axis write affects siblings: ${siblingNames.joinToString()}. " +

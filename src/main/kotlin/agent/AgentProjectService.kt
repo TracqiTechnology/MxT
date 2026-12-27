@@ -567,6 +567,7 @@ internal object AgentProjectService {
             baseBin = baseBin,
             plat = plat,
             is5120 = is5120,
+            carDefs = carDefs,
         )
     }
 
@@ -580,6 +581,7 @@ internal object AgentProjectService {
         baseBin: File?,
         plat: EcuPlatform,
         is5120: Boolean,
+        carDefs: CarDefinitions? = null,
     ) {
         val bytes = binFile.readBytes()
         val visible = if (hidden.isEmpty()) defs else defs.filterNot { it in hidden }
@@ -594,6 +596,7 @@ internal object AgentProjectService {
             else defs.zip(InlineLayout.resolve(bytes, defs).definitions).filter { (own, _) -> own in hidden }.map { it.second }.toSet()
         engine.tableDefs = InlineLayout.onEcuAxes(bytes, visible)
         engine.mapList = parsed
+        engine.loadedCarDefinitions = carDefs
         readAxisFamilies(engine, bytes)
         engine.cachedPlant = null
         engine.cachedPlantKey = null
@@ -604,7 +607,10 @@ internal object AgentProjectService {
     private fun readAxisFamilies(engine: MxTAgentEngine, bytes: ByteArray) {
         val car = engine.activeCar()
         engine.axisFamilies = if (car == null) AxisFamilies.NONE
-            else engine.carFamilies.families(car, engine.mapList, engine.carFamilies.read(car, bytes))
+            else engine.carFamilies.families(
+                car, engine.mapList,
+                engine.carFamilies.read(car, bytes, engine.loadedCarDefinitions ?: car.definitions),
+            )
     }
 
     /** The 5120-hack mode set on [bin], a revision or the draft of car [carId], as the store has it now. */

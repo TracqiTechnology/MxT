@@ -40,13 +40,16 @@ class CarAxisFamilies {
     private val parsed = ConcurrentHashMap<List<FileStamp>, Result<List<TableDefinition>>>()
 
     fun stamps(car: Car): List<EntryStamp> =
-        otherEntries(car).map { EntryStamp(it.id, it.displayName, filesOf(it.definitions)) }
+        otherEntries(car, car.definitions).map { EntryStamp(it.id, it.displayName, filesOf(it.definitions)) }
 
-    /** Decodes every other definition of [car] from [bytes]. A definition that cannot be read is named, not thrown. */
-    fun read(car: Car, bytes: ByteArray): Library {
+    /**
+     * Decodes every definition of [car] but [loaded], the one the maps in use were read with, from [bytes]. A
+     * definition that cannot be read is named, not thrown.
+     */
+    fun read(car: Car, bytes: ByteArray, loaded: CarDefinitions = car.definitions): Library {
         val others = mutableListOf<DefinitionTables>()
         val unreadable = mutableListOf<LeftOutDefinition>()
-        for (entry in otherEntries(car)) {
+        for (entry in otherEntries(car, loaded)) {
             fun leaveOut(reason: String) {
                 unreadable += LeftOutDefinition(entry.id, entry.displayName, reason)
             }
@@ -91,8 +94,8 @@ class CarAxisFamilies {
         )
     }
 
-    private fun otherEntries(car: Car): List<DefinitionEntry> {
-        val inUse = car.definitions.normalized()
+    private fun otherEntries(car: Car, loaded: CarDefinitions): List<DefinitionEntry> {
+        val inUse = loaded.normalized()
         return car.effectiveLibrary()
             .filter { it.definitions.hasDefinitionSource && it.definitions.normalized() != inUse }
             .distinctBy { it.definitions.normalized() }
