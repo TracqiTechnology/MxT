@@ -1,7 +1,6 @@
 package ui.navigation
 
 import data.model.EcuPlatform
-import data.model.StabilityLevel
 import ecu.api.EcuWorkflowDescriptor.ToolsWorkflowId
 import ecu.registry.EcuModules
 
@@ -10,10 +9,9 @@ enum class ToolsTab(
     val workflowId: ToolsWorkflowId,
     /** Where "How to use" leads: the tool's section in this repository's README. */
     val guide: String,
-    val stability: StabilityLevel = StabilityLevel.ALPHA
 ) {
-    AXIS_RESCALER("Axis Rescaler", ToolsWorkflowId.AXIS_RESCALER, "README.md#axis-rescaler", stability = StabilityLevel.STABLE),
-    LIMIT_MAPS("Limit Maps", ToolsWorkflowId.LIMIT_MAPS, "documentation/me7-calibration-guide.md#limit-maps", stability = StabilityLevel.BETA),
+    AXIS_RESCALER("Axis Rescaler", ToolsWorkflowId.AXIS_RESCALER, "README.md#axis-rescaler"),
+    LIMIT_MAPS("Limit Maps", ToolsWorkflowId.LIMIT_MAPS, "documentation/me7-calibration-guide.md#limit-maps"),
     XDF_GENERATOR("A2L \u2192 XDF Generator", ToolsWorkflowId.XDF_GENERATOR, "README.md#a2l--xdf-generator");
 
     /** Platforms that expose this tool tab, derived from registered [ecu.api.EcuModule] workflows. */

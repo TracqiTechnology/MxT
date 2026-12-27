@@ -11,7 +11,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import data.model.StabilityLevel
 import data.project.draft.WriteTarget
 import di.rememberFuelingViewModel
 import domain.port.BinWriteOutcome
@@ -20,7 +19,6 @@ import ui.components.BinWriteStatus
 import ui.components.InfoTooltip
 import ui.components.OriginalAndCalculated
 import ui.components.PageWithWriteBand
-import ui.components.StabilityBadge
 import ui.components.WriteBand
 import ui.components.WriteStatusLine
 import ui.components.WriteTargetNote
@@ -105,11 +103,6 @@ fun FuelingScreen(viewModel: FuelingViewModel? = null) {
                 selected = safeTab,
                 onSelect = { selectedTab = it },
                 label = { tabTitles[it] },
-                trailing = { index ->
-                    if (tabTitles[index] == "FKKVS") {
-                        StabilityBadge(StabilityLevel.BETA, compact = true)
-                    }
-                },
                 optionTag = { index ->
                     when (index) {
                         0 -> if (state.usesFgat0) "fueling-tab-fgat0"

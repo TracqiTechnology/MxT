@@ -1,6 +1,6 @@
 # Motronic 3.8x-5.9x Tuning Workflow
 
-> **Status:** Alpha. Motronic is badged ALPHA in the app (`EcuPlatform.MOTRONIC`). Several tabs carry Motronic names but run ME7 maths. This guide says which, so you know what to trust.
+> Several tabs carry Motronic names but run ME7 maths. This guide says which, so you know what to trust.
 > **Scope:** Bosch Motronic 3.8x-5.9x on the VW/Audi 1.8T (AGU, AEB, APU, AJL). The bundled profile is *VW/Audi 1.8T AGU — Motronic 3.8.3*; the example is `example/motronic/06A906018CG.bin` with its XDF.
 > **Source of truth:** the MxT code. `CalibrationTab`, `ToolsTab` and `EcuPlatform` decide what Motronic shows; where this guide and the code disagree, the code is right and this guide is the bug.
 > **Related:** [README](../../README.md#how-motronic-35-works-me7s-predecessor) for the platform background, the [ME7 Calibration Guide](../../documentation/me7-calibration-guide.md) for the tools Motronic shares with ME7, and the [MED9 guide](../med9/med9-tuning-workflow.md).

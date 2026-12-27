@@ -1,7 +1,6 @@
 package ecu.med17
 
 import data.model.EcuPlatform
-import data.model.StabilityLevel
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.range.RangeSpec
@@ -19,7 +18,6 @@ import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val platform: EcuPlatform = EcuPlatform.MED17
-    override val stability: StabilityLevel = StabilityLevel.BETA
 
     override val nomenclature = EcuWorkflowDescriptor.Nomenclature(
         krkteLabel = "KRKATE",
