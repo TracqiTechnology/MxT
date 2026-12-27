@@ -1,0 +1,69 @@
+<!-- @dsCard group="Plotter" height=830 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>ChannelPicker</title></head>
+<body>
+<div id="root" class="mx-pad mx-stack" style="gap:28px;align-items:flex-start">
+  <section class="mx-plate is-signal mx-popover" role="dialog" aria-label="Pane 3, right axis" style="width:min(600px,100%)">
+    <div style="display:flex;align-items:center;gap:14px;padding:16px 18px 12px">
+      <div class="mx-grow"><div class="mx-plate-title" style="font-weight:700">Pane 3 · right axis</div><div class="mx-meta" style="font-size:12.5px;margin-top:2px">6 on this axis · showing 19 of 92</div></div>
+      <button class="mx-link">Clear axis</button><button class="mx-btn is-small">Done</button>
+    </div>
+    <div style="padding:0 18px 14px"><label class="mx-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="flex:none"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><input type="text" placeholder="Symbol, name, unit or category" aria-label="Filter channels"></label></div>
+    <div style="display:flex;border-top:1px solid var(--tq-line)">
+      <div style="flex:0 0 200px;box-sizing:border-box;padding:10px 8px;display:flex;flex-direction:column;gap:2px" id="cats">
+      <button class="mx-cat">All channels<small>92</small></button>
+      <button class="mx-cat">On this axis<small>6</small></button>
+      <button class="mx-cat">Dyno &amp; calculated<small>13</small></button>
+      <button class="mx-cat">Boost &amp; pressure<small>9</small></button>
+      <button class="mx-cat">Load &amp; airflow<small>9</small></button>
+      <button class="mx-cat">Fueling &amp; lambda<small>6</small></button>
+      <button class="mx-cat" aria-current="true">Ignition &amp; knock<small>19</small></button>
+      <button class="mx-cat">Torque &amp; interventions<small>8</small></button>
+      <button class="mx-cat">Engine, RPM &amp; speed<small>4</small></button>
+      <button class="mx-cat">Temperatures<small>5</small></button>
+      </div>
+      <div class="mx-grow" style="min-width:0;border-left:1px solid var(--tq-line)">
+        <div class="mx-ch-head"><span class="mx-kicker">Ignition &amp; knock</span><span class="mx-m mx-meta" style="font-size:11px">6 / 19</span><span class="mx-grow"></span><button class="mx-link">All</button><button class="mx-link">None</button></div>
+      <label class="mx-ch-row"><input type="checkbox" class="mx-check" checked><span><b>dwkrz_1–6</b><small>Ignition retard, 6 cylinders</small></span><svg width="56" height="16" viewBox="0 0 56 16" aria-hidden="true" style="flex:none"><polyline points="0,4 14,4 16,12 30,12 31,13 56,13" fill="none" stroke="var(--mxt-signal)" stroke-width="1.5" stroke-linejoin="round"/></svg><em>°KW</em></label>
+      <label class="mx-ch-row is-member"><input type="checkbox" class="mx-check" checked><span><b>dwkrz_1</b><small>Ignition retard cyl 5</small></span><svg width="56" height="16" viewBox="0 0 56 16" aria-hidden="true" style="flex:none"><polyline points="0,4 20,4 22,13 56,13" fill="none" stroke="var(--mxt-signal)" stroke-width="1.5" stroke-linejoin="round"/></svg><em>°KW</em></label>
+      <label class="mx-ch-row is-member"><input type="checkbox" class="mx-check" checked><span><b>dwkrz_2</b><small>Ignition retard cyl 3</small></span><svg width="56" height="16" viewBox="0 0 56 16" aria-hidden="true" style="flex:none"><polyline points="0,4 22,4 24,13 34,13 36,4 56,4" fill="none" stroke="var(--mxt-signal)" stroke-width="1.5" stroke-linejoin="round"/></svg><em>°KW</em></label>
+      <label class="mx-ch-row is-member"><input type="checkbox" class="mx-check" checked><span><b>dwkrz_3</b><small>Ignition retard cyl 2</small></span><svg width="56" height="16" viewBox="0 0 56 16" aria-hidden="true" style="flex:none"><polyline points="0,4 30,4 33,12 40,4 46,13 56,13" fill="none" stroke="var(--mxt-signal)" stroke-width="1.5" stroke-linejoin="round"/></svg><em>°KW</em></label>
+      <label class="mx-ch-row"><input type="checkbox" class="mx-check"><span><b>zwout</b><small>Ignition timing out</small></span><svg width="56" height="16" viewBox="0 0 56 16" aria-hidden="true" style="flex:none"><polyline points="0,10 12,6 30,5 34,12 44,11 56,9" fill="none" stroke="var(--mxt-signal)" stroke-width="1.5" stroke-linejoin="round"/></svg><em>P3 · left</em><em>°KW</em></label>
+      <label class="mx-ch-row"><input type="checkbox" class="mx-check"><span><b>wkrma</b><small>Mean knock retard</small></span><svg width="56" height="16" viewBox="0 0 56 16" aria-hidden="true" style="flex:none"><polyline points="0,4 26,4 30,10 56,11" fill="none" stroke="var(--mxt-signal)" stroke-width="1.5" stroke-linejoin="round"/></svg><em>°KW</em></label>
+      </div>
+    </div>
+  </section>
+  <button class="mx-pick" aria-expanded="true" style="font:500 13px var(--font-body);margin-bottom:-18px">Channels <small>14 of 110</small><svg class="mx-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+  <section class="mx-plate is-signal mx-popover" role="dialog" aria-label="Channels" style="width:min(540px,100%)">
+    <div style="padding:12px 12px 4px"><label class="mx-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="flex:none"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><input type="text" value="boost" aria-label="Filter channels"></label></div>
+    <div style="display:flex">
+      <div class="mx-grow" style="min-width:0;padding:8px">
+        <label class="mx-ch-row is-active" style="border-top:0;border-radius:12px"><input type="checkbox" class="mx-check"><span><b><span class="mx-hit">Boost</span> error</b><small>Actual minus requested</small></span><em>psi<br>→ P2 · left</em></label>
+        <label class="mx-ch-row" style="border-top:0"><input type="checkbox" class="mx-check" checked><span><b><span class="mx-hit">Boost</span> actual</b><small>pvdks_w above baro</small></span><em>psi<br>On P2 · left</em></label>
+        <label class="mx-ch-row" style="border-top:0"><input type="checkbox" class="mx-check" checked><span><b><span class="mx-hit">Boost</span> requested</b><small>plsol above baro</small></span><em>psi<br>On P2 · left</em></label>
+        <label class="mx-ch-row" style="border-top:0"><input type="checkbox" class="mx-check"><span><b>plsol_w</b><small><span class="mx-hit">Boost</span> pressure desired</small></span><em>mbar<br>→ P1 · right</em></label>
+      </div>
+      <div style="flex:0 0 176px;box-sizing:border-box;border-left:1px solid var(--tq-line);padding:12px;display:flex;flex-direction:column;gap:6px">
+        <div class="mx-kicker" style="margin-bottom:2px">Add to</div>
+        <button class="mx-slot" aria-pressed="true">Auto, by unit</button>
+        <div style="display:grid;grid-template-columns:20px minmax(0,1fr) minmax(0,1fr);gap:4px;align-items:center"><span class="mx-m mx-meta" style="font-size:10.5px;font-weight:700">P1</span><button class="mx-slot" aria-pressed="false" aria-label="Pane 1, left axis">whp +1</button><button class="mx-slot" aria-pressed="false" aria-label="Pane 1, right axis">Empty</button></div>
+        <div style="display:grid;grid-template-columns:20px minmax(0,1fr) minmax(0,1fr);gap:4px;align-items:center"><span class="mx-m mx-meta" style="font-size:10.5px;font-weight:700">P2</span><button class="mx-slot is-hint" aria-pressed="false" aria-label="Pane 2, left axis">psi</button><button class="mx-slot" aria-pressed="false" aria-label="Pane 2, right axis">%</button></div>
+        <div style="display:grid;grid-template-columns:20px minmax(0,1fr) minmax(0,1fr);gap:4px;align-items:center"><span class="mx-m mx-meta" style="font-size:10.5px;font-weight:700">P3</span><button class="mx-slot" aria-pressed="false" aria-label="Pane 3, left axis">°KW</button><button class="mx-slot" aria-pressed="false" aria-label="Pane 3, right axis">°KW</button></div>
+        <button class="mx-slot" aria-pressed="false">+ New pane</button>
+      </div>
+    </div>
+    <div class="mx-m mx-meta" style="display:flex;gap:16px;align-items:center;padding:8px 14px;border-top:1px solid var(--tq-line);font-size:11px"><span>↑↓ move</span><span>Enter adds or removes</span><span class="mx-grow"></span><button class="mx-link is-quiet">Esc closes</button></div>
+  </section>
+</div>
+<script>
+document.getElementById('cats').addEventListener('click', function (e) {
+  var b = e.target.closest('.mx-cat'); if (!b) return;
+  this.querySelectorAll('.mx-cat').forEach(function (o) { if (o === b) o.setAttribute('aria-current', 'true'); else o.removeAttribute('aria-current'); });
+});
+document.querySelectorAll('.mx-slot').forEach(function (b) {
+  b.addEventListener('click', function () { document.querySelectorAll('.mx-slot').forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)); }); });
+});
+</script>
+</body>
+</html>

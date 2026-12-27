@@ -1,0 +1,84 @@
+<!-- @dsCard group="Plotter" height=460 width=1000 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>PlotPane</title></head>
+<body>
+<div id="root" class="mx-pad">
+  <section class="mx-plate" aria-label="Chart" style="display:flex;flex-direction:column">
+    <div class="mx-knock"><span>Knock</span><svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Knock retard between 4,600 and 6,500 rpm" style="display:block;width:100%;height:12px"><path id="knock" stroke="var(--mxt-chart-knock)" stroke-width="2" fill="none" vector-effect="non-scaling-stroke"/></svg><span></span></div>
+    <section class="mx-pane" aria-label="Pane 1">
+      <div class="mx-pane-head">
+        <span class="mx-pane-n">P1</span>
+        <div class="mx-keys">
+          <span class="mx-key"><button class="mx-key-main"><svg width="18" height="8" viewBox="0 0 18 8" aria-hidden="true"><path d="M0 4H18" stroke="var(--chart-1)" stroke-width="2" fill="none"/></svg><b>Wheel power</b><span data-s="0">295.4</span><small>whp</small></button><button class="mx-key-x" aria-label="Remove Wheel power">×</button></span>
+          <span class="mx-key"><button class="mx-key-main"><svg width="18" height="8" viewBox="0 0 18 8" aria-hidden="true"><path d="M0 4H18" stroke="var(--chart-2)" stroke-width="2" stroke-dasharray="4 3" fill="none"/></svg><b>Wheel torque</b><span data-s="1">369.4</span><small>lb-ft</small></button><button class="mx-key-x" aria-label="Remove Wheel torque">×</button></span>
+          <button class="mx-add" aria-label="Add a channel to the left axis of pane 1">+</button>
+        </div>
+        <span class="mx-grow"></span>
+        <div class="mx-keys"><button class="mx-add" aria-label="Add a channel to the right axis of pane 1">+ Right axis</button></div>
+        <button class="mx-pane-x" aria-label="Remove pane 1">×</button>
+      </div>
+      <div class="mx-pane-body" style="height:140px">
+        <div class="mx-pane-ticks"><span style="top:0">500</span><span style="top:50%">250</span><span style="top:100%">0</span></div>
+        <div class="plot" style="position:relative;cursor:crosshair"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible"><path d="M0 0H1000M0 50H1000M0 100H1000" stroke="var(--chart-grid)" fill="none" vector-effect="non-scaling-stroke"/><path data-p="0" stroke="var(--chart-1)" stroke-width="2" fill="none" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path data-p="1" stroke="var(--chart-2)" stroke-width="2" stroke-dasharray="6 4" fill="none" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path class="cur" stroke="var(--tq-text-2)" stroke-width="1" fill="none" vector-effect="non-scaling-stroke"/></svg></div>
+        <div class="mx-pane-ticks is-right"></div>
+      </div>
+    </section>
+    <section class="mx-pane" aria-label="Pane 2">
+      <div class="mx-pane-head">
+        <span class="mx-pane-n">P2</span>
+        <div class="mx-keys">
+          <span class="mx-key"><button class="mx-key-main"><svg width="18" height="8" viewBox="0 0 18 8" aria-hidden="true"><path d="M0 4H18" stroke="var(--chart-3)" stroke-width="2" fill="none"/></svg><b>Boost actual</b><span data-s="2">18.9</span><small>psi</small></button><button class="mx-key-x" aria-label="Remove Boost actual">×</button></span>
+          <span class="mx-key"><button class="mx-key-main"><svg width="18" height="8" viewBox="0 0 18 8" aria-hidden="true"><path d="M0 4H18" stroke="var(--chart-4)" stroke-width="2" stroke-dasharray="4 3" fill="none"/></svg><b>Boost requested</b><span data-s="3">24.0</span><small>psi</small></button><button class="mx-key-x" aria-label="Remove Boost requested">×</button></span>
+          <button class="mx-add" aria-label="Add a channel to the left axis of pane 2">+</button>
+        </div>
+        <span class="mx-grow"></span>
+        <div class="mx-keys">
+          <button class="mx-add" aria-label="Add a channel to the right axis of pane 2">+</button>
+          <span class="mx-key"><button class="mx-key-main"><svg width="18" height="8" viewBox="0 0 18 8" aria-hidden="true"><path d="M0 4H18" stroke="var(--chart-6)" stroke-width="2" stroke-dasharray="1 4" stroke-linecap="round" fill="none"/></svg><b>ldtvm</b><span data-s="4">94.9</span><small>%</small></button><button class="mx-key-x" aria-label="Remove ldtvm">×</button></span>
+        </div>
+        <button class="mx-pane-x" aria-label="Remove pane 2">×</button>
+      </div>
+      <div class="mx-pane-body" style="height:140px">
+        <div class="mx-pane-ticks"><span style="top:0">40</span><span style="top:50%">20</span><span style="top:100%">0</span></div>
+        <div class="plot" style="position:relative;cursor:crosshair"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible"><path d="M0 0H1000M0 50H1000M0 100H1000" stroke="var(--chart-grid)" fill="none" vector-effect="non-scaling-stroke"/><path data-p="2" stroke="var(--chart-3)" stroke-width="2" fill="none" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path data-p="3" stroke="var(--chart-4)" stroke-width="2" stroke-dasharray="6 4" fill="none" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path data-p="4" stroke="var(--chart-6)" stroke-width="2" stroke-dasharray="1 4" stroke-linecap="round" fill="none" vector-effect="non-scaling-stroke"/><path class="cur" stroke="var(--tq-text-2)" stroke-width="1" fill="none" vector-effect="non-scaling-stroke"/></svg></div>
+        <div class="mx-pane-ticks is-right" style="color:var(--chart-6)"><span style="top:0">100</span><span style="top:50%">80</span><span style="top:100%">60</span></div>
+      </div>
+    </section>
+    <div class="mx-pane-body mx-m mx-meta" style="border-top:1px solid var(--tq-line);height:34px;align-items:center;font-size:10.5px">
+      <button class="mx-link is-quiet" style="padding-left:10px;text-align:left;font-size:11px">+ Pane</button>
+      <div style="position:relative;height:100%"><span style="position:absolute;left:8px;top:10px">1,500</span><span style="position:absolute;right:0;top:10px">6,500 rpm</span><span id="xat" style="position:absolute;top:7px;transform:translateX(-50%);padding:2px 8px;border-radius:999px;background:var(--tq-text);color:var(--tq-bg);font-weight:700"></span></div>
+      <span></span>
+    </div>
+  </section>
+</div>
+<script>
+// invented samples: one third-gear pull, 1,500 to 6,500 rpm
+var R0 = 1500, R1 = 6500, N = 101, S = [[], [], [], [], []], K = '';
+for (var i = 0; i < N; i++) {
+  var t = i / (N - 1), rpm = R0 + t * (R1 - R0), spool = 1 / (1 + Math.exp(-(rpm - 3300) / 380));
+  var tq = 120 + 330 * spool - 95 * Math.pow(Math.max(0, t - 0.62) / 0.38, 1.6) + 6 * Math.sin(i / 3.1);
+  S[0].push(tq * rpm / 5252); S[1].push(tq);
+  S[2].push(2 + 31 * spool - 3 * Math.max(0, t - 0.8) / 0.2 + 0.5 * Math.sin(i / 2.3)); S[3].push(Math.min(34, 4 + 34 * (1 / (1 + Math.exp(-(rpm - 3000) / 330)))));
+  S[4].push(t < 0.42 ? 95 : 95 - 22 * Math.min(1, (t - 0.42) / 0.12) + 14 * Math.max(0, t - 0.6) + 2.5 * Math.sin(i / 1.7));
+  if (t > 0.62 && MxT.hash(i, 1, 9) > 0.45) K += 'M' + (t * 1000).toFixed(0) + ' 0V100';
+}
+var DOM = [[0, 500], [0, 500], [0, 40], [0, 40], [60, 100]];
+document.getElementById('knock').setAttribute('d', K);
+document.querySelectorAll('[data-p]').forEach(function (p) {
+  var k = +p.getAttribute('data-p');
+  p.setAttribute('d', MxT.linePath(S[k].map(function (v, i) { return [i, v]; }), { x: 0, y: 0, w: 1000, h: 100 }, { x0: 0, x1: N - 1, y0: DOM[k][0], y1: DOM[k][1] }));
+});
+function at(t) {
+  var i = Math.round(Math.max(0, Math.min(1, t)) * (N - 1)), x = i / (N - 1) * 1000;
+  document.querySelectorAll('.cur').forEach(function (c) { c.setAttribute('d', 'M' + x + ' 0V100'); });
+  document.querySelectorAll('[data-s]').forEach(function (s) { s.textContent = S[+s.getAttribute('data-s')][i].toFixed(1); });
+  var p = document.getElementById('xat'); p.style.left = (x / 10) + '%'; p.textContent = Math.round(R0 + i / (N - 1) * (R1 - R0)).toLocaleString('en-US') + ' rpm';
+}
+document.querySelectorAll('.plot').forEach(function (d) {
+  d.addEventListener('mousemove', function (e) { var b = d.getBoundingClientRect(); at((e.clientX - b.left) / b.width); });
+});
+at(0.56);
+</script>
+</body>
+</html>
