@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.logger.MockLoggerProcess
 import data.model.EcuPlatform
-import data.model.StabilityLevel
 import data.parser.xdf.SharedAxisQuery
 import data.preferences.InMemoryUiPreferencesStore
 import data.profile.ProfileCatalog
@@ -66,7 +65,6 @@ import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.EncodedImageFormat
 import org.koin.core.KoinApplication
 import org.koin.dsl.module
-import ui.components.AlphaBetaDisclaimer
 import ui.components.BinWriteStatus
 import ui.components.BoundedWriteStatusLine
 import ui.components.EulaDialog
@@ -74,7 +72,6 @@ import ui.components.FileChooser
 import ui.components.LocalFileChooser
 import ui.components.MapPickerDialog
 import ui.components.SharedAxisConfirmationText
-import ui.components.StabilityBadge
 import ui.components.WriteStatusLine
 import ui.components.tq.ChipKind
 import ui.components.tq.Kicker
@@ -714,8 +711,9 @@ private fun captureMe7Documentation() {
             }
         }
 
-    // Intake Temp (Beta): the boost chart, loads/limits, and the four map panels
+    // Intake Temp: the boost chart, loads/limits, and the four map panels
     captureScreenWithLogData("me7_intake_temp.png") { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
+    captureMe7Kftarx()
     captureInteractive(
         filename = "me7_intake_temp_limits.png",
         waitMs = 3500,
@@ -727,7 +725,7 @@ private fun captureMe7Documentation() {
         AppBehindDialog(CalibrationStepId.INTAKE_TEMP)
     }
 
-    // MAP Sensor, and Tools -> Limit Maps (Beta)
+    // MAP Sensor, and Tools -> Limit Maps
     captureScreen("me7_limits_and_map.png") { AppBehindDialog(CalibrationStepId.MAP_SENSOR) }
     captureScreen("tools/limit_maps.png") {
         MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.LIMIT_MAPS) })
@@ -920,7 +918,6 @@ private fun captureMe7TestSuite() {
     awaitKfurlTables(1)
 
     captureScreen("dialogs/eula.png") { EulaDialog(onAccept = {}, onDecline = {}) }
-    captureScreen("dialogs/alpha_beta_disclaimer.png") { AlphaBetaDisclaimer(onAccept = {}, onStickToME7 = {}) }
     captureTestDialogs()
     captureScreen("components/gallery.png", width = 1180, height = 1180) { ComponentGallery() }
 
@@ -1297,6 +1294,23 @@ private fun tap(scene: ImageComposeScene, x: Float, y: Float, frame: IntArray) {
     scene.sendPointerEvent(PointerEventType.Release, at)
     repeat(12) { scene.render((frame[0]++) * 16_000_000L); Thread.sleep(16) }
 }
+
+private fun captureMe7Kftarx() = captureInteractive(
+    filename = "me7_intake_temp_kftarx.png",
+    readyTags = setOf("iat-KFTARX-original-root", "iat-KFTARX-calculated-root"),
+    interact = { scene, frame ->
+        val panel = scene.taggedNodes().getValue("iat-panel-KFTARX")
+        val viewport = generateSequence(panel.parent) { it.parent }
+            .first { it.config.getOrNull(SemanticsActions.ScrollBy) != null }
+        val scroll = checkNotNull(viewport.config[SemanticsActions.ScrollBy].action)
+        check(scroll(0f, panel.positionInRoot.y - viewport.positionInRoot.y))
+        check(waitFor(timeoutMs = 5000) {
+            scene.render((frame[0]++) * 16_000_000L)
+            val bounds = scene.taggedNodes().getValue("iat-panel-KFTARX").boundsInRoot
+            bounds.height > 0f && bounds.top < viewport.boundsInRoot.top + 32f
+        }) { "KFTARX panel did not scroll into view" }
+    },
+) { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
 
 /** Renders [content], waits for [readyTags] or [waitMs], runs [interact], settles, and writes [filename]. */
 private fun captureInteractive(
@@ -1933,12 +1947,6 @@ private fun captureTestDialogs() {
                 BinWriteStatus.Error(defs.take(12).joinToString("; ") { "cell in ${it.tableName} is above its maximum" }),
                 maxHeight = 80.dp
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                StabilityBadge(StabilityLevel.BETA)
-                StabilityBadge(StabilityLevel.ALPHA)
-                StabilityBadge(StabilityLevel.BETA, compact = true)
-                StabilityBadge(StabilityLevel.ALPHA, compact = true)
-            }
         }
     }
 }

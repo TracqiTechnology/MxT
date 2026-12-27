@@ -64,7 +64,6 @@ import ui.components.tq.TqTableRowDivider
 import ui.navigation.NavigationState
 import ui.screens.projects.AddCustomerDialog
 import ui.screens.projects.ImportBinDialog
-import ui.screens.projects.TierChip
 import ui.screens.projects.definitionsFromFile
 import ui.theme.TqTheme
 import java.awt.KeyboardFocusManager
@@ -465,20 +464,14 @@ private fun CarSetupPlate(
         }
 
         SetupKeyValueRow(label = "Workflow") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = platform.displayName,
-                    style = type.monoNumbers,
-                    color = colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                TierChip(platform)
-            }
+            Text(
+                text = platform.displayName,
+                modifier = Modifier.align(Alignment.CenterEnd),
+                style = type.monoNumbers,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
         if (state.hasOpenCar) {

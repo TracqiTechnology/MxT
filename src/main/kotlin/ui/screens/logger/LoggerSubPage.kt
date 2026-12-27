@@ -1,7 +1,5 @@
 package ui.screens.logger
 
-import ui.components.StabilityBadge
-import data.model.StabilityLevel
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
@@ -32,7 +30,6 @@ internal fun VariablesSubPageHeader(title: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         TqQuietLink("‹ Variables", onBack, Modifier.testTag("variables-back"))
         Text(title, style = TqTheme.typography.titleLarge, color = TqTheme.colors.text)
-        StabilityBadge(StabilityLevel.ALPHA, compact = true)
     }
 }
 

@@ -13,7 +13,6 @@ package data.model
 enum class EcuPlatform(
     val displayName: String,
     val shortName: String,
-    val stability: StabilityLevel = StabilityLevel.STABLE,
     /** Address width in bytes: 2 for C166/C167 (16-bit DPP offset), 4 for TriCore/PowerPC (32-bit absolute). */
     val addressWidth: Int = 2,
     /** Start of RAM address range (inclusive). */
@@ -30,7 +29,6 @@ enum class EcuPlatform(
     MOTRONIC(
         displayName = "Motronic 3.8x-5.9x",
         shortName = "M3/5",
-        stability = StabilityLevel.ALPHA,
         addressWidth = 2,
         ramRangeStart = 0x380000L,
         ramRangeEnd = 0x3FFFFFL,
@@ -40,7 +38,6 @@ enum class EcuPlatform(
     ME7(
         displayName = "ME7 (Bosch ME7.x)",
         shortName = "ME7",
-        stability = StabilityLevel.STABLE,
         addressWidth = 2,
         ramRangeStart = 0x380000L,
         ramRangeEnd = 0x3FFFFFL,
@@ -50,7 +47,6 @@ enum class EcuPlatform(
     MED9(
         displayName = "MED9 (Bosch MED9.x)",
         shortName = "MED9",
-        stability = StabilityLevel.ALPHA,
         addressWidth = 4,
         // MPC562 PowerPC 32-bit Big-Endian, 2 MB flat ROM dump (offsets 0x0–0x1FFFFF).
         // RAM is accessed at virtual addresses 0x7F0000–0x7FFFFF (KWP2000/CCP view).
@@ -65,7 +61,6 @@ enum class EcuPlatform(
     MED17(
         displayName = "MED17 (Bosch MED17.x)",
         shortName = "MED17",
-        stability = StabilityLevel.BETA,
         addressWidth = 4,
         ramRangeStart = 0xD0000000L,
         ramRangeEnd = 0xD00FFFFFL,

@@ -3,8 +3,7 @@ package data.preferences
 import java.util.prefs.Preferences
 
 /**
- * App-wide (non-car) UI preferences: EULA acceptance, Alpha/Beta disclaimer acknowledgment,
- * and file-chooser last directories.
+ * App-wide (non-car) UI preferences: EULA acceptance and file-chooser last directories.
  *
  * This is the ONLY runtime `java.util.prefs` touchpoint retained in MxT. All per-car calibration
  * files, map assignments, numeric settings, and log headers live exclusively in `ProjectStore`
@@ -12,7 +11,6 @@ import java.util.prefs.Preferences
  */
 interface UiPreferencesStore {
     var eulaAccepted: Boolean
-    var disclaimerAccepted: Boolean
 
     fun lastDirectory(pickerId: String): String
     fun setLastDirectory(pickerId: String, directory: String)
@@ -40,8 +38,8 @@ object PickerIds {
 /**
  * JVM [Preferences]-backed implementation of [UiPreferencesStore].
  *
- * On first read of EULA / disclaimer flags, checks legacy v1/v2 preference nodes read-only so
- * upgrading desktop users are not re-prompted for already-accepted legal dialogs.
+ * On first read of the EULA flag, checks legacy v1/v2 preferences read-only so
+ * upgrading desktop users are not re-prompted for an already-accepted license agreement.
  */
 class AppUiPreferences(
     private val node: Preferences = Preferences.userRoot().node("com/tracqi/mxt/ui"),
@@ -51,7 +49,6 @@ class AppUiPreferences(
 
     companion object {
         private const val EULA_KEY = "eula_accepted"
-        private const val DISCLAIMER_KEY = "alpha_beta_disclaimer_accepted"
         private const val DIR_PREFIX = "last_dir_"
     }
 
@@ -67,20 +64,6 @@ class AppUiPreferences(
         }
         set(value) {
             node.putBoolean(EULA_KEY, value)
-        }
-
-    override var disclaimerAccepted: Boolean
-        get() {
-            if (node.getBoolean(DISCLAIMER_KEY, false)) return true
-            val legacy = runCatching {
-                legacyRoot?.takeIf { it.nodeExists("disclaimer") }
-                    ?.node("disclaimer")?.getBoolean("alpha_beta_disclaimer_accepted", false) ?: false
-            }.getOrDefault(false)
-            if (legacy) node.putBoolean(DISCLAIMER_KEY, true)
-            return legacy
-        }
-        set(value) {
-            node.putBoolean(DISCLAIMER_KEY, value)
         }
 
     override fun lastDirectory(pickerId: String): String {
@@ -142,7 +125,6 @@ class AppUiPreferences(
 /** Pure in-memory [UiPreferencesStore] for isolated tests and headless runs. */
 class InMemoryUiPreferencesStore(
     override var eulaAccepted: Boolean = true,
-    override var disclaimerAccepted: Boolean = true,
 ) : UiPreferencesStore {
     private val dirs = mutableMapOf<String, String>()
 
