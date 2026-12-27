@@ -178,6 +178,7 @@ class LoggerViewModel(
     private var cfgParseJob: Job? = null
     private var probeJob: Job? = null
     private var didScanJob: Job? = null
+    private var didScanOutputFile: File? = null
     private var didScanGeneration: Long = 0L
 
     init {
@@ -860,6 +861,7 @@ class LoggerViewModel(
             active = activeLoggerRef
             priorHardwareJob = didScanJob ?: probeJob
             scanToken = ++didScanGeneration
+            didScanOutputFile = outputFile
             _uiState.update {
                 it.copy(
                     isScanningDids = true,
@@ -898,20 +900,25 @@ class LoggerViewModel(
                     }
                 }
             } catch (e: CancellationException) {
+                val partialFile = outputFile.takeIf { it.isFile && it.length() > 0L }
                 synchronized(stateLock) {
                     if (didScanGeneration == scanToken) {
                         didScanJob = null
+                        didScanOutputFile = null
                         if (_uiState.value.isScanningDids) {
                             _uiState.update {
                                 it.copy(
                                     isScanningDids = false,
                                     didScanProgress = null,
-                                    didScanResult = UdsDidScanResult(
-                                        success = false,
-                                        summary = "UDS 0x22 DID scan cancelled.",
-                                        cancelled = true,
-                                    ),
+                                    didScanResult = cancelledDidScanResult(partialFile),
                                 )
+                            }
+                        }
+                    } else if (didScanGeneration == scanToken + 1L && !_uiState.value.isScanningDids) {
+                        didScanJob = null
+                        if (partialFile != null && _uiState.value.didScanResult?.cancelled == true && _uiState.value.didScanResult?.outputFile == null) {
+                            _uiState.update {
+                                it.copy(didScanResult = cancelledDidScanResult(partialFile))
                             }
                         }
                     }
@@ -926,6 +933,7 @@ class LoggerViewModel(
             synchronized(stateLock) {
                 if (didScanGeneration == scanToken) {
                     didScanJob = null
+                    didScanOutputFile = null
                     _uiState.update {
                         it.copy(
                             isScanningDids = false,
@@ -945,25 +953,41 @@ class LoggerViewModel(
 
     fun cancelDidScan() {
         val jobToCancel: Job?
+        val targetFile: File?
         synchronized(stateLock) {
             didScanGeneration++
             jobToCancel = didScanJob
+            targetFile = didScanOutputFile
+            didScanOutputFile = null
             if (_uiState.value.isScanningDids) {
+                val partialFile = targetFile?.takeIf { it.isFile && it.length() > 0L }
                 _uiState.update {
                     it.copy(
                         isScanningDids = false,
                         didScanProgress = null,
-                        didScanResult = UdsDidScanResult(
-                            success = false,
-                            summary = "UDS 0x22 DID scan cancelled.",
-                            cancelled = true,
-                        ),
+                        didScanResult = cancelledDidScanResult(partialFile),
                     )
                 }
             }
         }
         jobToCancel?.cancel()
     }
+
+    private fun cancelledDidScanResult(partialFile: File?): UdsDidScanResult =
+        if (partialFile != null) {
+            UdsDidScanResult(
+                success = false,
+                summary = "UDS 0x22 DID scan cancelled (partial snapshot saved to ${partialFile.name}).",
+                outputFile = partialFile,
+                cancelled = true,
+            )
+        } else {
+            UdsDidScanResult(
+                success = false,
+                summary = "UDS 0x22 DID scan cancelled.",
+                cancelled = true,
+            )
+        }
 
     fun connect() {
         val snapshot: LoggerUiState

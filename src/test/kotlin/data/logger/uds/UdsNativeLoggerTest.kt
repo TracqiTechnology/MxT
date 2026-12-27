@@ -1398,6 +1398,8 @@ class StandardUdsDidAndMed17Test {
         private val didPayloads: Map<Int, ByteArray>,
         private val securityGatedDids: Set<Int> = emptySet(),
         private val allowPartialMultiDid: Boolean = true,
+        private val singleOnlyDids: Set<Int> = emptySet(),
+        private val goSilentAtOrAfterDid: Int? = null,
     ) : CanTransport {
         private val rxQueue = ArrayDeque<CanFrame>()
         private var pendingMultiFrame: ByteArray? = null
@@ -1454,6 +1456,12 @@ class StandardUdsDidAndMed17Test {
                     var matched = 0
                     for (i in 0 until didCount) {
                         val did = ((req[1 + i * 2].toInt() and 0xFF) shl 8) or (req[2 + i * 2].toInt() and 0xFF)
+                        if (goSilentAtOrAfterDid != null && did >= goSilentAtOrAfterDid && did < 0xF100) {
+                            return null
+                        }
+                        if (didCount > 1 && did in singleOnlyDids) {
+                            return byteArrayOf(0x7F, 0x22, 0x31)
+                        }
                         if (did in securityGatedDids) {
                             return byteArrayOf(0x7F, 0x22, 0x33)
                         }
@@ -1604,6 +1612,158 @@ class StandardUdsDidAndMed17Test {
             val statusEntry = StandardUdsDids.buildDidScanEntry(0xF1DF, byteArrayOf(0x40))
             assertEquals("FlashProgrammingStatus", statusEntry.knownSignal)
             assertEquals("0x40", statusEntry.knownValue)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `StandardUdsDids decodes firmware-verified VAG MED17 0x22 tuning channels and isolates non-0xF4xx DIDs from OBD Mode 01`() = runBlocking {
+        assertEquals(StandardUdsDids.ALL.size, StandardUdsDids.BY_DID.size, "Every StandardUdsDid must have a unique DID")
+        assertEquals(StandardUdsDids.ALL.size, StandardUdsDids.BY_NAME.size, "Every StandardUdsDid must have a unique canonical name")
+
+        // Per-cylinder knock retard 1..8: 0x10E2..0x10E9 (signed 8-bit * 0.75 deg)
+        assertEquals(-3.0, StandardUdsDids.BY_DID.getValue(0x10E2).decode(byteArrayOf(0xFC.toByte())), 1e-6)
+        assertEquals(6.0, StandardUdsDids.BY_DID.getValue(0x10E9).decode(byteArrayOf(0x08)), 1e-6)
+
+        // Exact live idle raw integers from Audi S6 4.0T MED17.1.1 (4G0906014D SW 0001 VCDS blockmap)
+        // 10197 (0x27D5) * 0.078125 = 796.640625 mbar (pvds_w, Charge air pressure specified)
+        assertEquals(796.640625, StandardUdsDids.BY_DID.getValue(0x11F1).decode(byteArrayOf(0x27, 0xD5.toByte())), 1e-6)
+        // 12795 (0x31FB) * 0.078125 = 999.609375 mbar (pvdg1_w, Pre-throttle boost pressure actual)
+        assertEquals(999.609375, StandardUdsDids.BY_DID.getValue(0x11EE).decode(byteArrayOf(0x31, 0xFB.toByte())), 1e-6)
+        // 3538 (0x0DD2) * 0.078125 = 276.40625 mbar (psrg_w, Intake manifold pressure actual B1)
+        assertEquals(276.40625, StandardUdsDids.BY_DID.getValue(0x11DA).decode(byteArrayOf(0x0D, 0xD2.toByte())), 1e-6)
+        // 12817 (0x3211) * 0.078125 = 1001.328125 mbar (pvd2_w, Charge air pressure B2 actual)
+        assertEquals(1001.328125, StandardUdsDids.BY_DID.getValue(0x15BE).decode(byteArrayOf(0x32, 0x11)), 1e-6)
+        // 814 (0x032E) * 0.0234375 = 19.078125 % (rlsol_w, Requested engine load)
+        assertEquals(19.078125, StandardUdsDids.BY_DID.getValue(0x121C).decode(byteArrayOf(0x03, 0x2E)), 1e-6)
+        // 128 (0x80) * 0.390625 = 50.0 % (ldtvm_w, Wastegate duty cycle)
+        assertEquals(50.0, StandardUdsDids.BY_DID.getValue(0x11A3).decode(byteArrayOf(0x80.toByte())), 1e-6)
+        // 31821 (0x7C4D) / 32768.0 = 0.971100 (fra_w, Long-term fuel trim factor)
+        assertEquals(0.971099853515625, StandardUdsDids.BY_DID.getValue(0x13F4).decode(byteArrayOf(0x7C, 0x4D)), 1e-9)
+        // 26 (0x001A) * 0.046875 = 1.21875 % (rka_w, Additive mixture adaptation)
+        assertEquals(1.21875, StandardUdsDids.BY_DID.getValue(0x11BE).decode(byteArrayOf(0x00, 0x1A)), 1e-6)
+        // 5966 (0x174E) * 0.0005 = 2.9830 MPa & 5946 (0x173A) * 0.0005 = 2.9730 MPa (HPFP actual & specified)
+        assertEquals(2.983, StandardUdsDids.BY_DID.getValue(0x159F).decode(byteArrayOf(0x17, 0x4E)), 1e-6)
+        assertEquals(2.973, StandardUdsDids.BY_DID.getValue(0x11D7).decode(byteArrayOf(0x17, 0x3A)), 1e-6)
+        // 5285 (0x14A5) * 0.1 = 528.5 kPa (pbkist_w, Low fuel pressure actual)
+        assertEquals(528.5, StandardUdsDids.BY_DID.getValue(0x11C8).decode(byteArrayOf(0x14, 0xA5.toByte())), 1e-6)
+        // 1084 (0x0000043C) * 0.001 = 1.084 ms (ti_l, Mean injection time)
+        assertEquals(1.084, StandardUdsDids.BY_DID.getValue(0x128C).decode(byteArrayOf(0x00, 0x00, 0x04, 0x3C)), 1e-6)
+        // 21119 (0x527F) * 0.0234375 - 273.15 = 221.8265625 C (tabgm_w, Pre-cat EGT)
+        assertEquals(221.8265625, StandardUdsDids.BY_DID.getValue(0x1282).decode(byteArrayOf(0x52, 0x7F)), 1e-6)
+        // 728 (0x02D8) * 0.1 = 72.8 Nm (ActMod_trqInr) & -2479 (0xF651) * 0.0078125 = -19.3671875 deg (wnwa2_w)
+        assertEquals(72.8, StandardUdsDids.BY_DID.getValue(0x1010).decode(byteArrayOf(0x02, 0xD8.toByte())), 1e-6)
+        assertEquals(-19.3671875, StandardUdsDids.BY_DID.getValue(0x136D).decode(byteArrayOf(0xF6.toByte(), 0x51)), 1e-6)
+
+        // OBD Mode 01 fallback isolation: 0x1010 (ActMod_trqInr) has low byte 0x10 (SAE J1979 MAF PID!).
+        // On a Mode-01-only ECU where UDS 0x22 returns NRC 0x11, startLogging must NEVER send [0x01, 0x10] for ActMod_trqInr.
+        val mode01OnlyTransport = object : CanTransport {
+            private val rx = ArrayDeque<CanFrame>()
+            val mode01PidsRequested = mutableListOf<Int>()
+            override suspend fun open(config: CanConfig) {}
+            override suspend fun sendFrame(id: Int, data: ByteArray) {
+                if (id != 0x7E0) return
+                val len = data[0].toInt() and 0x0F
+                val req = data.copyOfRange(1, 1 + len)
+                val reply = when (req[0].toInt() and 0xFF) {
+                    0x10 -> byteArrayOf(0x7F, 0x10, 0x11)
+                    0x22 -> byteArrayOf(0x7F, 0x22, 0x11)
+                    0x01 -> {
+                        val pid = req[1].toInt() and 0xFF
+                        mode01PidsRequested.add(pid)
+                        when (pid) {
+                            0x0C -> byteArrayOf(0x41, 0x0C, 0x0B, 0xB8.toByte()) // 750 rpm
+                            0x10 -> byteArrayOf(0x41, 0x10, 0x03, 0xE8.toByte()) // MAF — would corrupt torque if queried!
+                            else -> byteArrayOf(0x7F, 0x01, 0x12)
+                        }
+                    }
+                    else -> byteArrayOf(0x7F, req[0], 0x11)
+                }
+                val sf = ByteArray(8)
+                sf[0] = reply.size.toByte()
+                reply.copyInto(sf, 1)
+                rx.addLast(CanFrame(0x7E8, sf))
+            }
+            override suspend fun receiveFrame(timeout: Long): CanFrame? = if (rx.isNotEmpty()) rx.removeFirst() else null
+            override fun close() {}
+        }
+
+        val logger = UdsNativeLogger(mode01OnlyTransport, littleEndian = true)
+        logger.connect(
+            LoggerConfig(
+                loggerMode = LoggerMode.NATIVE_UDS,
+                udsLoggingMethod = UdsLoggingMethod.STANDARD_DID,
+                selectedVariableNames = listOf("nmot_w", "ActMod_trqInr"),
+                samplesPerSecond = 50,
+            )
+        )
+        logger.startLogging()
+        delay(80)
+        assertFalse(
+            0x10 in mode01OnlyTransport.mode01PidsRequested,
+            "Manufacturer DID 0x1010 (ActMod_trqInr) must never be queried as OBD Mode 01 PID 0x10 (MAF)",
+        )
+        assertEquals(listOf("nmot_w"), logger.variables.value.map { it.name })
+        logger.disconnect()
+    }
+
+    @Test
+    fun `scanDidsToCsv detects 3-DID batching via short measurement DID when 0xF187 is single-only streams live and saves partial CSV on timeout`() = runBlocking {
+        val tempDir = Files.createTempDirectory("mxt-did-stream").toFile()
+        try {
+            val didMap = mapOf(
+                0xF187 to "4G0906014D ".toByteArray(),
+                0xF189 to "0001".toByteArray(),
+                0xF40C to byteArrayOf(0x0A, 0x70), // 668.0 rpm (short 2-byte measurement DID)
+                0x10E2 to byteArrayOf(0xFE.toByte()), // -1.5 deg dwkrz_0
+                0x10E5 to byteArrayOf(0x00), // 0.0 deg dwkrz_3
+            )
+            // 0xF187 rejects multi-DID 0x22 requests (singleOnlyDids), and ECU goes silent at 0x10EC (simulating Windows USB sleep)
+            val sim = SimulatedUdsScanCanTransport(
+                didPayloads = didMap,
+                allowPartialMultiDid = true,
+                singleOnlyDids = setOf(0xF187),
+                goSilentAtOrAfterDid = 0x10EC,
+            )
+            val csvFile = File(tempDir, "partial_s6_scan.csv")
+            var midScanFileObservedWithRow = false
+
+            val res = UdsNativeLogger(sim, littleEndian = true).scanDidsToCsv(
+                cfg = LoggerConfig(loggerMode = LoggerMode.NATIVE_UDS, canAdapterType = CanAdapterType.PCAN),
+                outputFile = csvFile,
+                didRange = 0x10E0..0x1110,
+                onProgress = { p ->
+                    if (p.foundCount >= 2 && csvFile.isFile) {
+                        val liveContent = csvFile.readText(Charsets.UTF_8)
+                        if (liveContent.contains("0x10E2,1,FE,") && liveContent.contains("dwkrz_0")) {
+                            midScanFileObservedWithRow = true
+                        }
+                    }
+                },
+            )
+
+            // 1. Even though 0xF187 rejected multi-DID 0x22, short measurement DID 0xF40C enabled 3-DID batch probing
+            assertTrue(
+                sim.udsRequests.any { it.size == 7 && it[0] == 0x22.toByte() },
+                "3-DID single-frame batching must be enabled via short measurement DID 0xF40C even when 0xF187 is single-DID-only",
+            )
+            // 2. Discovered DIDs were flushed to disk live BEFORE the scan finished
+            assertTrue(midScanFileObservedWithRow, "Discovered DIDs must be flushed to the output CSV live during the scan")
+
+            // 3. When ECU stopped responding at 0x10EC, partial CSV was finalized and preserved on disk
+            assertFalse(res.success)
+            assertEquals(2, res.foundCount)
+            assertEquals(csvFile, res.outputFile, "Partial scan result on ECU timeout must still report saved outputFile")
+            assertTrue(csvFile.isFile, "Partial CSV must remain saved on disk after ECU timeout")
+            val savedLines = csvFile.readLines(Charsets.UTF_8)
+            assertTrue(savedLines.contains("# PartNumber: 4G0906014D"))
+            assertTrue(savedLines.any { it.startsWith("# ScanStatus: PARTIAL") })
+            assertTrue(savedLines.contains("# SupportedCount: 2"))
+            val dataRows = savedLines.filter { !it.startsWith("#") }
+            assertEquals(3, dataRows.size) // header + 0x10E2 + 0x10E5
+            assertTrue(dataRows[1].startsWith("0x10E2,1,FE,") && dataRows[1].contains(",dwkrz_0,-1.5000,deg"))
+            assertTrue(dataRows[2].startsWith("0x10E5,1,00,") && dataRows[2].contains(",dwkrz_3,0.0000,deg"))
         } finally {
             tempDir.deleteRecursively()
         }
