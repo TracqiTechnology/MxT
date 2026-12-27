@@ -6,6 +6,8 @@ import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import data.writer.BinWriter
 import domain.math.map.Map3d
+import domain.model.me7.Me7Checksum
+import domain.model.med17.Med17Checksum
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
@@ -75,4 +77,14 @@ interface BinWriteGateway {
 
     /** Value that [axis] reads back once [value] is encoded and written to binary storage. */
     fun storedValue(axis: AxisDefinition, value: Double): Double
+
+    /** Atomically repair ME7 native flash checksums from [inputFile] to [outputFile]. */
+    fun fixMe7ChecksumFile(inputFile: File, outputFile: File = inputFile): Me7Checksum.Me7ChecksumFixResult
+
+    /** Atomically repair MED17 full-flash checksums (and optional Mode 09 CVN from [referenceFile]) from [inputFile] to [outputFile]. */
+    fun fixMed17ChecksumFile(
+        inputFile: File,
+        outputFile: File = inputFile,
+        referenceFile: File? = null,
+    ): Med17Checksum.Med17ChecksumFixResult
 }

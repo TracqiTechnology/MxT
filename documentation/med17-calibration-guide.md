@@ -631,7 +631,7 @@ from the full-throttle measurement.
 
 Use **Use these logs** to finish from the selected logs before completing the sweep. The band
 identifies any draft carrying a fixed-duty run or its raised cut. The finishing write puts the
-calculated boost maps and restored protection into the draft together. The finishing write also offers KFDPVDPU where the logged ambient pressure supports it and KFTVLDREW where the measured curve supports the fallback duty. KFLDRL low lift returns to its pre-sweep values unless you edit it.
+calculated boost maps and restored protection into the draft together. The finishing write also offers KFDPVDPU where the logged ambient pressure supports it. MxT does not write KFTVLDREW, the duty the ECU falls back to after a boost fault. KFLDRL low lift returns to its pre-sweep values unless you edit it.
 
 **Measured** counts the full-throttle rows by duty and rpm. Pick an rpm to see its boost over duty against the request, in mbar absolute. Under the chart are the measured table (**Non-Linear Boost**, which you can edit) and the **Linear Boost** table derived from it, both in psi over ambient.
 

@@ -139,7 +139,9 @@ object KfzwopUiMapper {
         if (!hasDualInjection) return emptyList()
         fun resolveVariant(descToken: String, nameHint: String): TableDefinition? =
             tables.firstOrNull { (def, _) ->
-                def.tableDescription.contains(descToken, ignoreCase = true)
+                def.tableName.equals(descToken, ignoreCase = true) ||
+                    def.tableName.endsWith(".$descToken", ignoreCase = true) ||
+                    def.tableDescription.contains(descToken, ignoreCase = true)
             }?.first ?: tables.firstOrNull { (def, _) ->
                 def.tableName.equals(nameHint, ignoreCase = true)
             }?.first

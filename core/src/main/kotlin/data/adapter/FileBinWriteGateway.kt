@@ -9,6 +9,8 @@ import data.project.draft.WriteTarget
 import data.project.revLabel
 import data.writer.BinWriter
 import domain.math.map.Map3d
+import domain.model.me7.Me7Checksum
+import domain.model.med17.Med17Checksum
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import ecu.registry.EcuModules
@@ -169,4 +171,80 @@ class FileBinWriteGateway(
 
     override fun storedValue(axis: AxisDefinition, value: Double): Double =
         BinWriter.storedValue(axis, value)
+
+    private class ValueBox<T>(val value: T)
+
+    private fun <T> runUnderDraftLock(block: () -> T): T {
+        var box: ValueBox<T>? = null
+        var failure: Throwable? = null
+        withDraftLock {
+            try {
+                box = ValueBox(block())
+                BinWriteOutcome.Success
+            } catch (t: Throwable) {
+                failure = t
+                BinWriteOutcome.Error(t.message ?: t.javaClass.simpleName)
+            }
+        }
+        failure?.let { throw it }
+        return checkNotNull(box).value
+    }
+
+    private fun targetsOpenDraftBin(outputFile: File): Boolean {
+        val target = resolveWriteTarget() as? WriteTarget.ToDraft ?: return false
+        return runCatching {
+            outputFile.canonicalFile == target.draft.binFile.canonicalFile
+        }.getOrDefault(outputFile.absolutePath == target.draft.binFile.absolutePath)
+    }
+
+    override fun fixMe7ChecksumFile(inputFile: File, outputFile: File): Me7Checksum.Me7ChecksumFixResult =
+        runUnderDraftLock {
+            lockedReasonForFile(outputFile)?.let { throw IllegalStateException(it) }
+            val targetsDraft = targetsOpenDraftBin(outputFile)
+            val preLen = if (outputFile.isFile) outputFile.length() else 0L
+            val preMod = if (outputFile.isFile) outputFile.lastModified() else 0L
+            val res = Me7Checksum.fixFile(inputFile, outputFile)
+            if (targetsDraft && res.bytesModified > 0) {
+                val postLen = if (outputFile.isFile) outputFile.length() else 0L
+                val postMod = if (outputFile.isFile) outputFile.lastModified() else 0L
+                val stamp = WriteCommitStamp(outputFile.absoluteFile, preLen, preMod, postLen, postMod)
+                val status = BinWriter.ChecksumWriteStatus.Updated(
+                    totalBlocks = res.after.totalBlocks,
+                    fixedBlocks = res.fixedBlocks,
+                    bytesModified = res.bytesModified,
+                )
+                announceCommit(CommittedWrite(stamp, status))
+            }
+            res
+        }
+
+    override fun fixMed17ChecksumFile(
+        inputFile: File,
+        outputFile: File,
+        referenceFile: File?,
+    ): Med17Checksum.Med17ChecksumFixResult =
+        runUnderDraftLock {
+            lockedReasonForFile(outputFile)?.let { throw IllegalStateException(it) }
+            val targetsDraft = targetsOpenDraftBin(outputFile)
+            val preLen = if (outputFile.isFile) outputFile.length() else 0L
+            val preMod = if (outputFile.isFile) outputFile.lastModified() else 0L
+            val res = BinWriter.fixMed17ChecksumFile(
+                inputFile = inputFile,
+                outputFile = outputFile,
+                referenceFile = referenceFile,
+                knownDefinitions = if (targetsDraft) knownDefinitionsProvider() else emptyList(),
+            )
+            if (targetsDraft && res.bytesModified > 0) {
+                val postLen = if (outputFile.isFile) outputFile.length() else 0L
+                val postMod = if (outputFile.isFile) outputFile.lastModified() else 0L
+                val stamp = WriteCommitStamp(outputFile.absoluteFile, preLen, preMod, postLen, postMod)
+                val status = BinWriter.ChecksumWriteStatus.Updated(
+                    totalBlocks = res.after.totalBlocks,
+                    fixedBlocks = res.fixedBlocks,
+                    bytesModified = res.bytesModified,
+                )
+                announceCommit(CommittedWrite(stamp, status))
+            }
+            res
+        }
 }
