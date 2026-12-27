@@ -277,12 +277,14 @@ object Me7ProtectionMaps {
     /**
      * Raw limit-table editors hosted in `Tools -> Limit Maps`.
      *
-     * Excludes `KFTARX` (calculated on Intake Temp) and `KFMIZUFIL` (calculated on Torque Monitor),
-     * while keeping them in [Me7MapSpec] for `:ecu-me7` canonical map resolution.
+     * Excludes `KFTARX` (calculated on Intake Temp), `KFMIZUFIL` (calculated on Torque Monitor) and
+     * `LDRXN`, `LDRXNZK` and `KFLDHBN` (written on Boost Request), while keeping them all in [Me7MapSpec]
+     * for `:ecu-me7` canonical map resolution.
      */
-    val LIMIT_MAP_SPECS: List<Me7MapSpec> = Me7MapSpec.entries.filterNot {
-        it == Me7MapSpec.KFTARX || it == Me7MapSpec.KFMIZUFIL
-    }
+    val LIMIT_MAP_SPECS: List<Me7MapSpec> = Me7MapSpec.entries - setOf(
+        Me7MapSpec.KFTARX, Me7MapSpec.KFMIZUFIL,
+        Me7MapSpec.LDRXN, Me7MapSpec.LDRXNZK, Me7MapSpec.KFLDHBN
+    )
 
     private val PRESSURE_UNIT_TOKEN_REGEX = Regex("""(?<![a-z])(psi|m?bar)(?![a-z])""", RegexOption.IGNORE_CASE)
 

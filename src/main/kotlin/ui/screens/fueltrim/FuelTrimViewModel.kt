@@ -232,6 +232,8 @@ class FuelTrimViewModel(
     )
     val uiState: StateFlow<FuelTrimUiState> = _uiState.asStateFlow()
 
+    /** Guards a rebuild and what it keeps from the one before it. */
+    private val rebuildLock = Any()
     private var latestCalibration: CalibrationState = session.calibration.state.value
     private var currentCarId: String? = session.context.car?.id
     private var currentLogRevisions: Set<Int> = emptySet()
@@ -815,9 +817,17 @@ class FuelTrimViewModel(
         return cachedBaseTables
     }
 
+    /**
+     * Works the page out again, one caller at a time: the re-read and the end of a write come from two threads, and
+     * the later one must publish what it reads now, not what it read before it waited.
+     */
     private fun rebuildDerivedState(
         mutate: (FuelTrimUiState) -> FuelTrimUiState = { it }
     ) {
+        synchronized(rebuildLock) { rebuildDerivedStateLocked(mutate) }
+    }
+
+    private fun rebuildDerivedStateLocked(mutate: (FuelTrimUiState) -> FuelTrimUiState) {
         val cal = session.calibration.state.value
         latestCalibration = cal
         val rkwPair = session.calibration.findMap(CalibrationMapSlot.RKW)

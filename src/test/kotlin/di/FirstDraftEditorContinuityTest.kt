@@ -37,6 +37,8 @@ import ui.screens.ldrpid.PidGain
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.openloop.OpenLoopViewModel
+import ui.components.MapCellCommit
+import ui.screens.plsol.PlsolViewModel
 import ui.screens.pressuresensors.PressureSensorsViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
@@ -250,6 +252,44 @@ class FirstDraftEditorContinuityTest {
                 val target = session.binWriter.resolveWriteTarget()
                 vm.state.await { !it.loading && !it.busy && it.target == target }.selected?.bar
             }
+        }
+
+    @Test
+    fun `Boost Request keeps its typed limits after KRKTE writes`() = compare {
+        val vm = viewModel<PlsolViewModel>()
+        vm.enterKnockLoad(listOf(MapCellCommit(0, 7, 120.0)))
+        vm.enterCeiling(listOf(MapCellCommit(1, 2, 2.0)))
+        val typed = {
+            val request = vm.uiState.await { it.request?.reading == false }.request!!
+            request.writes.map { (definition, map) -> definition.tableName to map.zAxis.map { it.toList() } }
+        }
+        val before = typed()
+        assertEquals(setOf("LDRXNZK", "KFLDHBN"), before.map { it.first }.toSet())
+        observe(before, typed)
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `Boost Request keeps its DS1 limits, ceiling and switches after the Port Injector writes`() =
+        compare(EcuPlatform.MED17, Editor::writePortInjector) {
+            val vm = viewModel<PlsolViewModel>()
+            vm.selectMapSwitch(3)
+            vm.setAllMapSwitches(true)
+            vm.enterSwitchBoost(listOf(MapCellCommit(0, 2, 2400.0)))
+            vm.enterSwitchLoad(listOf(MapCellCommit(1, 2, 150.0)))
+            vm.enterCeilingPressure("3125")
+            val typed = {
+                val request = vm.uiState.await { it.request?.reading == false }.request!!
+                val view = request.ds1!!
+                listOf(
+                    view.mapSwitch, view.allSwitches, view.ceilingText,
+                    request.writes.map { (definition, map) -> definition.tableName to map.zAxis.map { it.toList() } },
+                )
+            }
+            val before = typed()
+            // Ten switches, two fuels, two maps each, and the ceiling.
+            assertEquals(41, (before[3] as List<*>).size)
+            observe(before, typed)
         }
 
     private fun <T> observe(before: T, read: () -> T): () -> T {
