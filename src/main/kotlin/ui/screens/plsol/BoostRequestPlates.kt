@@ -196,7 +196,12 @@ internal fun LoadRequestPlates(
         }
     }
     if (view.proposal.knock == null) {
-        (view.file.knock as? Resolved.Unusable)?.let { RequestPlate("Under knock") { Missing(it.reason, onOpenSetup) } }
+        val reason = when (val knock = view.file.knock) {
+            is Resolved.Absent -> "LDRXNZK is not in this definition"
+            is Resolved.Unusable -> knock.reason
+            is Resolved.Found -> null
+        }
+        reason?.let { RequestPlate("Under knock") { Missing(it, onOpenSetup) } }
     }
     CeilingPlate(view.file.ceiling, view.proposal.ceiling, inRev, vm, onOpenSetup)
 }

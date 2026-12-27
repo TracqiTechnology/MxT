@@ -351,6 +351,27 @@ class BoostRequestWriteScreenTest {
     }
 
     @Test
+    fun `a knock limit the definition lacks says so and opens Setup`() {
+        val without = File.createTempFile("mxt-no-ldrxnzk-", ".xdf").apply { deleteOnExit() }
+        without.writeText(
+            xdf551m.readText(Charsets.ISO_8859_1).replace("<title>LDRXNZK", "<title>GONE"), Charsets.ISO_8859_1
+        )
+        TestCarFixture.unconfined().use { car ->
+            car.openCar(family = EcuPlatform.ME7, bin = bin551m, xdf = without, openDraft = true)
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                var opened = 0
+                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen(onOpenSetup = { opened++ }) } } }
+                waitForIdle()
+
+                onNodeWithText("LDRXNZK is not in this definition").assertExists()
+                click("plsol-plate-open-setup")
+
+                assertEquals(1, opened)
+            }
+        }
+    }
+
+    @Test
     fun `boost typed in psi is converted to load`() =
         onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { _ ->
             // 14.3 psi is 986 mbar: (1999 * 1.016 - 35) * 0.083498 = 166.66 % load, which the file holds as 166.64.
