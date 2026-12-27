@@ -14,7 +14,9 @@ import domain.model.fueltrim.FuelTrimResult
 import domain.model.fueltrim.FuelTrimSettings
 import domain.model.fueltrim.RkwTableMetadata
 import domain.model.fueltrim.RkwTableWithData
+import domain.model.range.RangeQuantity
 import domain.model.range.RangeResample
+import domain.model.sharedaxis.PastTop
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
@@ -738,6 +740,7 @@ class FuelTrimViewModel(
                 original = base,
                 newX = draft.xAxis.takeUnless { it.contentEquals(base.xAxis) },
                 newY = draft.yAxis.takeUnless { it.contentEquals(base.yAxis) },
+                pastTop = PastTop.of(x = RangeQuantity.LOAD, y = RangeQuantity.RPM, ignition = false),
             )
         }.getOrNull()
     }
