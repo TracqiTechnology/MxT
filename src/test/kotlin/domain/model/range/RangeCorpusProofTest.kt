@@ -182,6 +182,43 @@ class RangeCorpusProofTest {
     @Test
     fun `stretching every axis of 404H keeps what the maps said below the old top`() = proveWrite("404H", dnwa())
 
+    @Test
+    fun `two maps of 404H hold at what they store when the lambda target axis goes past them`() {
+        for (top in listOf(320.0, 400.0)) {
+            val corpus = dnwa()
+            val listed = corpus.calibration()
+            val before = listed.copy(
+                axisFamilies = AxisFamilies(
+                    inUse = listed.tables,
+                    bytes = corpus.bin.readBytes(),
+                    hasUnlistedCopies = module.workflow.unlistedCopiesOf!!,
+                ),
+            )
+            val axis = RangeAxes.find(spec, before.definitionsInBin, before.tables, before.axisFamilies)
+                .single { it.spec.id == "lambda-target-load" }
+            val storage = axis.storages.single()
+            val table = storage.owner.first.tableName
+            val row = RangeRow.propose(storage.breakpoints, top, storage.axis, table, maps(storage)).getOrThrow().row
+
+            val plan = RangeWritePlanner.plan(
+                listOf(axis), mapOf(axis.id to mapOf(storage.key to row)), before, corpus.gateway,
+            )
+
+            assertNull(plan.refusal, "to $top")
+            assertEquals(2, plan.heldAtLimit.size, "to $top: ${plan.heldAtLimit.map { it.definition.tableName }}")
+            assertEquals(BinWriteOutcome.Success, corpus.gateway.writeBatchToDraft(plan.batch))
+            val after = corpus.tables().associate { it.first.zAxis.address to it.second }
+            for (held in plan.heldAtLimit) {
+                val z = held.definition.zAxis
+                val bounds = storable(corpus, z)
+                val atLimit = after.getValue(z.address).zAxis.sumOf { cells ->
+                    cells.count { it == bounds.start || it == bounds.endInclusive }
+                }
+                assertTrue(held.cells > 0 && atLimit >= held.cells, "to $top ${held.definition.tableName}")
+            }
+        }
+    }
+
     private fun bytesOf(axis: AxisDefinition): IntRange {
         val element = axis.sizeBits / 8 + maxOf(0, axis.minorStrideBits / 8)
         val rows = if (axis.rowCount > 0) axis.rowCount else 1
