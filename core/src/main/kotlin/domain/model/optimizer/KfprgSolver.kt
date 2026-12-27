@@ -111,16 +111,18 @@ object KfprgSolver {
         return null
     }
 
-    /** Every `KFPRG` map definition in [mapList] (excluding axis/codeword tables). */
+    /** Every `KFPRG` map definition in [mapList] (excluding axis/codeword tables), counting identical same-address views once. */
     fun kfprgCandidates(mapList: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> =
-        mapList.filter { (d, m) ->
-            if (m.zAxis.isEmpty() || Me7ProtectionMaps.isAxisOrPointerTable(d)) return@filter false
-            val tn = d.tableName.trim()
-            tn.equals("KFPRG", ignoreCase = true) ||
-                tn.startsWith("KFPRG_", ignoreCase = true) ||
-                tn.startsWith("KFPRG ", ignoreCase = true) ||
-                tn.startsWith("[KFPRG]", ignoreCase = true)
-        }
+        KfurlSelection.distinctIdenticalViews(
+            mapList.filter { (d, m) ->
+                if (m.zAxis.isEmpty() || Me7ProtectionMaps.isAxisOrPointerTable(d)) return@filter false
+                val tn = d.tableName.trim()
+                tn.equals("KFPRG", ignoreCase = true) ||
+                    tn.startsWith("KFPRG_", ignoreCase = true) ||
+                    tn.startsWith("KFPRG ", ignoreCase = true) ||
+                    tn.startsWith("[KFPRG]", ignoreCase = true)
+            }
+        )
 
     /** Which `KFPRG` table to read: assigned in Setup, the single definition, none, or ambiguous (`DefinedTwice`). */
     fun selectKfprg(

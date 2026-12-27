@@ -95,7 +95,9 @@ class PlantSimulationGateway : SimulationGateway {
 
         val asLogged = cond.gear == plant.summary.dominantGear &&
             (loggedDs1Label == null || effectiveDs1Label == loggedDs1Label)
-        return ClosedLoopEngineSimulator.compareBins(plant, baseSnap, candSnap, cond).copy(asLogged = asLogged)
+        return ClosedLoopEngineSimulator.compareBins(
+            plant, baseSnap, candSnap, cond, feedForward = request.feedForward
+        ).copy(asLogged = asLogged)
     }
 
     private fun snapshotOf(

@@ -197,14 +197,15 @@ object ClosedLoopEngineSimulator {
         plant: EnginePlantModel,
         base: EcuCalibrationSnapshot,
         candidate: EcuCalibrationSnapshot,
-        conditions: SimulationConditions = defaultConditionsFor(plant)
+        conditions: SimulationConditions = defaultConditionsFor(plant),
+        feedForward: Boolean = false
     ): BinComparisonResult {
         val (effBase, effCand) = base.reconcilePairForComparison(candidate)
         val baseRes = simulatePull(plant, effBase, conditions, referenceBase = effBase)
         val candRes = simulatePull(plant, effCand, conditions, referenceBase = effBase)
         val changes = effBase.diffAgainst(effCand)
         val knockAudit = plant.knock.auditKfzwTable(effBase, effCand, conditions.iatC)
-        val highlights = buildHighlights(baseRes, candRes, effBase, effCand, changes, knockAudit)
+        val highlights = buildHighlights(baseRes, candRes, effBase, effCand, changes, knockAudit, feedForward)
         return BinComparisonResult(
             plant = plant,
             baseResult = baseRes,
@@ -685,7 +686,8 @@ object ClosedLoopEngineSimulator {
         baseSnapshot: EcuCalibrationSnapshot,
         candidate: EcuCalibrationSnapshot,
         changes: List<MapChangeSummary>,
-        knockAudit: List<KnockRiskAssessment>
+        knockAudit: List<KnockRiskAssessment>,
+        feedForward: Boolean
     ): List<String> {
         val out = mutableListOf<String>()
         val simAdapter = ecu.registry.EcuModules.forPlatform(candidate.platform).simulator
@@ -750,14 +752,11 @@ object ClosedLoopEngineSimulator {
                 cand.conditions.iatC, closedBefore.first, closedBefore.second
             )
         }
-        val candFeedForward = OptimizerCalculator.detectBoostControlMode(
-            candidate.kfldimx, candidate.kfldrl
-        ) == OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
         if (cm.dominantBottleneck == Me7Simulator.ErrorSource.BOOST_SHORTFALL &&
-            (cm.windupPctOfPull > 35.0 || (candFeedForward && cm.meanAbsBoostErrorMbar > 80.0))
+            (cm.windupPctOfPull > 35.0 || (feedForward && cm.meanAbsBoostErrorMbar > 80.0))
         ) {
-            if (candFeedForward) {
-                out += "Feed-forward pre-control active (uniform KFLDIMX): adjust KFLDRL duty cells rather than raising KFLDIMX to reach target boost."
+            if (feedForward) {
+                out += "Feed-forward pre-control active: adjust KFLDRL duty cells rather than raising KFLDIMX to reach target boost."
             } else {
                 out += String.format(
                     java.util.Locale.ROOT,
