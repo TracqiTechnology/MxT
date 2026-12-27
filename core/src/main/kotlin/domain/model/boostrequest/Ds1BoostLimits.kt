@@ -227,6 +227,8 @@ data class Ds1Proposal(
     val ceilingRaised: Boolean,
     /** The highest boost asked for that PVDSRXABS holds back, or null. */
     val cappedByCeiling: Double?,
+    /** The highest boost in a cell the write changes, on any switch it writes, at this ambient pressure. */
+    val changedBoostMbar: Double?,
     val writes: List<MapWrite>,
     val refusal: String?,
 )
@@ -279,6 +281,7 @@ object Ds1LimitCalculator {
         }
 
         var requestedMax: Double? = null
+        var changedMax: Double? = null
         for (switch in targets) {
             for (fuel in Ds1Fuel.entries) {
                 val boost = file.boost[fuel to switch]
@@ -286,7 +289,12 @@ object Ds1LimitCalculator {
                     val ratios = boost.ratios.mapIndexed { r, row ->
                         val typed = edits.boost[boost.rpm[r]] ?: return@mapIndexed row
                         rowWith(boost, r, typed, baro, storage, ::refuse).also {
-                            if (it != row) requestedMax = maxOf(requestedMax ?: typed, typed)
+                            if (it != row) {
+                                requestedMax = maxOf(requestedMax ?: typed, typed)
+                                // A changed row is flat: one ratio over every ambient pressure.
+                                val mbar = it.first() * baro
+                                changedMax = maxOf(changedMax ?: mbar, mbar)
+                            }
                         }
                     }
                     if (ratios != boost.ratios) writes += boost.definition to boost.withRatios(ratios)
@@ -365,7 +373,7 @@ object Ds1LimitCalculator {
         }?.toSet().orEmpty()
 
         val capped = requestedMax?.takeIf { asked -> ceilingMbar != null && asked > ceilingMbar!! }
-        return Ds1Proposal(views, changedRows, ratios, ceilingMbar, raised, capped, writes, refusal)
+        return Ds1Proposal(views, changedRows, ratios, ceilingMbar, raised, capped, changedMax, writes, refusal)
     }
 
     /**

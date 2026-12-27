@@ -71,6 +71,8 @@ fun PlsolScreen(
     initialTab: Int = 0,
     viewModel: PlsolViewModel? = null,
     onOpenSetup: () -> Unit = {},
+    /** Opens Pressure Sensors; null where the car's calibration has no such step. */
+    onOpenPressureSensors: (() -> Unit)? = null,
 ) {
     val vm = viewModel ?: rememberPlsolViewModel()
     val state by vm.uiState.collectAsState()
@@ -117,7 +119,7 @@ fun PlsolScreen(
 
     val target = rememberWriteTarget()
     BoostRequestPage(
-        band = state.request?.let { write -> { BoostRequestBand(state, write, target, vm, onOpenSetup) } },
+        band = state.request?.let { write -> { BoostRequestBand(state, write, target, vm, onOpenSetup, onOpenPressureSensors) } },
     ) {
         // ── Top bar: Request / Airflow / Horsepower pills + unit switch (ME7/MED9) + 5120 badge + logs bar ──
         FlowRow(

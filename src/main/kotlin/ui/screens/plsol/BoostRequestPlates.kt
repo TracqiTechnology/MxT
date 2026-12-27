@@ -463,6 +463,7 @@ internal fun BoostRequestBand(
     target: WriteTarget,
     vm: PlsolViewModel,
     onOpenSetup: () -> Unit,
+    onOpenPressureSensors: (() -> Unit)?,
 ) {
     val colors = TqTheme.colors
     WriteBand(
@@ -493,6 +494,12 @@ internal fun BoostRequestBand(
                         )
                     }
                 }
+            }
+            if (write.pastSensors && onOpenPressureSensors != null) {
+                TqLink(
+                    "Pressure Sensors", onOpenPressureSensors,
+                    modifier = Modifier.testTag("plsol-open-pressure-sensors"),
+                )
             }
             if (write.writes.isNotEmpty() || write.refusal != null) {
                 TqLink("Reset", vm::resetRequest, modifier = Modifier.testTag("plsol-reset"))

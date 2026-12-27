@@ -501,6 +501,10 @@ On a DS1 file, **Boost Request** writes the limits of each map switch. Pick the 
 - **Boost ceiling** (`PVDSRXABS`, mbar absolute): raised to the first value it can store when the request is above
   it; a value you type stays.
 
+The sensor limit is 100 mbar below the highest pressure the file's pressure sensors read. When a boost you change is
+above it, the band says so and links to **Pressure Sensors**; you can still write. A file that does not say what its
+sensors read has no limit.
+
 **All 10 map switches** puts the picked switch's changed rows and cells on every switch. It is refused unless all
 twenty tables are there on the same axes. The band writes one batch to the draft. The compressor outlet temperature
 limit (`KFVVTVATU`) can still hold boost below these; MxT does not write it. A file without DS1 map switches

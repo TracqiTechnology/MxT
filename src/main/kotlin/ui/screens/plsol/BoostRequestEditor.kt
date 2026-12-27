@@ -19,6 +19,7 @@ import domain.model.boostrequest.RequestConditions
 import domain.model.boostrequest.Resolved
 import domain.model.boostrequest.ValueStorage
 import domain.model.boostrequest.valueOrNull
+import domain.model.med17.highestSensorReadingMbar
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
 import domain.session.CarSession
@@ -31,11 +32,14 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
 
 internal const val PSI_PER_MBAR = 0.0145038
 private const val LOAD_DECIMALS = 1
 private const val TABLE_LOAD_DECIMALS = 2
 private const val RATIO_DECIMALS = 3
+/** How far below the highest reading a requested boost has to stay. */
+private const val SENSOR_MARGIN_MBAR = 100.0
 
 /** A confirmation waiting for its answer: what it showed is what is written, or nothing is. */
 data class PendingBoostWrite(
@@ -77,6 +81,8 @@ data class BoostRequestWrite(
     val refusal: String? = null,
     /** Limits that hold the request back. */
     val warnings: List<String> = emptyList(),
+    /** A changed boost cell is past what the pressure sensors read, so the page links to them. */
+    val pastSensors: Boolean = false,
 ) {
     val canWrite: Boolean get() = !reading && refusal == null && writes.isNotEmpty()
 }
@@ -116,6 +122,14 @@ class BoostRequestEditor(
     )
 
     private var cachedFiles: Triple<Any, LoadRequestFile?, Ds1LimitFile?>? = null
+    private var cachedSensors: Pair<Any, Double?>? = null
+
+    /** What the file's pressure sensors read up to; worked out again when the tables change. */
+    private fun sensorMaxMbar(calibration: CalibrationState): Double? {
+        val tables = calibration.tables
+        cachedSensors?.takeIf { it.first === tables }?.let { return it.second }
+        return highestSensorReadingMbar(tables).also { cachedSensors = tables to it }
+    }
 
     fun evaluate(state: PlsolUiState): BoostRequestWrite? {
         if (!ds1 && !staticVe) return null
@@ -301,7 +315,15 @@ class BoostRequestEditor(
         val missing = if (file.switches.isEmpty()) "${Ds1LimitFile.BOOST} is not in this definition" else null
         val invalidInput = if (switchEdits.boost.isNotEmpty() && baro == null) "Enter the ambient pressure as a number"
         else edits.ceilingText?.takeIf { edits.ceiling == null && it.isNotBlank() }?.let { "Enter the ceiling as a number" }
+        // Only what the tuner changes is judged: the file's own limits may already lie above the sensors.
+        val pastSensors = sensorMaxMbar(calibration)?.let { max ->
+            val limit = max - SENSOR_MARGIN_MBAR
+            proposal.changedBoostMbar?.takeIf { it > limit + 1e-6 }?.let {
+                "Boost ${whole(ceil(it - 1e-6))} mbar is above the ${whole(limit)} mbar sensor limit"
+            }
+        }
         val warnings = buildList {
+            pastSensors?.let(::add)
             val fileCeiling = file.ceiling.valueOrNull()?.mbar
             val ceilingMbar = proposal.ceilingMbar
             // One value for the whole engine: raising it also lifts every limit it was holding back.
@@ -334,6 +356,7 @@ class BoostRequestEditor(
             writes = proposal.writes,
             refusal = missing ?: proposal.refusal ?: invalidInput,
             warnings = warnings,
+            pastSensors = pastSensors != null,
         )
     }
 

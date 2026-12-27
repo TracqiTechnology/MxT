@@ -121,6 +121,8 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                     CalibrationStepId.BOOST_REQUEST -> PlsolScreen(
                         initialTab = navState.plsolTab,
                         onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                        onOpenPressureSensors = { navState.openStep(CalibrationStepId.PRESSURE_SENSORS); Unit }
+                            .takeIf { workflow.groupOf(CalibrationStepId.PRESSURE_SENSORS) != null },
                     )
                     CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()
                     CalibrationStepId.BOOST_CONTROL -> LdrpidScreen()

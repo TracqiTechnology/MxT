@@ -5,6 +5,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -436,6 +438,86 @@ class BoostRequestWriteScreenTest {
 
     @Test
     @RequiresPrivateTestData
+    fun `a changed boost above what the sensors read is warned about, and nothing else is`() {
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        TestCarFixture.unconfined().use { car ->
+            car.openCar(family = EcuPlatform.MED17, bin = stock, xdf = xdf, openDraft = true)
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                lateinit var vm: PlsolViewModel
+                var opened = 0
+                setContent {
+                    MxTTheme(darkTheme = true) {
+                        car.ProvideKoin {
+                            vm = di.rememberPlsolViewModel()
+                            PlsolScreen(viewModel = vm, onOpenPressureSensors = { opened++ })
+                        }
+                    }
+                }
+                // 2100 is the most these sensors read, so 2000 is the most a requested boost may be.
+                car.binWriter.writeBatchToDraft(car.tables.sensorsReadingTo2100())
+                waitUntil(timeoutMillis = 10_000) { car.tables.sensorsReadTo2100() }
+                vm.updateBarometricPressure("1000")
+                waitForIdle()
+                onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
+
+                // The stock file asks for more than that in some cell, and that alone says nothing.
+                val shown = (0..31).map { "plsol-ds1-boost-cell-0-$it" }
+                    .filter { onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty() }
+                    .map { text(it).toDouble() }
+                assertTrue(shown.any { it > 2000.0 })
+                assertNoSensorWarning()
+
+                val column = shown.indexOfFirst { it != 2000.0 }
+                val cell = "plsol-ds1-boost-cell-0-$column"
+                val z = car.tables.single { it.first.tableDescription.startsWith("KFVNTUXS Gasoline 0 ") }.first.zAxis
+                val step = car.binWriter.decodeRaw(z, 1) - car.binWriter.decodeRaw(z, 0)
+                assertEquals(2.0, car.binWriter.storedValue(z, 2.0))
+
+                editCell(cell, "2000")
+                writeButton().assertIsEnabled()
+                assertNoSensorWarning()
+
+                editCell(cell, ((2.0 + step) * 1000.0).toString())
+                onNodeWithText("above the 2000 mbar sensor limit", substring = true).assertExists()
+                writeButton().assertIsEnabled()
+                click("plsol-open-pressure-sensors")
+                assertEquals(1, opened)
+            }
+        }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a file that does not say what its sensors read gives no sensor warning`() {
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        val without = File.createTempFile("mxt-no-pvdmx-", ".xdf").apply { deleteOnExit() }
+        without.writeText(xdf.readText(Charsets.ISO_8859_1).replace("PVDMX", "GONE1"), Charsets.ISO_8859_1)
+        TestCarFixture.unconfined().use { car ->
+            car.openCar(family = EcuPlatform.MED17, bin = stock, xdf = without, openDraft = true)
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent {
+                    MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen(onOpenPressureSensors = {}) } }
+                }
+                waitForIdle()
+                onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
+
+                editCell("plsol-ds1-boost-cell-0-3", "2900")
+
+                writeButton().assertIsEnabled()
+                assertNoSensorWarning()
+            }
+        }
+    }
+
+    private fun SkikoComposeUiTest.assertNoSensorWarning() {
+        onNodeWithText("sensor limit", substring = true).assertDoesNotExist()
+        onNodeWithTag("plsol-open-pressure-sensors").assertDoesNotExist()
+    }
+
+    @Test
+    @RequiresPrivateTestData
     fun `a DS1 entry is dropped when its map switch's table changes`() {
         val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
         val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
@@ -471,18 +553,33 @@ class BoostRequestWriteScreenTest {
     fun `a DS1 cell left open does not move to another map switch`() {
         val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
         val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
-        onBoostRequest(EcuPlatform.MED17, stock, xdf) { _ ->
-            val cell = "plsol-ds1-boost-cell-0-2"
-            onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
-            onNodeWithTag(cell).performClick()
-            waitForIdle()
-            onNodeWithTag(cell).performClick()
-            waitForIdle()
-            onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cell))).performTextReplacement("2400")
+        TestCarFixture.unconfined().use { car ->
+            car.openCar(family = EcuPlatform.MED17, bin = stock, xdf = xdf, openDraft = true)
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen() } } }
+                // Two switches holding the same limits: nothing in the tables shows that the switch changed.
+                fun boost(title: String) = car.tables.single { it.first.tableDescription.startsWith("KFVNTUXS $title ") }
+                car.binWriter.writeBatchToDraft(listOf("Gasoline", "Ethanol").map { fuel ->
+                    val (_, from) = boost("$fuel 0")
+                    val (definition, to) = boost("$fuel 1")
+                    definition to Map3d(to.xAxis, to.yAxis, Array(from.zAxis.size) { from.zAxis[it].copyOf() })
+                })
+                waitUntil(timeoutMillis = 10_000) {
+                    listOf("Gasoline", "Ethanol").all { boost("$it 1").second == boost("$it 0").second }
+                }
+                waitForIdle()
+                val cell = "plsol-ds1-boost-cell-0-2"
+                onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
+                onNodeWithTag(cell).performClick()
+                waitForIdle()
+                onNodeWithTag(cell).performClick()
+                waitForIdle()
+                onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cell))).performTextReplacement("2400")
 
-            click("plsol-switch-1")
+                click("plsol-switch-1")
 
-            onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cell))).assertDoesNotExist()
+                onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cell))).assertDoesNotExist()
+            }
         }
     }
 
