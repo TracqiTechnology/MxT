@@ -317,6 +317,8 @@ abstract class FuelTrimRealWiringE2EBase {
             // The app's own re-parse (BinParser.init()'s write-event collector)
             // must refresh the Input table with the corrected value.
             val correctedInput = String.format(java.util.Locale.ROOT, "%.3f", input.zAxis[0][3] * (1.0 + CORR_2023.getValue(0 to 3) / 100.0))
+            // The band shows a reason instead of its controls while the BIN is re-read.
+            waitUntil(timeoutMillis = 120_000) { onAllNodesWithTag("map-switch-all").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithTag("map-switch-all").performClick()
             waitForIdle()
             pickMapSwitch(0) // the input table is map switch 0's
