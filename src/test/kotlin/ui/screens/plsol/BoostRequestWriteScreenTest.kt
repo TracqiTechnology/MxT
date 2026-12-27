@@ -329,6 +329,26 @@ class BoostRequestWriteScreenTest {
     }
 
     @Test
+    fun `a ceiling the definition lacks says so and opens Setup`() {
+        val without = File.createTempFile("mxt-no-kfldhbn-", ".xdf").apply { deleteOnExit() }
+        without.writeText(
+            xdf551m.readText(Charsets.ISO_8859_1).replace("<title>KFLDHBN", "<title>GONE"), Charsets.ISO_8859_1
+        )
+        TestCarFixture.unconfined().use { car ->
+            car.openCar(family = EcuPlatform.ME7, bin = bin551m, xdf = without, openDraft = true)
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                var opened = 0
+                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen(onOpenSetup = { opened++ }) } } }
+                waitForIdle()
+
+                click("plsol-plate-open-setup")
+
+                assertEquals(1, opened)
+            }
+        }
+    }
+
+    @Test
     fun `boost typed in psi is converted to load`() =
         onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { _ ->
             // 14.3 psi is 986 mbar: (1999 * 1.016 - 35) * 0.083498 = 166.66 % load, which the file holds as 166.64.
@@ -356,8 +376,8 @@ class BoostRequestWriteScreenTest {
             listOf(
                 "TIME,nmot,wdkba,pvdks_w,pus_w,rl_w,mshfm_w",
                 "sec.ms,1/min,% DK,hPa,hPa,%,kg/h",
-                "0.0,2980,95.0,1900.0,1000.0,160.0,500.0",
-                "0.1,3020,95.0,1950.0,1000.0,165.0,520.0",
+                "0.0,2980,95.0,1950.0,1000.0,165.0,520.0",
+                "0.1,3020,95.0,1900.0,1000.0,160.0,500.0",
                 "0.2,3500,95.0,2100.0,1000.0,180.0,600.0",
             ).joinToString("\n") + "\n"
         )
@@ -410,6 +430,38 @@ class BoostRequestWriteScreenTest {
                 assertEquals("139", text("plsol-ldrxn-cell-0-7"))
                 writeButton().assertIsNotEnabled()
                 assertTrue(draft.binFile.isFile)
+            }
+        }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a DS1 entry is dropped when its map switch's table changes`() {
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        TestCarFixture.unconfined().use { car ->
+            car.openCar(family = EcuPlatform.MED17, bin = stock, xdf = xdf, openDraft = true)
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen() } } }
+                waitForIdle()
+                val cell = "plsol-ds1-boost-cell-0-2"
+                onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
+                val fileShown = text(cell)
+                editCell(cell, "2400")
+                writeButton().assertIsEnabled()
+
+                // The same switch's boost table changes at another engine speed.
+                fun boost() = car.tables.single { it.first.tableDescription.startsWith("KFVNTUXS Gasoline 0 ") }
+                val (definition, map) = boost()
+                val values = Array(map.zAxis.size) { r -> map.zAxis[r].copyOf() }
+                values[0] = DoubleArray(values[0].size) { values[0][it] * 0.95 }.toTypedArray()
+                val before = map.zAxis[0][0]
+                car.binWriter.writeBatchToDraft(listOf(definition to Map3d(map.xAxis, map.yAxis, values)))
+                waitUntil(timeoutMillis = 10_000) { boost().second.zAxis[0][0] < before * 0.97 }
+                waitForIdle()
+
+                assertEquals(fileShown, text(cell))
+                writeButton().assertIsNotEnabled()
             }
         }
     }

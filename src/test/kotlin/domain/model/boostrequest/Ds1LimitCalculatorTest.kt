@@ -175,6 +175,17 @@ class Ds1LimitCalculatorTest {
     }
 
     @Test
+    fun `a limit the table cannot store is refused`() {
+        // The load table ends at 65535 * 0.0234375 = 1535.98 %, the ratio at 65535 / 8192 = 7.9999.
+        val load = propose(tables(), Ds1SwitchEdits(load = mapOf((20.0 to 4000.0) to 1600.0)))
+        assertNotNull(load.refusal)
+
+        // A typed ceiling stays as typed, so only the ratio is left to refuse.
+        val boost = propose(tables(), Ds1SwitchEdits(boost = mapOf(4000.0 to 7700.0)), ceiling = 3000.0)
+        assertNotNull(boost.refusal)
+    }
+
+    @Test
     fun `a switch with no table is not filled from switch 0`() {
         val file = Ds1LimitFile.resolve(tables(0..1))
 
