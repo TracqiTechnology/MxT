@@ -256,7 +256,7 @@ class PlsolViewModel(
     private val loadGeneration = AtomicLong(0L)
     private var loadJob: Job? = null
     private var lastProfileVersion: Int = session.settings.profileVersion.value
-    private val editor = BoostRequestEditor(session, sessionState.request)
+    private val editor = BoostRequestEditor(session, sessionState.request) { lastProfileVersion }
 
     private val _uiState: MutableStateFlow<PlsolUiState>
     val uiState: StateFlow<PlsolUiState>

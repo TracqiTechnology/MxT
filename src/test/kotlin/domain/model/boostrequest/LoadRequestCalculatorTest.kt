@@ -52,8 +52,8 @@ class LoadRequestCalculatorTest {
         val proposal = propose(boost(3000.0, 987.0))
 
         assertEquals(166.745, ldrxn(proposal, 3000.0), 0.02)
-        // 15 % below what LDRXN will hold, raw 7114 = 166.734 %: 141.724 %, stored as raw 6046.
-        assertEquals(141.703, knock(proposal, 3000.0), 0.001)
+        // 15 % below what LDRXN will hold, raw 7114 x 0.023438 = 166.738 %: 141.727 %, stored as raw 6046.
+        assertEquals(141.706, knock(proposal, 3000.0), 0.001)
 
         val written = File.createTempFile("mxt-boost-", ".bin").apply { deleteOnExit() }
         bin.copyTo(written, overwrite = true)

@@ -98,7 +98,12 @@ class BoostRequestEdits {
  * Works out what Boost Request would write and writes it, through the car's session ports only. The page's
  * inputs and the entries are all it works from, so what a confirmation showed can be worked out again.
  */
-class BoostRequestEditor(private val session: CarSession, private val edits: BoostRequestEdits) {
+class BoostRequestEditor(
+    private val session: CarSession,
+    private val edits: BoostRequestEdits,
+    /** The profile version the page has observed: a new one drops what was typed. */
+    private val profileVersion: () -> Int,
+) {
 
     private val ds1 = session.ecuModule.workflow.capabilities.hasDs1FlexMapSwitch &&
         session.ecuModule.writeTargetPolicy.supportsMapSwitching
@@ -127,7 +132,7 @@ class BoostRequestEditor(private val session: CarSession, private val edits: Boo
     private fun context(calibration: CalibrationState): String = listOf(
         calibration.binFile?.path,
         session.settings.hack5120.value,
-        session.settings.profileVersion.value,
+        profileVersion(),
         session.ecuModule.platform,
         session.calibration.selectedMapAssignments(),
     ).joinToString("#")
