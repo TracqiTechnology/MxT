@@ -163,16 +163,22 @@ class RangeReplayTest : ReplayTestBase() {
                 assertEquals("Write ${moved.size} axes · ${readers.size} maps to Rev. 1", buttonText, folder)
                 ids.forEach { assertTrue(!exists("range-tick-$it"), "$folder $it is no longer ticked") }
 
-                // A8: the note goes. Fuel Trim's grid stands on the axes of the revision its logs are from, so for
-                // these logs it says that the draft's differ.
+                // A7: the other pages show the new axes without being told. Fuel Trim carries the logged revision's
+                // factors onto them.
                 openStep(CalibrationStepId.FUEL_TRIM)
-                await("Fuel Trim sees the new axes") {
-                    onAllNodes(hasText("rk_w axes differ from Rev. 0", substring = true)).fetchSemanticsNodes().isNotEmpty()
+                await("Fuel Trim shows the new axis") {
+                    headers("fuel-trim-grid", "grid-load-").let { it.isNotEmpty() && it.top() > trimBefore }
                 }
+                // The grid's headers show one decimal.
+                assertEquals(newTops.getValue("fuel-mass-load"), headers("fuel-trim-grid", "grid-load-").top(), 0.05)
+                assertNoAxisRefusal("$folder Fuel Trim")
+                assertTrue(
+                    onAllNodes(hasText("rk_w axes differ", substring = true)).fetchSemanticsNodes().isEmpty(),
+                    "$folder Fuel Trim carries the correction across",
+                )
                 assertTrue(!exists("fuel-trim-axis-end"), "$folder the note is gone")
                 assertTrue(note.endsWith(" %") && abs(note.removeSurrounding("Load axis ends at ", " %").toDouble() - trimBefore) < 0.01, note)
 
-                // A7: the other pages show the new axes without being told.
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 await("KFZW shows the new axis") {
                     headers("torque-timing-map-plate", "-x-").let { it.isNotEmpty() && it.top() > timingBefore }

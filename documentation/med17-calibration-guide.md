@@ -258,6 +258,11 @@ The FuelTrimAnalyzer works as follows:
 
 Every written table is corrected from its own words in the base revision, not from the configured table's. The base is the revision the draft starts from. The logs must come from that revision or from one with the same fueling maps.
 
+When the draft has another load or rpm axis than the base revision, with the same number of breakpoints, as after
+[Range](#range-stretch-the-axes-the-logs-run-past), Fuel Trim first reads each base table at the draft's breakpoints,
+with Range's resampling and rounding, and sorts the log samples into them. A cell the logs do not correct then holds
+what Range wrote. With another number of breakpoints MxT refuses the write.
+
 #### What to Log (DS1)
 
 | Signal | Purpose |
