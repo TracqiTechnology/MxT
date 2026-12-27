@@ -60,7 +60,9 @@ data class SimulationRunRequest(
     val ds1SwitchAutoDetect: Boolean = false,
     val selectedMaps: Map<String, MapAssignment> = emptyMap(),
     /** The BIN of each revision of the car, for the check against logs the simulator has not seen. */
-    val revisionBins: Map<Int, SimulationBinChoice> = emptyMap()
+    val revisionBins: Map<Int, SimulationBinChoice> = emptyMap(),
+    /** The car's saved boost-control strategy choice; false is Bosch PID. */
+    val feedForward: Boolean = false
 )
 
 /**

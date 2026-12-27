@@ -714,7 +714,7 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
         interact = { scene, frame -> scene.clickTextInTag("ldrpid-views", "KFDLULS", frame) }
     ) { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
 
-    listOf("Tracking" to "ldrpid_pid.png")
+    listOf("Tracking" to "ldrpid_pid.png", "PID gains" to "ldrpid_pid_gains.png")
         .forEach { (view, filename) ->
             captureInteractive(
                 filename = filename,

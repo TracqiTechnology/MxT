@@ -11,6 +11,7 @@ import domain.model.med17.PressureSensorInterface
 import domain.model.med17.pressureSensorRanges
 import domain.model.med17.resolvePressureSensors
 import domain.model.me7.Hack5120Mode
+import domain.model.optimizer.KfurlSelection
 import domain.model.optimizer.KfurlSolver
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
@@ -514,7 +515,7 @@ class ConfigurationViewModel(
                     a2lParseError = ws.a2lParseError,
                     defaultsForPlatform = defaultsForPlatform,
                     usersForPlatform = usersForPlatform,
-                    tableDefinitions = defs,
+                    tableDefinitions = KfurlSelection.distinctIdenticalDefinitions(defs),
                     mapRows = mapRows,
                     configuredMapCount = mapRows.count { it.isConfigured },
                     missingKfzwSwitchReason = missingSwitchReason,

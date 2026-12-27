@@ -4,6 +4,8 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
+import domain.model.pidgains.OscillationSpec
+import domain.model.pidgains.SteadyGainMaps
 import java.util.Locale
 
 data class BoostRunMaps(
@@ -15,7 +17,8 @@ data class BoostRunMaps(
     val fallbackDuty: Pair<TableDefinition, Map3d>?,
     val cwmdapp: Pair<TableDefinition, Map3d>?,
     val tvldmx: Pair<TableDefinition, Map3d>?,
-    val unreadableRunScalars: Set<String> = emptySet()
+    val unreadableRunScalars: Set<String> = emptySet(),
+    val steadyGains: SteadyGainMaps? = null
 ) {
     enum class CutKind {
         OVER_REQUEST_BY_RPM_AND_REQUEST,
@@ -33,7 +36,8 @@ data class BoostRunMaps(
             tables: List<Pair<TableDefinition, Map3d>>,
             kfldrl: Pair<TableDefinition, Map3d>,
             hack5120: Boolean,
-            definitions: List<TableDefinition> = tables.map { it.first }
+            definitions: List<TableDefinition> = tables.map { it.first },
+            oscillationSpec: OscillationSpec? = null
         ): BoostRunMaps {
             fun matches(def: TableDefinition, symbol: String): Boolean {
                 val name = def.tableName.trim().uppercase(Locale.ROOT)
@@ -74,9 +78,10 @@ data class BoostRunMaps(
                 if (cwmdapp == null && definitions.any { matches(it, "CWMDAPP") }) add("CWMDAPP")
                 if (tvldmx == null && definitions.any { matches(it, "TVLDMX") }) add("TVLDMX")
             }
+            val steadyGains = oscillationSpec?.let { SteadyGainMaps.resolve(tables, hack5120, it) }
             return BoostRunMaps(
                 kfldrl, cut, find("KFLDRLAVS"), find("KFDPVDPU"), find("KLFKTAVV"), find("KFTVLDREW"),
-                cwmdapp, tvldmx, unreadableRunScalars
+                cwmdapp, tvldmx, unreadableRunScalars, steadyGains
             )
         }
 

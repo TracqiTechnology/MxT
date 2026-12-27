@@ -311,6 +311,10 @@ class Med17LogParser(
                             if (H.BAROMETRIC_PRESSURE_HEADER !in columnIndices && signalName == "pus_w") {
                                 columnIndices[H.BAROMETRIC_PRESSURE_HEADER] = i
                             }
+                            // VAG Bosch MED17 UDS 0x22 0x149E linearized intake air temperature alias (tanslin alongside tans)
+                            if (H.INTAKE_TEMPERATURE_HEADER !in columnIndices && signalName == "tanslin") {
+                                columnIndices[H.INTAKE_TEMPERATURE_HEADER] = i
+                            }
 
                             // The stock definitions name the 16-bit flap factor flb_w; some logs carry the byte flb.
                             if (H.FLAP_FACTOR_HEADER !in columnIndices && signalName == "flb") {

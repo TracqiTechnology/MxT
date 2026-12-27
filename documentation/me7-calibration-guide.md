@@ -1236,7 +1236,13 @@ Both maps are written into the draft together from the band: **Write 2 maps to R
 
 <img src="/documentation/images/ldrpid_pid.png" alt="Boost Control, Tracking: how the logged pulls tracked their target, by RPM" width="800">
 
-**PID gains** suggests **KFLDRQ2** from the same pulls, beside the map in the file. Edit or paste over the suggestion; only the maps that change are written.
+**PID gains** suggests **LDRQ0DY**, **KFLDRQ2**, and (opt-in) steady-state gains **LDRQ0S** and **LDRQ1ST** beside the map in the file. **LDRQ1DY** is shown with the file's values only because the Funktionsrahmen gives no numeric formula for it, and it is never written by this view.
+
+- With a **0 % baseline** run in the sweep, **LDRQ0DY** is `100 % / emax` (`emax` = mean full-load requested boost minus mean 0 %-duty base boost over the shared rpm rows, in % per 100 hPa). **KFLDRQ2** is capped at `0` below 2500 rpm and outside 100–500 hPa of deviation, and at `0.6 × LDRQ0DY` otherwise. Suggestions only lower a cell (`min(file, calculated)`); cells already lower or zero are left unchanged.
+- Without a 0 % baseline, **LDRQ0DY** shows **No 0 % baseline** with **Open Measured**, and **KFLDRQ2** keeps the existing log-based optimizer suggestion.
+- **Steady-state gains** (tick in the write band, available when a 0 % baseline exists and the definition carries `LDRQ0S`, `LDRQ1ST`, and `UMDYLDR`, and not blocked by a fixed-duty run) runs the Ziegler-Nichols oscillation test: it writes `LDRQ1ST = 0`, `LDRQ0S` to the gain you enter, and `UMDYLDR` to its largest encodable value in one atomic draft batch.
+- With logs of the oscillation run selected, MxT looks for a sustained sinusoidal oscillation (MxT's detector thresholds: at least 3 complete cycles, at least 6 samples per period, period CV ≤ 15 % and max deviation ≤ 20 %, and per-cycle amplitude at least 3× the logged signal step). If found, it suggests `LDRQ0S = 0.4 × Kkrit` and `LDRQ1ST = 0.5 × Kkrit × 0.05 s / Tkrit` across every rpm cell (`Kkrit` is read from the run revision's own BIN). If not clearly periodic, it warns **No clear oscillation in these logs** and offers another run with a higher gain.
+- Any write that leaves an oscillation run (from **PID gains** or Boost Control's other views) restores `UMDYLDR` to the base revision's value and sets `LDRQ0S` / `LDRQ1ST` to the oscillation result (when ticked and present) or back to the base revision's values. Logs driven on an oscillation run never feed `KFLDRL`, `KFLDIMX`, or dynamic gain suggestions. Edit or paste over any suggested dynamic map; only the maps that change are written.
 
 One practical tip: at RPM ranges where the turbo can't produce enough boost to crack the wastegates, request 95% duty cycle. There's no reason to be conservative when you're below the wastegate cracking pressure — you want the turbo spooling as hard as possible.
 

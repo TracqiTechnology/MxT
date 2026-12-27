@@ -2,6 +2,7 @@ package domain.model.wdkugdn
 
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.optimizer.KfurlSelection
 import java.util.Locale
 
 /** A definition and the map the app read for it. */
@@ -17,7 +18,8 @@ object WdkugdnInputs {
         return next == ' ' || next == '('
     }
 
-    fun kfprgCandidates(mapList: List<WdkTable>): List<WdkTable> = mapList.filter { isNamed(it.first.tableName, "KFPRG") }
+    fun kfprgCandidates(mapList: List<WdkTable>): List<WdkTable> =
+        KfurlSelection.distinctIdenticalViews(mapList.filter { isNamed(it.first.tableName, "KFPRG") })
 
     sealed interface Kumsrl {
         class Found(val definition: TableDefinition, val value: Double) : Kumsrl {

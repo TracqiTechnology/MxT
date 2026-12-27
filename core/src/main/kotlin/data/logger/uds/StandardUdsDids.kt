@@ -95,8 +95,8 @@ object StandardUdsDids {
         StandardUdsDid(0x11EE, "pvdg1_w", "PreThrottlePressureActual", "mbar", 2, true) { u16(it) * 0.078125 },
         StandardUdsDid(0x11DA, "psrg_w", "ManifoldPressureActualB1", "mbar", 2, true) { u16(it) * 0.078125 },
         StandardUdsDid(0x1509, "pu_w", "BaroPressureSensor", "mbar", 2, true) { u16(it) * 0.0390625 },
-        StandardUdsDid(0x11D9, "psr2_w", "ManifoldPressureActualB2", "mbar", 2, false) { u16(it) * 0.078125 },
-        StandardUdsDid(0x15BE, "pvd2_w", "PreThrottlePressureActualB2", "mbar", 2, false) { u16(it) * 0.078125 },
+        StandardUdsDid(0x11D9, "psr2_w", "ManifoldPressureActualB2", "mbar", 2, true) { u16(it) * 0.078125 },
+        StandardUdsDid(0x15BE, "pvd2_w", "PreThrottlePressureActualB2", "mbar", 2, true) { u16(it) * 0.078125 },
         StandardUdsDid(0x121C, "rlsol_w", "RequestedEngineLoad", "%", 2, true) { u16(it) * 0.0234375 },
         StandardUdsDid(0x121A, "rlmds_w", "RequestedLoadUnrestricted", "%", 2, false) { u16(it) * 0.0234375 },
         StandardUdsDid(0x11A3, "ldtvm_w", "WastegateDutyCycle", "%", 1, true) { u8(it) * 0.390625 },
@@ -106,15 +106,17 @@ object StandardUdsDids {
         StandardUdsDid(0x13F4, "fra_w", "LongTermFuelTrimFactor", "-", 2, true) { u16(it) / 32768.0 },
         StandardUdsDid(0x11BE, "rka_w", "AdditiveMixtureAdaptation", "%", 2, false) { s16(it) * 0.046875 },
         StandardUdsDid(0x159F, "pfuel_hde_w", "DirectFuelRailPressureActual", "MPa", 2, true) { u16(it) * 0.0005 },
-        StandardUdsDid(0x15A0, "prist2_w", "DirectFuelRailPressureActualB2", "MPa", 2, false) { u16(it) * 0.0005 },
+        StandardUdsDid(0x15A0, "prist2_w", "DirectFuelRailPressureActualB2", "MPa", 2, true) { u16(it) * 0.0005 },
         StandardUdsDid(0x11D7, "prsoll_w", "DirectFuelRailPressureSpecified", "MPa", 2, true) { u16(it) * 0.0005 },
         StandardUdsDid(0x11C8, "pbkist_w", "LowFuelPressureActual", "kPa", 2, true) { u16(it) * 0.1 },
         StandardUdsDid(0x11CE, "pbksoll_w", "LowFuelPressureSpecified", "kPa", 2, false) { u16(it) * 0.1 },
         StandardUdsDid(0x11A4, "lepwmbks_w", "LowPressureFuelPumpDuty", "%", 2, false) { u16(it) * 100.0 / 65536.0 },
         StandardUdsDid(0x128C, "ti_l", "InjectorOnTime", "ms", 4, true) { u32(it) * 0.001 },
+        StandardUdsDid(0x149E, "tanslin", "IntakeAirTemperatureLinear", "C", 1, true) { u8(it) * 0.75 - 48.0 },
+        StandardUdsDid(0x11BD, "toel_w", "EngineOilTempSump", "C", 2, true) { s16(it) * 0.1 - 273.14 },
         StandardUdsDid(0x1282, "tabgm_w", "ExhaustGasTempPreCatModeled", "C", 2, true) { u16(it) * 0.0234375 - 273.15 },
-        StandardUdsDid(0x139C, "tavso_w", "ExhaustGasTempPreCatB1", "C", 2, false) { u16(it) * 0.0234375 - 273.15 },
-        StandardUdsDid(0x139D, "tavso2_w", "ExhaustGasTempPreCatB2", "C", 2, false) { u16(it) * 0.0234375 - 273.15 },
+        StandardUdsDid(0x139C, "tavso_w", "ExhaustGasTempPreCatB1", "C", 2, true) { u16(it) * 0.0234375 - 273.15 },
+        StandardUdsDid(0x139D, "tavso2_w", "ExhaustGasTempPreCatB2", "C", 2, true) { u16(it) * 0.0234375 - 273.15 },
         StandardUdsDid(0x1010, "ActMod_trqInr", "EngineTorqueActual", "Nm", 2, true) { s16(it) * 0.1 },
         StandardUdsDid(0x14CB, "gangi", "SelectedGear", "-", 1, true) { s8(it).toDouble() },
         StandardUdsDid(0x136E, "wnwe_w", "IntakeCamAngleActualB1", "deg", 2, false) { s16(it) * 0.0078125 },
@@ -157,9 +159,11 @@ object StandardUdsDids {
             if (gotDid != spec.did) return null
             offset += 2
             val slice = response.copyOfRange(offset, offset + spec.dataLength)
+            if (!spec.isPayloadValid(slice)) return null
             out[spec.did] = spec.decode(slice)
             offset += spec.dataLength
         }
+        if (offset != response.size) return null
         return out
     }
 
