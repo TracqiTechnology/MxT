@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -71,7 +72,7 @@ import java.io.File
 import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
 
-/** Below this the Car and On the car plates stack. */
+/** Below this, times the text size, the Car and On the car plates stack. */
 private val SIDE_BY_SIDE_MIN_WIDTH = 760.dp
 
 /** How many map slots Setup offers for [family]. */
@@ -212,7 +213,7 @@ fun ConfigurationScreen(
             }
             if (car != null && car.id == state.openCarId) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    if (maxWidth >= SIDE_BY_SIDE_MIN_WIDTH) {
+                    if (maxWidth >= SIDE_BY_SIDE_MIN_WIDTH * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             carPlate(Modifier.weight(1f))
                             OnTheCarPlate(car, state, vm::onHardwareChanged, Modifier.weight(1f))

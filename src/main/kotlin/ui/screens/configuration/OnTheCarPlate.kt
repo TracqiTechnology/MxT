@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.project.Car
@@ -37,7 +38,8 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 private const val UNSPECIFIED = "Unspecified"
-private val NUMBER_FIELD_WIDTH = 108.dp
+/** Holds "Unspecified" on one line; grows with the text size. */
+private val NUMBER_FIELD_WIDTH = 120.dp
 
 /** "349", "144.5": a size as a field shows it. */
 internal fun sizeText(value: Double): String =
@@ -187,7 +189,8 @@ private fun NumberRow(label: String, carId: String, value: Double?, tag: String,
                     typed.parseDecimalOrNull()?.takeIf { it.isFinite() && it > 0.0 }?.let(onCommit)
                 },
                 placeholder = UNSPECIFIED,
-                modifier = Modifier.width(NUMBER_FIELD_WIDTH).testTag(tag),
+                modifier = Modifier.width(NUMBER_FIELD_WIDTH * LocalDensity.current.fontScale.coerceAtLeast(1f))
+                    .testTag(tag),
             )
             Text("cc/min", style = TqTheme.typography.monoNumbers, color = TqTheme.colors.text3)
         }
