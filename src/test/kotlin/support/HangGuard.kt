@@ -55,7 +55,8 @@ class HangGuard internal constructor(
     }
 
     private companion object {
-        const val LIMIT_MS = 30 * 60_000L
+        /** CI ends its shortest test jobs after 30 minutes, before a longer limit could say anything. */
+        val LIMIT_MS = (if (System.getenv("CI") != null) 15 else 30) * 60_000L
 
         fun printThreadsAndHalt(test: String) {
             try {
