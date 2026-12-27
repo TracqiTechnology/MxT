@@ -43,7 +43,7 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
     val tag = Modifier.testTag("ldrpid-write-band")
     val reason = state.writeBlockReason ?: state.fixedDuty?.history?.refusal?.takeIf {
         (state.bandMode as? FixedDutyBandMode.Next)?.duty != 0
-    } ?: "Reading the sweep's original maps.".takeIf { state.fixedDutyLoading }
+    }
     val mode = state.bandMode
     when (mode) {
         is FixedDutyBandMode.Next -> {
@@ -58,7 +58,7 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 target = target,
                 onWrite = { vm.requestRunWrite(target, mode.duty) },
                 modifier = tag,
-                enabled = !state.showProgress,
+                enabled = !state.showProgress && !state.fixedDutyLoading,
                 values = values,
                 reason = reason,
                 status = status,
@@ -124,7 +124,7 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 target = target,
                 onWrite = { vm.requestFinishingWrite(target) },
                 modifier = tag,
-                enabled = !state.showProgress && (state.canWrite || actualNames.isNotEmpty()),
+                enabled = !state.showProgress && !state.fixedDutyLoading && (state.canWrite || actualNames.isNotEmpty()),
                 reason = reason,
                 status = status,
                 controls = { HeldRunNotice(state) },

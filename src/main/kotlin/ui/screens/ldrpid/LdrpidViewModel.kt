@@ -1117,6 +1117,11 @@ class LdrpidViewModel(
         }
     }
 
+    private fun SweepSource.sameRevisionLine(other: SweepSource): Boolean =
+        file == other.file && hack5120 == other.hack5120 && revisions == other.revisions &&
+            workspace.openCarId == other.workspace.openCarId && workspace.openDraft == other.workspace.openDraft &&
+            workspace.revisions == other.workspace.revisions
+
     private fun maybeTriggerLogLoad() {
         var toLaunch: LoadRequest? = null
 
@@ -1128,7 +1133,8 @@ class LdrpidViewModel(
             val source = state.kfldrlPair?.let {
                 SweepSource(workspace, activeRevisions, calibration.tables, it, calibration.binFile, session.settings.hack5120.value)
             }
-            val changedSource = source != lastSweepSource
+            val previousSource = lastSweepSource
+            val changedSource = source != previousSource
             lastSweepSource = source
             val triggerKey = listOf(
                 activeLogSignature ?: "none",
@@ -1146,9 +1152,23 @@ class LdrpidViewModel(
                 session.settings.optimizerSettings.value.run { "$mapToleranceMbar/$kfldimxOverheadPercent/$minThrottleAngle" }
             ).joinToString("|")
 
-            if (triggerKey == lastLoadTriggerKey && !changedSource) return
+            val sameSelection = triggerKey == lastLoadTriggerKey
+            if (sameSelection && !changedSource) return
             if (changedSource) parked.clear()
             lastLoadTriggerKey = triggerKey
+
+            // Ordinary map edits invalidate the calculated tables until Reload, as before.
+            // Refresh the revision warning independently unless entering or leaving a held run.
+            if (sameSelection && source != null && previousSource != null && source.sameRevisionLine(previousSource) &&
+                FixedDutyRun.heldDuty(source.kfldrl.second) == null && FixedDutyRun.heldDuty(previousSource.kfldrl.second) == null
+            ) {
+                if (state.showProgress && source.tables == previousSource.tables) return
+                loadJob?.cancel()
+                val runId = loadRun.incrementAndGet()
+                _uiState.update { it.copy(fixedDutyLoading = true) }
+                loadSweepContext(source, runId)
+                return
+            }
 
             loadJob?.cancel()
             if (state.writeBlockReason != null) {
@@ -1163,12 +1183,7 @@ class LdrpidViewModel(
                         clearDerivedState(it).copy(logDirName = "No Directory Selected", fixedDutyLoading = source != null)
                     )
                 }
-                if (source != null) loadJob = viewModelScope.launch(session.dispatchers.io) {
-                    val context = SweepRead(source).context()
-                    synchronized(stateLock) {
-                        if (runId == loadRun.get()) _uiState.update { it.withSweepContext(context) }
-                    }
-                }
+                if (source != null) loadSweepContext(source, runId)
                 return
             }
 
@@ -1222,6 +1237,15 @@ class LdrpidViewModel(
         }
 
         toLaunch?.let { req -> launchLogLoad(req) }
+    }
+
+    private fun loadSweepContext(source: SweepSource, runId: Long) {
+        loadJob = viewModelScope.launch(session.dispatchers.io) {
+            val context = SweepRead(source).context()
+            synchronized(stateLock) {
+                if (runId == loadRun.get()) _uiState.update { it.withSweepContext(context) }
+            }
+        }
     }
 
     private data class LoadRequest(
