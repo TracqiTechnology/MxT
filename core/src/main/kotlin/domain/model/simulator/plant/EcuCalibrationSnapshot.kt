@@ -832,7 +832,7 @@ data class EcuCalibrationSnapshot(
             val fkkvs = byBoschSymbolPair("FKKVS", require2d = true)?.let { (def, map) -> FkkvsAnalyzer.onEcuTimes(def, map) }
             val kfkhfm = byBoschSymbol("KFKHFM", require2d = true) ?: byName2d("KFKHFM")
             val fallbackLamfa = byBoschSymbol("LAMFA", require2d = true)
-            val kfzwop = bySlot(CalibrationMapSlot.KFZWOP)?.second ?: byProfile("KFZWOP") ?: byName2d("KFZWOP", "TrqMod_agOpt_GM")
+            val kfzwop = bySlot(CalibrationMapSlot.KFZWOP)?.second ?: byProfile("KFZWOP") ?: byName2d("KFZWOP", "TrqMod_agOpt_GM", "TrqMod_agOptGDI_GM")
 
             val extras = ecuModule.mapCatalog.resolveSnapshotExtras(
                 ecu.api.EcuMapCatalog.SnapshotResolutionContext(

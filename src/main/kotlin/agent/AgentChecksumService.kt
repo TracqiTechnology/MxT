@@ -3,7 +3,9 @@ package agent
 import agent.AgentJson.errorObj
 import agent.AgentJson.okObj
 import agent.AgentJson.str
+import data.writer.BinWriter
 import domain.model.me7.Me7Checksum
+import domain.model.med17.Med17Checksum
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.put
@@ -35,17 +37,32 @@ internal object AgentChecksumService {
             return errorObj("BIN file not found: ${inputFile.absolutePath}", code = "file_not_found")
         }
 
+        val isMed17FullFlash = Med17Checksum.isFullFlashFile(inputFile)
+
         return when (action) {
             "verify", "check" -> {
-                val report = Me7Checksum.verifyFile(inputFile)
-                checksumReportJson(
-                    action = "verify",
-                    inputPath = inputFile.absolutePath,
-                    outputPath = null,
-                    report = report,
-                    fixedBlocks = 0,
-                    bytesModified = 0,
-                )
+                if (isMed17FullFlash) {
+                    val report = Med17Checksum.verifyFile(inputFile)
+                    med17ChecksumReportJson(
+                        action = "verify",
+                        inputPath = inputFile.absolutePath,
+                        outputPath = null,
+                        report = report,
+                        fixedBlocks = 0,
+                        bytesModified = 0,
+                        cvnPreserved = null,
+                    )
+                } else {
+                    val report = Me7Checksum.verifyFile(inputFile)
+                    checksumReportJson(
+                        action = "verify",
+                        inputPath = inputFile.absolutePath,
+                        outputPath = null,
+                        report = report,
+                        fixedBlocks = 0,
+                        bytesModified = 0,
+                    )
+                }
             }
             "fix", "correct", "repair" -> {
                 val outputFile = args.str("output_path")?.let { File(it) } ?: inputFile
@@ -65,19 +82,80 @@ internal object AgentChecksumService {
                         code = "immutable_bin"
                     )
                 }
-                val result = Me7Checksum.fixFile(inputFile, outputFile)
-                checksumReportJson(
-                    action = "fix",
-                    inputPath = inputFile.absolutePath,
-                    outputPath = outputFile.absolutePath,
-                    report = result.after,
-                    fixedBlocks = result.fixedBlocks,
-                    bytesModified = result.bytesModified,
-                    beforeInvalidBlocks = result.before.invalidBlocks,
-                )
+                if (isMed17FullFlash) {
+                    val refFile = args.str("reference_path")?.let { File(it) } ?: engine.baseBinFile
+                    val result = BinWriter.fixMed17ChecksumFile(inputFile, outputFile, referenceFile = refFile)
+                    med17ChecksumReportJson(
+                        action = "fix",
+                        inputPath = inputFile.absolutePath,
+                        outputPath = outputFile.absolutePath,
+                        report = result.after,
+                        fixedBlocks = result.fixedBlocks,
+                        bytesModified = result.bytesModified,
+                        cvnPreserved = result.cvnPreserved,
+                        beforeInvalidBlocks = result.before.invalidBlocks,
+                    )
+                } else {
+                    val result = Me7Checksum.fixFile(inputFile, outputFile)
+                    checksumReportJson(
+                        action = "fix",
+                        inputPath = inputFile.absolutePath,
+                        outputPath = outputFile.absolutePath,
+                        report = result.after,
+                        fixedBlocks = result.fixedBlocks,
+                        bytesModified = result.bytesModified,
+                        beforeInvalidBlocks = result.before.invalidBlocks,
+                    )
+                }
             }
             else -> errorObj("Unknown checksum action '$action'. Use 'verify' or 'fix'.", code = "invalid_action")
         }
+    }
+
+    private fun med17ChecksumReportJson(
+        action: String,
+        inputPath: String,
+        outputPath: String?,
+        report: Med17Checksum.Med17ChecksumReport,
+        fixedBlocks: Int,
+        bytesModified: Int,
+        cvnPreserved: Boolean?,
+        beforeInvalidBlocks: Int? = null,
+    ): JsonObject = okObj {
+        put("action", action)
+        put("platform", "MED17")
+        put("bin_path", inputPath)
+        if (outputPath != null) put("output_path", outputPath)
+        put("file_size", report.fileSize)
+        put("supported", report.supported)
+        if (report.unsupportedReason != null) put("unsupported_reason", report.unsupportedReason)
+        put("all_valid", report.allValid)
+        put("total_blocks", report.totalBlocks)
+        put("invalid_blocks", report.invalidBlocks)
+        if (beforeInvalidBlocks != null) put("before_invalid_blocks", beforeInvalidBlocks)
+        put("fixed_blocks", fixedBlocks)
+        put("bytes_modified", bytesModified)
+        report.cvnHex?.let { put("cvn", it) }
+        if (cvnPreserved != null) put("cvn_preserved", cvnPreserved)
+        putJsonObject("swe") {
+            put("valid", report.sweStructures.count { it.valid })
+            put("total", report.sweStructures.size)
+            putJsonArray("blocks") {
+                report.sweBlocks.forEach { blk ->
+                    addJsonObject {
+                        put("name", blk.name)
+                        put("range", String.format(Locale.ROOT, "0x%06X..0x%06X", blk.binStart, blk.binEnd))
+                        put("reserved", blk.reserved)
+                        put("valid", blk.structures.all { it.valid })
+                    }
+                }
+            }
+        }
+        putJsonObject("sum16") {
+            put("valid", report.checkableSum16Descriptors.count { it.valid })
+            put("total", report.checkableSum16Descriptors.size)
+        }
+        put("summary", report.formatSummary())
     }
 
     private fun checksumReportJson(

@@ -69,7 +69,13 @@ object Med17MapCatalog : EcuMapCatalog {
         val kfzw = resolveDs1SwitchedMap(CalibrationMapFamily.KFZW_MAIN, ctx, sw)
             ?: ctx.bySlot(CalibrationMapSlot.KFZW)?.second
             ?: ctx.byProfile("KFZW")
-            ?: ctx.name2d("KFZW", "IgCtl_agGDIout_GM_0_", "IgCtl_agGDIPFIOut_GM_0_")
+            ?: ctx.name2d(
+                "KFZW",
+                "IgCtl_agGDIout_GM[0]",
+                "IgCtl_agGDIout_GM_0_",
+                "IgCtl_agGDIPFIOut_GM[0]",
+                "IgCtl_agGDIPFIOut_GM_0_",
+            )
         val isDefaultGas0 = sw.trim().equals("Gasoline 0", ignoreCase = true)
         fun isNativeUnswitched(def: data.parser.xdf.TableDefinition): Boolean =
             !def.tableName.contains("Gasoline", ignoreCase = true) &&
@@ -266,19 +272,32 @@ object Med17MapCatalog : EcuMapCatalog {
                 ?: mapList.firstOrNull { (d, m) ->
                     is2d(m) && (
                         d.tableName.equals("KFZW", ignoreCase = true) ||
+                            d.tableName.equals("IgCtl_agGDIout_GM[0]", ignoreCase = true) ||
+                            d.tableName.equals("IgCtl_agGDIout_GM_0_", ignoreCase = true) ||
+                            d.tableName.equals("IgCtl_agGDIPFIOut_GM[0]", ignoreCase = true) ||
+                            d.tableName.equals("IgCtl_agGDIPFIOut_GM_0_", ignoreCase = true) ||
                             descStartsWithToken(d, "KFZW") ||
+                            d.tableDescription.contains("IgCtl_agGDIout_GM[0]", ignoreCase = true) ||
                             d.tableDescription.contains("IgCtl_agGDIout_GM_0_", ignoreCase = true) ||
+                            d.tableDescription.contains("IgCtl_agGDIPFIOut_GM[0]", ignoreCase = true) ||
                             d.tableDescription.contains("IgCtl_agGDIPFIOut_GM_0_", ignoreCase = true)
                         )
                 }
-            // Match exact Opt model ref ignition / TrqMod_agOpt_GM before any description fallback so
-            // cam-correction tables like "Correcting the opt model ref ignition in HSP exh cam..."
-            // (KFDZWOHSPA) are never matched ahead of primary KFZWOP.
+            // Match exact Opt model ref ignition / TrqMod_agOpt_GM before falling back to GDI-only
+            // TrqMod_agOptGDI_GM (on dual-injection XDFs like 404E, "Opt model ref ignition BDE op"
+            // mentioning TrqMod_agOptGDI_GM appears earlier in the file than primary "Opt model ref ignition")
+            // and before any description fallback (so cam-correction KFDZWOHSPA never beats KFZWOP).
             "KFZWOP" -> mapList.firstOrNull { (d, m) ->
                 is2d(m) && (
                     d.tableName.equals("KFZWOP", ignoreCase = true) ||
                         d.tableName.equals("Opt model ref ignition", ignoreCase = true) ||
+                        d.tableName.equals("TrqMod_agOpt_GM", ignoreCase = true) ||
                         d.tableDescription.contains("TrqMod_agOpt_GM", ignoreCase = true)
+                    )
+            } ?: mapList.firstOrNull { (d, m) ->
+                is2d(m) && (
+                    d.tableName.equals("TrqMod_agOptGDI_GM", ignoreCase = true) ||
+                        d.tableDescription.contains("TrqMod_agOptGDI_GM", ignoreCase = true)
                     )
             } ?: mapList.firstOrNull { (d, m) -> is2d(m) && descStartsWithToken(d, "KFZWOP") }
             "KRKTE", "KRKATE", "KRKTE_GDI", "KRKATE_GDI" -> resolveFamily(CalibrationMapFamily.KRKATE_GDI)

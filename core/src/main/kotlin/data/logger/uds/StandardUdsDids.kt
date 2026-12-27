@@ -99,11 +99,18 @@ object StandardUdsDids {
         return out
     }
 
-    // Standard ISO 14229-1 ECU identification DIDs
+    // Standard ISO 14229-1 / VAG ECU identification DIDs
     const val DID_SPARE_PART_NUMBER = 0xF187
     const val DID_SW_VERSION = 0xF189
     const val DID_VIN = 0xF190
     const val DID_SYSTEM_NAME = 0xF197
+    const val DID_FLASH_STATUS = 0xF1DF
+
+    // SAE J1979 OBD-II Service 0x09 (Request Vehicle Information)
+    const val OBD_MODE_09: Byte = 0x09
+    const val OBD_MODE_09_POSITIVE_RESPONSE: Byte = 0x49
+    const val OBD_MODE_09_PID_CALID: Byte = 0x04
+    const val OBD_MODE_09_PID_CVN: Byte = 0x06
 
     fun decodeAsciiTrimmed(bytes: ByteArray?): String? {
         if (bytes == null || bytes.isEmpty()) return null
@@ -115,6 +122,64 @@ object StandardUdsDids {
         }.trim()
         return cleaned.ifEmpty { null }
     }
+
+    /**
+     * Decodes an SAE J1979 / ISO 15765-4 Service `0x09` PID `0x04` (`[0x49, 0x04, count, ...ascii]`)
+     * Calibration ID response. Multi-item responses (`count > 1` with 16-byte records or NUL delimiters)
+     * are joined with `" / "`.
+     */
+    fun decodeMode09CalId(response: ByteArray?): String? {
+        if (response == null || response.size < 4) return null
+        if (response[0] != OBD_MODE_09_POSITIVE_RESPONSE || response[1] != OBD_MODE_09_PID_CALID) return null
+        val count = response[2].toInt() and 0xFF
+        if (count <= 0) return null
+        val payload = response.copyOfRange(3, response.size)
+        if (count > 1 && payload.size >= count * 16) {
+            val items = (0 until count).mapNotNull { idx ->
+                decodeAsciiTrimmed(payload.copyOfRange(idx * 16, (idx + 1) * 16))
+            }
+            return items.joinToString(" / ").ifEmpty { null }
+        }
+        val segments = mutableListOf<String>()
+        val current = StringBuilder()
+        for (b in payload) {
+            val c = b.toInt() and 0xFF
+            if (c in 0x20..0x7E) {
+                current.append(c.toChar())
+            } else if (current.isNotEmpty()) {
+                current.toString().trim().takeIf { it.isNotEmpty() }?.let(segments::add)
+                current.setLength(0)
+            }
+        }
+        if (current.isNotEmpty()) {
+            current.toString().trim().takeIf { it.isNotEmpty() }?.let(segments::add)
+        }
+        return segments.joinToString(" / ").ifEmpty { null }
+    }
+
+    /**
+     * Decodes an SAE J1979 / ISO 15765-4 Service `0x09` PID `0x06` (`[0x49, 0x06, count, ...(4*count)]`)
+     * Calibration Verification Number response as uppercase 8-character hex strings.
+     */
+    fun decodeMode09Cvns(response: ByteArray?): List<String> {
+        if (response == null || response.size < 7) return emptyList()
+        if (response[0] != OBD_MODE_09_POSITIVE_RESPONSE || response[1] != OBD_MODE_09_PID_CVN) return emptyList()
+        val count = response[2].toInt() and 0xFF
+        if (count <= 0) return emptyList()
+        val available = minOf(count, (response.size - 3) / 4)
+        if (available <= 0) return emptyList()
+        return (0 until available).map { idx ->
+            val off = 3 + idx * 4
+            String.format(
+                java.util.Locale.ROOT,
+                "%02X%02X%02X%02X",
+                response[off].toInt() and 0xFF,
+                response[off + 1].toInt() and 0xFF,
+                response[off + 2].toInt() and 0xFF,
+                response[off + 3].toInt() and 0xFF,
+            )
+        }
+    }
 }
 
 /** Result returned by [UdsNativeLogger.probeEcu] for the 1-click "Test Connection" button. */
@@ -125,6 +190,9 @@ data class UdsProbeResult(
     val swVersion: String? = null,
     val systemName: String? = null,
     val vin: String? = null,
+    val calId: String? = null,
+    val cvns: List<String> = emptyList(),
+    val flashStatusByte: Int? = null,
     val liveRpm: Double? = null,
     val udsDidSupported: Boolean = false,
     val obdMode01Supported: Boolean = false,

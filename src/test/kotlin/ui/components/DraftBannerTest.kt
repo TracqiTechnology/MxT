@@ -720,4 +720,44 @@ class DraftBannerTest {
                 "the whole refusal is readable: it needs ${layout.multiParagraph.maxIntrinsicWidth} px and has ${layout.size.width}",
             )
         }
+
+    @Test
+    fun `full-flash MED17 draft shows checksum status and fixes preserving parent CVN while DS1 slice hides it`() = runComposeUiTest {
+        val fullFlashBytes = domain.model.med17.Med17ChecksumTest.buildSyntheticFullFlashMed17()
+        val stockCvn = domain.model.med17.Med17Checksum.verify(fullFlashBytes).cvnHex!!
+
+        // 1. ~508 KB DS1 calibration slice must continue hiding the checksum status pill
+        val ds1SliceFile = File(root, "ds1-slice.bin").also {
+            it.writeBytes(fullFlashBytes.copyOfRange(0x180000, 0x1FC000))
+        }
+        fixture.openCar(family = EcuPlatform.MED17, bin = ds1SliceFile, carName = "rs3-ds1", openDraft = true)
+        setContent { fixture.ProvideKoin { DraftBanner() } }
+        awaitTag("draft-banner")
+        assertFalse(onAllNodesWithTagExists("draft-checksum-status"))
+
+        // 2. Full-flash MED17 image shows Checksums OK and verifies CVN in FinishDraftDialog
+        val fullFile = File(root, "s6-4mb.bin").also { it.writeBytes(fullFlashBytes) }
+        fixture.openCar(family = EcuPlatform.MED17, bin = fullFile, carName = "s6-oem", openDraft = true)
+        awaitTag("draft-checksum-status")
+        assertEquals("Checksums OK", collectedText("draft-checksum-status"))
+
+        // Corrupt a Dataset #0 byte on the open draft BIN, view Rev. 0, click Continue Rev. 1, and fix via banner Fix link
+        val draftBin = (fixture.drafts.resolveWriteTarget() as WriteTarget.ToDraft).draft.binFile
+        draftBin.writeBytes(draftBin.readBytes().also { it[0x1A5000] = (it[0x1A5000].toInt() xor 0x55).toByte() })
+        fixture.controller.openRevision(0)
+        awaitTag("draft-continue")
+        onNodeWithTag("draft-continue").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists("draft-checksum-fix") }
+        onNodeWithTag("draft-checksum-fix").performClick()
+        awaitTag("draft-checksum-fix", present = false)
+        waitUntil(timeoutMillis = 5_000) { collectedText("draft-checksum-status") == "Checksums OK" }
+
+        val fixedReport = domain.model.med17.Med17Checksum.verifyFile(draftBin)
+        assertTrue(fixedReport.allValid)
+        assertEquals(stockCvn, fixedReport.cvnHex, "Banner Fix must preserve parent revision Mode 09 CVN")
+
+        onNodeWithText("Finish Rev. 1").performClick()
+        awaitTag("finish-checksum-status")
+        onNodeWithTag("finish-checksum-status").assertTextContains("MED17 checksums valid (11/11 blocks verified · CVN $stockCvn)")
+    }
 }

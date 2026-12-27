@@ -2,6 +2,7 @@ package data.logger.uds
 
 import data.logger.*
 import data.logger.kwp2000.Kwp2000NativeLogger
+import data.logger.protocol.NegativeResponseCode
 import data.logger.protocol.ProtocolConstants
 import data.parser.a2l.EcuEntry
 import data.parser.ecu.CfgFile
@@ -150,13 +151,17 @@ class UdsNativeLogger(
             runCatching { session.stopSession() }
 
             val anyResponse = partNo != null || swVer != null || sysName != null || vin != null || udsOk || mode01Ok
+            val calId = if (anyResponse) readObdMode09CalIdOrNull(isotp) else null
+            val cvns = if (anyResponse) readObdMode09Cvns(isotp) else emptyList()
+            val flashStatusByte = if (anyResponse) readOptionalDidByteOrNull(isotp, StandardUdsDids.DID_FLASH_STATUS) else null
+
             if (!anyResponse) {
                 UdsProbeResult(
                     success = false,
                     summary = "CAN adapter opened (${canConfig.bitrate / 1000} kbps, TX 0x${canConfig.txId.toString(16).uppercase(Locale.ROOT)} → RX 0x${canConfig.rxId.toString(16).uppercase(Locale.ROOT)}), but ECU did not respond. Check ignition ON, OBD cable wiring, and bitrate.",
                 )
             } else {
-                val idParts = listOfNotNull(partNo, swVer?.let { "SW $it" }, sysName).joinToString(" · ")
+                val idParts = listOfNotNull(partNo ?: calId, swVer?.let { "SW $it" }, sysName).joinToString(" · ")
                 val proto = when {
                     udsOk -> "UDS 0x22 OK"
                     mode01Ok -> "OBD Mode 01 OK"
@@ -174,6 +179,9 @@ class UdsNativeLogger(
                     swVersion = swVer,
                     systemName = sysName,
                     vin = vin,
+                    calId = calId,
+                    cvns = cvns,
+                    flashStatusByte = flashStatusByte,
                     liveRpm = liveRpm,
                     udsDidSupported = udsOk,
                     obdMode01Supported = mode01Ok,
@@ -412,6 +420,61 @@ class UdsNativeLogger(
             req[2 + idx * 2] = (spec.did and 0xFF).toByte()
         }
         return req
+    }
+
+    private suspend fun readObdMode09CalIdOrNull(isotp: IsoTpTransport): String? {
+        val resp = probeOptionalServiceOrNull(
+            isotp,
+            byteArrayOf(StandardUdsDids.OBD_MODE_09, StandardUdsDids.OBD_MODE_09_PID_CALID),
+        )
+        return StandardUdsDids.decodeMode09CalId(resp)
+    }
+
+    private suspend fun readObdMode09Cvns(isotp: IsoTpTransport): List<String> {
+        val resp = probeOptionalServiceOrNull(
+            isotp,
+            byteArrayOf(StandardUdsDids.OBD_MODE_09, StandardUdsDids.OBD_MODE_09_PID_CVN),
+        )
+        return StandardUdsDids.decodeMode09Cvns(resp)
+    }
+
+    private suspend fun readOptionalDidByteOrNull(isotp: IsoTpTransport, did: Int): Int? {
+        val hi = ((did shr 8) and 0xFF).toByte()
+        val lo = (did and 0xFF).toByte()
+        val resp = probeOptionalServiceOrNull(
+            isotp,
+            byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, hi, lo),
+        ) ?: return null
+        return if (resp.size >= 4 && resp[0] == 0x62.toByte() && resp[1] == hi && resp[2] == lo) {
+            resp[3].toInt() and 0xFF
+        } else {
+            null
+        }
+    }
+
+    private suspend fun probeOptionalServiceOrNull(
+        isotp: IsoTpTransport,
+        request: ByteArray,
+        timeoutMs: Long = OPTIONAL_PROBE_TIMEOUT_MS,
+    ): ByteArray? {
+        return try {
+            isotp.flushRx()
+            isotp.send(request)
+            var response = isotp.receive(timeoutMs)
+            var pendingCount = 0
+            while (
+                response.size >= 3 &&
+                response[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE &&
+                NegativeResponseCode.fromCode(response[2].toInt() and 0xFF) == NegativeResponseCode.RESPONSE_PENDING
+            ) {
+                pendingCount++
+                if (pendingCount > 10) return null
+                response = isotp.receive(ProtocolConstants.UDS_P2_STAR_MS)
+            }
+            if (response.isEmpty() || response[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE) null else response
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private suspend fun readObdMode01OrNull(session: UdsSession, spec: StandardUdsDid): Double? = try {
@@ -694,5 +757,6 @@ class UdsNativeLogger(
          * 8-byte CAN frame) so consecutive 500 kbps CAN frames do not overrun the adapter FIFO.
          */
         internal const val SLCAN_FLOW_CONTROL_STMIN_MS = 5
+        private const val OPTIONAL_PROBE_TIMEOUT_MS = 250L
     }
 }

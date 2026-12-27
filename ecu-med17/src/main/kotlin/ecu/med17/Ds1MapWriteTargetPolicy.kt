@@ -48,7 +48,10 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
     // Include switch-specific axes and other families in the OEM exclusion, even when
     // the six calibration editors only understand a subset of the available slots.
     private val indexedFuel = Regex("""\b(?:Gasoline|Ethanol)\s+[0-9]\b""", RegexOption.IGNORE_CASE)
-    private val nativeSymbol = Regex("""^(?:KRKATE(?:PFI)?|KFZW\d*|KFZWOP\d*)(?:\s|$)""", RegexOption.IGNORE_CASE)
+    private val nativeSymbol = Regex(
+        """^(?:KRKATE(?:PFI)?|KFZW\d*|KFZWOP\d*|KFL?MIOP|KFL?MIRL|KFLDRL|KFLDIMX|KFLDIOPU|KFLDRQ[012]|IgCtl_agGDI(?:PFI)?Out_GM(?:\[\d+\]|_\d+_)?|TrqMod_agOpt(?:GDI)?_GM|InjSys_RelMCorHom\d+_MAP)(?:\s|$)""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private fun isSwitchDefinition(definition: TableDefinition): Boolean = with(definition) {
         indexedFuel.containsMatchIn(tableName) || indexedFuel.containsMatchIn(tableDescription) ||
@@ -205,12 +208,13 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
                 eth.add(SwitchSlot(def, map, "Ethanol", em.groupValues[1].toIntOrNull() ?: 0))
                 continue
             }
+            val title = def.tableName.trim()
             val isNativeMatch = if (isGdi) {
-                def.tableDescription.contains("KRKATE", ignoreCase = true) &&
+                (title.equals("KRKATE", ignoreCase = true) || def.tableDescription.contains("KRKATE", ignoreCase = true)) &&
                     !text.contains("Gasoline", ignoreCase = true) &&
                     !text.contains("Ethanol", ignoreCase = true)
             } else {
-                def.tableDescription.contains("KRKATEPFI", ignoreCase = true) &&
+                (title.equals("KRKATEPFI", ignoreCase = true) || def.tableDescription.contains("KRKATEPFI", ignoreCase = true)) &&
                     !text.contains("Gasoline", ignoreCase = true) &&
                     !text.contains("Ethanol", ignoreCase = true)
             }
@@ -244,11 +248,21 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
             val title = def.tableName.trim()
             val addr = def.zAxis.address
 
-            if (!avgTemp && title.equals("PFI share normal op HOM warm", ignoreCase = true) && native.isEmpty()) {
+            if (
+                !avgTemp &&
+                (title.equals("PFI share normal op HOM warm", ignoreCase = true) ||
+                    title.equals("InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true)) &&
+                native.isEmpty()
+            ) {
                 native.add(def to map)
                 continue
             }
-            if (avgTemp && title.equals("PFI share normal op HOM avg temp", ignoreCase = true) && native.isEmpty()) {
+            if (
+                avgTemp &&
+                (title.equals("PFI share normal op HOM avg temp", ignoreCase = true) ||
+                    title.equals("InjSys_facPrtnPfiGdiHomNrm_GM", ignoreCase = true)) &&
+                native.isEmpty()
+            ) {
                 native.add(def to map)
                 continue
             }
@@ -292,13 +306,21 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
                 } else {
                     gas.add(SwitchSlot(def, map, "Gasoline", slot, "MAIN"))
                 }
-            } else if (
-                def.tableName.contains("ex cam control/std valve lift (MAIN)", ignoreCase = true) &&
-                !def.tableName.contains("Gasoline", ignoreCase = true) &&
-                !def.tableName.contains("Ethanol", ignoreCase = true) &&
-                seenAddrs.add(def.zAxis.address)
-            ) {
-                native.add(def to map)
+            } else {
+                val title = def.tableName.trim()
+                val isNativeMain = (
+                    title.contains("ex cam control/std valve lift (MAIN)", ignoreCase = true) ||
+                        title.equals("KFZW", ignoreCase = true) ||
+                        title.equals("IgCtl_agGDIout_GM[0]", ignoreCase = true) ||
+                        title.equals("IgCtl_agGDIout_GM_0_", ignoreCase = true) ||
+                        title.equals("IgCtl_agGDIPFIOut_GM[0]", ignoreCase = true) ||
+                        title.equals("IgCtl_agGDIPFIOut_GM_0_", ignoreCase = true)
+                    ) &&
+                    !title.contains("Gasoline", ignoreCase = true) &&
+                    !title.contains("Ethanol", ignoreCase = true)
+                if (isNativeMain && seenAddrs.add(def.zAxis.address)) {
+                    native.add(def to map)
+                }
             }
         }
         return SwitchCatalog(

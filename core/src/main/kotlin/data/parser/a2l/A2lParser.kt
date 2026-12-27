@@ -45,6 +45,17 @@ object A2lParser {
     private val ALIGN_LONG_PATTERN = Regex("""ALIGNMENT_LONG\s+(\d+)""")
     private val ALIGN_FLOAT32_PATTERN = Regex("""ALIGNMENT_FLOAT32_IEEE\s+(\d+)""")
 
+    // MOD_PAR block for CPU_TYPE, MEMORY_SEGMENT (FLASH vs RAM), and IF_DATA ADDRESS_MAPPING
+    private val MOD_PAR_PATTERN = Regex("""/begin MOD_PAR\b(.*?)/end MOD_PAR""", RegexOption.DOT_MATCHES_ALL)
+    private val CPU_TYPE_PATTERN = Regex("""CPU_TYPE\s+"((?:[^"]|"")*+)"""")
+    private val MEMORY_SEGMENT_PATTERN = Regex(
+        """/begin MEMORY_SEGMENT\s+\S+\s+"(?:[^"]|"")*+"\s+\S+\s+(\S+)\s+\S+\s+(0x[0-9A-Fa-f]+|\d+)\s+(0x[0-9A-Fa-f]+|\d+)(.*?)/end MEMORY_SEGMENT""",
+        RegexOption.DOT_MATCHES_ALL
+    )
+    private val ADDRESS_MAPPING_PATTERN = Regex(
+        """ADDRESS_MAPPING\s+(0x[0-9A-Fa-f]+|\d+)\s+(0x[0-9A-Fa-f]+|\d+)\s+(0x[0-9A-Fa-f]+|\d+)"""
+    )
+
     // FIX_AXIS descriptors inside AXIS_DESCR
     private val FIX_AXIS_PAR_PATTERN = Regex("""FIX_AXIS_PAR\s+([+-]?\d+)\s+([+-]?\d+)\s+(\d+)""")
     private val FIX_AXIS_PAR_DIST_PATTERN = Regex("""FIX_AXIS_PAR_DIST\s+([+-]?\d+)\s+([+-]?\d+)\s+(\d+)""")
@@ -209,16 +220,63 @@ object A2lParser {
     }
 
     fun parseModCommon(content: String): A2lModCommon {
-        val m = MOD_COMMON_PATTERN.find(content) ?: return A2lModCommon()
-        val body = m.groupValues[1]
+        val m = MOD_COMMON_PATTERN.find(content)
+        val body = m?.groupValues?.get(1).orEmpty()
         val byteOrder = BYTE_ORDER_PATTERN.find(body)?.groupValues?.get(1)
         val lsbFirst = byteOrder.equals("MSB_LAST", ignoreCase = true)
+
+        val modParBody = MOD_PAR_PATTERN.find(content)?.groupValues?.get(1).orEmpty()
+        val cpuType = CPU_TYPE_PATTERN.find(modParBody)?.groupValues?.get(1)?.trim().orEmpty()
+        val flashMappings = mutableListOf<A2lAddressMapping>()
+        val ramSegments = mutableListOf<A2lMemoryRange>()
+
+        if (modParBody.isNotEmpty()) {
+            var sawSegment = false
+            for (seg in MEMORY_SEGMENT_PATTERN.findAll(modParBody)) {
+                sawSegment = true
+                val memType = seg.groupValues[1]
+                val segAddr = parseAddressLong(seg.groupValues[2]) ?: continue
+                val segLen = parseAddressLong(seg.groupValues[3]) ?: continue
+                val segBody = seg.groupValues[4]
+                if (memType.equals("RAM", ignoreCase = true)) {
+                    if (segLen > 0L) ramSegments += A2lMemoryRange(segAddr, segLen)
+                    continue
+                }
+                for (am in ADDRESS_MAPPING_PATTERN.findAll(segBody)) {
+                    val orig = parseAddressLong(am.groupValues[1]) ?: continue
+                    val mapped = parseAddressLong(am.groupValues[2]) ?: continue
+                    val len = parseAddressLong(am.groupValues[3]) ?: continue
+                    // Skip ETK identity probe mappings (e.g. 0x80980000 -> 0x80980000) when mapping TriCore flash to flat .bin offsets.
+                    if (len > 0L && orig != mapped) {
+                        flashMappings += A2lAddressMapping(orig, mapped, len)
+                    }
+                }
+            }
+            if (!sawSegment) {
+                for (am in ADDRESS_MAPPING_PATTERN.findAll(modParBody)) {
+                    val orig = parseAddressLong(am.groupValues[1]) ?: continue
+                    val mapped = parseAddressLong(am.groupValues[2]) ?: continue
+                    val len = parseAddressLong(am.groupValues[3]) ?: continue
+                    if (len > 0L && orig != mapped) {
+                        flashMappings += A2lAddressMapping(orig, mapped, len)
+                    }
+                }
+            }
+        }
+
+        if (m == null && cpuType.isEmpty() && flashMappings.isEmpty() && ramSegments.isEmpty()) {
+            return A2lModCommon()
+        }
+
         return A2lModCommon(
             lsbFirst = lsbFirst,
             alignmentByte = ALIGN_BYTE_PATTERN.find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 1,
             alignmentWord = ALIGN_WORD_PATTERN.find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 1,
             alignmentLong = ALIGN_LONG_PATTERN.find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 1,
-            alignmentFloat32 = ALIGN_FLOAT32_PATTERN.find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            alignmentFloat32 = ALIGN_FLOAT32_PATTERN.find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 1,
+            cpuType = cpuType,
+            addressMappings = flashMappings,
+            ramSegments = ramSegments,
         )
     }
 
@@ -592,6 +650,8 @@ object A2lParser {
         axisPtsList: Map<String, A2lAxisPts>,
         modCommon: A2lModCommon
     ): TableDefinition? {
+        if (modCommon.isRamCharacteristic(char.address)) return null
+        val charBinAddr = modCommon.toBinOffset(char.address)
         val layout  = recordLayouts[char.recordLayoutName]
         val zCm     = compuMethods[char.compuMethodName]
         val zEq     = zCm?.let { buildEquation(compuToEcuConversion(it)) } ?: "X"
@@ -635,14 +695,14 @@ object A2lParser {
             val bits = axLayout?.let { dataTypeSizeBits(it.dataType) } ?: 8
             val signed = axLayout?.let { isSignedType(it.dataType) } ?: false
             val isFloat = axLayout?.dataType == "FLOAT32_IEEE"
-            val addr = resolveAxisAddress(descr, layout, char, axisPtsList, recordLayouts, xCount, yCount, isX, modCommon)
+            val addr = resolveAxisAddress(descr, layout, charBinAddr, axisPtsList, recordLayouts, xCount, yCount, isX, modCommon)
             return makeAxis(axisId, addr, 1, count, bits, signed, unit, eq, isFloat = isFloat, lsbFirst = lsbFirst)
         }
 
         return when (char.type) {
             "VALUE" -> {
                 val zAxis = makeAxis(
-                    id = "z", address = char.address.toInt(),
+                    id = "z", address = charBinAddr.toInt(),
                     rows = 1, cols = 1, sizeBits = zBits, signed = zSigned,
                     unit = zUnit, eq = zEq, isFloat = zFloat, lsbFirst = lsbFirst
                 )
@@ -652,7 +712,7 @@ object A2lParser {
             "CURVE" -> {
                 val xDescr = char.axes.getOrNull(0) ?: return null
                 val xCount = xDescr.count
-                val zAddr  = resolveZDataAddress(layout, char, xCount, 1, modCommon)
+                val zAddr  = resolveZDataAddress(layout, charBinAddr, xCount, 1, modCommon)
                 val xAxis  = buildAxisDef("x", xDescr, xCount, 1, isX = true)
                 val zAxis  = makeAxis("z", zAddr, 1, xCount, zBits, zSigned, zUnit, zEq,
                     isColMaj = isColMaj, isFloat = zFloat, lsbFirst = lsbFirst)
@@ -664,7 +724,7 @@ object A2lParser {
                 val yDescr = char.axes.getOrNull(1) ?: return null
                 val xCount = xDescr.count
                 val yCount = yDescr.count
-                val zAddr  = resolveZDataAddress(layout, char, xCount, yCount, modCommon)
+                val zAddr  = resolveZDataAddress(layout, charBinAddr, xCount, yCount, modCommon)
                 val xAxis  = buildAxisDef("x", xDescr, xCount, yCount, isX = true)
                 val yAxis  = buildAxisDef("y", yDescr, xCount, yCount, isX = false)
                 val zAxis  = makeAxis("z", zAddr, yCount, xCount, zBits, zSigned, zUnit, zEq,
@@ -684,7 +744,7 @@ object A2lParser {
     private fun resolveAxisAddress(
         descr: A2lAxisDescr,
         layout: A2lRecordLayout?,
-        char: A2lCharacteristic,
+        charBinAddress: Long,
         axisPtsList: Map<String, A2lAxisPts>,
         recordLayouts: Map<String, A2lRecordLayout>,
         xCount: Int,
@@ -699,18 +759,18 @@ object A2lParser {
                 val ptsLayout = recordLayouts[pts.recordLayoutName]
                 computeAxisPtsDataOffset(pts, ptsLayout, modCommon)
             }
-            else -> computeEmbeddedAxisOffset(char.address, layout, xCount, yCount, isX, modCommon)
+            else -> computeEmbeddedAxisOffset(charBinAddress, layout, xCount, yCount, isX, modCommon)
         }
     }
 
     /** Address of z-data within a CHARACTERISTIC's record. */
     private fun resolveZDataAddress(
         layout: A2lRecordLayout?,
-        char: A2lCharacteristic,
+        charBinAddress: Long,
         xCount: Int,
         yCount: Int,
         modCommon: A2lModCommon
-    ): Int = computeBlockOffset(char.address, layout, xCount, yCount, role = "z", modCommon = modCommon)
+    ): Int = computeBlockOffset(charBinAddress, layout, xCount, yCount, role = "z", modCommon = modCommon)
 
     /**
      * Compute the offset of the actual axis values within an AXIS_PTS block,
@@ -721,7 +781,8 @@ object A2lParser {
         layout: A2lRecordLayout?,
         modCommon: A2lModCommon
     ): Int {
-        if (layout == null) return pts.address.toInt()
+        val ptsBinAddress = modCommon.toBinOffset(pts.address)
+        if (layout == null) return ptsBinAddress.toInt()
 
         data class Entry(val pos: Int, val dtype: String, val count: Int, val isTarget: Boolean)
         val entries = buildList {
@@ -729,13 +790,13 @@ object A2lParser {
             layout.axisPtsX?.let   { add(Entry(it.position, it.dataType, pts.count, true)) }
         }.sortedBy { it.pos }
 
-        var offset = pts.address
+        var offset = ptsBinAddress
         for (e in entries) {
             offset = alignOffset(offset, modCommon.alignmentFor(e.dtype))
             if (e.isTarget) return offset.toInt()
             offset += dataTypeToSizeBytes(e.dtype).toLong() * e.count
         }
-        return pts.address.toInt()
+        return ptsBinAddress.toInt()
     }
 
     /** Compute the offset of an embedded axis (STD_AXIS x or y) within a CHARACTERISTIC record. */

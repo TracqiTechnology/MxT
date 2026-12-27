@@ -7,6 +7,7 @@ import data.parser.bin.BinParser
 import data.parser.bin.EquationEvaluator
 import domain.math.map.Map3d
 import domain.model.me7.Me7Checksum
+import domain.model.med17.Med17Checksum
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -152,6 +153,38 @@ object BinWriter {
     }
 
     /**
+     * Atomically repairs Bosch MED17 full-flash checksums (SWE `ADD16`/`ADD32`/`CRC32` + `sum16LE` +
+     * optional Mode 09 CVN from [referenceFile]) on [inputFile] and writes the result to [outputFile].
+     * Kept inside [BinWriter] so BIN byte writes never leak into `domain`/`ui`/`agent` (Rule L3).
+     */
+    fun fixMed17ChecksumFile(
+        inputFile: File,
+        outputFile: File = inputFile,
+        referenceFile: File? = null,
+    ): Med17Checksum.Med17ChecksumFixResult {
+        require(inputFile.isFile) { "MED17 BIN file does not exist: ${inputFile.path}" }
+        val inputBytes = inputFile.readBytes()
+        val refBytes = referenceFile?.takeIf { it.isFile }?.readBytes()
+        val fixed = Med17Checksum.fix(
+            bytes = inputBytes,
+            preserveCvn = refBytes != null,
+            referenceBytes = refBytes,
+        )
+        outputFile.absoluteFile.parentFile?.mkdirs()
+        replaceAtomically(outputFile, fixed.bytes)
+        val inPlace = runCatching { inputFile.canonicalFile == outputFile.canonicalFile }.getOrDefault(inputFile == outputFile)
+        if (inPlace && fixed.bytesModified > 0) {
+            _lastChecksumStatus.value = ChecksumWriteStatus.Updated(
+                totalBlocks = fixed.after.totalBlocks,
+                fixedBlocks = fixed.fixedBlocks,
+                bytesModified = fixed.bytesModified,
+            )
+            _commitCount.update { it + 1 }
+        }
+        return fixed
+    }
+
+    /**
      * Every check [writeBatch] makes on a batch before it commits it, run on [file]'s bytes as they are now and
      * without changing anything: no write, no stamp, no count, no event. Throws what [writeBatch] would throw,
      * except that a locked file ([Drafts.lockedReason]) is only [writeBatch]'s to refuse. Lets a caller tell, before
@@ -217,9 +250,11 @@ object BinWriter {
             appliedRegions += region
         }
 
-        // Automatically recalculate Bosch ME7 checksums (CRC32 + Main ROM + Multipoint) whenever
-        // a write actually changed bytes in a supported ME7 binary. Running before round-trip
-        // validation also proves checksum updates never collide with any calibration table written.
+        // Automatically recalculate native flash checksums whenever a write actually changed bytes in
+        // a supported Bosch ME7 (512 KB / 1 MB) or full-flash Bosch MED17 (2 MB..8 MB) binary.
+        // ~508 KB DS1 calibration slices return NotApplicable so DS1 workflows stay untouched.
+        // Running before round-trip validation also proves checksum updates never collide with any
+        // calibration table written.
         val checksumStatus: ChecksumWriteStatus
         val finalStaged: ByteArray
         if (applyChecksums && !staged.contentEquals(original)) {
@@ -237,8 +272,24 @@ object BinWriter {
                     checksumStatus = ChecksumWriteStatus.SkippedUnsupported(outcome.reason)
                 }
                 Me7Checksum.AutoFixOutcome.NotApplicable -> {
-                    finalStaged = staged
-                    checksumStatus = ChecksumWriteStatus.NotApplicable
+                    when (val med17Outcome = Med17Checksum.autoFixIfSupported(staged, preserveCvn = true, referenceBytes = original)) {
+                        is Med17Checksum.AutoFixOutcome.Updated -> {
+                            finalStaged = med17Outcome.result.bytes
+                            checksumStatus = ChecksumWriteStatus.Updated(
+                                totalBlocks = med17Outcome.result.after.totalBlocks,
+                                fixedBlocks = med17Outcome.result.fixedBlocks,
+                                bytesModified = med17Outcome.result.bytesModified,
+                            )
+                        }
+                        is Med17Checksum.AutoFixOutcome.SkippedUnsupported -> {
+                            finalStaged = staged
+                            checksumStatus = ChecksumWriteStatus.SkippedUnsupported(med17Outcome.reason)
+                        }
+                        Med17Checksum.AutoFixOutcome.NotApplicable -> {
+                            finalStaged = staged
+                            checksumStatus = ChecksumWriteStatus.NotApplicable
+                        }
+                    }
                 }
             }
         } else {

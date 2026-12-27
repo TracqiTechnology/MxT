@@ -20,7 +20,18 @@ import kotlin.test.assertTrue
  */
 class A2lRealDataValidationTest {
 
-    private val a2l = File(System.getProperty("user.home"), "Projects/me7-internal/vag/a2l/med9/8J0907404D_0020.A2L")
+    private fun findInternalFile(relPath: String): File {
+        val candidates = listOfNotNull(
+            System.getProperty("mxt.internal.fixtures")?.let { File(it, relPath) },
+            File("../me7-internal", relPath),
+            File("../../me7-internal", relPath),
+            File(System.getProperty("user.home"), "Projects/me7-internal/$relPath"),
+        )
+        return candidates.firstOrNull { it.isFile } ?: candidates.last()
+    }
+
+    private val a2l = findInternalFile("vag/a2l/med9/8J0907404D_0020.A2L")
+    private val med17A2l = findInternalFile("vag/a2l/med17/D17162A01C000_MY17I0.a2l")
     private val bin = File("example/med9/MED9_STOCK.bin")
 
     @Test
@@ -57,5 +68,33 @@ class A2lRealDataValidationTest {
             val flat = m.zAxis.flatMap { it.toList() }
             assertTrue(flat.all { it in -10.0..200.0 }, "KFMIOP load % sane range: ${flat.min()}..${flat.max()}")
         }
+    }
+
+    @Test
+    fun `full real MED17 TriCore A2L maps all flash characteristics into 4 MB image offsets and round-trips XDF`() {
+        assumeTrue(med17A2l.exists(), "real MED17 A2L not present — skipping deep validation")
+
+        val result = A2lParser.parse(med17A2l)
+        assertTrue(result.modCommon.lsbFirst, "MED17 TriCore A2L must parse as little-endian (MSB_LAST)")
+        assertTrue(result.characteristics.size > 20_000, "expected >20k characteristics, got ${result.characteristics.size}")
+        // RAM MEASUREMENTs stay in TriCore RAM segment (never masked down to flash offsets)
+        assertTrue(result.measurements.any { it.ecuAddress >= 0xAFE0_0000L }, "RAM measurements preserve 32-bit TriCore RAM addresses")
+
+        val defs = result.toTableDefinitions()
+        assertTrue(defs.size > 20_000, "expected >20k flash table definitions, got ${defs.size}")
+
+        val flash4Mb = 4L * 1024L * 1024L
+        val outOfBounds = defs.count { def ->
+            val zOff = def.zAxis.address.toLong() and 0xFFFF_FFFFL
+            val xOob = def.xAxis?.takeIf { !it.isVirtual && it.address != 0 }?.let { (it.address.toLong() and 0xFFFF_FFFFL) >= flash4Mb } ?: false
+            val yOob = def.yAxis?.takeIf { !it.isVirtual && it.address != 0 }?.let { (it.address.toLong() and 0xFFFF_FFFFL) >= flash4Mb } ?: false
+            zOff >= flash4Mb || xOob || yOob
+        }
+        assertEquals(0, outOfBounds, "every MED17 flash characteristic and axis must map inside 0x000000..0x3FFFFF")
+
+        val xdf = A2lToXdfGenerator.generate(defs, title = "MED17 — D17162A01C000_MY17I0")
+        assertTrue(xdf.contains("""lsbfirst="1""""), "generated MED17 XDF defaults to little-endian")
+        val (_, reparsed) = XdfParser.parseToList(ByteArrayInputStream(xdf.toByteArray()))
+        assertEquals(defs.size, reparsed.size, "generated MED17 XDF must round-trip 1:1 through XdfParser")
     }
 }

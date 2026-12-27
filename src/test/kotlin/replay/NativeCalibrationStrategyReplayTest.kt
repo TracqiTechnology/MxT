@@ -1,12 +1,22 @@
 package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import data.generator.A2lToXdfGenerator
 import data.model.EcuPlatform
+import data.parser.a2l.A2lParser
+import data.parser.bin.BinParser
 import data.project.Car
 import data.project.CarContext
 import data.repository.PinnedBinWriteGateway
 import domain.math.map.Map3d
+import domain.model.med17.Med17Checksum
+import domain.model.med17.Med17ChecksumTest
 import domain.port.BinWriteOutcome
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import java.io.ByteArrayInputStream
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -169,5 +179,91 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
         assertTrue(CarContext.forCar(second.car).module.writeTargetPolicy.supportsMapSwitching)
         fixture.controller.openCar(opened.car.id)
         assertFalse(CarContext.forCar(fixture.openCar!!).module.writeTargetPolicy.supportsMapSwitching)
+    }
+
+    @Test
+    fun `GDI-only OEM Bosch MED17 full-flash BIN with A2L-generated XDF scales KRKATE via UI and updates checksums and CVN on disk`() {
+        firstStart()
+        val fixture = projectFixture!!
+        val dir = tempDir()
+
+        // 1. Build a valid 2 MB full-flash MED17 BIN with KRKATE at Dataset #0 offset 0x182500 (raw 315 -> 0.0315 ms/%)
+        val rawFull = Med17ChecksumTest.buildSyntheticFullFlashMed17().also { b ->
+            b[0x182500] = (315 and 0xFF).toByte()
+            b[0x182501] = ((315 ushr 8) and 0xFF).toByte()
+        }
+        val stockBytes = Med17Checksum.fix(rawFull, preserveCvn = false).bytes
+        val stockCvn = Med17Checksum.verify(stockBytes).cvnHex!!
+        val bin = File(dir, "4G0906014C_0009.bin").apply { writeBytes(stockBytes) }
+
+        // 2. Generate XDF from a TriCore GDI-only Bosch A2L (KRKATE has German description, no DS1 switch maps)
+        val a2lText = """
+            ASAP2_VERSION 1 60
+            /begin PROJECT D1711A05C000 ""
+              /begin MODULE DIM ""
+                /begin MOD_PAR "MED17.1.1"
+                  CPU_TYPE "TriCore"
+                /end MOD_PAR
+                /begin MOD_COMMON ""
+                  BYTE_ORDER MSB_LAST
+                  ALIGNMENT_WORD 2
+                /end MOD_COMMON
+                /begin COMPU_METHOD CM_KRKATE "" RAT_FUNC "%6.4" "ms/%" COEFFS 0 10000 0 0 0 1 /end COMPU_METHOD
+                /begin RECORD_LAYOUT KwU16 FNC_VALUES 1 UWORD ROW_DIR /end RECORD_LAYOUT
+                /begin CHARACTERISTIC KRKATE "Umrechnung rel. Kraftstoffmasse rk in Einspritzzeit te" VALUE 0x80182500 KwU16 0 CM_KRKATE 0 1 /end CHARACTERISTIC
+              /end MODULE
+            /end PROJECT
+        """.trimIndent()
+        val a2lDefs = A2lParser.parse(a2lText).toTableDefinitions()
+        val xdf = File(dir, "4G0906014C_0009.xdf").apply {
+            writeText(A2lToXdfGenerator.generate(a2lDefs, title = "MED17 — 4G0906014C_0009"))
+        }
+
+        val opened = fixture.openCar(EcuPlatform.MED17, bin, xdf, profileName = Car.NO_PROFILE, openDraft = true)
+        val draftBin = opened.draft!!.binFile
+
+        app(FakeFileChooser()) {
+            // Confirm OEM Bosch strategy in Setup
+            openSection("Setup")
+            assertTrue(text("strategy-hint").contains("OEM Bosch"))
+            click("strategy-apply")
+            assertText("strategy-active", "Active · OEM Bosch (experimental)")
+
+            // Full-flash MED17 draft banner displays Checksums OK (TooltipBox merges descendants, so query unmerged tree)
+            waitUntil(timeoutMillis = WAIT_MS) {
+                onAllNodesWithTag("draft-checksum-status", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals("Checksums OK", text("draft-checksum-status"))
+
+            // Open Fueling -> Injectors; GDI-only 4.0T hides Port Injector and Dead Time pills
+            openStep(CalibrationStepId.INJECTORS)
+            waitForTag("med17-injectors-page")
+            assertTrue(exists("med17-injectors-view-direct"))
+            assertFalse(exists("med17-injectors-view-port"), "GDI-only OEM MED17 must hide Port Injector pill")
+            assertFalse(exists("med17-injectors-view-dead-time"), "GDI-only OEM MED17 must hide Dead Time pill")
+
+            // Pick EA824 4.0T engine preset via the real UI picker and enter upgraded 1800 cc/min GDI injectors
+            click("med17-engine-preset")
+            onNodeWithText("EA824 4.0T (C7/C7.5 S6/S7)", substring = true).performClick()
+            waitForIdle()
+            assertEquals("3.993", text("med17-displacement"))
+            assertEquals("8", text("med17-cylinders"))
+
+            typeInto("med17-injector-flow", "1800")
+            onNodeWithText("Write KRKATE_GDI to Rev. 1").performClick()
+            waitForIdle()
+
+            // Wait for write to commit on disk and verify KRKATE + all 4 MED17 checksum layers + Mode 09 CVN
+            waitUntil(timeoutMillis = WAIT_MS) {
+                !draftBin.readBytes().contentEquals(stockBytes)
+            }
+            val writtenBytes = draftBin.readBytes()
+            val reparsedKrkte = BinParser.parseToList(ByteArrayInputStream(writtenBytes), a2lDefs).single().second.zAxis[0][0]
+            assertTrue(kotlin.math.abs(reparsedKrkte - 0.0315) > 0.002, "Expected KRKATE to change from 0.0315, got $reparsedKrkte")
+
+            val report = Med17Checksum.verify(writtenBytes)
+            assertTrue(report.allValid, "All full-flash MED17 checksums must verify valid after UI write:\n${report.formatSummary()}")
+            assertEquals(stockCvn, report.cvnHex, "Stock Mode 09 CVN must be preserved on disk after UI write")
+        }
     }
 }

@@ -322,6 +322,21 @@ internal fun ConnectionTab(
                 if (!probeResult.vin.isNullOrBlank()) {
                     Text("VIN: ${probeResult.vin}", style = type.bodySmall, color = colors.text2)
                 }
+                val calMeta = buildList {
+                    probeResult.calId?.takeIf { it.isNotBlank() }?.let { add("CALID: $it") }
+                    if (probeResult.cvns.isNotEmpty()) add("CVN: ${probeResult.cvns.joinToString(", ")}")
+                    probeResult.flashStatusByte?.let {
+                        add(String.format(java.util.Locale.ROOT, "Flash status (F1DF): 0x%02X", it))
+                    }
+                }
+                if (calMeta.isNotEmpty()) {
+                    Text(
+                        calMeta.joinToString(" · "),
+                        style = type.bodySmall,
+                        color = colors.text2,
+                        modifier = Modifier.testTag("logger-probe-cal-meta"),
+                    )
+                }
             }
         }
 

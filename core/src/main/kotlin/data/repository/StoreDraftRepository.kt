@@ -9,6 +9,8 @@ import data.project.draft.DraftService
 import data.project.draft.DraftState
 import data.project.draft.WriteTarget
 import data.project.draft.changedMaps
+import data.writer.BinWriter
+import domain.model.med17.Med17Checksum
 import domain.port.DraftRepository
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -57,4 +59,15 @@ class StoreDraftRepository(
 
     override fun parentLogsOf(car: DraftCar, parentRevision: Int): List<File>? =
         draftService.parentLogs.logsOf(car, parentRevision)
+
+    override fun fixNativeChecksum(binFile: File, car: DraftCar?) {
+        if (Med17Checksum.isFullFlashFile(binFile)) {
+            val parentBin = car?.let { c ->
+                draftService.draftOf(c)?.let { d -> draftService.revision(c, d.parent)?.binFile }
+            }
+            BinWriter.fixMed17ChecksumFile(inputFile = binFile, outputFile = binFile, referenceFile = parentBin)
+        } else {
+            super.fixNativeChecksum(binFile, car)
+        }
+    }
 }

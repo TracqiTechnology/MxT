@@ -27,7 +27,7 @@ import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberDispatcherProvider
 import di.rememberDraftRepository
-import domain.model.me7.Me7Checksum
+import domain.port.NativeBinChecksumStatus
 import ecu.registry.EcuModules
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -62,22 +62,25 @@ fun FinishDraftDialog(
     val title = if (number != null) "Finish ${revLabel(number)}" else "Finish draft"
     val openCar by projectRepo.openCar.collectAsState()
     val projectCar = openCar?.takeIf { it.id == car.id }
-    val isMe7 = projectCar?.family?.let { EcuModules.forPlatform(it).physics.supportsNativeChecksums }
+    val platformSupportsNative = projectCar?.family?.let { EcuModules.forPlatform(it).physics.supportsNativeChecksums }
         ?: (openDraft?.binFile?.isFile == true && openDraft.binFile.length().let { it == 524_288L || it == 1_048_576L })
+    val hasNativeChecksums = remember(openDraft?.binFile, platformSupportsNative) {
+        openDraft != null && draftRepo.supportsNativeChecksum(openDraft.binFile, platformSupportsNative)
+    }
 
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var checksumTick by remember { mutableIntStateOf(0) }
-    val checkMe7 = isMe7 && openDraft != null
-    var checksumChecked by remember(openDraft, checkMe7, checksumTick) { mutableStateOf(!checkMe7) }
-    var checksumReport by remember(openDraft, checkMe7) { mutableStateOf<Me7Checksum.Me7ChecksumReport?>(null) }
+    val checkNative = hasNativeChecksums && openDraft != null
+    var checksumChecked by remember(openDraft, checkNative, checksumTick) { mutableStateOf(!checkNative) }
+    var checksumReport by remember(openDraft, checkNative) { mutableStateOf<NativeBinChecksumStatus?>(null) }
 
-    LaunchedEffect(openDraft?.binFile, isMe7, checksumTick) {
+    LaunchedEffect(openDraft?.binFile, hasNativeChecksums, checksumTick) {
         val bin = openDraft?.binFile
-        checksumReport = if (checkMe7 && bin != null) {
+        checksumReport = if (checkNative && bin != null) {
             withContext(dispatchers.io) {
-                runCatching { draftRepo.verifyMe7Checksum(bin) }.getOrNull()
+                runCatching { draftRepo.verifyNativeChecksum(bin) }.getOrNull()
             }
         } else null
         checksumChecked = true
@@ -95,14 +98,14 @@ fun FinishDraftDialog(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().testTag("draft-finish-name"),
                 )
-                if (checkMe7 && checksumChecked && checksumReport == null) {
+                if (checkNative && checksumChecked && checksumReport == null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatusDot(StatusKind.Warn, size = 7.dp)
                         Text(
-                            "ME7 checksums could not be checked",
+                            "Checksums could not be checked",
                             style = TqTheme.typography.bodySmall,
                             color = tq.warn,
                             modifier = Modifier.testTag("finish-checksum-status"),
@@ -112,17 +115,17 @@ fun FinishDraftDialog(
                 checksumReport?.takeIf { checksumChecked }?.let { report ->
                     val (csText, csColor, csKind) = when {
                         report.allValid -> Triple(
-                            "ME7 checksums valid (${report.totalBlocks}/${report.totalBlocks} blocks verified)",
+                            report.finishValidSentence,
                             tq.ok,
                             StatusKind.Ok,
                         )
                         report.supported -> Triple(
-                            "ME7 checksums invalid (${report.invalidBlocks}/${report.totalBlocks} blocks need fixing before flashing)",
+                            report.finishInvalidSentence,
                             tq.warn,
                             StatusKind.Warn,
                         )
                         else -> Triple(
-                            "ME7 checksums NOT auto-updated: ${report.unsupportedReason ?: "unsupported ROM layout"}. Run ME7Sum before flashing.",
+                            report.finishUnsupportedSentence,
                             tq.bad,
                             StatusKind.Bad,
                         )
@@ -151,12 +154,12 @@ fun FinishDraftDialog(
                                     scope.launch {
                                         try {
                                             withContext(dispatchers.io + NonCancellable) {
-                                                draftRepo.fixMe7Checksum(openDraft.binFile)
+                                                draftRepo.fixNativeChecksum(openDraft.binFile, car)
                                             }
                                             checksumTick++
                                             onChecksumFixed()
                                         } catch (e: Exception) {
-                                            error = e.message ?: "Failed to fix ME7 checksums"
+                                            error = e.message ?: "Failed to fix ${report.familyLabel} checksums"
                                         } finally {
                                             busy = false
                                         }

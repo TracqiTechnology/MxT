@@ -53,11 +53,11 @@ import di.rememberCalibrationRepository
 import di.rememberDispatcherProvider
 import di.rememberDraftRepository
 import di.rememberProjectWorkspace
-import domain.model.me7.Me7Checksum
 import domain.port.AppProjectRepository
 import domain.port.BinWriteGateway
 import domain.port.DispatcherProvider
 import domain.port.DraftRepository
+import domain.port.NativeBinChecksumStatus
 import ecu.registry.EcuModules
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -124,8 +124,11 @@ fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Mo
     }
 
     if (open != null && isOpenFile) {
-        val isMe7 = projectCar?.family?.let { EcuModules.forPlatform(it).physics.supportsNativeChecksums }
+        val platformSupportsNative = projectCar?.family?.let { EcuModules.forPlatform(it).physics.supportsNativeChecksums }
             ?: (open.binFile.isFile && open.binFile.length().let { it == 524_288L || it == 1_048_576L })
+        val hasNativeChecksums = remember(open.binFile, platformSupportsNative) {
+            draftRepo.supportsNativeChecksum(open.binFile, platformSupportsNative)
+        }
         OpenDraftBar(
             car = currentCar,
             projectCar = projectCar,
@@ -134,7 +137,7 @@ fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Mo
             projectRepo = projectRepo,
             binWriter = binWriter,
             dispatchers = dispatchers,
-            isMe7 = isMe7,
+            hasNativeChecksums = hasNativeChecksums,
             definitionLabel = activeDefName,
             onViewRevision = onViewRevision,
             modifier = modifier,
@@ -294,7 +297,7 @@ private fun OpenDraftBar(
     projectRepo: AppProjectRepository,
     binWriter: BinWriteGateway,
     dispatchers: DispatcherProvider,
-    isMe7: Boolean,
+    hasNativeChecksums: Boolean,
     definitionLabel: String?,
     onViewRevision: ((Int) -> Unit)?,
     modifier: Modifier,
@@ -313,12 +316,12 @@ private fun OpenDraftBar(
     val definitions = calibration.allTableDefinitions
     var changes by remember(draft) { mutableStateOf(emptyList<String>()) }
 
-    var checksumReport by remember(draft.binFile, isMe7) { mutableStateOf<Me7Checksum.Me7ChecksumReport?>(null) }
+    var checksumReport by remember(draft.binFile, hasNativeChecksums) { mutableStateOf<NativeBinChecksumStatus?>(null) }
     var untouched by remember(draft.binFile, draft.parent) { mutableStateOf(true) }
 
-    LaunchedEffect(draft, isMe7, commitCount, checksumTick, definitions) {
+    LaunchedEffect(draft, hasNativeChecksums, commitCount, checksumTick, definitions) {
         val (report, sameAsParent, changedMaps) = withContext(dispatchers.io) {
-            val cs = if (!isMe7 || !draft.binFile.isFile) null else draftRepo.verifyMe7Checksum(draft.binFile)
+            val cs = if (!hasNativeChecksums || !draft.binFile.isFile) null else draftRepo.verifyNativeChecksum(draft.binFile)
             val same = runCatching {
                 Files.mismatch(draft.binFile.toPath(), projectRepo.revisionBin(car.id, draft.parent).toPath()) == -1L
             }.getOrDefault(false)
@@ -451,15 +454,12 @@ private fun OpenDraftBar(
                         val csSentence = when {
                             report.allValid -> "Checksums OK"
                             report.supported -> "${report.invalidBlocks} of ${report.totalBlocks} checksums to fix"
-                            else -> "Checksums not updated · run ME7Sum before flashing"
+                            else -> report.bannerUnsupportedSentence
                         }
                         val csTooltip = when {
-                            report.allValid ->
-                                "ME7 checksums valid (${report.crcBlocks.size} CRC32, Main ROM, ${report.multipointBlocks.size} Multipoint)."
-                            report.supported ->
-                                "ME7 checksums need update (${report.invalidBlocks}/${report.totalBlocks} blocks invalid). Click Fix or write a map to recalculate."
-                            else ->
-                                "ME7 checksums NOT auto-updated: ${report.unsupportedReason ?: "unsupported ROM layout"}. Run ME7Sum before flashing."
+                            report.allValid -> report.bannerValidTooltip
+                            report.supported -> report.bannerInvalidTooltip
+                            else -> report.bannerUnsupportedTooltip
                         }
                         TooltipBox(
                             positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
@@ -491,10 +491,10 @@ private fun OpenDraftBar(
                                 onClick = {
                                     actionError = null
                                     try {
-                                        draftRepo.fixMe7Checksum(draft.binFile)
+                                        draftRepo.fixNativeChecksum(draft.binFile, car)
                                         checksumTick++
                                     } catch (e: Exception) {
-                                        actionError = e.message ?: "Failed to fix ME7 checksums"
+                                        actionError = e.message ?: "Failed to fix ${report.familyLabel} checksums"
                                     }
                                 },
                                 modifier = Modifier.testTag("draft-checksum-fix"),

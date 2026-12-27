@@ -1086,9 +1086,93 @@ class StandardUdsDidAndMed17Test {
         assertEquals("0002", res.swVersion)
         assertEquals("2.5l R5 TFSI", res.systemName)
         assertEquals("WUABWGFF7J1900001", res.vin)
+        assertNull(res.calId)
+        assertTrue(res.cvns.isEmpty())
+        assertNull(res.flashStatusByte)
         assertEquals(850.0, res.liveRpm!!, 0.1)
         assertTrue(res.udsDidSupported)
         assertFalse(fake.isOpen, "probeEcu must close CAN transport after probing")
+    }
+
+    @Test
+    fun `probeEcu reads OBD Mode 09 CALID and CVN plus VAG 0xF1DF flash status on C7_5 S6 MED17_1_1`() = runBlocking {
+        val fake = FakeCanTransport()
+        val logger = UdsNativeLogger(fake, littleEndian = true)
+
+        // 1. Session 0x10 0x03 -> 0x50 0x03
+        queueSf(fake, 0x7E8, byteArrayOf(0x50, 0x03))
+        // 2. 0xF187 Spare Part Number ("4G0906014C ")
+        queueMf(fake, 0x7E8, byteArrayOf(0x62, 0xF1.toByte(), 0x87.toByte()) + "4G0906014C ".toByteArray())
+        // 3. 0xF189 SW Version ("0009")
+        queueSf(fake, 0x7E8, byteArrayOf(0x62, 0xF1.toByte(), 0x89.toByte()) + "0009".toByteArray())
+        // 4. 0xF197 System Name ("4.0l V8TFSI")
+        queueMf(fake, 0x7E8, byteArrayOf(0x62, 0xF1.toByte(), 0x97.toByte()) + "4.0l V8TFSI".toByteArray())
+        // 5. 0xF190 VIN
+        queueMf(fake, 0x7E8, byteArrayOf(0x62, 0xF1.toByte(), 0x90.toByte()) + "WAUF2AFC5GN012345".toByteArray())
+        // 6. 0xF40C live RPM = 720 rpm (raw 2880 = 0x0B40)
+        queueSf(fake, 0x7E8, byteArrayOf(0x62, 0xF4.toByte(), 0x0C, 0x0B, 0x40))
+        // 7. Stop session 0x10 0x01
+        queueSf(fake, 0x7E8, byteArrayOf(0x50, 0x01))
+        // 8. OBD Mode 09 PID 04 (CALID, 16-byte ASCII "4G0906014C  0009")
+        queueMf(fake, 0x7E8, byteArrayOf(0x49, 0x04, 0x01) + "4G0906014C  0009".toByteArray())
+        // 9. OBD Mode 09 PID 06 (CVN): simulate NRC 0x78 ResponsePending followed by 1 CVN = 0xA1B2C3D4
+        queueSf(fake, 0x7E8, byteArrayOf(0x7F, 0x09, 0x78))
+        queueSf(fake, 0x7E8, byteArrayOf(0x49, 0x06, 0x01, 0xA1.toByte(), 0xB2.toByte(), 0xC3.toByte(), 0xD4.toByte()))
+        // 10. UDS 0x22 0xF1DF VAG flash status byte = 0x40
+        queueSf(fake, 0x7E8, byteArrayOf(0x62, 0xF1.toByte(), 0xDF.toByte(), 0x40))
+
+        val res = logger.probeEcu(LoggerConfig(loggerMode = LoggerMode.NATIVE_UDS, canAdapterType = CanAdapterType.PCAN))
+        assertTrue(res.success)
+        assertEquals("4G0906014C", res.partNumber)
+        assertEquals("0009", res.swVersion)
+        assertEquals("4G0906014C  0009", res.calId)
+        assertEquals(listOf("A1B2C3D4"), res.cvns)
+        assertEquals(0x40, res.flashStatusByte)
+        assertEquals(720.0, res.liveRpm!!, 0.1)
+    }
+
+    @Test
+    fun `probeEcu tolerates NRCs on Mode 09 CALID CVN and 0xF1DF without failing ECU identification`() = runBlocking {
+        val fake = FakeCanTransport()
+        val logger = UdsNativeLogger(fake, littleEndian = true)
+
+        queueSf(fake, 0x7E8, byteArrayOf(0x50, 0x03))
+        queueMf(fake, 0x7E8, byteArrayOf(0x62, 0xF1.toByte(), 0x87.toByte()) + "4G0906014C ".toByteArray())
+        queueSf(fake, 0x7E8, byteArrayOf(0x62, 0xF1.toByte(), 0x89.toByte()) + "0006".toByteArray())
+        queueSf(fake, 0x7E8, byteArrayOf(0x7F, 0x22, 0x31)) // 0xF197 unsupported
+        queueSf(fake, 0x7E8, byteArrayOf(0x7F, 0x22, 0x31)) // 0xF190 unsupported
+        queueSf(fake, 0x7E8, byteArrayOf(0x62, 0xF4.toByte(), 0x0C, 0x00, 0x00)) // 0 rpm ignition on
+        queueSf(fake, 0x7E8, byteArrayOf(0x50, 0x01))
+        // Explicit NRCs for Mode 09 PID 04 (0x12 SubFunctionNotSupported), PID 06 (0x11 ServiceNotSupported), 0xF1DF (0x31)
+        queueSf(fake, 0x7E8, byteArrayOf(0x7F, 0x09, 0x12))
+        queueSf(fake, 0x7E8, byteArrayOf(0x7F, 0x09, 0x11))
+        queueSf(fake, 0x7E8, byteArrayOf(0x7F, 0x22, 0x31))
+
+        val res = logger.probeEcu(LoggerConfig(loggerMode = LoggerMode.NATIVE_UDS, canAdapterType = CanAdapterType.PCAN))
+        assertTrue(res.success)
+        assertEquals("4G0906014C", res.partNumber)
+        assertEquals("0006", res.swVersion)
+        assertNull(res.calId)
+        assertTrue(res.cvns.isEmpty())
+        assertNull(res.flashStatusByte)
+    }
+
+    @Test
+    fun `StandardUdsDids decodes multi-record Mode 09 CALID and multi-CVN payloads`() {
+        val multiCal = byteArrayOf(0x49, 0x04, 0x02) +
+            "4G0906014C  0009".toByteArray() +
+            ("SC8G1600" + "\u0000".repeat(8)).toByteArray()
+        assertEquals("4G0906014C  0009 / SC8G1600", StandardUdsDids.decodeMode09CalId(multiCal))
+        assertNull(StandardUdsDids.decodeMode09CalId(byteArrayOf(0x49, 0x04, 0x00)))
+        assertNull(StandardUdsDids.decodeMode09CalId(byteArrayOf(0x7F, 0x09, 0x12)))
+
+        val multiCvn = byteArrayOf(
+            0x49, 0x06, 0x02,
+            0x01, 0x23, 0x45, 0x67,
+            0x89.toByte(), 0xAB.toByte(), 0xCD.toByte(), 0xEF.toByte(),
+        )
+        assertEquals(listOf("01234567", "89ABCDEF"), StandardUdsDids.decodeMode09Cvns(multiCvn))
+        assertTrue(StandardUdsDids.decodeMode09Cvns(byteArrayOf(0x49, 0x06, 0x01, 0x01, 0x02)).isEmpty())
     }
 
     @Test
