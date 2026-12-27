@@ -146,7 +146,7 @@ class RangeReplayTest : ReplayTestBase() {
                 assertTrue(before.contentEquals(draft.readBytes()), "$folder nothing is written before the question")
 
                 onNode(button).performClick()
-                waitForIdle()
+                await("the question is open") { exists("write-confirm-yes") }
                 click("write-confirm-yes")
                 await("the draft is re-read") {
                     exists("range-run-past") && tagText("range-run-past") == "0 of 4 run past"

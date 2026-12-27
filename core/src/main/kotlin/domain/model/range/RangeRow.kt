@@ -162,6 +162,10 @@ object RangeRow {
         stored
     }
 
+    /** [value] itself, or why [axis] cannot store it. */
+    fun storable(axis: AxisDefinition, value: Double, table: String, gateway: BinWriteGateway): Result<Double> =
+        runCatching { value.also { requireStorable(axis, it, table, gateway) } }
+
     /** True when each value is above the one before it. */
     fun rises(row: List<Double>): Boolean = (1 until row.size).all { row[it] > row[it - 1] }
 

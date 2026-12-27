@@ -308,6 +308,19 @@ class RangeCorpusProofTest {
                 )
             }
 
+            // Every new cell is the old map's value there, held past its edges. An axis that stays is compared
+            // index for index: a factory axis may repeat a breakpoint.
+            new.yAxis.forEachIndexed { r, y ->
+                new.xAxis.forEachIndexed { c, x ->
+                    val want = when {
+                        movedX && movedY -> at(old, x, y)
+                        movedX -> linear(old.xAxis.toList(), old.zAxis[r].toList(), x)
+                        else -> linear(old.yAxis.toList(), old.zAxis.map { it[c] }, y)
+                    }
+                    assertEquals(want, new.zAxis[r][c], step / 2 + 1e-9, "$label cell [$r][$c]")
+                }
+            }
+
             // (f) Between the breakpoints nothing changes by more than the page shows.
             val xs = if (movedX) dense(old.xAxis.toList(), new.xAxis.toList()) else old.xAxis.distinct()
             val ys = if (movedY) dense(old.yAxis.toList(), new.yAxis.toList()) else old.yAxis.distinct()

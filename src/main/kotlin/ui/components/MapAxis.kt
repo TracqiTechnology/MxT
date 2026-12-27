@@ -24,9 +24,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,6 +80,7 @@ fun MapAxis(
     var editingRow by remember { mutableStateOf(-1) }
     var editingCol by remember { mutableStateOf(-1) }
     var editText by remember { mutableStateOf("") }
+    var editSelectsAll by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
     val axisFocusRequester = remember { FocusRequester() }
 
@@ -170,6 +174,46 @@ fun MapAxis(
         }
     }
 
+    fun openEditor(row: Int, col: Int, selectAll: Boolean) {
+        editingRow = row
+        editingCol = col
+        editText = axisFormatter.format(data[row][col])
+        editSelectsAll = selectAll
+    }
+
+    /** Enter and the arrows on the row itself; false leaves the key to the open editor or to whatever is around. */
+    fun handleKey(key: Key): Boolean {
+        val editing = editingRow >= 0
+        when (key) {
+            Key.Enter, Key.NumPadEnter, Key.Tab -> {
+                if (!editing && key != Key.Tab) {
+                    if (editable && selectedRow >= 0) openEditor(selectedRow, selectedCol, selectAll = true)
+                } else {
+                    commitEdit(advanceSelection = key == Key.Tab)
+                    // The editor goes with the commit; the keyboard stays on the row.
+                    if (editing) axisFocusRequester.requestFocus()
+                }
+            }
+            Key.Escape -> {
+                editingRow = -1
+                editingCol = -1
+                if (editing) axisFocusRequester.requestFocus()
+            }
+            else -> {
+                if (editing || selectedRow < 0) return false
+                when (key) {
+                    Key.Spacebar -> if (editable) openEditor(selectedRow, selectedCol, selectAll = true)
+                    Key.DirectionLeft -> selectedCol = (selectedCol - 1).coerceAtLeast(0)
+                    Key.DirectionRight -> selectedCol = (selectedCol + 1).coerceAtMost(colCount - 1)
+                    Key.DirectionUp -> selectedRow = (selectedRow - 1).coerceAtLeast(0)
+                    Key.DirectionDown -> selectedRow = (selectedRow + 1).coerceAtMost(rowCount - 1)
+                    else -> return false
+                }
+            }
+        }
+        return true
+    }
+
     val horizontalScroll = rememberScrollState()
 
     Column {
@@ -181,6 +225,13 @@ fun MapAxis(
                 .horizontalScroll(horizontalScroll)
                 .testTag("${testTagPrefix}_root")
                 .focusRequester(axisFocusRequester)
+                // Focus that comes by keyboard needs a cell to stand on.
+                .onFocusChanged {
+                    if (it.isFocused && selectedRow < 0) {
+                        selectedRow = 0
+                        selectedCol = 0
+                    }
+                }
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown) {
@@ -192,10 +243,7 @@ fun MapAxis(
                                 true
                             }
                             meta && event.key == Key.V -> { handlePaste(); true }
-                            event.key == Key.Enter || event.key == Key.NumPadEnter -> { commitEdit(); true }
-                            event.key == Key.Tab -> { commitEdit(advanceSelection = true); true }
-                            event.key == Key.Escape -> { editingRow = -1; editingCol = -1; true }
-                            else -> false
+                            else -> handleKey(event.key)
                         }
                     } else false
                 }
@@ -218,7 +266,10 @@ fun MapAxis(
                         .size(AXIS_CELL_WIDTH, AXIS_CELL_HEIGHT)
                         .bringIntoViewRequester(bringIntoView)
                         .testTag("${testTagPrefix}_cell_${r}_${c}")
-                        .semantics { if (isRinged) set(MapCellRingedKey, true) }
+                        .semantics {
+                            selected = isSelected
+                            if (isRinged) set(MapCellRingedKey, true)
+                        }
                         .drawBehind {
                             drawRect(bgColor)
                             if (isRinged && !isSelected) {
@@ -241,9 +292,7 @@ fun MapAxis(
                             indication = null
                         ) {
                             if (editable && selectedRow == r && selectedCol == c) {
-                                editingRow = r
-                                editingCol = c
-                                editText = axisFormatter.format(value)
+                                openEditor(r, c, selectAll = false)
                             } else {
                                 commitEdit()
                                 selectedRow = r
@@ -256,9 +305,16 @@ fun MapAxis(
                     if (isEditing && editable) {
                         val focusRequester = remember { FocusRequester() }
                         var hadFocus by remember { mutableStateOf(false) }
+                        var field by remember {
+                            val selection = if (editSelectsAll) TextRange(0, editText.length) else TextRange.Zero
+                            mutableStateOf(TextFieldValue(editText, selection))
+                        }
                         BasicTextField(
-                            value = editText,
-                            onValueChange = { editText = it },
+                            value = field,
+                            onValueChange = {
+                                field = it
+                                editText = it.text
+                            },
                             singleLine = true,
                             textStyle = TqTheme.typography.monoNumbers.copy(
                                 fontSize = 11.sp,

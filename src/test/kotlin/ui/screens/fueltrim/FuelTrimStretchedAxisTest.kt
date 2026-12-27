@@ -25,7 +25,6 @@ import kotlin.math.floor
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -126,11 +125,12 @@ class FuelTrimStretchedAxisTest {
         }
         moveLoadBreakpoints()
         range.requestWrite()
-        assertNotNull(range.uiState.value.pending, "Range asks before the write: ${range.uiState.value.reason}")
+        // The question and the Yes are worked out in the background.
+        runBlocking { withTimeout(120_000) { range.uiState.first { it.pending != null } } }
         val before = draft.readBytes()
         range.confirmWrite()
-        fixture.awaitCalibrationState { !it.isRereadPending && !it.isReading }
         runBlocking { withTimeout(120_000) { range.uiState.first { it.writeOutcome != null } } }
+        fixture.awaitCalibrationState { !it.isRereadPending && !it.isReading }
         assertEquals(BinWriteOutcome.Success, range.uiState.value.writeOutcome)
         assertTrue(!before.contentEquals(draft.readBytes()))
     }

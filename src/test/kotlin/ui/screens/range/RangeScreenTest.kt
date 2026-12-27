@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -66,7 +68,9 @@ import domain.port.LogSessionRepository
 import domain.math.map.Map3d
 import domain.port.DispatcherProvider
 import ecu.api.EcuModule
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.koin.dsl.module
@@ -223,6 +227,13 @@ class RangeScreenTest {
 
     private fun ComposeUiTest.cell(col: Int, row: String = "new") = nodeText("range-breakpoints-${row}_cell_0_$col")
 
+    private fun ComposeUiTest.topFieldText() =
+        onNodeWithTag("range-top-field").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    private fun ComposeUiTest.editorText() = onNode(
+        hasSetTextAction() and hasAnyAncestor(hasTestTag("range-breakpoints-new_root"))
+    ).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
     private fun ComposeUiTest.shownRow(count: Int = 6): List<Double> = List(count) { cell(it).toDouble() }
 
     private fun ComposeUiTest.select(id: String) {
@@ -255,6 +266,171 @@ class RangeScreenTest {
     private val untouched = bin.file.readBytes()
 
     private fun assertNothingWritten() = assertContentEquals(untouched, bin.file.readBytes())
+
+    private fun ComposeUiTest.focusedIn(tag: String) = onAllNodes(isFocused()).fetchSemanticsNodes().any { node ->
+        generateSequence(node) { it.parent }.any { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+    }
+
+    /** Presses Tab until the Rescaled row has the focus, as a tuner without a mouse reaches it. */
+    private fun ComposeUiTest.tabToRescaled() {
+        var presses = 0
+        while (!focusedIn("range-breakpoints-new_root")) {
+            assertTrue(presses++ < 60, "Tab never reached the Rescaled row")
+            onRoot().performKeyInput { pressKey(Key.Tab) }
+            waitForIdle()
+        }
+    }
+
+    private fun ComposeUiTest.press(key: Key) {
+        onAllNodes(isFocused()).onFirst().performKeyInput { pressKey(key) }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.isSelectedCell(col: Int) = onNodeWithTag("range-breakpoints-new_cell_0_$col")
+        .fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected) == true
+
+    private val editor =
+        hasSetTextAction() and hasAnyAncestor(hasTestTag("range-breakpoints-new_root"))
+
+    @Test
+    fun `the keyboard selects a Rescaled cell, opens it with Enter or Space and writes what was typed`() = page {
+        select("load-fuel")
+        val proposed = shownRow()
+        tabToRescaled()
+        assertTrue(isSelectedCell(0), "the row that has the focus marks a cell")
+
+        press(Key.DirectionRight)
+        press(Key.DirectionRight)
+        press(Key.DirectionLeft)
+        assertTrue(isSelectedCell(1))
+        press(Key.Enter)
+        // The whole value is selected, so what is typed replaces it.
+        press(Key.Backspace)
+        assertEquals("", editorText())
+        onNode(editor).performTextReplacement("15")
+        press(Key.Enter)
+
+        assertEquals(15.0, cell(1).toDouble())
+        // The row still has the focus, on the cell that was typed.
+        assertTrue(focusedIn("range-breakpoints-new_root"))
+        assertTrue(isSelectedCell(1))
+
+        press(Key.DirectionRight)
+        press(Key.Spacebar)
+        onNode(editor).performTextReplacement("33")
+        press(Key.Enter)
+
+        val expected = proposed.toMutableList().also { it[1] = 15.0; it[2] = 33.0 }
+        assertEquals(expected, shownRow())
+        write()
+        assertEquals(expected, counts(0x100))
+    }
+
+    @Test
+    fun `Escape leaves the cell as it was and keeps the keyboard in the row`() = page {
+        select("load-fuel")
+        val proposed = shownRow()
+        tabToRescaled()
+
+        press(Key.DirectionRight)
+        press(Key.Enter)
+        onNode(editor).performTextReplacement("15")
+        press(Key.Escape)
+
+        onAllNodes(editor).assertCountEquals(0)
+        assertEquals(proposed, shownRow())
+        press(Key.DirectionRight)
+        assertTrue(isSelectedCell(2))
+    }
+
+    @Test
+    fun `the keyboard pastes a row into the Rescaled cells`() = page {
+        select("load-fuel")
+        tabToRescaled()
+        clipboard.setText(AnnotatedString("24\t48\t72\t96\t125"))
+
+        press(Key.DirectionRight)
+        onNodeWithTag("range-breakpoints-new_root").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.V) } }
+        mainClock.advanceTimeBy(300)
+        waitForIdle()
+
+        assertEquals(listOf(10.0, 24.0, 48.0, 72.0, 96.0, 125.0), shownRow())
+    }
+
+    @Test
+    fun `a typed last breakpoint replaces the typed top on screen`() = page {
+        select("load-fuel")
+        onNodeWithTag("range-top-field").performTextReplacement("120")
+        waitForIdle()
+
+        type(5, "125")
+
+        assertEquals("125", topFieldText())
+        assertEquals("125", nodeText("range-new-load-fuel"))
+        write()
+        assertEquals(125.0, counts(0x100).last())
+        // The ignition row has no typed top and keeps its own.
+        assertEquals(130.0, counts(0x200).last())
+    }
+
+    /** A view model whose background work runs only when the queue is advanced. */
+    private fun queued(writer: BinWriteGateway = gateway, test: (RangeViewModel, () -> Unit) -> Unit) {
+        val queue = StandardTestDispatcher()
+        val vm = viewModel(writer = writer, dispatcherProvider = TestDispatcherProvider(queue))
+        try {
+            vm.syncLogs("one", listOf(File("run.csv")))
+            queue.scheduler.advanceUntilIdle()
+            test(vm) { queue.scheduler.advanceUntilIdle() }
+        } finally {
+            vm.close()
+        }
+    }
+
+    @Test
+    fun `Write and Yes are worked out in the background`() = queued { vm, work ->
+        vm.setTop("load-fuel", "140")
+
+        vm.requestWrite(draft)
+        assertNull(vm.uiState.value.pending, "the question waits for the rows of the new top")
+        work()
+        val pending = vm.uiState.value.pending
+        assertEquals(140.0, pending!!.batch.first { it.first.tableName == "FUEL mass" }.second.xAxis.last())
+
+        vm.confirmWrite()
+        assertNothingWritten()
+        work()
+        assertEquals(140.0, counts(0x100).last())
+    }
+
+    /** Runs what was asked for last first, as a later, shorter job on another thread can end first. */
+    private class LatestFirst : CoroutineDispatcher() {
+        private val held = ArrayDeque<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            held.addLast(block)
+        }
+        fun run() {
+            while (held.isNotEmpty()) held.removeLast().run()
+        }
+    }
+
+    @Test
+    fun `a choice made while the question is worked out drops the question`() {
+        val queue = LatestFirst()
+        val vm = viewModel(dispatcherProvider = TestDispatcherProvider(queue))
+        try {
+            vm.syncLogs("one", listOf(File("run.csv")))
+            queue.run()
+
+            vm.requestWrite(draft)
+            vm.setTicked("load-ign", false)
+            queue.run()
+
+            assertNull(vm.uiState.value.pending)
+            assertNothingWritten()
+        } finally {
+            vm.close()
+        }
+    }
 
     @Test
     fun `the rows the logs run past are ticked and Write puts exactly what the page shows into the file`() =
@@ -392,36 +568,42 @@ class RangeScreenTest {
         }
 
     /** A view model whose page is only worked out when asked, so a question stays open while things change. */
-    private fun stale(writer: BinWriteGateway = gateway, test: (RangeViewModel) -> Unit) {
-        val queue = StandardTestDispatcher()
-        val vm = viewModel(writer = writer, dispatcherProvider = TestDispatcherProvider(queue))
-        try {
-            vm.syncLogs("one", listOf(File("run.csv")))
-            queue.scheduler.advanceUntilIdle()
+    private fun stale(writer: BinWriteGateway = gateway, test: (RangeViewModel, () -> Unit) -> Unit) =
+        queued(writer) { vm, work ->
             vm.requestWrite(draft)
+            work()
             assertTrue(vm.uiState.value.pending != null, "the question is open")
-            test(vm)
-        } finally {
-            vm.close()
+            test(vm, work)
         }
-    }
 
     @Test
-    fun `Yes writes nothing when the maps changed since the question`() = stale { vm ->
-        calibration.updateState { state ->
-            state.copy(
-                tables = state.tables.map { (definition, map) ->
-                    definition to Map3d(map.xAxis, map.yAxis, Array(map.zAxis.size) { r ->
-                        Array(map.zAxis[r].size) { c -> map.zAxis[r][c] / 2 }
-                    })
-                }
-            )
-        }
+    fun `Yes writes nothing when the maps changed since the question`() = stale { vm, work ->
+        halveEveryMap()
         assertTrue(vm.uiState.value.pending != null, "the page has not caught up yet")
 
         vm.confirmWrite()
+        work()
 
         assertNothingWritten()
+    }
+
+    @Test
+    fun `Yes writes nothing when the maps change while it is worked out`() = stale { vm, work ->
+        vm.confirmWrite()
+        halveEveryMap()
+        work()
+
+        assertNothingWritten()
+    }
+
+    private fun halveEveryMap() = calibration.updateState { state ->
+        state.copy(
+            tables = state.tables.map { (definition, map) ->
+                definition to Map3d(map.xAxis, map.yAxis, Array(map.zAxis.size) { r ->
+                    Array(map.zAxis[r].size) { c -> map.zAxis[r][c] / 2 }
+                })
+            }
+        )
     }
 
     @Test
@@ -430,10 +612,11 @@ class RangeScreenTest {
         val moving = object : BinWriteGateway by gateway {
             override fun resolveWriteTarget() = target
         }
-        stale(writer = moving) { vm ->
+        stale(writer = moving) { vm, work ->
             target = WriteTarget.ToDraft(Draft("car", 4, 3, bin.file, Instant.EPOCH))
 
             vm.confirmWrite()
+            work()
 
             assertNothingWritten()
         }
@@ -505,6 +688,19 @@ class RangeScreenTest {
 
         assertEquals("No load or rpm read from bad.csv", nodeText("range-unread-logs"))
         assertEquals("130", nodeText("range-logged-load-fuel"))
+    }
+
+    @Test
+    fun `a top less than half a step above the axis maximum is refused, not stored as the maximum`() = page { vm ->
+        select("load-fuel")
+        onNodeWithTag("range-top-field").performTextReplacement("65535.1")
+        waitForIdle()
+
+        val reason = nodeText("write-target-reason")
+        assertTrue(reason.startsWith("Refusing to write 'FUEL mass': the axis cannot store"), reason)
+        writeButton().assertIsNotEnabled()
+        vm.requestWrite(draft)
+        assertNull(vm.uiState.value.pending)
     }
 
     @Test

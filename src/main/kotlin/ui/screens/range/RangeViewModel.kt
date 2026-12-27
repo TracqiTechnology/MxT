@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 
@@ -96,6 +97,7 @@ class RangeViewModel(
 
     private var logSignature: String? = null
     private var logJob: Job? = null
+    private var questionJob: Job? = null
 
     /** The axes of the file's maps, and the rows proposed for them; both go when the maps change. */
     private var axesOf: Pair<CalibrationState, List<RangeAxis>>? = null
@@ -190,16 +192,23 @@ class RangeViewModel(
 
     /** Asks before writing exactly the batch the choices come to now, whatever the page has drawn so far. */
     fun requestWrite(target: WriteTarget = session.binWriter.resolveWriteTarget()) {
+        if (target !is WriteTarget.ToDraft) return
         val now = inputs.value
-        val derived = derive(now)
-        val plan = derived.plan
-        if (target !is WriteTarget.ToDraft || reasonFor(now, derived) != null || plan.batch.isEmpty()) return
-        val changes = derived.stretches.mapNotNull { stretch ->
-            plan.changes[stretch.axis.id]?.let { stretch.axis.spec.label to it }
-        }
-        val what = RangeUiState(axisCount = plan.axisCount, mapCount = plan.mapCount).writeWhat
-        _uiState.update {
-            it.copy(pending = RangePendingWrite(target.writeQuestion(what), changes, target, plan.batch), writeOutcome = null)
+        questionJob?.cancel()
+        questionJob = scope.launch {
+            val derived = derive(now)
+            val plan = derived.plan
+            if (reasonFor(now, derived) != null || plan.batch.isEmpty()) return@launch
+            val changes = derived.stretches.mapNotNull { stretch ->
+                plan.changes[stretch.axis.id]?.let { stretch.axis.spec.label to it }
+            }
+            val what = RangeUiState(axisCount = plan.axisCount, mapCount = plan.mapCount).writeWhat
+            val question = RangePendingWrite(target.writeQuestion(what), changes, target, plan.batch)
+            ensureActive()
+            _uiState.update {
+                // A choice or a re-read since the click makes this a question about something else.
+                if (inputs.value !== now) it else it.copy(pending = question, writeOutcome = null)
+            }
         }
     }
 
@@ -210,11 +219,18 @@ class RangeViewModel(
         val pending = _uiState.value.pending ?: return
         _uiState.update { it.copy(pending = null) }
         val now = inputs.value.copy(calibration = session.calibration.state.value)
-        val derived = derive(now)
-        if (reasonFor(now, derived) != null || derived.plan.batch != pending.batch) return
-        if (session.binWriter.resolveWriteTarget() != pending.target) return
-        val outcome = session.binWriter.writeBatchToDraft(pending.batch)
-        _uiState.update { it.copy(writeOutcome = outcome) }
+        scope.launch {
+            val derived = derive(now)
+            if (reasonFor(now, derived) != null || derived.plan.batch != pending.batch) return@launch
+            // Checked and written where the choices are made, so nothing comes between the two.
+            withContext(session.dispatchers.main) {
+                val latest = session.calibration.state.value
+                val moved = latest.tables != now.calibration.tables || latest.isRereadPending
+                if (moved || session.binWriter.resolveWriteTarget() != pending.target) return@withContext
+                val outcome = session.binWriter.writeBatchToDraft(pending.batch)
+                _uiState.update { it.copy(writeOutcome = outcome) }
+            }
+        }
     }
 
     fun clearSuccess() = _uiState.update {
@@ -312,9 +328,10 @@ class RangeViewModel(
             val stored = top?.let { RangeCodec.nearest(storage.axis, it) }
             val result: Result<List<Double>>? = when {
                 edited != null -> validate(storage, edited)
-                stored != null && stored > storage.top -> propose(storage, stored).mapCatching {
-                    validate(storage, it.row).getOrThrow()
-                }
+                // Rounding must not bring a top the axis cannot store back inside its range.
+                stored != null && stored > storage.top ->
+                    RangeRow.storable(storage.axis, top, storage.owner.first.tableName, session.binWriter)
+                        .mapCatching { validate(storage, propose(storage, stored).getOrThrow().row).getOrThrow() }
                 else -> null
             }
             result?.onSuccess { rows[storage.key] = it }?.onFailure { refusal = refusal ?: it.message }
@@ -357,6 +374,8 @@ class RangeViewModel(
     private fun selection(now: Inputs, stretch: Stretch, derived: Derived): RangeSelectionUi {
         val axis = stretch.axis
         val edits = now.edits[axis.id].orEmpty()
+        // Typed breakpoints end at their own top, which the field then shows in place of one typed before.
+        val typedTop = now.tops[axis.id]?.takeUnless { edits.keys.any { it in stretch.rows } }
         val breakpoints = axis.storages
             .map { storage ->
                 // What was typed stays on screen, also while it is refused.
@@ -377,7 +396,7 @@ class RangeViewModel(
             id = axis.id,
             label = axis.spec.label,
             unit = axis.spec.unit,
-            topText = now.tops[axis.id] ?: stretch.top?.let { RangeText.number(it) }.orEmpty(),
+            topText = typedTop ?: stretch.top?.let { RangeText.number(it) }.orEmpty(),
             breakpointCount = axis.storages.firstOrNull()?.breakpoints?.size ?: 0,
             mapsOnIt = axis.mapsOnAxis,
             breakpoints = breakpoints,
