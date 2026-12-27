@@ -1362,7 +1362,7 @@ revision that had dwell there.
 every cell you have not typed. The temperature axis is shared with other maps and is never edited. The second set of
 curves (`NLL2M`, `NFS2M`), which the ECU takes under a diagnostic condition, is left as it is.
 
-With only the WinOLS CSV the temperatures read 48 °C too high, because the export leaves out the sensor's offset.
+With a WinOLS CSV and no XDF the temperatures read 48 °C too high, because the export leaves out the sensor's offset.
 
 ---
 

@@ -5,6 +5,7 @@ import data.parser.xdf.TableDefinition
 import domain.model.me7settings.Me7SettingsFixture.REV_LIMIT
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -63,6 +64,27 @@ class Me7SettingsRevLimitTest {
         assertEquals(listOf("NMAX", "NMAXOG", "NMAXF"), written.names)
         assertEquals(6960.0, read(written.bin).rev)
         assertTrue(write(RevLimitEdits(rev = 6960.0), written.bin).names.isEmpty())
+    }
+
+    @Test
+    fun `preparing a write refuses a partial definition overlap by name and leaves the BIN unchanged`() {
+        // NMAX occupies 0x1630A and 0x1630B. This definition claims only its high byte.
+        val overlapping = TableDefinition(
+            "OverlappingByte", "", null, null,
+            AxisDefinition("z", 0, 0x1630B, 1, 8, 1, 1, "", "X", "X", emptyList()),
+        )
+        val all = definitions + overlapping
+        val bin = Me7SettingsFixture.copy()
+        val before = bin.readBytes()
+        val gateway = Me7SettingsFixture.gateway(all)
+        val snapshot = Me7Settings.read(Me7SettingsFixture.state(all, bin), REV_LIMIT)
+        val plan = RevLimit.plan(snapshot, RevLimitEdits(rev = 6960.0), null, gateway)
+        assertNull(plan.refusal)
+
+        val prepared = snapshot.prepare(plan.values, bin, gateway)
+
+        assertEquals("NMAX overlaps OverlappingByte", prepared.exceptionOrNull()?.message)
+        assertContentEquals(before, bin.readBytes())
     }
 
     @Test

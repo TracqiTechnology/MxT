@@ -27,6 +27,8 @@ data class RevLimitState(
             val timer = snapshot.value("TNMXH")
             val launch = nmax != null && raised != null && timer != null && raised > nmax && timer > 0.0
             val dwell = snapshot.tables["KFTSRL"]?.second
+            // The ECU multiplies the dwell lookup, then applies the FTOMN floor. Both must be zero for a cut.
+            // See public 8D0907551M-0002.bin, file offsets 0x8B352 to 0x8B463.
             val ignition = dwell != null && endsInZero(dwell) && snapshot.value("FTOMN") == 0.0
             return RevLimitState(
                 rev = when {
