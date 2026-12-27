@@ -30,6 +30,7 @@ import org.koin.core.scope.ScopeCallback
 import org.koin.dsl.koinApplication
 import ui.navigation.LocalCarContext
 import ui.navigation.currentCarContext
+import ui.screens.pressuresensors.PressureSensorsViewModel
 import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
@@ -196,6 +197,10 @@ fun rememberMlhfmViewModel(): MlhfmViewModel =
 @Composable
 fun rememberPlsolViewModel(): PlsolViewModel =
     rememberCarScopedViewModel("standalone-plsol")
+
+@Composable
+internal fun rememberPressureSensorsViewModel(): PressureSensorsViewModel =
+    rememberCarScopedViewModel("standalone-pressure-sensors")
 
 @Composable
 fun rememberKfvpdksdViewModel(): KfvpdksdViewModel =

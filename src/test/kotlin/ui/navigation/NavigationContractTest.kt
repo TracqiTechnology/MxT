@@ -116,8 +116,14 @@ class NavigationContractTest {
         assertTrue(nav.openStep(CalibrationStepId.VE_MODEL))
         assertEquals(AppScreen.Car(CarSection.Calibration(CalibrationGroupId.AIR_MODEL)), nav.screen)
 
-        // MED17 has no AIR_MODEL group -> falls back to Revisions.
         nav.syncEcuFamily(EcuPlatform.MED17)
+        assertEquals(AppScreen.Car(CarSection.Calibration(CalibrationGroupId.AIR_MODEL)), nav.screen)
+        assertEquals(CalibrationStepId.PRESSURE_SENSORS, nav.stepOf(CalibrationGroupId.AIR_MODEL))
+
+        nav.syncEcuFamily(EcuPlatform.ME7)
+        nav.openGroup(CalibrationGroupId.RANGE)
+        assertEquals(AppScreen.Car(CarSection.Calibration(CalibrationGroupId.RANGE)), nav.screen)
+        nav.syncEcuFamily(EcuPlatform.MOTRONIC)
         assertEquals(AppScreen.Car(CarSection.Revisions), nav.screen)
 
         // Simulate on ME7 -> Motronic lacks Simulate -> falls back to Revisions.

@@ -184,7 +184,8 @@ object RealCars {
                     (if (Regex("(20190711|0002|5120-16bit-kfzw)\\.xdf$").containsMatchIn(pair.xdfPath)) setOf("KFTARX", "LDIATA | no duty in mild air for LDIATA to take out") else emptySet()) - (if (pair.isKp) setOf("MLHFM", "MLHFM (open loop)", "KFLDRQ") else emptySet())
             }
             // The big definitions leave out Dyno Spectrum's ignition maps, and KFLDRL, without which LDRPID cannot work.
-            "MED17" -> listOf("TVUB", "KFLDRQ") + injectors + switched + trims + optimizer + boost + simulator + fitted -
+            "MED17" -> listOf("TVUB", "KFLDRQ") + injectors + switched + trims + optimizer + boost + simulator + fitted +
+                (if (pair.label in setOf("404E stock", "404H stock")) listOf("MED17 pressure sensors") else emptyList()) -
                 (if (!isBig(pair)) emptySet() else setOf("KFZW", "KFLDRQ") + switched + trims + torque +
                     if ("KFLDRL" in picks(pair)) emptySet() else setOf("KFLDRL", "KFLDRL (Optimizer)", "KFLDIMX", "KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", fitted))
             "MED9" -> listOf("KRKTE") + boost - setOf("KFLDRL", "KFLDIMX") + simulator - // its logs hold too little boost data for LDRPID
