@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import domain.math.map.Map3d
+import domain.model.ldrpid.FixedDutyMeasurements
 import domain.model.ldrpid.OverboostCut
 import ui.components.ChartSeries
 import ui.components.LineChart
@@ -53,7 +54,7 @@ internal fun MeasuredBoostView(
     val singleRunDuty = held.singleOrNull()?.takeIf { counts.all { cells -> cells.count { it > 0 } <= 1 } }
     Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-            DutyHeatmap(nonLinear, counts, row, duty, onPickRpm)
+            DutyHeatmap(nonLinear, counts, row, duty, sweepCurve, onPickRpm)
             Column(Modifier.weight(1f)) {
                 Text(
                     singleRunDuty?.let { "$it % duty" } ?: "${nonLinear.yAxis[row].toInt()} rpm",
@@ -95,16 +96,32 @@ private val HEAT_TOTAL_WIDTH = 56.dp
 
 /** One row per rpm, one cell per duty, shaded by how many rows of the logs fell into it. A row is picked like a radio. */
 @Composable
-private fun DutyHeatmap(map: Map3d, counts: Array<IntArray>, picked: Int, dutyHighlight: Int?, onPick: (Int) -> Unit) {
+private fun DutyHeatmap(
+    map: Map3d,
+    counts: Array<IntArray>,
+    picked: Int,
+    dutyHighlight: Int?,
+    sweepCurve: FixedDutyMeasurements.Curve?,
+    onPick: (Int) -> Unit
+) {
     val colors = TqTheme.colors
     val small = TqTheme.typography.monoNumbers
-    val most = counts.maxOf { row -> row.maxOrNull() ?: 0 }.coerceAtLeast(1)
+    val extraDuty = dutyHighlight?.takeIf { selected -> map.xAxis.none { it.toInt() == selected } }
+    val columns = map.xAxis.withIndex().map { it.value to it.index }.toMutableList()
+    if (extraDuty != null) columns.add(extraDuty.toDouble() to -1)
+    columns.sortBy { it.first }
+    val displayedCounts = counts.mapIndexed { row, original ->
+        columns.map { (_, column) ->
+            if (column >= 0) original[column] else extraDuty?.let { sweepCurve?.runCell(it, row)?.count } ?: 0
+        }
+    }
+    val most = displayedCounts.maxOf { row -> row.maxOrNull() ?: 0 }.coerceAtLeast(1)
     Column(Modifier.testTag("ldrpid-heatmap")) {
         Kicker("WOT rows by duty")
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             Spacer(Modifier.width(HEAT_RPM_WIDTH))
-            for (duty in map.xAxis) {
+            for ((duty, _) in columns) {
                 val marked = duty.toInt() == dutyHighlight
                 Text(
                     "${duty.toInt()}", style = small, color = colors.text3, textAlign = TextAlign.Center,
@@ -118,7 +135,7 @@ private fun DutyHeatmap(map: Map3d, counts: Array<IntArray>, picked: Int, dutyHi
         }
         Column(Modifier.selectableGroup()) {
             for (row in counts.indices) {
-                val total = counts[row].sum()
+                val total = displayedCounts[row].sum()
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
                 val selected = row == picked
@@ -142,7 +159,7 @@ private fun DutyHeatmap(map: Map3d, counts: Array<IntArray>, picked: Int, dutyHi
                         color = if (total > 0) colors.text else colors.text3,
                         modifier = Modifier.width(HEAT_RPM_WIDTH).padding(end = 6.dp)
                     )
-                    for (count in counts[row]) {
+                    for (count in displayedCounts[row]) {
                         Box(
                             Modifier.size(HEAT_CELL, 18.dp)
                                 .background(
