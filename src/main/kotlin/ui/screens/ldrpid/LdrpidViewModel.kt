@@ -14,6 +14,7 @@ import domain.model.ldrpid.FixedDutyRevision
 import domain.model.ldrpid.FixedDutyRun
 import domain.model.ldrpid.FixedDutySweep
 import domain.model.ldrpid.OverboostCut
+import domain.model.pidgains.OscillationRun
 import domain.model.me7.Hack5120Mode
 import domain.model.ldrpid.KfldimxAxisConflict
 import domain.model.ldrpid.LdrpidCalculator
@@ -696,15 +697,19 @@ class LdrpidViewModel(
                 duty, state.sweep, maps,
                 cutChange = { runCut(state, duty) },
                 validate = { batch ->
-                    runCatching { validate(batch) }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+                    val withRestore = mergeRestoreBatch(batch, oscillationRestoreExtras(state).map { it.second })
+                    runCatching { validate(withRestore) }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
                 }
             )
             return when (result) {
                 is FixedDutyRun.RunPlan.Refused -> error(result.reason)
-                is FixedDutyRun.RunPlan.Write -> PendingSweepWrite(
-                    target, loadRun.get(), session.binWriter.commitCount.value, duty,
-                    result.batch.map { it.first.tableName }, result.batch, null, emptyList()
-                )
+                is FixedDutyRun.RunPlan.Write -> {
+                    val fullBatch = mergeRestoreBatch(result.batch, oscillationRestoreExtras(state).map { it.second })
+                    PendingSweepWrite(
+                        target, loadRun.get(), session.binWriter.commitCount.value, duty,
+                        fullBatch.map { it.first.tableName }, fullBatch, null, emptyList()
+                    )
+                }
             }
         }
 
@@ -731,6 +736,9 @@ class LdrpidViewModel(
         val original = context.originals?.cut ?: return null
         val curve = state.proposal?.sweepCurve ?: return null
         val scale = context.pressureHpaPerUnit
+        if (!context.cutHpaPerUnit.isFinite()) {
+            error("Refusing to write '${current.symbol}'. Unknown pressure scale.")
+        }
         val axis = current.table.first.zAxis
         return OverboostCut.forRun(
             duty, curve.measuredOverAmbient(scale, runsOnly = true), curve.counts(runsOnly = true),
@@ -749,15 +757,37 @@ class LdrpidViewModel(
     fun previewRunCut(state: LdrpidUiState, duty: Int): FixedDutyRun.CutChange? =
         runCatching { runCut(state, duty) }.getOrNull()
 
+    private fun oscillationRestoreExtras(state: LdrpidUiState): List<Pair<String, Pair<TableDefinition, Map3d>>> {
+        val context = state.fixedDuty ?: return emptyList()
+        if (!context.holdsOscillationRun) return emptyList()
+        val current = context.current.steadyGains ?: return emptyList()
+        val base = context.history.oscillationBase?.maps?.steadyGains ?: return emptyList()
+        return OscillationRun.restore(current, base, result = null)
+            .map { (def, map) -> def.tableName to (def to map) }
+    }
+
+    private fun mergeRestoreBatch(
+        batch: List<Pair<TableDefinition, Map3d>>,
+        restore: List<Pair<TableDefinition, Map3d>>
+    ): List<Pair<TableDefinition, Map3d>> {
+        if (restore.isEmpty()) return batch
+        val existing = batch.map { it.first }.toSet()
+        return batch + restore.filterNot { it.first in existing }
+    }
+
     private fun finishingExtras(state: LdrpidUiState): List<Pair<String, Pair<TableDefinition, Map3d>>> {
         val context = state.fixedDuty ?: return emptyList()
         val products = state.sweepProducts() + state.sweepEdits
-        return FixedDutyMap.entries.mapNotNull { map ->
+        val sweepExtras = FixedDutyMap.entries.mapNotNull { map ->
             val definition = map.table(context.current)?.first ?: return@mapNotNull null
             val proposed = products[map]?.takeIf { state.includes(map) } ?: return@mapNotNull null
             val symbol = if (map == FixedDutyMap.CUT) context.current.cut?.symbol ?: map.symbol else map.symbol
             symbol to (definition to proposed)
         }
+        val oscExtras = oscillationRestoreExtras(state)
+        if (oscExtras.isEmpty()) return sweepExtras
+        val existing = sweepExtras.map { it.second.first }.toSet()
+        return sweepExtras + oscExtras.filterNot { it.second.first in existing }
     }
 
     private fun finishingNames(drl: Boolean, imx: Boolean, extras: List<String>) = buildList {
@@ -1131,11 +1161,16 @@ class LdrpidViewModel(
     ) {
         constructor(state: ProjectWorkspaceState) : this(
             state.openCarId, state.binFile, state.openDraft,
-            state.revisions.map { SweepRevision(it.number, it.file, it.hasOpenDefinition) }
+            state.revisions.map { SweepRevision(it.number, it.file, it.hasOpenDefinition, it.hack5120) }
         )
     }
 
-    private data class SweepRevision(val number: Int, val file: File, val hasOpenDefinition: Boolean)
+    private data class SweepRevision(
+        val number: Int,
+        val file: File,
+        val hasOpenDefinition: Boolean,
+        val hack5120: Boolean
+    )
 
     private data class SweepSource(
         val workspace: SweepWorkspace,
@@ -1149,12 +1184,18 @@ class LdrpidViewModel(
 
     /** One load's read cache. The source is captured with the selected calibration and log files. */
     private inner class SweepRead(val source: SweepSource) {
-        val maps = BoostRunMaps.resolve(source.tables, source.kfldrl, source.hack5120, source.definitions)
+        private val oscillationSpec = session.ecuModule.workflow.oscillationRun
+        private val limiterMax: (TableDefinition) -> Double? = { def ->
+            session.binWriter.encodableRange(def.zAxis)?.endInclusive
+        }
+        val maps = BoostRunMaps.resolve(
+            source.tables, source.kfldrl, source.hack5120, source.definitions, oscillationSpec
+        )
         private val cached = mutableMapOf<Int, FixedDutyRevision.Snapshot?>()
-        private val definitions = listOfNotNull(
+        private val definitions = (listOfNotNull(
             maps.kfldrl, maps.cut?.table, maps.kfldrlLowLift, maps.baseBoost,
             maps.baseBoostFactor, maps.fallbackDuty, maps.cwmdapp, maps.tvldmx
-        ).map { it.first }.distinct()
+        ).map { it.first } + maps.steadyGains?.definitions.orEmpty()).distinct()
 
         private fun read(number: Int): FixedDutyRevision.Snapshot? {
             if (number in cached) return cached[number]
@@ -1168,7 +1209,10 @@ class LdrpidViewModel(
                         if (drl == null || !definitions.all { it in byDefinition }) null
                         else FixedDutyRevision.Snapshot(
                             number, source.parents[number],
-                            BoostRunMaps.resolve(tables, maps.kfldrl.first to drl, source.hack5120)
+                            BoostRunMaps.resolve(
+                                tables, maps.kfldrl.first to drl, bin?.hack5120 ?: source.hack5120,
+                                oscillationSpec = oscillationSpec
+                            )
                         )
                     }
             }
@@ -1176,14 +1220,22 @@ class LdrpidViewModel(
             return loaded
         }
 
+        fun isOscillationRunRevision(number: Int): Boolean {
+            val snapshot = read(number) ?: return false
+            return FixedDutyRevision.resolve(snapshot, draft = false, ::read, limiterMax).holdsOscillationRun
+        }
+
         fun logProvenance(number: Int): LogProvenance {
             val snapshot = read(number) ?: return LogProvenance.Unverified
-            val history = FixedDutyRevision.resolve(snapshot, draft = false, ::read)
-            if (history.refusal != null) return LogProvenance.Unverified
+            val history = FixedDutyRevision.resolve(snapshot, draft = false, ::read, limiterMax)
+            if (history.refusal != null || history.holdsOscillationRun) return LogProvenance.Unverified
             return history.heldDuty?.let { LogProvenance.HeldRun(it) } ?: LogProvenance.Ordinary
         }
 
-        fun context(pressureUnit: Double = 1.0): FixedDutyContext {
+        fun isRunRevision(number: Int): Boolean =
+            isOscillationRunRevision(number) || logProvenance(number) is LogProvenance.HeldRun
+
+        fun context(pressureUnit: Double = 1.0, logRevisions: Set<Int> = emptySet()): FixedDutyContext {
             val workspace = source.workspace
             val draft = workspace.openDraft?.takeIf { it.binFile == source.file }
             val viewedRevision = workspace.revisions.firstOrNull { it.file == source.file }
@@ -1197,18 +1249,45 @@ class LdrpidViewModel(
             val number = draft?.number ?: revision?.number
             val parent = draft?.parent ?: source.parents[number]
             val snapshot = FixedDutyRevision.Snapshot(number ?: 0, parent, maps)
-            val history = FixedDutyRevision.resolve(snapshot, draft != null, ::read)
+            val history = FixedDutyRevision.resolve(snapshot, draft != null, ::read, limiterMax)
             val cut = maps.cut?.table
             val cutScale = when (cut?.first?.zAxis?.unit?.lowercase(Locale.ROOT)) {
                 "psi" -> 68.9476
                 "bar" -> 1000.0
                 "kpa" -> 10.0
-                else -> if (source.hack5120 && (Hack5120Mode.linearSlope(cut?.first?.zAxis) ?: 20.0) < 15.0) 2.0 else 1.0
+                else -> if (!source.hack5120) 1.0 else when (val s = Hack5120Mode.linearSlope(cut?.first?.zAxis)) {
+                    null -> Double.NaN
+                    else -> when {
+                        kotlin.math.abs(s - 5.0) <= 0.1 -> 2.0
+                        kotlin.math.abs(s - 10.0) <= 0.1 -> 1.0
+                        else -> Double.NaN
+                    }
+                }
             }
+            val cutPressureAxis = if (cut?.first?.xAxis?.unit.equals("rpm", ignoreCase = true)) {
+                cut?.first?.yAxis
+            } else cut?.first?.xAxis
+            val cutAxisScale = when (cutPressureAxis?.unit?.lowercase(Locale.ROOT)) {
+                "psi" -> 68.9476
+                "bar" -> 1000.0
+                "kpa" -> 10.0
+                else -> if (!source.hack5120) 1.0 else when (val s = Hack5120Mode.linearSlope(cutPressureAxis)) {
+                    null -> null
+                    else -> when {
+                        kotlin.math.abs(s - 10.0) <= 0.1 -> 2.0
+                        kotlin.math.abs(s - 20.0) <= 0.1 -> 1.0
+                        else -> null
+                    }
+                }
+            }
+            val checkedLogRevisions = logRevisions.filter { it != UNASSIGNED_REVISION }.toSet()
+            val runLogRevisions = checkedLogRevisions.filterTo(mutableSetOf()) { isRunRevision(it) }
             return FixedDutyContext(
                 maps, history, number, draft != null,
                 draft != null && read(draft.parent)?.maps?.kfldrl?.second != maps.kfldrl.second,
-                1.0 / pressureUnit, cutScale
+                1.0 / pressureUnit, cutScale, cutAxisScale,
+                runLogRevisions = runLogRevisions,
+                checkedLogRevisions = checkedLogRevisions
             )
         }
     }
@@ -1275,7 +1354,7 @@ class LdrpidViewModel(
                     loadJob?.cancel()
                     val runId = loadRun.incrementAndGet()
                     _uiState.update { it.copy(fixedDutyLoading = true) }
-                    loadSweepContext(source, runId)
+                    loadSweepContext(source, runId, sweepLogsByRevision.values.toSet())
                     return
                 }
             }
@@ -1296,7 +1375,7 @@ class LdrpidViewModel(
                         )
                     )
                 }
-                if (source != null) loadSweepContext(source, runId)
+                if (source != null) loadSweepContext(source, runId, sweepLogsByRevision.values.toSet())
                 return
             }
 
@@ -1352,9 +1431,9 @@ class LdrpidViewModel(
         toLaunch?.let { req -> launchLogLoad(req) }
     }
 
-    private fun loadSweepContext(source: SweepSource, runId: Long) {
+    private fun loadSweepContext(source: SweepSource, runId: Long, logRevisions: Set<Int> = emptySet()) {
         loadJob = viewModelScope.launch(session.dispatchers.io) {
-            val context = SweepRead(source).context()
+            val context = SweepRead(source).context(logRevisions = logRevisions)
             synchronized(stateLock) {
                 if (runId == loadRun.get()) _uiState.update { it.withSweepContext(context) }
             }
@@ -1426,7 +1505,10 @@ class LdrpidViewModel(
                 val sweepRead = req.source?.let { withContext(session.dispatchers.io) { SweepRead(it) } }
                 val context = sweepRead?.let {
                     withContext(session.dispatchers.io) {
-                        it.context(BoostControlProposal.pressureUnitOf(parsedLogs.me7FormatValues))
+                        it.context(
+                            BoostControlProposal.pressureUnitOf(parsedLogs.me7FormatValues),
+                            req.logsByRevision.values.toSet()
+                        )
                     }
                 }
                 val groups = withContext(session.dispatchers.io) {
@@ -1448,11 +1530,26 @@ class LdrpidViewModel(
                     }
                     parsed?.let { FixedDutyMeasurements.LogGroup(provenance, it.me7FormatValues) }
                 }
+                val oscRevisions = withContext(session.dispatchers.io) {
+                    req.files.mapNotNull { req.logsByRevision[it] }
+                        .filter { it != UNASSIGNED_REVISION }
+                        .distinct()
+                        .filter { sweepRead?.isOscillationRunRevision(it) == true }
+                        .toSet()
+                }
+                val boostFiles = if (oscRevisions.isEmpty()) req.files
+                    else req.files.filterNot { req.logsByRevision[it] in oscRevisions }
+                val boostLogs = when {
+                    boostFiles == req.files -> parsedLogs
+                    boostFiles.isEmpty() -> null
+                    else -> try { read(kfldimxSlope, boostFiles) { _, _ -> } } catch (_: IllegalArgumentException) { null }
+                }
                 val computed = withContext(session.dispatchers.default) {
                     val normalizedValues = parsedLogs.me7FormatValues
+                    val boostValues = boostLogs?.me7FormatValues
                     val setup = session.settings.optimizerSettings.value
                     val inputs = BoostControlProposal.inputs(
-                        values = normalizedValues,
+                        values = boostValues ?: normalizedValues,
                         kfldrl = if (context?.activeDuty != null) requireNotNull(context.originals).kfldrl.second
                             else req.kfldrlPair.second,
                         kfldimx = req.kfldimxScaled,
@@ -1474,16 +1571,28 @@ class LdrpidViewModel(
                     )
                     val drlWorking = inputs.kfldrl
                     val imxWorking = inputs.kfldimx
-                    val result = BoostControlProposal.propose(inputs.copy(sweepLogs = sweepGroups))
-                    val pidOpt = optimizePidGains(
-                        values = normalizedValues,
-                        q0 = req.q0Map?.let { PidGainMap(it, req.q0MaxEncodable) },
-                        q1 = req.q1Map?.let { PidGainMap(it, req.q1MaxEncodable) },
-                        q2 = req.q2Map?.let { PidGainMap(it, req.q2MaxEncodable) },
-                        kfldrl = drlWorking,
-                        kfldimx = imxWorking,
-                        platform = session.context.family
-                    )
+                    val rawProposal = BoostControlProposal.propose(inputs.copy(sweepLogs = sweepGroups))
+                    val result = if (boostLogs == null) {
+                        rawProposal.copy(
+                            proposesKfldrl = false,
+                            proposesKfldimx = false,
+                            kfldrl = drlWorking,
+                            kfldimx = imxWorking,
+                            kfldrlNote = "Logs driven on an oscillation run cannot feed KFLDRL.",
+                            kfldimxNote = "Logs driven on an oscillation run cannot feed KFLDIMX."
+                        )
+                    } else rawProposal
+                    val pidOpt = boostValues?.let {
+                        optimizePidGains(
+                            values = it,
+                            q0 = req.q0Map?.let { m -> PidGainMap(m, req.q0MaxEncodable) },
+                            q1 = req.q1Map?.let { m -> PidGainMap(m, req.q1MaxEncodable) },
+                            q2 = req.q2Map?.let { m -> PidGainMap(m, req.q2MaxEncodable) },
+                            kfldrl = drlWorking,
+                            kfldimx = imxWorking,
+                            platform = session.context.family
+                        )
+                    }
                     Triple(
                         result,
                         pidOpt,
@@ -1534,13 +1643,28 @@ class LdrpidViewModel(
                 throw e
             } catch (e: Exception) {
                 if (req.runId != loadRun.get()) return@launch
-                _uiState.update {
-                    it.copy(
-                        consistencyWarning = null,
-                        logDirName = "Error: ${e.message}",
-                        showProgress = false,
-                        fixedDutyLoading = false
-                    )
+                val context = req.source?.let { source ->
+                    try {
+                        withContext(session.dispatchers.io) {
+                            SweepRead(source).context(logRevisions = req.logsByRevision.values.toSet())
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                synchronized(stateLock) {
+                    if (req.runId != loadRun.get()) return@synchronized
+                    _uiState.update { prev ->
+                        val next = if (context != null) prev.withSweepContext(context)
+                        else prev.copy(fixedDutyLoading = false)
+                        next.copy(
+                            consistencyWarning = null,
+                            logDirName = "Error: ${e.message}",
+                            showProgress = false
+                        )
+                    }
                 }
             }
         }

@@ -44,7 +44,7 @@ object BinParser {
             //    that define several variants under the same title (e.g. the 2019 551M
             //    XDF's 8-bit and 16-bit "KFZW") keep every distinct variant.
             val namesThisSource = mutableSetOf<String>()
-            val triplesThisSource = mutableSetOf<Triple<String, String, String>>()
+            val addrEqByTriple = mutableMapOf<Triple<String, String, String>, Pair<Int, MutableSet<String>>>()
             for (def in defs) {
                 val nameKey = def.tableName.lowercase(java.util.Locale.ROOT)
                 if (nameKey in names) continue
@@ -53,7 +53,13 @@ object BinParser {
                     def.tableDescription.lowercase(java.util.Locale.ROOT),
                     def.zAxis.unit.lowercase(java.util.Locale.ROOT)
                 )
-                if (!triplesThisSource.add(tripleKey)) continue
+                val eqKey = def.zAxis.equation.trim().lowercase(java.util.Locale.ROOT)
+                val existing = addrEqByTriple[tripleKey]
+                if (existing == null) {
+                    addrEqByTriple[tripleKey] = def.zAxis.address to mutableSetOf(eqKey)
+                } else if (existing.first != def.zAxis.address || !existing.second.add(eqKey)) {
+                    continue
+                }
                 namesThisSource.add(nameKey)
                 result.add(def)
             }

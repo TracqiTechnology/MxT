@@ -6,6 +6,7 @@ import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
 import data.project.CarHardware
+import domain.model.optimizer.KfurlSelection
 import domain.model.optimizer.KfurlSolver
 import domain.port.CalibrationMapSlot
 import domain.port.OptimizerSettings
@@ -455,7 +456,7 @@ class ConfigurationViewModel(
                     a2lParseError = ws.a2lParseError,
                     defaultsForPlatform = defaultsForPlatform,
                     usersForPlatform = usersForPlatform,
-                    tableDefinitions = defs,
+                    tableDefinitions = KfurlSelection.distinctIdenticalDefinitions(defs),
                     mapRows = mapRows,
                     configuredMapCount = mapRows.count { it.isConfigured },
                     missingKfzwSwitchReason = missingSwitchReason,

@@ -27,12 +27,19 @@ data class FixedDutyContext(
     val draft: Boolean,
     val inDraftChanged: Boolean,
     val pressureHpaPerUnit: Double,
-    val cutHpaPerUnit: Double
+    val cutHpaPerUnit: Double,
+    val cutAxisHpaPerUnit: Double? = cutHpaPerUnit,
+    /** Selected log revisions that hold a fixed-duty or oscillation run (from [LdrpidViewModel]'s `SweepRead`). */
+    val runLogRevisions: Set<Int> = emptySet(),
+    /** Selected log revisions checked for [runLogRevisions]; null until `SweepRead` has classified them. */
+    val checkedLogRevisions: Set<Int>? = null
 ) {
     val originals: BoostRunMaps? get() = history.base?.maps
     val activeDuty: Int? get() = history.heldDuty
     val warning: String? get() = revision?.let(history::caution)
     val forceCut: Boolean get() = activeDuty != null || history.retainedCut
+    val holdsOscillationRun: Boolean get() = history.holdsOscillationRun
+    val isFixedDutyBlocked: Boolean get() = activeDuty != null || history.retainedCut
 }
 
 data class PendingSweepWrite(
@@ -85,11 +92,13 @@ internal fun LdrpidUiState.sweepProducts(): Map<FixedDutyMap, Map3d> {
                 "bar" -> 1000.0
                 "kpa" -> 10.0
                 "psi" -> 68.9476
-                else -> context.cutHpaPerUnit
+                else -> context.cutAxisHpaPerUnit
             }
-            val calculated = OverboostCut.fromBaseBoost(
-                cut.kind, cut.table.second, baseAbs, axisScale, context.cutHpaPerUnit
-            )
+            val calculated = if (context.cutHpaPerUnit.isFinite() && axisScale != null && axisScale.isFinite()) {
+                OverboostCut.fromBaseBoost(
+                    cut.kind, cut.table.second, baseAbs, axisScale, context.cutHpaPerUnit
+                )
+            } else null
             if (calculated != null || context.forceCut) put(FixedDutyMap.CUT, calculated ?: cut.table.second)
         }
         val baseBoost = current.baseBoost

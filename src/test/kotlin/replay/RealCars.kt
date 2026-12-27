@@ -184,7 +184,7 @@ object RealCars {
                     "KFMIZUFIL | KFMI_UM", "LAMFA", "KFLBTS", "TABGBTS", "KFLDRQ") +
                     boost + optimizer + "KFPBRK (Optimizer)" + simulator + fitted +
                     // The 2017 XDFs, the kfldhbn16 one and the KPs read KFTARX with an axis the ECU does not use, which Intake Temp refuses.
-                    (if (Regex("(20190711|0002|5120-16bit-kfzw)\\.xdf$").containsMatchIn(pair.xdfPath)) setOf("KFTARX", "LDIATA | no duty in mild air for LDIATA to take out") else emptySet()) - (if (pair.isKp) setOf("MLHFM", "MLHFM (open loop)", "KFLDRQ") else emptySet())
+                    (if (Regex("(20190711|0002|5120-16bit-kfzw)\\.xdf$").containsMatchIn(pair.xdfPath)) setOf("KFTARX", "LDIATA | no duty in mild air for LDIATA to take out") else emptySet()) - (if (pair.isKp) setOf("MLHFM", "MLHFM (open loop)") else emptySet())
             }
             // The big definitions leave out Dyno Spectrum's ignition maps, and KFLDRL, without which LDRPID cannot work.
             "MED17" -> listOf("TVUB", "KFLDRQ") + injectors + switched + trims + optimizer + boost + simulator + fitted +
