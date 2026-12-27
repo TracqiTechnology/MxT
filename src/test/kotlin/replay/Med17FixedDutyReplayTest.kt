@@ -134,7 +134,7 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 parentBin.writeBytes(savedParent)
             }
 
-            fun finishAndVerify(draft: Draft) {
+            fun finishAndVerify(draft: Draft, restoresOriginalDrl: Boolean = false) {
                 runOnIdle {
                     vm.useTheseLogs()
                     val target = fixture.binWriter.resolveWriteTarget()
@@ -142,10 +142,15 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                     val question = assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
                     val names = if (layout.lowLift == null) listOf("KFDPVDPU", "KFLDRL", "KFLDIMX", "KLDLUL", "KFTVLDREW")
                         else listOf("KFDPVDPU", "KFLDRL", "KFLDRLAVS", "KFLDIMX", "KLDLUL", "KFTVLDREW")
-                    assertEquals(names, question.names)
+                    // These pulls never hold their request, so the steady-duty option cannot propose KFLDIMX.
+                    assertEquals(if (restoresOriginalDrl) names - "KFLDIMX" else names, question.names)
                     assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite(target))
                 }
                 val finalBytes = draft.binFile.readBytes()
+                if (restoresOriginalDrl) {
+                    val cells = layout.duty
+                    assertIdentical(original.copyOfRange(cells.first, cells.last + 1), finalBytes.copyOfRange(cells.first, cells.last + 1), "KFLDRL")
+                }
                 // At 1800 hPa base the cut is 1300 hPa up to zero on the deviation axis and 350 hPa above.
                 // X axes at 0x3E23A (404E) and 0x45E02 (404H) have six and four non-positive breakpoints.
                 val expectedCut = ByteArray(16) { offset ->
@@ -195,6 +200,16 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 }
                 runOnIdle { assertIs<StepWrite.Refused>(vm.stepWrite()) }
                 finishAndVerify(final)
+
+                fixture.drafts.discard(car)
+                final = fixture.drafts.create(car, fromParent = 2)
+                awaitReady(final, 10)
+                runOnIdle { vm.setKfldimxFromSteadyDuty(true) }
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    val state = vm.uiState.value
+                    !state.showProgress && state.proposal?.proposesKfldrl == false
+                }
+                finishAndVerify(final, restoresOriginalDrl = true)
             }
         }
         assertIdentical(stock.readBytes(), requireNotNull(draftCar).r0.readBytes(), "Stock BIN")
