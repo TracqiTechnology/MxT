@@ -59,11 +59,13 @@ internal val MapCellDashedKey = SemanticsPropertyKey<Boolean>("MapCellDashed")
 // value row, so a table squeezed between two cards keeps more of its data rows.
 private val HEADER_HEIGHT = 18.dp
 private val HEADER_WIDTH = 54.dp
-private val TABLE_MAX_HEIGHT = 420.dp
+// Preserve the sixteen complete rows the original viewport showed at the old row height.
+private const val MAX_ROWS_IN_VIEW = 16
 private val CellOutlineWidth = 1.5.dp
 private val CellSeparatorWidth = 1.dp
 
-internal fun mapTableHeight(rows: Int): Dp = minOf(HEADER_HEIGHT + MxtDimens.sizeCellH * rows, TABLE_MAX_HEIGHT)
+internal fun mapTableHeight(rows: Int): Dp =
+    HEADER_HEIGHT + MxtDimens.sizeCellH * rows.coerceAtMost(MAX_ROWS_IN_VIEW)
 private fun upTo(decimals: Int) = DecimalFormat("#." + "#".repeat(decimals), DecimalFormatSymbols(Locale.ROOT))
 private val formatter = upTo(2)
 

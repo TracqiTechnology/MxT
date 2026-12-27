@@ -26,7 +26,8 @@ class MapTableTokenTest {
         assertEquals(26.dp, MxtDimens.sizeCellH)
         assertEquals(44.dp, MxtDimens.sizeCellW)
         assertEquals(70.dp, mapTableHeight(2))
-        assertEquals(420.dp, mapTableHeight(40))
+        assertEquals(434.dp, mapTableHeight(16), "sixteen complete rows fit")
+        assertEquals(434.dp, mapTableHeight(40), "taller tables scroll after the visible rows")
     }
 
     @Test
