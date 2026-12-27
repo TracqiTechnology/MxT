@@ -483,6 +483,18 @@ class BoostRequestWriteScreenTest {
                 writeButton().assertIsEnabled()
                 click("plsol-open-pressure-sensors")
                 assertEquals(1, opened)
+
+                // A reading with a fraction: the warning's two numbers must not round into each other.
+                car.binWriter.writeBatchToDraft(listOf("PVDMX", "PSRMX").map { symbol ->
+                    car.tables.sensorScalar(symbol).first to
+                        Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(2099.8)))
+                })
+                waitUntil(timeoutMillis = 10_000) {
+                    listOf("PVDMX", "PSRMX").all { car.tables.sensorScalar(it).second.zAxis[0][0] in 2099.5..2099.81 }
+                }
+                onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
+                editCell(cell, "2000.0")
+                onNodeWithText("2000 mbar is above the 1999 mbar sensor limit", substring = true).assertExists()
             }
         }
     }
@@ -579,6 +591,10 @@ class BoostRequestWriteScreenTest {
                 click("plsol-switch-1")
 
                 onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cell))).assertDoesNotExist()
+                // And what was typed belongs to the switch it was typed on.
+                assertTrue(text(cell) != "2400", "Map switch 1 shows ${text(cell)}")
+                click("plsol-switch-0")
+                assertEquals("2400", text(cell))
             }
         }
     }

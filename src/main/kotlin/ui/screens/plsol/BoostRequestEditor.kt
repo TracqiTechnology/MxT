@@ -33,6 +33,7 @@ import java.math.RoundingMode
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
 
 internal const val PSI_PER_MBAR = 0.0145038
 private const val LOAD_DECIMALS = 1
@@ -319,7 +320,8 @@ class BoostRequestEditor(
         val pastSensors = sensorMaxMbar(calibration)?.let { max ->
             val limit = max - SENSOR_MARGIN_MBAR
             proposal.changedBoostMbar?.takeIf { it > limit + 1e-6 }?.let {
-                "Boost ${whole(ceil(it - 1e-6))} mbar is above the ${whole(limit)} mbar sensor limit"
+                // Rounded apart, so a fraction cannot print the same number twice.
+                "Boost ${whole(ceil(it - 1e-6))} mbar is above the ${whole(floor(limit + 1e-6))} mbar sensor limit"
             }
         }
         val warnings = buildList {

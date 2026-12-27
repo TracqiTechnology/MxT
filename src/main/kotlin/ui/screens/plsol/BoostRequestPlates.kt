@@ -3,7 +3,6 @@ package ui.screens.plsol
 import ui.components.LabelledCheckbox
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -277,11 +276,8 @@ internal fun Ds1RequestPlates(write: BoostRequestWrite, vm: PlsolViewModel, onOp
     }
     val gasoline = view.proposal.fuels.first { it.fuel == Ds1Fuel.GASOLINE }
     val ethanol = view.proposal.fuels.first { it.fuel == Ds1Fuel.ETHANOL }
-    // A cell editor left open belongs to the map switch it was opened on.
-    key(view.mapSwitch) {
-        BoostLimitPlate(view, gasoline, ethanol, inRev, vm, onOpenSetup)
-        LoadLimitPlate(view, gasoline, ethanol, inRev, vm, onOpenSetup)
-    }
+    BoostLimitPlate(view, gasoline, ethanol, inRev, vm, onOpenSetup)
+    LoadLimitPlate(view, gasoline, ethanol, inRev, vm, onOpenSetup)
     CeilingPressurePlate(view, inRev, vm, onOpenSetup)
 }
 

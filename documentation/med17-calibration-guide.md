@@ -502,8 +502,8 @@ On a DS1 file, **Boost Request** writes the limits of each map switch. Pick the 
   it; a value you type stays.
 
 The sensor limit is 100 mbar below the highest pressure the file's pressure sensors read. When a boost you change is
-above it, the band says so and links to **Pressure Sensors**; you can still write. A file that does not say what its
-sensors read has no limit.
+above it at the ambient pressure on the page, the band says so and links to **Pressure Sensors**; you can still
+write. A ceiling you change is not compared. A file that does not say what its sensors read has no limit.
 
 **All 10 map switches** puts the picked switch's changed rows and cells on every switch. It is refused unless all
 twenty tables are there on the same axes. The band writes one batch to the draft. The compressor outlet temperature
