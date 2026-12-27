@@ -3,6 +3,8 @@ package ui.screens.logger
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +42,8 @@ import data.logger.uds.PcanChannel
 import data.logger.uds.PcanChannelInfo
 import data.logger.uds.PcanChannelState
 import data.logger.uds.PcanEnvironmentStatus
+import data.logger.uds.UdsDidScanProgress
+import data.logger.uds.UdsDidScanResult
 import data.logger.uds.UdsProbeResult
 import java.io.File
 import ui.components.LocalFileChooser
@@ -56,6 +60,7 @@ import ui.components.tq.TqQuietLink
 import ui.components.tq.TqSegmented
 import ui.theme.TqTheme
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ConnectionTab(
     visibleModes: List<LoggerMode>,
@@ -119,7 +124,12 @@ internal fun ConnectionTab(
     onStopLogging: () -> Unit,
     onDisconnect: () -> Unit,
     onLoadLogFile: (File) -> Unit,
-    onExportCsv: (File) -> Unit
+    onExportCsv: (File) -> Unit,
+    isScanningDids: Boolean = false,
+    didScanProgress: UdsDidScanProgress? = null,
+    didScanResult: UdsDidScanResult? = null,
+    onScanDidsToCsv: (File) -> Unit = {},
+    onCancelDidScan: () -> Unit = {},
 ) {
     val fileChooser = LocalFileChooser.current
     val colors = TqTheme.colors
@@ -283,19 +293,57 @@ internal fun ConnectionTab(
                     (canAdapterType == CanAdapterType.PCAN || comPort.isNotEmpty())
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             when (loggerStatus) {
                 LoggerStatus.DISCONNECTED, LoggerStatus.ERROR -> {
-                    TqPrimaryButton("Connect", onConnect, enabled = connectEnabled, size = TqButtonSize.MEDIUM)
+                    TqPrimaryButton(
+                        "Connect",
+                        onConnect,
+                        enabled = connectEnabled && !isProbing && !isScanningDids,
+                        size = TqButtonSize.MEDIUM,
+                    )
                     if (loggerMode == LoggerMode.NATIVE_UDS) {
                         val canTest = canAdapterType == CanAdapterType.PCAN || comPort.isNotEmpty()
                         TqOutlineButton(
                             if (isProbing) "Testing CAN..." else "Test CAN / Identify ECU",
                             onProbeEcu,
                             Modifier.testTag("logger-probe-ecu"),
-                            enabled = canTest && !isProbing,
+                            enabled = canTest && !isProbing && !isScanningDids,
                             size = TqButtonSize.MEDIUM,
                         )
+                        if (isScanningDids) {
+                            TqOutlineButton(
+                                "Cancel DID Scan",
+                                onCancelDidScan,
+                                Modifier.testTag("logger-cancel-did-scan"),
+                                size = TqButtonSize.MEDIUM,
+                            )
+                        } else {
+                            val defaultScanFileName = buildString {
+                                append("uds_0x22_scan")
+                                probeResult?.partNumber?.takeIf { it.isNotBlank() }?.let {
+                                    append('_').append(it.trim().replace(' ', '_'))
+                                }
+                                probeResult?.swVersion?.takeIf { it.isNotBlank() }?.let {
+                                    append('_').append(it.trim().replace(' ', '_'))
+                                }
+                                append(".csv")
+                            }
+                            TqOutlineButton(
+                                "Scan 0x22 DIDs → CSV",
+                                {
+                                    fileChooser.save("Save UDS 0x22 DID Scan CSV", defaultScanFileName)
+                                        ?.let(onScanDidsToCsv)
+                                },
+                                Modifier.testTag("logger-scan-dids"),
+                                enabled = canTest && !isProbing,
+                                size = TqButtonSize.MEDIUM,
+                            )
+                        }
                     }
                 }
                 LoggerStatus.CONNECTED -> {
@@ -309,6 +357,56 @@ internal fun ConnectionTab(
                 LoggerStatus.CONNECTING -> {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                     Text("Connecting...", style = type.bodyMedium, color = colors.text)
+                }
+            }
+        }
+
+        if (loggerMode == LoggerMode.NATIVE_UDS && isScanningDids) {
+            Plate(Modifier.fillMaxWidth().testTag("logger-did-scan-progress"), contentPadding = PaddingValues(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val fraction = didScanProgress?.let { p ->
+                        if (p.totalCount > 0) (p.scannedCount.toFloat() / p.totalCount.toFloat()).coerceIn(0f, 1f) else 0f
+                    } ?: 0f
+                    CircularProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    val progressText = didScanProgress?.let { p ->
+                        val pct = if (p.totalCount > 0) p.scannedCount * 100.0 / p.totalCount else 0.0
+                        String.format(
+                            java.util.Locale.ROOT,
+                            "Scanning UDS 0x22 DIDs: 0x%04X (%d/%d · %.1f%%) · %d supported",
+                            p.currentDid and 0xFFFF,
+                            p.scannedCount,
+                            p.totalCount,
+                            pct,
+                            p.foundCount,
+                        )
+                    } ?: "Opening CAN adapter for UDS 0x22 DID scan..."
+                    Text(
+                        progressText,
+                        style = type.bodySmall,
+                        color = colors.text,
+                        modifier = Modifier.testTag("logger-did-scan-progress-text"),
+                    )
+                }
+            }
+        }
+
+        if (loggerMode == LoggerMode.NATIVE_UDS && !isScanningDids && didScanResult != null) {
+            Plate(Modifier.fillMaxWidth().testTag("logger-did-scan-result"), contentPadding = PaddingValues(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusDot(if (didScanResult.success) StatusKind.Ok else StatusKind.Bad)
+                    Text(didScanResult.summary, style = type.bodySmall, color = colors.text)
+                }
+                didScanResult.outputFile?.let { saved ->
+                    Text(
+                        saved.absolutePath,
+                        style = type.bodySmall,
+                        color = colors.text2,
+                        modifier = Modifier.testTag("logger-did-scan-path"),
+                    )
                 }
             }
         }

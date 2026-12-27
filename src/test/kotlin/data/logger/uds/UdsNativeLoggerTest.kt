@@ -1,26 +1,47 @@
 package data.logger.uds
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import data.logger.ConnectionType
 import data.logger.LoggerConfig
+import data.logger.LoggerManager
 import data.logger.LoggerMode
 import data.logger.LoggerStatus
 import data.logger.UdsLoggingMethod
 import data.logger.protocol.ProtocolConstants
+import data.model.EcuPlatform
+import data.project.Car
+import data.project.CarContext
+import di.FakeLoggerGateway
+import di.MxTKoin
+import di.TestDispatcherProvider
+import di.fakeMxTModule
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.koin.core.parameter.parametersOf
+import ui.components.FileChooser
+import ui.components.LocalFileChooser
 import ui.screens.logger.ConnectionTab
+import ui.screens.logger.LoggerViewModel
 import ui.theme.MxTTheme
 import java.io.File
+import java.nio.file.Files
 
 class UdsNativeLoggerTest {
 
@@ -1366,5 +1387,468 @@ class StandardUdsDidAndMed17Test {
         val s = logger.session.value!!.samples.first()
         assertEquals(4000.0, s.values[1], 0.1, "TriCore little-endian 0x80,0x3E must decode to 16000 * 0.25 = 4000 RPM")
         logger.disconnect()
+    }
+
+    /**
+     * Request-driven simulated ISO-TP / UDS ECU over CAN (`0x7E0` -> `0x7E8`) supporting single-frame
+     * and multi-frame responses, configurable ISO 14229-1 partial multi-DID `0x22` skipping of `NRC 0x31`,
+     * and security-gated `NRC 0x33` DIDs.
+     */
+    private class SimulatedUdsScanCanTransport(
+        private val didPayloads: Map<Int, ByteArray>,
+        private val securityGatedDids: Set<Int> = emptySet(),
+        private val allowPartialMultiDid: Boolean = true,
+    ) : CanTransport {
+        private val rxQueue = ArrayDeque<CanFrame>()
+        private var pendingMultiFrame: ByteArray? = null
+        private var _isOpen = false
+        val isOpen: Boolean get() = _isOpen
+        val udsRequests = mutableListOf<ByteArray>()
+
+        override suspend fun open(config: CanConfig) {
+            _isOpen = true
+        }
+
+        override suspend fun sendFrame(id: Int, data: ByteArray) {
+            if (id != 0x7E0 || data.isEmpty()) return
+            val pci = (data[0].toInt() and 0xF0) ushr 4
+            if (pci == 0x3) {
+                // Flow Control Continue -> emit remaining consecutive frames of pendingMultiFrame
+                val full = pendingMultiFrame ?: return
+                pendingMultiFrame = null
+                var offset = 6
+                var seq = 1
+                while (offset < full.size) {
+                    val cf = ByteArray(8)
+                    cf[0] = (0x20 or (seq and 0x0F)).toByte()
+                    val chunk = minOf(7, full.size - offset)
+                    full.copyInto(cf, 1, offset, offset + chunk)
+                    rxQueue.addLast(CanFrame(0x7E8, cf))
+                    offset += chunk
+                    seq = (seq + 1) and 0x0F
+                }
+                return
+            }
+            if (pci != 0x0) return
+            val len = data[0].toInt() and 0x0F
+            if (len <= 0 || 1 + len > data.size) return
+            val req = data.copyOfRange(1, 1 + len)
+            udsRequests.add(req)
+            val reply = handleUds(req) ?: return
+            enqueueIsoTpReply(reply)
+        }
+
+        private fun handleUds(req: ByteArray): ByteArray? {
+            return when (req[0].toInt() and 0xFF) {
+                0x10 -> byteArrayOf(0x50, req.getOrElse(1) { 0x01 })
+                0x09 -> when (req.getOrElse(1) { 0 }.toInt() and 0xFF) {
+                    0x04 -> byteArrayOf(0x49, 0x04, 0x01) + "4G0906014C  0009".toByteArray()
+                    0x06 -> byteArrayOf(0x49, 0x06, 0x01, 0xA1.toByte(), 0xB2.toByte(), 0xC3.toByte(), 0xD4.toByte())
+                    else -> byteArrayOf(0x7F, 0x09, 0x12)
+                }
+                0x22 -> {
+                    if (req.size < 3 || (req.size - 1) % 2 != 0) return byteArrayOf(0x7F, 0x22, 0x13)
+                    val didCount = (req.size - 1) / 2
+                    val out = ArrayList<Byte>()
+                    out.add(0x62)
+                    var matched = 0
+                    for (i in 0 until didCount) {
+                        val did = ((req[1 + i * 2].toInt() and 0xFF) shl 8) or (req[2 + i * 2].toInt() and 0xFF)
+                        if (did in securityGatedDids) {
+                            return byteArrayOf(0x7F, 0x22, 0x33)
+                        }
+                        val payload = didPayloads[did]
+                        if (payload == null) {
+                            if (didCount > 1 && !allowPartialMultiDid) {
+                                return byteArrayOf(0x7F, 0x22, 0x31)
+                            }
+                        } else {
+                            matched++
+                            out.add((did ushr 8).toByte())
+                            out.add((did and 0xFF).toByte())
+                            for (b in payload) out.add(b)
+                        }
+                    }
+                    if (matched == 0) byteArrayOf(0x7F, 0x22, 0x31) else out.toByteArray()
+                }
+                else -> byteArrayOf(0x7F, req[0], 0x11)
+            }
+        }
+
+        private fun enqueueIsoTpReply(payload: ByteArray) {
+            if (payload.size <= 7) {
+                val sf = ByteArray(8)
+                sf[0] = payload.size.toByte()
+                payload.copyInto(sf, 1)
+                rxQueue.addLast(CanFrame(0x7E8, sf))
+            } else {
+                val ff = ByteArray(8)
+                ff[0] = (0x10 or ((payload.size ushr 8) and 0x0F)).toByte()
+                ff[1] = (payload.size and 0xFF).toByte()
+                payload.copyInto(ff, 2, 0, 6)
+                pendingMultiFrame = payload
+                rxQueue.addLast(CanFrame(0x7E8, ff))
+            }
+        }
+
+        override suspend fun receiveFrame(timeout: Long): CanFrame? =
+            if (rxQueue.isNotEmpty()) rxQueue.removeFirst() else null
+
+        override fun close() {
+            _isOpen = false
+        }
+    }
+
+    @Test
+    fun `scanDidsToCsv sweeps DID range with 3-DID batch skip splits non-0x31 NRCs and writes exact CSV`() = runBlocking {
+        val tempDir = Files.createTempDirectory("mxt-did-scan").toFile()
+        try {
+            val didMap = mapOf(
+                0xF187 to "4G0906014C ".toByteArray(),
+                0xF189 to "0009".toByteArray(),
+                0xF197 to "4.0l V8TFSI".toByteArray(),
+                0xF19E to "EV_ECM40TFS0114G0906014C".toByteArray(),
+                0xF190 to "WAUF2AFC5GN012345".toByteArray(),
+                0xF1DF to byteArrayOf(0x40),
+                0x1001 to byteArrayOf(0x82.toByte()),
+                0x1004 to byteArrayOf(0xFF.toByte(), 0xCE.toByte()),
+                0x1008 to byteArrayOf(0x00, 0x01, 0x86.toByte(), 0xA0.toByte()),
+                0x1012 to "EV_ECM40\u0000\u0000".toByteArray(),
+            )
+            // 0x1007 is in the same 3-DID batch [0x1006, 0x1007, 0x1008] as valid sibling 0x1008
+            val sim = SimulatedUdsScanCanTransport(
+                didPayloads = didMap,
+                securityGatedDids = setOf(0x1007),
+                allowPartialMultiDid = true,
+            )
+            val logger = UdsNativeLogger(sim, littleEndian = true)
+            val csvFile = File(tempDir, "s6_scan.csv")
+            val progresses = mutableListOf<UdsDidScanProgress>()
+
+            val res = logger.scanDidsToCsv(
+                cfg = LoggerConfig(loggerMode = LoggerMode.NATIVE_UDS, canAdapterType = CanAdapterType.PCAN),
+                outputFile = csvFile,
+                didRange = 0x1000..0x1017,
+                onProgress = { progresses.add(it) },
+            )
+
+            assertTrue(res.success, "Expected successful DID scan: ${res.summary}")
+            assertEquals(4, res.foundCount)
+            assertEquals(24, res.scannedCount)
+            assertEquals("4G0906014C", res.partNumber)
+            assertEquals("0009", res.swVersion)
+            assertFalse(sim.isOpen, "scanDidsToCsv must close CAN transport when finished")
+            assertEquals(24, progresses.last().scannedCount)
+            assertEquals(4, progresses.last().foundCount)
+
+            // Confirm 3-DID single-frame batch probes (7-byte UDS [0x22, d0_hi, d0_lo, d1_hi, d1_lo, d2_hi, d2_lo]) ran
+            assertTrue(
+                sim.udsRequests.any { it.size == 7 && it[0] == 0x22.toByte() },
+                "ISO 14229-1 partial-response ECU must use 3-DID single-frame batch probes",
+            )
+
+            val lines = csvFile.readLines(Charsets.UTF_8)
+            assertTrue(lines.contains("# PartNumber: 4G0906014C"))
+            assertTrue(lines.contains("# SwVersion: 0009"))
+            assertTrue(lines.contains("# AsamOdxId: EV_ECM40TFS0114G0906014C"))
+            assertTrue(lines.contains("# CALID: 4G0906014C  0009"))
+            assertTrue(lines.contains("# CVN: A1B2C3D4"))
+            assertTrue(lines.contains("# FlashStatusF1DF: 0x40"))
+            assertTrue(lines.contains("# DidRange: 0x1000..0x1017"))
+            assertTrue(lines.contains("# SupportedCount: 4"))
+
+            val dataRows = lines.filter { !it.startsWith("#") }
+            assertEquals(
+                listOf(
+                    "did_hex,byte_len,raw_hex,u8,u16_be,s16_be,u16_le,s16_le,u32_be,u32_le,ascii,known_signal,known_value,known_unit",
+                    "0x1001,1,82,130,,,,,,,,,,",
+                    "0x1004,2,FFCE,,65486,-50,52991,-12545,,,,,,",
+                    "0x1008,4,000186A0,,,,,,100000,2693136640,,,,",
+                    "0x1012,10,45565F45434D34300000,,,,,,,,EV_ECM40,,,",
+                ),
+                dataRows,
+            )
+
+            // Also verify non-partial-multi-DID ECUs automatically fall back to 1-DID probing with identical results
+            val singleOnlySim = SimulatedUdsScanCanTransport(
+                didPayloads = didMap,
+                securityGatedDids = setOf(0x1007),
+                allowPartialMultiDid = false,
+            )
+            val fallbackCsv = File(tempDir, "s6_scan_single.csv")
+            val fallbackRes = UdsNativeLogger(singleOnlySim, littleEndian = true).scanDidsToCsv(
+                cfg = LoggerConfig(loggerMode = LoggerMode.NATIVE_UDS, canAdapterType = CanAdapterType.PCAN),
+                outputFile = fallbackCsv,
+                didRange = 0x1000..0x1017,
+            )
+            assertTrue(fallbackRes.success)
+            assertEquals(4, fallbackRes.foundCount)
+            assertEquals(dataRows, fallbackCsv.readLines(Charsets.UTF_8).filter { !it.startsWith("#") })
+
+            // Verify known standard 0xF4xx and 0xF1xx identification labels in buildDidScanEntry
+            val rpmEntry = StandardUdsDids.buildDidScanEntry(0xF40C, byteArrayOf(0x0B, 0x40))
+            assertEquals("nmot_w", rpmEntry.knownSignal)
+            assertEquals("720.0000", rpmEntry.knownValue)
+            assertEquals("rpm", rpmEntry.knownUnit)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `scanDidsToCsv fails fast on dead CAN bus and refuses when logger session is active`() = runBlocking {
+        val tempDir = Files.createTempDirectory("mxt-did-dead").toFile()
+        try {
+            val deadCan = FakeCanTransport()
+            val out = File(tempDir, "should_not_exist.csv")
+            val deadRes = UdsNativeLogger(deadCan, littleEndian = true).scanDidsToCsv(
+                cfg = LoggerConfig(loggerMode = LoggerMode.NATIVE_UDS, canAdapterType = CanAdapterType.PCAN),
+                outputFile = out,
+                didRange = 0x1000..0x1005,
+            )
+            assertFalse(deadRes.success)
+            assertTrue(deadRes.summary.contains("ECU did not respond"))
+            assertFalse(out.exists(), "Dead-bus scan must not write an empty CSV file")
+            assertFalse(deadCan.isOpen)
+
+            val activeCan = FakeCanTransport()
+            val connectedLogger = UdsNativeLogger(activeCan, littleEndian = true)
+            connectedLogger.connect(
+                LoggerConfig(
+                    loggerMode = LoggerMode.NATIVE_UDS,
+                    udsLoggingMethod = UdsLoggingMethod.STANDARD_DID,
+                )
+            )
+            assertEquals(LoggerStatus.CONNECTED, connectedLogger.status.value)
+            val refused = connectedLogger.scanDidsToCsv(
+                cfg = LoggerConfig(loggerMode = LoggerMode.NATIVE_UDS, canAdapterType = CanAdapterType.PCAN),
+                outputFile = out,
+            )
+            assertFalse(refused.success)
+            assertTrue(refused.summary.contains("Disconnect the active logger session"))
+            assertEquals(LoggerStatus.CONNECTED, connectedLogger.status.value)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `LoggerConnectionTab triggers Scan 0x22 DIDs with ECU-named default CSV renders progress and cancel and shows saved path`() = runComposeUiTest {
+        val tempDir = Files.createTempDirectory("mxt-did-ui").toFile()
+        try {
+            val targetCsv = File(tempDir, "uds_0x22_scan_4G0906014C_0009.csv")
+            var lastSuggestedName: String? = null
+            var chosenScanOutput: File? = null
+            var cancelClicks = 0
+            var scanning by mutableStateOf(false)
+            var scanProgress by mutableStateOf<UdsDidScanProgress?>(null)
+            var scanResult by mutableStateOf<UdsDidScanResult?>(null)
+
+            val chooser = object : FileChooser {
+                override fun open(title: String, filter: ((String) -> Boolean)?): File? = null
+                override fun save(title: String, suggestedName: String?): File? {
+                    lastSuggestedName = suggestedName
+                    return targetCsv
+                }
+            }
+
+            setContent {
+                MxTTheme {
+                    CompositionLocalProvider(LocalFileChooser provides chooser) {
+                        ConnectionTab(
+                            visibleModes = listOf(LoggerMode.NATIVE_UDS),
+                            loggerMode = LoggerMode.NATIVE_UDS,
+                            me7loggerPath = "",
+                            comPort = "",
+                            ecuFile = "",
+                            cfgFile = "",
+                            connectionType = ConnectionType.COM_PORT,
+                            ftdiMode = "",
+                            ftdiValue = "",
+                            overrideSps = false,
+                            samplesPerSecond = "20",
+                            overrideBaud = false,
+                            baudRate = "115200",
+                            syncTimestamp = false,
+                            absoluteTimestamps = false,
+                            millisecondTimestamps = true,
+                            outputLogFile = "",
+                            realTimeWrite = false,
+                            loggerStatus = LoggerStatus.DISCONNECTED,
+                            canAdapterType = CanAdapterType.PCAN,
+                            pcanChannel = "PCAN_USBBUS1",
+                            pcanStatus = null,
+                            udsLoggingMethod = UdsLoggingMethod.STANDARD_DID,
+                            canBitrate = "500000",
+                            canTxId = "7E0",
+                            canRxId = "7E8",
+                            serialPorts = emptyList(),
+                            probeResult = UdsProbeResult(
+                                success = true,
+                                summary = "Connected: 4G0906014C · SW 0009 · UDS 0x22 OK",
+                                partNumber = "4G0906014C",
+                                swVersion = "0009",
+                            ),
+                            isProbing = false,
+                            onLoggerModeChange = {},
+                            onMe7loggerPathChange = {},
+                            onComPortChange = {},
+                            onEcuFileChange = {},
+                            onCfgFileChange = {},
+                            onConnectionTypeChange = {},
+                            onFtdiModeChange = {},
+                            onFtdiValueChange = {},
+                            onOverrideSpsChange = {},
+                            onSamplesPerSecondChange = {},
+                            onOverrideBaudChange = {},
+                            onBaudRateChange = {},
+                            onSyncTimestampChange = {},
+                            onAbsoluteTimestampsChange = {},
+                            onMillisecondTimestampsChange = {},
+                            onOutputLogFileChange = {},
+                            onRealTimeWriteChange = {},
+                            onCanAdapterTypeChange = {},
+                            onPcanChannelChange = {},
+                            onRefreshPcan = {},
+                            onUdsLoggingMethodChange = {},
+                            onCanBitrateChange = {},
+                            onCanTxIdChange = {},
+                            onCanRxIdChange = {},
+                            onRefreshPorts = {},
+                            onProbeEcu = {},
+                            onConnect = {},
+                            canStartLogging = false,
+                            onStartLogging = {},
+                            onStopLogging = {},
+                            onDisconnect = {},
+                            onLoadLogFile = {},
+                            onExportCsv = {},
+                            isScanningDids = scanning,
+                            didScanProgress = scanProgress,
+                            didScanResult = scanResult,
+                            onScanDidsToCsv = { chosenScanOutput = it },
+                            onCancelDidScan = { cancelClicks++ },
+                        )
+                    }
+                }
+            }
+
+            onNodeWithTag("logger-scan-dids").assertExists().performClick()
+            assertEquals("uds_0x22_scan_4G0906014C_0009.csv", lastSuggestedName)
+            assertEquals(targetCsv, chosenScanOutput)
+
+            scanning = true
+            scanProgress = UdsDidScanProgress(scannedCount = 16384, totalCount = 65536, foundCount = 212, currentDid = 0x3FFF)
+            waitForIdle()
+
+            onNodeWithTag("logger-probe-ecu").assertIsNotEnabled()
+            onNodeWithTag("logger-did-scan-progress").assertExists()
+            onNodeWithTag("logger-did-scan-progress-text", useUnmergedTree = true)
+                .assertExists()
+                .assertTextContains("0x3FFF (16384/65536 · 25.0%) · 212 supported", substring = true)
+            onNodeWithTag("logger-cancel-did-scan").assertExists().performClick()
+            assertEquals(1, cancelClicks)
+
+            scanning = false
+            scanProgress = null
+            scanResult = UdsDidScanResult(
+                success = true,
+                summary = "Saved 963 supported UDS 0x22 DIDs (4G0906014C SW 0009) to ${targetCsv.name}",
+                foundCount = 963,
+                scannedCount = 65536,
+                outputFile = targetCsv,
+            )
+            waitForIdle()
+
+            onNodeWithTag("logger-did-scan-result").assertExists()
+            onNodeWithTag("logger-did-scan-path", useUnmergedTree = true)
+                .assertExists()
+                .assertTextContains(targetCsv.absolutePath)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `LoggerViewModel scanDidsToCsv streams progress guards concurrent probe and supports cancellation`() = runTest {
+        val tempDir = Files.createTempDirectory("mxt-vm-did").toFile()
+        try {
+            val outCsv = File(tempDir, "vm_scan.csv")
+            var finishGate = CompletableDeferred<UdsDidScanResult>()
+            val s6Car = Car(
+                id = "car-s6",
+                customerId = "c",
+                name = "S6",
+                family = EcuPlatform.MED17,
+                revisions = emptyList(),
+                createdAt = "2026-01-01T00:00:00Z",
+            )
+            val baseFake = FakeLoggerGateway(initialCar = s6Car).apply {
+                pcanAvailable = true
+                didScanHandler = { _, _, _, onProgress ->
+                    onProgress(UdsDidScanProgress(scannedCount = 512, totalCount = 65536, foundCount = 19, currentDid = 0x01FF))
+                    finishGate.await()
+                }
+            }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val koinApp = MxTKoin.createApplication(
+                listOf(
+                    fakeMxTModule(
+                        dispatchers = TestDispatcherProvider(dispatcher),
+                        loggerGateway = baseFake,
+                    )
+                )
+            )
+            val ctx = CarContext.forCar(s6Car)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "vm-did-scan")
+            val vm = scope.get<LoggerViewModel> { parametersOf(ctx) }
+            try {
+                vm.bindContext(EcuPlatform.MED17, null)
+                advanceUntilIdle()
+
+                vm.scanDidsToCsv(outCsv)
+                assertTrue(vm.uiState.value.isScanningDids)
+                // Concurrent probeEcu while scanning must be ignored
+                vm.probeEcu()
+                advanceUntilIdle()
+                assertTrue(baseFake.probeCalls.isEmpty(), "probeEcu must not run while DID scan holds CAN adapter")
+                assertEquals(512, vm.uiState.value.didScanProgress?.scannedCount)
+                assertEquals(19, vm.uiState.value.didScanProgress?.foundCount)
+
+                // Cancel scan -> resets isScanningDids and publishes cancelled result
+                vm.cancelDidScan()
+                advanceUntilIdle()
+                assertFalse(vm.uiState.value.isScanningDids)
+                assertNull(vm.uiState.value.didScanProgress)
+                assertEquals("UDS 0x22 DID scan cancelled.", vm.uiState.value.didScanResult?.summary)
+
+                // Run a second scan to completion
+                finishGate = CompletableDeferred()
+                vm.scanDidsToCsv(outCsv)
+                advanceUntilIdle()
+                finishGate.complete(
+                    UdsDidScanResult(
+                        success = true,
+                        summary = "Saved 963 supported UDS 0x22 DIDs to vm_scan.csv",
+                        foundCount = 963,
+                        scannedCount = 65536,
+                        outputFile = outCsv,
+                    )
+                )
+                advanceUntilIdle()
+                assertFalse(vm.uiState.value.isScanningDids)
+                assertEquals(true, vm.uiState.value.didScanResult?.success)
+                assertEquals(963, vm.uiState.value.didScanResult?.foundCount)
+                assertEquals(outCsv, vm.uiState.value.didScanResult?.outputFile)
+            } finally {
+                vm.close()
+                scope.close()
+                koinApp.close()
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

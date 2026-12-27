@@ -11,6 +11,8 @@ import data.logger.LoggerMode
 import data.logger.LoggerStatus
 import data.logger.uds.CanAdapterType
 import data.logger.uds.PcanEnvironmentStatus
+import data.logger.uds.UdsDidScanProgress
+import data.logger.uds.UdsDidScanResult
 import data.logger.uds.UdsProbeResult
 import data.logs.ImportResult
 import data.logs.StoredLog
@@ -1194,6 +1196,26 @@ class FakeLoggerGateway(
     ): UdsProbeResult {
         probeCalls += adapterType to config
         return nextProbeResult
+    }
+
+    val didScanCalls = mutableListOf<Triple<CanAdapterType, LoggerConfig, File>>()
+    var nextDidScanResult: UdsDidScanResult = UdsDidScanResult(
+        success = true,
+        summary = "Saved 0 supported UDS 0x22 DIDs",
+        foundCount = 0,
+    )
+    var didScanHandler: (suspend (CanAdapterType, LoggerConfig, File, (UdsDidScanProgress) -> Unit) -> UdsDidScanResult)? = null
+
+    override suspend fun scanUdsDidsToCsv(
+        activeLogger: LoggerManager?,
+        adapterType: CanAdapterType,
+        config: LoggerConfig,
+        outputFile: File,
+        onProgress: (UdsDidScanProgress) -> Unit,
+    ): UdsDidScanResult {
+        didScanCalls += Triple(adapterType, config, outputFile)
+        didScanHandler?.let { return it(adapterType, config, outputFile, onProgress) }
+        return nextDidScanResult
     }
 
     override fun parseEcuFile(file: File): EcuFile? =

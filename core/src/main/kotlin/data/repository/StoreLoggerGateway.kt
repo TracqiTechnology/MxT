@@ -14,6 +14,8 @@ import data.logger.uds.CanTransport
 import data.logger.uds.PcanEnvironmentStatus
 import data.logger.uds.PcanTransport
 import data.logger.uds.SlcanTransport
+import data.logger.uds.UdsDidScanProgress
+import data.logger.uds.UdsDidScanResult
 import data.logger.uds.UdsNativeLogger
 import data.logger.uds.UdsProbeResult
 import data.parser.ecu.CfgFileParser
@@ -78,6 +80,25 @@ class StoreLoggerGateway(
                 CanAdapterType.PCAN -> PcanTransport()
             }
             UdsNativeLogger(tr, littleEndian = true).probeEcu(config)
+        }
+    }
+
+    override suspend fun scanUdsDidsToCsv(
+        activeLogger: LoggerManager?,
+        adapterType: CanAdapterType,
+        config: LoggerConfig,
+        outputFile: File,
+        onProgress: (UdsDidScanProgress) -> Unit,
+    ): UdsDidScanResult {
+        val uds = activeLogger as? UdsNativeLogger
+        return if (uds != null) {
+            uds.scanDidsToCsv(config, outputFile = outputFile, onProgress = onProgress)
+        } else {
+            val tr: CanTransport = when (adapterType) {
+                CanAdapterType.SLCAN -> SlcanTransport(JSerialCommProvider())
+                CanAdapterType.PCAN -> PcanTransport()
+            }
+            UdsNativeLogger(tr, littleEndian = true).scanDidsToCsv(config, outputFile = outputFile, onProgress = onProgress)
         }
     }
 

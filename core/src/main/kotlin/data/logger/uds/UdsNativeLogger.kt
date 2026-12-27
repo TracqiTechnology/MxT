@@ -204,6 +204,269 @@ class UdsNativeLogger(
         }
     }
 
+    /**
+     * Non-destructive UDS Service `0x22` (`ReadDataByIdentifier`) discovery sweep across [didRange]
+     * (default `0x0000..0xFFFF`), exporting every positively responding DID (`0x62`) and its raw
+     * hex + integer/ASCII interpretations to [outputFile] for correlation with VCDS / ODIS blockmaps.
+     */
+    suspend fun scanDidsToCsv(
+        cfg: LoggerConfig,
+        outputFile: File,
+        didRange: IntRange = 0x0000..0xFFFF,
+        onProgress: (UdsDidScanProgress) -> Unit = {},
+    ): UdsDidScanResult {
+        if (_status.value == LoggerStatus.CONNECTING || _status.value == LoggerStatus.CONNECTED || _status.value == LoggerStatus.LOGGING) {
+            return UdsDidScanResult(
+                success = false,
+                summary = "Disconnect the active logger session before scanning UDS 0x22 DIDs.",
+            )
+        }
+        if (didRange.isEmpty()) {
+            return UdsDidScanResult(success = false, summary = "Invalid UDS 0x22 DID scan range.")
+        }
+        val firstDid = didRange.first.coerceIn(0x0000, 0xFFFF)
+        val lastDid = didRange.last.coerceIn(0x0000, 0xFFFF)
+        if (lastDid < firstDid) {
+            return UdsDidScanResult(success = false, summary = "Invalid UDS 0x22 DID scan range.")
+        }
+        val clampedRange = firstDid..lastDid
+        val totalCount = lastDid - firstDid + 1
+
+        val canConfig = buildCanConfig(cfg)
+        var scanSession: UdsSession? = null
+        return try {
+            canTransport.open(canConfig)
+            val isotp = IsoTpTransport(canTransport, canConfig.txId, canConfig.rxId, flowControlStMinMs())
+            val session = UdsSession(isotp)
+            scanSession = session
+
+            var anyBusResponse = session.tryStartExtendedSession(timeoutMs = OPTIONAL_PROBE_TIMEOUT_MS) != null
+            var knownValidDidAndLen: Pair<Int, Int>? = null
+
+            suspend fun readScanDidPayload(did: Int, timeoutMs: Long): Pair<Boolean, ByteArray?> {
+                val hi = ((did shr 8) and 0xFF).toByte()
+                val lo = (did and 0xFF).toByte()
+                val raw = session.sendRawUdsOrNull(
+                    byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, hi, lo),
+                    timeoutMs = timeoutMs,
+                ) ?: return false to null
+                anyBusResponse = true
+                if (raw.size >= 3 && raw[0] == 0x62.toByte() && raw[1] == hi && raw[2] == lo) {
+                    val payload = raw.copyOfRange(3, raw.size)
+                    if (knownValidDidAndLen == null) {
+                        knownValidDidAndLen = did to payload.size
+                    }
+                    return true to payload
+                }
+                return true to null
+            }
+
+            val (_, partBytes) = readScanDidPayload(StandardUdsDids.DID_SPARE_PART_NUMBER, OPTIONAL_PROBE_TIMEOUT_MS)
+            if (!anyBusResponse) {
+                readScanDidPayload(0xF40C, OPTIONAL_PROBE_TIMEOUT_MS)
+            }
+            if (!anyBusResponse) {
+                return UdsDidScanResult(
+                    success = false,
+                    summary = "CAN adapter opened (${canConfig.bitrate / 1000} kbps, TX 0x${canConfig.txId.toString(16).uppercase(Locale.ROOT)} → RX 0x${canConfig.rxId.toString(16).uppercase(Locale.ROOT)}), but ECU did not respond. Check ignition ON, OBD cable wiring, and bitrate.",
+                )
+            }
+
+            val partNo = StandardUdsDids.decodeAsciiTrimmed(partBytes)
+            val swVer = StandardUdsDids.decodeAsciiTrimmed(readScanDidPayload(StandardUdsDids.DID_SW_VERSION, SCAN_SINGLE_TIMEOUT_MS).second)
+            val sysName = StandardUdsDids.decodeAsciiTrimmed(readScanDidPayload(StandardUdsDids.DID_SYSTEM_NAME, SCAN_SINGLE_TIMEOUT_MS).second)
+            val asamId = StandardUdsDids.decodeAsciiTrimmed(readScanDidPayload(StandardUdsDids.DID_ASAM_ODX_FILE_ID, SCAN_SINGLE_TIMEOUT_MS).second)
+            val vin = StandardUdsDids.decodeAsciiTrimmed(readScanDidPayload(StandardUdsDids.DID_VIN, SCAN_SINGLE_TIMEOUT_MS).second)
+            val calId = readObdMode09CalIdOrNull(session)
+            val cvns = readObdMode09Cvns(session)
+            val flashStatusByte = readScanDidPayload(StandardUdsDids.DID_FLASH_STATUS, SCAN_SINGLE_TIMEOUT_MS).second
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { it[0].toInt() and 0xFF }
+
+            if (knownValidDidAndLen == null && totalCount >= 12) {
+                for (probeDid in intArrayOf(0xF40C, 0xF405, 0xF186)) {
+                    readScanDidPayload(probeDid, SCAN_SINGLE_TIMEOUT_MS)
+                    if (knownValidDidAndLen != null) break
+                }
+            }
+
+            val batchSize = if (totalCount >= 12 && knownValidDidAndLen != null) {
+                val (validDid, validLen) = knownValidDidAndLen!!
+                if (supportsPartialMultiDid0x22(session, validDid, validLen)) 3 else 1
+            } else {
+                1
+            }
+
+            val entries = ArrayList<UdsDidScanEntry>(256)
+            var scannedCount = 0
+            var consecutiveTimeouts = 0
+            onProgress(UdsDidScanProgress(scannedCount = 0, totalCount = totalCount, foundCount = 0, currentDid = firstDid))
+
+            var cursor = firstDid
+            while (cursor <= lastDid) {
+                currentCoroutineContext().ensureActive()
+                val chunkEnd = minOf(lastDid, cursor + batchSize - 1)
+                val chunkLen = chunkEnd - cursor + 1
+
+                val skipAllInChunk = if (chunkLen > 1) {
+                    val req = ByteArray(1 + chunkLen * 2)
+                    req[0] = ProtocolConstants.UDS_READ_DATA_BY_ID
+                    for (idx in 0 until chunkLen) {
+                        val d = cursor + idx
+                        req[1 + idx * 2] = ((d shr 8) and 0xFF).toByte()
+                        req[2 + idx * 2] = (d and 0xFF).toByte()
+                    }
+                    val batchResp = session.sendRawUdsOrNull(req, timeoutMs = SCAN_BATCH_TIMEOUT_MS)
+                    if (batchResp != null) {
+                        consecutiveTimeouts = 0
+                        batchResp.size >= 3 &&
+                            batchResp[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE &&
+                            batchResp[1] == ProtocolConstants.UDS_READ_DATA_BY_ID &&
+                            (batchResp[2].toInt() and 0xFF) == NegativeResponseCode.REQUEST_OUT_OF_RANGE.code
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+
+                if (!skipAllInChunk) {
+                    for (d in cursor..chunkEnd) {
+                        currentCoroutineContext().ensureActive()
+                        val (replied, payload) = readScanDidPayload(d, SCAN_SINGLE_TIMEOUT_MS)
+                        if (!replied) {
+                            consecutiveTimeouts++
+                            if (consecutiveTimeouts >= MAX_CONSECUTIVE_SCAN_TIMEOUTS) {
+                                return UdsDidScanResult(
+                                    success = false,
+                                    summary = String.format(
+                                        Locale.ROOT,
+                                        "ECU stopped responding during UDS 0x22 scan at 0x%04X (%d/%d scanned, %d supported).",
+                                        d,
+                                        scannedCount,
+                                        totalCount,
+                                        entries.size,
+                                    ),
+                                    foundCount = entries.size,
+                                    scannedCount = scannedCount,
+                                    partNumber = partNo,
+                                    swVersion = swVer,
+                                )
+                            }
+                        } else {
+                            consecutiveTimeouts = 0
+                            if (payload != null) {
+                                entries.add(StandardUdsDids.buildDidScanEntry(d, payload))
+                            }
+                        }
+                    }
+                }
+
+                scannedCount += chunkLen
+                val prevBucket = (scannedCount - chunkLen) / PROGRESS_REPORT_STEP
+                val nextBucket = scannedCount / PROGRESS_REPORT_STEP
+                if (scannedCount >= totalCount || nextBucket > prevBucket || totalCount <= PROGRESS_REPORT_STEP) {
+                    onProgress(
+                        UdsDidScanProgress(
+                            scannedCount = scannedCount,
+                            totalCount = totalCount,
+                            foundCount = entries.size,
+                            currentDid = chunkEnd,
+                        )
+                    )
+                }
+                cursor = chunkEnd + 1
+            }
+
+            runCatching { session.stopSession() }.onFailure { if (it is CancellationException) throw it }
+
+            StandardUdsDids.writeDidScanCsv(
+                outputFile = outputFile,
+                entries = entries,
+                didRange = clampedRange,
+                partNumber = partNo,
+                swVersion = swVer,
+                systemName = sysName,
+                asamOdxId = asamId,
+                vin = vin,
+                calId = calId,
+                cvns = cvns,
+                flashStatusByte = flashStatusByte,
+            )
+
+            val idLabel = listOfNotNull(partNo, swVer?.let { "SW $it" }).joinToString(" ")
+                .takeIf { it.isNotEmpty() }
+                ?.let { " ($it)" }
+                .orEmpty()
+            UdsDidScanResult(
+                success = true,
+                summary = "Saved ${entries.size} supported UDS 0x22 DIDs$idLabel to ${outputFile.name}",
+                foundCount = entries.size,
+                scannedCount = scannedCount,
+                outputFile = outputFile,
+                partNumber = partNo,
+                swVersion = swVer,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            UdsDidScanResult(
+                success = false,
+                summary = "DID scan failed: ${e.message ?: e::class.simpleName}",
+            )
+        } finally {
+            runCatching { scanSession?.cancelKeepalive() }
+            runCatching { canTransport.close() }
+        }
+    }
+
+    /**
+     * Verifies ISO 14229-1 §11.2.2 partial multi-DID `0x22` support by testing `[validDid, invalidDid]`
+     * and `[invalidDid, validDid]` in both orders against an explicitly confirmed `NRC 0x31` DID.
+     */
+    private suspend fun supportsPartialMultiDid0x22(session: UdsSession, validDid: Int, validPayloadLen: Int): Boolean {
+        val validHi = ((validDid shr 8) and 0xFF).toByte()
+        val validLo = (validDid and 0xFF).toByte()
+        var outOfRangeDid: Int? = null
+        for (candidate in intArrayOf(0xFFFF, 0xFFFE, 0x0000)) {
+            if (candidate == validDid) continue
+            val resp = session.sendRawUdsOrNull(
+                byteArrayOf(
+                    ProtocolConstants.UDS_READ_DATA_BY_ID,
+                    ((candidate shr 8) and 0xFF).toByte(),
+                    (candidate and 0xFF).toByte(),
+                ),
+                timeoutMs = SCAN_SINGLE_TIMEOUT_MS,
+            ) ?: return false
+            if (
+                resp.size >= 3 &&
+                resp[0] == ProtocolConstants.UDS_NEGATIVE_RESPONSE &&
+                resp[1] == ProtocolConstants.UDS_READ_DATA_BY_ID &&
+                (resp[2].toInt() and 0xFF) == NegativeResponseCode.REQUEST_OUT_OF_RANGE.code
+            ) {
+                outOfRangeDid = candidate
+                break
+            }
+        }
+        val inv = outOfRangeDid ?: return false
+        val invHi = ((inv shr 8) and 0xFF).toByte()
+        val invLo = (inv and 0xFF).toByte()
+
+        val firstOrder = session.sendRawUdsOrNull(
+            byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, validHi, validLo, invHi, invLo),
+            timeoutMs = SCAN_SINGLE_TIMEOUT_MS,
+        ) ?: return false
+        if (firstOrder.size != 3 + validPayloadLen || firstOrder[0] != 0x62.toByte() || firstOrder[1] != validHi || firstOrder[2] != validLo) {
+            return false
+        }
+
+        val secondOrder = session.sendRawUdsOrNull(
+            byteArrayOf(ProtocolConstants.UDS_READ_DATA_BY_ID, invHi, invLo, validHi, validLo),
+            timeoutMs = SCAN_SINGLE_TIMEOUT_MS,
+        ) ?: return false
+        return secondOrder.size == 3 + validPayloadLen && secondOrder[0] == 0x62.toByte() && secondOrder[1] == validHi && secondOrder[2] == validLo
+    }
+
     override suspend fun startLogging() {
         val cfg = config ?: run {
             _status.value = LoggerStatus.ERROR
@@ -745,5 +1008,9 @@ class UdsNativeLogger(
          */
         internal const val SLCAN_FLOW_CONTROL_STMIN_MS = 5
         private const val OPTIONAL_PROBE_TIMEOUT_MS = 250L
+        private const val SCAN_BATCH_TIMEOUT_MS = 80L
+        private const val SCAN_SINGLE_TIMEOUT_MS = 120L
+        private const val MAX_CONSECUTIVE_SCAN_TIMEOUTS = 25
+        private const val PROGRESS_REPORT_STEP = 256
     }
 }

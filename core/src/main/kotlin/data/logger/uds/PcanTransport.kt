@@ -6,7 +6,9 @@ import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.win32.StdCallLibrary
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.util.Locale
 
@@ -137,17 +139,19 @@ class JnaPcanBackend(
         return lib.CAN_Write(channel, msg)
     }
 
-    override fun read(channel: Short): Pair<Int, PcanRawMessage?> {
-        val msg = TPCANMsgStruct()
-        val status = lib.CAN_Read(channel, msg, null)
+    private val readLock = Any()
+    private val readMsg = TPCANMsgStruct()
+
+    override fun read(channel: Short): Pair<Int, PcanRawMessage?> = synchronized(readLock) {
+        val status = lib.CAN_Read(channel, readMsg, null)
         if (status != PcanTransport.PCAN_ERROR_OK) {
             return status to null
         }
-        val len = (msg.LEN.toInt() and 0xFF).coerceIn(0, 8)
+        val len = (readMsg.LEN.toInt() and 0xFF).coerceIn(0, 8)
         return status to PcanRawMessage(
-            id = msg.ID,
-            msgType = msg.MSGTYPE.toInt() and 0xFF,
-            data = msg.DATA.copyOf(len),
+            id = readMsg.ID,
+            msgType = readMsg.MSGTYPE.toInt() and 0xFF,
+            data = readMsg.DATA.copyOf(len),
         )
     }
 
@@ -235,9 +239,18 @@ class PcanTransport(
 
     override suspend fun receiveFrame(timeout: Long): CanFrame? {
         val api = backend ?: throw PcanException("PCAN not initialized")
-        val deadline = System.currentTimeMillis() + maxOf(1L, timeout)
+        val clampedTimeoutMs = maxOf(1L, timeout)
+        val deadline = System.currentTimeMillis() + clampedTimeoutMs
+        // Avoid Windows's ~15.6 ms timer quantum on 1–2 ms CAN replies by fast-polling the native
+        // PCAN USB driver briefly (~50 µs spacing up to 2.5 ms) before parking with delay(1).
+        val fastPollUntilNs = if (api is JnaPcanBackend) {
+            System.nanoTime() + minOf(FAST_POLL_WINDOW_NS, clampedTimeoutMs * 1_000_000L)
+        } else {
+            0L
+        }
 
         while (true) {
+            currentCoroutineContext().ensureActive()
             val (status, msg) = api.read(activeChannel)
             when {
                 status == PCAN_ERROR_OK && msg != null -> {
@@ -249,14 +262,17 @@ class PcanTransport(
                         return CanFrame(msg.id, msg.data)
                     }
                 }
-                status == PCAN_ERROR_QRCVEMPTY -> {
+                status == PCAN_ERROR_QRCVEMPTY || isRecoverableBusWarning(status) -> {
                     if (System.currentTimeMillis() >= deadline) return null
-                    delay(1)
-                }
-                isRecoverableBusWarning(status) -> {
-                    // Transient bus warning / queue overrun — keep draining until deadline
-                    if (System.currentTimeMillis() >= deadline) return null
-                    delay(1)
+                    val nowNs = System.nanoTime()
+                    if (nowNs < fastPollUntilNs) {
+                        val pauseUntilNs = minOf(fastPollUntilNs, nowNs + FAST_POLL_STEP_NS)
+                        while (System.nanoTime() < pauseUntilNs) {
+                            Thread.onSpinWait()
+                        }
+                    } else {
+                        delay(1)
+                    }
                 }
                 else -> {
                     throw PcanException("PCAN Read failed: ${formatStatus(status)}")
@@ -286,6 +302,9 @@ class PcanTransport(
     }
 
     companion object {
+        private const val FAST_POLL_WINDOW_NS: Long = 2_500_000L
+        private const val FAST_POLL_STEP_NS: Long = 50_000L
+
         // PCAN-Basic status codes (`PCANBasic.h` / `PCBUSB.h`)
         const val PCAN_ERROR_OK: Int = 0x00000
         const val PCAN_ERROR_XMTFULL: Int = 0x00001
