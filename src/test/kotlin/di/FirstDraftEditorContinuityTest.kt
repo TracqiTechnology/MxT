@@ -37,6 +37,7 @@ import ui.screens.ldrpid.PidGain
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.openloop.OpenLoopViewModel
+import ui.screens.pressuresensors.PressureSensorsViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
@@ -235,6 +236,19 @@ class FirstDraftEditorContinuityTest {
             observe(selected - removed) {
                 sync()
                 vm.uiState.value.selectedTables
+            }
+        }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `Pressure Sensors has the same picked range after the Port Injector writes`() =
+        compare(family = EcuPlatform.MED17, write = Editor::writePortInjector) {
+            val vm = viewModel<PressureSensorsViewModel>()
+            vm.state.await { !it.loading && it.presets.any { preset -> preset.bar == 4 } }
+            vm.select(4)
+            observe(4) {
+                val target = session.binWriter.resolveWriteTarget()
+                vm.state.await { !it.loading && !it.busy && it.target == target }.selected?.bar
             }
         }
 
