@@ -1,6 +1,7 @@
 package domain.model.ldrpid
 
 import data.parser.bin.BinParser
+import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.writer.BinWriter
 import domain.math.map.Map3d
@@ -48,6 +49,26 @@ class FixedDutyRunTest {
         )
         val offGrid = FixedDutyRun.plan(12, sweep(10), maps) { error("Validated a refused run") }
         assertIs<FixedDutyRun.RunPlan.Refused>(offGrid)
+    }
+
+    @Test
+    fun `nonzero CWMDAPP refuses a run before batch validation`() {
+        val applicationMode = maps.copy(cwmdapp = withScalar(assertNotNull(maps.cwmdapp), 1.0))
+        val result = FixedDutyRun.plan(10, sweep(0), applicationMode) { error("Validated a refused run") }
+        assertEquals("CWMDAPP is not 0 in this file.", assertIs<FixedDutyRun.RunPlan.Refused>(result).reason)
+    }
+
+    @Test
+    fun `TVLDMX permits duty at its limit and refuses duty above it`() {
+        val capped = maps.copy(tvldmx = withScalar(assertNotNull(maps.tvldmx), 15.0))
+        assertIs<FixedDutyRun.RunPlan.Write>(FixedDutyRun.plan(15, sweep(10), capped) { null })
+        val result = FixedDutyRun.plan(20, sweep(10), capped) { error("Validated a refused run") }
+        assertEquals("20 % is above TVLDMX (15.0 %).", assertIs<FixedDutyRun.RunPlan.Refused>(result).reason)
+    }
+
+    private fun withScalar(table: Pair<TableDefinition, Map3d>, value: Double): Pair<TableDefinition, Map3d> {
+        val (definition, map) = table
+        return definition to Map3d(map.xAxis, map.yAxis, arrayOf(arrayOf(value)))
     }
 
     @Test
