@@ -107,7 +107,10 @@ import ui.screens.me7maps.points
 import ui.theme.MxTTheme
 import ui.theme.TqTheme
 import java.io.File
+import java.lang.management.ManagementFactory
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
 /** Output root; `./gradlew screenshots -Pscreenshots.out=<dir>` (default: documentation/images). */
 private val outputRoot = File(System.getProperty("screenshots.out") ?: "documentation/images")
@@ -115,7 +118,38 @@ private val outputRoot = File(System.getProperty("screenshots.out") ?: "document
 /** `-Pscreenshots.theme=dark|light` (default dark). */
 private val darkTheme = (System.getProperty("screenshots.theme") ?: "dark").lowercase() != "light"
 
+/** No capture takes this long: past it, the drawing has hung. The slowest one takes about 16 s on Windows CI. */
+private const val HANG_LIMIT_MS = 180_000L
+
+private val lastImageAt = AtomicLong(System.currentTimeMillis())
+
+/** Ends a hung run with the stack of every thread, so that CI shows where it hung and not only that its time ran out. */
+private fun startHangWatch(limitMs: Long = HANG_LIMIT_MS) {
+    thread(isDaemon = true, name = "screenshots-hang-watch") {
+        while (System.currentTimeMillis() - lastImageAt.get() < limitMs) Thread.sleep(1_000)
+        println("\nNo screenshot for ${limitMs / 1000} s: the capture above has hung.")
+        val threads = ManagementFactory.getThreadMXBean()
+        val deadlocked = threads.findDeadlockedThreads()?.toSet().orEmpty()
+        // Three times, because one stack does not show whether a busy thread goes round in a loop.
+        repeat(3) { round ->
+            println("--- threads, ${round + 1} of 3")
+            threads.dumpAllThreads(true, true).forEach { info ->
+                println("${if (info.threadId in deadlocked) "DEADLOCK " else ""}\"${info.threadName}\" ${info.threadState}" +
+                    info.lockInfo?.let { " waiting for $it held by \"${info.lockOwnerName}\"" }.orEmpty())
+                info.stackTrace.forEachIndexed { depth, frame ->
+                    println("    at $frame")
+                    info.lockedMonitors.filter { it.lockedStackDepth == depth }.forEach { println("    - locked $it") }
+                }
+            }
+            Thread.sleep(2_000)
+        }
+        System.out.flush()
+        Runtime.getRuntime().halt(1)
+    }
+}
+
 private fun writeImage(filename: String, bytes: ByteArray) {
+    lastImageAt.set(System.currentTimeMillis())
     val target = File(outputRoot, filename)
     target.parentFile.mkdirs()
     target.writeBytes(bytes)
@@ -124,6 +158,7 @@ private fun writeImage(filename: String, bytes: ByteArray) {
 fun main() {
     Locale.setDefault(Locale.ENGLISH)
     outputRoot.mkdirs()
+    startHangWatch()
 
     // --- Brand banner ---
     initProjectStore(File(ProjectStore.appDataDir(), "banner"))
