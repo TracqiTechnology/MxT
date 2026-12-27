@@ -10,6 +10,9 @@ Checked: `[text](target)`, `![alt](target)` and HTML `src="..."` / `href="..."`.
 with `/` is relative to the repository root. A `#fragment` on a Markdown target must match a heading
 in that file (GitHub's slug rules). `http(s):`, `mailto:` and `data:` targets are not fetched.
 Fenced code blocks and inline code are ignored. Exit status 1 when anything is broken.
+
+docs/handoffs/ is skipped unless it is named: a handoff is a frozen copy, and its links into the living
+documents go stale when those change.
 """
 
 import os
@@ -19,6 +22,7 @@ import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_PATHS = ["README.md", "TESTING.md", "CLAUDE.md", "doc", "docs", "documentation", "technical"]
+HANDOFFS = os.path.join(ROOT, "docs", "handoffs")
 EXTERNAL = re.compile(r"^(https?:|mailto:|tel:|data:)")
 LINK = re.compile(
     r"(?<!\!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)"  # [text](target "title")
@@ -59,7 +63,8 @@ def markdown_files(paths):
             yield full
         elif os.path.isdir(full):
             for directory, subdirs, files in os.walk(full):
-                subdirs[:] = [d for d in subdirs if d not in (".git", "build", "node_modules")]
+                subdirs[:] = [d for d in subdirs if d not in (".git", "build", "node_modules")
+                              and os.path.join(directory, d) != HANDOFFS]
                 for name in sorted(files):
                     if name.endswith(".md"):
                         yield os.path.join(directory, name)

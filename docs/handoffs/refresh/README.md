@@ -8,7 +8,7 @@ The full-page prototype screenshots are not in the repository. Use these files t
 
 - Open [Prototype.dc.html](prototype/Prototype.dc.html) in the design canvas runtime for the interactive pages. The HTML requires that runtime.
 - Read the page definitions in [prototype/src/](prototype/src/) and the expected behaviors in [prototype/checks/](prototype/checks/). From `prototype/checks/`, run `sh run-all.sh` with Node 18 or newer. Run `node walk.js s4` for a text walkthrough with page names, draft state and write actions. Other car IDs are listed in [walk.js](prototype/checks/walk.js).
-- From `prototype/`, run `python3 build.py` to rebuild the canvas HTML and Node harness from the source. The prototype uses invented data for examples.
+- From `prototype/`, run `python3 build.py` to rebuild the Node harness and write the canvas HTML to `prototype/built/`. The prototype uses invented data for examples.
 
 ## Design system and companion documents
 
