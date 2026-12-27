@@ -83,7 +83,7 @@ fun MxTApp(
                 Box(modifier = Modifier.fillMaxSize().weight(1f)) {
                     when (screen) {
                         AppScreen.ChooseCustomer -> ChooseCustomerScreen(navState)
-                        AppScreen.CustomerHome -> CustomerHomeScreen(navState)
+                        AppScreen.CustomerHome -> CustomerHomeScreen(navState, scans)
                         AppScreen.NewCar -> NewCarScreen(navState)
                         is AppScreen.Car -> car?.let { activeCar ->
                             key(activeCar.id, activeCar.setup.calibrationStrategy) {

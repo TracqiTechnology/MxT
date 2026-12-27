@@ -19,3 +19,6 @@ class CarFlowHistory {
 
 fun Map<String, CarFlow>.currentFlow(car: Car?): CarFlow? =
     car?.let { get(it.id)?.takeIf { result -> result.source == it.flowIdentity() } }
+
+fun CarFlow.currentCard(metadata: CarCardMetadata?): CarCardState? =
+    card.takeIf { metadata != null && metadata == cardMetadata }

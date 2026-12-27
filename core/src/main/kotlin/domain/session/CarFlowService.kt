@@ -13,6 +13,7 @@ import domain.port.BinWriteGateway
 import domain.port.CarLogLibraryRepository
 import domain.port.DraftRepository
 import domain.port.LogSessionRepository
+import domain.port.CalibrationMapSlot.KFLDRL
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import kotlinx.coroutines.CancellationException
@@ -44,6 +45,8 @@ data class CarFlow(
     val settled: Boolean = false,
     internal val source: List<Any?>? = null,
     val closing: CarFlowClosing? = null,
+    val card: CarCardState? = null,
+    internal val cardMetadata: CarCardMetadata? = null,
 ) {
     fun status(step: CalibrationStepId): StepStatus = aggregate(stops.filterKeys { it.step == step }.values)
 
@@ -114,7 +117,8 @@ class CarFlowService(
         ) return CarFlow()
 
         val draftCar = DraftCar(car.id, projects.carDir(car.id))
-        val draft = drafts.draftOf(draftCar)
+        val draftState = withContext(session.dispatchers.io) { drafts.stateOf(draftCar) }
+        val draft = (draftState as? DraftState.Open)?.draft
         val target = session.binWriter.resolveWriteTarget()
         val bin = calibration.binFile ?: return CarFlow()
         if (draft != null && draft.binFile.absoluteFile != bin.absoluteFile) return CarFlow()
@@ -158,17 +162,25 @@ class CarFlowService(
                 }
             }
         }
-        val settled = changedMaps != null && !inputs.waitingForLogs
+        val (metadata, run) = if (changedMaps != null && !inputs.waitingForLogs) withContext(session.dispatchers.io) {
+            val listing = logLibrary.listCarCached(car)
+            val metadata = CarCardMetadata.read(car, draftState, listing)
+            val run = if (draft != null) inputs.map(KFLDRL)?.let {
+                inputs.boostRevision(inputs.boostRevisionReader(it))
+            } else null
+            metadata to run
+        } else null to null
+        val settled = metadata != null
         val closing = if (settled && StepStatus.READY !in stops.values) {
             when {
                 draft != null && target is WriteTarget.ToDraft && !changedMaps.isNullOrEmpty() ->
                     CarFlowClosing.Finish(draft.number)
-                draft == null && drafts.stateOf(draftCar) == DraftState.None ->
-                    car.latestRevision?.number?.takeIf { logLibrary.count(car.id, it) == 0 }?.let { CarFlowClosing.ImportLogs(it) }
+                metadata?.waitingRevision != null -> CarFlowClosing.ImportLogs(metadata.waitingRevision)
                 else -> null
             }
         } else null
-        return CarFlow(stops, settled, car.flowIdentity(), closing)
+        val card = metadata?.let { scannedCardState(it, stops.values, changedMaps.orEmpty(), run) }
+        return CarFlow(stops, settled, car.flowIdentity(), closing, card, metadata)
     }
 
     private suspend fun finishedVeChanged(inputs: StepInputs, definitions: List<TableDefinition>): Boolean {
@@ -251,7 +263,7 @@ internal fun EcuWorkflowDescriptor.isQuiet(stop: FlowStop): Boolean =
 
 /** The parts of a saved car that can change the calibration or the tool log selection. */
 fun Car.flowIdentity(): List<Any?> = listOf(
-    family, workingBin, definitions, profileName, profileSource, setup, revisions,
+    family, workingBin, definitions, definitionLibrary, profileName, profileSource, setup, revisions,
     activeRevision, hack5120, draftHack5120,
 )
 
