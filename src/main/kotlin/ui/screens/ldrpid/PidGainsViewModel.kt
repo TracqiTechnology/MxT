@@ -23,6 +23,7 @@ import domain.model.pidgains.SteadyGains
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
+import domain.port.CarLogLibraryRepository.Companion.UNASSIGNED_REVISION
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -304,6 +305,10 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         val identity: BoostCalibrationIdentity?,
         val kfldimxAxisChoice: Int,
         val holdsOscillationRun: Boolean,
+        val openRevision: Int?,
+        val logsByRevision: Map<File, Int>,
+        val runLogRevisions: Set<Int>,
+        val checkedLogRevisions: Set<Int>?,
         val hack5120: Boolean
     )
 
@@ -353,6 +358,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             val prevHolds = prev?.holdsOscillationRun == true
             val nextHolds = context?.holdsOscillationRun == true
             val revChanged = prev?.revision != context?.revision
+            val runsChanged = prev?.runLogRevisions != context?.runLogRevisions ||
+                prev?.checkedLogRevisions != context?.checkedLogRevisions
             runContext = context
             if (revChanged) {
                 steadyTickUserChoice = null
@@ -381,7 +388,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     )
                 )
             }
-            prevHolds != nextHolds || (nextHolds && revChanged)
+            prevHolds != nextHolds || revChanged || runsChanged
         }
         if (needsReload) loadIfStale()
     }
@@ -740,18 +747,56 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         }
     }
 
+    private fun filterLogFilesLocked(): List<File>? {
+        if (logSignature == null || logFiles.isEmpty()) return emptyList()
+        val ctx = runContext
+        if (ctx?.holdsOscillationRun == true) {
+            val rev = ctx.revision ?: return emptyList()
+            return logFiles.filter { logsByRevision[it] == rev }
+        }
+        val fileRevs = logFiles.mapNotNull { logsByRevision[it] }
+            .filter { it != UNASSIGNED_REVISION }
+            .toSet()
+        if (fileRevs.isEmpty()) return logFiles.toList()
+        val checked = ctx?.checkedLogRevisions
+        if (checked == null || !checked.containsAll(fileRevs)) {
+            // Wait for LdrpidViewModel's SweepRead to classify every selected log's revision.
+            return null
+        }
+        val excluded = ctx.runLogRevisions
+        if (excluded.isEmpty()) return logFiles.toList()
+        return logFiles.filterNot { file ->
+            val rev = logsByRevision[file]
+            rev != null && rev != UNASSIGNED_REVISION && rev in excluded
+        }
+    }
+
     private fun loadIfStale(keepEdits: Boolean = false) {
         synchronized(stateLock) {
-            val holdsOsc = runContext?.holdsOscillationRun == true
+            val ctx = runContext
+            val holdsOsc = ctx?.holdsOscillationRun == true
             val hack5120 = session.settings.hack5120.value
-            val key = LoadKey(logSignature, identity, kfldimxAxisChoice, holdsOsc, hack5120)
+            val key = LoadKey(
+                logSignature = logSignature,
+                identity = identity,
+                kfldimxAxisChoice = kfldimxAxisChoice,
+                holdsOscillationRun = holdsOsc,
+                openRevision = ctx?.revision,
+                logsByRevision = logsByRevision,
+                runLogRevisions = ctx?.runLogRevisions.orEmpty(),
+                checkedLogRevisions = ctx?.checkedLogRevisions,
+                hack5120 = hack5120
+            )
             if (key == loadedKey) return
             loadedKey = key
             val runId = loadRun.incrementAndGet()
             loadJob?.cancel()
+            lastOperatingPoints = emptyList()
+            val filteredFiles = filterLogFilesLocked()
             _uiState.update {
                 recomputeDynamic(
                     it.copy(
+                        hasLogs = if (filteredFiles != null) filteredFiles.isNotEmpty() else it.hasLogs,
                         optimization = null,
                         edited = if (keepEdits) it.edited else emptyMap(),
                         tracking = emptyList(),
@@ -770,9 +815,14 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 scaledKfldimx(own, conflicts.getOrNull(kfldimxAxisChoice - 1))
             }
             if (logSignature == null || kfldrl == null || kfldimx == null || state.writeBlockReason != null) return
+            if (filteredFiles == null) {
+                _uiState.update { it.copy(showProgress = true) }
+                return
+            }
+            if (filteredFiles.isEmpty()) return
             _uiState.update { it.copy(showProgress = true) }
             loadJob = load(
-                runId, logFiles.toList(), logLabel, state.entries, state.normalizedPidMaps, kfldrl, kfldimx,
+                runId, filteredFiles, logLabel, state.entries, state.normalizedPidMaps, kfldrl, kfldimx,
                 holdsOsc, state.steadyMaps, state.oscillationSpec, state.factorState
             )
         }

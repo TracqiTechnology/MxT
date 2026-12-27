@@ -30,7 +30,11 @@ data class FixedDutyContext(
     val inDraftChanged: Boolean,
     val pressureHpaPerUnit: Double,
     val cutHpaPerUnit: Double,
-    val cutAxisHpaPerUnit: Double? = cutHpaPerUnit
+    val cutAxisHpaPerUnit: Double? = cutHpaPerUnit,
+    /** Selected log revisions that hold a fixed-duty or oscillation run (from [LdrpidViewModel]'s `SweepRead`). */
+    val runLogRevisions: Set<Int> = emptySet(),
+    /** Selected log revisions checked for [runLogRevisions]; null until `SweepRead` has classified them. */
+    val checkedLogRevisions: Set<Int>? = null
 ) {
     val originals: BoostRunMaps? get() = history.base?.maps
     val activeDuty: Int? get() = history.heldDuty

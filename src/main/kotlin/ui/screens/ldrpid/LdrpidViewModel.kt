@@ -1224,7 +1224,10 @@ class LdrpidViewModel(
             return history.heldDuty?.let { LogProvenance.HeldRun(it) } ?: LogProvenance.Ordinary
         }
 
-        fun context(pressureUnit: Double = 1.0): FixedDutyContext {
+        fun isRunRevision(number: Int): Boolean =
+            isOscillationRunRevision(number) || logProvenance(number) is LogProvenance.HeldRun
+
+        fun context(pressureUnit: Double = 1.0, logRevisions: Set<Int> = emptySet()): FixedDutyContext {
             val workspace = source.workspace
             val draft = workspace.openDraft?.takeIf { it.binFile == source.file }
             val viewedRevision = workspace.revisions.firstOrNull { it.file == source.file }
@@ -1269,10 +1272,14 @@ class LdrpidViewModel(
                     }
                 }
             }
+            val checkedLogRevisions = logRevisions.filter { it != UNASSIGNED_REVISION }.toSet()
+            val runLogRevisions = checkedLogRevisions.filterTo(mutableSetOf()) { isRunRevision(it) }
             return FixedDutyContext(
                 maps, history, number, draft != null,
                 draft != null && read(draft.parent)?.maps?.kfldrl?.second != maps.kfldrl.second,
-                1.0 / pressureUnit, cutScale, cutAxisScale
+                1.0 / pressureUnit, cutScale, cutAxisScale,
+                runLogRevisions = runLogRevisions,
+                checkedLogRevisions = checkedLogRevisions
             )
         }
     }
@@ -1339,7 +1346,7 @@ class LdrpidViewModel(
                     loadJob?.cancel()
                     val runId = loadRun.incrementAndGet()
                     _uiState.update { it.copy(fixedDutyLoading = true) }
-                    loadSweepContext(source, runId)
+                    loadSweepContext(source, runId, sweepLogsByRevision.values.toSet())
                     return
                 }
             }
@@ -1360,7 +1367,7 @@ class LdrpidViewModel(
                         )
                     )
                 }
-                if (source != null) loadSweepContext(source, runId)
+                if (source != null) loadSweepContext(source, runId, sweepLogsByRevision.values.toSet())
                 return
             }
 
@@ -1416,9 +1423,9 @@ class LdrpidViewModel(
         toLaunch?.let { req -> launchLogLoad(req) }
     }
 
-    private fun loadSweepContext(source: SweepSource, runId: Long) {
+    private fun loadSweepContext(source: SweepSource, runId: Long, logRevisions: Set<Int> = emptySet()) {
         loadJob = viewModelScope.launch(session.dispatchers.io) {
-            val context = SweepRead(source).context()
+            val context = SweepRead(source).context(logRevisions = logRevisions)
             synchronized(stateLock) {
                 if (runId == loadRun.get()) _uiState.update { it.withSweepContext(context) }
             }
@@ -1490,7 +1497,10 @@ class LdrpidViewModel(
                 val sweepRead = req.source?.let { withContext(session.dispatchers.io) { SweepRead(it) } }
                 val context = sweepRead?.let {
                     withContext(session.dispatchers.io) {
-                        it.context(BoostControlProposal.pressureUnitOf(parsedLogs.me7FormatValues))
+                        it.context(
+                            BoostControlProposal.pressureUnitOf(parsedLogs.me7FormatValues),
+                            req.logsByRevision.values.toSet()
+                        )
                     }
                 }
                 val groups = withContext(session.dispatchers.io) {

@@ -218,6 +218,82 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
     }
 
     @Test
+    fun `ME7 oscillation run ignores clearer oscillation from another revision and shows no result without its own log`() {
+        val tune = loadTune(
+            platform = EcuPlatform.ME7,
+            xdfSource = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"),
+            binSource = File(PROJECT_ROOT, "binaries/me7/8D0907551M-0002.bin"),
+            profileResource = "/profiles/MBox.mxtprofile.json",
+            xdfReady = { it.any { d -> d.tableName == "UMDYLDR" } },
+            mapsReady = { it.any { (d, _) -> d.tableName == "UMDYLDR" } }
+        )
+        val car = requireNotNull(draftCar)
+        val fixture = tune.fixture
+        // Other revision log: 2.5 Hz (T = 0.4 s, ~11 cycles, 120 hPa) -> would give steady I = 0.5 * 10 * 0.05 / 0.4 = 0.625.
+        val otherRevLog = me7SineLog(fixture.root, "other_rev_2_5hz.csv", freqHz = 2.5, rateHz = 20.0, durationSec = 5.0, ampHpa = 120.0)
+        // Run revision's own log: 1.25 Hz (T = 0.8 s, ~5 cycles, 80 hPa) -> Kkrit 10 gives P = 4.0, I = 0.5 * 10 * 0.05 / 0.8 = 0.3125.
+        val ownRunLog = me7SineLog(fixture.root, "run_rev_1_25hz.csv", freqHz = 1.25, rateHz = 20.0, durationSec = 5.0, ampHpa = 80.0)
+        lateinit var ldrVm: LdrpidViewModel
+        lateinit var pidVm: PidGainsViewModel
+
+        runReplayUiTest(size = Size(1100f, 800f)) {
+            setFixtureContent {
+                MxTTheme(true) {
+                    val lvm = rememberLdrpidViewModel()
+                    val pvm = rememberPidGainsViewModel()
+                    SideEffect {
+                        ldrVm = lvm
+                        pidVm = pvm
+                    }
+                    Surface(Modifier.fillMaxSize()) { LdrpidScreen(viewModel = lvm, pidGainsViewModel = pvm) }
+                }
+            }
+
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.fixedDuty != null && !ldrVm.uiState.value.fixedDutyLoading }
+            runOnIdle { ldrVm.selectView(BoostControlView.PID_GAINS) }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { pidVm.uiState.value.runContext != null }
+            runOnIdle {
+                pidVm.setGainForRunText("10")
+                pidVm.requestOscillationRunWrite(fixture.binWriter.resolveWriteTarget())
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { pidVm.uiState.value.pendingWrite != null }
+            runOnIdle { assertEquals(BinWriteOutcome.Success, pidVm.confirmWrite()) }
+            val runDraft = awaitDraft(fixture, car)
+            assertEquals(1, runDraft.number)
+            fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Oscillation run")
+
+            val otherId = importLog(fixture, revision = 0, otherRevLog)
+            val ownId = importLog(fixture, revision = 1, ownRunLog)
+
+            // Only the other revision's log selected while Rev. 1 is open: no result, no tracking, no warning.
+            chooseLogs(fixture, car, defaultRevision = 1, ids = setOf(otherId))
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                pidVm.uiState.value.holdsOscillationRun &&
+                    !ldrVm.uiState.value.fixedDutyLoading &&
+                    !pidVm.uiState.value.showProgress
+            }
+            waitForIdle()
+            val withoutOwn = pidVm.uiState.value
+            assertNull(withoutOwn.steadyResult, "Other revision's log must not produce a steady result on Rev. 1")
+            assertNull(withoutOwn.oscillationResult, "Other revision's log must not be analysed on Rev. 1")
+            assertTrue(withoutOwn.tracking.isEmpty(), "Other revision's log must not produce tracking on Rev. 1")
+            assertFalse(withoutOwn.noClearOscillation)
+
+            // Both logs selected while Rev. 1 is open: result must come from Rev. 1's own 1.25 Hz (0.8 s) log.
+            chooseLogs(fixture, car, defaultRevision = 1, ids = setOf(otherId, ownId))
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                pidVm.uiState.value.steadyResult != null && !pidVm.uiState.value.showProgress
+            }
+            val oscState = pidVm.uiState.value
+            val periodic = assertIs<OscillationDetector.Result.Periodic>(oscState.oscillationResult)
+            assertEquals(0.8, periodic.periodSec, 0.03, "Must detect period from Rev. 1's 1.25 Hz log, not Rev. 0's 2.5 Hz log")
+            val steady = assertNotNull(oscState.steadyResult)
+            assertEquals(4.0, steady.steadyP, 0.05)
+            assertEquals(0.3125, assertNotNull(steady.steadyI), 0.02, "steady I = 0.5 * 10 * 0.05 / 0.8 = 0.3125")
+        }
+    }
+
+    @Test
     @RequiresPrivateTestData
     fun `MED17 404E offers oscillation run with KLUMDYLDRL and KLUMDYLDRR, writes and restores both`() {
         val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
@@ -350,13 +426,19 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
         assertEquals(0.5, assertNotNull(result.steadyI), 1e-9)
     }
 
-    private fun selectLogs(fixture: TestCarFixture, car: DraftTestCar, revision: Int, files: List<File>) {
+    private fun importLog(fixture: TestCarFixture, revision: Int, file: File): String {
         val openCar = assertNotNull(fixture.openCar)
-        val ids = files.map { file ->
-            assertIs<ImportResult.Imported>(fixture.logLibrary.import(openCar, revision, listOf(file)).single()).log.id
-        }
-        fixture.logLibrary.setChoice(car.car.id, LogTool.LDRPID.key, ToolLogChoice(revision, ids.toSet()))
+        return assertIs<ImportResult.Imported>(fixture.logLibrary.import(openCar, revision, listOf(file)).single()).log.id
+    }
+
+    private fun chooseLogs(fixture: TestCarFixture, car: DraftTestCar, defaultRevision: Int, ids: Set<String>) {
+        fixture.logLibrary.setChoice(car.car.id, LogTool.LDRPID.key, ToolLogChoice(defaultRevision, ids))
         fixture.logLibrary.bumpReload(car.car.id, LogTool.LDRPID.key)
+    }
+
+    private fun selectLogs(fixture: TestCarFixture, car: DraftTestCar, revision: Int, files: List<File>) {
+        val ids = files.map { file -> importLog(fixture, revision, file) }
+        chooseLogs(fixture, car, revision, ids.toSet())
     }
 
     private fun me7PullLog(dir: File, name: String, duty: Double, actualMbar: Double, requestedMbar: Double): File =

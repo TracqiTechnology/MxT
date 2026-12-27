@@ -610,6 +610,10 @@ class FakeLogSessionRepository : LogSessionRepository {
     var ldrpidParseCalls = 0
     /** The car's 5120 hPa flag as the last [parseLdrpidLogs] was given it. */
     var ldrpidCarIs5120: Boolean? = null
+    /** The file list passed to the last [parseLdrpidLogs] call. */
+    var lastLdrpidFiles: List<File>? = null
+    /** Answers per file list, where a test checks which logs were analysed. */
+    var ldrpidLogsFor: (suspend (List<File>) -> EcuLogAdapter.ParsedLdrpidLogs)? = null
     var optimizerParseCalls = 0
 
     override suspend fun loadClosedLoopFiles(
@@ -796,11 +800,12 @@ class FakeLogSessionRepository : LogSessionRepository {
     ): EcuLogAdapter.ParsedLdrpidLogs {
         ldrpidParseCalls++
         ldrpidCarIs5120 = carIs5120
+        lastLdrpidFiles = files
         ldrpidFailure?.let { throw it }
         onProgress(0, files.size.coerceAtLeast(1))
         suspendGate?.await()
         onProgress(files.size.coerceAtLeast(1), files.size.coerceAtLeast(1))
-        return nextLdrpidLogs
+        return ldrpidLogsFor?.invoke(files) ?: nextLdrpidLogs
     }
 
     /** Answers per selection, where a test holds one read and not the next. */
