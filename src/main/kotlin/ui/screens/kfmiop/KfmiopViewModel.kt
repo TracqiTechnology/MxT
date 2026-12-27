@@ -609,12 +609,16 @@ class KfmiopViewModel(
         }
 
         val pinKey = listOf<Any?>(cal.binFile?.absolutePath ?: "", kfmiopPair?.first, mdnormPair?.first, lastProfileVersion)
-        val pinChanged = pinKey != lastWrittenPinKey
+        val previousPinKey = lastWrittenPinKey
+        val pinChanged = pinKey != previousPinKey
         if (pinChanged) {
             lastWrittenPinKey = pinKey
             writtenCalculatedMap = null
             writtenKfmirl = null
-            yAxisUserEdited = false
+            val previousBin = (previousPinKey?.firstOrNull() as? String)?.takeIf { it.isNotEmpty() }?.let(::File)
+            if (previousPinKey?.drop(1) != pinKey.drop(1) || cal.firstDraftWrite?.moves(previousBin, cal.binFile) != true) {
+                yAxisUserEdited = false
+            }
         }
 
         val normalizedChanged = normalizedKfmiop != lastNormalizedKfmiop || isScalar != lastIsScalar

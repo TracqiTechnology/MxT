@@ -42,6 +42,7 @@ import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
 import java.io.Closeable
 import java.io.File
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -101,10 +102,7 @@ class FirstDraftEditorContinuityTest {
     @Test
     fun `Torque and Timing offers the same proposal and repeat write after writing KFMIOP`() =
         compare(write = Editor::writeKfmiop) {
-            val vm = torqueTiming
-            vm.updateDesiredMaxMapPressure("3500")
-            vm.updateDesiredMaxBoostPressure("1800")
-            assertTrue(vm.uiState.value.batchSummary.canWrite)
+            val vm = prepareKfmiop()
             val written = {
                 val state = vm.uiState.value
                 val file = assertNotNull(session.calibration.state.value.binFile)
@@ -120,6 +118,24 @@ class FirstDraftEditorContinuityTest {
             }
             written
         }
+
+    @Test
+    fun `the first KFMIOP and KFMIRL write leaves no repeat correction`() {
+        runEdit(EcuPlatform.ME7, openDraft = false, write = Editor::writeKfmiop) {
+            val vm = prepareKfmiop()
+            val repeat = {
+                val draft = assertIs<WriteTarget.ToDraft>(session.binWriter.resolveWriteTarget()).draft
+                val afterFirst = draft.binFile.readBytes()
+                vm.requestWrite()
+                val batch = vm.uiState.value.pendingWrite?.plan?.buildBatch().orEmpty()
+                val second = vm.confirmWrite()
+                assertContentEquals(afterFirst, draft.binFile.readBytes(), "A repeat write changes no draft bytes")
+                assertTrue(batch.none { (definition, _) -> definition.tableName in setOf("KFMIOP", "KFMIRL") })
+                assertEquals(if (batch.isEmpty()) null else BinWriteOutcome.Success, second)
+            }
+            repeat
+        }
+    }
 
     @Test
     fun `Torque and Timing has the same KFZW switch edit after KRKTE writes`() = compare {
@@ -315,10 +331,15 @@ class FirstDraftEditorContinuityTest {
 
         fun writeKfmiop(): BinWriteOutcome? {
             torqueTiming.requestWrite()
-            assertTrue(assertNotNull(torqueTiming.uiState.value.pendingWrite).plan.buildBatch().any { (definition, _) ->
-                definition.tableName == "KFMIOP"
-            })
+            val maps = assertNotNull(torqueTiming.uiState.value.pendingWrite).plan.buildBatch().map { it.first.tableName }
+            assertTrue(maps.containsAll(listOf("KFMIOP", "KFMIRL")), "The first write contains both torque maps: $maps")
             return torqueTiming.confirmWrite()
+        }
+
+        fun prepareKfmiop(): TorqueTimingViewModel = torqueTiming.apply {
+            updateDesiredMaxMapPressure("3500")
+            updateDesiredMaxBoostPressure("1800")
+            assertTrue(uiState.value.batchSummary.canWrite)
         }
 
         fun writePortInjector(): BinWriteOutcome {
