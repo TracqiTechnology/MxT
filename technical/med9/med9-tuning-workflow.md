@@ -87,6 +87,8 @@ MED9 injects directly, so injection time is `te = rk_w × KRKATE + TVUB(ubat)`. 
 
 **KRKATE view** (the calculator for KRKATE on MED9):
 
+The injector size starts from Setup's *On the car* (or *New car*), and a size typed here is the same value. It is also where Injector Scaling's *New* flow rate starts.
+
 1. Inputs: injector size (cc/min), displacement (dm³, the engine total), number of cylinders, gasoline density, stoichiometric AFR, rail-pressure adjustment, and an *Injector Offset* slider of −25 % to +25 %. Air density is read-only (1.2929).
 2. *Apply Engine Preset* offers EA855 EVO 2.5T, EA825 4.0T, 5.2 V10 FSI, EA113 1.8T and EA835 2.7T. There is **no EA113 2.0 TFSI preset**: the MED9 profile preloads 1.984 dm³ and 4 cylinders instead.
 3. *Apply Fuel Preset* offers E0 (0.755 g/cc, AFR 14.7), E85 (0.78, 9.765), E100 (0.789, 9.0), Race Gas 100 and Race Gas 116 (leaded). *Ethanol Blend (E0–E100 slider)* interpolates between the E0 and E100 endpoints, and *Expert* edits those endpoints.

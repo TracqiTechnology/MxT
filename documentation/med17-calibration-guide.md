@@ -129,6 +129,10 @@ flow at reference = rated flow × sqrt(reference pressure / rated pressure)
 The reference pressure belongs to the ECU and is not an input. The stock direct injectors flow 1077 cc/min
 (DAZA) and 1333 cc/min (DNWA) at 100 bar, which gives the `KRKATE_GDI` the stock files hold.
 
+Setup's *On the car* holds the same two sizes: **Port injectors** at 3 bar (files with port injection) and
+**Direct injectors**. A size changed in Setup or on the Injectors page is the same value, stored at 3 and 100 bar.
+*New car* asks for the port injectors. Changing a size never writes to the BIN.
+
 The DNWA port constant in the stock file is about 4 % above what 145 cc/min gives, so a port injector swap calculated from the injector size starts about 4 % leaner than scaling the stock value would, and Fuel Trim or the offset corrects it.
 
 #### Two fuels

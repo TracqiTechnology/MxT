@@ -37,6 +37,7 @@ import data.preferences.InMemoryUiPreferencesStore
 import data.profile.ProfileCatalog
 import data.project.Car
 import data.project.CarDefinitions
+import data.project.CarHardware
 import data.project.CarSetup
 import data.project.ProjectMigration
 import data.project.ProjectStore
@@ -58,6 +59,7 @@ import domain.port.ProjectWorkspaceRepository
 import domain.port.RecordingCoordinator
 import domain.port.SharedAxisWorkspace
 import ecu.api.CalibrationStrategy
+import domain.model.me7.MapSensorWizard.MapSensorPill
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -101,6 +103,7 @@ import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.navigation.ToolsTab
 import ui.screens.draft.FinishDraftDialog
+import ui.screens.me7maps.points
 import ui.theme.MxTTheme
 import ui.theme.TqTheme
 import java.io.File
@@ -278,6 +281,10 @@ private fun captureMe7Documentation() {
     harnessController.markRevisionOnTheCar(0)
     awaitWorkflowBin(projectStore.revisionBin(car.id, 0))
     applyProfile("Audi B5 S4 2.7T — MBox")
+    // Setup's "On the car": the stock parts.
+    harnessController.updateCarSetup(car.id) {
+        it.copy(hardware = CarHardware(injectorCcMin = 349.0, mafHousingMm = 73.0, mapSensor = MapSensorPill.STOCK.points()))
+    }
     // The example ME7 logs name the injector time ti_b1; the profile asks for ti_w.
     harnessWorkspace.setLogHeader(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER, "ti_b1")
     val tables = harnessCalibration.state.value.tables.map { it.first }
@@ -939,7 +946,10 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
         family = EcuPlatform.MED17,
         bin = med17Bin,
         xdf = med17Xdf,
-        setup = CarSetup(calibrationStrategy = CalibrationStrategy.DS1),
+        setup = CarSetup(
+            calibrationStrategy = CalibrationStrategy.DS1,
+            hardware = CarHardware(portCcMinAt3Bar = 145.0, directCcMinAt100Bar = 1077.0),
+        ),
     )
     runBlocking {
         withTimeout(20_000) {
