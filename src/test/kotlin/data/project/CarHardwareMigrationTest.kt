@@ -9,14 +9,20 @@ import kotlin.test.assertNull
 /** `car.json` from before the "On the car" block: what the car's pages held becomes its hardware, a default does not. */
 class CarHardwareMigrationTest {
 
-    /** Writes `car.json` as MxT wrote it, with no `hardware` under `setup`, and returns the store that reads it. */
-    private fun carFromBefore(root: File, family: String, settings: String?, setupExtra: String = "", carExtra: String = ""): ProjectStore {
+    /** Writes `car.json` as MxT wrote it, with no `hardware` under `setup` by default. */
+    private fun writeLegacyCar(root: File, family: String, settings: String?, setupExtra: String = "", carExtra: String = ""): File {
         val folder = File(root, "cars/old").apply { mkdirs() }
         val setup = listOfNotNull(settings?.let { """"settings":$it""" }, setupExtra.takeIf { it.isNotEmpty() }).joinToString(",")
-        File(folder, "car.json").writeText(
-            """{"id":"old","customerId":"c","name":"S4","family":"$family","createdAt":"2026-12-01T00:00:00Z",$carExtra
-                "setup":{$setup},"revisions":[]}"""
-        )
+        return File(folder, "car.json").apply {
+            writeText(
+                """{"id":"old","customerId":"c","name":"S4","family":"$family","createdAt":"2026-12-01T00:00:00Z",$carExtra
+                    "setup":{$setup},"revisions":[]}"""
+            )
+        }
+    }
+
+    private fun carFromBefore(root: File, family: String, settings: String?, setupExtra: String = ""): ProjectStore {
+        writeLegacyCar(root, family, settings, setupExtra)
         return ProjectStore(root)
     }
 
@@ -98,9 +104,9 @@ class CarHardwareMigrationTest {
                 """"maps":{"krkte":{"title":"KRKTE","description":"d","unit":"u"}}""",
                 choice,
             ).filter { it.isNotEmpty() }.joinToString(",")
-            val store = carFromBefore(root, "ME7", settings(primary = "630.0"), extra, carExtra = """"vin":"WAUZZZ8D","hack5120":true,""")
-            val file = File(root, "cars/old/car.json")
+            val file = writeLegacyCar(root, "ME7", settings(primary = "630.0"), extra, carExtra = """"vin":"WAUZZZ8D","hack5120":true,""")
             val before = file.readText()
+            val store = ProjectStore(root)
             assertEquals(before, file.readText())
 
             store.updateCar("old") { it.copy(name = "Renamed") }
