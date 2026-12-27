@@ -83,7 +83,8 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.THROTTLE_HANDOFF -> inStepContent(hasText("Boost Chart"))
                 CalibrationStepId.BOOST_CONTROL -> inStepContent(hasTestTag("ldrpid-views") or hasTestTag("ldrpid-platform-unsupported"))
                 CalibrationStepId.INTAKE_TEMP -> inStepContent(hasTestTag("iat-title"))
-                CalibrationStepId.RANGE, CalibrationStepId.PRESSURE_SENSORS -> false
+                CalibrationStepId.PRESSURE_SENSORS -> inStepContent(hasTestTag("pressure-sensors-page"))
+                CalibrationStepId.RANGE -> false
             }
         }
         // Check pills of TORQUE_TIMING
