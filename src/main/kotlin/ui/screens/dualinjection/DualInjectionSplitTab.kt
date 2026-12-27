@@ -135,7 +135,7 @@ fun Med17PfiShareScreen(
                     what = "PFI share",
                     target = writeTarget,
                     onWrite = { vm.writePfiShare(writeTarget) },
-                    enabled = state.canWritePfiShare,
+                    enabled = state.canWritePfiShare && vm.pfiShareHasChanges(state),
                     reason = writeReason,
                     status = split.splitWriteOutcome.toWriteStatus(),
                     modifier = Modifier.testTag("med17-pfi-share-write-band"),

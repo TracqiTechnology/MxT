@@ -123,6 +123,8 @@ fun VeModelScreen(viewModel: VeModelViewModel? = null) {
                 onWrite = { vm.requestWrite(writeTarget) },
                 enabled = state.writeBatch.isNotEmpty(),
                 reason = state.writeBandReason,
+                idle = state.writeBatch.isEmpty() && state.kfurlSelection.table != null &&
+                    (!state.hasLogs || state.logsLoading || state.writeBandReason == VeModelViewModel.WRITTEN_REASON),
                 status = state.writeOutcome.toWriteStatus(),
                 modifier = Modifier.testTag("vemodel-write-band"),
             )

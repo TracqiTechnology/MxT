@@ -5,27 +5,17 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import data.logs.summary
 import data.project.draft.WriteTarget
 import data.project.revLabel
-import di.rememberCarLogLibrary
-import di.rememberDraftRepository
+import domain.session.CarFlowClosing
 import ui.components.LabelledCheckbox
-import ui.components.LocalFileChooser
 import ui.components.WriteBand
-import ui.components.WriteBandAction
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqStepper
-import ui.screens.draft.FinishDraftDialog
 import ui.screens.logs.ToolLogs
-import ui.screens.logs.importInto
 import ui.theme.TqTheme
 
 private const val GAIN_STEP = 0.5
@@ -57,9 +47,6 @@ internal fun OscillationBand(
 
     when (val mode = gainsState.bandMode) {
         is OscillationBandMode.Written -> {
-            val repo = rememberDraftRepository()
-            val car by repo.car.collectAsState()
-            var finish by remember(mode.revision) { mutableStateOf(false) }
             WriteBand(
                 title = "Oscillation run",
                 what = "",
@@ -71,17 +58,11 @@ internal fun OscillationBand(
                     RunRevisionLabel(mode.revision)
                     HeldRunNotice(ldrpidState)
                 },
-                action = WriteBandAction("Finish ${revLabel(mode.revision)}", { finish = true }, car != null)
+                enabled = false,
+                closingOverride = CarFlowClosing.Finish(mode.revision),
             )
-            if (finish) car?.let { draftCar ->
-                FinishDraftDialog(draftCar, onFinished = { finish = false }, onDismiss = { finish = false })
-            }
         }
         is OscillationBandMode.Import -> {
-            val chooser = LocalFileChooser.current
-            val library = rememberCarLogLibrary()
-            val revision = revLabel(mode.revision)
-            var messages by remember(mode.revision) { mutableStateOf(emptyList<String>()) }
             WriteBand(
                 title = "Oscillation run",
                 what = "",
@@ -91,16 +72,10 @@ internal fun OscillationBand(
                 status = status,
                 controls = {
                     RunRevisionLabel(mode.revision)
-                    messages.forEach { Text(it, color = TqTheme.colors.text2, style = TqTheme.typography.bodySmall) }
                 },
-                action = WriteBandAction("Import logs into $revision…", {
-                    if (toolLogs != null) {
-                        val files = chooser.openMultiple("Import logs into $revision")
-                        if (files.isNotEmpty()) {
-                            messages = importInto(toolLogs, mode.revision, files, library).map { it.summary(mode.revision) }
-                        }
-                    }
-                }, enabled = toolLogs != null)
+                enabled = false,
+                closingOverride = CarFlowClosing.ImportLogs(mode.revision),
+                closingLogs = toolLogs,
             )
         }
         OscillationBandMode.Run -> {

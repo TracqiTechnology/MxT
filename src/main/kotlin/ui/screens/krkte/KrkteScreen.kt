@@ -132,7 +132,7 @@ private fun TqKrkteScreen(
                 what = state.activeLabel,
                 target = writeTarget,
                 onWrite = { vm.requestSingleWrite(writeTarget) },
-                enabled = state.canWrite,
+                enabled = vm.hasChangeToWrite(state),
                 values = bandValues,
                 reason = bandReason,
                 status = writeStatus,

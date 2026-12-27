@@ -121,6 +121,8 @@ fun FuelTrimScreen(
                     target = writeTarget,
                     onWrite = { vm.executeBulkApply(state.writeTarget) },
                     enabled = state.canWrite && state.hasChangeToWrite && tables > 0,
+                    idle = state.rereadPending,
+                    writeRefused = state.baseProblem != null,
                     reason = WAITING_FOR_REREAD.takeIf { state.binLoaded && state.rereadPending }
                         ?: "The selected tables are erased flash".takeIf { tables == 0 && state.selectedTables.isNotEmpty() && state.baseProblem == null && state.trimResult != null },
                     status = state.writeOutcome.toWriteStatus(),

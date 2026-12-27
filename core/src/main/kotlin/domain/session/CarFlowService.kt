@@ -5,6 +5,7 @@ import data.parser.xdf.TableDefinition
 import data.project.Car
 import data.project.draft.Draft
 import data.project.draft.DraftCar
+import data.project.draft.DraftState
 import data.project.draft.WriteTarget
 import data.project.draft.changedMaps
 import domain.port.AppProjectRepository
@@ -32,10 +33,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.logging.Level
 import java.util.logging.Logger
 
+sealed interface CarFlowClosing {
+    val revision: Int
+    data class Finish(override val revision: Int) : CarFlowClosing
+    data class ImportLogs(override val revision: Int) : CarFlowClosing
+}
+
 data class CarFlow(
     val stops: Map<FlowStop, StepStatus> = emptyMap(),
     val settled: Boolean = false,
     internal val source: List<Any?>? = null,
+    val closing: CarFlowClosing? = null,
 ) {
     fun status(step: CalibrationStepId): StepStatus = aggregate(stops.filterKeys { it.step == step }.values)
 
@@ -150,7 +158,17 @@ class CarFlowService(
                 }
             }
         }
-        return CarFlow(stops, settled = changedMaps != null && !inputs.waitingForLogs, source = car.flowIdentity())
+        val settled = changedMaps != null && !inputs.waitingForLogs
+        val closing = if (settled && StepStatus.READY !in stops.values) {
+            when {
+                draft != null && target is WriteTarget.ToDraft && !changedMaps.isNullOrEmpty() ->
+                    CarFlowClosing.Finish(draft.number)
+                draft == null && drafts.stateOf(draftCar) == DraftState.None ->
+                    car.latestRevision?.number?.takeIf { logLibrary.count(car.id, it) == 0 }?.let { CarFlowClosing.ImportLogs(it) }
+                else -> null
+            }
+        } else null
+        return CarFlow(stops, settled, car.flowIdentity(), closing)
     }
 
     private suspend fun finishedVeChanged(inputs: StepInputs, definitions: List<TableDefinition>): Boolean {
@@ -237,7 +255,7 @@ fun Car.flowIdentity(): List<Any?> = listOf(
     activeRevision, hack5120, draftHack5120,
 )
 
-internal fun changesStoredCells(
+fun changesStoredCells(
     writer: BinWriteGateway,
     definition: TableDefinition,
     current: domain.math.map.Map3d,

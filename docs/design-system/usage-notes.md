@@ -31,7 +31,8 @@
   disables the button while keeping left-side `controls` interactive), and rely on `PageWithWriteBand`'s
   shared `WriteBandShadowHeight` (18 dp) bottom padding so the last scrolled row always rests above the
   upward fade. Use `WriteBandValue(before = null, after = ..., afterLabel = "Calculated")` when the file
-  value is unknown.
+  value is unknown. An idle band has no button. When the car has one closing action left, the
+  slot offers **Finish Rev. n** or **Import logs into Rev. n…**.
 - Mark cells that a write would change via `MapTable(..., ringed = ...)` (forwarded by
   `OriginalAndCalculated`) so the `1.5.dp` `cellChanged` ring renders without altering cell tags or
   selection borders.

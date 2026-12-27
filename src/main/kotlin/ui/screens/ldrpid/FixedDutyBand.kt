@@ -8,33 +8,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import data.logs.summary
 import data.project.draft.WriteTarget
 import data.project.revLabel
-import di.rememberCarLogLibrary
-import di.rememberDraftRepository
+import domain.session.CarFlowClosing
 import domain.model.ldrpid.FixedDutySweep
 import ui.components.LabelledCheckbox
-import ui.components.LocalFileChooser
 import ui.components.SharedAxisConfirmationText
 import ui.components.WriteBand
-import ui.components.WriteBandAction
 import ui.components.WriteBandValue
 import ui.components.writeQuestion
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqStepper
-import ui.screens.draft.FinishDraftDialog
 import ui.screens.logs.ToolLogs
-import ui.screens.logs.importInto
 import ui.theme.TqTheme
 import java.util.Locale
 
@@ -81,38 +72,21 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
             )
         }
         is FixedDutyBandMode.Written -> {
-            val repo = rememberDraftRepository()
-            val car by repo.car.collectAsState()
-            var finish by remember(mode.revision) { mutableStateOf(false) }
             WriteBand(
                 heldRunLabel(mode.duty), "", target, {}, tag,
                 status = status,
                 controls = { RunRevision(mode.revision) },
-                action = WriteBandAction("Finish ${revLabel(mode.revision)}", { finish = true }, car != null)
+                enabled = false,
+                closingOverride = CarFlowClosing.Finish(mode.revision),
             )
-            if (finish) car?.let { draftCar ->
-                FinishDraftDialog(draftCar, onFinished = { finish = false }, onDismiss = { finish = false })
-            }
         }
         is FixedDutyBandMode.Import -> {
-            val chooser = LocalFileChooser.current
-            val library = rememberCarLogLibrary()
-            val revision = revLabel(mode.revision)
-            var messages by remember(mode.revision) { mutableStateOf(emptyList<String>()) }
             WriteBand(
                 heldRunLabel(mode.duty), "", target, {}, tag, status = status,
-                controls = {
-                    RunRevision(mode.revision)
-                    messages.forEach { Text(it, color = TqTheme.colors.text2, style = TqTheme.typography.bodySmall) }
-                },
-                action = WriteBandAction("Import logs into $revision…", {
-                    if (toolLogs != null) {
-                        val files = chooser.openMultiple("Import logs into $revision")
-                        if (files.isNotEmpty()) {
-                            messages = importInto(toolLogs, mode.revision, files, library).map { it.summary(mode.revision) }
-                        }
-                    }
-                }, enabled = toolLogs != null)
+                controls = { RunRevision(mode.revision) },
+                enabled = false,
+                closingOverride = CarFlowClosing.ImportLogs(mode.revision),
+                closingLogs = toolLogs,
             )
         }
         FixedDutyBandMode.Finish -> {
@@ -125,7 +99,7 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 target = target,
                 onWrite = { vm.requestFinishingWrite(target) },
                 modifier = tag,
-                enabled = !state.showProgress && !state.fixedDutyLoading && (state.canWrite || actualNames.isNotEmpty()),
+                enabled = !state.showProgress && !state.fixedDutyLoading && actualNames.isNotEmpty(),
                 reason = reason,
                 status = status,
                 controls = { HeldRunNotice(state) },
