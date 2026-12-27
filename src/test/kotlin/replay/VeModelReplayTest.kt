@@ -238,33 +238,33 @@ class VeModelReplayTest : ProjectReplayTest() {
     private fun word(bin: ByteArray, map: Int, cell: Int): Int =
         (bin[map + 2 * cell].toInt() and 0xff) or ((bin[map + 2 * cell + 1].toInt() and 0xff) shl 8)
 
-    private class Row(val rpm: Double, val pressure: Double, val load: Double)
+    companion object {
+        private val KFPBRK = 0x1BB4E until 0x1BB4E + 200
+        private val KFPRG = 0x1BD2E until 0x1BD2E + 120
+        private val KFURL = 0x1BDCA until 0x1BDCA + 120
+        private const val LIMIT = "KFPRG fit ended at the 0–400 hPa search limit"
 
-    private val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
+        private class Row(val rpm: Double, val pressure: Double, val load: Double)
 
-    /** 120 full-throttle rows from 1000 to 6000 rpm and 1000 to 2000 hPa at 20 °C, of an engine with [kfurl] and 70 hPa. */
-    private fun rows(kfurl: Double) = (0 until 120).map { i ->
-        val pressure = 1000.0 + 1000.0 * (i * 7 % 120) / 119
-        Row(1000.0 + 5000 * i / 119, pressure, (pressure * 1.016 - 70.0) * kfurl * ftbr)
-    }
+        private val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
 
-    /** [rows] as ME7Logger writes them; [requestedKfurl] adds the setpoints an ECU of that KFURL asks with. */
-    private fun pull(kfurl: Double, requestedKfurl: Double? = null): String = buildString {
-        append("TIME,nmot,mshfm_w,msdk_w,wdkba,pvdks_w,pus_w,rl_w,tans")
-        appendLine(if (requestedKfurl == null) "" else ",pssol_w,rlsol_w,ldtvm")
-        rows(kfurl).forEachIndexed { i, row ->
-            val mass = 60.0 + 2.0 * i
-            val values = listOf(i * 0.05, row.rpm, mass, mass, 90.0, row.pressure, 1013.0, row.load, 20.0) +
-                if (requestedKfurl == null) emptyList()
-                else listOf(row.pressure, (row.pressure * 1.016 - 70.0) * requestedKfurl * ftbr, 60.0)
-            appendLine(values.joinToString(",") { String.format(Locale.ROOT, "%.3f", it) })
+        /** 120 full-throttle rows from 1000 to 6000 rpm and 1000 to 2000 hPa at 20 °C, of an engine with [kfurl] and 70 hPa. */
+        private fun rows(kfurl: Double) = (0 until 120).map { i ->
+            val pressure = 1000.0 + 1000.0 * (i * 7 % 120) / 119
+            Row(1000.0 + 5000 * i / 119, pressure, (pressure * 1.016 - 70.0) * kfurl * ftbr)
         }
-    }
 
-    private companion object {
-        val KFPBRK = 0x1BB4E until 0x1BB4E + 200
-        val KFPRG = 0x1BD2E until 0x1BD2E + 120
-        val KFURL = 0x1BDCA until 0x1BDCA + 120
-        const val LIMIT = "KFPRG fit ended at the 0–400 hPa search limit"
+        /** [rows] as ME7Logger writes them; [requestedKfurl] adds the setpoints an ECU of that KFURL asks with. */
+        internal fun pull(kfurl: Double, requestedKfurl: Double? = null): String = buildString {
+            append("TIME,nmot,mshfm_w,msdk_w,wdkba,pvdks_w,pus_w,rl_w,tans")
+            appendLine(if (requestedKfurl == null) "" else ",pssol_w,rlsol_w,ldtvm")
+            rows(kfurl).forEachIndexed { i, row ->
+                val mass = 60.0 + 2.0 * i
+                val values = listOf(i * 0.05, row.rpm, mass, mass, 90.0, row.pressure, 1013.0, row.load, 20.0) +
+                    if (requestedKfurl == null) emptyList()
+                    else listOf(row.pressure, (row.pressure * 1.016 - 70.0) * requestedKfurl * ftbr, 60.0)
+                appendLine(values.joinToString(",") { String.format(Locale.ROOT, "%.3f", it) })
+            }
+        }
     }
 }
