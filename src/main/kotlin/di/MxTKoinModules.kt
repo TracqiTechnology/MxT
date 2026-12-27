@@ -231,6 +231,10 @@ fun mxTStoreAppModule(
                 val st = get<StoreCalibrationRepository>().state.value
                 st.definitionsInBin + st.excludedDefinitions
             },
+            isReadingFirstDraft = { draft ->
+                val state = get<StoreCalibrationRepository>().state.value
+                state.firstDraftWrite?.draft == draft && state.isReading
+            },
         )
     }
     single {

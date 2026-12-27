@@ -3,6 +3,8 @@ package data.adapter
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.Car
+import data.project.draft.Draft
+import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import data.project.revLabel
 import data.writer.BinWriter
@@ -43,6 +45,8 @@ class FileBinWriteGateway(
     private val prepareDraft: (WriteTarget.ToNewDraft) -> Unit = {},
     private val writeNewDraft: ((WriteTarget.ToNewDraft, (File) -> Unit) -> Unit)? = null,
     private val withDraftLock: (() -> BinWriteOutcome) -> BinWriteOutcome = { it() },
+    private val firstDraftWrite: () -> FirstDraftWrite? = { null },
+    private val isReadingFirstDraft: (Draft) -> Boolean = { false },
 ) : BinWriteGateway, WriteCommitObservable {
 
     /** Pre/post file freshness stamp captured synchronously around each committed BIN write. */
@@ -71,6 +75,7 @@ class FileBinWriteGateway(
 
     private val _lastChecksumStatus = MutableStateFlow<BinWriter.ChecksumWriteStatus?>(null)
     override val lastChecksumStatus: StateFlow<BinWriter.ChecksumWriteStatus?> = _lastChecksumStatus.asStateFlow()
+    override val lastFirstDraftWrite: FirstDraftWrite? get() = firstDraftWrite()
 
     override fun resolveWriteTarget(): WriteTarget = resolveTarget()
 
@@ -94,7 +99,12 @@ class FileBinWriteGateway(
         return try {
             when (target) {
                 is WriteTarget.Refused -> return BinWriteOutcome.Error(target.reason)
-                is WriteTarget.ToDraft -> writeBatchToFile(target.draft.binFile, writes)
+                is WriteTarget.ToDraft -> {
+                    if (isReadingFirstDraft(target.draft)) {
+                        return BinWriteOutcome.Error("Waiting for the BIN to re-read. Nothing was written.")
+                    }
+                    writeBatchToFile(target.draft.binFile, writes)
+                }
                 is WriteTarget.ToNewDraft -> {
                     val publish = writeNewDraft
                         ?: return BinWriteOutcome.Error("Create a draft from ${revLabel(target.parent)} to write")

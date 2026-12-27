@@ -2,6 +2,7 @@ package domain.port
 
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
+import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import data.writer.BinWriter
 import domain.math.map.Map3d
@@ -28,6 +29,9 @@ interface BinWriteGateway {
 
     /** Checksum update status from the most recent write. */
     val lastChecksumStatus: StateFlow<BinWriter.ChecksumWriteStatus?>
+
+    /** The last draft made by a first batch, available before the working BIN is switched. */
+    val lastFirstDraftWrite: FirstDraftWrite? get() = null
 
     /** Resolve whether writes are currently permitted and which draft BIN they target. */
     fun resolveWriteTarget(): WriteTarget

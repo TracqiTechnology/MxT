@@ -5,7 +5,9 @@ import data.adapter.WriteCommitObservable
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.Car
+import data.project.draft.Draft
 import data.project.draft.DraftService
+import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import data.writer.BinWriter
 import domain.math.map.Map3d
@@ -33,6 +35,7 @@ fun createStoreBinWriteGateway(
     draftService: DraftService,
     activeCar: () -> Car? = { null },
     knownDefinitionsProvider: () -> List<TableDefinition> = { emptyList() },
+    isReadingFirstDraft: (Draft) -> Boolean = { false },
 ): BinWriteGateway =
     FileBinWriteGateway(
         writeTargetFlow = draftService.writeTarget,
@@ -43,6 +46,8 @@ fun createStoreBinWriteGateway(
         prepareDraft = draftService::prepareNewDraft,
         writeNewDraft = { asked, write -> draftService.writeIntoNewDraft(asked, write) },
         withDraftLock = { write -> draftService.withDraftWriteLock(write) },
+        firstDraftWrite = { draftService.lastFirstDraftWrite },
+        isReadingFirstDraft = isReadingFirstDraft,
     )
 
 /**
@@ -64,6 +69,8 @@ class PinnedBinWriteGateway(
 
     override val commitCount: StateFlow<Long> get() = delegate.commitCount
     override val lastChecksumStatus: StateFlow<BinWriter.ChecksumWriteStatus?> get() = delegate.lastChecksumStatus
+    override val lastFirstDraftWrite: FirstDraftWrite?
+        get() = delegate.lastFirstDraftWrite?.takeIf { it.draft.carId == carId && isCurrent(controller.openCar.value) }
 
     @Volatile
     var isClosed: Boolean = false

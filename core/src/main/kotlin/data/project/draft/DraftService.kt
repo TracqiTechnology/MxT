@@ -219,6 +219,10 @@ class DraftService(
     private var preparedDraft: PreparedDraft? = null
     private var copyFailure: Pair<WriteTarget.ToNewDraft, DraftRefused>? = null
 
+    @Volatile
+    var lastFirstDraftWrite: FirstDraftWrite? = null
+        private set
+
     private fun File.stamp(): FileStamp? = try {
         val attributes = Files.readAttributes(toPath(), BasicFileAttributes::class.java)
         FileStamp(attributes.size(), attributes.lastModifiedTime()).takeIf { attributes.isRegularFile }
@@ -248,6 +252,7 @@ class DraftService(
 
     fun bind(store: DraftProjects) {
         projects.value = store
+        lastFirstDraftWrite = null
         refresh()
     }
 
@@ -464,7 +469,7 @@ class DraftService(
         try {
             val result = write(stage.bin)
             requireNewDraftTarget(asked)
-            publishDraft(car, asked.number, asked.parent, stage.bin)
+            publishDraft(car, asked.number, asked.parent, stage.bin, firstWrite = true)
             result
         } catch (e: Exception) {
             forgetPrepared()
@@ -549,12 +554,13 @@ class DraftService(
         }
     }
 
-    private fun publishDraft(car: DraftCar, number: Int, parent: Int, bin: File): Draft {
+    private fun publishDraft(car: DraftCar, number: Int, parent: Int, bin: File, firstWrite: Boolean = false): Draft {
         val store = projects.value
         val previousDefinition = store.activeDefinitionId(car.id)
         val previousBin = openBinFlow.value.takeIf { store.currentCar.value?.id == car.id && it.path.isNotEmpty() }
         val definitionId = store.definitionIdForRevision(car.id, parent) ?: previousDefinition
         val createdAt = Instant.now()
+        val draft = Draft(car.id, number, parent, bin, createdAt, definitionId)
         var published = false
         try {
             store.draftStarting(car.id, parent)
@@ -564,9 +570,11 @@ class DraftService(
                 published = true
             }
             store.applyDefinition(car.id, definitionId)
+            if (firstWrite && previousBin != null) lastFirstDraftWrite = FirstDraftWrite(previousBin, draft)
             store.setWorkingBin(car.id, bin)
             pointOpenBinAt(car, bin)
         } catch (e: Exception) {
+            if (lastFirstDraftWrite?.draft == draft) lastFirstDraftWrite = null
             if (published) {
                 removeDraftDir(bin.parentFile)
                 runCatching { store.applyDefinition(car.id, previousDefinition) }.exceptionOrNull()?.let(e::addSuppressed)
@@ -582,7 +590,7 @@ class DraftService(
             throw DraftRefused("Could not create the draft: ${e.message ?: e.javaClass.simpleName}").apply { initCause(e) }
         }
         refresh()
-        return Draft(car.id, number, parent, bin, createdAt, definitionId)
+        return draft
     }
 
     fun open(car: DraftCar): Draft? {

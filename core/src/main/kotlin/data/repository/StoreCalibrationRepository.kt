@@ -15,6 +15,7 @@ import data.profile.MapDefinitionRef
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.MapAssignment
+import data.project.draft.FirstDraftWrite
 import data.project.excludedDefinitions
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
@@ -141,6 +142,8 @@ class StoreCalibrationRepository(
     private var cachedBinParseError: String? = null
     private var cachedReadCommit: Long = 0L
     private var parseJob: Job? = null
+    private var seenFirstDraftWrite: FirstDraftWrite? = null
+    private var activeFirstDraftWrite: FirstDraftWrite? = null
 
     private var lastMapsSnapshot: Map<String, MapAssignment>? = null
     private var lastSwitchSnapshot: List<MapDefinitionRef>? = null
@@ -192,6 +195,7 @@ class StoreCalibrationRepository(
                 cachedMapSource = null
                 cachedXdfSource = null
                 cachedBinParseError = null
+                activeFirstDraftWrite = null
                 cachedReadCommit = writeCommit
                 lastMapsSnapshot = null
                 lastSwitchSnapshot = null
@@ -240,6 +244,7 @@ class StoreCalibrationRepository(
         data class TransitionPlan(
             val needsReparse: Boolean,
             val defChanged: Boolean,
+            val firstWrite: Boolean,
             val generation: Int,
             val sequence: Long,
             val immediateSnapshot: CalibrationState,
@@ -251,6 +256,16 @@ class StoreCalibrationRepository(
             val effectiveBinKey = if (carChanged) null else (inFlightBinKey ?: lastBinKey)
             val dChanged = defKey != effectiveDefKey
             val bPathChanged = binKey.path != effectiveBinKey?.path
+            if (carChanged || dChanged || bPathChanged) activeFirstDraftWrite = null
+            val firstWrite = binWriteGateway.lastFirstDraftWrite
+            if (bPathChanged && firstWrite != null && firstWrite != seenFirstDraftWrite &&
+                firstWrite.draft.carId == activeCarId && firstWrite.draft.binFile.absoluteFile == binFile?.absoluteFile
+            ) {
+                seenFirstDraftWrite = firstWrite
+                if (!carChanged && !dChanged && firstWrite.moves(cachedMapSource, binFile)) {
+                    activeFirstDraftWrite = firstWrite
+                }
+            }
             val reparse = carChanged || dChanged || binKey != effectiveBinKey
             val gen = if (reparse) parseGeneration.incrementAndGet() else parseGeneration.get()
             lastCarId = activeCarId
@@ -260,8 +275,8 @@ class StoreCalibrationRepository(
                     lastDefKey = null
                     cachedDefs = ParsedDefs()
                 }
-                if (carChanged || dChanged || bPathChanged) {
-                    // #160 / #200: never show the previous BIN's or previous definition's maps while a new file is read.
+                if (carChanged || dChanged || (bPathChanged && activeFirstDraftWrite == null)) {
+                    // #160 / #200: a real BIN or definition change clears the previously parsed maps.
                     lastBinKey = null
                     cachedTables = emptyList()
                     cachedOnEcuAxes = null
@@ -275,6 +290,7 @@ class StoreCalibrationRepository(
             TransitionPlan(
                 needsReparse = reparse,
                 defChanged = carChanged || dChanged,
+                firstWrite = activeFirstDraftWrite != null,
                 generation = gen,
                 sequence = emitSequence.incrementAndGet(),
                 immediateSnapshot = buildSnapshotLocked(binFile, a2lFile, writeCommit),
@@ -295,7 +311,9 @@ class StoreCalibrationRepository(
 
                 var binErr: String? = null
                 var onEcuAxes: List<TableDefinition>? = null
-                val parsedTables = if (!closed && generation == parseGeneration.get() && binFile != null && binFile.isFile && defs.merged.isNotEmpty()) {
+                val parsedTables = if (!closed && generation == parseGeneration.get() && binFile != null &&
+                    (binFile.isFile || plan.firstWrite) && defs.merged.isNotEmpty()
+                ) {
                     try {
                         val bytes = binFile.readBytes()
                         onEcuAxes = InlineLayout.onEcuAxes(bytes, defs.merged)
@@ -321,6 +339,7 @@ class StoreCalibrationRepository(
                         cachedTables = parsedTables
                         cachedOnEcuAxes = onEcuAxes
                         cachedMapSource = if (binErr == null && binFile != null && binFile.isFile && parsedTables.isNotEmpty()) binFile else null
+                        if (cachedMapSource == null) activeFirstDraftWrite = null
                         cachedXdfSource = if (defs.xdfError == null && defs.xdfDefs.isNotEmpty()) xdfFile else null
                         cachedBinParseError = binErr
                         cachedReadCommit = writeCommit
@@ -447,6 +466,7 @@ class StoreCalibrationRepository(
             xdfSource = cachedXdfSource,
             xdfParseError = cachedDefs.xdfError,
             binParseError = cachedBinParseError,
+            firstDraftWrite = activeFirstDraftWrite,
         )
 
     private fun emitIfCurrent(generation: Int, sequence: Long, carId: String?, snapshot: CalibrationState) {

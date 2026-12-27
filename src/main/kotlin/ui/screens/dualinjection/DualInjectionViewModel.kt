@@ -77,10 +77,11 @@ class DualInjectionViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect { cal ->
                 val identity = cal.mapSource?.canonicalFile to cal.tables.size
-                val binChanged = identity != lastBinIdentity
+                val firstWrite = cal.firstDraftWrite?.moves(lastBinIdentity.first, cal.binFile) == true
+                val binChanged = !firstWrite && identity != lastBinIdentity
                 lastBinIdentity = identity
                 // Not binChanged, which a second read of the same file after a write sets too.
-                val otherBin = identity.first != null && identity.first != lastBin
+                val otherBin = !firstWrite && identity.first != null && identity.first != lastBin
                 lastBin = identity.first ?: lastBin
                 _uiState.update { before ->
                     val current = if (otherBin) before.copy(split = before.split.copy(averageTables = false)) else before
