@@ -28,12 +28,12 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * `Tools -> Limit Maps` raw editor for the 12 ME7 boost/protection and WOT fueling tables
- * that do not yet have dedicated calculators (`LDRXN`, `LDRXNZK`, `KFLDHBN`, `KFDLULS`,
- * `LDRQ0DY`, `LDRQ1DY`, `LDRQ1ST`, `LDRQ0S`, `KFLDRQ2`, `LAMFA`, `KFLBTS`, `TABGBTS`).
+ * `Tools -> Limit Maps` raw editor for the ME7 boost protection and WOT fueling tables
+ * that do not yet have dedicated calculators (`KFDLULS`, `LDRQ0DY`, `LDRQ1DY`, `LDRQ1ST`,
+ * `LDRQ0S`, `KFLDRQ2`, `LAMFA`, `KFLBTS`, `TABGBTS`).
  *
- * `DSLGRAD`/`DSLOFS` live on `Air Model -> MAP Sensor`, `KFTARX` on `Boost -> Intake Temp`,
- * and `KFMIZUFIL` on `Torque & Timing`.
+ * `LDRXN`/`LDRXNZK`/`KFLDHBN` are written on `Boost -> Boost Request`, `DSLGRAD`/`DSLOFS` live on
+ * `Air Model -> MAP Sensor`, `KFTARX` on `Boost -> Intake Temp`, and `KFMIZUFIL` on `Torque & Timing`.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

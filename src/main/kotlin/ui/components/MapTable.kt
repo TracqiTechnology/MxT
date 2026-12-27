@@ -77,6 +77,9 @@ internal fun blendColors(base: Color, overlay: Color): Color {
     )
 }
 
+/** One cell the tuner typed or pasted, as [MapTable] reports it. */
+data class MapCellCommit(val row: Int, val column: Int, val value: Double)
+
 @Composable
 fun MapTable(
     map: Map3d,
@@ -95,7 +98,12 @@ fun MapTable(
     /** The most decimals a value shows: factors near 1 differ in the third and fourth. */
     decimals: Int = 2,
     /** Marks cells a write would change with an inset 1.5 dp amber ring without shifting layout or selection border. */
-    ringed: ((row: Int, col: Int) -> Boolean)? = null
+    ringed: ((row: Int, col: Int) -> Boolean)? = null,
+    /**
+     * Names every cell the tuner typed or pasted, also one given the value it already held, which [onMapChanged]
+     * cannot tell from an untouched cell. A cell opened and closed without typing is not named.
+     */
+    onCellsCommitted: ((List<MapCellCommit>) -> Unit)? = null,
 ) {
     val valueFormatter = remember(decimals) { upTo(decimals) }
     val zAxis = map.zAxis
@@ -128,6 +136,7 @@ fun MapTable(
     var editingRow by remember { mutableStateOf(-1) }
     var editingCol by remember { mutableStateOf(-1) }
     var editText by remember { mutableStateOf("") }
+    var typed by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
     val tableFocusRequester = remember { FocusRequester() }
 
@@ -165,6 +174,7 @@ fun MapTable(
                 newZAxis[editingRow][editingCol] = newVal
                 validationError = null
                 notifyChanged(newZAxis)
+                if (typed) onCellsCommitted?.invoke(listOf(MapCellCommit(committedRow, committedCol, newVal)))
             } else {
                 validationError = "Map values must be finite numbers"
             }
@@ -218,12 +228,18 @@ fun MapTable(
                 editingRow = -1
                 editingCol = -1
                 editText = ""
+                onCellsCommitted?.invoke(
+                    pasted.zAxis.take(rowCount).flatMapIndexed { r, row ->
+                        row.take(colCount).mapIndexed { c, value -> MapCellCommit(r, c, value) }
+                    }
+                )
             }
             validationError = refusal
             return
         }
         val newZAxis = Array(rowCount) { r -> Array(colCount) { c -> zAxis[r][c] } }
         val lines = text.trim().split("\n")
+        val committed = mutableListOf<MapCellCommit>()
         for ((i, line) in lines.withIndex()) {
             val values = line.split("\t")
             for ((j, value) in values.withIndex()) {
@@ -236,6 +252,7 @@ fun MapTable(
                         return
                     }
                     newZAxis[r][c] = parsed
+                    committed += MapCellCommit(r, c, parsed)
                 }
             }
         }
@@ -244,6 +261,7 @@ fun MapTable(
         editText = ""
         validationError = null
         notifyChanged(newZAxis, debounce = true)
+        onCellsCommitted?.invoke(committed)
     }
 
     val horizontalScroll = rememberScrollState()
@@ -371,6 +389,7 @@ fun MapTable(
                                                 editingRow = r
                                                 editingCol = c
                                                 editText = valueFormatter.shown(value)
+                                                typed = false
                                             } else {
                                                 commitEdit()
                                                 selectedRow = r
@@ -386,7 +405,7 @@ fun MapTable(
                                         var hadFocus by remember { mutableStateOf(false) }
                                         BasicTextField(
                                             value = editText,
-                                            onValueChange = { editText = it },
+                                            onValueChange = { editText = it; typed = true },
                                             singleLine = true,
                                             textStyle = TqTheme.typography.monoNumbers.copy(
                                                 fontSize = 11.sp,

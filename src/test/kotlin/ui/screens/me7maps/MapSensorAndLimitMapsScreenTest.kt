@@ -257,7 +257,7 @@ class MapSensorAndLimitMapsScreenTest {
     }
 
     @Test
-    fun `Limit Maps exposes the 12 raw limit specs and excludes KFTARX, KFMIZUFIL, DSLGRAD, and DSLOFS`(
+    fun `Limit Maps offers its raw limit maps and none that another page writes`(
         @TempDir tmp: File
     ) {
         val (cal, binCopy) = load551MStock(tmp)
@@ -282,12 +282,12 @@ class MapSensorAndLimitMapsScreenTest {
                 }
                 waitForIdle()
 
-                // 9 Boost & Protection specs present
-                for (key in listOf("ldrxn", "ldrxnzk", "kfldhbn", "kfdluls", "ldrq0dy", "ldrq1dy", "ldrq1st", "ldrq0s", "kfldrq2")) {
+                // 6 Boost & Protection specs present
+                for (key in listOf("kfdluls", "ldrq0dy", "ldrq1dy", "ldrq1st", "ldrq0s", "kfldrq2")) {
                     onNodeWithTag("me7-spec-$key").assertExists()
                 }
                 // Excluded specs must not exist in Limit Maps
-                for (excluded in listOf("kftarx", "kfmizufil", "dslgrad", "dslofs")) {
+                for (excluded in listOf("ldrxn", "ldrxnzk", "kfldhbn", "kftarx", "kfmizufil", "dslgrad", "dslofs")) {
                     onNodeWithTag("me7-spec-$excluded").assertDoesNotExist()
                 }
 
