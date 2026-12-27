@@ -20,7 +20,7 @@ The tools share the same car, draft and logs:
 
 When the draft is ready, choose **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to flash. **New car** takes a BIN, which decides the workflow and finds the definition beside it; a car can also be made without one and given a BIN later with **Import BIN**. If a draft's BIN is deleted or damaged outside MxT, the draft bar offers **Discard draft…**, which removes that draft only; finished revisions stay.
 
-To record with MxT instead of DS1, open the car's **Logger**. On **Standard UDS 0x22** it needs no `.ecu` file: **Edit signals** lists the channels it reads by identifier. On a stock file, the car's `.ecu` file also gives the two cam factors (`fwnwe`, `fwnwa`), the charge-motion flap factor (`flb_w`) and the exhaust valve-lift state (`Ign_bVlvLExNxtIAs`), which say which base ignition maps a row ran on; record them beside the trims (`stft_pct`, `ltft_pct`).
+To record with MxT instead of DS1, open the car's **Logger**. On **Standard UDS 0x22** it needs no `.ecu` file: **Edit signals** lists the channels it reads by identifier. On a stock file, the car's `.ecu` file also gives the two cam factors (`fwnwe`, `fwnwa`), the charge-motion flap factor (`flb_w`) and the exhaust valve-lift state (`Ign_bVlvLExNxtIAs`), which say which base ignition maps a row ran on. Record them with `frm_w` and `longft1_w` from the same file: the Standard UDS trims `stft_pct` and `ltft_pct` are in the other list, and one log takes its channels from one list.
 
 ---
 

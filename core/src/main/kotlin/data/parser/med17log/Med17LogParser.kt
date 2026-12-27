@@ -156,7 +156,8 @@ class Med17LogParser(
                 callback.onProgress(++count, numFiles)
             }
             return if (logType == LogType.FUEL_TRIM) {
-                FuelTrimAnalyzer.mergeAlignedLogs(perFile)
+                // The merge carries what the analyzer reads; each row's fuel and mix ride along beside it.
+                FuelTrimAnalyzer.mergeAlignedLogs(perFile) + pooledFuelAndMix(perFile)
             } else {
                 mergePfiSplitFilesAligned(perFile)
             }
@@ -176,6 +177,15 @@ class Med17LogParser(
 
         return if (logType == LogType.OPTIMIZER && files.size > 1) map + (H.SOURCE_FILE_INDEX_HEADER to sourceFiles) else map
     }
+
+    /** The fuel and mix columns of [logs], file after file, for the same rows as `mergeAlignedLogs` keeps. */
+    private fun pooledFuelAndMix(logs: List<Map<H, List<Double>>>): Map<H, List<Double>> =
+        (listOf(H.ETHANOL_CONTENT_HEADER) + ROW_MIX_HEADERS).associateWith { header ->
+            logs.flatMap { log ->
+                val rows = minOf(log[H.RPM_COLUMN_HEADER].orEmpty().size, log[H.ENGINE_LOAD_HEADER].orEmpty().size)
+                List(rows) { log[header]?.getOrNull(it) ?: Double.NaN }
+            }
+        }
 
     private fun mergePfiSplitFilesAligned(
         logs: List<Map<H, List<Double>>>

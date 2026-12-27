@@ -140,6 +140,22 @@ class Med17LogRowChannelsParseTest {
     }
 
     @Test
+    fun `pooled fuel trim logs keep each row's fuel and mix`() {
+        val flex = ds1(base(2) + channels.mapIndexed { c, (_, signal) -> signal to written.map { "${it[c]}" } })
+            .copyTo(File(dir, "flex.csv"))
+        val plain = ds1(base(2)).copyTo(File(dir, "plain.csv"))
+
+        val data = Med17LogParser().parseLogFiles(LogType.FUEL_TRIM, listOf(plain, flex)) { _, _ -> }
+
+        channels.forEachIndexed { c, (header, signal) ->
+            val column = data[header].orEmpty()
+            assertEquals(4, column.size, "$signal rows")
+            assertTrue(column[0].isNaN() && column[1].isNaN(), "$signal of the log without it: $column")
+            assertEquals(written.map { it[c] }, column.drop(2), signal)
+        }
+    }
+
+    @Test
     @RequiresPrivateTestData
     fun `a real DS1 log's map switch, ethanol content and blends come through row by row`() {
         // This log samples every channel on every row, so each parsed row is a line of the file.
