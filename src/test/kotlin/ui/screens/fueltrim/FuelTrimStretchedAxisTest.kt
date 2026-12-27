@@ -40,14 +40,16 @@ class FuelTrimStretchedAxisTest {
         val fixture: TestCarFixture,
         val viewModel: FuelTrimViewModel,
         val stock: ByteArray,
-        val draft: File,
+        var draft: File,
         val log: File,
-        val target: WriteTarget.ToDraft,
+        var target: WriteTarget,
         val carId: String,
         val range: RangeViewModel,
     ) {
+        var logRevisions = setOf(0)
+
         fun sync() = viewModel.syncToolContext(
-            carId = carId, logSignature = log.name, logFiles = listOf(log), logRevisions = setOf(0),
+            carId = carId, logSignature = log.name, logFiles = listOf(log), logRevisions = logRevisions,
             hasLogs = true, writeTarget = target,
         )
 
@@ -166,7 +168,31 @@ class FuelTrimStretchedAxisTest {
         viewModel.executeBulkApply()
         val done = await("written") { !it.bulkApplyRunning && it.bulkApplyProgress != null }.bulkApplyProgress!!
         fixture.awaitCalibrationState { !it.isRereadPending && !it.isReading }
+        // A first write opens the next draft; its BIN is the one to read from here on.
+        (fixture.binWriter.resolveWriteTarget() as WriteTarget.ToDraft).let {
+            target = it
+            draft = it.draft.binFile
+        }
         return done
+    }
+
+    /** Finishes Range's draft as a revision, which stays open with no draft on it, and returns its BIN. */
+    private fun Car.finishDraft(): File {
+        val car = requireNotNull(fixture.drafts.car.value)
+        val revision = fixture.drafts.finish(car, "Range")
+        fixture.controller.openRevision(revision.number)
+        fixture.awaitCalibrationState { !it.isReading && !it.isRereadPending && it.mapSource == revision.binFile }
+        target = fixture.binWriter.resolveWriteTarget()
+        assertTrue(target is WriteTarget.ToNewDraft, "no draft is open: $target")
+        draft = revision.binFile
+        // The next draft would start from this revision, so the logs from before it fit it no longer.
+        sync()
+        await("the old logs are refused") { it.baseProblem != null && !it.canWrite }
+        // Logged again, on the stretched revision.
+        logRevisions = setOf(revision.number)
+        sync()
+        awaitNewAxes()
+        return revision.binFile
     }
 
     private fun Car.rkwTables() =
@@ -238,14 +264,25 @@ class FuelTrimStretchedAxisTest {
         return floor(low * (1 - v) + high * v + 0.5).toInt()
     }
 
-    private fun check(folder: String, stockName: String, xdfName: String, profile: String?) =
+    private fun check(
+        folder: String,
+        stockName: String,
+        xdfName: String,
+        profile: String?,
+        finishFirst: Boolean = false,
+    ) =
         onCar(folder, stockName, xdfName, profile) {
             stretchAfterReadingTheLogs()
+            val finished = if (finishFirst) finishDraft() else null
             val ranged = draft.readBytes()
 
             val done = applyToEveryTable()
             assertTrue(done.startsWith("✓ Applied corrections to "), done)
             val corrected = draft.readBytes()
+            finished?.let {
+                assertTrue(draft != it, "the correction opened a new draft")
+                assertContentEquals(ranged, it.readBytes(), "the finished revision keeps its bytes")
+            }
 
             val analysis = viewModel.uiState.value.diagnosticResult!!
             val tables = rkwTables()
@@ -293,6 +330,12 @@ class FuelTrimStretchedAxisTest {
     fun `404E - the logs of the revision before are carried onto the stretched axes`() = check(
         "404E", "MED17_1_62_STOCK.bin", "404E_normal.xdf",
         "/profiles/MED17_162_RS3_TTRS_2_5T_DAZA.mxtprofile.json",
+    )
+
+    @Test
+    fun `404E - with no draft open on the stretched revision the correction opens one and carries the same way`() = check(
+        "404E", "MED17_1_62_STOCK.bin", "404E_normal.xdf",
+        "/profiles/MED17_162_RS3_TTRS_2_5T_DAZA.mxtprofile.json", finishFirst = true,
     )
 
     @Test

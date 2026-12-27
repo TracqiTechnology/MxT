@@ -54,6 +54,8 @@ data class RangePendingWrite(
     val changes: List<Pair<String, RangeAxisChange>>,
     val target: WriteTarget,
     val batch: List<Pair<TableDefinition, Map3d>>,
+    /** The maps the question was worked out from. */
+    val tables: List<Pair<TableDefinition, Map3d>>,
 )
 
 data class RangeUiState(

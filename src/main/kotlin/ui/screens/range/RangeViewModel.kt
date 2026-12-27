@@ -44,6 +44,7 @@ import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 
 private const val WAITING_FOR_REREAD = "Waiting for the BIN to re-read"
+private const val MAPS_CHANGED = "The maps changed while the question was open. Nothing was written."
 
 /** The highest load and rpm the car's logs reached. */
 private data class Logged(
@@ -103,8 +104,9 @@ class RangeViewModel(
     private var axesOf: Pair<CalibrationState, List<RangeAxis>>? = null
     private val proposals = ConcurrentHashMap<Pair<RangeStorage, Double>, Result<RangeProposal>>()
 
-    /** The maps last read: the ones what was chosen is about. */
+    /** The maps last read, the ones what was chosen is about, and the BIN they were read from. */
     private var chosenFor: List<Pair<TableDefinition, Map3d>> = emptyList()
+    private var chosenFrom: File? = null
 
     init {
         scope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -118,15 +120,41 @@ class RangeViewModel(
     private fun onCalibration(calibration: CalibrationState) {
         // A file still being read has no maps yet; what was chosen holds until it is read.
         val read = calibration.tables.isNotEmpty() || calibration.binParseError != null
-        val others = read && chosenFor.isNotEmpty() && calibration.tables != chosenFor
-        if (calibration.tables.isNotEmpty()) chosenFor = calibration.tables
+        val before = chosenFor
+        val others = read && before.isNotEmpty() && calibration.tables != before
+        // The first write into a new draft is the same car's work going on, not another BIN.
+        val draftOpened = others && calibration.firstDraftWrite?.moves(chosenFrom, calibration.mapSource) == true
+        val unmoved = if (draftOpened) unmovedAxes(calibration.definitionsInBin, before, calibration.tables) else emptySet()
+        if (calibration.tables.isNotEmpty()) {
+            chosenFor = calibration.tables
+            chosenFrom = calibration.mapSource
+        }
         inputs.update { current ->
             if (others) {
-                Inputs(calibration, current.logged, selected = current.selected)
+                Inputs(
+                    calibration, current.logged,
+                    ticks = current.ticks.filterKeys { it in unmoved },
+                    tops = current.tops.filterKeys { it in unmoved },
+                    edits = current.edits.filterKeys { it in unmoved },
+                    selected = current.selected,
+                )
             } else {
                 current.copy(calibration = calibration)
             }
         }
+    }
+
+    /** The rows whose breakpoints [after] holds as [before] did. */
+    private fun unmovedAxes(
+        definitions: List<TableDefinition>,
+        before: List<Pair<TableDefinition, Map3d>>,
+        after: List<Pair<TableDefinition, Map3d>>,
+    ): Set<String> {
+        val range = spec ?: return emptySet()
+        fun breakpoints(tables: List<Pair<TableDefinition, Map3d>>) = RangeAxes.find(range, definitions, tables)
+            .associate { axis -> axis.id to axis.storages.map { it.key to it.breakpoints } }
+        val new = breakpoints(after)
+        return breakpoints(before).filter { (id, rows) -> new[id] == rows }.keys
     }
 
     /** Reads the highest load and rpm of [files]; [signature] says which logs, by content. */
@@ -192,7 +220,7 @@ class RangeViewModel(
 
     /** Asks before writing exactly the batch the choices come to now, whatever the page has drawn so far. */
     fun requestWrite(target: WriteTarget = session.binWriter.resolveWriteTarget()) {
-        if (target !is WriteTarget.ToDraft) return
+        if (target is WriteTarget.Refused) return
         val now = inputs.value
         questionJob?.cancel()
         questionJob = scope.launch {
@@ -203,7 +231,9 @@ class RangeViewModel(
                 plan.changes[stretch.axis.id]?.let { stretch.axis.spec.label to it }
             }
             val what = RangeUiState(axisCount = plan.axisCount, mapCount = plan.mapCount).writeWhat
-            val question = RangePendingWrite(target.writeQuestion(what), changes, target, plan.batch)
+            val question = RangePendingWrite(
+                target.writeQuestion(what), changes, target, plan.batch, now.calibration.tables,
+            )
             ensureActive()
             _uiState.update {
                 // A choice or a re-read since the click makes this a question about something else.
@@ -214,24 +244,32 @@ class RangeViewModel(
 
     fun dismissWrite() = _uiState.update { it.copy(pending = null) }
 
-    /** Writes what the question showed, unless the file or the draft has changed under it. */
+    /** Writes what the question showed, unless the file or the draft has changed under it, and says which. */
     fun confirmWrite() {
         val pending = _uiState.value.pending ?: return
         _uiState.update { it.copy(pending = null) }
         val now = inputs.value.copy(calibration = session.calibration.state.value)
         scope.launch {
             val derived = derive(now)
-            if (reasonFor(now, derived) != null || derived.plan.batch != pending.batch) return@launch
             // Checked and written where the choices are made, so nothing comes between the two.
             withContext(session.dispatchers.main) {
                 val latest = session.calibration.state.value
-                val moved = latest.tables != now.calibration.tables || latest.isRereadPending
-                if (moved || session.binWriter.resolveWriteTarget() != pending.target) return@withContext
-                val outcome = session.binWriter.writeBatchToDraft(pending.batch)
+                val target = session.binWriter.resolveWriteTarget()
+                val refusal = when {
+                    target != pending.target -> targetChanged(target)
+                    latest.tables != pending.tables || now.calibration.tables != pending.tables -> MAPS_CHANGED
+                    latest.isRereadPending -> WAITING_FOR_REREAD
+                    else -> reasonFor(now, derived) ?: MAPS_CHANGED.takeIf { derived.plan.batch != pending.batch }
+                }
+                val outcome = refusal?.let(BinWriteOutcome::Error)
+                    ?: session.binWriter.writeBatchToDraft(pending.batch, asked = pending.target)
                 _uiState.update { it.copy(writeOutcome = outcome) }
             }
         }
     }
+
+    private fun targetChanged(now: WriteTarget): String =
+        (now as? WriteTarget.Refused)?.reason ?: WriteTarget.DRAFT_CHANGED
 
     fun clearSuccess() = _uiState.update {
         if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it
@@ -244,6 +282,10 @@ class RangeViewModel(
         val selected = derived.selected
         val reading = calibration.tables.isEmpty() && calibration.binParseError == null && calibration.isReading
         _uiState.update { previous ->
+            // A file still being read has no batch to compare with yet.
+            val pending = previous.pending?.takeIf { calibration.tables.isEmpty() || it.batch == derived.plan.batch }
+            // Choices take the question away as they are made; one that goes here over other maps says why.
+            val dropped = previous.pending?.takeIf { pending == null && it.tables != calibration.tables }
             previous.copy(
                 rows = derived.stretches.map(::row),
                 selected = selected?.let { selection(now, it, derived) },
@@ -256,7 +298,11 @@ class RangeViewModel(
                 reading = reading,
                 readingLogs = now.logged.reading,
                 unreadLogs = now.logged.unread,
-                pending = previous.pending?.takeIf { it.batch == derived.plan.batch },
+                pending = pending,
+                writeOutcome = dropped?.let {
+                    val target = session.binWriter.resolveWriteTarget()
+                    BinWriteOutcome.Error(if (target != it.target) targetChanged(target) else MAPS_CHANGED)
+                } ?: previous.writeOutcome,
             )
         }
     }

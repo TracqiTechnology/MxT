@@ -59,6 +59,7 @@ import domain.model.range.RangeAxisSpec
 import domain.model.range.RangeQuantity
 import domain.model.range.RangeSpec
 import domain.model.range.RangeSyntheticBin
+import domain.port.BinWriteOutcome
 import domain.port.AppProjectRepository
 import domain.port.BinWriteGateway
 import domain.session.CarSession
@@ -262,6 +263,8 @@ class RangeScreenTest {
     }
 
     private fun counts(address: Int, size: Int = 6) = bin.counts(address, size).map { it.toDouble() }
+
+    private val MAPS_CHANGED = "The maps changed while the question was open. Nothing was written."
 
     private val untouched = bin.file.readBytes()
 
@@ -587,6 +590,7 @@ class RangeScreenTest {
         work()
 
         assertNothingWritten()
+        assertEquals(BinWriteOutcome.Error(MAPS_CHANGED), vm.uiState.value.writeOutcome)
     }
 
     @Test
@@ -596,6 +600,16 @@ class RangeScreenTest {
         work()
 
         assertNothingWritten()
+        assertEquals(BinWriteOutcome.Error(MAPS_CHANGED), vm.uiState.value.writeOutcome)
+    }
+
+    @Test
+    fun `a question the page drops because the maps changed says so`() = stale { vm, work ->
+        halveEveryMap()
+        work()
+
+        assertNull(vm.uiState.value.pending)
+        assertEquals(BinWriteOutcome.Error(MAPS_CHANGED), vm.uiState.value.writeOutcome)
     }
 
     private fun halveEveryMap() = calibration.updateState { state ->
@@ -621,6 +635,7 @@ class RangeScreenTest {
             work()
 
             assertNothingWritten()
+            assertEquals(BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED), vm.uiState.value.writeOutcome)
         }
     }
 
