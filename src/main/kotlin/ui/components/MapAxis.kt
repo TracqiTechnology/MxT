@@ -12,17 +12,26 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,7 +50,9 @@ fun MapAxis(
     data: Array<Array<Double>>,
     editable: Boolean = true,
     onDataChanged: ((Array<Array<Double>>) -> Unit)? = null,
-    testTagPrefix: String = "axis"
+    testTagPrefix: String = "axis",
+    /** Breakpoints in these columns are ringed, as [MapTable] rings a cell. */
+    ringed: ((col: Int) -> Boolean)? = null
 ) {
     if (data.isEmpty() || data[0].isEmpty()) return
 
@@ -71,8 +82,15 @@ fun MapAxis(
     var editingRow by remember { mutableStateOf(-1) }
     var editingCol by remember { mutableStateOf(-1) }
     var editText by remember { mutableStateOf("") }
+    var editSelectsAll by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
     val axisFocusRequester = remember { FocusRequester() }
+    var hasFocus by remember { mutableStateOf(false) }
+    // A mark the keyboard made goes with the focus, so that only one row shows where the keyboard is.
+    var markedByKeyboard by remember { mutableStateOf(false) }
+    // A row that was clicked walks its cells with Tab; one the keyboard came to lets Tab go past it.
+    var clickedIn by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
 
     val dataContentKey = data.map { it.toList() }
     LaunchedEffect(dataContentKey) {
@@ -164,6 +182,59 @@ fun MapAxis(
         }
     }
 
+    fun openEditor(row: Int, col: Int, selectAll: Boolean) {
+        editingRow = row
+        editingCol = col
+        editText = axisFormatter.format(data[row][col])
+        editSelectsAll = selectAll
+    }
+
+    /** Tab walks the cells of a clicked row up to the last one, and otherwise leaves. An open editor commits first. */
+    fun handleTab(back: Boolean) {
+        val editing = editingRow >= 0
+        val walks = clickedIn && !back && selectedRow >= 0 &&
+            selectedRow * colCount + selectedCol < rowCount * colCount - 1
+        commitEdit(advanceSelection = walks)
+        // Back from the editor starts at the row, or it would stop there on its way out.
+        if (editing && (walks || back)) axisFocusRequester.requestFocus()
+        if (!walks) focusManager.moveFocus(if (back) FocusDirection.Previous else FocusDirection.Next)
+    }
+
+    /** The keys of the row itself; false leaves the key to the open editor or to whatever is around. */
+    fun handleKey(key: Key, shift: Boolean): Boolean {
+        val editing = editingRow >= 0
+        when (key) {
+            Key.Tab -> handleTab(back = shift)
+            Key.Enter, Key.NumPadEnter -> {
+                if (!editing) {
+                    if (editable && selectedRow >= 0) openEditor(selectedRow, selectedCol, selectAll = true)
+                } else {
+                    commitEdit()
+                    // The editor goes with the commit; the keyboard stays on the row.
+                    axisFocusRequester.requestFocus()
+                }
+            }
+            Key.Escape -> {
+                editingRow = -1
+                editingCol = -1
+                if (editing) axisFocusRequester.requestFocus()
+            }
+            else -> {
+                if (editing || selectedRow < 0) return false
+                markedByKeyboard = true
+                when (key) {
+                    Key.Spacebar -> if (editable) openEditor(selectedRow, selectedCol, selectAll = true)
+                    Key.DirectionLeft -> selectedCol = (selectedCol - 1).coerceAtLeast(0)
+                    Key.DirectionRight -> selectedCol = (selectedCol + 1).coerceAtMost(colCount - 1)
+                    Key.DirectionUp -> selectedRow = (selectedRow - 1).coerceAtLeast(0)
+                    Key.DirectionDown -> selectedRow = (selectedRow + 1).coerceAtMost(rowCount - 1)
+                    else -> return false
+                }
+            }
+        }
+        return true
+    }
+
     val horizontalScroll = rememberScrollState()
 
     Column {
@@ -175,6 +246,16 @@ fun MapAxis(
                 .horizontalScroll(horizontalScroll)
                 .testTag("${testTagPrefix}_root")
                 .focusRequester(axisFocusRequester)
+                // Focus that comes by keyboard needs a cell to stand on.
+                .onFocusChanged {
+                    hasFocus = it.hasFocus
+                    if (!it.hasFocus) clickedIn = false
+                    if (it.isFocused && selectedRow < 0) {
+                        selectedRow = 0
+                        selectedCol = 0
+                        markedByKeyboard = true
+                    }
+                }
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown) {
@@ -186,10 +267,7 @@ fun MapAxis(
                                 true
                             }
                             meta && event.key == Key.V -> { handlePaste(); true }
-                            event.key == Key.Enter || event.key == Key.NumPadEnter -> { commitEdit(); true }
-                            event.key == Key.Tab -> { commitEdit(advanceSelection = true); true }
-                            event.key == Key.Escape -> { editingRow = -1; editingCol = -1; true }
-                            else -> false
+                            else -> handleKey(event.key, event.isShiftPressed)
                         }
                     } else false
                 }
@@ -199,34 +277,53 @@ fun MapAxis(
                 val value = data[r][c]
                 val isEditing = editingRow == r && editingCol == c
                 val isSelected = selectedRow == r && selectedCol == c
+                val isMarked = isSelected && (hasFocus || !markedByKeyboard)
 
                 val bgColor = tqHeatFill(value, minValue, maxValue, colors)
 
                 // #159: a row wider than its window scrolls; the selected cell (Tab, click) is brought fully into view.
                 val bringIntoView = remember { BringIntoViewRequester() }
                 LaunchedEffect(isSelected) { if (isSelected) bringIntoView.bringIntoView() }
+                val isRinged = ringed?.invoke(c) == true
 
                 Box(
                     modifier = Modifier
                         .size(AXIS_CELL_WIDTH, AXIS_CELL_HEIGHT)
                         .bringIntoViewRequester(bringIntoView)
                         .testTag("${testTagPrefix}_cell_${r}_${c}")
-                        .drawBehind { drawRect(bgColor) }
+                        .semantics {
+                            selected = isMarked
+                            if (isRinged) set(MapCellRingedKey, true)
+                        }
+                        .drawBehind {
+                            drawRect(bgColor)
+                            if (isRinged && !isMarked) {
+                                val borderPx = 1.dp.toPx()
+                                val strokePx = 1.5.dp.toPx()
+                                val inset = borderPx + strokePx / 2f
+                                drawRect(
+                                    color = colors.cellChanged,
+                                    topLeft = Offset(inset, inset),
+                                    size = Size(size.width - inset * 2f, size.height - inset * 2f),
+                                    style = Stroke(width = strokePx),
+                                )
+                            }
+                        }
                         .border(1.dp, colors.bg)
-                        .then(if (isSelected) Modifier.border(2.dp, selectedRing) else Modifier)
+                        .then(if (isMarked) Modifier.border(2.dp, selectedRing) else Modifier)
                         .focusProperties { canFocus = false }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) {
+                            clickedIn = true
                             if (editable && selectedRow == r && selectedCol == c) {
-                                editingRow = r
-                                editingCol = c
-                                editText = axisFormatter.format(value)
+                                openEditor(r, c, selectAll = false)
                             } else {
                                 commitEdit()
                                 selectedRow = r
                                 selectedCol = c
+                                markedByKeyboard = false
                                 axisFocusRequester.requestFocus()
                             }
                         },
@@ -235,9 +332,16 @@ fun MapAxis(
                     if (isEditing && editable) {
                         val focusRequester = remember { FocusRequester() }
                         var hadFocus by remember { mutableStateOf(false) }
+                        var field by remember {
+                            val selection = if (editSelectsAll) TextRange(0, editText.length) else TextRange.Zero
+                            mutableStateOf(TextFieldValue(editText, selection))
+                        }
                         BasicTextField(
-                            value = editText,
-                            onValueChange = { editText = it },
+                            value = field,
+                            onValueChange = {
+                                field = it
+                                editText = it.text
+                            },
                             singleLine = true,
                             textStyle = TqTheme.typography.monoNumbers.copy(
                                 fontSize = 11.sp,

@@ -1020,6 +1020,9 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
         navState.openStep(CalibrationStepId.PFI_SHARE)
         MxTApp(navState)
     }
+    captureScreenWithLogData("med17/range.png", height = 1400) {
+        MxTApp(carNavState().also { it.openStep(CalibrationStepId.RANGE) })
+    }
     captureScreenWithLogData("med17/plsol_med17.png") {
         val navState = carNavState()
         navState.plsolTab = 0
