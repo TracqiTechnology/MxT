@@ -26,6 +26,13 @@ import java.util.Locale
 import kotlin.math.abs
 
 /** Requested and logged boost over rpm with the signed error, beside the overshoot and the share within ±50 mbar. */
+internal fun BoostTracking.Row.physicalPressure() = copy(
+    requested = requested?.div(pressureUnit),
+    logged = logged?.div(pressureUnit),
+    ambient = ambient?.div(pressureUnit),
+    pressureUnit = 1.0,
+)
+
 @Composable
 internal fun TrackingView(state: LdrpidUiState, display: BoostDisplay) {
     Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
@@ -42,7 +49,7 @@ internal fun TrackingView(state: LdrpidUiState, display: BoostDisplay) {
 @Composable
 internal fun BoostOverRpm(rows: List<BoostTracking.Row>, display: BoostDisplay, modifier: Modifier) {
     val colors = TqTheme.colors
-    fun series(value: (BoostTracking.Row) -> Double?) = rows.mapNotNull { row ->
+    fun series(value: (BoostTracking.Row) -> Double?) = rows.map { it.physicalPressure() }.mapNotNull { row ->
         val boost = value(row) ?: return@mapNotNull null
         row.rpm to display.fromRelativeMbar(boost, row.ambient ?: 1013.0)
     }
@@ -64,7 +71,7 @@ private val STRIP_LABEL = 140.dp
 private fun ErrorStrip(rows: List<BoostTracking.Row>, display: BoostDisplay) {
     val colors = TqTheme.colors
     val numbers = TqTheme.typography.monoNumbers
-    val errors = rows.map { row -> row.error?.let(display::differenceFromMbar) }
+    val errors = rows.map { row -> row.error?.div(row.pressureUnit)?.let(display::differenceFromMbar) }
     val largest = errors.maxOfOrNull { abs(it ?: 0.0) }?.takeIf { it > 0.0 } ?: 1.0
     Column(Modifier.horizontalScroll(rememberScrollState()).testTag("ldrpid-tracking-errors")) {
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {

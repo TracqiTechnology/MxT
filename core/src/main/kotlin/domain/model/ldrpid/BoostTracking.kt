@@ -13,7 +13,8 @@ object BoostTracking {
         val requested: Double?,
         /** Over ambient, on the rows that have a request. */
         val logged: Double?,
-        val ambient: Double?
+        val ambient: Double?,
+        val pressureUnit: Double = 1.0,
     ) {
         /** Logged minus requested: negative is short of the request. */
         val error: Double? get() = if (requested == null || logged == null) null else logged - requested
@@ -35,6 +36,7 @@ object BoostTracking {
         val counts = IntArray(rpmAxis.size)
         val rows = listOf(rpm, throttle, actual, requested, ambient).minOf { it.size }
         val axis = rpmAxis.toList()
+        val pressureUnit = BoostControlProposal.pressureUnitOf(values)
         for (row in 0 until rows) {
             if (!(throttle[row] >= minThrottleAngle)) continue
             if (!rpm[row].isFinite() || !actual[row].isFinite() || !ambient[row].isFinite()) continue
@@ -48,7 +50,7 @@ object BoostTracking {
         return rpmAxis.indices.map { at ->
             val count = counts[at]
             fun mean(column: Int) = if (count == 0) null else sums[at][column] / count
-            Row(rpmAxis[at], mean(0), mean(1), mean(2))
+            Row(rpmAxis[at], mean(0), mean(1), mean(2), pressureUnit)
         }
     }
 }
