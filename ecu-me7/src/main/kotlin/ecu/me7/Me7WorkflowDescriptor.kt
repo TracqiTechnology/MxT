@@ -31,10 +31,11 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override val mafHousings = listOf(
-        // S4wiki "Mass air flow", table "Various stock MAF housing diameters": S4 73 mm, RS4 83 mm
-        // (https://s4wiki.com/wiki/Mass_air_flow).
+        // Bore of the tube each sensor is sold in (https://www.ms4x.net/index.php?title=Aftermarket_Upgrade_Sensor_Data).
+        // S4, Bosch 0280218038: "comes premounted in a 73mm inner diameter tube".
         EcuWorkflowDescriptor.MafHousing("Stock 73 mm", 73.0),
-        EcuWorkflowDescriptor.MafHousing("83 mm RS4", 83.0),
+        // RS4, Bosch 0280218067: "comes premounted in a 82mm inner diameter tube" (often sold as "83 mm").
+        EcuWorkflowDescriptor.MafHousing("82 mm RS4", 82.0),
         // "constant 85mm inside diameter": https://www.034motorsport.com/maf-housing-2-7t-hitachi-85mm-id.html
         EcuWorkflowDescriptor.MafHousing("85 mm Hitachi", 85.0),
     )

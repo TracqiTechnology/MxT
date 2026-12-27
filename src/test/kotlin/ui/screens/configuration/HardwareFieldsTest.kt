@@ -130,8 +130,8 @@ class HardwareFieldsTest {
             show(Page.SETUP)
             check(fieldShows("630")) { "Setup shows the size typed on Injectors" }
 
-            pick("setup-maf-housing", "83 mm RS4")
-            assertEquals(83.0, hardware().mafHousingMm)
+            pick("setup-maf-housing", "82 mm RS4")
+            assertEquals(82.0, hardware().mafHousingMm)
             pick("setup-map-sensor", "3.0 bar")
             assertEquals(MapSensorPill.BAR_3_0.points(), hardware().mapSensor)
 

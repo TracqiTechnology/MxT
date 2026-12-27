@@ -38,8 +38,9 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         // TT 225 / VR6, listed under "maf housing diameters(id)":
         // https://www.audiworld.com/forums/tt-mk1-discussion-9/tt-maf-housing-diameter-i-want-complete-my-chart-1880457/
         EcuWorkflowDescriptor.MafHousing("70 mm", 70.0),
-        // RS4: S4wiki "Mass air flow", table "Various stock MAF housing diameters" (https://s4wiki.com/wiki/Mass_air_flow).
-        EcuWorkflowDescriptor.MafHousing("83 mm", 83.0),
+        // RS4, Bosch 0280218067: "comes premounted in a 82mm inner diameter tube" (often sold as "83 mm"):
+        // https://www.ms4x.net/index.php?title=Aftermarket_Upgrade_Sensor_Data
+        EcuWorkflowDescriptor.MafHousing("82 mm", 82.0),
     )
 
     override val capabilities = EcuWorkflowDescriptor.Capabilities(
