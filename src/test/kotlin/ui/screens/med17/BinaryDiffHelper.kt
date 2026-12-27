@@ -1,6 +1,7 @@
 package ui.screens.med17
 
 import domain.model.me7.Me7Checksum
+import domain.model.med17.Med17Checksum
 import java.io.File
 import java.io.RandomAccessFile
 import kotlin.test.fail
@@ -124,8 +125,9 @@ object BinaryDiffHelper {
         val modBytes = modified.readBytes()
         val result = diff(original, modified)
         val me7CsRanges = Me7Checksum.checksumByteRanges(modBytes).map { it.first.toLong()..it.last.toLong() }
+        val med17CsRanges = Med17Checksum.checksumByteRanges(modBytes).map { it.first.toLong()..it.last.toLong() }
         // Maps that lie next to each other in the BIN make one range.
-        val expected = (tableDefs.flatMap { expectedWriteRanges(it) } + me7CsRanges).sortedBy { it.first }.fold(emptyList<LongRange>()) { merged, range ->
+        val expected = (tableDefs.flatMap { expectedWriteRanges(it) } + me7CsRanges + med17CsRanges).sortedBy { it.first }.fold(emptyList<LongRange>()) { merged, range ->
             val last = merged.lastOrNull()
             if (last != null && range.first <= last.last + 1) merged.dropLast(1) + listOf(last.first..maxOf(last.last, range.last)) else merged + listOf(range)
         }
@@ -138,6 +140,12 @@ object BinaryDiffHelper {
             val report = Me7Checksum.verify(modBytes)
             if (!report.allValid) {
                 fail("ME7 checksums invalid after writing '${tableDef.tableName}':\n${report.formatSummary()}")
+            }
+        }
+        if (med17CsRanges.isNotEmpty() && result.hasChanges) {
+            val report = Med17Checksum.verify(modBytes)
+            if (!report.allValid) {
+                fail("MED17 checksums invalid after writing '${tableDef.tableName}' (${report.invalidBlocks}/${report.totalBlocks} blocks invalid)")
             }
         }
 

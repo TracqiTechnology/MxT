@@ -72,7 +72,25 @@ data class A2lRecordLayout(
 )
 
 /**
- * Module-wide defaults parsed from A2L `/begin MOD_COMMON ... /end MOD_COMMON`.
+ * Address translation entry from A2L `/begin MOD_PAR` `MEMORY_SEGMENT` / `IF_DATA ... ADDRESS_MAPPING`:
+ * maps ECU virtual flash addresses `[originAddress, originAddress + length)` to flat binary file offsets
+ * starting at [mappingAddress] (for example Infineon TriCore `0x80800000..0x809FFFFF` → `0x200000..0x3FFFFF`).
+ */
+data class A2lAddressMapping(
+    val originAddress: Long,
+    val mappingAddress: Long,
+    val length: Long,
+)
+
+/** Address range of a `/begin MEMORY_SEGMENT` block in `MOD_PAR` (used to distinguish volatile RAM from flash). */
+data class A2lMemoryRange(
+    val startAddress: Long,
+    val length: Long,
+)
+
+/**
+ * Module-wide defaults parsed from A2L `/begin MOD_COMMON ... /end MOD_COMMON` and
+ * `/begin MOD_PAR ... /end MOD_PAR`.
  * Defaults match tightly-packed big-endian layout when MOD_COMMON is omitted.
  */
 data class A2lModCommon(
@@ -80,7 +98,10 @@ data class A2lModCommon(
     val alignmentByte: Int = 1,
     val alignmentWord: Int = 1,
     val alignmentLong: Int = 1,
-    val alignmentFloat32: Int = 1
+    val alignmentFloat32: Int = 1,
+    val cpuType: String = "",
+    val addressMappings: List<A2lAddressMapping> = emptyList(),
+    val ramSegments: List<A2lMemoryRange> = emptyList(),
 ) {
     fun alignmentFor(dtype: String): Int = when (dtype) {
         "UBYTE", "SBYTE" -> maxOf(1, alignmentByte)
@@ -88,6 +109,60 @@ data class A2lModCommon(
         "ULONG", "SLONG" -> maxOf(1, alignmentLong)
         "FLOAT32_IEEE"   -> maxOf(1, alignmentFloat32)
         else             -> 1
+    }
+
+    private val isTriCore: Boolean
+        get() = cpuType.contains("TriCore", ignoreCase = true)
+
+    /**
+     * True when [ecuAddress] lies inside a volatile TriCore RAM / EmuRAM segment (e.g. `0xBF004000`
+     * ETAS service points) rather than flash/ROM, so it cannot exist inside a flat `.bin` flash image.
+     */
+    fun isRamCharacteristic(ecuAddress: Long): Boolean {
+        if (ecuAddress >= 0x1000_0000L && ramSegments.any { ecuAddress >= it.startAddress && ecuAddress < it.startAddress + it.length }) {
+            return true
+        }
+        if (isTriCore || lsbFirst) {
+            val segNibble = (ecuAddress ushr 28) and 0xFL
+            if (segNibble in setOf(0xBL, 0xCL, 0xDL, 0xFL)) return true
+        }
+        return false
+    }
+
+    /**
+     * Translates a TriCore virtual flash address (`0x8xxxxxxx` cached / `0xAxxxxxxx` uncached) to a
+     * flat `.bin` file offset using `MOD_PAR` [addressMappings], falling back to segment-offset
+     * stripping for `0x80000000..0x807FFFFF` (`TC1796`/`TC1797`) when `ADDRESS_MAPPING` is absent.
+     *
+     * Leaves flat file offsets (e.g. MED9 `0x000000..0x1FFFFF`) untouched.
+     */
+    fun toBinOffset(ecuAddress: Long): Long {
+        val segNibble = (ecuAddress ushr 28) and 0xFL
+        if (segNibble != 0x8L && segNibble != 0xAL) return ecuAddress
+
+        val canonAddr = 0x8000_0000L or (ecuAddress and 0x0FFF_FFFFL)
+        for (m in addressMappings) {
+            val mSeg = (m.originAddress ushr 28) and 0xFL
+            if (mSeg != 0x8L && mSeg != 0xAL) continue
+            if (m.mappingAddress !in 0L until 0x0200_0000L) continue
+            val canonOrigin = 0x8000_0000L or (m.originAddress and 0x0FFF_FFFFL)
+            if (canonAddr >= canonOrigin && canonAddr < canonOrigin + m.length) {
+                return m.mappingAddress + (canonAddr - canonOrigin)
+            }
+        }
+
+        val lowOffset = ecuAddress and 0x0FFF_FFFFL
+        if (isTriCore || lsbFirst) {
+            if (lowOffset < 0x0080_0000L) {
+                return lowOffset
+            }
+            // TC1793 / TC1798 PFLASH1 (0x80800000..0x809FFFFF / 0xA0800000..0xA09FFFFF) maps linearly
+            // to 0x200000..0x3FFFFF in a 4 MB flat .bin image when IF_DATA ADDRESS_MAPPING is absent.
+            if (lowOffset in 0x0080_0000L until 0x00A0_0000L) {
+                return lowOffset - 0x0060_0000L
+            }
+        }
+        return ecuAddress
     }
 }
 

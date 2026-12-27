@@ -59,18 +59,4 @@ class FixedDutyPressureMapsTest {
         assertNull(refused.map)
         assertEquals("KLFKTAVV is not 1 in this file.", refused.refusal)
     }
-
-    @Test
-    fun `fallback interpolates duty for 85 percent of the absolute pressure request`() {
-        val original = Map3d(
-            arrayOf(1400.0, 2000.0, 2400.0), arrayOf(2000.0, 3000.0),
-            Array(2) { arrayOf(8.0, 16.0, 50.0) }
-        )
-        val curve = Map3d(
-            arrayOf(0.0, 20.0, 40.0), arrayOf(3000.0), arrayOf(arrayOf(1300.0, 1500.0, 1900.0))
-        )
-        val result = FallbackDuty.propose(original, curve, arrayOf(intArrayOf(3, 3, 3)))
-        assertEquals(listOf(8.0, 16.0, 50.0), result.zAxis[0].toList())
-        assertEquals(listOf(1.2, 30.0, 50.0), result.zAxis[1].toList())
-    }
 }

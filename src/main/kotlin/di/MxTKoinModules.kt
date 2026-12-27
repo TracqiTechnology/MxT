@@ -224,7 +224,7 @@ fun mxTStoreAppModule(
     single<AppProjectRepository> { get<AppProjectController>() }
     single<DraftRepository> {
         val ctrl = get<AppProjectController>()
-        StoreDraftRepository(ctrl.draftService, ctrl.logStore)
+        StoreDraftRepository(ctrl.draftService, ctrl.logStore, binWriteGatewayProvider = { get<BinWriteGateway>() })
     }
     single<CarLogLibraryRepository> {
         StoreCarLogLibraryRepository(

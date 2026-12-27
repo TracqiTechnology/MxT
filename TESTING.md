@@ -10,7 +10,7 @@ especially a bug-fix test — must satisfy.
 | `./gradlew test` | Fast regression suite | Excludes tags `internal-fixture`, `contributed-fixture`, `replay`. On pull requests, the 3-OS matrix and the fork-view job run the part of it that reaches the change (see [What CI runs](#what-ci-runs)). |
 | `./gradlew replayTest` | Real-wiring end-to-end tests (`src/test/kotlin/replay/`, tag `replay`) | Own JVM with the app's `--add-opens` flags. On Linux needs a display: `xvfb-run -a ./gradlew replayTest`. |
 | `./gradlew realTuneTest` | Whole tuning sessions through the real UI, one per BIN, definition and direction (`src/test/kotlin/replay/RealCarTuneTest.kt`, tag `real-tune`) | `-PsweepScope=full` for every car (default `quick`: one per platform), `-PtuneCars=corpus` for the private corpus definitions, `-PtestForks=3` for three processes, `-PtuneShard=2/4`, `-PtuneOnly="404E stock"`. See [Tuning every car](#tuning-every-car). |
-| `./gradlew internalFixtureTest` | Private, hash-pinned MED17 corpus: tuned BINs, DTC and big XDFs | Maintainers only; needs `-PmxtInternalFixtures=/path/to/me7-internal`. |
+| `./gradlew internalFixtureTest` | Private, hash-pinned MED17 corpus: tuned BINs, DTC and big XDFs | Maintainers only; needs the private files (see [Fixtures](#fixtures)). |
 | `./gradlew releaseCheck` | Pre-release self-check (`test` + `contributedFixtureTest` + full-scope `replayTest` + `internalFixtureTest`) | Auto-fetches contributed fixtures, defaults to `-PsweepScope=full -PrequirePrivateTestData=true`, prints suite totals and UI screenshot path. |
 | `./gradlew contributedFixtureTest` | Hash-pinned public contributor fixtures | Fetch first: `python3 tools/fixtures/fetch_contributed.py`. |
 | `./gradlew pitest -Ppitest.classes=... -Ppitest.tests=...` | PIT mutation testing of the fast suite, scoped to named classes | On demand only; see [Mutation testing](#mutation-testing). |
@@ -357,8 +357,11 @@ Committed public example files (used by tests via `File(PROJECT_ROOT, …)`):
 **Private MED17 test data** (XDFs, stock BINs, log CSVs) lives in a private
 repository and is not part of this public repo. Every test task runs
 `./gradlew installPrivateTestData`, which hash-checks and copies it into the
-git-ignored paths the tests read, from a checkout next to this repo or from
-`-PmxtInternalFixtures=/path/to/checkout`. Tests that need it are annotated
+git-ignored paths the tests read, from a checkout next to this repo or from the
+one `mxtInternalFixtures` names. Set that once per computer, in
+`~/.gradle/gradle.properties` (`mxtInternalFixtures=/path/to/me7-internal`), and
+leave `-PmxtInternalFixtures=...` off the command line: a command that names a
+folder of one computer can't run on another. Tests that need the data are annotated
 `@RequiresPrivateTestData` / use `support.PrivateTestData.file(...)`:
 
 - **Without access** (outside contributors): those tests are *skipped with a

@@ -12,6 +12,8 @@ interface SerialPortWrapper {
     fun write(data: ByteArray): Int
     fun setBreak()
     fun clearBreak()
+    /** Drains pending hardware UART input bytes; returns `true` on real hardware ports. */
+    fun flushInput(): Boolean = false
     var baudRate: Int
     var dataBits: Int
     var stopBits: Int
