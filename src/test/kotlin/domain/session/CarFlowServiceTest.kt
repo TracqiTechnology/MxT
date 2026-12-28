@@ -472,6 +472,28 @@ class CarFlowServiceTest {
         }
     }
 
+    @Test
+    fun `a car whose only log stays locked settles and does not ask for logs`() = withCar { fixture ->
+        val car = assertNotNull(fixture.openCar)
+        val directory = fixture.controller.store.revisionLogDir(car.id, 0).apply { mkdirs() }
+        val log = File(ClosedOpenLoopW8.ME7_LOG).copyTo(File(directory, "from the car.csv"))
+        UnreadableFile.make(log).use { held ->
+            assumeTrue(!held.skipped, "this user reads a file whatever its permissions")
+            val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))
+            try {
+                val service = scope.get<CarFlowService>()
+                service.start()
+                val flow = service.state.firstValue { it.settled }
+
+                val card = assertNotNull(flow.card)
+                assertFalse(card is CarCardState.WaitingForLogs, "the card says $card")
+                assertFalse(flow.closing is CarFlowClosing.ImportLogs, "the car asks for ${flow.closing}")
+            } finally {
+                scope.close()
+            }
+        }
+    }
+
     private fun withCar(block: (TestCarFixture) -> Unit) {
         TestCarFixture().use { fixture ->
             val source = File(ME7_BIN)
