@@ -37,6 +37,7 @@ import ui.components.MapTable
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
 import ui.components.WriteBandValue
+import ui.navigation.LocalCarFlow
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
 import ui.components.tq.StatusDot
@@ -58,7 +59,6 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import ui.navigation.LocalCarFlow
 
 /** Tyre circumference scaling (`AIMVM`, read-only `CWGGVFZG`) and gear-detection thresholds (`NVQUOT1O`..`6U`). */
 @Composable
@@ -109,7 +109,7 @@ fun WheelsGearsScreen(onOpenSetup: () -> Unit = {}) {
         band = {
             val changes = state.changes
             val idle = changes.isEmpty() && state.reason == null
-            val pending = state.loading || state.busy
+            val pending = state.loading || state.busy || (idle && view.logsLoading)
             if (idle && status == null && (pending || LocalCarFlow.current.closing == null)) {
                 WheelsRestBand(restNames.joinToString(" · "), bandValues(plan), Modifier.testTag("wheels-gears-page-write-band"))
             } else {

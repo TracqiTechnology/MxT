@@ -29,11 +29,13 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import data.model.EcuPlatform
+import data.logs.ImportResult
 import data.project.draft.DraftCar
 import di.CarScopeOwner
 import di.FakeLogSessionRepository
 import domain.model.drivetrain.GearRow
 import domain.port.LogSessionRepository
+import domain.port.CarLogLibraryRepository.ToolLogChoice
 import domain.session.CarFlowClosing
 import domain.session.CarFlowHistory
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -44,6 +46,7 @@ import support.runReplayUiTest
 import ui.components.LocalFileChooser
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
+import ui.screens.logs.LogTool
 import ui.theme.MxTTheme
 import java.io.File
 import javax.imageio.ImageIO
@@ -270,9 +273,16 @@ class DrivetrainReplayTest : ReplayTestBase() {
                     onNode(finish).assertIsDisplayed()
                     save("wheels-gears-finish-1100")
 
-                    car.fixture.logLibrary.import(requireNotNull(car.fixture.openCar), 0, listOf(realLog))
-                    waitUntil("gear logs are held while the car is ready to finish", timeoutMillis = REPARSE_TIMEOUT_MS) {
-                        reading.isCompleted && history.scans.value[car.id]?.closing == CarFlowClosing.Finish(1)
+                    val projectCar = requireNotNull(car.fixture.openCar)
+                    val library = car.fixture.logLibrary
+                    val imported = library.import(projectCar, 0, listOf(realLog)).single() as ImportResult.Imported
+                    for (tool in LogTool.entries.filter { it.appliesTo(projectCar.family) }) {
+                        val selected = if (tool == LogTool.GEARS) setOf(imported.log.id) else emptySet()
+                        library.setChoice(car.id, tool.key, ToolLogChoice(0, selected))
+                    }
+                    waitUntil("the selected gear log read is held", timeoutMillis = REPARSE_TIMEOUT_MS) { reading.isCompleted }
+                    waitUntil("the car scan still offers Finish", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                        history.scans.value[car.id]?.closing == CarFlowClosing.Finish(1)
                     }
                     await("gear log progress", "Reading gear ratios…")
                     onNode(finish).assertDoesNotExist()
