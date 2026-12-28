@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
  * Traction control (ASR) mode.
  *
  * [OFF] is read-only: MxT detects an existing ASR Off state (where `NASNOTKL` already sits above the
- * documented 2550 rpm ceiling in ME7 Funktionsrahmen me7/me7-raw.txt:109267) and allows restoring back
+ * documented 2550 rpm ceiling in ME7 Funktionsrahmen me7/me7-raw.txt:108640) and allows restoring back
  * to [ON] or [IGNITION_ONLY], but never writes [OFF] itself.
  */
 enum class AsrMode {
@@ -85,13 +85,13 @@ data class TractionPlan(
 /**
  * Traction control (`CWMSRCAN`, `KLDMASRL`, `NASNOTKL`) and left-foot braking (`NWPMBBR`, `VWPMBBR`) on ME7.
  *
- * - `CWMSRCAN` bit 0 set disables MSR (`B_msrdis`, ME7 Funktionsrahmen me7/me7-raw.txt:282083-282091).
- * - `CWMSRCAN` bit 2 set selects `KLDMASRL` on the ASR throttle path (me7/me7-raw.txt:281984-281998).
- * - `CWMSRCAN` bit 1 and unrelated high bits are preserved untouched (me7/me7-raw.txt:281566-281570).
- * - `NASNOTKL` has a documented 2550 rpm ceiling (me7/me7-raw.txt:109267) and also blocks gearbox shift
- *   torque reductions (me7/me7-raw.txt:109218-109219). MxT therefore never writes ASR Off and rejects any
+ * - `CWMSRCAN` bit 0 set disables MSR (`B_msrdis`, ME7 Funktionsrahmen me7/me7-raw.txt:280394-280402).
+ * - `CWMSRCAN` bit 2 set selects `KLDMASRL` on the ASR throttle path (me7/me7-raw.txt:280295-280309).
+ * - `CWMSRCAN` bit 1 and unrelated high bits are preserved untouched (me7/me7-raw.txt:279879-279883).
+ * - `NASNOTKL` has a documented 2550 rpm ceiling (me7/me7-raw.txt:108640) and also blocks gearbox shift
+ *   torque reductions (me7/me7-raw.txt:108592-108593). MxT therefore never writes ASR Off and rejects any
  *   `NASNOTKL` value above 2550 rpm both before and after encoding.
- * - Left-foot braking tops `NWPMBBR` and `VWPMBBR` (effect depends on `SY_PBRPW = 1`, me7/me7-raw.txt:100274-100279).
+ * - Left-foot braking tops `NWPMBBR` and `VWPMBBR` (effect depends on `SY_PBRPW = 1`, me7/me7-raw.txt:99708-99713).
  */
 object Traction {
     const val CWMSRCAN = "CWMSRCAN"

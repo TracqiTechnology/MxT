@@ -22,6 +22,8 @@ internal class TractionView(
     val plan: TractionPlan,
     val present: Set<String>,
     val restore: TractionRestore,
+    val fileKldmasrl: Map3d?,
+    val fileNasnotkl: Map3d?,
     val notes: List<String>,
 )
 
@@ -56,6 +58,8 @@ internal class TractionViewModel(
             plan = plan,
             present = snapshot.tables.keys,
             restore = restore,
+            fileKldmasrl = snapshot.tables[Traction.KLDMASRL]?.second,
+            fileNasnotkl = snapshot.tables[Traction.NASNOTKL]?.second,
             notes = unreadable.takeIf { plan.missingRestores.isNotEmpty() || plan.needsManualKldmasrl || plan.needsManualNasnotkl || plan.needsManualNwpmbbr || plan.needsManualVwpmbbr }.orEmpty(),
         )
         return SettingsPlan(view, plan.values, plan.refusal)

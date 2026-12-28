@@ -16,7 +16,7 @@ import java.io.StringReader
  * - RPM: configured [Me7LogFileContract.Header.RPM_COLUMN_HEADER], else `nmot`, else `nmot_w`.
  * - Speed (km/h): `vfzg_w`, then `vfil_w`, then `vfzg`.
  * - `gangi` is deliberately ignored because ME7 derives it from the very `NVQUOT*` bands being calibrated
- *   (ME7 Funktionsrahmen me7/me7-raw.txt:104850-104900).
+ *   (ME7 Funktionsrahmen me7/me7-raw.txt:104252-104302).
  */
 object GearLogParser {
 

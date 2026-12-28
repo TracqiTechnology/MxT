@@ -3,12 +3,13 @@ package ui.screens.drivetrain
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -49,6 +50,7 @@ import ui.screens.enginespeed.SettingsRow
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
+import ui.theme.MxtDimens
 import ui.theme.TqTheme
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
@@ -143,12 +145,12 @@ fun WheelsGearsScreen(onOpenSetup: () -> Unit = {}) {
                 if (wide) {
                     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         WheelsPlate(plan, view, viewModel, Modifier.weight(0.40f))
-                        GearsBlock(plan, view, edits.thresholds.size, viewModel, onOpenSetup, Modifier.weight(0.60f))
+                        GearsBlock(plan, edits.thresholds.keys, viewModel, onOpenSetup, Modifier.weight(0.60f))
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         WheelsPlate(plan, view, viewModel, Modifier.fillMaxWidth())
-                        GearsBlock(plan, view, edits.thresholds.size, viewModel, onOpenSetup, Modifier.fillMaxWidth())
+                        GearsBlock(plan, edits.thresholds.keys, viewModel, onOpenSetup, Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -300,8 +302,7 @@ private fun TyreRow(
 @Composable
 private fun GearsBlock(
     plan: WheelsGearsPlan,
-    view: WheelsGearsView,
-    typedCount: Int,
+    typedThresholds: Set<String>,
     viewModel: WheelsGearsViewModel,
     onOpenSetup: () -> Unit,
     modifier: Modifier,
@@ -325,15 +326,27 @@ private fun GearsBlock(
     }
 
     val hasAnyLogged = plan.detection.logged.any { it != null }
+    val gearLabels = listOf("1st", "2nd", "3rd", "4th", "5th", "6th")
     val xAxis = Array(WheelsGears.GEAR_COUNT) { (it + 1).toDouble() }
+    val loggedRow = Array(WheelsGears.GEAR_COUNT) { g -> plan.detection.logged[g] ?: Double.NaN }
     val upperRow = Array(WheelsGears.GEAR_COUNT) { g -> plan.gears[g].proposedUpper ?: 0.0 }
     val lowerRow = Array(WheelsGears.GEAR_COUNT) { g -> plan.gears[g].proposedLower ?: 0.0 }
 
-    val map = Map3d(
-        xAxis = xAxis,
-        yAxis = arrayOf(0.0, 1.0),
-        zAxis = arrayOf(upperRow, lowerRow),
-    )
+    val map = if (hasAnyLogged) {
+        Map3d(
+            xAxis = xAxis,
+            yAxis = arrayOf(0.0, 1.0, 2.0),
+            zAxis = arrayOf(loggedRow, upperRow, lowerRow),
+        )
+    } else {
+        Map3d(
+            xAxis = xAxis,
+            yAxis = arrayOf(0.0, 1.0),
+            zAxis = arrayOf(upperRow, lowerRow),
+        )
+    }
+    val rowLabels = if (hasAnyLogged) listOf("Logged", "Upper", "Lower") else listOf("Upper", "Lower")
+    val warnTint = TqTheme.colors.warn.copy(alpha = 0.25f)
 
     Plate(modifier) {
         Row(
@@ -350,9 +363,9 @@ private fun GearsBlock(
                     modifier = Modifier.testTag("gears-outside-count"),
                 )
             }
-            if (typedCount > 0) {
+            if (typedThresholds.isNotEmpty()) {
                 Text(
-                    "$typedCount by hand",
+                    "${typedThresholds.size} by hand",
                     style = TqTheme.typography.bodySmall,
                     color = TqTheme.colors.text2,
                     modifier = Modifier.testTag("gears-typed-count"),
@@ -366,65 +379,47 @@ private fun GearsBlock(
             }
         }
 
-        if (hasAnyLogged) {
-            LoggedRow(plan.detection.logged, plan.gears.map { it.isOutside })
-        }
+        Spacer(Modifier.height(MxtDimens.space3))
 
         MapTable(
             map = map,
             testTagPrefix = "nvquot",
             decimals = 1,
-            rowLabels = listOf("Upper", "Lower"),
+            rowLabels = rowLabels,
+            columnLabels = gearLabels,
+            cellColorProvider = { row, col ->
+                if (hasAnyLogged && row == 0 && plan.gears[col].isOutside) warnTint else null
+            },
             ringed = { row, col ->
-                val band = plan.gears[col]
-                val pu = band.proposedUpper
-                val fu = band.fileUpper
-                val pl = band.proposedLower
-                val fl = band.fileLower
-                if (row == 0) pu != null && fu != null && abs(pu - fu) > 0.005
-                else pl != null && fl != null && abs(pl - fl) > 0.005
+                val bandRow = if (hasAnyLogged) row - 1 else row
+                if (bandRow < 0) false
+                else {
+                    val band = plan.gears[col]
+                    val pu = band.proposedUpper
+                    val fu = band.fileUpper
+                    val pl = band.proposedLower
+                    val fl = band.fileLower
+                    if (bandRow == 0) pu != null && fu != null && abs(pu - fu) > 0.005
+                    else pl != null && fl != null && abs(pl - fl) > 0.005
+                }
+            },
+            typed = { row, col ->
+                val bandRow = if (hasAnyLogged) row - 1 else row
+                when (bandRow) {
+                    0 -> WheelsGears.upperName(col) in typedThresholds
+                    1 -> WheelsGears.lowerName(col) in typedThresholds
+                    else -> false
+                }
             },
             onCellsCommitted = { cells ->
                 cells.forEach { cell ->
-                    val name = if (cell.row == 0) WheelsGears.upperName(cell.column) else WheelsGears.lowerName(cell.column)
+                    val bandRow = if (hasAnyLogged) cell.row - 1 else cell.row
+                    if (bandRow < 0) return@forEach
+                    val name = if (bandRow == 0) WheelsGears.upperName(cell.column) else WheelsGears.lowerName(cell.column)
                     viewModel.threshold(name, cell.value)
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun LoggedRow(logged: List<Double?>, outside: List<Boolean>) {
-    val colors = TqTheme.colors
-    val labels = listOf("1st", "2nd", "3rd", "4th", "5th", "6th")
-    Row(
-        modifier = Modifier.testTag("gears-logged-row"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier.width(150.dp).padding(end = 6.dp),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            Text(
-                "Logged",
-                style = TqTheme.typography.labelMedium,
-                color = colors.text2,
-            )
-        }
-        logged.forEachIndexed { idx, value ->
-            Column(
-                modifier = Modifier.width(58.dp).testTag("gears-logged-$idx"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(labels[idx], style = TqTheme.typography.labelSmall, color = colors.text3)
-                Text(
-                    value?.let { oneDecimal(it) } ?: "—",
-                    style = TqTheme.typography.monoNumbers,
-                    color = if (outside[idx]) colors.warn else colors.text,
-                )
-            }
-        }
     }
 }
 
@@ -469,9 +464,6 @@ internal fun groupChangeNames(names: List<String>): List<String> {
 private fun pulses(value: Double?): String =
     if (value == null || !value.isFinite()) "—"
     else DecimalFormat("0.000", DecimalFormatSymbols(Locale.ROOT)).format(value)
-
-private fun oneDecimal(value: Double): String =
-    DecimalFormat("0.0", DecimalFormatSymbols(Locale.ROOT)).format(value)
 
 private fun bandValues(plan: WheelsGearsPlan): List<WriteBandValue> {
     val before = plan.fileAimvm?.let(::pulses) ?: return emptyList()

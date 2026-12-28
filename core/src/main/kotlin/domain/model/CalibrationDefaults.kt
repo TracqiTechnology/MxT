@@ -86,6 +86,6 @@ object CalibrationDefaults {
     const val GEAR_MIN_PLAUSIBLE_QUOTIENT = 5.0
     const val GEAR_MAX_PLAUSIBLE_QUOTIENT = 400.0
 
-    /** Documented upper ceiling for NASNOTKL stall-guard speed (ME7 Funktionsrahmen me7/me7-raw.txt:109267). */
+    /** Documented upper ceiling for NASNOTKL stall-guard speed (ME7 Funktionsrahmen me7/me7-raw.txt:108640). */
     const val NASNOTKL_MAX_RPM = 2550.0
 }

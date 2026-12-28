@@ -960,7 +960,7 @@ private fun captureMe7DrivetrainWheelsGears() {
     useLogs(listOf(log))
     captureInteractive(
         filename = "drivetrain/wheels-gears.png",
-        readyTags = setOf("wheels-file-tyre", "wheels-fitted-tyre", "gears-logged-row"),
+        readyTags = setOf("wheels-file-tyre", "wheels-fitted-tyre", "nvquot-y-2"),
         interact = { scene, frame ->
             scene.setTagText("wheels-file-tyre", "225/45 R17", frame)
             scene.setTagText("wheels-fitted-tyre", "245/40 R18", frame)

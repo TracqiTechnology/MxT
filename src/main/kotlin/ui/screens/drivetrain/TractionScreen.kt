@@ -2,9 +2,9 @@ package ui.screens.drivetrain
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -25,13 +25,16 @@ import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqSegmented
+import ui.components.tq.TqSwitch
 import ui.screens.enginespeed.NotFound
 import ui.screens.enginespeed.NumberRow
 import ui.screens.enginespeed.PlatePair
 import ui.screens.enginespeed.SettingsPageScaffold
 import ui.screens.enginespeed.SettingsPlate
 import ui.screens.enginespeed.SettingsRow
+import ui.theme.MxtDimens
 import ui.theme.TqTheme
+import kotlin.math.abs
 
 /**
  * Traction control (`CWMSRCAN`, `KLDMASRL`, `NASNOTKL`) and left-foot braking (`NWPMBBR`, `VWPMBBR`).
@@ -88,14 +91,11 @@ fun TractionScreen() {
                             )
                         }
                         SettingsRow("Engine drag control (MSR)", if (plan.msrOn) "On" else "Off") {
-                            Switch(
+                            TqSwitch(
                                 checked = plan.msrOn,
                                 onCheckedChange = viewModel::msr,
-                                colors = SwitchDefaults.colors(
-                                    checkedTrackColor = TqTheme.colors.violet,
-                                    uncheckedTrackColor = TqTheme.colors.plate2,
-                                ),
                                 modifier = Modifier.testTag("msr-switch"),
+                                changed = plan.msrOn != plan.file.msrOn,
                             )
                         }
                     } else {
@@ -110,14 +110,11 @@ fun TractionScreen() {
             second = if (hasBraking) { modifier ->
                 SettingsPlate("Brake and throttle", modifier) {
                     SettingsRow("Left-foot braking", if (plan.leftFootBraking) "On" else "Off") {
-                        Switch(
+                        TqSwitch(
                             checked = plan.leftFootBraking,
                             onCheckedChange = viewModel::leftFootBraking,
-                            colors = SwitchDefaults.colors(
-                                checkedTrackColor = TqTheme.colors.violet,
-                                uncheckedTrackColor = TqTheme.colors.plate2,
-                            ),
                             modifier = Modifier.testTag("lfb-switch"),
+                            changed = plan.leftFootBraking != plan.file.leftFootBraking,
                         )
                     }
                     if (plan.needsManualNwpmbbr) {
@@ -153,9 +150,10 @@ fun TractionScreen() {
             ManualCurvePlate(
                 title = "KLDMASRL · % over rpm",
                 map = kldMap,
+                fileMap = view.fileKldmasrl,
                 prefix = "kldmasrl",
                 decimals = 1,
-                typedCount = edits.kldmasrl.size,
+                typedColumns = edits.kldmasrl.keys,
                 onCells = viewModel::kldmasrl,
                 onReset = viewModel::resetKldmasrl,
             )
@@ -166,9 +164,10 @@ fun TractionScreen() {
             ManualCurvePlate(
                 title = "NASNOTKL · rpm over °C (max 2550 rpm)",
                 map = nasMap,
+                fileMap = view.fileNasnotkl,
                 prefix = "nasnotkl",
                 decimals = 0,
-                typedCount = edits.nasnotkl.size,
+                typedColumns = edits.nasnotkl.keys,
                 onCells = viewModel::nasnotkl,
                 onReset = viewModel::resetNasnotkl,
             )
@@ -185,13 +184,15 @@ fun TractionScreen() {
 private fun ManualCurvePlate(
     title: String,
     map: Map3d,
+    fileMap: Map3d?,
     prefix: String,
     decimals: Int,
-    typedCount: Int,
+    typedColumns: Set<Int>,
     onCells: (Map<Int, Double>) -> Unit,
     onReset: () -> Unit,
 ) {
     val cells = Traction.curveCells(map)
+    val fileCells = fileMap?.let(Traction::curveCells)
     val horizontal = Map3d(
         xAxis = if (map.xAxis.size == cells.size) map.xAxis else map.yAxis,
         yAxis = arrayOf(0.0),
@@ -200,16 +201,21 @@ private fun ManualCurvePlate(
     Plate(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Kicker(title, Modifier.weight(1f))
-            if (typedCount > 0) {
-                Text("$typedCount by hand", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
+            if (typedColumns.isNotEmpty()) {
+                Text("${typedColumns.size} by hand", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
                 TqOutlineButton("Reset", onClick = onReset, small = true, modifier = Modifier.testTag("$prefix-reset"))
             }
         }
+        Spacer(Modifier.height(MxtDimens.space3))
         MapTable(
             map = horizontal,
             testTagPrefix = prefix,
             decimals = decimals,
             rowLabels = listOf(prefix.uppercase()),
+            ringed = { _, col ->
+                fileCells != null && col < fileCells.size && abs(cells[col] - fileCells[col]) > 1e-6
+            },
+            typed = { _, col -> col in typedColumns },
             onCellsCommitted = { edited ->
                 onCells(edited.associate { it.column to it.value })
             },

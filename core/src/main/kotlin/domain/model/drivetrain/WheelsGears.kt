@@ -14,7 +14,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * How ME7 derives vehicle road speed from `CWGGVFZG` (ME7 Funktionsrahmen me7/me7-raw.txt:104146-104148):
+ * How ME7 derives vehicle road speed from `CWGGVFZG` (ME7 Funktionsrahmen me7/me7-raw.txt:103553-103555):
  * - bit 0 set: CAN cluster — `AIMVM` has no effect
  * - bit 1 set (without bit 0): CAN ABS — `AIMVM` has no effect (with bit 2 also set, cluster or ABS over CAN)
  * - bit 2 set alone: runtime-conditional CAN cluster when cluster CAN is received, else hardware pulses

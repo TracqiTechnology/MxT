@@ -306,10 +306,12 @@ class DrivetrainReplayTest : ReplayTestBase() {
                     save("speed-limit-$width-$theme")
 
                     openStep(CalibrationStepId.WHEELS_GEARS)
-                    await("logged gears", "132.0")
+                    await("logged gears", "69.2")
+                    await("gear column label", "1st")
+                    await("logged row label", "Logged")
                     type("wheels-file-tyre", "225/45 R17")
                     type("wheels-fitted-tyre", "245/40 R18")
-                    assertInside(width, "wheels-file-tyre", "wheels-fitted-tyre", "wheels-speed-source", "gears-logged-row", "wheels-gears-page-write-band")
+                    assertInside(width, "wheels-file-tyre", "wheels-fitted-tyre", "wheels-speed-source", "nvquot-root", "nvquot-x-0", "nvquot-y-0", "nvquot-y-2", "wheels-gears-page-write-band")
                     save("wheels-gears-$width-$theme")
 
                     openStep(CalibrationStepId.TRACTION)

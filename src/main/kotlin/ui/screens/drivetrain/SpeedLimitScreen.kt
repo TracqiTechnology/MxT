@@ -1,7 +1,5 @@
 package ui.screens.drivetrain
 
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -10,13 +8,13 @@ import androidx.compose.ui.platform.testTag
 import di.rememberSpeedLimitViewModel
 import domain.model.drivetrain.SpeedLimit
 import ui.components.WriteBandValue
+import ui.components.tq.TqSwitch
 import ui.screens.enginespeed.NotFound
 import ui.screens.enginespeed.NumberRow
 import ui.screens.enginespeed.PlatePair
 import ui.screens.enginespeed.SettingsPageScaffold
 import ui.screens.enginespeed.SettingsPlate
 import ui.screens.enginespeed.SettingsRow
-import ui.theme.TqTheme
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -42,14 +40,11 @@ fun SpeedLimitScreen() {
                 first = { modifier ->
                     SettingsPlate("Speed limit", modifier) {
                         SettingsRow("Speed limiter", if (plan.on) "On" else "Off") {
-                            Switch(
+                            TqSwitch(
                                 checked = plan.on,
                                 onCheckedChange = viewModel::enabled,
-                                colors = SwitchDefaults.colors(
-                                    checkedTrackColor = TqTheme.colors.violet,
-                                    uncheckedTrackColor = TqTheme.colors.plate2,
-                                ),
                                 modifier = Modifier.testTag("speed-limiter-switch"),
+                                changed = plan.on != plan.file.on,
                             )
                         }
                         if (plan.on) {

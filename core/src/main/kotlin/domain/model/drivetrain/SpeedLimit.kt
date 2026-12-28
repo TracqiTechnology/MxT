@@ -32,7 +32,7 @@ data class SpeedLimitPlan(
 )
 
 /**
- * Road-speed limiter via `VMAXNB` (ME7 Funktionsrahmen me7/me7-raw.txt:128444-128457).
+ * Road-speed limiter via `VMAXNB` (ME7 Funktionsrahmen me7/me7-raw.txt:127688-127701).
  * Only the highest encodable count reads Off; every lower value reads On. Thermal and ride-height
  * speed limits (`VMAXTM`, `VMAXTOL`, `VMAXNIV`, `VMAXPNG`) are never touched.
  */
