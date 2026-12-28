@@ -30,8 +30,16 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import data.model.EcuPlatform
 import data.project.draft.DraftCar
+import di.CarScopeOwner
+import di.FakeLogSessionRepository
+import domain.model.drivetrain.GearRow
+import domain.port.LogSessionRepository
+import domain.session.CarFlowClosing
+import domain.session.CarFlowHistory
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.jupiter.api.Tag
+import org.koin.dsl.module
 import support.runReplayUiTest
 import ui.components.LocalFileChooser
 import ui.navigation.MxTApp
@@ -217,6 +225,65 @@ class DrivetrainReplayTest : ReplayTestBase() {
                         .fetchSemanticsNodes().isNotEmpty()
                 }
             }
+        }
+    }
+
+    @Test
+    fun `Wheels and Gears offers Finish after writing and holds it while gear logs are read`() {
+        val reading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        try {
+            LogsCar.install(EcuPlatform.ME7, bin, xdf2017).use { car ->
+                val logs = object : LogSessionRepository by FakeLogSessionRepository() {
+                    override suspend fun loadGearRows(file: File): Result<List<GearRow>> {
+                        reading.complete(Unit)
+                        release.await()
+                        return Result.success(emptyList())
+                    }
+                }
+                car.fixture.koin.loadModules(listOf(module {
+                    scope<CarScopeOwner> { scoped<LogSessionRepository> { logs } }
+                }))
+                val history = car.fixture.koin.get<CarFlowHistory>()
+                runReplayUiTest(size = Size(1100f, 1080f), testTimeout = 5.minutes, paint = true) {
+                    showCarApp(FakeFileChooser(), NavigationState())
+                    openStep(CalibrationStepId.WHEELS_GEARS)
+                    await("Wheels card", "File is set for")
+                    type("wheels-file-tyre", "225/45 R17")
+                    type("wheels-fitted-tyre", "245/40 R18")
+                    val band = hasAnyAncestor(hasTestTag("wheels-gears-page-write-band"))
+                    val write = button("Write AIMVM to Rev. 1") and isEnabled() and band
+                    waitUntil("AIMVM can write", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                        onAllNodes(write).fetchSemanticsNodes().size == 1
+                    }
+                    onNode(write).performClick()
+                    await("AIMVM written", "Written successfully")
+                    waitUntil("Wheels & Gears can finish", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                        history.scans.value[car.id]?.closing == CarFlowClosing.Finish(1)
+                    }
+                    openStep(CalibrationStepId.SPEED_LIMIT)
+                    openStep(CalibrationStepId.WHEELS_GEARS)
+                    val finish = button("Finish Rev. 1") and isEnabled() and band
+                    waitUntil("Finish is on the idle Wheels & Gears band", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                        onAllNodes(finish).fetchSemanticsNodes().size == 1
+                    }
+                    onNode(finish).assertIsDisplayed()
+                    save("wheels-gears-finish-1100")
+
+                    car.fixture.logLibrary.import(requireNotNull(car.fixture.openCar), 0, listOf(realLog))
+                    waitUntil("gear logs are held while the car is ready to finish", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                        reading.isCompleted && history.scans.value[car.id]?.closing == CarFlowClosing.Finish(1)
+                    }
+                    await("gear log progress", "Reading gear ratios…")
+                    onNode(finish).assertDoesNotExist()
+                    type("wheels-fitted-tyre", "225/45 R17")
+                    waitUntil("a new tyre change is writable while logs read", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                        onAllNodes(write).fetchSemanticsNodes().size == 1
+                    }
+                }
+            }
+        } finally {
+            release.complete(Unit)
         }
     }
 
