@@ -231,7 +231,8 @@ private fun CarRailItem.section(): CarSection = when (this) {
     CarRailItem.FUELING,
     CarRailItem.AIR_MODEL,
     CarRailItem.TORQUE_TIMING,
-    CarRailItem.BOOST -> CarSection.Calibration(requireNotNull(calibrationGroup))
+    CarRailItem.BOOST,
+    CarRailItem.ENGINE_SPEED -> CarSection.Calibration(requireNotNull(calibrationGroup))
     CarRailItem.SIMULATE -> CarSection.Simulate
     CarRailItem.TOOLS -> CarSection.Tools
     CarRailItem.SETUP -> CarSection.Setup

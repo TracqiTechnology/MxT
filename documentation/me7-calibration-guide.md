@@ -130,6 +130,11 @@ By the groups and steps of the car's rail.
 15. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
 16. [Intake Temp](#intake-temp)
 
+**Engine Speed**
+
+17. [Rev Limit](#rev-limit)
+18. [Idle](#idle)
+
 ---
 
 ## Fueling
@@ -1313,6 +1318,57 @@ The maps that follow, each with its own view of what is in the file beside what 
 KFTARX's engine speeds must be the ones the ECU uses. The 2017 551M XDFs, `8D0907551M-20190711-kfldhbn16.xdf` and the 2019
 KP point KFTARX, KFLDHBN and 18 other maps at another map's axis. MxT reads and writes them on the ECU's own one. A
 definition that points KFTARX anywhere else gets no proposal.
+
+---
+
+## Engine Speed
+
+Both pages show what the file holds and write only the constants you change, in one batch, to the draft. A constant your
+definition does not have is named on the page and on **Setup**, and the rest stays available. No log is needed.
+
+### Rev Limit
+
+<img src="/documentation/images/me7-settings/rev-limit.png" alt="Rev Limit: the limit, how it cuts and the overspeed fault beside launch control, with the write band naming the constants that change" width="800">
+
+| Row | Constants | What it does |
+|---|---|---|
+| Rev limit | `NMAX`, `NMAXOG` | Both are set to the speed you type, unless launch control is on |
+| Cut by | `KFTSRL`, `FTOMN` | **Torque** is the ECU's own limiter. **Ignition** removes the dwell at the limit |
+| Fuel cut above the limit | `DNMAXH` | Where the limiter takes away all the cylinders |
+| Overspeed fault at | `NMAXF` | The speed stored as an over-rev fault. A limit within 300 rpm of it moves it up |
+
+**Launch control** is two limits and a speed. Below **Released above** (`VNMX`), 1.25 km/h when you switch it on, the
+engine is held at **Launch at** (`NMAX`). That holds for any standstill, in gear or not. Above that speed the rev limit
+(`NMAXOG`) applies. Switching it on also sets the timer (`TNMXH`) to the longest it can hold, the re-arm time
+(`ITNMXH`) to 0 and the coolant threshold (`TMOTNMX`) to its lowest, so it works on a cold engine. The timer counts
+while you are moving and above the launch speed: after 10:55 of that, the limit ramps down to the launch speed and
+stays there until the revs drop below it. Switching launch control off makes the two limits equal again and leaves the
+rest as it is. A definition without `NMAXOG` cannot have launch control: the bundled 2019 KP alone does not have it.
+
+**Cut by Ignition** moves the last two engine speeds of the dwell map `KFTSRL` to 40 rpm below the limit and to the
+limit. The row below the limit gets the dwell the map had at that speed, the row at the limit gets none, and the minimum
+dwell `FTOMN` is set to 0. The torque limiter stays 100 rpm higher as a backstop. You can type any cell of the map, and
+a cut you have already written is undone by choosing **Torque**: the map and `FTOMN` come back from the newest earlier
+revision that had dwell there.
+
+<img src="/documentation/images/me7-settings/rev-limit-ignition.png" alt="Rev Limit with Cut by Ignition: the dwell map with a row without dwell at the limit and the warning beside the write" width="800">
+
+> **Unburnt fuel reaches the exhaust** while the ignition cut holds the engine. That is hard on catalysts and turbos.
+>
+> The ECU looks dwell up in `KFTSRL` and keeps a zero through its corrections; only the floor `FTOMN` would lift it,
+> which is why both are zero. It does not look there on overrun or in some throttle and load faults, and other paths to
+> the coil exist. That no spark follows has been reported for the M-box and has not been checked on a car with this tool.
+> Later coil drivers may behave differently. There is no anti-lag and no no-lift shift.
+
+### Idle
+
+<img src="/documentation/images/me7-settings/idle.png" alt="Idle: the out-of-gear and in-gear idle speeds by coolant temperature in one table" width="800">
+
+`NLLM` is the idle speed out of gear and `NFSM` in gear, by coolant temperature. **Raise both by** adds the same rpm to
+every cell you have not typed. The temperature axis is shared with other maps and is never edited. The second set of
+curves (`NLL2M`, `NFS2M`), which the ECU takes under a diagnostic condition, is left as it is.
+
+With a WinOLS CSV and no XDF the temperatures read 48 °C too high, because the export leaves out the sensor's offset.
 
 ---
 

@@ -6,6 +6,7 @@ import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
 import data.project.CarHardware
+import domain.model.me7settings.Me7Settings
 import domain.model.optimizer.KfurlSelection
 import domain.model.optimizer.KfurlSolver
 import domain.port.CalibrationMapSlot
@@ -75,6 +76,8 @@ data class ConfigurationUiState(
     val tableDefinitions: List<TableDefinition> = emptyList(),
     val definitionPlatforms: Map<String, domain.model.platform.CalibrationPlatform> = emptyMap(),
     val mapRows: List<ConfigurationMapRowUi> = emptyList(),
+    /** The settings pages' constants the definition lacks, each with its page's title. */
+    val settingsNotFound: List<Pair<String, String>> = emptyList(),
     val configuredMapCount: Int = 0,
     val missingKfzwSwitchReason: String? = null,
     val kfurlTables: List<TableDefinition> = emptyList(),
@@ -385,6 +388,14 @@ class ConfigurationViewModel(
             val missingBySlotId = ws.unresolvedMapRefsBySlotId.filterValues(::isMissing)
             val missingSwitchMaps = ws.unresolvedKfzwSwitchRefs.filter(::isMissing).map { it.tableName }
 
+            // Read-only: the pages take these by name, so there is nothing to select.
+            val settingsNotFound = if (cal.definitionsInBin.isEmpty()) emptyList() else {
+                platformModule.workflow.settingsPages.flatMap { page ->
+                    val found = Me7Settings.resolve(cal.definitionsInBin, page).keys
+                    page.names.filterNot(found::contains).map { it to page.title }
+                }
+            }
+
             val slots = session.workspace.setupSlots(platform)
             val mapRows = slots.map { slot ->
                 val selected = session.workspace.selectedSetupMap(slot.slotId, cal.tables)
@@ -458,6 +469,7 @@ class ConfigurationViewModel(
                     usersForPlatform = usersForPlatform,
                     tableDefinitions = KfurlSelection.distinctIdenticalDefinitions(defs),
                     mapRows = mapRows,
+                    settingsNotFound = settingsNotFound,
                     configuredMapCount = mapRows.count { it.isConfigured },
                     missingKfzwSwitchReason = missingSwitchReason,
                     kfurlTables = kfurlTables,
