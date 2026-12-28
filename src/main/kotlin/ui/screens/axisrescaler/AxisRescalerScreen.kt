@@ -1,7 +1,6 @@
 package ui.screens.axisrescaler
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,9 +21,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import domain.math.AxisRescaler
 import domain.math.EdgeMode
@@ -62,8 +63,13 @@ import java.util.Locale
 
 private val formatter = DecimalFormat("#.##", DecimalFormatSymbols(Locale.ROOT))
 
-/** From this width the source and the new axes stand beside each other. */
+/** Below this width the source and the new axes are stacked, however short their rows. */
 private val SIDE_BY_SIDE_FROM = 800.dp
+
+/** What a breakpoint takes in a [MapAxis] row, and what a [Plate] keeps free at each side. */
+private val AXIS_CELL = 58.dp
+private val PLATE_PADDING = 20.dp
+private val PLATE_GAP = 16.dp
 
 private val SIZE_FIELD_WIDTH = 104.dp
 
@@ -176,33 +182,19 @@ fun AxisRescalerScreen(
                 )
             }
 
-            BoxWithConstraints {
-                val sourcePlate: @Composable (Modifier) -> Unit = { modifier ->
-                    SourcePlate(
-                        rescaler = rescaler,
-                        around = ::around,
-                        type = type,
-                        onPaste = ::pasteFromClipboard,
-                        onFromCar = viewModel?.let { { picking = true } },
-                        onEmpty = { edit { it.withSource(RescalerSource.empty()) } },
-                        edit = ::edit,
-                        modifier = modifier,
-                    )
-                }
-                val newAxesPlate: @Composable (Modifier) -> Unit = { modifier ->
-                    NewAxesPlate(rescaler, ::around, loadAxis, ::edit, type, modifier)
-                }
-                if (maxWidth >= SIDE_BY_SIDE_FROM) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        sourcePlate(Modifier.weight(1f))
-                        newAxesPlate(Modifier.weight(1f))
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        sourcePlate(Modifier.fillMaxWidth())
-                        newAxesPlate(Modifier.fillMaxWidth())
-                    }
-                }
+            val longestRow = with(rescaler) { listOf(source.map.xAxis.size, source.map.yAxis.size, xAxis.size, yAxis.size) }
+            PlatePair(longestRow.max()) {
+                SourcePlate(
+                    rescaler = rescaler,
+                    around = ::around,
+                    type = type,
+                    onPaste = ::pasteFromClipboard,
+                    onFromCar = viewModel?.let { { picking = true } },
+                    onEmpty = { edit { it.withSource(RescalerSource.empty()) } },
+                    edit = ::edit,
+                    modifier = Modifier,
+                )
+                NewAxesPlate(rescaler, ::around, loadAxis, ::edit, type, Modifier)
             }
 
             Plate(Modifier.fillMaxWidth()) {
@@ -258,6 +250,34 @@ fun AxisRescalerScreen(
             onDismiss = { picking = false },
             initialFilter = "",
         )
+    }
+}
+
+/**
+ * The source and the new axes: beside each other while the longest axis row, of [breakpoints] cells, shows whole in
+ * half the width, else stacked. They are one composition either way, so a field being typed in stays when they move.
+ */
+@Composable
+private fun PlatePair(breakpoints: Int, plates: @Composable () -> Unit) {
+    Layout(plates, Modifier.fillMaxWidth()) { measurables, constraints ->
+        val gap = PLATE_GAP.roundToPx()
+        val half = (constraints.maxWidth - gap) / 2
+        val row = AXIS_CELL.roundToPx() * breakpoints + 2 * PLATE_PADDING.roundToPx()
+        val beside = constraints.maxWidth >= SIDE_BY_SIDE_FROM.roundToPx() && row <= half
+        val width = if (beside) half else constraints.maxWidth
+        val placed = measurables.map { it.measure(Constraints.fixedWidth(width)) }
+        val height = if (beside) placed.maxOf { it.height } else placed.sumOf { it.height } + gap * (placed.size - 1)
+        layout(constraints.maxWidth, height) {
+            var top = 0
+            placed.forEachIndexed { index, plate ->
+                if (beside) {
+                    plate.placeRelative(index * (width + gap), 0)
+                } else {
+                    plate.placeRelative(0, top)
+                    top += plate.height + gap
+                }
+            }
+        }
     }
 }
 
