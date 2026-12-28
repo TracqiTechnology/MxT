@@ -44,10 +44,10 @@ import kotlin.time.Duration.Companion.minutes
 class RangeReplayTest : ReplayTestBase() {
 
     @Test
-    fun `DAZA stretches every axis the log runs past`() = stretch("404E", "DAZA")
+    fun `DAZA stretches every axis the log runs past`() = stretch("404E", "DAZA", sets = 10)
 
     @Test
-    fun `DNWA stretches every axis the log runs past`() = stretch("404H", "DNWA")
+    fun `DNWA stretches every axis the log runs past`() = stretch("404H", "DNWA", sets = 6)
 
     private fun SkikoComposeUiTest.exists(tag: String) =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
@@ -87,7 +87,30 @@ class RangeReplayTest : ReplayTestBase() {
         assertTrue(reasons.none { "axes" in it || "axis" in it }, "$where refuses: $reasons")
     }
 
-    private fun stretch(folder: String, engine: String) {
+    /**
+     * The bytes of the definition's ignition maps on a moved load axis that two unlisted slots of their size follow,
+     * not blank, the second equal to the map.
+     */
+    private fun twinned(definitions: List<TableDefinition>, bin: ByteArray, moved: Set<Int>): List<IntRange> {
+        fun bytes(axis: AxisDefinition, count: Int) = axis.address until axis.address + count * axis.sizeBits / 8
+        val listed = definitions.flatMap { map ->
+            listOfNotNull(map.xAxis, map.yAxis).map { bytes(it, it.indexCount) to it } +
+                (bytes(map.zAxis, map.zAxis.rowCount * map.zAxis.columnCount) to map.zAxis)
+        }.filter { (range, axis) -> axis.address > 0 && !range.isEmpty() }.map { it.first }
+        return definitions.filter { map ->
+            map.xAxis?.address in moved && map.zAxis.unit.lowercase().let { "crk" in it || "kw" in it }
+        }.map { bytes(it.zAxis, it.zAxis.rowCount * it.zAxis.columnCount) }.distinct().filter { map ->
+            val size = map.last - map.first + 1
+            val slots = map.last + 1 until map.last + 1 + 2 * size
+            val values = bin.copyOfRange(map.first, map.last + 1)
+            slots.last < bin.size &&
+                listed.none { it.first <= slots.last && slots.first <= it.last } &&
+                values.any { it != 0.toByte() } && values.any { it != 0xFF.toByte() } &&
+                values.contentEquals(bin.copyOfRange(map.first + 2 * size, map.first + 3 * size))
+        }
+    }
+
+    private fun stretch(folder: String, engine: String, sets: Int) {
         val bin = PrivateTestData.file("example/med17/$folder/MED17_1_62_STOCK.bin")
         val xdf = PrivateTestData.file("example/med17/$folder/${folder}_normal.xdf")
         val log = PrivateTestData.resource("logs/2025-01-21_16.24.32_log(1).csv")
@@ -152,7 +175,8 @@ class RangeReplayTest : ReplayTestBase() {
                     exists("range-run-past") && tagText("range-run-past") == "0 of 4 run past"
                 }
 
-                // The button's counts are the definition's: the axes whose bytes changed and the maps on them.
+                // The axes whose bytes changed, the definition's maps on them, and, by the handoff's identity rule, the two
+                // ignition copies no definition lists straight after a listed map, the second identical to it.
                 val after = draft.readBytes()
                 fun changed(axis: AxisDefinition) = axis.address != 0 && axis.indexCount > 1 &&
                     (axis.address until axis.address + axis.indexCount * axis.sizeBits / 8).any { before[it] != after[it] }
@@ -160,7 +184,18 @@ class RangeReplayTest : ReplayTestBase() {
                     .map { it.address }.toSet()
                 val readers = definitions.filter { it.xAxis?.address in moved || it.yAxis?.address in moved }
                     .map { it.zAxis.address }.toSet()
-                assertEquals("Write ${moved.size} axes · ${readers.size} maps to Rev. 1", buttonText, folder)
+                assertEquals("Write ${moved.size} axes · ${readers.size + sets * 2} maps to Rev. 1", buttonText, folder)
+                val withCopies = twinned(definitions, before, moved)
+                assertEquals(sets, withCopies.size, "$folder ignition maps with two copies")
+                withCopies.forEach { map ->
+                    val at = map.first
+                    val size = map.last - map.first + 1
+                    assertTrue(map.any { before[it] != after[it] }, "$folder map at $at is written")
+                    assertTrue(
+                        after.copyOfRange(at, at + size).contentEquals(after.copyOfRange(at + 2 * size, at + 3 * size)),
+                        "$folder map at $at and its second copy are equal again",
+                    )
+                }
                 ids.forEach { assertTrue(!exists("range-tick-$it"), "$folder $it is no longer ticked") }
 
                 // A7: the other pages show the new axes without being told. Fuel Trim carries the logged revision's

@@ -31,6 +31,8 @@ internal object Med17Range {
         }
     }
 
+    fun isIgnition(definition: TableDefinition): Boolean = kindOf(definition) == RangeMapKind.IGNITION
+
     private fun family(family: CalibrationMapFamily): (List<Pair<TableDefinition, Map3d>>) -> List<Pair<TableDefinition, Map3d>> =
         { tables ->
             val catalog = Ds1MapWriteTargetPolicy.discoverTargets(family, tables)

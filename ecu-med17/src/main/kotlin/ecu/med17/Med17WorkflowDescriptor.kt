@@ -109,6 +109,7 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
     }
 
     override val range: RangeSpec get() = Med17Range.spec
+    override val unlistedCopiesOf: (TableDefinition) -> Boolean = Med17Range::isIgnition
 
     // MED17 Funktionsrahmen lines 108847-108849 (gain factors), 108931 (T0 = 0.05 s), 109521-109523 (limiter), 143148 (fho = pu_w / 1013 hPa)
     override val oscillationRun = OscillationSpec(

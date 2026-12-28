@@ -271,6 +271,7 @@ fun mxTStoreAppModule(
                 val state = get<StoreCalibrationRepository>().state.value
                 state.firstDraftWrite?.draft == draft && state.mapSource != state.binFile
             },
+            axisFamilies = { get<StoreCalibrationRepository>().state.value.axisFamilies },
         )
     }
     single {

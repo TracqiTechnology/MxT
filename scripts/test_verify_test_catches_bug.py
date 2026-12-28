@@ -452,7 +452,6 @@ class DeclarationMismatches(unittest.TestCase):
 FAKE_GRADLEW = r'''#!/usr/bin/env python3
 import json, sys
 from pathlib import Path
-from unittest import mock
 from xml.sax.saxutils import quoteattr
 
 args = sys.argv[1:]
@@ -506,6 +505,9 @@ class EveryGradleTaskRuns(unittest.TestCase):
     UNIT = ("pkg.UnitTest", "unit test fails without the fix")
     REPLAY = ("replay.E2eTest", "e2e fails without the fix")
 
+    def setUp(self):
+        self.sent = []
+
     def changed(self):
         return [vtcb.ChangedTest(task="test", file="src/test/kotlin/pkg/UnitTest.kt",
                                  class_fqn=self.UNIT[0], name=self.UNIT[1]),
@@ -525,6 +527,7 @@ class EveryGradleTaskRuns(unittest.TestCase):
                 (worktree / "outcomes.json").write_text(json.dumps(plan))
                 runs.append(vtcb.run_tests(worktree, self.changed(), label, logs,
                                            allow_dropping=label == "without-fix"))
+                self.sent.append(json.loads((worktree / "gradle-args.json").read_text()))
         tests = self.changed()
         verdicts = vtcb.classify(tests, runs[0], runs[1], set())
         return {v: {t.key: t for t in items} for v, items in verdicts.items()}
@@ -540,6 +543,11 @@ class EveryGradleTaskRuns(unittest.TestCase):
         verdicts = self.verdicts(self.plan("Failed", "Failed"), self.plan("Passed", "Passed"))
         self.assertEqual({self.key(self.UNIT), self.key(self.REPLAY)}, set(verdicts["CAUGHT"]),
                          {v: sorted(k) for v, k in verdicts.items() if k})
+
+    def test_both_runs_compile_whole_modules(self):
+        # An incremental compile after the fix is restored can keep a class from without it.
+        self.verdicts(self.plan("Failed", "Failed"), self.plan("Passed", "Passed"))
+        self.assertEqual([True, True], ["-Pkotlin.incremental=false" in args for args in self.sent])
 
     def test_a_task_that_never_ran_without_the_fix_is_broken_not_missing(self):
         verdicts = self.verdicts(self.plan("Failed", "Failed", never_runs=["replayTest"]),
