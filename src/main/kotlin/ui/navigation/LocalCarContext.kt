@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import data.model.EcuPlatform
 import data.project.CarContext
 import di.rememberAppProjectRepository
+import di.rememberCalibrationRepository
 import ecu.api.EcuModule
 
 /**
@@ -25,8 +26,16 @@ fun currentCarContext(): CarContext {
     val projectRepo = rememberAppProjectRepository()
     val car by projectRepo.openCar.collectAsState()
     val family by projectRepo.openEcuFamily.collectAsState()
-    return remember(car, family) {
-        CarContext.forPlatform(family ?: car?.family ?: EcuPlatform.ME7, car)
+    val calibration by rememberCalibrationRepository().state.collectAsState()
+    val openedCar = car
+    val platform = calibration.platformAnswer?.takeIf { it.carId == openedCar?.id }?.platform
+    return remember(openedCar, family, platform) {
+        if (openedCar != null && platform != null) {
+            CarContext.forCar(openedCar, platform)
+        } else {
+            val fallbackFamily = family ?: openedCar?.family ?: EcuPlatform.ME7
+            CarContext.forPlatform(fallbackFamily).copy(car = openedCar?.takeIf { it.family == fallbackFamily })
+        }
     }
 }
 

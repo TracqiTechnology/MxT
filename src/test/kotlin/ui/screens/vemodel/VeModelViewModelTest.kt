@@ -12,6 +12,7 @@ import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
+import data.writer.BinWriter
 import data.project.CarContext
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
@@ -23,6 +24,8 @@ import di.MxTKoin
 import di.TestDispatcherProvider
 import di.fakeMxTModule
 import domain.math.map.Map3d
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.PlatformPair
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import ecu.api.EcuLogAdapter
@@ -135,6 +138,32 @@ class VeModelViewModelTest {
      * A 5120 car logs half the pressure, and its file holds twice the KFURL and half the KFPRG. The logs say so
      * even when the car's 5120 setting is off: KFPRG is then 70 hPa of the engine, stored as 35.
      */
+    @Test
+    fun `a stock BIN keeps stock KFURL writes and drops edits when the fallback scale changes`(@TempDir tmp: File) =
+        model(tmp, pull = pull(sensor = 0.5)) {
+            calibration.updateState { it.copy(platformPair = PlatformPair(CalibrationPlatform.STOCK, CalibrationPlatform.STOCK)) }
+            val stock = state()
+            assertFalse(stock.hack5120)
+            val measured = stock.loadCurve!!.measuredPoints
+            assertTrue(measured.isNotEmpty() && measured.all { it.first in 1000.0..2000.0 }, "the log is in physical hPa")
+            val kfurl = stock.writeBatch.single { it.first == "KFURL" }.second
+            val draft = File(tmp, "written.bin")
+            calibration.state.value.binFile!!.copyTo(draft)
+            BinWriter.writeBatch(draft, listOf(kfurl), knownDefinitions = tables.map { it.first })
+            val bytes = draft.readBytes()
+            val address = kfurl.first.zAxis.address
+            // A real 0.105 %/hPa at 0.3/65536 per count is 22937.6 counts; allow the existing fit tolerance.
+            val firstWord = (bytes[address].toInt() and 0xff) or ((bytes[address + 1].toInt() and 0xff) shl 8)
+            assertTrue(firstWord in 22100..23800, "KFURL used stock counts, got $firstWord")
+
+            vm.editKfurl(kfurl.second)
+            assertTrue(state().hasKfurlEdits)
+            calibration.updateState { it.copy(platformPair = PlatformPair(CalibrationPlatform.STOCK, CalibrationPlatform.CANNOT_TELL)) }
+            val fallback = state()
+            assertTrue(fallback.hack5120, "a half-scale log can decide when the BIN cannot tell")
+            assertFalse(fallback.hasKfurlEdits, "edits are reset on a scale change even with the same open file")
+        }
+
     @Test
     fun `5120 logs make KFPRG half the pressure the engine has, with the car's setting off`(@TempDir tmp: File) =
         model(tmp, pull = pull(sensor = 0.5)) {

@@ -46,7 +46,10 @@ object Med17MapCatalog : EcuMapCatalog {
         "KFMIOP", "KFMIRL", "KFZW", "KFZWOP", "PFI_SPLIT_WARM", "KRKTE", "KFLDRL", "KFLDIMX"
     )
 
-    override fun resolveSnapshotExtras(ctx: SnapshotResolutionContext): PlatformSnapshotMaps {
+    override fun resolveSnapshotExtras(ctx: SnapshotResolutionContext): PlatformSnapshotMaps =
+        resolveSnapshotExtras(ctx, useSwitchTables = true)
+
+    internal fun resolveSnapshotExtras(ctx: SnapshotResolutionContext, useSwitchTables: Boolean): PlatformSnapshotMaps {
         val sw = ctx.ds1MapSwitchLabel
         val klmdmxnmot = ctx.symbol("KLMDMXNMOT")
         val kfmdrlmxnmot = ctx.symbol("KFMDRLMXNMOT", "KFMDMAXNMOTS", require2d = true)
@@ -55,18 +58,21 @@ object Med17MapCatalog : EcuMapCatalog {
         val kfvvtvatu = ctx.symbol("KFVVTVATU", require2d = true, preferNameContains = sw)
         val pvdsrxabs = ctx.scalar(ctx.symbol("PVDSRXABS", requireScalar = true))
         val mdnorm = ctx.scalar(ctx.symbol("MDNORM", requireScalar = true))
-        val ds1BoostTarget = ctx.symbol("DS1_BoostTarget", "BstCtl_pTgt", preferNameContains = sw)
+        val ds1BoostTarget = if (useSwitchTables) ctx.symbol("DS1_BoostTarget", "BstCtl_pTgt", preferNameContains = sw) else null
         val imxAmbOffset = ctx.symbol("BstCtl_rIntglLimAmbT_M", require2d = true)
 
-        val pfiSplitWarm = resolveDs1SwitchedMap(CalibrationMapFamily.PFI_SHARE_WARM, ctx, sw)
+        fun switched(family: CalibrationMapFamily): Map3d? =
+            if (useSwitchTables) resolveDs1SwitchedMap(family, ctx, sw) else null
+
+        val pfiSplitWarm = switched(CalibrationMapFamily.PFI_SHARE_WARM)
             ?: ctx.byProfile("PFI_SPLIT_WARM")
             ?: ctx.name2d("InjSys_facPrtnPfiGdiHomNrmWrm_GM", "PFI share normal op HOM warm")
-        val rkw = resolveDs1SwitchedMap(CalibrationMapFamily.RKW_TRIM, ctx, sw)
+        val rkw = switched(CalibrationMapFamily.RKW_TRIM)
             ?: ctx.bySlot(CalibrationMapSlot.RKW)?.second
             ?: ctx.byProfile("RKW")
             ?: ctx.name2d("InjSys_RelMCorHom1_MAP", "RKW")
-        val kflbts = resolveMed17Kflbts(ctx, sw)
-        val kfzw = resolveDs1SwitchedMap(CalibrationMapFamily.KFZW_MAIN, ctx, sw)
+        val kflbts = resolveMed17Kflbts(ctx, if (useSwitchTables) sw else "")
+        val kfzw = switched(CalibrationMapFamily.KFZW_MAIN)
             ?: ctx.bySlot(CalibrationMapSlot.KFZW)?.second
             ?: ctx.byProfile("KFZW")
             ?: ctx.name2d(
@@ -93,13 +99,13 @@ object Med17MapCatalog : EcuMapCatalog {
                 ?.let { (_, m) -> ctx.scalar(m) }
         } else null
         val krktePfi = ctx.scalar(
-            resolveDs1SwitchedMap(CalibrationMapFamily.KRKATE_PFI, ctx, sw)
+            switched(CalibrationMapFamily.KRKATE_PFI)
                 ?: ctx.bySlot(CalibrationMapSlot.KRKTE_PFI)?.second
                 ?: ctx.byProfile("KRKTE_PFI")
                 ?: ctx.symbol("KRKATEPFI", requireScalar = true, preferNameContains = sw)
         )
         val krkteGdi = ctx.scalar(
-            resolveDs1SwitchedMap(CalibrationMapFamily.KRKATE_GDI, ctx, sw)
+            switched(CalibrationMapFamily.KRKATE_GDI)
                 ?: ctx.bySlot(CalibrationMapSlot.KRKTE_GDI)?.second
                 ?: ctx.byProfile("KRKTE_GDI")
                 ?: ctx.symbol("KRKATE", requireScalar = true, preferNameContains = sw)

@@ -178,7 +178,10 @@ private fun ScopeDSL.registerCarViewModels() {
         )
     }
     factory { (carContext: CarContext) ->
-        LogPlotterViewModel(session = get { parametersOf(carContext) })
+        LogPlotterViewModel(
+            session = get { parametersOf(carContext) },
+            resolvedScales = get<CarLogLibraryRepository>()::resolvedRevisionHack5120,
+        )
     }
     factory { (carContext: CarContext) ->
         LoggerViewModel(
@@ -256,7 +259,9 @@ fun mxTStoreAppModule(
         )
     } onClose { it?.close() }
     single<CalibrationRepository> { get<StoreCalibrationRepository>() }
-    single<CarSettingsRepository> { StoreCarSettingsRepository(get<AppProjectController>()) } onClose {
+    single<CarSettingsRepository> {
+        StoreCarSettingsRepository(get<AppProjectController>(), calibrationState = get<CalibrationRepository>().state)
+    } onClose {
         (it as? StoreCarSettingsRepository)?.close()
     }
     single<ProjectWorkspaceRepository> {
@@ -265,6 +270,7 @@ fun mxTStoreAppModule(
             calibration = get<StoreCalibrationRepository>(),
             drafts = get(),
             uiPrefs = get(),
+            dispatchers = get(),
         )
     } onClose { (it as? StoreProjectWorkspaceRepository)?.close() }
     single<SimulationGateway> { PlantSimulationGateway() }
@@ -287,7 +293,11 @@ fun mxTStoreAppModule(
             val rootSettings = getKoin().get<CarSettingsRepository>()
             val carId = carContext.carId
             if (rootSettings is StoreCarSettingsRepository && carId != null) {
-                StoreCarSettingsRepository(get<AppProjectController>(), pinnedCarId = carId)
+                StoreCarSettingsRepository(
+                    get<AppProjectController>(),
+                    pinnedCarId = carId,
+                    calibrationState = get<CalibrationRepository> { parametersOf(carContext) }.state,
+                )
             } else {
                 rootSettings
             }
@@ -302,6 +312,7 @@ fun mxTStoreAppModule(
                     drafts = get(),
                     uiPrefs = get(),
                     pinnedCarId = carId,
+                    dispatchers = get(),
                 )
             } else {
                 rootWorkspace
@@ -311,7 +322,7 @@ fun mxTStoreAppModule(
             val rootWriter = getKoin().get<BinWriteGateway>()
             val carId = carContext.carId
             if (rootWriter is FileBinWriteGateway && carId != null) {
-                PinnedBinWriteGateway(rootWriter, get(), carId, carContext.car?.setup?.calibrationStrategy)
+                PinnedBinWriteGateway(rootWriter, get(), carId)
             } else {
                 rootWriter
             }
@@ -331,6 +342,7 @@ fun mxTStoreAppModule(
                     val ws = workspace.state.value
                     LogHeaderConfig(me7 = ws.logHeaders, med17 = ws.med17LogHeaders)
                 },
+                revisionHack5120 = workspace::hack5120Of,
             )
         } onClose { (it as? ParserLogSessionRepository)?.close() }
         scoped { (carContext: CarContext) ->

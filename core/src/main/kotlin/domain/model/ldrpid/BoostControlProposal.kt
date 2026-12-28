@@ -70,7 +70,9 @@ object BoostControlProposal {
         val correctedTo20C: Boolean,
         /** Feed-forward is refused whole: the logs need a duty that cannot be stored. [kfldrlNote] says where. */
         val kfldrlRefused: Boolean = false,
-        val sweepCurve: FixedDutyMeasurements.Curve? = null
+        val sweepCurve: FixedDutyMeasurements.Curve? = null,
+        /** ECU pressure units per physical hPa. Measured curves retain the ECU units used for fitting. */
+        val pressureUnit: Double = 1.0,
     ) {
         fun kfldrlToWrite(typed: Map3d?, original: Map3d, binHoldsRun: Boolean): Map3d? =
             typed ?: kfldrl.takeIf { proposesKfldrl } ?: original.takeIf { binHoldsRun }
@@ -156,7 +158,7 @@ object BoostControlProposal {
             kfldrlMap = kfldrl,
             kfldimxMap = kfldimx,
             storedLoad = storedLoad,
-            wastegateSpringPsi = options.wastegateSpringPsi,
+            wastegateSpringPsi = options.wastegateSpringPsi?.times(pressureUnit),
             filterTransients = directSamples == null && options.filterTransients,
             allowExpandPastNative = options.allowExpandPastNative,
             maxEncodableX = options.maxEncodableX,
@@ -165,12 +167,12 @@ object BoostControlProposal {
             // Tracking figures are about what the car did, so they read the log as it was recorded.
             it.copy(
                 logDiagnostics = LdrpidCalculator.analyzeLogDiagnostics(
-                    values, it.nonLinearOutput.yAxis, it.nonLinearSampleCounts
+                    values, it.nonLinearOutput.yAxis, it.nonLinearSampleCounts, pressureUnit
                 )
             )
         }
         return choose(values, kfldrl, kfldimx, measured, options, pressureUnit, pooled.rowsWithoutTans, pooled.correctedTo20C)
-            .copy(sweepCurve = sweep?.curve)
+            .copy(sweepCurve = sweep?.curve, pressureUnit = pressureUnit)
     }
 
     /**
@@ -192,7 +194,7 @@ object BoostControlProposal {
             kfldrlMap = kfldrl,
             kfldimxMap = kfldimx,
             storedLoad = storedLoad,
-            wastegateSpringPsi = options.wastegateSpringPsi,
+            wastegateSpringPsi = options.wastegateSpringPsi?.times(previous.pressureUnit),
             allowExpandPastNative = options.allowExpandPastNative,
             maxEncodableX = options.maxEncodableX
         ).copy(
@@ -204,7 +206,7 @@ object BoostControlProposal {
         ) {
             return previous.copy(measured = measured)
         }
-        return linearized(measured, previous.rowsWithoutTans, previous.correctedTo20C).copy(sweepCurve = previous.sweepCurve)
+        return linearized(measured, previous.rowsWithoutTans, previous.correctedTo20C).copy(sweepCurve = previous.sweepCurve, pressureUnit = previous.pressureUnit)
     }
 
     private fun pooledValues(values: Map<Header, List<Double>>, options: Options): LdrpidTansCorrection.Result =

@@ -63,6 +63,41 @@ class BoostControlProposalTest {
     }
 
     @Test
+    fun `equal springs give equal KFLDRL duties in either pressure scale`() {
+        val physical = log(rising)
+        val pressureHeaders = setOf(Header.BAROMETRIC_PRESSURE_HEADER, Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER, Header.REQUESTED_PRESSURE_HEADER)
+        val half = physical.mapValues { (header, values) ->
+            if (header in pressureHeaders) values.map { it / 2.0 } else values
+        }
+        val drl = Map3d(arrayOf(0.0, *duty), rpm, Array(rpm.size) { arrayOf(0.0, *duty) })
+        val halfImx = Map3d(Array(load.size) { load[it] / 2.0 }, rpm, pidKfldimx.zAxis)
+        fun words(values: Map<Header, List<Double>>, imx: Map3d, springPsi: Double?) =
+            BoostControlProposal.propose(values, drl, imx, BoostControlProposal.Options(wastegateSpringPsi = springPsi))
+                .kfldrl.zAxis.flatMap { row -> row.map { kotlin.math.round(it / 0.005).toInt() } }
+
+        assertEquals(words(physical, pidKfldimx, null), words(half, halfImx, null), "the untyped spring is as before")
+        val physicalSpring = words(physical, pidKfldimx, 3.5)
+        assertTrue(physicalSpring != words(physical, pidKfldimx, null), "spring changes the written duty")
+        assertEquals(physicalSpring, words(half, halfImx, 3.5), "the same physical spring gives the same written duty")
+    }
+
+    @Test
+    fun `tracking tolerance counts physical mbar from both stock and half-scale samples`() {
+        val values = mapOf(
+            Header.RPM_COLUMN_HEADER to listOf(2000.0, 2000.0),
+            Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(90.0, 90.0),
+            Header.BAROMETRIC_PRESSURE_HEADER to listOf(500.0, 500.0),
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to listOf(820.0, 840.0),
+            Header.REQUESTED_PRESSURE_HEADER to listOf(800.0, 800.0),
+        )
+        val row = LdrpidCalculator.analyzeLogDiagnostics(values, arrayOf(2000.0)).single()
+        assertEquals(60.0, row.averageAbsolutePressureErrorMbar)
+        assertEquals(80.0, row.maximumOvershootMbar)
+        // The old comparison used 20 and 40 against 50 mbar (100%). At real pressure only 40 is within 50.
+        assertEquals(50.0, row.percentWithinTolerance)
+    }
+
+    @Test
     fun `on the Bosch PID both maps are the linearization of the measured boost`() {
         val values = log(rising)
 

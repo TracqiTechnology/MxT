@@ -131,6 +131,11 @@ fun DraftBanner(
         }
     }
 
+    val calibration by rememberCalibrationRepository().state.collectAsState()
+    val besidePicker = besideDefinition ?: calibration.platformPair.mismatchLabel?.let { label ->
+        @Composable { DraftPlatformMismatch(label) }
+    }
+
     if (open != null && isOpenFile) {
         val platformSupportsNative = projectCar?.family?.let { EcuModules.forPlatform(it).physics.supportsNativeChecksums }
             ?: (open.binFile.length().let { it == 524_288L || it == 1_048_576L })
@@ -144,7 +149,7 @@ fun DraftBanner(
             dispatchers = dispatchers,
             platformSupportsNative = platformSupportsNative,
             definitionLabel = activeDefName,
-            besideDefinition = besideDefinition,
+            besideDefinition = besidePicker,
             onViewRevision = onViewRevision,
             modifier = modifier,
         )
@@ -161,7 +166,7 @@ fun DraftBanner(
             viewedRevision = viewedRevision,
             openBin = bin,
             definitionLabel = activeDefName,
-            besideDefinition = besideDefinition,
+            besideDefinition = besidePicker,
             modifier = modifier,
             version = version,
         )
@@ -253,6 +258,7 @@ private fun DraftDefinitionControl(
 ) {
     val chooser = LocalFileChooser.current
     val tq = TqTheme.colors
+    val calibration by rememberCalibrationRepository().state.collectAsState()
     var expanded by remember { mutableStateOf(false) }
     val library = projectCar?.effectiveLibrary().orEmpty()
     val activeNorm = projectCar?.definitions?.normalized()
@@ -293,7 +299,11 @@ private fun DraftDefinitionControl(
                     color = if (selected) tq.text else tq.text2,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                calibration.definitionPlatforms[entry.id]?.badgeLabel?.let { badge ->
+                    Text(badge, style = TqTheme.typography.bodySmall, color = tq.text2, modifier = Modifier.padding(start = 8.dp))
+                }
             }
         }
         if (projectCar != null) {
@@ -336,6 +346,18 @@ private fun DraftDefinitionControl(
 
 /** A bar narrower than this holds its controls only by wrapping the checksum sentence. */
 private val NARROW_BAR = 1000.dp
+
+/** The definition and the binary are for different platforms. Shown whole: [DraftDefinitionSlot] makes the room. */
+@Composable
+private fun DraftPlatformMismatch(label: String) {
+    Text(
+        text = label,
+        style = TqTheme.typography.bodySmall,
+        color = TqTheme.colors.warn,
+        maxLines = 1,
+        modifier = Modifier.testTag("draft-platform-mismatch"),
+    )
+}
 
 /**
  * A refusal or an export's outcome, on its own line under the controls: beside them it would take the room of the

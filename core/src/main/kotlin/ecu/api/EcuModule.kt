@@ -2,6 +2,7 @@ package ecu.api
 
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
+import domain.model.platform.CalibrationPlatform
 import kotlinx.serialization.Serializable
 
 /**
@@ -28,11 +29,14 @@ interface EcuModule {
     val simulator: EcuSimulatorAdapter
 }
 
-/** Only confirmed choices persist. Automatic is a request for a recommendation. */
+/** Stored MED17 strategy values used when a binary cannot be identified. */
 @Serializable
 enum class CalibrationStrategy { DS1, OEM }
 
 interface CalibrationStrategies {
+    /** Recognizes an individual map-switch table, including tables outside editor-specific families. */
+    fun isSwitchDefinition(definition: TableDefinition): Boolean = false
+
     fun moduleFor(strategy: CalibrationStrategy): EcuModule
     fun excludedDefinitions(strategy: CalibrationStrategy, definitions: List<TableDefinition>): Set<TableDefinition>
     fun writeRefusal(
@@ -40,6 +44,12 @@ interface CalibrationStrategies {
         definitions: List<TableDefinition>,
         targets: List<TableDefinition>,
     ): String?
+    fun platformWriteRefusal(
+        binary: CalibrationPlatform,
+        definitions: List<TableDefinition>,
+        targets: List<TableDefinition>,
+    ): String? = null
+
     /** Null when there is no evidence. A definition describes available maps, not installed firmware. */
     fun recommend(definitions: List<TableDefinition>): CalibrationStrategy?
 }

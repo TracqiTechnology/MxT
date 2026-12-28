@@ -31,6 +31,47 @@ class ProjectStoreTest {
         File(dir, name).also { f -> f.writeBytes(ByteArray(size) { ((it * 31 + seed) and 0xFF).toByte() }) }
 
     @Test
+    fun `legacy strategy assignments and draft without a definition ID reopen`() {
+        val root = tempDir()
+        val source = tempDir()
+        val bin = File(source, "native.bin").apply { writeBytes(ByteArray(4096).apply { this[0x100] = 31 }) }
+        val xdf = File(source, "native.xdf").apply {
+            writeText("""<XDFFORMAT version="1.50"><XDFHEADER><BASEOFFSET offset="0" subtract="0"/></XDFHEADER>
+                <XDFCONSTANT><title>KRKATE</title><EMBEDDEDDATA mmedaddress="0x100" mmedelementsizebits="8"/>
+                <units>ms/%</units><MATH equation="0.001 * X"><VAR id="X"/></MATH></XDFCONSTANT></XDFFORMAT>""")
+        }
+        val assignment = MapAssignment("KRKATE", "", "ms/%")
+        val slot = domain.port.CalibrationMapSlot.KRKTE_GDI
+        val legacySetup = CarSetup(
+            maps = mapOf(slot.storageKey to assignment),
+            calibrationStrategy = ecu.api.CalibrationStrategy.OEM,
+            hardware = CarHardware(pressureSensorsBar = 4),
+        )
+        val carId = support.TestCarFixture.unconfined(root, deleteRootOnClose = false).use { fixture ->
+            val opened = fixture.openCar(EcuPlatform.MED17, bin, xdf, setup = legacySetup, openDraft = true, profileName = Car.NO_PROFILE)
+            fixture.store.updateCar(opened.car.id) { it.copy(hack5120 = true, draftHack5120 = true, setup = it.setup.copy(settings = null)) }
+            val sidecar = File(opened.draft!!.binFile.parentFile, "draft.json")
+            val legacy = kotlinx.serialization.json.Json.parseToJsonElement(sidecar.readText()) as kotlinx.serialization.json.JsonObject
+            sidecar.writeText(kotlinx.serialization.json.JsonObject(legacy - "definitionId").toString())
+            opened.car.id
+        }
+
+        support.TestCarFixture.unconfined(root, deleteRootOnClose = false).use { fixture ->
+            fixture.controller.openCar(carId)
+            val car = fixture.openCar!!
+            val draft = assertNotNull(fixture.workspace.state.value.openDraft)
+            assertContentEquals(bin.readBytes(), draft.binFile.readBytes())
+            assertEquals(ecu.api.CalibrationStrategy.OEM, car.setup.calibrationStrategy)
+            assertEquals(4, car.setup.hardware.pressureSensorsBar)
+            assertTrue(car.hack5120)
+            assertEquals(true, car.draftHack5120)
+            assertEquals(assignment, car.setup.maps[slot.storageKey])
+            fixture.awaitTables { maps -> maps.any { it.first.tableName == "KRKATE" } }
+            assertEquals(0.031, assertNotNull(fixture.findMap(slot)).second.zAxis[0][0], 1e-9)
+        }
+    }
+
+    @Test
     fun roundTripSurvivesRestart() {
         val root = tempDir()
         val src = tempDir()

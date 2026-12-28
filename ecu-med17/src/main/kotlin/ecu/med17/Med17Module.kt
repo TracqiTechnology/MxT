@@ -2,7 +2,6 @@ package ecu.med17
 
 import data.model.EcuPlatform
 import ecu.api.CalibrationStrategies
-import ecu.api.CalibrationStrategy
 import ecu.api.EcuLogAdapter
 import ecu.api.EcuLoggerAdapter
 import ecu.api.EcuMapCatalog
@@ -59,9 +58,18 @@ internal object OemMed17WriteTargetPolicy : MapWriteTargetPolicy {
     ): String? = null
 }
 
-/** Native Bosch MED17 module active when [CalibrationStrategy.OEM] is selected. */
+/** Native Bosch workflow selected from the active definition and the binary. */
 internal object OemMed17Module : EcuModule by Med17Module {
     override val writeTargetPolicy: MapWriteTargetPolicy = OemMed17WriteTargetPolicy
+    override val mapCatalog: EcuMapCatalog = object : EcuMapCatalog by Med17MapCatalog {
+        override fun resolveCanonicalMap(name: String, mapList: List<Pair<TableDefinition, Map3d>>, hack5120: Boolean) =
+            Med17MapCatalog.resolveCanonicalMap(name, mapList.filterNot { Ds1MapWriteTargetPolicy.isSwitchDefinition(it.first) }, hack5120)
+
+        override fun resolveSnapshotExtras(ctx: EcuMapCatalog.SnapshotResolutionContext) =
+            Med17MapCatalog.resolveSnapshotExtras(ctx, useSwitchTables = false)
+
+        override fun hasActiveMapSwitchCalibration(mapList: List<Pair<TableDefinition, Map3d>>) = false
+    }
     override val workflow = object : EcuWorkflowDescriptor by Med17WorkflowDescriptor {
         override val capabilities = Med17WorkflowDescriptor.capabilities.copy(
             hasDs1FlexMapSwitch = false, hasMultiSwitchKfzw = false,

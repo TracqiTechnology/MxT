@@ -135,7 +135,8 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             // 2. Open PID gains while still on Rev. 1 (0 % held run): Captain point 5 must block the tick!
             runOnIdle { ldrVm.selectView(BoostControlView.PID_GAINS) }
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                pidVm.uiState.value.hasBaselineRun && pidVm.uiState.value.suggested("LDRQ0DY") != null
+                pidVm.uiState.value.runContext?.revision == 1 &&
+                    pidVm.uiState.value.hasBaselineRun && pidVm.uiState.value.suggested("LDRQ0DY") != null
             }
             assertTrue(pidVm.uiState.value.isFixedDutyBlocked, "Rev. 1 holds a 0 % run")
             assertFalse(pidVm.uiState.value.canOfferSteadyTick, "Held 0 % run must block the oscillation tick (point 5)")
@@ -150,7 +151,8 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             awaitDraft(fixture, car)
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Closed-loop after baseline")
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                !pidVm.uiState.value.isFixedDutyBlocked && pidVm.uiState.value.canOfferSteadyTick
+                pidVm.uiState.value.runContext?.revision == 2 && pidVm.uiState.value.runContext?.draft == false &&
+                    !pidVm.uiState.value.isFixedDutyBlocked && pidVm.uiState.value.canOfferSteadyTick
             }
             val dynState = pidVm.uiState.value
             assertTrue(dynState.canOfferSteadyTick, "ME7 with baseline, closed loop, and UMDYLDR must offer steady-state tick")
@@ -198,7 +200,9 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Oscillation run")
             selectLogs(fixture, car, revision = 3, files = listOf(rampLog))
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                pidVm.uiState.value.holdsOscillationRun && pidVm.uiState.value.oscillationResult is OscillationDetector.Result.Refused
+                // The page learns which revisions have logs apart from reading the log, so wait for both.
+                pidVm.uiState.value.holdsOscillationRun && 3 in pidVm.uiState.value.loggedRevisions &&
+                    pidVm.uiState.value.oscillationResult is OscillationDetector.Result.Refused
             }
             assertNull(pidVm.uiState.value.steadyResult)
             assertEquals(OscillationBandMode.Run, pidVm.uiState.value.bandMode)
@@ -416,7 +420,8 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             // Only the other revision's log selected while Rev. 1 is open: no result, no tracking, no warning.
             chooseLogs(fixture, car, defaultRevision = 1, ids = setOf(otherId))
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                pidVm.uiState.value.holdsOscillationRun &&
+                pidVm.uiState.value.holdsOscillationRun && pidVm.uiState.value.runContext?.draft == false &&
+                    1 in pidVm.uiState.value.loggedRevisions &&
                     !ldrVm.uiState.value.fixedDutyLoading &&
                     !pidVm.uiState.value.showProgress
             }
@@ -488,7 +493,9 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Baseline 0%")
             selectLogs(fixture, car, revision = 1, files = listOf(baselineLog))
             runOnIdle { ldrVm.selectView(BoostControlView.PID_GAINS) }
-            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { pidVm.uiState.value.hasBaselineRun }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                pidVm.uiState.value.runContext?.revision == 1 && pidVm.uiState.value.hasBaselineRun
+            }
             assertFalse(pidVm.uiState.value.canOfferSteadyTick, "Held 0 % run must block the oscillation tick (point 5)")
 
             // Restore closed-loop KFLDRL into Rev. 2 so the oscillation run is offered.
@@ -500,7 +507,10 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             runOnIdle { assertEquals(BinWriteOutcome.Success, ldrVm.confirmSweepWrite()) }
             awaitDraft(fixture, car)
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Closed-loop after baseline")
-            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { pidVm.uiState.value.canOfferSteadyTick }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                pidVm.uiState.value.runContext?.revision == 2 && pidVm.uiState.value.runContext?.draft == false &&
+                    pidVm.uiState.value.canOfferSteadyTick
+            }
 
             // Write oscillation run with gain = 10.
             runOnIdle {

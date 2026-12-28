@@ -7,7 +7,13 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import ui.components.ChartSeriesKey
+import data.project.CarContext
+import di.CarScopeOwner
 import domain.port.DispatcherProvider
+import org.koin.core.module.Module
+import org.koin.core.parameter.parametersOf
+import org.koin.dsl.module
+import ui.screens.ldrpid.PidGainsViewModel
 import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.applyProfile
 import replay.ComposeInteractions.editCell
@@ -33,6 +39,7 @@ import support.WorkGate
 import java.io.File
 import java.nio.file.Files
 import java.text.DecimalFormat
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -433,14 +440,21 @@ class LdrpidKfldimxScaleReplayTest {
     }
 
     /**
-     * PID gains reads the logs itself, and follows the same choice: on a 5120 car its boost over rpm is halved at
-     * KFLDIMX's own scale and as logged at SPL08LDUW's. The expected points are the means of pvdks_w - pus_w of the
-     * full-throttle rows with a request, at the nearest KFLDRL speed, in psi.
+     * PID gains rereads the logs in the selected KFLDIMX pressure unit. The chart shows physical pressure
+     * with either selection, from the raw log means of pvdks_w - pus_w at the nearest KFLDRL speed.
      */
     @Test
     fun `PID gains reads the logs at the chosen KFLDIMX scale`() {
         val pair = LdrpidW4.me7Pair(HALVED_BIN, "551M stock MAP 5120")
-        withSession(pair, carIs5120 = true) { open ->
+        val pidGains = AtomicReference<PidGainsViewModel>()
+        val observePidGains = module {
+            scope<CarScopeOwner> {
+                factory { (context: CarContext) ->
+                    PidGainsViewModel(session = get { parametersOf(context) }).also(pidGains::set)
+                }
+            }
+        }
+        withSession(pair, carIs5120 = true, extraModules = listOf(observePidGains)) { open ->
             val xdf = RawXdf(ReplayFixtures.file(pair.platform.xdf))
             val speeds = xdf.tables.single { it.name == "KFLDRL" }.y!!.values(open.bytes()).flatten()
             val logged = pair.platform.logs.map(ReplayFixtures::file).flatMap { log ->
@@ -456,8 +470,12 @@ class LdrpidKfldimxScaleReplayTest {
                 }
             }.groupBy({ it.first }, { it.second }).toSortedMap()
 
-            fun loggedOnPidGains(): List<kotlin.Pair<Double, Double>> {
+            fun loggedOnPidGains(unit: Double): List<kotlin.Pair<Double, Double>> {
                 openView("PID gains")
+                waitUntil("PID gains reads tracking in pressure unit $unit", timeoutMillis = 120_000) {
+                    val state = pidGains.get()?.uiState?.value ?: return@waitUntil false
+                    !state.showProgress && state.tracking.isNotEmpty() && state.tracking.all { it.pressureUnit == unit }
+                }
                 waitUntil(timeoutMillis = 120_000) { exists("ldrpid-pid-chart") }
                 waitForIdle()
                 return onNode(
@@ -466,19 +484,19 @@ class LdrpidKfldimxScaleReplayTest {
                 ).fetchSemanticsNode().config[ChartSeriesKey].single { it.name == "Logged" }.points
             }
 
-            fun assertMeans(points: List<kotlin.Pair<Double, Double>>, scale: Double, what: String) {
+            fun assertMeans(points: List<kotlin.Pair<Double, Double>>, what: String) {
                 assertEquals(logged.keys.map { speeds[it] }, points.map { it.first }, "$what: the speeds drawn")
                 logged.values.zip(points).forEach { (rows, point) ->
                     // 1 hPa = 0.0145038 psi.
-                    assertEquals(rows.average() * scale * 0.0145038, point.second, 0.001, "$what at ${point.first} rpm")
+                    assertEquals(rows.average() * 0.0145038, point.second, 0.001, "$what at ${point.first} rpm")
                 }
             }
 
-            assertMeans(loggedOnPidGains(), 0.5, "at KFLDIMX's own scale")
+            assertMeans(loggedOnPidGains(0.5), "at KFLDIMX's own scale")
             openView("KFLDIMX")
             onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
             waitForIdle()
-            assertMeans(loggedOnPidGains(), 1.0, "at SPL08LDUW's scale")
+            assertMeans(loggedOnPidGains(1.0), "at SPL08LDUW's scale")
         }
     }
 
@@ -494,6 +512,7 @@ class LdrpidKfldimxScaleReplayTest {
         file: (String) -> File = ReplayFixtures::file,
         dispatchers: DispatcherProvider = AppDispatchers,
         carIs5120: Boolean = false,
+        extraModules: List<Module> = emptyList(),
         body: ComposeUiTest.(ReplaySession) -> Unit
     ) {
         var logs: File? = null
@@ -501,6 +520,7 @@ class LdrpidKfldimxScaleReplayTest {
         try {
             val xdf = file(pair.platform.xdf)
             session = DraftSessions.open(xdf, file(pair.bin), family = pair.platform.ecu, dispatchers = dispatchers)
+            if (extraModules.isNotEmpty()) session.fixture.koin.loadModules(extraModules, allowOverride = true)
             assertTrue(session.xdfLoaded, "the app must load ${xdf.name}")
             applyProfile(pair)
             if (carIs5120) session.fixture.settings.setHack5120(true)

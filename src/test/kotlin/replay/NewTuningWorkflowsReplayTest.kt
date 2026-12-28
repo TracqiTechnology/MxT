@@ -36,6 +36,7 @@ import replay.FuelingBandTestHelpers.bandHasText
 import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -120,7 +121,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
     @Test
     fun `ME7 new tuning workflows write MAP sensor 5120, LDRXN, LAMFA, TVUB, TEMIN, FKKVS, KFZW knock, and KFMIZUFIL to disk`() {
         val carDir = tempDir("mxt-new-me7-car")
-        val binSrc = File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin")
+        val binSrc = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-0002 (stock MAP 5120 16Bit KFZW).bin")
         val xdfSrc = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf")
         val stockBin = binSrc.copyTo(File(carDir, binSrc.name))
         val xdfCopy = xdfSrc.copyTo(File(carDir, xdfSrc.name))
@@ -149,15 +150,8 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             }?.first
             if (kfzw16 != null) projectFixture!!.selectMap(CalibrationMapSlot.KFZW, kfzw16)
 
-            // 1) Enable ME7 5120-Hack Mode in Setup and verify persistence
-            safeClick("setup-5120-toggle")
-            waitUntil(timeoutMillis = WAIT_MS) {
-                store.cars.value.firstOrNull { it.id == carId }?.hack5120 == true
-            }
-            assertTrue(
-                store.cars.value.first { it.id == carId }.hack5120,
-                "5120-Hack Mode must persist on the car record"
-            )
+            waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.settings.hack5120.value }
+            assertFalse(store.cars.value.single { it.id == carId }.hack5120, "Detection does not rewrite the legacy setting")
 
             // Create Draft R1
             openStep(CalibrationStepId.INJECTORS)

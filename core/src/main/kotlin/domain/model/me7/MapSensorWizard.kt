@@ -131,14 +131,14 @@ object MapSensorWizard {
         if (p5 > 2560.0 && !hack5120) {
             warnings += String.format(
                 Locale.ROOT,
-                "Sensor reads up to %.0f hPa at 5.0V — ME7 native boost ceiling is 2560 hPa. Enable 5120-Hack Mode to halve DSLGRAD/DSLOFS into ECU space.",
+                "Sensor reads up to %.0f hPa at 5.0V — ME7 native boost ceiling is 2560 hPa. This range requires a 5120 binary.",
                 p5
             )
         }
         if (ecuSlope > 1024.0) {
             warnings += String.format(
                 Locale.ROOT,
-                "DSLGRAD (%.2f hPa/V) exceeds standard 16-bit range (1024 hPa/V at 0.015625 scale) — verify 5120 mode and XDF scaling.",
+                "DSLGRAD (%.2f hPa/V) exceeds standard 16-bit range (1024 hPa/V at 0.015625 scale).",
                 ecuSlope
             )
         }
