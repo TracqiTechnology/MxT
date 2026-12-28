@@ -1,8 +1,12 @@
 package domain.session
 
 import data.contract.Me7LogFileContract
+import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
 import di.FakeLogSessionRepository
+import di.FakeProjectWorkspaceRepository
+import domain.math.map.Map3d
+import domain.model.kfmiop.Kfmiop
 import domain.port.FuelTrimLogOutcome
 import domain.port.LogSessionRepository
 import ecu.api.EcuLogAdapter
@@ -15,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** Every write starts a scan of all pages; the logs it reads are parsed again only when they would parse differently. */
 class RememberingLogReaderTest {
@@ -24,8 +29,7 @@ class RememberingLogReaderTest {
 
     private val med17 = EcuModules.forPlatform(EcuPlatform.MED17)
     private val parses = mutableListOf<String>()
-    private var headers = "time"
-    private var fuelTrim: FuelTrimLogOutcome = FuelTrimLogOutcome.Failed("locked")
+    private val workspace = FakeProjectWorkspaceRepository()
 
     private val parser = object : LogSessionRepository by FakeLogSessionRepository() {
         override suspend fun parseLdrpidLogs(
@@ -40,12 +44,22 @@ class RememberingLogReaderTest {
             ecuModule: EcuModule, files: List<File>, label: String, minThrottleAngle: Double,
         ): EcuLogAdapter.ParsedOptimizerLogs {
             parses += "optimizer"
-            return EcuLogAdapter.ParsedOptimizerLogs(emptyMap(), fatalError = "no pull".takeIf { minThrottleAngle > 90.0 })
+            return EcuLogAdapter.ParsedOptimizerLogs(emptyMap())
         }
 
-        override suspend fun loadFuelTrimFiles(files: List<File>): FuelTrimLogOutcome = fuelTrim.also { parses += "fuel trim" }
+        override suspend fun loadFuelTrimFiles(files: List<File>): FuelTrimLogOutcome {
+            parses += "fuel trim"
+            return FuelTrimLogOutcome.Loaded(emptyMap(), files.count(File::exists), emptyList())
+        }
+
+        override suspend fun summarizeKfmiopEnvelope(
+            ecuModule: EcuModule, files: List<File>, normalizedKfmiop: Map3d?,
+        ): Kfmiop.LoggedEnvelopeSummary {
+            parses += "envelope of ${files.single().name}"
+            return Kfmiop.LoggedEnvelopeSummary(1, 190.0, 185.0, 2_400.0, 7_000.0, null, null, null, null, false, false)
+        }
     }
-    private val reader = RememberingLogReader(parser) { headers }
+    private val reader = RememberingLogReader(parser, workspace)
 
     private fun log(name: String, text: String = "1") = File(folder, name).apply { writeText(text) }
 
@@ -64,28 +78,46 @@ class RememberingLogReaderTest {
     }
 
     @Test
-    fun `a changed log, selection, column name, axis slope or pressure scale is parsed again`() = runTest {
+    fun `a changed log, selection, column name, axis slope, pressure scale or platform is parsed again`() = runTest {
         val one = log("pull 1.csv")
         val two = log("pull 2.csv")
         val results = mutableListOf(boost(listOf(one)))
         results += boost(listOf(one, two))
         two.writeText("changed")
         results += boost(listOf(one, two))
-        headers = "Time stamp"
+        assertTrue(two.setLastModified(two.lastModified() + 60_000), "same length, saved a minute later")
+        results += boost(listOf(one, two))
+        workspace.updateState { it.copy(logHeaders = it.logHeaders + (Me7LogFileContract.Header.RPM_COLUMN_HEADER to "rpm")) }
+        results += boost(listOf(one, two))
+        workspace.updateState {
+            it.copy(med17LogHeaders = it.med17LogHeaders + (Med17LogFileContract.Header.RPM_COLUMN_HEADER to "rpm"))
+        }
+        results += boost(listOf(one, two))
+        workspace.updateState { it.copy(openCarHack5120 = !it.openCarHack5120) }
         results += boost(listOf(one, two))
         results += boost(listOf(one, two), slope = 1.0)
         results += boost(listOf(one, two), slope = 1.0, in5120 = true)
-        assertEquals(6, parses.size, "$parses")
+        results += reader.parseLdrpidLogs(
+            EcuModules.forPlatform(EcuPlatform.ME7), listOf(one, two), "Boost Control", null, 1.0, true,
+        )
+        assertEquals(results.size, parses.size, "$parses")
         results.zipWithNext { before, after -> assertNotSame(before, after) }
     }
 
     @Test
-    fun `a parse that failed is tried again`() = runTest {
-        val logs = listOf(log("pull 1.csv"))
-        repeat(2) { reader.parseOptimizerLogs(med17, logs, "Signal Chain", 95.0) }
-        reader.loadFuelTrimFiles(logs)
-        fuelTrim = FuelTrimLogOutcome.Loaded(emptyMap(), loadedCount = 1, skipped = emptyList())
-        repeat(3) { assertSame(fuelTrim, reader.loadFuelTrimFiles(logs)) }
-        assertEquals(listOf("optimizer", "optimizer", "fuel trim", "fuel trim"), parses)
+    fun `a parse without a file that could not be opened is not kept`() = runTest {
+        val logs = listOf(log("pull 1.csv"), File(folder, "locked.csv"))
+        repeat(2) { assertEquals(1, (reader.loadFuelTrimFiles(logs) as FuelTrimLogOutcome.Loaded).loadedCount) }
+        assertEquals(listOf("fuel trim", "fuel trim"), parses)
+    }
+
+    @Test
+    fun `many logs that Range asks for one by one stay kept beside the parses`() = runTest {
+        val logs = List(30) { log("pull $it.csv") }
+        repeat(2) {
+            boost(logs)
+            logs.forEach { reader.summarizeKfmiopEnvelope(med17, listOf(it), null) }
+        }
+        assertEquals(1 + logs.size, parses.size, "$parses")
     }
 }

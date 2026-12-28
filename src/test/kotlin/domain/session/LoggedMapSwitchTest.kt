@@ -15,7 +15,7 @@ class LoggedMapSwitchTest {
     private val reads = mutableListOf<List<String>>()
     private val mapSwitch = LoggedMapSwitch { files, _, hack5120 ->
         reads += files.map { it.name }
-        "slot ${files.joinToString { it.readText() }} $hack5120"
+        "slot ${files.filter(File::exists).joinToString { it.readText() }} $hack5120"
     }
 
     private fun log(name: String, text: String) =
@@ -38,5 +38,12 @@ class LoggedMapSwitchTest {
         first.file.writeText("changed")
         assertEquals("slot changed, 2 true", mapSwitch.of(listOf(first, second), EcuPlatform.MED17, true))
         assertEquals(4, reads.size)
+    }
+
+    @Test
+    fun `an answer without a log that could not be opened is not kept`() {
+        val logs = listOf(log("pull 1.csv", "1"), FlowLog("locked.csv", revision = 0, file = File(folder, "locked.csv")))
+        repeat(2) { assertEquals("slot 1 false", mapSwitch.of(logs, EcuPlatform.MED17, false)) }
+        assertEquals(2, reads.size)
     }
 }

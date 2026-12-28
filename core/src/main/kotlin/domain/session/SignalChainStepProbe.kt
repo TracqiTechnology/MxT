@@ -24,7 +24,10 @@ class LoggedMapSwitch(private val read: (List<File>, EcuPlatform, Boolean) -> St
     fun of(logs: List<FlowLog>, platform: EcuPlatform, hack5120: Boolean): String {
         val key = listOf(logs.map(FlowLog::cacheKey), platform, hack5120)
         last?.let { (known, slot) -> if (known == key) return slot }
-        return read(logs.map(FlowLog::file), platform, hack5120).also { last = key to it }
+        val files = logs.map(FlowLog::file)
+        return holdingOpen(files) { allOpened ->
+            read(files, platform, hack5120).also { slot -> last = (key to slot).takeIf { allOpened } }
+        }
     }
 }
 

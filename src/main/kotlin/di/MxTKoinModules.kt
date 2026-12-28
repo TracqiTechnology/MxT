@@ -416,10 +416,7 @@ fun mxTStoreAppModule(
                         availableRevisions = selection?.available.orEmpty().filterValues { it.isNotEmpty() }.keys,
                     )
                 },
-                scanLogs = RememberingLogReader(reader) { files ->
-                    session.workspace.state.value.let { listOf(it.logHeaders, it.med17LogHeaders) } +
-                        files.map(session.workspace::hack5120Of)
-                },
+                scanLogs = RememberingLogReader(reader, session.workspace),
             )
             session.scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { reader.close() }
             service

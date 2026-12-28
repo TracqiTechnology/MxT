@@ -4,24 +4,34 @@ import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
 import domain.port.FuelTrimLogOutcome
 import domain.port.LogSessionRepository
+import domain.port.ProjectWorkspaceRepository
 import ecu.api.EcuLogAdapter
 import ecu.api.EcuModule
 import java.io.File
+import java.io.IOException
 import java.lang.ref.SoftReference
+import java.nio.channels.SeekableByteChannel
+import java.nio.file.Files
 
 /**
  * The log reader of the status dots. A scan needs the same logs for several pages, and a write starts a new scan but
- * changes no log. So a parsed selection is kept until one of its files or [readAs], what else decides how a file is
- * read, changes, or until the memory is needed.
+ * changes no log. So a parse is kept until one of its files, the column names or a file's pressure scale changes, or
+ * until the memory is needed.
  */
 class RememberingLogReader(
     private val reader: LogSessionRepository,
-    private val readAs: (List<File>) -> Any?,
+    private val workspace: ProjectWorkspaceRepository,
 ) : LogSessionRepository by reader {
 
-    private val kept = object : LinkedHashMap<List<Any?>, SoftReference<Any>>(MOST_KEPT, 0.75f, true) {
-        override fun removeEldestEntry(eldest: Map.Entry<List<Any?>, SoftReference<Any>>) = size > MOST_KEPT
+    private class Kept(private val most: Int) : LinkedHashMap<List<Any?>, SoftReference<Any>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<List<Any?>, SoftReference<Any>>) = size > most
     }
+
+    /** Whole logs. A scan asks for about six; the rest leaves room for a changed selection. */
+    private val parses = Kept(most = 12)
+
+    /** A few numbers per log. Range asks for each log by itself, so these must not push out the parses. */
+    private val summaries = Kept(most = 1_000)
 
     override suspend fun parseLdrpidLogs(
         ecuModule: EcuModule,
@@ -32,7 +42,7 @@ class RememberingLogReader(
         carIs5120: Boolean,
         onProgress: (Int, Int) -> Unit,
     ): EcuLogAdapter.ParsedLdrpidLogs =
-        remember(files, "ldrpid", ecuModule.platform, label, emptyMessage, kfldimxXSlope, carIs5120) {
+        parses.remember(files, "ldrpid", ecuModule.platform, label, emptyMessage, kfldimxXSlope, carIs5120) {
             reader.parseLdrpidLogs(ecuModule, files, label, emptyMessage, kfldimxXSlope, carIs5120, onProgress)
         }
 
@@ -42,7 +52,7 @@ class RememberingLogReader(
         label: String,
         minThrottleAngle: Double,
     ): EcuLogAdapter.ParsedOptimizerLogs =
-        remember(files, "optimizer", ecuModule.platform, label, minThrottleAngle, keep = { it.fatalError == null }) {
+        parses.remember(files, "optimizer", ecuModule.platform, label, minThrottleAngle) {
             reader.parseOptimizerLogs(ecuModule, files, label, minThrottleAngle)
         }
 
@@ -51,32 +61,46 @@ class RememberingLogReader(
         files: List<File>,
         normalizedKfmiop: Map3d?,
     ): Kfmiop.LoggedEnvelopeSummary? =
-        remember(files, "envelope", ecuModule.platform, normalizedKfmiop) {
+        summaries.remember(files, "envelope", ecuModule.platform, normalizedKfmiop) {
             reader.summarizeKfmiopEnvelope(ecuModule, files, normalizedKfmiop)
         }
 
     override suspend fun loadFuelTrimFiles(files: List<File>): FuelTrimLogOutcome =
-        remember(files, "fuel trim", keep = { it is FuelTrimLogOutcome.Loaded }) { reader.loadFuelTrimFiles(files) }
+        parses.remember(files, "fuel trim") { reader.loadFuelTrimFiles(files) }
 
-    /** Only what could be read is kept: a file that is locked now may be readable in the next scan. */
-    private suspend fun <T : Any?> remember(
-        files: List<File>,
-        vararg asked: Any?,
-        keep: (T & Any) -> Boolean = { true },
-        read: suspend () -> T,
-    ): T {
-        val key = asked.toList() + files.map { listOf(it, it.lastModified(), it.length()) } + listOf(readAs(files))
-        synchronized(kept) { kept[key]?.get() }?.let {
+    private suspend fun <T : Any?> Kept.remember(files: List<File>, vararg asked: Any?, read: suspend () -> T): T {
+        val state = workspace.state.value
+        val key = asked.toList() + state.logHeaders + state.med17LogHeaders +
+            files.map { listOf(it, it.lastModified(), it.length(), workspace.hack5120Of(it)) }
+        synchronized(this) { get(key)?.get() }?.let {
             @Suppress("UNCHECKED_CAST")
             return it as T
         }
-        return read().also { value ->
-            if (value != null && keep(value)) synchronized(kept) { kept[key] = SoftReference<Any>(value) }
+        return holdingOpen(files) { allOpened ->
+            read().also { value ->
+                if (allOpened && value != null) synchronized(this) { put(key, SoftReference<Any>(value)) }
+            }
         }
     }
+}
 
-    private companion object {
-        /** A scan asks for about six parses; the rest leaves room for a changed selection. */
-        const val MOST_KEPT = 12
+/**
+ * Runs [read] while [files] are held open, and tells it whether all of them could be opened. A parser leaves out a file
+ * that another program has locked, and not every one says so: only a read with all files open may be kept. Holding
+ * them open keeps such a lock away until the read is done.
+ */
+internal inline fun <T> holdingOpen(files: List<File>, read: (allOpened: Boolean) -> T): T {
+    val opened = mutableListOf<SeekableByteChannel>()
+    try {
+        for (file in files) {
+            try {
+                opened += Files.newByteChannel(file.toPath())
+            } catch (_: IOException) {
+                break
+            }
+        }
+        return read(opened.size == files.size)
+    } finally {
+        opened.forEach { it.close() }
     }
 }
