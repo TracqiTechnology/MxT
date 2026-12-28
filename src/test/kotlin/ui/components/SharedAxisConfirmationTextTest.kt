@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import data.parser.bin.BinParser
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
@@ -24,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import support.runComposeUiTest
 
 /**
  * The shared-axis write confirmation may say the listed maps are resampled onto
@@ -173,5 +173,18 @@ class SharedAxisConfirmationTextTest {
             assertFalse(RESAMPLED in no, no)
             assertTrue("does not resample the listed maps" in no, no)
         }
+    }
+
+    @Test
+    fun `tables left as they are show also when no listed map shares the axis`() = runComposeUiTest {
+        setContent {
+            SharedAxisConfirmationText(
+                "Write KFZW?", emptyList(), listedMapsResampled = false,
+                leftAsIs = listOf("DS1: 4 tables left as they are"),
+            )
+        }
+        waitForIdle()
+
+        assertEquals("DS1: 4 tables left as they are", nodeText("shared-axis-left-as-is"))
     }
 }

@@ -14,7 +14,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import domain.math.map.Map3d
 import domain.model.fueltrim.FuelTrimBulkApply
@@ -32,6 +31,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import support.runComposeUiTest
 
 /**
  * Shared real wiring and the core "apply to all" flow of the bug #6 Fuel Trim

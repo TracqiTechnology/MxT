@@ -27,14 +27,26 @@ internal fun SharedAxisConfirmationText(
     baseText: String,
     impacts: List<SharedAxisQuery.SharedAxisImpact>,
     listedMapsResampled: Boolean,
-    listEntries: List<String>? = null
+    listEntries: List<String>? = null,
+    /** One line per definition whose tables on a moved axis stay as they are. */
+    leftAsIs: List<String> = emptyList()
 ) {
-    if (impacts.isEmpty()) {
+    if (impacts.isEmpty() && leftAsIs.isEmpty()) {
         Text(baseText)
         return
     }
     Column {
         Text(baseText)
+        if (leftAsIs.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = leftAsIs.joinToString("\n"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("shared-axis-left-as-is")
+            )
+        }
+        if (impacts.isEmpty()) return@Column
         Spacer(Modifier.height(8.dp))
         val totalAffected = impacts.flatMap { it.affectedTables }.distinct().size
         Text(

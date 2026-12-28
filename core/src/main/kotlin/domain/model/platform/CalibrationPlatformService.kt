@@ -22,6 +22,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 
+/** Whether one definition's DS1 tables are those of a file. */
+enum class Ds1Fit { FITS, DOES_NOT_FIT, CANNOT_JUDGE }
+
 /** Independent judgments about a definition's units and the bytes stored in a binary. */
 object CalibrationPlatformService {
     fun definition(
@@ -64,6 +67,18 @@ object CalibrationPlatformService {
             }
         } catch (_: IOException) {
             CANNOT_TELL
+        }
+    }
+
+    /** The verdict on one definition's switch tables alone, with the counting [binary] uses. */
+    fun ds1Fit(bytes: ByteArray, definitions: List<TableDefinition>): Ds1Fit {
+        val probes = ds1Probes(definitions)
+        if (probes.isEmpty()) return Ds1Fit.CANNOT_JUDGE
+        val evaluated = probes.mapNotNull { plausibleSwitchTable(bytes, it) }
+        return when {
+            evaluated.isEmpty() || failsDs1(evaluated) -> Ds1Fit.DOES_NOT_FIT
+            evaluated.count { it } >= Threshold.MED17_DS1_MIN_PROBED_TABLES && passesDs1(evaluated) -> Ds1Fit.FITS
+            else -> Ds1Fit.CANNOT_JUDGE
         }
     }
 
@@ -217,20 +232,26 @@ object CalibrationPlatformService {
     }
 
     private fun probeDs1(bytes: ByteArray, definitions: List<TableDefinition>): CalibrationPlatform {
-        val probes = definitions.filter { definition ->
-            definition.zAxis.rowCount.toLong() * definition.zAxis.columnCount >= Threshold.MED17_DS1_MIN_TABLE_CELLS &&
-                listOfNotNull(definition.xAxis, definition.yAxis).any { it.indexCount >= Threshold.MED17_DS1_MIN_AXIS_POINTS }
-        }.distinctBy { Triple(it.zAxis.address, it.xAxis?.address, it.yAxis?.address) }
-        val evaluated = probes.mapNotNull { plausibleSwitchTable(bytes, it) }
+        val evaluated = ds1Probes(definitions).mapNotNull { plausibleSwitchTable(bytes, it) }
         if (evaluated.size < Threshold.MED17_DS1_MIN_PROBED_TABLES) return CANNOT_TELL
-        val passed = evaluated.count { it }
-        val ratio = passed.toDouble() / evaluated.size
         return when {
-            passed >= Threshold.MED17_DS1_MIN_PROBED_TABLES && ratio >= Threshold.MED17_DS1_PASS_RATIO -> MED17_DS1
-            (evaluated.size - passed).toDouble() / evaluated.size >= Threshold.MED17_DS1_FAIL_RATIO -> STOCK
+            evaluated.count { it } >= Threshold.MED17_DS1_MIN_PROBED_TABLES && passesDs1(evaluated) -> MED17_DS1
+            failsDs1(evaluated) -> STOCK
             else -> CANNOT_TELL
         }
     }
+
+    /** The switch tables large enough to tell a map from other bytes, each storage once. */
+    private fun ds1Probes(definitions: List<TableDefinition>): List<TableDefinition> = definitions.filter { definition ->
+        definition.zAxis.rowCount.toLong() * definition.zAxis.columnCount >= Threshold.MED17_DS1_MIN_TABLE_CELLS &&
+            listOfNotNull(definition.xAxis, definition.yAxis).any { it.indexCount >= Threshold.MED17_DS1_MIN_AXIS_POINTS }
+    }.distinctBy { Triple(it.zAxis.address, it.xAxis?.address, it.yAxis?.address) }
+
+    private fun passesDs1(evaluated: List<Boolean>): Boolean =
+        evaluated.count { it }.toDouble() / evaluated.size >= Threshold.MED17_DS1_PASS_RATIO
+
+    private fun failsDs1(evaluated: List<Boolean>): Boolean =
+        evaluated.count { !it }.toDouble() / evaluated.size >= Threshold.MED17_DS1_FAIL_RATIO
 
     /** An unreadable switch table supplies no evidence about the platform. */
     private fun plausibleSwitchTable(bytes: ByteArray, definition: TableDefinition): Boolean? {

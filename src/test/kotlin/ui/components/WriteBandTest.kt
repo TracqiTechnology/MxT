@@ -26,7 +26,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import data.project.draft.Draft
 import data.model.EcuPlatform
@@ -34,12 +33,14 @@ import di.ProvideCarScope
 import domain.session.CarFlow
 import domain.session.CarFlowClosing
 import replay.FakeFileChooser
+import support.runDesktopComposeUiTest
 import ui.navigation.LocalCarFlow
 import support.RealWiringTestBase.Companion.ME7_BIN
 import data.project.CarContext
 import support.GatedDispatchers
 import support.TestCarFixture
 import support.WorkGate
+import support.firstWriteCopy
 import data.project.draft.WriteTarget
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
@@ -228,7 +229,7 @@ class WriteBandTest {
             fixture.controller.openRevision(0)
             val target = fixture.binWriter.resolveWriteTarget()
             assertTrue(target !is WriteTarget.Refused)
-            val stage = File(File(fixture.store.carDir(opened.car.id), "draft"), "R1.bin")
+            val stage = firstWriteCopy(fixture.store.carDir(opened.car.id))
             var clicks = 0
             try {
                 runDesktopComposeUiTest(width = 1100, height = 200) {
@@ -242,11 +243,15 @@ class WriteBandTest {
                         }
                     }
                     val button = onNode(hasText("Write KRKTE to Rev. 1") and hasClickAction())
-                    gate.holdOnly { button.assertIsEnabled().performClick() }
+                    gate.holdOnly {
+                        button.assertIsEnabled().performClick()
+                        waitForIdle()
+                    }
                     button.assertIsNotEnabled()
                     assertEquals(0, clicks)
                     assertTrue(!stage.exists())
                     button.performClick()
+                    waitForIdle()
                     assertEquals(1, gate.heldCount)
                     gate.release()
                     gate.awaitQuiescent()

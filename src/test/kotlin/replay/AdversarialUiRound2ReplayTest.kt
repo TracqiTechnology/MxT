@@ -684,7 +684,6 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             waitForIdle()
 
             // 8D. Valid rescale succeeds, then out-of-order output X-axis edit is rejected inline by MapAxis!
-            onNodeWithTag("axis-rescale").performScrollTo().performClick()
             waitForIdle()
             assertTrue(exists("axis-output-map-root"), "Valid rescale must show output map")
 
@@ -694,9 +693,8 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             // 8E. Restore valid monotonic output X-axis + Monotone cubic + Linear unbounded extrapolation -> clean finite output!
             editCell("axis-output-x_cell_0_0", "5")
             onNodeWithText("Monotone cubic").performScrollTo().performClick()
-            onNodeWithTag("axis-extrapolate-switch").performScrollTo().performClick()
+            onNodeWithTag("axis-past-slope").performScrollTo().performClick()
             onNodeWithTag("axis-extrapolate-cap-checkbox").performScrollTo().performClick()
-            onNodeWithTag("axis-rescale").performScrollTo().performClick()
             waitForIdle()
             assertTrue(exists("axis-output-map-root"), "Recovered monotone cubic extrapolation must succeed")
             val texts = allTexts().joinToString("\n")

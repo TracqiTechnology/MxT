@@ -11,7 +11,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarContext
 import data.project.draft.WriteTarget
@@ -31,6 +30,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
+import support.runDesktopComposeUiTest
 import ui.components.PageWithWriteBand
 import ui.theme.MxTTheme
 import java.io.File

@@ -7,9 +7,9 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import domain.math.map.Map3d
+import support.runComposeUiTest
 import ui.theme.MxTTheme
 import kotlin.test.Test
 import kotlin.test.assertTrue

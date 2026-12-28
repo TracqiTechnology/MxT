@@ -6,7 +6,6 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runComposeUiTest
 import data.logs.CarLogListing
 import data.logs.ImportResult
 import data.model.EcuPlatform
@@ -22,6 +21,7 @@ import domain.session.CarFlowHistory
 import domain.session.flowIdentity
 import ecu.registry.EcuModules
 import support.TestCarFixture
+import support.runComposeUiTest
 import ui.navigation.NavigationState
 import ui.theme.MxTTheme
 import java.io.File

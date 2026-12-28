@@ -2,7 +2,6 @@ package ui.screens.configuration
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
 import data.project.Car
@@ -17,6 +16,7 @@ import di.fakeTableDef
 import domain.math.map.Map3d
 import domain.port.ProjectWorkspaceState
 import kotlinx.coroutines.test.StandardTestDispatcher
+import support.runComposeUiTest
 import ui.navigation.LocalCarContext
 import ui.navigation.NavigationState
 import kotlin.test.Test

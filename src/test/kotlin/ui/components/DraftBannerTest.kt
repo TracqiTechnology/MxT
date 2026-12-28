@@ -23,8 +23,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertIsFocused
 import data.model.EcuPlatform
@@ -45,6 +43,8 @@ import replay.FakeFileChooser
 import support.TestCarFixture
 import support.GatedDispatchers
 import support.WorkGate
+import support.runComposeUiTest
+import support.runDesktopComposeUiTest
 import ui.screens.draft.FinishDraftDialog
 import support.onAllNodesWithTagExists
 import ui.theme.MxTTheme
@@ -112,6 +112,9 @@ class DraftBannerTest {
 
     private fun ComposeUiTest.awaitTag(tag: String, present: Boolean = true) =
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists(tag) == present }
+
+    private fun ComposeUiTest.awaitText(tag: String, text: String) =
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists(tag) && collectedText(tag) == text }
 
     private fun ComposeUiTest.collectedText(tag: String): String {
         fun own(n: SemanticsNode): String =
@@ -470,6 +473,7 @@ class DraftBannerTest {
     private val openBarTags = listOf(
         "draft-banner-summary",
         "draft-context-bin",
+        "draft-discard",
         "draft-context-def",
         "draft-checksum-status",
         "draft-checksum-fix",
@@ -517,6 +521,7 @@ class DraftBannerTest {
                         }
                     }
                     awaitTag("draft-checksum-status")
+                    assertTrue(onAllNodesWithTagExists("draft-discard"))
                     fun check(step: String) {
                         val state = "$kind, $step, dark=$dark"
                         assertBarFits(state, 867, definitionAtLeast = 120f, openBarTags)
@@ -578,7 +583,8 @@ class DraftBannerTest {
                 }
             }
         }
-        val draftControls = openBarTags - listOf("draft-checksum-fix", "draft-error", "export-status")
+        // The file name makes room for Discard in a draft without a write.
+        val draftControls = openBarTags - listOf("draft-context-bin", "draft-checksum-fix", "draft-error", "export-status")
         for ((kind, bytes) in variants) {
             val bin = File(root, "$kind.bin").apply { writeBytes(bytes) }
             val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, carName = kind, openDraft = true)
@@ -663,11 +669,11 @@ class DraftBannerTest {
 
         runDesktopComposeUiTest(width = 1207, height = 280) {
             setContent { MxTTheme { fixture.ProvideKoin { DraftBanner() } } }
-            awaitTag("draft-banner")
+            awaitTag("draft-discard")
             assertFalse(onAllNodesWithTagExists("draft-changes"))
             write("KRKTE", "ms/%", 0.0666)
-            awaitTag("draft-changes")
-            onNodeWithTag("draft-changes").assertTextContains("1 change").performClick()
+            awaitText("draft-changes", "1 change")
+            onNodeWithTag("draft-changes").performClick()
             onNodeWithText("KRKTE").assertExists()
             onNodeWithTag("draft-discard").performClick()
             onNodeWithText("1 change is removed. Rev. 0 stays.").assertExists()
@@ -679,8 +685,7 @@ class DraftBannerTest {
         for (width in listOf(1440, 1100)) for (dark in listOf(true, false)) {
             runDesktopComposeUiTest(width = width - 233, height = 280) {
                 setContent { MxTTheme(darkTheme = dark) { fixture.ProvideKoin { DraftBanner() } } }
-                awaitTag("draft-changes")
-                onNodeWithTag("draft-changes").assertTextContains("2 changes")
+                awaitText("draft-changes", "2 changes")
                 assertBarFits(
                     "changed draft, width $width, dark $dark", width - 233, definitionAtLeast = 0f,
                     tags = listOf("draft-changes", "draft-context-bin", "draft-export", "draft-finish"),
@@ -705,6 +710,76 @@ class DraftBannerTest {
                     onNodeWithTag("draft-discard-cancel").performClick()
                 }
             }
+        }
+    }
+
+    /** Rev. 1 finished from stock with one byte changed, then an open draft of Rev. 2 that [change] was made to. */
+    private fun openSecondDraft(change: (ByteArray) -> Unit): Pair<File, List<File>> {
+        val first = fixture.drafts.create(car)
+        first.binFile.writeBytes(first.binFile.readBytes().also { it[3] = 0x55 })
+        fixture.drafts.finish(car, "First")
+        val second = fixture.drafts.create(car)
+        second.binFile.writeBytes(second.binFile.readBytes().also(change))
+        return second.binFile to listOf(0, 1).map { fixture.store.revisionBin(car.id, it) }
+    }
+
+    private fun ComposeUiTest.discardFromTheBar(sentence: String) {
+        setContent { MxTTheme { fixture.ProvideKoin { DraftBanner() } } }
+        awaitTag("draft-discard")
+        onNodeWithTag("draft-discard").performClick()
+        awaitTag("draft-discard-confirm")
+        onNodeWithText("Discard Rev. 2?").assertExists()
+        onNodeWithText(sentence).assertExists()
+        onNodeWithTag("draft-discard-confirm").performClick()
+        awaitTag("draft-bar")
+    }
+
+    @Test
+    fun `a new draft without a write can be discarded and every finished revision keeps its bytes`() = runComposeUiTest {
+        val (draftBin, finished) = openSecondDraft {}
+        val before = finished.map { it.readBytes() }
+
+        discardFromTheBar("Rev. 1 stays.")
+
+        assertFalse(draftBin.exists())
+        assertEquals(DraftState.None, fixture.drafts.stateOf(car))
+        finished.zip(before).forEach { (file, bytes) -> assertContentEquals(bytes, file.readBytes()) }
+    }
+
+    @Test
+    fun `a draft whose changed bytes no definition names can be discarded and is not called unchanged`() = runComposeUiTest {
+        val (draftBin, finished) = openSecondDraft { it[9] = 0x66 }
+        val before = finished.map { it.readBytes() }
+
+        discardFromTheBar("Its changes are removed. Rev. 1 stays.")
+
+        assertFalse(draftBin.exists())
+        assertEquals(DraftState.None, fixture.drafts.stateOf(car))
+        finished.zip(before).forEach { (file, bytes) -> assertContentEquals(bytes, file.readBytes()) }
+    }
+
+    @Test
+    fun `Finish stays enabled when the draft's definition changes while its name is asked`() {
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(root, "551m.xdf"))
+        val other = File("example/me7/kp/8D0907551M-20190711.kp").copyTo(File(root, "551m.kp"))
+        val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(root, "551m.bin"))
+        val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, openDraft = true)
+        val draftCar = requireNotNull(opened.draftCar)
+        val definition = fixture.controller.addDefinition(opened.car.id, CarDefinitions(kp = other.absolutePath))
+
+        runComposeUiTest {
+            setContent {
+                MxTTheme { fixture.ProvideKoin { FinishDraftDialog(draftCar, onFinished = {}, onDismiss = {}) } }
+            }
+            awaitTag("finish-checksum-status")
+            onNodeWithTag("draft-finish-name").performTextInput("Named")
+            onNodeWithTag("draft-finish-confirm").assertIsEnabled()
+
+            fixture.controller.useDefinition(definition.id)
+            assertEquals(definition.id, fixture.drafts.draftOf(draftCar)?.definitionId)
+            waitForIdle()
+            awaitTag("finish-checksum-status")
+            onNodeWithTag("draft-finish-confirm").assertIsEnabled()
         }
     }
 

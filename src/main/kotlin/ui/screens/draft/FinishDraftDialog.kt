@@ -74,7 +74,8 @@ fun FinishDraftDialog(
     var checksumReport by remember(openDraft, platformSupportsNative) { mutableStateOf<NativeBinChecksumStatus?>(null) }
     val checkNative = hasNativeChecksums && openDraft != null
 
-    LaunchedEffect(openDraft?.binFile, platformSupportsNative, checksumTick) {
+    // The same keys as what it sets: a draft whose definition changed is checked again, not left unchecked.
+    LaunchedEffect(openDraft, platformSupportsNative, checksumTick) {
         val bin = openDraft?.binFile
         val (supported, report) = if (bin != null) {
             withContext(dispatchers.io) {

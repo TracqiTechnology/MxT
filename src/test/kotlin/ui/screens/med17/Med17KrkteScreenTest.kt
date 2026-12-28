@@ -2,6 +2,7 @@ package ui.screens.med17
 
 import androidx.compose.ui.test.*
 import domain.port.CalibrationMapSlot
+import support.runComposeUiTest
 import ui.screens.dualinjection.Med17InjectorsScreen
 import kotlin.test.Test
 import kotlin.test.assertNotNull

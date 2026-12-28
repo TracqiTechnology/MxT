@@ -338,6 +338,43 @@ class DrivetrainReplayTest : ReplayTestBase() {
     }
 
     @Test
+    fun `Traction without KLDMASRL in the definition offers no Ignition only and still writes MSR off`() {
+        val title = "<title>KLDMASRL</title>"
+        val text = xdf2017.readText(Charsets.ISO_8859_1)
+        assertEquals(2, text.split(title).size, "KLDMASRL must be in the definition exactly once")
+        val withoutCurve = File.createTempFile("no-kldmasrl-", ".xdf").apply {
+            deleteOnExit()
+            writeText(text.replace(title, "<title>UNUSED</title>"), Charsets.ISO_8859_1)
+        }
+        val original = bin.readBytes()
+        LogsCar.install(EcuPlatform.ME7, bin, withoutCurve).use { car ->
+            runReplayUiTest(size = Size(1440f, 1000f), testTimeout = 5.minutes) {
+                showCarApp(FakeFileChooser(), NavigationState())
+                openStep(CalibrationStepId.TRACTION)
+                await("Traction card", "Traction control (ASR)")
+                await("the missing map is named", "KLDMASRL")
+                onNodeWithTag("asr-ON").assertIsDisplayed()
+                assertTrue(
+                    onAllNodesWithTag("asr-IGNITION_ONLY").fetchSemanticsNodes().isEmpty(),
+                    "Ignition only needs KLDMASRL",
+                )
+                click("msr-switch")
+                val write = button("Write CWMSRCAN to Rev. 1")
+                waitUntil("MSR write button", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    onAllNodes(write and isEnabled()).fetchSemanticsNodes().size == 1
+                }
+                onNode(write).performClick()
+                await("MSR written", "Written successfully")
+                val draftCar = DraftCar(car.id, car.fixture.store.carDir(car.id))
+                val written = requireNotNull(car.fixture.drafts.draftOf(draftCar)).binFile.readBytes()
+                // Bit 0 on the stock 0x02; nothing else moves.
+                assertEquals(listOf(0x11585), SweepOracles.nonChecksumChangedOffsets(original, written))
+                assertEquals(0x03, written[0x11585].toInt() and 0xFF)
+            }
+        }
+    }
+
+    @Test
     fun `Traction detects existing ASR Off with gearbox warning and offers manual stall-guard entry`() {
         val offBin = File.createTempFile("asr-off-", ".bin").apply {
             deleteOnExit()

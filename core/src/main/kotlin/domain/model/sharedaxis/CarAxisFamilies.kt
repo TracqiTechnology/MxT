@@ -37,6 +37,8 @@ class CarAxisFamilies {
         /** The definitions that could not be read, or not in full. */
         val unreadable: List<LeftOutDefinition>,
         val joined: Set<TableDefinition>,
+        /** The definitions whose DS1 tables the file cannot judge, with those tables. */
+        val unjudged: List<LeftAsIs> = emptyList(),
     )
 
     private val parsed = ConcurrentHashMap<List<FileStamp>, Result<List<TableDefinition>>>()
@@ -49,6 +51,7 @@ class CarAxisFamilies {
      * definition that cannot be read is named, not thrown. [joined] are the maps in use that [loaded] does not list
      * itself: on a DS1 BIN the switch tables of the library count as in use. [foreign] are the library's switch tables
      * that do not read as DS1 in that BIN. They lie elsewhere in the file they were made for, so they are dropped.
+     * Of those, [unjudged] are too few to say either way: they are dropped too and named as left as they are.
      */
     fun read(
         car: Car,
@@ -56,9 +59,11 @@ class CarAxisFamilies {
         loaded: CarDefinitions = car.definitions,
         joined: Set<TableDefinition> = emptySet(),
         foreign: Set<TableDefinition> = emptySet(),
+        unjudged: Set<TableDefinition> = emptySet(),
     ): Library {
         val others = mutableListOf<DefinitionTables>()
         val unreadable = mutableListOf<LeftOutDefinition>()
+        val unsure = mutableListOf<LeftAsIs>()
         for (entry in otherEntries(car, loaded)) {
             fun leaveOut(reason: String) {
                 unreadable += LeftOutDefinition(entry.id, entry.displayName, reason)
@@ -70,19 +75,24 @@ class CarAxisFamilies {
             }
             parsed.getOrPut(files) { runCatching { definitions(entry.definitions) } }
                 .mapCatching { all ->
-                    val own = all.filterNot { it in foreign }
-                    if (own.size < all.size) leaveOut("its DS1 tables do not read as DS1 in this BIN")
+                    val own = all.filterNot { it in foreign || it in unjudged }
+                    if (all.any { it in foreign && it !in unjudged }) {
+                        leaveOut("its DS1 tables do not read as DS1 in this BIN")
+                    }
+                    val there = all.filter { it in unjudged }
+                    if (there.isNotEmpty()) unsure += LeftAsIs(entry.id, entry.displayName, there)
                     BinParser.parseToList(ByteArrayInputStream(bytes), own)
                 }
                 .fold(
                     onSuccess = { tables ->
-                        if (tables.isEmpty()) leaveOut("it has no maps")
-                        else others += DefinitionTables(entry.id, entry.displayName, tables)
+                        if (tables.isEmpty()) {
+                            if (unsure.none { it.id == entry.id }) leaveOut("it has no maps")
+                        } else others += DefinitionTables(entry.id, entry.displayName, tables)
                     },
                     onFailure = { leaveOut("it could not be read: ${it.message ?: it.javaClass.simpleName}") },
                 )
         }
-        return Library(bytes, others, unreadable, joined)
+        return Library(bytes, others, unreadable, joined, unsure)
     }
 
     /**
@@ -104,6 +114,7 @@ class CarAxisFamilies {
             unreadable = library.unreadable,
             bytes = library.bytes,
             joined = library.joined,
+            unjudged = library.unjudged,
             hasUnlistedCopies = workflow.unlistedCopiesOf ?: { false },
             isIgnition = { workflow.range?.kindOf?.invoke(it) == RangeMapKind.IGNITION },
             refusal = { definition ->

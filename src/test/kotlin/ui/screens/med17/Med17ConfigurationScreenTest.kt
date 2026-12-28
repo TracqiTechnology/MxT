@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import support.runComposeUiTest
 
 /**
  * Compose UI test for the Configuration screen in MED17 mode.

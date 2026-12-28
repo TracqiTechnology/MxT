@@ -14,7 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runComposeUiTest
+import support.runComposeUiTest
 import ui.screens.dualinjection.Med17InjectorsScreen
 import ui.screens.dualinjection.Med17PfiShareScreen
 import java.io.File

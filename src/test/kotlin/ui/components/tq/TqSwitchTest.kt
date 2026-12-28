@@ -27,8 +27,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import ui.theme.TqTheme
 import kotlin.math.abs

@@ -9,7 +9,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.XdfParser
@@ -21,6 +20,7 @@ import replay.ComposeInteractions.editCell
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
+import support.runSkikoComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import java.io.FileInputStream

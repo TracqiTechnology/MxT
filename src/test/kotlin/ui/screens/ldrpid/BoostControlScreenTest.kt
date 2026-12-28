@@ -5,6 +5,8 @@ import androidx.compose.ui.test.*
 import data.logs.ImportResult
 import domain.port.CalibrationMapSlot
 import support.RequiresPrivateTestData
+import support.runComposeUiTest
+import support.runDesktopComposeUiTest
 import ui.components.ChartSeriesKey
 import ui.screens.med17.Med17ScreenTestBase
 import ui.theme.MxTTheme

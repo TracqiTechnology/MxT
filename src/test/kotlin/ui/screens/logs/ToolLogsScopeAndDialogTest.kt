@@ -30,7 +30,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import data.logs.CarLogAnalysisSnapshot
 import data.logs.CarLogListing
@@ -68,6 +67,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.koin.dsl.koinApplication
 import replay.FakeFileChooser
 import support.TestCarFixture
+import support.runDesktopComposeUiTest
 import ui.components.LocalFileChooser
 import ui.theme.MxTTheme
 import java.io.File

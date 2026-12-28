@@ -16,7 +16,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarContext
 import data.project.CarDefinitions
@@ -34,6 +33,8 @@ import org.koin.dsl.module
 import support.GatedDispatchers
 import support.TestCarFixture
 import support.WorkGate
+import support.firstWriteCopy
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test
@@ -54,7 +55,7 @@ class FuelingInjectorsLayoutTest {
         TestCarFixture(root = File(dir, "store"), dispatchers = GatedDispatchers(gate, gateDefault = false)).use { fixture ->
             val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf)
             val parent = requireNotNull(opened.r0Bin)
-            val stage = File(File(fixture.store.carDir(opened.car.id), "draft"), "R1.bin")
+            val stage = firstWriteCopy(fixture.store.carDir(opened.car.id))
             try {
                 runDesktopComposeUiTest(width = 1100, height = 800) {
                     lateinit var vm: FuelingViewModel
@@ -254,7 +255,7 @@ class FuelingInjectorsLayoutTest {
         family: EcuPlatform,
         tables: List<Pair<data.parser.xdf.TableDefinition, Map3d>> = emptyList(),
         width: Int = 1100,
-        block: androidx.compose.ui.test.DesktopComposeUiTest.() -> Unit,
+        block: androidx.compose.ui.test.SkikoComposeUiTest.() -> Unit,
     ) {
         val bin = File(dir, "stock.bin").apply { writeBytes(ByteArray(256)) }
         val cal = FakeCalibrationRepository(CalibrationState(tables = tables, binFile = bin, mapSource = bin))

@@ -59,6 +59,8 @@ internal class WheelsGearsViewModel(
     private var logGeneration: Long = 0L
     private var logJob: Job? = null
     private var pendingPromotion: PendingTyrePromotion? = null
+    /** The write asked for moves AIMVM, so it uses up the two tyres typed for it; any other write leaves them typed. */
+    private var writesTyres: Boolean = true
     private var lastHardwareTyres: Map<String, String> = session.settings.hardware.value.fileTyreByAimvm
     private val _metadataError = MutableStateFlow<String?>(null)
     val metadataError = _metadataError.asStateFlow()
@@ -70,7 +72,7 @@ internal class WheelsGearsViewModel(
                 val next = hw.fileTyreByAimvm
                 if (next != lastHardwareTyres) {
                     lastHardwareTyres = next
-                    if (state.value.outcome == null) edit { it }
+                    replan()
                 }
             }
         }
@@ -127,6 +129,7 @@ internal class WheelsGearsViewModel(
         } else {
             null
         }
+        writesTyres = pendingPromotion != null
         _metadataError.value = null
         write(asked)
     }
@@ -180,8 +183,8 @@ internal class WheelsGearsViewModel(
     }
 
     override fun WheelsGearsEdits.without(written: WheelsGearsEdits) = WheelsGearsEdits(
-        fileTyre = fileTyre.takeIf { it != written.fileTyre },
-        fittedTyre = fittedTyre.takeIf { it != written.fittedTyre },
+        fileTyre = fileTyre.takeIf { !writesTyres || it != written.fileTyre },
+        fittedTyre = fittedTyre.takeIf { !writesTyres || it != written.fittedTyre },
         thresholds = thresholds.filter { written.thresholds[it.key] != it.value },
     )
 
@@ -218,14 +221,14 @@ internal class WheelsGearsViewModel(
             logErrorCount = 0
             unscaledHistoryCount = 0
             logsLoading = false
-            edit { it }
+            replan()
             return
         }
         logsLoading = true
         logErrorCount = 0
         unscaledHistoryCount = 0
         logInputs = emptyList()
-        edit { it }
+        replan()
 
         val aimvmDef = currentAimvmDef
         val openBinLength = currentOpenBin?.length()
@@ -272,7 +275,7 @@ internal class WheelsGearsViewModel(
             logErrorCount = errors
             unscaledHistoryCount = fallbackCount
             logsLoading = false
-            edit { it }
+            replan()
         }
     }
 

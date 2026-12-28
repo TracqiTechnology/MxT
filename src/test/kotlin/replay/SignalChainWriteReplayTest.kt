@@ -36,6 +36,7 @@ import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.vemodel.VeModelScreen
 import ui.screens.vemodel.VeModelViewModel
 import data.project.CarContext
+import data.project.ProjectStore
 import data.project.draft.DraftCar
 import di.MxTKoin
 import domain.port.CalibrationMapSlot
@@ -47,6 +48,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.SIGNAL_CHAIN
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import replay.OptimizerW9Interactions.applyProfile
+import support.firstWriteCopy
 import support.runReplayUiTest
 import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState
@@ -55,6 +57,7 @@ import ui.screens.torquetiming.TorqueTimingPill
 import ui.screens.torquetiming.TorqueTimingScreen
 import ui.screens.torquetiming.TorqueTimingViewModel
 import java.io.File
+import java.io.IOException
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -856,18 +859,27 @@ class SignalChainWriteReplayTest {
             app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
             app.pressBand()
             assertTrue(app.torque.uiState.value.kfmiopState.handoff != null)
-            assertContentEquals(original, open.bytes(), "the prepared BIN still matches the parent")
+            val copy = firstWriteCopy(open.fixture.store.carDir(car.id))
+            assertContentEquals(original, copy.readBytes(), "the prepared BIN still matches the parent")
             // Force publication to fail after the batch is written into the staged BIN.
             val dir = open.binFile.parentFile
-            assertTrue(File(dir, "draft.json.tmp").mkdir())
-            app.ui.onNodeWithTag("write-confirm-yes").performClick()
-            app.ui.waitForIdle()
+            val mover = ProjectStore.atomicMover
+            try {
+                ProjectStore.atomicMover = { from, to ->
+                    if (to == File(dir, "draft.json").toPath()) throw IOException("disk full")
+                    mover(from, to)
+                }
+                app.ui.onNodeWithTag("write-confirm-yes").performClick()
+                app.ui.waitForIdle()
+            } finally {
+                ProjectStore.atomicMover = mover
+            }
 
             val outcome = app.chain.band.value.outcome
-            assertTrue(outcome is BinWriteOutcome.Error && "Could not create the draft" in outcome.message, "$outcome")
+            assertTrue(outcome is BinWriteOutcome.Error && "Could not create the draft: disk full" in outcome.message, "$outcome")
             assertEquals(commits, open.fixture.binWriter.commitCount.value)
             assertEquals(stock.absolutePath, open.fixture.openCar?.workingBin)
-            assertTrue(!File(dir, "draft.json").exists() && !open.binFile.exists())
+            assertTrue(!File(dir, "draft.json").exists() && !open.binFile.exists() && !copy.exists())
             assertContentEquals(original, stock.readBytes())
             assertEquals(null, app.torque.uiState.value.kfmiopState.handoff)
             app.pressBand()

@@ -6,7 +6,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runComposeUiTest
 import data.contract.Me7LogFileContract
 import data.logs.ImportResult
 import data.model.EcuPlatform
@@ -49,6 +48,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import support.TestCarFixture
+import support.runComposeUiTest
 import ui.screens.kfmiop.KfmiopViewModel
 import java.io.File
 import java.time.Instant

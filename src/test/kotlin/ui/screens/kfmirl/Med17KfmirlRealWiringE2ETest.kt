@@ -12,7 +12,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import org.junit.jupiter.api.Tag
 import kotlin.math.abs
@@ -21,6 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import support.PrivateTestData
 import support.RequiresPrivateTestData
+import support.runSkikoComposeUiTest
 
 /**
  * Real-wiring E2E reproduction for the KFMIRL inverse bug on MED17 404E.

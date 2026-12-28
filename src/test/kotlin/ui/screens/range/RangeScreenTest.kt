@@ -31,7 +31,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.AnnotatedString
 import data.model.EcuPlatform
@@ -78,6 +77,7 @@ import org.junit.jupiter.api.Timeout
 import org.koin.dsl.module
 import support.nodeText
 import support.onAllNodesWithTagExists
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import java.time.Instant

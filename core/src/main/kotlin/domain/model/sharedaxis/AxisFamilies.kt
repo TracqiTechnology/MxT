@@ -30,12 +30,24 @@ data class AxisGap(val after: TableDefinition, val address: Int, val byteSize: I
 /** A definition, one map of it or a found copy that adds nothing to a family, and why. A found copy has no [id]. */
 data class LeftOutDefinition(val id: String?, val name: String, val reason: String)
 
+/**
+ * A definition whose DS1 tables the file can neither confirm nor refute, with those of its tables that a write leaves
+ * as they are.
+ */
+data class LeftAsIs(val id: String, val name: String, val tables: List<TableDefinition>) {
+    val count: Int get() = tables.size
+
+    /** The one wording every page uses. */
+    val line: String get() = "$name: $count ${if (count == 1) "table left as it is" else "tables left as they are"}"
+}
+
 /** Every map MxT knows to be stored on one axis. */
 data class AxisFamily(
     val storage: RangeStorageKey,
     val maps: List<AxisFamilyMap>,
     val gaps: List<AxisGap> = emptyList(),
     val leftOut: List<LeftOutDefinition> = emptyList(),
+    val leftAsIs: List<LeftAsIs> = emptyList(),
 ) {
     val mapCount: Int get() = maps.size
 }
@@ -82,6 +94,8 @@ class AxisFamilies(
     val isIgnition: (TableDefinition) -> Boolean = { false },
     /** Why a write would refuse a map that is not in the definition in use, or null when it takes it. */
     private val refusal: (TableDefinition) -> String? = { null },
+    /** The library's DS1 definitions the file cannot judge. Their tables are never decoded or written. */
+    private val unjudged: List<LeftAsIs> = emptyList(),
 ) {
     private val families = ConcurrentHashMap<RangeStorageKey, AxisFamily>()
 
@@ -140,7 +154,13 @@ class AxisFamilies(
         refusedCopies.forEach { (copy, reason) ->
             leftOut += LeftOutDefinition(null, copy.definition.tableName, reason!!)
         }
-        return AxisFamily(key, maps.values + copies.map { it.first }, gaps, leftOut)
+        val written = maps.keys + copies.map { CellStorage(it.first.definition.zAxis) }
+        val leftAsIs = unjudged.mapNotNull { definition ->
+            val there = definition.tables.filter { onAxis(it) && CellStorage(it.zAxis) !in written }
+                .distinctBy { CellStorage(it.zAxis) }
+            if (there.isEmpty()) null else definition.copy(tables = there)
+        }
+        return AxisFamily(key, maps.values + copies.map { it.first }, gaps, leftOut, leftAsIs)
     }
 
     private fun sourceOf(definition: TableDefinition): AxisMapSource {

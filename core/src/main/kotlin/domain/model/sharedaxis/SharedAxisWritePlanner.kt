@@ -8,6 +8,7 @@ import domain.math.map.Map3d
 import domain.model.range.RangeQuantity
 import domain.model.range.RangeStorageKey
 import java.io.File
+import kotlin.math.abs
 
 /**
  * Presentation-ready plan for writing a map whose axes may share binary storage with
@@ -25,6 +26,8 @@ data class SharedAxisWritePlan(
     val gaps: List<AxisGap> = emptyList(),
     /** The maps extended past the old top that hold at the limit of their storage in some cells. */
     val heldAtLimit: () -> List<HeldCells> = { emptyList() },
+    /** The tables on a moved axis that the file cannot judge, by definition. */
+    val leftAsIs: List<LeftAsIs> = emptyList(),
 ) {
     /** This plan with [map] in the place of the resampled copy of it, or beside the others when the axes stay and it was [edited]. */
     fun with(map: Pair<TableDefinition, Map3d>, edited: Boolean): SharedAxisWritePlan = copy(buildBatch = {
@@ -143,6 +146,7 @@ object SharedAxisWritePlanner {
             familyMaps = family.onMoved(impacts),
             gaps = family.gapsOnMoved(impacts),
             heldAtLimit = { heldCells(buildBatch(), listOf(primaryDef), family.tables, along, families) },
+            leftAsIs = family.leftAsIsOn(movedAxes(primaryDef, primaryMap, currentPrimary)),
         )
     }
 
@@ -233,6 +237,24 @@ object SharedAxisWritePlanner {
             familyMaps = family.onMoved(impacts),
             gaps = family.gapsOnMoved(impacts),
             heldAtLimit = { heldCells(buildBatch(), writes.map { it.first }, family.tables, along, families) },
+            leftAsIs = family.leftAsIsOn(
+                writes.flatMapTo(HashSet()) { (definition, map) ->
+                    movedAxes(definition, map, family.tables.find { it.first == definition }?.second)
+                },
+            ),
+        )
+    }
+
+    /** The addresses of the axes [requested] moves from [current], as [SharedAxisQuery.affectedTables] judges it. */
+    private fun movedAxes(definition: TableDefinition, requested: Map3d, current: Map3d?): Set<Int> {
+        fun moved(axis: AxisDefinition?, wanted: Array<Double>, now: Array<Double>?): Int? =
+            axis?.address?.takeIf { address ->
+                address != 0 && wanted.isNotEmpty() &&
+                    (now == null || now.size != wanted.size || now.indices.any { abs(now[it] - wanted[it]) >= 1e-9 })
+            }
+        return setOfNotNull(
+            moved(definition.xAxis, requested.xAxis, current?.xAxis),
+            moved(definition.yAxis, requested.yAxis, current?.yAxis),
         )
     }
 
@@ -252,6 +274,14 @@ object SharedAxisWritePlanner {
             val moved = impacts.mapTo(HashSet()) { it.address }
             return families.filter { it.first.address in moved }.flatMap { it.second.gaps }.distinct()
         }
+
+        /** By axis and not by impact: a table left as it is counts also where no listed map shares the axis. */
+        fun leftAsIsOn(moved: Set<Int>): List<LeftAsIs> =
+            families.filter { it.first.address in moved }.flatMap { it.second.leftAsIs }
+                .groupBy { it.id }
+                .map { (_, same) ->
+                    same.first().copy(tables = same.flatMap { it.tables }.distinctBy { CellStorage(it.zAxis) })
+                }
     }
 
     private fun withFamilies(
