@@ -164,6 +164,7 @@ class CarFlowService(
         }
         val (metadata, run) = if (changedMaps != null && !inputs.waitingForLogs) withContext(session.dispatchers.io) {
             val listing = logLibrary.listCarCached(car)
+            if (listing.unread.isNotEmpty()) return@withContext null to null
             val metadata = CarCardMetadata.read(car, draftState, listing)
             val run = if (draft != null) inputs.map(KFLDRL)?.let {
                 inputs.boostRevision(inputs.boostRevisionReader(it))
@@ -238,10 +239,7 @@ class CarFlowService(
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (refusal: IllegalArgumentException) {
-        logger.log(Level.FINE, "Calibration proposal was refused for ${probe.stop}", refusal)
-        false
-    } catch (refusal: IllegalStateException) {
+    } catch (refusal: RuntimeException) {
         logger.log(Level.FINE, "Calibration proposal was refused for ${probe.stop}", refusal)
         false
     } catch (failure: java.io.IOException) {

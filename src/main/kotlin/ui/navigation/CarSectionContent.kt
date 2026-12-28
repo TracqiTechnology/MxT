@@ -5,10 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import data.project.Car
 import data.project.draft.DraftCar
@@ -41,10 +41,11 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
     val koin = LocalMxTKoin.current
     val history = remember(koin) { koin.getOrNull<CarFlowHistory>() }
     LaunchedEffect(scope, history, car.id) {
-        val service = scope?.getOrNull<CarFlowService>() ?: return@LaunchedEffect
+        if (scope == null || history == null) return@LaunchedEffect
         withFrameNanos { }
+        val service = scope.getOrNull<CarFlowService>() ?: return@LaunchedEffect
         service.start()
-        service.state.collect { history?.record(car.id, it) }
+        service.state.collect { history.record(car.id, it) }
     }
 
     val wsState by rememberProjectWorkspace().state.collectAsState()

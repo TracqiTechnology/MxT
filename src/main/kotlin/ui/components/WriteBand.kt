@@ -100,10 +100,10 @@ data class WriteBandAction(val label: String, val onClick: () -> Unit, val enabl
  * button when it fits there, and otherwise a row of its own above everything else, which a band
  * pinned to the bottom grows into.
  *
- * Whenever [reason] is non-blank or [target] is [WriteTarget.Refused], [options] are omitted, the
- * a refused write stays disabled while left-side [controls] remain usable. [idle] keeps an
- * informational reason when the page has no proposal. A car's closing action can use the
- * empty slot. An [alwaysWrite] action keeps its own button. [closingOverride] is for a held run.
+ * A displayed [reason] replaces [options]. A refused write stays disabled while left-side
+ * [controls] remain usable. Use [writeRefused] when the page displays its refusal separately.
+ * [idle] keeps an informational reason when the page has no proposal. A car's closing action can
+ * use the empty slot. An [alwaysWrite] action keeps its own button. [closingOverride] is for a held run.
  * At narrow viewports (e.g. 1100 px) clusters wrap onto separate rows before the primary write
  * button can be cut or ellipsized.
  */
@@ -131,7 +131,7 @@ fun WriteBand(
     val colors = TqTheme.colors
     val targetReason = reason?.takeIf { it.isNotBlank() } ?: (target as? WriteTarget.Refused)?.reason
     val (writeClick, copying) = rememberFirstWriteClick(target, onWrite)
-    val canWrite = enabled && targetReason == null && target.isWritable && !copying
+    val canWrite = enabled && !writeRefused && targetReason == null && target.isWritable && !copying
     val suggestedClosing = closingOverride ?: LocalCarFlow.current.closing
     val refused = !idle && targetReason != null && closingOverride == null &&
         (reason?.isNotBlank() == true || enabled || suggestedClosing !is CarFlowClosing.ImportLogs)
@@ -244,17 +244,17 @@ private fun rememberClosingBandAction(
             var busy by remember(car.id, closing) { mutableStateOf(false) }
             var messages by remember(car.id, closing) { mutableStateOf(emptyList<String>()) }
             val action = WriteBandAction("Import logs into $label…", import@{
-                val live = projects.openCar.value?.takeIf { it.id == car.id } ?: return@import
-                if (drafts.stateOf(draftCar) != DraftState.None ||
-                    (!specificRun && live.latestRevision?.number != closing.revision) ||
-                    live.revisions.none { it.number == closing.revision }
-                ) return@import
+                if (projects.openCar.value?.id != car.id) return@import
                 val files = chooser.openMultiple("Import logs into $label")
                 if (files.isEmpty()) return@import
                 busy = true
                 scope.launch {
                     try {
                         messages = withContext(io) {
+                            val live = projects.openCar.value?.takeIf { it.id == car.id } ?: return@withContext emptyList()
+                            if (live.revisions.none { it.number == closing.revision }) return@withContext emptyList()
+                            if (!specificRun && (drafts.stateOf(draftCar) != DraftState.None ||
+                                    live.latestRevision?.number != closing.revision)) return@withContext emptyList()
                             if (logs != null && logs.car.id == live.id) {
                                 importInto(logs, closing.revision, files, library)
                             } else library.import(live, closing.revision, files)
@@ -263,7 +263,7 @@ private fun rememberClosingBandAction(
                         busy = false
                     }
                 }
-            }, enabled = !busy)
+            }, enabled = !busy && (!specificRun || logs?.car?.id == car.id))
             ClosingBandAction(action, messages)
         }
     }

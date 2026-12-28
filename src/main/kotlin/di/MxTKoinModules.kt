@@ -369,6 +369,7 @@ fun mxTStoreAppModule(
                         referenceRevision = selection?.referenceRevision,
                         sameFuelRevisions = selection?.sameFuelRevisions.orEmpty(),
                         pending = selection != null && (selection.readingFiles || selection.pendingRevisions > 0),
+                        availableRevisions = selection?.available.orEmpty().filterValues { it.isNotEmpty() }.keys,
                     )
                 },
                 scanLogs = reader,

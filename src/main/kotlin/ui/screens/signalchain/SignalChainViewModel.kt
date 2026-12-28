@@ -3,20 +3,15 @@ package ui.screens.signalchain
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
-import domain.model.optimizer.FileTargetLookup
 import domain.model.optimizer.KfurlSelection
 import domain.model.optimizer.KfurlSolver
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.SignalChain
-import domain.model.simulator.plant.EcuCalibrationSnapshot
-import domain.model.simulator.plant.PlantLogLoader
-import domain.model.simulator.plant.detectDs1MapSwitchLabel
 import domain.port.CalibrationMapSlot
 import domain.port.OptimizerSettings
 import domain.session.CarSession
+import domain.session.analyzeSignalChain
 import data.project.draft.WriteTarget
-import ecu.api.EcuModule
-import ecu.api.EcuOptimizerAdapter
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
 import kotlinx.coroutines.CancellationException
@@ -279,7 +274,14 @@ class SignalChainViewModel(
             )
             problem = parsed.fatalError ?: parsed.warning
             if (parsed.fatalError == null) {
-                val result = withContext(session.dispatchers.default) { analysis(inputs, parsed) }
+                val result = withContext(session.dispatchers.default) {
+                    val profiles = session.workspace.state.value.let { it.defaultProfiles + it.userProfiles }
+                    analyzeSignalChain(
+                        module, inputs.tables, inputs.logs.files, inputs.settings, inputs.hack5120,
+                        inputs.directInjectorFlowCcMin, inputs.profileName, profiles,
+                        session.calibration.selectedMapAssignments(), parsed, ::find, session.binWriter,
+                    )
+                }
                 kfmiop = result?.let { handoff(inputs, it) }
                 outcome = result?.let {
                     SignalChain.build(it, inputs.platform, mapLabels(inputs.platform), _uiState.value.kfurlDefinedTwice)
@@ -311,85 +313,6 @@ class SignalChainViewModel(
         )
     }
 
-    private fun analysis(
-        inputs: Inputs,
-        parsed: ecu.api.EcuLogAdapter.ParsedOptimizerLogs,
-    ): OptimizerCalculator.OptimizerResult? {
-        val module = EcuModules.forPlatform(inputs.platform)
-        val kfurl = KfurlSolver.selectKfurl(inputs.tables, find(CalibrationMapSlot.KFURL)).table
-        val hack5120 = inputs.hack5120 || parsed.normalizedFrom5120
-        val normalized = module.mapCatalog.normalizeOptimizerMaps(
-            mapList = inputs.tables,
-            kfldimxPair = find(CalibrationMapSlot.KFLDIMX),
-            kfurlPair = kfurl,
-            kfldrq0Pair = null,
-            kfldrq1Pair = null,
-            kfldrq2Pair = null,
-            hack5120 = hack5120,
-            autoDetect5120FromBin = false,
-            preferExplicitPairs = true,
-            kfldrlPair = find(CalibrationMapSlot.KFLDRL),
-        )
-        val kfmiop = find(CalibrationMapSlot.KFMIOP)
-        val kfmirl = find(CalibrationMapSlot.KFMIRL)
-        val targets = FileTargetLookup.of(inputs.platform, inputs.tables) { tables ->
-            val mapSwitch = mapSwitchOf(module, inputs.platform, inputs.logs.files, tables, hack5120)
-            val profiles = session.workspace.state.value.let { it.defaultProfiles + it.userProfiles }
-            EcuCalibrationSnapshot.fromMapList(
-                mapList = tables,
-                platform = inputs.platform,
-                label = "file",
-                profile = profiles.firstOrNull { it.name == inputs.profileName }
-                    ?: EcuCalibrationSnapshot.defaultProfileFor(inputs.platform),
-                hack5120 = hack5120,
-                selectedMaps = session.calibration.selectedMapAssignments(),
-                ds1MapSwitchLabel = mapSwitch,
-            )
-        }
-        return module.optimizer.analyze(
-            EcuOptimizerAdapter.AnalysisRequest(
-                values = parsed.me7FormatValues,
-                rawMed17Values = parsed.rawMed17Values,
-                kfldrlMap = null,
-                kfldimxMap = null,
-                kfpbrkMap = find(CalibrationMapSlot.KFPBRK)?.second,
-                kfmiopMap = kfmiop?.second,
-                kfmiopDefinition = kfmiop?.first,
-                kfmirlMap = kfmirl?.second,
-                kfmirlDefinition = kfmirl?.first,
-                kfurl = normalized.normalizeKfurlScalar(
-                    inputs.settings.kfurl, kfurl?.second?.zAxis?.firstOrNull()?.firstOrNull()
-                ),
-                kfurlMap = normalized.kfurlForAnalysis,
-                toleranceMbar = inputs.settings.mapToleranceMbar,
-                minThrottleAngle = inputs.settings.minThrottleAngle,
-                logSummaries = parsed.logSummaries,
-                kfmiopMaxEncodable = kfmiop?.first?.let { session.binWriter.encodableRange(it.zAxis)?.endInclusive },
-                directInjectorFlowCcMin = inputs.directInjectorFlowCcMin,
-                allTables = inputs.tables,
-                targetAt = targets,
-            )
-        )?.copy(boostChannel = parsed.boostChannel)
-    }
-}
-
-/**
- * The DS1 slot the selected logs ran, as Simulate finds it and under its conditions; its own start, Gasoline 0, where
- * the file has no switched maps or the logs name no slot.
- */
-private fun mapSwitchOf(
-    module: EcuModule,
-    platform: EcuPlatform,
-    files: List<File>,
-    tables: List<Pair<TableDefinition, Map3d>>,
-    hack5120: Boolean,
-): String {
-    val start = "Gasoline 0"
-    if (!module.writeTargetPolicy.supportsMapSwitching || !module.mapCatalog.hasActiveMapSwitchCalibration(tables)) {
-        return start
-    }
-    val samples = files.map { PlantLogLoader.loadFiles(listOf(it), platform, hack5120Fallback = hack5120) }
-    return if (samples.all { it.isEmpty() }) start else detectDs1MapSwitchLabel(samples, start)
 }
 
 /** The map names a family uses: MED17's KFMIOP and KFMIRL are KFLMIOP and KFLMIRL. */

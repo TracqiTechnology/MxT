@@ -27,6 +27,7 @@ data class FlowLogs(
     val referenceRevision: Int? = null,
     val sameFuelRevisions: Set<Int> = emptySet(),
     val pending: Boolean = false,
+    val availableRevisions: Set<Int> = emptySet(),
 )
 
 fun interface FlowLogSelection {
@@ -51,6 +52,7 @@ class StepInputs internal constructor(
     private val logSelection: FlowLogSelection,
 ) {
     private val selections = mutableMapOf<String, FlowLogs>()
+    internal val boostReaders = mutableMapOf<FlowTable, BoostRevisionReader>()
     val tables: List<FlowTable> get() = calibration.tables
     internal val waitingForLogs: Boolean get() = selections.values.any { it.pending }
 

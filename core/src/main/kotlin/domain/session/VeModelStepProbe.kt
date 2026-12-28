@@ -21,7 +21,7 @@ internal fun veModelProbe() = StepProbe(
     prepare = ::prepareVe,
 )
 
-private fun prepareVe(inputs: StepInputs): StepProposal? {
+internal fun prepareVe(inputs: StepInputs): StepProposal? {
     val url = KfurlSolver.selectKfurl(inputs.tables, inputs.map(KFURL)).table ?: return null
     val prgSelection = KfprgSolver.selectKfprg(inputs.tables, inputs.map(KFPRG))
     val prg = prgSelection.table

@@ -18,6 +18,7 @@ import domain.port.ClosedLoopFilterSettings
 import domain.port.ClosedLoopLogOutcome
 import domain.session.CarSession
 import domain.session.calculateClosedLoopMaf
+import domain.session.mafCurveDiffers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -530,6 +531,9 @@ class ClosedLoopViewModel(
     fun clearSuccessWriteOutcome() {
         _uiState.update { if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it }
     }
+
+    fun hasChangeToWrite(state: ClosedLoopUiState): Boolean =
+        mafCurveDiffers(session.binWriter, state.nativeMlhfm, state.effectiveMlhfm)
 
     fun writeMlhfmToDraft(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome? {
         val state = _uiState.value

@@ -16,7 +16,6 @@ import domain.model.ldrpid.FixedDutyMeasurements.LogProvenance
 import domain.model.ldrpid.FixedDutyRevision
 import domain.model.ldrpid.FixedDutyRun
 import domain.model.ldrpid.FixedDutySweep
-import domain.model.ldrpid.OverboostCut
 import domain.model.pidgains.OscillationRun
 import domain.model.me7.Hack5120Mode
 import domain.model.ldrpid.KfldimxAxisConflict
@@ -36,6 +35,9 @@ import domain.port.ProjectWorkspaceState
 import domain.port.WorkspaceOpenDraft
 import domain.port.CalibrationMapSlot
 import domain.session.BoostRevisionReader
+import domain.session.boostRunCutScale
+import domain.session.boostRunCutAxisScale
+import domain.session.calculateBoostRunCut
 import domain.session.restoreBoostOrientation
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
@@ -737,26 +739,10 @@ class LdrpidViewModel(
 
     private fun runCut(state: LdrpidUiState, duty: Int): FixedDutyRun.CutChange? {
         val context = state.fixedDuty ?: return null
-        val current = context.current.cut ?: return null
-        val original = context.originals?.cut ?: return null
-        val curve = state.proposal?.sweepCurve ?: return null
-        val scale = context.pressureHpaPerUnit
-        if (!context.cutHpaPerUnit.isFinite()) {
-            error("Refusing to write '${current.symbol}'. Unknown pressure scale.")
-        }
-        val axis = current.table.first.zAxis
-        return OverboostCut.forRun(
-            duty, curve.measuredOverAmbient(scale, runsOnly = true), curve.counts(runsOnly = true),
-            state.tracking.map { row -> row.copy(requested = row.requested?.times(scale)) }, state.sweep,
-            original.table.second, current.table.second, context.cutHpaPerUnit
-        ) { value ->
-            val stored = session.binWriter.storedValue(axis, value)
-            if (stored >= value) stored
-            else {
-                val slope = Hack5120Mode.linearSlope(axis) ?: error("Refusing to write '${current.symbol}'. Unknown pressure scale.")
-                session.binWriter.storedValue(axis, value + slope / 2.0 + 1e-8)
-            }
-        }
+        return calculateBoostRunCut(
+            duty, context.current, context.originals, state.proposal?.sweepCurve, state.tracking, state.sweep,
+            context.pressureHpaPerUnit, context.cutHpaPerUnit, session.binWriter,
+        )
     }
 
     fun previewRunCut(state: LdrpidUiState, duty: Int): FixedDutyRun.CutChange? =
@@ -1213,36 +1199,8 @@ class LdrpidViewModel(
             val parent = draft?.parent ?: source.parents[number]
             val snapshot = FixedDutyRevision.Snapshot(number ?: 0, parent, maps)
             val history = historyReader.resolve(snapshot, draft != null)
-            val cut = maps.cut?.table
-            val cutScale = when (cut?.first?.zAxis?.unit?.lowercase(Locale.ROOT)) {
-                "psi" -> 68.9476
-                "bar" -> 1000.0
-                "kpa" -> 10.0
-                else -> if (!source.hack5120) 1.0 else when (val s = Hack5120Mode.linearSlope(cut?.first?.zAxis)) {
-                    null -> Double.NaN
-                    else -> when {
-                        kotlin.math.abs(s - 5.0) <= 0.1 -> 2.0
-                        kotlin.math.abs(s - 10.0) <= 0.1 -> 1.0
-                        else -> Double.NaN
-                    }
-                }
-            }
-            val cutPressureAxis = if (cut?.first?.xAxis?.unit.equals("rpm", ignoreCase = true)) {
-                cut?.first?.yAxis
-            } else cut?.first?.xAxis
-            val cutAxisScale = when (cutPressureAxis?.unit?.lowercase(Locale.ROOT)) {
-                "psi" -> 68.9476
-                "bar" -> 1000.0
-                "kpa" -> 10.0
-                else -> if (!source.hack5120) 1.0 else when (val s = Hack5120Mode.linearSlope(cutPressureAxis)) {
-                    null -> null
-                    else -> when {
-                        kotlin.math.abs(s - 10.0) <= 0.1 -> 2.0
-                        kotlin.math.abs(s - 20.0) <= 0.1 -> 1.0
-                        else -> null
-                    }
-                }
-            }
+            val cutScale = boostRunCutScale(maps, source.hack5120)
+            val cutAxisScale = boostRunCutAxisScale(maps, source.hack5120)
             val checkedLogRevisions = logRevisions.filter { it != UNASSIGNED_REVISION }.toSet()
             val runLogRevisions = checkedLogRevisions.filterTo(mutableSetOf()) { historyReader.isRunRevision(it) }
             return FixedDutyContext(

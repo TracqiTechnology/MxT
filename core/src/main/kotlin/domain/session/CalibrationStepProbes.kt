@@ -42,8 +42,9 @@ internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepPr
     add(ownership(TORQUE_TIMING, "KFZWOP", listOf(KFZWOP), "KFZWOP2", "KFZW_UM"))
     add(ownership(TORQUE_TIMING, "KFZW", listOf(KFZW), "KFZW2"))
     add(knockProbe())
+    add(ownership(TORQUE_TIMING, "Torque Monitor", emptyList(), "KFMI_UM", "KFMIZUFIL", "KFMIZUOF", "KFZW_UM"))
     add(ownership(TORQUE_TIMING, "Pedal", emptyList(), "KFPED", "KFPEDR", "KFPEDL"))
-    add(ownership(SIGNAL_CHAIN, null, listOf(KFURL, KFPRG, KFPBRK, KFLDRL, KFLDIMX)))
+    add(signalChainProbe())
     add(StepProbe(FlowStop(BOOST_REQUEST), { inputs ->
         listOf(Me7MapSpec.LDRXN, Me7MapSpec.LDRXNZK, Me7MapSpec.KFLDHBN).mapNotNull {
             Me7ProtectionMaps.resolve(inputs.tables, it, inputs.workspace.openCarHack5120)?.first
@@ -51,13 +52,15 @@ internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepPr
     }))
     add(throttleHandoffProbe())
     add(boostLinearizationProbe())
+    add(ownership(BOOST_CONTROL, "KFLDRL", listOf(KFLDRL)))
+    add(ownership(BOOST_CONTROL, "KFLDIMX", listOf(KFLDIMX)))
     add(ownership(BOOST_CONTROL, "KFDPVDPU", emptyList(), "KFDPVDPU"))
     add(ownership(BOOST_CONTROL, "KFLDRL low lift", emptyList(), "KFLDRLAVS"))
     add(ownership(BOOST_CONTROL, "KFDLULS", emptyList(), "KFDLULS"))
     add(ownership(BOOST_CONTROL, "Protection", emptyList(), "KLDLUL", "KFTVLDREW"))
     add(pidGainProbe())
     add(ownership(BOOST_CONTROL, "Faults", emptyList(), "KFDLULS", "KLDLUL"))
-    add(ownership(INTAKE_TEMP, null, emptyList(), "KFTARX", "KFZWWLRL", "KFZWWLRL2"))
+    add(ownership(INTAKE_TEMP, null, listOf(KFLDRL), "KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA"))
     workflow.range?.let { add(rangeProbe(it)) }
 }
 

@@ -200,7 +200,7 @@ fun OpenLoopScreen(
                     what = "MLHFM",
                     target = writeTarget,
                     onWrite = { vm.writeFromMlhfmTab(writeTarget) },
-                    enabled = state.binLoaded && state.hasMap && state.effectiveMlhfm != null,
+                    enabled = state.binLoaded && state.hasMap && vm.hasChangeToWrite(state),
                     reason = bandReason ?: state.writeRefusal,
                     status = state.mlhfmWriteOutcome.toWriteStatus(),
                     modifier = Modifier.testTag("ol-write-band"),

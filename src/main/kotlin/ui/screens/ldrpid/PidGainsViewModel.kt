@@ -1,6 +1,5 @@
 package ui.screens.ldrpid
 
-
 import data.contract.Me7LogFileContract.Header
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget

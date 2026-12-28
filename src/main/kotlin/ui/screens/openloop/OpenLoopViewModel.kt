@@ -26,6 +26,7 @@ import domain.port.CalibrationState
 import domain.port.OpenLoopFilterSettings
 import domain.session.CarSession
 import domain.session.calculateOpenLoopMaf
+import domain.session.mafCurveDiffers
 import domain.session.mafPullFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -719,6 +720,9 @@ class OpenLoopViewModel(
             if (it.correctionWriteOutcome is BinWriteOutcome.Success) it.copy(correctionWriteOutcome = null) else it
         }
     }
+
+    fun hasChangeToWrite(state: OpenLoopUiState): Boolean =
+        mafCurveDiffers(session.binWriter, state.nativeMlhfm, state.effectiveMlhfm)
 
     /** Write MLHFM from the MLHFM tab (`editedMlhfm`, else `fitMlhfm` if non-empty, else `correctedMlhfm`). */
     fun writeFromMlhfmTab(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome {

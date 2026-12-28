@@ -16,7 +16,9 @@ import androidx.compose.ui.test.onRoot
 import data.logs.ImportResult
 import data.model.EcuPlatform
 import data.parser.a2l.A2lParser
+import data.project.CarContext
 import data.project.draft.Draft
+import di.MxTKoin
 import di.rememberLdrpidViewModel
 import di.rememberPidGainsViewModel
 import domain.math.map.Map3d
@@ -25,6 +27,10 @@ import domain.model.pidgains.SteadyGainMaps
 import domain.model.pidgains.SteadyGains
 import domain.port.BinWriteOutcome
 import domain.port.CarLogLibraryRepository.ToolLogChoice
+import domain.session.CarFlowService
+import domain.session.FlowStop
+import domain.session.StepStatus
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.BOOST_CONTROL
 import ecu.registry.EcuModules
 import support.DraftTestCar
 import support.PrivateTestData
@@ -118,6 +124,18 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             }
             assertTrue(pidVm.uiState.value.isFixedDutyBlocked, "Rev. 1 holds a 0 % run")
             assertFalse(pidVm.uiState.value.canOfferSteadyTick, "Held 0 % run must block the oscillation tick (point 5)")
+            val (scope, _) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(requireNotNull(fixture.openCar)))
+            try {
+                val flow = scope.get<CarFlowService>()
+                flow.start()
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { flow.state.value.settled }
+                assertEquals(
+                    StepStatus.NONE, flow.state.value.stops[FlowStop(BOOST_CONTROL, "PID gains")],
+                    "The scan must withhold the amber PID dot until it can use the page's sweep P/D calculation (#498)",
+                )
+            } finally {
+                scope.close()
+            }
 
             // Restore closed-loop KFLDRL into Rev. 2 (keeping Rev. 1's baseline log selected).
             runOnIdle {

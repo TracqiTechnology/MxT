@@ -47,12 +47,14 @@ data class CarCardMetadata private constructor(
             val latest = car.latestRevision?.number
             val waiting = latest?.takeIf { revision ->
                 draft == DraftState.None && logs.byRevision[revision].isNullOrEmpty() &&
-                    logs.unread.none { it.parentFile.parentFile?.name == "R$revision" }
+                    logs.unread.none { it.parentFile?.parentFile?.name == "R$revision" }
             }
             val known = logs.byRevision.values.flatten()
             val files = buildList {
                 car.workingBin?.let { add(File(it)) }
                 (draft as? DraftState.Open)?.draft?.binFile?.let(::add)
+                val sources = car.definitions
+                listOfNotNull(sources.xdf, sources.kp, sources.a2l, sources.winOlsCsv).mapTo(this, ::File)
                 addAll(known.map { it.file })
                 addAll(logs.unread)
             }.associate { it.absolutePath to FileStamp(it.length(), it.lastModified()) }

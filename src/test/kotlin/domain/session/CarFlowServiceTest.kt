@@ -1,5 +1,6 @@
 package domain.session
 
+import data.logs.ImportResult
 import data.project.CarContext
 import data.project.draft.DraftCar
 import di.MxTKoin
@@ -10,26 +11,80 @@ import domain.port.CalibrationMapSlot.KFURL
 import domain.port.CalibrationMapSlot.KRKTE
 import domain.port.CalibrationMapSlot.WDKUGDN
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.ALPHA_N
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.CLOSED_LOOP
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.INJECTORS
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import replay.ClosedOpenLoopW8
 import support.RealWiringTestBase.Companion.ME7_BIN
 import support.RealWiringTestBase.Companion.ME7_PROFILE
 import support.RealWiringTestBase.Companion.ME7_XDF
 import support.TestCarFixture
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import ui.screens.wdkugdn.WdkugdnViewModel
 
 class CarFlowServiceTest {
+    @Test
+    fun `reading the car's stored logs leaves the live page log readers and both axis transfers intact`() = withCar { fixture ->
+        val car = assertNotNull(fixture.openCar)
+        val onFile = File(ClosedOpenLoopW8.ME7_LOG)
+        val liveLog = File(ClosedOpenLoopW8.ME7_LOG_2)
+        val wideband = File(ClosedOpenLoopW8.AFR_LOG)
+        assertIs<ImportResult.Imported>(fixture.logLibrary.import(car, 0, listOf(onFile)).single())
+        assertIs<ImportResult.Imported>(fixture.logLibrary.import(car, 0, listOf(wideband)).single())
+        val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))
+        try {
+            val bin = assertNotNull(session.calibration.state.value.binFile)
+            val before = bin.readBytes()
+            val commit = session.binWriter.commitCount.value
+            val axes = session.sharedAxes
+            val x = arrayOf(25.0, 100.0, 180.0)
+            val y = arrayOf(1800.0, 3800.0, 6000.0)
+            axes.setKfmiopEditedXAxis(x)
+            axes.setKfmiopEditedYAxis(y)
+            val transfer = Map3d(x, y, Array(y.size) { Array(x.size) { 42.0 } })
+            axes.exportLdrpidKfldrl(transfer)
+            axes.exportLdrpidKfldimx(transfer)
+            runBlocking {
+                session.logs.loadClosedLoopFiles(listOf(liveLog), "Live Closed Loop")
+                session.logs.loadOpenLoopFiles(listOf(File(ClosedOpenLoopW8.OPEN_LOG)))
+                session.logs.loadWidebandFiles(listOf(wideband))
+                session.logs.loadKfvpdksdFiles(listOf(File("example/me7/logs/me7/me7logger.csv")), "Live Throttle")
+            }
+            val closed = session.logs.closedLoopLogs.value.also { assertTrue(it.isNotEmpty()) }
+            val open = session.logs.openLoopLogs.value.also { assertTrue(it.isNotEmpty()) }
+            val afr = session.logs.widebandLogs.value.also { assertTrue(it.isNotEmpty()) }
+            val throttle = assertNotNull(session.logs.kfvpdksdLogs.value).also { assertTrue(it.isNotEmpty()) }
+
+            val service = scope.get<CarFlowService>()
+            service.start()
+            assertEquals(StepStatus.READY, service.state.firstValue { it.settled }.status(CLOSED_LOOP))
+            assertContentEquals(before, bin.readBytes())
+            assertEquals(commit, session.binWriter.commitCount.value)
+            assertContentEquals(x, axes.kfmiopEditedXAxis.firstValue())
+            assertContentEquals(y, axes.kfmiopEditedYAxis.firstValue())
+            assertEquals(transfer, axes.peekLdrpidKfldrl())
+            assertEquals(transfer, axes.peekLdrpidKfldimx())
+            assertEquals(closed, session.logs.closedLoopLogs.value)
+            assertEquals(open, session.logs.openLoopLogs.value)
+            assertEquals(afr, session.logs.widebandLogs.value)
+            assertEquals(throttle, session.logs.kfvpdksdLogs.value)
+        } finally {
+            scope.close()
+        }
+    }
+
     @Test
     fun `scan offers KRKTE only until its stored value matches the result and never writes itself`() = withCar { fixture ->
         val car = assertNotNull(fixture.openCar)
@@ -173,6 +228,47 @@ class CarFlowServiceTest {
             }
         } finally {
             if (!scope.closed) scope.close()
+        }
+    }
+
+    @Test
+    fun `a setting change recomputes only the stop that reads that setting`() = withCar { fixture ->
+        val car = assertNotNull(fixture.openCar)
+        val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))
+        val changed = CompletableDeferred<Unit>()
+        val firstCount = AtomicInteger()
+        val secondCount = AtomicInteger()
+        val slot: (StepInputs) -> List<data.parser.xdf.TableDefinition> = { listOfNotNull(it.map(KRKTE)?.first) }
+        val probes = listOf(
+            StepProbe(FlowStop(INJECTORS, "KRKTE"), slot, prepare = {
+                val cc = session.settings.hardware.value.injectorCcMin
+                StepProposal(listOf(cc)) {
+                    firstCount.incrementAndGet()
+                    if (cc == 540.0) changed.complete(Unit)
+                    null
+                }
+            }),
+            StepProbe(FlowStop(INJECTORS, "Injector Scaling"), slot, prepare = {
+                StepProposal(emptyList()) {
+                    secondCount.incrementAndGet()
+                    null
+                }
+            }),
+        )
+        val service = CarFlowService(
+            session, fixture.controller, fixture.drafts, fixture.logLibrary,
+            FlowLogSelection { _, _ -> FlowLogs(emptyList()) }, session.logs, probes,
+        )
+        try {
+            service.start()
+            service.state.firstValue { it.settled }
+            fixture.settings.updateHardware { it.copy(injectorCcMin = 540.0) }
+            runBlocking { withTimeout(30_000) { changed.await() } }
+            service.state.firstValue { it.settled }
+            assertEquals(2, firstCount.get())
+            assertEquals(1, secondCount.get())
+        } finally {
+            scope.close()
         }
     }
 

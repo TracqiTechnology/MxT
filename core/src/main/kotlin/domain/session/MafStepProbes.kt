@@ -13,6 +13,7 @@ import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import domain.port.CalibrationMapSlot.MLHFM
 import domain.port.ClosedLoopFilterSettings
 import domain.port.ClosedLoopLogOutcome
+import domain.port.BinWriteGateway
 import domain.port.OpenLoopFilterSettings
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.CLOSED_LOOP
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.OPEN_LOOP
@@ -20,6 +21,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+
+fun mafCurveDiffers(writer: BinWriteGateway, native: FlowTable?, assumed: Map3d?): Boolean {
+    val (definition, current) = native ?: return false
+    val curve = assumed ?: return false
+    return changesStoredCells(writer, definition, current, MlhfmCurve.forWrite(curve, current))
+}
 
 fun calculateClosedLoopMaf(
     table: Map3d,
