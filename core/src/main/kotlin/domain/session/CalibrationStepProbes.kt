@@ -62,6 +62,9 @@ internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepPr
     add(ownership(BOOST_CONTROL, "Faults", emptyList(), "KFDLULS", "KLDLUL"))
     add(ownership(INTAKE_TEMP, null, listOf(KFLDRL), "KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA"))
     workflow.range?.let { add(rangeProbe(it)) }
+    workflow.settingsPages.forEach { page ->
+        add(ownership(page.step, null, emptyList(), *page.names.toTypedArray()))
+    }
 }
 
 private fun krkteProbe(view: String) = StepProbe(

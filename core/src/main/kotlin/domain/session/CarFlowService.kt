@@ -145,12 +145,17 @@ class CarFlowService(
             for (step in group.steps) {
                 if (!workflow.offersStep(step, inputs.tables)) continue
                 val probes = probesByStep[step].orEmpty()
+                val settingsPage = workflow.settingsPages.firstOrNull { it.step == step }
                 if (probes.isEmpty()) stops[FlowStop(step)] = StepStatus.NONE
                 for (probe in probes) {
                     currentCoroutineContext().ensureActive()
                     if (!probe.offered(inputs)) continue
                     val maps = probe.maps(inputs)
-                    val done = maps.any { it.tableName in changedMaps.orEmpty() }
+                    val done = if (settingsPage == null) {
+                        maps.any { it.tableName in changedMaps.orEmpty() }
+                    } else {
+                        changedMaps.orEmpty().any { it.startsWith("${settingsPage.title}: ") }
+                    }
                     val canOffer = !workflow.isQuiet(probe.stop) ||
                         (probe.stop.step == CalibrationStepId.ALPHA_N && veChanged)
                     val ready = changedMaps != null && target !is WriteTarget.Refused &&
@@ -260,7 +265,8 @@ class CarFlowService(
 }
 
 internal fun EcuWorkflowDescriptor.isQuiet(stop: FlowStop): Boolean =
-    stop.step in quietStops && (quietStops[stop.step].orEmpty().isEmpty() || stop.view in quietStops[stop.step].orEmpty())
+    quietStops[stop.step]?.let { it.isEmpty() || stop.view in it } == true ||
+        settingsPages.any { it.step == stop.step && it.quiet }
 
 /** The parts of a saved car that can change the calibration or the tool log selection. */
 fun Car.flowIdentity(): List<Any?> = listOf(
