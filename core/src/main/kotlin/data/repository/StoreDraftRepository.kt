@@ -12,6 +12,7 @@ import data.project.draft.changedMaps
 import domain.model.med17.Med17Checksum
 import domain.port.BinWriteGateway
 import domain.port.DraftRepository
+import ecu.api.EcuWorkflowDescriptor.SettingsPage
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import java.time.LocalDate
@@ -23,6 +24,8 @@ class StoreDraftRepository(
     private val draftService: DraftService,
     private val logStore: RevisionLogStore,
     private val binWriteGatewayProvider: () -> BinWriteGateway = { createStoreBinWriteGateway(draftService) },
+    /** The settings pages of the car with this id, so that each is one entry in its draft's changes. */
+    private val pagesFor: (String) -> List<SettingsPage> = { emptyList() },
 ) : DraftRepository {
 
     override val car: StateFlow<DraftCar?> get() = draftService.car
@@ -52,7 +55,7 @@ class StoreDraftRepository(
         val draft = draftService.draftOf(car) ?: return null
         val parent = draftService.revision(car, draft.parent) ?: return null
         return try {
-            changedMaps(parent.binFile.readBytes(), draft.binFile.readBytes(), definitions)
+            changedMaps(parent.binFile.readBytes(), draft.binFile.readBytes(), definitions, pagesFor(car.id))
         } catch (_: java.io.IOException) {
             null
         }

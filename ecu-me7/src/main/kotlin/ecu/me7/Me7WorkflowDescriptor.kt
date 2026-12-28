@@ -7,6 +7,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.api.EcuWorkflowDescriptor.EcuFileSource
+import ecu.api.EcuWorkflowDescriptor.SettingsPage
 import ecu.api.EcuWorkflowDescriptor.ToolsWorkflowId
 import ecu.shared.StandardWorkflowCopy
 
@@ -87,7 +88,48 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
                 CalibrationStepId.BOOST_CONTROL,
                 CalibrationStepId.INTAKE_TEMP
             )
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.ENGINE_SPEED,
+            listOf(CalibrationStepId.REV_LIMIT, CalibrationStepId.IDLE)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.DRIVETRAIN,
+            listOf(
+                CalibrationStepId.SPEED_LIMIT,
+                CalibrationStepId.WHEELS_GEARS,
+                CalibrationStepId.TRACTION,
+            )
         )
+    )
+
+    override val quietStops: Map<CalibrationStepId, Set<String>> = mapOf(
+        CalibrationStepId.INJECTORS to setOf("FKKVS"),
+        CalibrationStepId.ALPHA_N to emptySet(),
+        CalibrationStepId.TORQUE_TIMING to setOf("Pedal"),
+        CalibrationStepId.BOOST_CONTROL to setOf("Faults"),
+        CalibrationStepId.INTAKE_TEMP to emptySet(),
+        CalibrationStepId.OPEN_LOOP to setOf("Lambda Target"),
+    )
+
+    override val settingsPages: List<SettingsPage> = listOf(
+        SettingsPage(
+            CalibrationStepId.REV_LIMIT, "Rev limit",
+            listOf(
+                "NMAX", "NMAXOG", "DNMAXH", "NMAXF", "VNMX", "ITNMXH", "TNMXH", "TMOTNMX", "CWNMAXMD",
+                "KFTSRL", "FTOMN",
+            )
+        ),
+        SettingsPage(CalibrationStepId.IDLE, "Idle speed", listOf("NLLM", "NFSM")),
+        SettingsPage(CalibrationStepId.SPEED_LIMIT, "Speed limit", listOf("VMAXNB")),
+        SettingsPage(
+            CalibrationStepId.WHEELS_GEARS, "Wheels & gears",
+            listOf("AIMVM", "CWGGVFZG") + (1..6).flatMap { listOf("NVQUOT${it}O", "NVQUOT${it}U") }
+        ),
+        SettingsPage(
+            CalibrationStepId.TRACTION, "Traction",
+            listOf("CWMSRCAN", "KLDMASRL", "NASNOTKL", "NWPMBBR", "VWPMBBR")
+        ),
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
@@ -119,6 +161,11 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.THROTTLE_HANDOFF -> "#kfvpdksd-throttle-transition"
         CalibrationStepId.BOOST_CONTROL -> "#ldrpid-feed-forward-pid"
         CalibrationStepId.INTAKE_TEMP -> "#intake-temp"
+        CalibrationStepId.REV_LIMIT -> "#rev-limit"
+        CalibrationStepId.IDLE -> "#idle"
+        CalibrationStepId.SPEED_LIMIT -> "#speed-limit"
+        CalibrationStepId.WHEELS_GEARS -> "#wheels--gears"
+        CalibrationStepId.TRACTION -> "#traction"
         else -> ""
     }
 

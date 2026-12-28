@@ -92,7 +92,7 @@ class OpenLoopLayoutAndStatesTest {
                 onNodeWithText("bad.csv lacks lamsbg_w", substring = true).assertExists()
                 onNodeWithTag("write-target-reason").assertDoesNotExist()
                 onNodeWithTag("ol-fit-mlhfm").assertIsNotEnabled()
-                onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).assertDoesNotExist()
             }
         }
     }

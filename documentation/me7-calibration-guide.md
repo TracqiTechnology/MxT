@@ -38,7 +38,7 @@ Every write asks first and names the map and the revision it will change:
 
 <img src="/documentation/images/dialogs/write_confirmation.png" alt="The confirmation MxT shows before it writes KFMIOP to draft Rev. 1" width="800">
 
-When the draft is ready, choose **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to flash. You do not need a second editor to apply a result.
+An amber dot on a rail item, step or view marks a result ready to write. A lime dot marks a map changed in the open draft. When all pending writes are complete, an idle write band offers **Finish Rev. 1**. Then choose **Export Rev. 1…** in its row on **Revisions** to flash. An idle band offers **Import logs into Rev. 1…** once the finished revision is ready for its first log. You do not need a second editor to apply a result.
 
 **New car** takes a BIN, which decides the workflow and finds the definition beside it; a car can also be made without one and given a BIN later with **Import BIN**. If a draft's BIN is deleted or damaged outside MxT, the draft bar offers **Discard draft…**, which removes that draft only; finished revisions stay.
 
@@ -145,6 +145,17 @@ By the groups and steps of the car's rail.
 14. Throttle Handoff: [KFVPDKSD (Throttle Transition)](#kfvpdksd-throttle-transition)
 15. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
 16. [Intake Temp](#intake-temp)
+
+**Engine Speed**
+
+17. [Rev Limit](#rev-limit)
+18. [Idle](#idle)
+
+**Drivetrain**
+
+19. [Speed Limit](#speed-limit)
+20. [Wheels & Gears](#wheels--gears)
+21. [Traction](#traction)
 
 ---
 
@@ -492,10 +503,12 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 - KFURL is always the open file's. Without one there is no fit and no line on the chart
 - VE Model keeps its own choice of logs, apart from Signal Chain's
 - KFPRG is fitted to what is left after KFURL's shape over engine speed, and KFPBRK to what is left after the KFURL and KFPRG the write holds, so one write does not correct the same error twice. When boost tracks `pssol_w` within 30 mbar, only the matching samples correct KFPBRK and each map row within 2% of the file stays as it is. With no matching samples or no `pssol_w`, every sample is used and the whole map stays as it is if all corrections are within 2%
-- Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. A hand edit can still be written
+- Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. Hand edits appear in amber, the table counts them, and **Reset** restores the calculation. Editing a written map makes it available for another write
 - A fit needs 20 usable samples
 - MxT normalizes each log using its barometric pressure and uses the revision's scale when the samples are inconclusive.
 - When KFURL has stock and 5120 views at the same address, MxT uses the BIN's corresponding view. For different KFURL maps, choose the map in Setup.
+
+<img src="/documentation/images/ve_model_kfurl.png" alt="VE Model showing the calculated KFURL beside the original and the write band for the changed maps" width="800">
 
 ---
 
@@ -578,7 +591,7 @@ The stock 0002 holds 50.2 % at 6000 rpm: that map was tuned empirically, and MxT
 * Open **Air Model → Alpha-N** with the car's logs imported (full-throttle pulls that carry `nmot`, `wdkba` and the cam angle column set in Setup → Log Headers, `wnwsrm_w` by default)
 * If the definitions hold KFURL or KFPRG twice, choose the one this car uses
 * Where the definition has no KFURL, KFPRG, KUMSRL or KFWDKMSN, the file's WDKUGDN is shown read-only and nothing is calculated
-* The file's WDKUGDN stands beside the calculated one; ringed cells differ from the file. The calculated table can be edited or pasted over, and **Reset** puts the calculation back
+* The file's WDKUGDN stands beside the calculated one. Ringed cells differ from the file. Typing or pasting over the calculation marks the edited cells in amber and adds them to the **by hand** count. **Reset** puts the calculation back
 * Read the sources the page names (KLAF, KUMSRL, cam angles), then **Write WDKUGDN to Rev. 1**
 
 **KFMSNWDK and KFWDKMSN.** The same page shows the throttle flow map and its inverse, each only when the definition has it. Both are read-only: MxT has no calculator for the pair, and writing one without recomputing the other would leave the throttle model and the throttle command disagreeing.
@@ -1252,6 +1265,8 @@ Both maps are written into the draft together from the band: **Write 2 maps to R
 
 **PID gains** suggests **LDRQ0DY**, **KFLDRQ2**, and (opt-in) steady-state gains **LDRQ0S** and **LDRQ1ST** beside the map in the file. **LDRQ1DY** is shown with the file's values only because the Funktionsrahmen gives no numeric formula for it, and it is never written by this view.
 
+Hand edits in the selected dynamic gain turn amber. The count above the table tracks that map's edits. **Reset** restores its suggestion, and typing after a write makes the changed gain available to write again.
+
 - With a **0 % baseline** run in the sweep, **LDRQ0DY** is `100 % / emax` (`emax` = mean full-load requested boost minus mean 0 %-duty base boost over the shared rpm rows, in % per 100 hPa). **KFLDRQ2** is capped at `0` below 2500 rpm and outside 100–500 hPa of deviation, and at `0.6 × LDRQ0DY` otherwise. Suggestions only lower a cell (`min(file, calculated)`); cells already lower or zero are left unchanged.
 - Without a 0 % baseline, **LDRQ0DY** shows **No 0 % baseline** with **Open Measured**, and **KFLDRQ2** keeps the existing log-based optimizer suggestion.
 - **Steady-state gains** (tick in the write band, available when a 0 % baseline exists and the definition carries `LDRQ0S`, `LDRQ1ST`, and `UMDYLDR`, and not blocked by a fixed-duty run) runs the Ziegler-Nichols oscillation test: it writes `LDRQ1ST = 0`, `LDRQ0S` to the gain you enter, and `UMDYLDR` to its largest encodable value in one atomic draft batch.
@@ -1261,6 +1276,8 @@ Both maps are written into the draft together from the band: **Write 2 maps to R
 One practical tip: at RPM ranges where the turbo can't produce enough boost to crack the wastegates, request 95% duty cycle. There's no reason to be conservative when you're below the wastegate cracking pressure — you want the turbo spooling as hard as possible.
 
 ---
+
+<a id="load-and-boost-in-cold-air"></a>
 
 ### Intake Temp
 
@@ -1315,11 +1332,12 @@ The maps that follow, each with its own view of what is in the file beside what 
 3. If the drivetrain cannot take LDRXN's own peak at every engine speed, open **Options** and enter a **Peak load**. The
    header always shows the one in use.
 4. On **Load**, compare **Logged load** with **Load to ask for (editable)**, or switch to **Limits** to inspect what
-   holds each cold cell. Type another load into any cell you want to change; the four map panels follow immediately and
-   **Reset** brings the proposal back.
+   holds each cold cell. Type a load into any cell to pin it. Pinned cells appear in amber and the table counts them as
+   **by hand**. The map panels follow the new loads. **Reset** clears the pins and restores the proposal.
 5. Scroll through the four separate map panels (**KFTARX**, **LDIATA**, **FWFTBRTA**, **KFLDRL**). Each panel shows the
-   file's original table beside its editable, paste-able calculated table (with changed cells ringed) and keeps its own
-   write band. If **FWFTBRTA** has changed cells, write **FWFTBRTA** first so **KFTARX** recalculates against it; then
+   file's original table beside its editable calculated table and keeps its own write band. Ringed cells differ from
+   the file. Cells you edit or paste over are amber and included in the **by hand** count. **Reset** restores that table's
+   calculated values. If **FWFTBRTA** has changed cells, write **FWFTBRTA** first so **KFTARX** recalculates against it; then
    write each remaining map panel you want to apply to the active draft revision.
 6. Open **Simulate**, set **IAT (°C)** to the cold day and look for the note about the throttle closing.
 7. Flash it, log the first cold pulls and check knock before a hard one.
@@ -1329,6 +1347,109 @@ The maps that follow, each with its own view of what is in the file beside what 
 KFTARX's engine speeds must be the ones the ECU uses. The 2017 551M XDFs, `8D0907551M-20190711-kfldhbn16.xdf` and the 2019
 KP point KFTARX, KFLDHBN and 18 other maps at another map's axis. MxT reads and writes them on the ECU's own one. A
 definition that points KFTARX anywhere else gets no proposal.
+
+---
+
+## Engine Speed
+
+Both pages show what the file holds and write only the constants you change, in one batch, to the draft. A constant your
+definition does not have is named on the page and on **Setup**, and the rest stays available. No log is needed.
+
+### Rev Limit
+
+<img src="/documentation/images/me7-settings/rev-limit.png" alt="Rev Limit: the limit, how it cuts and the overspeed fault beside launch control, with the write band naming the constants that change" width="800">
+
+| Row | Constants | What it does |
+|---|---|---|
+| Rev limit | `NMAX`, `NMAXOG` | Both are set to the speed you type, unless launch control is on |
+| Cut by | `KFTSRL`, `FTOMN` | **Torque** is the ECU's own limiter. **Ignition** removes the dwell at the limit |
+| Fuel cut above the limit | `DNMAXH` | Where the limiter takes away all the cylinders |
+| Overspeed fault at | `NMAXF` | The speed stored as an over-rev fault. A limit within 300 rpm of it moves it up |
+
+**Launch control** is two limits and a speed. Below **Released above** (`VNMX`), 1.25 km/h when you switch it on, the
+engine is held at **Launch at** (`NMAX`). That holds for any standstill, in gear or not. Above that speed the rev limit
+(`NMAXOG`) applies. Switching it on also sets the timer (`TNMXH`) to the longest it can hold, the re-arm time
+(`ITNMXH`) to 0 and the coolant threshold (`TMOTNMX`) to its lowest, so it works on a cold engine. The timer counts
+while you are moving and above the launch speed: after 10:55 of that, the limit ramps down to the launch speed and
+stays there until the revs drop below it. Switching launch control off makes the two limits equal again and leaves the
+rest as it is. A definition without `NMAXOG` cannot have launch control: the bundled 2019 KP alone does not have it.
+
+**Cut by Ignition** moves the last two engine speeds of the dwell map `KFTSRL` to 40 rpm below the limit and to the
+limit. The row below the limit gets the dwell the map had at that speed, the row at the limit gets none, and the minimum
+dwell `FTOMN` is set to 0. The torque limiter stays 100 rpm higher as a backstop. You can type any cell of the map, and
+a cut you have already written is undone by choosing **Torque**: the map and `FTOMN` come back from the newest earlier
+revision that had dwell there.
+
+<img src="/documentation/images/me7-settings/rev-limit-ignition.png" alt="Rev Limit with Cut by Ignition: the dwell map with a row without dwell at the limit and the warning beside the write" width="800">
+
+> **Unburnt fuel reaches the exhaust** while the ignition cut holds the engine. That is hard on catalysts and turbos.
+>
+> The ECU looks dwell up in `KFTSRL` and keeps a zero through its corrections; only the floor `FTOMN` would lift it,
+> which is why both are zero. It does not look there on overrun or in some throttle and load faults, and other paths to
+> the coil exist. That no spark follows has been reported for the M-box and has not been checked on a car with this tool.
+> Later coil drivers may behave differently. There is no anti-lag and no no-lift shift.
+
+### Idle
+
+<img src="/documentation/images/me7-settings/idle.png" alt="Idle: the out-of-gear and in-gear idle speeds by coolant temperature in one table" width="800">
+
+`NLLM` is the idle speed out of gear and `NFSM` in gear, by coolant temperature. **Raise both by** adds the same rpm to
+every cell you have not typed. The temperature axis is shared with other maps and is never edited. The second set of
+curves (`NLL2M`, `NFS2M`), which the ECU takes under a diagnostic condition, is left as it is.
+
+With a WinOLS CSV and no XDF the temperatures read 48 °C too high, because the export leaves out the sensor's offset.
+
+---
+
+## Drivetrain
+
+The three Drivetrain pages read what the file holds and write only the constants or curves you change, in one batch, to
+the draft. A constant missing from your definition is named on the page and on **Setup** while the rest stays usable.
+Only **Wheels & Gears** reads logs.
+
+### Speed Limit
+
+<img src="/documentation/images/drivetrain/speed-limit.png" alt="Speed Limit: Speed limiter switch and Limit field in km/h with the write band showing VMAXNB" width="800">
+
+`VMAXNB` is the normal road-speed limiter. Switching **Speed limiter** off hides **Limit** and writes the highest
+encodable value (`VMAXNB` at its maximum count); only that maximum count reads **Off**, and any lower value reads
+**On**. Thermal and ride-height speed limits (`VMAXTM`, `VMAXTOL`, `VMAXNIV`, `VMAXPNG`) are left alone.
+
+### Wheels & Gears
+
+<img src="/documentation/images/drivetrain/wheels-gears.png" alt="Wheels & Gears: tyre sizes, rolling circumference, speed pulses per metre and road-speed source beside the six gear-detection threshold bands" width="800">
+
+**Wheels** scales `AIMVM` (speed pulses per metre) by the ratio of the rolling circumference the file was calibrated for
+(**File is set for**) to the tyre **On the car**. Because the file does not record a tyre size, MxT stores the size you
+enter with the car, keyed by the file's stored `AIMVM` value, and promotes the fitted size after a matching `AIMVM`
+write. **Road speed** reads `CWGGVFZG` (read-only): when the ECU takes road speed over CAN from the cluster or ABS, the
+page shows `CAN · AIMVM has no effect`.
+
+**Gear detection** calibrates the twelve manual-gearbox `rpm / (km/h)` thresholds (`NVQUOT1O`/`1U` through
+`NVQUOT6O`/`6U`). Steady-state rows are taken from the car's ME7 logs (`vfzg_w`, `vfil_w`, or `vfzg` against engine
+speed, ignoring `gangi` because it depends on these bands) and scaled on pulse-speed cars when `AIMVM` differs between a
+log's revision and the planned write. When any detected gear sits outside its file band, adjacent logged pairs are set
+around their geometric mean with ±3 % overlap, and the outer edges (`NVQUOT1O`, `NVQUOT6U`) extend only when crossed.
+You can type any threshold directly and use **Reset** to return to the calculated bands. Only the `20170411` M-box XDF
+includes `NVQUOT1O`–`NVQUOT6U`; definitions without them show **Open Setup** on the Gears panel while leaving **Wheels**
+usable.
+
+### Traction
+
+<img src="/documentation/images/drivetrain/traction.png" alt="Traction: Traction control (ASR), Engine drag control (MSR) and Left-foot braking switches with the write band showing CWMSRCAN" width="800">
+
+| Control | Constants | What it does |
+|---|---|---|
+| Traction control (ASR) | `CWMSRCAN` bit 2, `KLDMASRL`, `NASNOTKL` | **Ignition only** sets bit 2 and tops `KLDMASRL` so ASR acts through ignition rather than closing the throttle. **On** clears bit 2 and restores `KLDMASRL` (and `NASNOTKL` if the file was already set to Off) |
+| Engine drag control (MSR) | `CWMSRCAN` bit 0 | Switching **Off** sets bit 0 to disable MSR. Bit 1 and unrelated codeword bits stay as the file has them |
+| Left-foot braking | `NWPMBBR`, `VWPMBBR` | Switching **On** tops the engine-speed and road-speed brake-override thresholds so throttle is not cut while braking (effect depends on the ECU's `SY_PBRPW` configuration) |
+
+**ASR Off is not offered.** Raising `NASNOTKL` to its full-scale count would exceed its documented 2550 rpm ceiling and
+also blocks gearbox shift torque-reduction requests. If an open file already has `NASNOTKL` above 2550 rpm, the page
+detects **Off**, warns about lost gearbox shift torque reduction, and lets you restore back to **On** or **Ignition
+only**. Turning ASR back on or switching left-foot braking off restores topped curves or thresholds from the newest
+compatible earlier revision that still has valid values; if none exists, the band names what is missing and opens fields
+to enter values by hand (with `NASNOTKL` capped at 2550 rpm).
 
 ---
 

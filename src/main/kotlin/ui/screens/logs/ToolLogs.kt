@@ -301,6 +301,7 @@ enum class LogTool(
     FKKVS("fkkvs", LogConsumer.FKKVS),
     KFZW("kfzw", LogConsumer.KFZW_KNOCK, scope = LogScope.ON_THE_CAR),
     INTAKE_TEMP("intake-temp", LogConsumer.INTAKE_TEMP, scope = LogScope.AGREEING_REVISIONS),
+    GEARS("gears", LogConsumer.GEARS, scope = LogScope.EVERY_REVISION),
     RANGE("range", LogConsumer.PLSOL, scope = LogScope.EVERY_REVISION),
     SIMULATOR("simulator", LogConsumer.SIMULATOR),
     PID_GAINS("pid-gains", LogConsumer.LDRPID, scope = LogScope.ON_THE_CAR, oneScale = true);
@@ -360,6 +361,7 @@ enum class LogTool(
         FKKVS -> CalibrationStepId.INJECTORS
         KFZW -> CalibrationStepId.TORQUE_TIMING
         INTAKE_TEMP -> CalibrationStepId.INTAKE_TEMP
+        GEARS -> CalibrationStepId.WHEELS_GEARS
         RANGE -> CalibrationStepId.RANGE
         SIMULATOR -> null
     }

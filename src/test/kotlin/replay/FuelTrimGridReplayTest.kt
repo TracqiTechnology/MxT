@@ -179,7 +179,7 @@ class FuelTrimGridReplayTest {
 
                 // ── Nothing is left to write; "Undo keep" brings (5,5) back, once, at stock * f ──
                 awaitTag("fuel-trim-no-cells", 120_000) { it == "Nothing to write" }
-                onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+                onNode(fuelTrimWriteButton()).assertDoesNotExist()
                 selectGridCell(5, 5)
                 onNodeWithTag("fuel-trim-unkeep").performScrollTo().performClick()
                 waitForIdle()
@@ -240,7 +240,7 @@ class FuelTrimGridReplayTest {
                     assertEquals("No change", textOfTag("fuel-trim-inspector-change"))
                     // Nothing to write: the draft is R0's map and no cell is to change.
                     awaitTag("fuel-trim-no-cells", 60_000) { it == "Nothing to write" }
-                    onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+                    onNode(fuelTrimWriteButton()).assertDoesNotExist()
                 }
                 assertTrue(stock.contentEquals(open.bytes()), "no write was made")
             }

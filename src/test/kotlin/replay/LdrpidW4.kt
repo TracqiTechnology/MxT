@@ -140,7 +140,7 @@ object LdrpidW4 {
     const val HPA_PER_PSI = 68.9476
 
     const val CLEARED = "Load log data to generate maps."
-    const val NOTHING_TO_WRITE = "Write failed: no RPM row of these logs can be linearized. A row needs at least " +
+    const val NOTHING_TO_WRITE = "no RPM row of these logs can be linearized. A row needs at least " +
         "two measured duty cells, with boost rising from each to the next."
     const val NOT_RISING_NOTE = "Kept from the BIN, boost does not rise with duty in the logs (two rising duty cells needed)"
     const val NO_DATA_NOTE = "Kept from the BIN, no log data"

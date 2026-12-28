@@ -16,11 +16,13 @@ import androidx.compose.ui.test.performScrollTo
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import ui.components.ChartSeriesKey
+import ui.components.MapCellTypedKey
 import replay.ComposeInteractions.editCell
 import replay.RevisionLogsInteractions.importOnTool
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -91,6 +93,18 @@ class IntakeTempReplayTest : ProjectReplayTest() {
 
             // Edit: over the limit is warned about, Reset takes it back, and what stays is what KFTARX gets.
             view("Load")
+            type(5000, 2, "120")
+            waitUntil("cold cells follow the mild pin", timeoutMillis = WAIT_MS) {
+                abs(shown("iat-target", 6, 0) - 129.3) < 0.051 && exists("iat-by-hand")
+            }
+            assertEquals("1 by hand", text("iat-by-hand"))
+            assertEquals(true, onNodeWithTag("iat-target-cell-6-2").fetchSemanticsNode().config.getOrNull(MapCellTypedKey))
+            assertNull(onNodeWithTag("iat-target-cell-6-0").fetchSemanticsNode().config.getOrNull(MapCellTypedKey))
+            assertNull(onNodeWithTag("iat-target-cell-6-1").fetchSemanticsNode().config.getOrNull(MapCellTypedKey))
+            click("iat-reset")
+            waitUntil("Reset clears the pin", timeoutMillis = WAIT_MS) {
+                !exists("iat-by-hand") && abs(shown("iat-target", 6, 0) - 145.25) < 0.1 && offered("KFTARX")
+            }
             type(5000, 0, "150")
             waitUntil("150 % is over the limit", timeoutMillis = WAIT_MS) { exists("iat-over-limit") }
             assertEquals("5000 rpm, -20 °C (-4 °F): 150.0 % is over its limit of 145.2 % (same boost).", text("iat-over-limit"))
@@ -109,6 +123,14 @@ class IntakeTempReplayTest : ProjectReplayTest() {
             assertEquals(1.0353, factor(now, 5000, 1), 5e-4)
             assertEquals(145.808 / 143.511, factor(now, 2000, 0), 5e-4)
             assertOnly(bytes, now, kftarx)
+            val firstWrite = now
+            assertTrue(!offered("KFTARX"), "the first load write is settled")
+            type(5000, 0, "141")
+            write("KFTARX")
+            now = draft.readBytes()
+            assertOnly(firstWrite, now, kftarx)
+            assertEquals(141.0 / 135.003, factor(now, 5000, 0), 6e-5)
+            assertEquals(141.0 / 135.003, shown("iat-KFTARX-original", 6, 0), 1e-4)
             click("iat-options-toggle")
             typeInto("iat-peak", "137")
             view("Load")

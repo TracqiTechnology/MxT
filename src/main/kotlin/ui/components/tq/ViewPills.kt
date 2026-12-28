@@ -18,6 +18,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -28,14 +29,24 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import ui.theme.TqTheme
 
 /** Optional step/view status dot: [NONE] omits the dot, [READY] draws 6 dp amber, [DONE] draws 6 dp lime. */
 enum class TqStepStatus { NONE, READY, DONE }
 
+internal val LocalViewStepStatus = compositionLocalOf<(String) -> TqStepStatus> { { TqStepStatus.NONE } }
+
+internal fun Modifier.stepStatusSemantics(status: TqStepStatus): Modifier = when (status) {
+    TqStepStatus.NONE -> this
+    TqStepStatus.READY -> semantics { stateDescription = "Ready to write" }
+    TqStepStatus.DONE -> semantics { stateDescription = "Written" }
+}
+
 @Composable
-internal fun StepStatusDot(status: TqStepStatus, modifier: Modifier = Modifier) {
+fun StepStatusDot(status: TqStepStatus, modifier: Modifier = Modifier) {
     when (status) {
         TqStepStatus.NONE -> Unit
         TqStepStatus.READY -> StatusDot(StatusKind.Warn, modifier = modifier, size = 6.dp)
@@ -50,7 +61,7 @@ private const val PillDisabledAlpha = 0.45f
  * targets (`Role.Tab` inside `selectableGroup()`). Active pill uses violet 16 % fill and `text` label;
  * inactive uses `text2` lifting to `text` on hover. Pass [dividerBefore] to draw a 1 dp × 18 dp vertical
  * divider between view groups, [status] for an optional 6 dp decorative status dot, and [trailing] for
- * an optional badge (e.g. BETA tag).
+ * an optional badge.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -61,12 +72,13 @@ fun <T> TqViewPills(
     modifier: Modifier = Modifier,
     label: (T) -> String = { it.toString() },
     dividerBefore: ((T) -> Boolean)? = null,
-    status: (T) -> TqStepStatus = { TqStepStatus.NONE },
+    status: ((T) -> TqStepStatus)? = null,
     trailing: (@Composable (T) -> Unit)? = null,
     enabled: (T) -> Boolean = { true },
     optionTag: ((T) -> String)? = null,
 ) {
     val colors = TqTheme.colors
+    val statusForLabel = LocalViewStepStatus.current
     FlowRow(
         modifier = modifier.selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -84,6 +96,8 @@ fun <T> TqViewPills(
                 )
             }
             key(view) {
+                val viewLabel = label(view)
+                val viewStatus = status?.invoke(view) ?: statusForLabel(viewLabel)
                 val isSelected = view == selected
                 val isEnabled = enabled(view)
                 val interactionSource = remember { MutableInteractionSource() }
@@ -106,6 +120,7 @@ fun <T> TqViewPills(
 
                 Row(
                     modifier = (if (optionTag != null) Modifier.testTag(optionTag(view)) else Modifier)
+                        .stepStatusSemantics(viewStatus)
                         .height(44.dp)
                         .then(if (isEnabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                         .selectable(
@@ -125,13 +140,13 @@ fun <T> TqViewPills(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = label(view),
+                        text = viewLabel,
                         style = TqTheme.typography.labelMedium,
                         color = textColor,
                         maxLines = 1,
                     )
                     trailing?.invoke(view)
-                    StepStatusDot(status(view))
+                    StepStatusDot(viewStatus)
                 }
             }
         }

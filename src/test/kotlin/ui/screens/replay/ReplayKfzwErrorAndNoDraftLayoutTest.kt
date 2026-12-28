@@ -152,7 +152,7 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
         runDesktopComposeUiTest(width = width, height = height) {
             setFixtureContent { MxTTheme(darkTheme = darkTheme) { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) } }
             waitForIdle()
-            val rowBefore = writeRowHeight()
+            pageWriteButton().assertDoesNotExist()
             val car = fixture.openCar!!
             fixture.controller.setWorkingBin(fixture.store.revisionBin(car.id, 0))
             // Changing the BIN drops the DS1 setup; the user's setup is applied again.
@@ -161,7 +161,7 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
             waitForIdle()
             mainClock.advanceTimeBy(500)
             waitForIdle()
-            assertReasonReadable(rowBefore, writeRowHeight(), "switch-maps write row ${width}x$height dark=$darkTheme")
+            assertReasonReadable(normalRowPx, writeRowHeight(), "switch-maps write row ${width}x$height dark=$darkTheme")
         }
     }
 

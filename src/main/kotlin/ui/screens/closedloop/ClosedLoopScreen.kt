@@ -180,7 +180,9 @@ fun ClosedLoopScreen(
                     what = "MLHFM",
                     target = writeTarget,
                     onWrite = { pendingWriteTarget = writeTarget },
-                    enabled = state.canWrite && state.effectiveMlhfm != null,
+                    enabled = state.canWrite && vm.hasChangeToWrite(state),
+                    pending = state.rereadPending || ((state.curveChoice == CurveChoice.LOG || state.startingMlhfm == null) &&
+                        (state.loadProgress != null || state.correcting || toolLogs?.readingFiles == true)),
                     reason = bandReason ?: state.writeRefusal,
                     status = state.writeOutcome.toWriteStatus(),
                     modifier = Modifier.testTag("cl-write-band"),

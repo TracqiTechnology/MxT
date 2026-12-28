@@ -9,6 +9,7 @@ import data.parser.xdf.XdfParser
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.model.sharedaxis.AxisFamilies
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
 import ecu.registry.EcuModules
@@ -43,8 +44,8 @@ class RangeCorpusProofTest {
             knownDefinitionsProvider = { definitions },
         )
 
-        fun tables(): List<Pair<TableDefinition, Map3d>> =
-            FileInputStream(bin).use { BinParser.parseToList(it, definitions) }
+        fun tables(of: List<TableDefinition> = definitions): List<Pair<TableDefinition, Map3d>> =
+            FileInputStream(bin).use { BinParser.parseToList(it, of) }
 
         fun calibration() = CalibrationState(tables = tables(), tableDefinitions = definitions, binFile = bin)
     }
@@ -181,6 +182,43 @@ class RangeCorpusProofTest {
     @Test
     fun `stretching every axis of 404H keeps what the maps said below the old top`() = proveWrite("404H", dnwa())
 
+    @Test
+    fun `two maps of 404H hold at what they store when the lambda target axis goes past them`() {
+        for (top in listOf(320.0, 400.0)) {
+            val corpus = dnwa()
+            val listed = corpus.calibration()
+            val before = listed.copy(
+                axisFamilies = AxisFamilies(
+                    inUse = listed.tables,
+                    bytes = corpus.bin.readBytes(),
+                    hasUnlistedCopies = module.workflow.unlistedCopiesOf!!,
+                ),
+            )
+            val axis = RangeAxes.find(spec, before.definitionsInBin, before.tables, before.axisFamilies)
+                .single { it.spec.id == "lambda-target-load" }
+            val storage = axis.storages.single()
+            val table = storage.owner.first.tableName
+            val row = RangeRow.propose(storage.breakpoints, top, storage.axis, table, maps(storage)).getOrThrow().row
+
+            val plan = RangeWritePlanner.plan(
+                listOf(axis), mapOf(axis.id to mapOf(storage.key to row)), before, corpus.gateway,
+            )
+
+            assertNull(plan.refusal, "to $top")
+            assertEquals(2, plan.heldAtLimit.size, "to $top: ${plan.heldAtLimit.map { it.definition.tableName }}")
+            assertEquals(BinWriteOutcome.Success, corpus.gateway.writeBatchToDraft(plan.batch))
+            val after = corpus.tables().associate { it.first.zAxis.address to it.second }
+            for (held in plan.heldAtLimit) {
+                val z = held.definition.zAxis
+                val bounds = storable(corpus, z)
+                val atLimit = after.getValue(z.address).zAxis.sumOf { cells ->
+                    cells.count { it == bounds.start || it == bounds.endInclusive }
+                }
+                assertTrue(held.cells > 0 && atLimit >= held.cells, "to $top ${held.definition.tableName}")
+            }
+        }
+    }
+
     private fun bytesOf(axis: AxisDefinition): IntRange {
         val element = axis.sizeBits / 8 + maxOf(0, axis.minorStrideBits / 8)
         val rows = if (axis.rowCount > 0) axis.rowCount else 1
@@ -209,10 +247,36 @@ class RangeCorpusProofTest {
         return (points + points.zipWithNext { a, b -> (a + b) / 2 }).sorted()
     }
 
+    /**
+     * [linear], and past the old top along load on the line through the last two breakpoints that differ, an ignition
+     * map no lower than -13.5 or its own lowest value.
+     */
+    private fun extended(xs: List<Double>, ys: List<Double>, x: Double, load: Boolean, ignition: Boolean): Double {
+        if (x <= xs.last() || !load) return linear(xs, ys, x)
+        val before = (xs.lastIndex - 1 downTo 0).firstOrNull { xs[it] < xs.last() } ?: return ys.last()
+        val value = ys.last() + (ys.last() - ys[before]) / (xs.last() - xs[before]) * (x - xs.last())
+        return if (ignition) maxOf(value, minOf(-13.5, ys.min())) else value
+    }
+
+    /** The lowest and highest value a 8 or 16 bit cell of [z] stores. */
+    private fun storable(corpus: Corpus, z: AxisDefinition): ClosedFloatingPointRange<Double> {
+        val half = 1L shl (z.sizeBits - 1)
+        val (low, high) = if (z.isSigned) -half to half - 1 else 0L to 2 * half - 1
+        val ends = listOf(low, high).map { corpus.gateway.decodeRaw(z, it) }
+        return ends.min()..ends.max()
+    }
+
     private fun proveWrite(name: String, corpus: Corpus) {
-        val before = corpus.calibration()
+        val listed = corpus.calibration()
+        val before = listed.copy(
+            axisFamilies = AxisFamilies(
+                inUse = listed.tables,
+                bytes = corpus.bin.readBytes(),
+                hasUnlistedCopies = module.workflow.unlistedCopiesOf!!,
+            ),
+        )
         val beforeBytes = corpus.bin.readBytes()
-        val axes = RangeAxes.find(spec, before.definitionsInBin, before.tables)
+        val axes = RangeAxes.find(spec, before.definitionsInBin, before.tables, before.axisFamilies)
         val logged = module.logs.summarizeKfmiopEnvelope(
             listOf(PrivateTestData.resource("logs/2025-01-21_16.24.32_log(1).csv")), null,
         )!!
@@ -237,10 +301,15 @@ class RangeCorpusProofTest {
         }.map { it.zAxis.address }.toSet()
         val written = plan.batch.map { it.first.zAxis.address }.toSet()
         assertEquals(emptySet(), readers - written, "$name readers left out")
-        assertEquals(readers.size, plan.mapCount, "$name maps")
+        val found = axes.flatMap { it.storages }.flatMap { it.readers }.map { it.definition }
+            .filterNot { definition -> corpus.definitions.any { it.zAxis.address == definition.zAxis.address } }
+            .distinctBy { it.zAxis.address }
+        assertTrue(found.isNotEmpty(), "$name found copies")
+        assertEquals(readers.size + found.size, plan.mapCount, "$name maps")
+        val old = (before.tables + corpus.tables(found)).associateBy { it.first.zAxis.address }
 
         assertEquals(BinWriteOutcome.Success, corpus.gateway.writeBatchToDraft(plan.batch))
-        val after = corpus.tables().associate { it.first.zAxis.address to it }
+        val after = corpus.tables(corpus.definitions + found).associate { it.first.zAxis.address to it }
 
         // (e) No byte outside the moved axes and the maps of the batch changes.
         val allowed = storages.map { it.axis.address until it.axis.address + it.breakpoints.size * it.axis.sizeBits / 8 } +
@@ -256,17 +325,32 @@ class RangeCorpusProofTest {
             assertContentEquals(chosen.toTypedArray(), row, "$name ${definition.tableName} axis")
         }
 
+        val load = axes.filter { it.spec.quantity == RangeQuantity.LOAD }.flatMap { it.storages }.map { it.key }
         var checked = 0
+        var pastTheTop = 0
         plan.batch.map { it.first.zAxis.address }.forEach { address ->
-            val (definition, old) = before.tables.first { it.first.zAxis.address == address }
+            val (definition, old) = old.getValue(address)
             val new = after.getValue(address).second
             val label = "$name ${definition.tableName}"
             val step = abs(corpus.gateway.decodeRaw(definition.zAxis, 1) - corpus.gateway.decodeRaw(definition.zAxis, 0))
             val movedX = !old.xAxis.contentEquals(new.xAxis)
             val movedY = !old.yAxis.contentEquals(new.yAxis)
             assertTrue(movedX || movedY, "$label is on a moved axis")
+            val kind = axes.asSequence().flatMap { it.storages }.flatMap { it.readers }
+                .first { it.definition.zAxis.address == address }.kind
+            val ignition = kind == RangeMapKind.IGNITION
+            val loadX = load.any { it.matches(definition.xAxis) }
+            val loadY = load.any { it.matches(definition.yAxis) }
+            val bounds = storable(corpus, definition.zAxis)
 
-            fun prove(oldAxis: List<Double>, newAxis: List<Double>, read: (Map3d, Double, Int) -> Double, others: Int) {
+            fun prove(
+                oldAxis: List<Double>,
+                newAxis: List<Double>,
+                read: (Map3d, Double, Int) -> Double,
+                others: Int,
+                isLoad: Boolean,
+                line: (Int) -> List<Double>,
+            ) {
                 assertEquals(oldAxis.size, newAxis.size, "$label length")
                 assertTrue(newAxis.zipWithNext().all { (a, b) -> b > a }, "$label rises")
                 val half = oldAxis.size / 2
@@ -285,9 +369,11 @@ class RangeCorpusProofTest {
                         read(old, oldAxis.last(), other), read(new, oldAxis.last(), other), step + 1e-9,
                         "$label at the old top",
                     )
-                    // (d) Past the old top the last value holds.
+                    // (d) Past the old top the map goes on along load and holds along rpm, within what it stores.
                     newAxis.filter { it > oldAxis.last() }.forEach { x ->
-                        assertEquals(read(old, oldAxis.last(), other), read(new, x, other), 1e-9, "$label past the old top")
+                        val want = extended(oldAxis, line(other), x, isLoad, ignition).coerceIn(bounds)
+                        assertEquals(want, read(new, x, other), step / 2 + 1e-9, "$label past the old top")
+                        pastTheTop++
                     }
                 }
             }
@@ -298,6 +384,7 @@ class RangeCorpusProofTest {
                 prove(
                     old.xAxis.toList(), new.xAxis.toList(),
                     { map, x, other -> at(map, x, old.yAxis[rows[other]]) }, rows.size,
+                    loadX, { other -> old.zAxis[rows[other]].toList() },
                 )
             }
             if (movedY) {
@@ -305,19 +392,22 @@ class RangeCorpusProofTest {
                 prove(
                     old.yAxis.toList(), new.yAxis.toList(),
                     { map, y, other -> at(map, old.xAxis[columns[other]], y) }, columns.size,
+                    loadY, { other -> old.zAxis.map { it[columns[other]] } },
                 )
             }
 
-            // Every new cell is the old map's value there, held past its edges. An axis that stays is compared
-            // index for index: a factory axis may repeat a breakpoint.
+            // Every new cell is the old map's value there: held below its edges, and past the old top as above. An
+            // axis that stays is compared index for index: a factory axis may repeat a breakpoint.
+            fun alongX(r: Int, x: Double) = extended(old.xAxis.toList(), old.zAxis[r].toList(), x, loadX, ignition)
+            fun alongY(column: List<Double>, y: Double) = extended(old.yAxis.toList(), column, y, loadY, ignition)
             new.yAxis.forEachIndexed { r, y ->
                 new.xAxis.forEachIndexed { c, x ->
                     val want = when {
-                        movedX && movedY -> at(old, x, y)
-                        movedX -> linear(old.xAxis.toList(), old.zAxis[r].toList(), x)
-                        else -> linear(old.yAxis.toList(), old.zAxis.map { it[c] }, y)
+                        movedX && movedY -> alongY(old.yAxis.indices.map { alongX(it, x) }, y)
+                        movedX -> alongX(r, x)
+                        else -> alongY(old.zAxis.map { it[c] }, y)
                     }
-                    assertEquals(want, new.zAxis[r][c], step / 2 + 1e-9, "$label cell [$r][$c]")
+                    assertEquals(want.coerceIn(bounds), new.zAxis[r][c], step / 2 + 1e-9, "$label cell [$r][$c]")
                 }
             }
 
@@ -325,8 +415,6 @@ class RangeCorpusProofTest {
             val xs = if (movedX) dense(old.xAxis.toList(), new.xAxis.toList()) else old.xAxis.distinct()
             val ys = if (movedY) dense(old.yAxis.toList(), new.yAxis.toList()) else old.yAxis.distinct()
             val groups = plan.changes.values.flatMap { it.groups }.filter { it.unit == definition.zAxis.unit }
-            val kind = axes.asSequence().flatMap { it.storages }.flatMap { it.readers }
-                .first { it.definition.zAxis.address == address }.kind
             val shown = groups.filter { it.kind == kind }
             assertTrue(shown.isNotEmpty(), "$label: the page shows a change for its kind")
             for (x in xs) for (y in ys) {
@@ -345,5 +433,6 @@ class RangeCorpusProofTest {
             }
         }
         assertTrue(checked > 10_000, "$name compared $checked points")
+        assertTrue(pastTheTop > 100, "$name compared $pastTheTop cells past the old top")
     }
 }

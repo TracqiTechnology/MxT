@@ -4,11 +4,10 @@ import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import data.project.revLabel
 import domain.math.map.Map3d
-import domain.model.ldrpid.BaseBoostMap
 import domain.model.ldrpid.BoostRunMaps
 import domain.model.ldrpid.FixedDutyRevision
-import domain.model.ldrpid.OverboostCut
 import domain.model.sharedaxis.SharedAxisWritePlan
+import domain.session.calculateBoostSweepProducts
 
 enum class FixedDutyMap(val symbol: String) {
     BASE_BOOST("KFDPVDPU"), LOW_LIFT("KFLDRLAVS"), CUT("KFDLULS");
@@ -69,51 +68,16 @@ sealed interface FixedDutyBandMode {
 internal fun LdrpidUiState.sweepProducts(): Map<FixedDutyMap, Map3d> {
     val context = fixedDuty ?: return emptyMap()
     val originals = context.originals ?: return emptyMap()
-    val curve = proposal?.sweepCurve
-    val baseline = curve?.rpm?.mapIndexedNotNull { row, rpm ->
-        val cell = curve.baseline(row) ?: return@mapIndexedNotNull null
-        BaselinePressure(
-            rpm,
-            (measuredBaselineEdits[rpm] ?: cell.boost) * context.pressureHpaPerUnit,
-            cell.ambient * context.pressureHpaPerUnit
-        )
-    }.orEmpty()
-    val base = baseline.associate { it.rpm to it.overAmbient }
-    val baseAbs = baseline.associate { it.rpm to it.overAmbient + it.ambient }
-    val ambient = baseline.minOfOrNull { it.ambient }?.let { it..baseline.maxOf { sample -> sample.ambient } }
-    val current = context.current
+    val products = calculateBoostSweepProducts(
+        context.current, originals, proposal?.sweepCurve, context.pressureHpaPerUnit,
+        context.cutHpaPerUnit, context.cutAxisHpaPerUnit, context.forceCut, measuredBaselineEdits,
+    )
     return buildMap {
-        val cut = originals.cut
-        if (cut != null) {
-            val pressureAxis = if (cut.table.first.xAxis?.unit.equals("rpm", ignoreCase = true)) {
-                cut.table.first.yAxis
-            } else cut.table.first.xAxis
-            val axisScale = when (pressureAxis?.unit?.lowercase()) {
-                "bar" -> 1000.0
-                "kpa" -> 10.0
-                "psi" -> 68.9476
-                else -> context.cutAxisHpaPerUnit
-            }
-            val calculated = if (context.cutHpaPerUnit.isFinite() && axisScale != null && axisScale.isFinite()) {
-                OverboostCut.fromBaseBoost(
-                    cut.kind, cut.table.second, baseAbs, axisScale, context.cutHpaPerUnit
-                )
-            } else null
-            if (calculated != null || context.forceCut) put(FixedDutyMap.CUT, calculated ?: cut.table.second)
-        }
-        val baseBoost = current.baseBoost
-        if (baseBoost != null && ambient != null) {
-            BaseBoostMap.propose(baseBoost.second, current.baseBoostFactor?.second, base, ambient).map?.let {
-                put(FixedDutyMap.BASE_BOOST, it)
-            }
-        }
-        if (base.isNotEmpty() || context.forceCut) {
-            originals.kfldrlLowLift?.let { put(FixedDutyMap.LOW_LIFT, it.second) }
-        }
+        products.cut?.let { put(FixedDutyMap.CUT, it) }
+        products.baseBoost?.let { put(FixedDutyMap.BASE_BOOST, it) }
+        products.lowLift?.let { put(FixedDutyMap.LOW_LIFT, it) }
     }
 }
-
-private data class BaselinePressure(val rpm: Double, val overAmbient: Double, val ambient: Double)
 
 internal fun heldRunLabel(duty: Int) = "$duty % run"
 internal fun heldRunRevision(revision: Int) = "In ${revLabel(revision)}"

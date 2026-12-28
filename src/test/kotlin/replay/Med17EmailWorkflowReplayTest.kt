@@ -259,7 +259,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
                 projectFixture!!.tables.find { it.first.zAxis.address == mdAddr }?.second?.zAxis?.get(0)?.get(0) == rawMdAfterNm
             }
             waitForIdle()
-            pageWriteButton().assertIsNotEnabled()
+            pageWriteButton().assertDoesNotExist()
             assertEquals(null, pageOffReason(), "no refusal for a target that is already in the file")
             assertEquals("Written successfully", pageStatus(), "the success stays after the post-write re-parse")
             // Another target is a change again, and this one cannot be encoded.
@@ -306,7 +306,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
 
         val restarted = restart(storeRoot)
         assertContentEquals(finishedBytes, restarted.revisionBin(carId, 1).readBytes(), "Finished DNWA R1 must persist across restart")
-        PackagedReplay.checkpoint("DNWA", stockBytes, finishedBytes)
+        PackagedReplay.checkpoint("DNWA", storeRoot, stockBytes, finishedBytes)
     }
 
     @Test

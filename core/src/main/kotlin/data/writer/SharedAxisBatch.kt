@@ -3,6 +3,7 @@ package data.writer
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.sharedaxis.PastTop
 
 /**
  * The single seam behind the shared-axis confirmation prompt (bug #15).
@@ -25,7 +26,9 @@ object SharedAxisBatch {
     fun build(
         primary: Pair<TableDefinition, Map3d>,
         siblings: List<Pair<TableDefinition, Map3d>>,
-        currentPrimary: Map3d? = null
+        currentPrimary: Map3d? = null,
+        /** How a sibling goes on past the old top of a moved axis; by default the last value holds. */
+        pastTop: (TableDefinition) -> PastTop = { PastTop.HOLD },
     ): List<Pair<TableDefinition, Map3d>> {
         // ME7 KFZWOP/KFZWOP2 shared-axis fix: every sibling's current values are
         // resampled onto the new breakpoints (below).
@@ -140,32 +143,40 @@ object SharedAxisBatch {
             // (Kfzw.generateKfzw's -13.5 grad KW minimum is the KFZWOP calculator's
             // rule, not a property of every map on the axis; 551M KFZWMS stores
             // -95.25), and an axis whose breakpoints did not move is not resampled.
-            val resampledZ = fill(current, newX, newY).zAxis
-            // A sibling's parsed values are encodable and the resample stays between
-            // them, so this only guards against values a caller hands in outside what
-            // the z equation can encode (and floating-point noise at the range ends):
-            // saturate at the encodable range (BinWriter.encodableRange) instead of
-            // refusing the whole batch.
-            val bounds = BinWriter.encodableRange(def.zAxis)
-            val clampedZ = if (bounds == null) resampledZ else {
-                Array(resampledZ.size) { r ->
-                    Array(resampledZ[r].size) { c ->
-                        resampledZ[r][c].coerceIn(bounds.start, bounds.endInclusive)
-                    }
-                }
-            }
-            result += def to Map3d(newX ?: current.xAxis, newY ?: current.yAxis, clampedZ)
+            // A caller that knows an axis is load extends the sibling past its old top ([pastTop]).
+            val resampledZ = fill(current, newX, newY, pastTop(def)).zAxis
+            // A map that only follows the axis holds at the limit of its storage (BinWriter.encodableRange) where
+            // its extension leaves it, instead of refusing the whole batch (docs/architecture-rules.md W5).
+            val held = atStorageLimit(def, Map3d(newX ?: current.xAxis, newY ?: current.yAxis, resampledZ))
+            result += def to held.first
         }
         return result
     }
 
+    /** [map] with every cell [definition] cannot store held at the limit of its storage, and how many those are. */
+    fun atStorageLimit(definition: TableDefinition, map: Map3d): Pair<Map3d, Int> {
+        val bounds = BinWriter.encodableRange(definition.zAxis) ?: return map to 0
+        var cells = 0
+        val z = Array(map.zAxis.size) { r ->
+            Array(map.zAxis[r].size) { c ->
+                val value = map.zAxis[r][c]
+                val held = value.coerceIn(bounds.start, bounds.endInclusive)
+                if (kotlin.math.abs(held - value) > LIMIT_TOLERANCE) cells++
+                held
+            }
+        }
+        return Map3d(map.xAxis, map.yAxis, z) to cells
+    }
+
+    private const val LIMIT_TOLERANCE = 1e-9
+
     /**
      * [current] on moved breakpoints, as a map that only shares an axis takes them (#136): linear inside the old range, the
-     * edge value held outside it, no ignition floor. A null axis stays as it is. The batch writes these values, and a
-     * page whose map follows another's axis shows them.
+     * edge value held outside it, and past the old top as [pastTop] says. A null axis stays as it is. The batch writes
+     * these values, and a page whose map follows another's axis shows them.
      */
-    fun fill(current: Map3d, newX: Array<Double>?, newY: Array<Double>?): Map3d {
-        fun lookup(oldAxis: Array<Double>, values: List<Double>, point: Double): Double {
+    fun fill(current: Map3d, newX: Array<Double>?, newY: Array<Double>?, pastTop: PastTop = PastTop.HOLD): Map3d {
+        fun lookup(oldAxis: Array<Double>, values: List<Double>, point: Double, slope: Boolean): Double {
             val descending = oldAxis.size >= 2 && oldAxis.first() > oldAxis.last()
             if (descending) {
                 if (point >= oldAxis.first()) return values.first()
@@ -180,6 +191,7 @@ object SharedAxisBatch {
                 return values[lower] + t * (values[upper] - values[lower])
             }
             if (point <= oldAxis.first()) return values.first()
+            if (point > oldAxis.last() && slope) return pastTop.beyond(oldAxis, values, point)
             if (point >= oldAxis.last()) return values.last()
             val upper = oldAxis.indexOfFirst { it >= point }
             if (upper <= 0) return values.first()
@@ -193,12 +205,14 @@ object SharedAxisBatch {
         val xResampled = if (newX == null) current.zAxis else {
             Array(current.zAxis.size) { r ->
                 val row = current.zAxis[r].toList()
-                Array(newX.size) { c -> lookup(current.xAxis, row, newX[c]) }
+                Array(newX.size) { c -> lookup(current.xAxis, row, newX[c], pastTop.slopeX) }
             }
         }
         val z = if (newY == null) xResampled else {
             Array(newY.size) { r ->
-                Array(xResampled[0].size) { c -> lookup(current.yAxis, xResampled.map { it[c] }, newY[r]) }
+                Array(xResampled[0].size) { c ->
+                    lookup(current.yAxis, xResampled.map { it[c] }, newY[r], pastTop.slopeY)
+                }
             }
         }
         return Map3d(newX ?: current.xAxis, newY ?: current.yAxis, z)

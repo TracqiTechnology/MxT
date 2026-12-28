@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.res.painterResource
@@ -47,6 +50,7 @@ import di.CarScopeOwner
 import di.LocalMxTKoin
 import di.MxTKoin
 import di.mxTStoreAppModule
+import domain.math.CellEdits
 import domain.math.map.Map3d
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
@@ -59,6 +63,8 @@ import domain.port.RecordingCoordinator
 import domain.port.SharedAxisWorkspace
 import ecu.api.CalibrationStrategy
 import domain.model.me7.MapSensorWizard.MapSensorPill
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -71,6 +77,7 @@ import ui.components.EulaDialog
 import ui.components.FileChooser
 import ui.components.LocalFileChooser
 import ui.components.MapPickerDialog
+import ui.components.OriginalAndCalculated
 import ui.components.SharedAxisConfirmationText
 import ui.components.WriteStatusLine
 import ui.components.tq.ChipKind
@@ -83,12 +90,14 @@ import ui.components.tq.ScreenGround
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqChip
+import ui.components.tq.TqEmptyState
 import ui.components.tq.TqNavDefaults
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPillField
 import ui.components.tq.TqPrimaryButton
 import ui.components.tq.TqSearchField
 import ui.components.tq.TqSegmented
+import ui.components.tq.TqSwitch
 import ui.components.tq.TqTab
 import ui.components.tq.TqTabStrip
 import ui.components.tq.TqTableCell
@@ -106,8 +115,10 @@ import ui.theme.TqTheme
 import java.io.File
 import java.lang.management.ManagementFactory
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 
 /** Output root; `./gradlew screenshots -Pscreenshots.out=<dir>` (default: documentation/images). */
 private val outputRoot = File(System.getProperty("screenshots.out") ?: "documentation/images")
@@ -152,6 +163,40 @@ private fun printThreads() {
     }
 }
 
+/**
+ * A screen drawn into memory, by one thread. What other threads give Compose to do waits for the next [render], as in
+ * the app's window, where it waits for the event thread. [ImageComposeScene] by itself does it at once on the thread
+ * that asks. A view model that publishes its state under a lock then waits for the drawing thread, and the drawing
+ * thread may be waiting for that lock.
+ */
+private class Scene(width: Int, height: Int, density: Density, content: @Composable () -> Unit) {
+    private val waiting = ConcurrentLinkedQueue<Runnable>()
+    private val dispatcher = object : CoroutineDispatcher() {
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            waiting += block
+        }
+    }
+    private val scene = ImageComposeScene(width, height, density, dispatcher, content)
+
+    val semanticsOwners get() = scene.semanticsOwners
+
+    fun render(nanoTime: Long): org.jetbrains.skia.Image {
+        doWaiting()
+        return scene.render(nanoTime)
+    }
+
+    fun sendPointerEvent(type: PointerEventType, position: Offset) = scene.sendPointerEvent(type, position)
+
+    fun close() {
+        scene.close()
+        doWaiting()
+    }
+
+    private fun doWaiting() {
+        while (true) (waiting.poll() ?: return).run()
+    }
+}
+
 private fun writeImage(filename: String, bytes: ByteArray) {
     lastImageAt.set(System.nanoTime())
     val target = File(outputRoot, filename)
@@ -165,6 +210,14 @@ fun main() {
     startHangWatch()
     if (System.getenv("MXT_PLATFORM_DOCS_ONLY") == "1") {
         capturePlatformDocumentation()
+        return
+    }
+
+    if (System.getenv("MXT_SCREENSHOTS_KIT") == "1") {
+        initProjectStore(File(ProjectStore.appDataDir(), "kit-me7"))
+        captureMe7Documentation(onlyKit = true)
+        harnessController.closeCar()
+        harnessKoinApp.close()
         return
     }
 
@@ -220,6 +273,12 @@ fun main() {
     // --- Unified ME7 documentation screenshots (2000 Audi S4 551M under You) ---
     initProjectStore(File(ProjectStore.appDataDir(), "readme-me7"))
     captureMe7Documentation()
+    harnessController.closeCar()
+    harnessKoinApp.close()
+
+    // --- ME7 Drivetrain Wheels & Gears (20170411 definition with NVQUOT1O..6U + real ME7 log) ---
+    initProjectStore(File(ProjectStore.appDataDir(), "drivetrain-me7"))
+    captureMe7DrivetrainWheelsGears()
     harnessController.closeCar()
     harnessKoinApp.close()
 
@@ -296,7 +355,7 @@ private fun captureQuickCar() {
         override fun save(title: String, suggestedName: String?): File? = null
     }
     val navState = NavigationState().also { it.navigateToChooseCustomer() }
-    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+    val scene = Scene(1480, 1080, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) {
                 CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) }
@@ -375,7 +434,7 @@ private fun capturePlatformDocumentation() {
  * uses the single ME7 example car ("2000 Audi S4 551M" under "You"), with draft R1 open for every
  * Calibration capture and R0's logs read wherever a tool uses logs.
  */
-private fun captureMe7Documentation() {
+private fun captureMe7Documentation(onlyKit: Boolean = false) {
     println("\n--- ME7 Documentation Screenshots ---")
     val carName = "2000 Audi S4 551M"
     val bin = File("example/me7/bin/8D0907551M-0002.bin")
@@ -389,11 +448,13 @@ private fun captureMe7Documentation() {
         partNumber = "8D0907551M",
     )
 
-    // Start screen: customer list with "You" (1 car · ME7) and "Without a customer"
-    captureScreen("workflow/start.png") {
-        MxTApp(NavigationState().also { it.navigateToChooseCustomer() })
+    if (!onlyKit) {
+        // Start screen: customer list with "You" (1 car · ME7) and "Without a customer"
+        captureScreen("workflow/start.png") {
+            MxTApp(NavigationState().also { it.navigateToChooseCustomer() })
+        }
+        captureNewCarDetected("workflow/me7-new-car.png", carName)
     }
-    captureNewCarDetected("workflow/me7-new-car.png", carName)
 
     val car = checkNotNull(harnessController.openCar.value)
     harnessController.markRevisionOnTheCar(0)
@@ -441,6 +502,21 @@ private fun captureMe7Documentation() {
     check(harnessLogs.defaultRevision(car)?.number == 0)
     useLogs(workflowLogs)
     check(harnessLogs.list(car.id, 0).size == workflowLogs.size)
+
+    if (onlyKit) {
+        openDraft()
+        captureVeModelAndAlphaN()
+        captureIntakeTemp()
+        captureKitGallery()
+        captureScreenWithLogData(
+            filename = "narrow/kit_draft_1100_150.png",
+            width = 1100,
+            height = 800,
+            fontScale = 1.5f,
+            readyTags = setOf("draft-context-def"),
+        ) { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
+        return
+    }
 
     // Pre-draft screens on 2000 Audi S4 551M
     captureScreen("workflow/me7-logs.png") {
@@ -646,13 +722,13 @@ private fun captureMe7Documentation() {
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
         MxTApp(navState)
     }
-    captureScreen("plsol_airflow.png") {
+    captureScreenWithLogData("plsol_airflow.png") {
         val navState = carNavState()
         navState.plsolTab = 1
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
         MxTApp(navState)
     }
-    captureScreen("plsol_power.png") {
+    captureScreenWithLogData("plsol_power.png") {
         val navState = carNavState()
         navState.plsolTab = 2
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
@@ -743,22 +819,7 @@ private fun captureMe7Documentation() {
         AppBehindDialog(CalibrationStepId.THROTTLE_HANDOFF)
     }
 
-    // VE Model (the measured heatmap and a calculated map, with R0's logs)
-    captureScreenWithLogData("ve_model.png") { AppBehindDialog(CalibrationStepId.VE_MODEL) }
-    captureInteractive(
-        filename = "ve_model_kfurl.png",
-        waitMs = 3500,
-        interact = { scene, frame ->
-            scene.clickTag("vemodel-view-kfurl", frame)
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.VE_MODEL)
-    }
-
-    // Alpha-N: WDKUGDN beside the file's, and below it MAF vs throttle model (with R0's logs)
-    captureScreen("wdkugdn.png") { AppBehindDialog(CalibrationStepId.ALPHA_N) }
-    captureScreenWithLogData("alpha_n.png", height = 1700) { AppBehindDialog(CalibrationStepId.ALPHA_N) }
+    captureVeModelAndAlphaN()
 
     // Boost Control (Measured, KFLDRL, KFLDIMX, Tracking, PID gains — all with R0's logs)
     captureScreenWithLogData("ldrpid.png") { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
@@ -790,19 +851,7 @@ private fun captureMe7Documentation() {
             }
         }
 
-    // Intake Temp: the boost chart, loads/limits, and the four map panels
-    captureScreenWithLogData("me7_intake_temp.png") { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
-    captureMe7Kftarx()
-    captureInteractive(
-        filename = "me7_intake_temp_limits.png",
-        waitMs = 3500,
-        interact = { scene, frame ->
-            scene.clickTextInTag("iat-views", "Limits", frame)
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.INTAKE_TEMP)
-    }
+    captureIntakeTemp()
 
     // MAP Sensor, and Tools -> Limit Maps
     captureScreen("me7_limits_and_map.png") { AppBehindDialog(CalibrationStepId.MAP_SENSOR) }
@@ -812,6 +861,65 @@ private fun captureMe7Documentation() {
     // Signal Chain, with R0's logs
     captureScreenWithLogData("workflow/me7-optimizer.png") {
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
+    }
+
+    // Engine Speed: typed and not written, so that the write band names what would change.
+    captureInteractive(
+        filename = "me7-settings/rev-limit.png",
+        readyTags = setOf("launch-switch", "rev-limit-field"),
+        interact = { scene, frame ->
+            scene.setTagText("rev-limit-field", "6960", frame)
+            scene.clickTag("launch-switch", frame)
+            renderFor(scene, 600) { frame[0]++ }
+            scene.setTagText("launch-at-field", "4160", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.REV_LIMIT)
+    }
+    captureInteractive(
+        filename = "me7-settings/rev-limit-ignition.png",
+        readyTags = setOf("cut-by-IGNITION", "rev-limit-field"),
+        interact = { scene, frame ->
+            scene.setTagText("rev-limit-field", "6800", frame)
+            scene.clickTag("cut-by-IGNITION", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.REV_LIMIT)
+    }
+    captureInteractive(
+        filename = "me7-settings/idle.png",
+        readyTags = setOf("idle-raise-field"),
+        interact = { scene, frame ->
+            scene.setTagText("idle-raise-field", "50", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.IDLE)
+    }
+
+    // Drivetrain: Speed Limit and Traction (typed and not written, so the write band names what would change).
+    captureInteractive(
+        filename = "drivetrain/speed-limit.png",
+        readyTags = setOf("speed-limiter-switch", "speed-limit-field"),
+        interact = { scene, frame ->
+            scene.setTagText("speed-limit-field", "280", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.SPEED_LIMIT)
+    }
+    captureInteractive(
+        filename = "drivetrain/traction.png",
+        readyTags = setOf("asr-IGNITION_ONLY", "msr-switch", "lfb-switch"),
+        interact = { scene, frame ->
+            scene.clickTag("asr-IGNITION_ONLY", frame)
+            scene.clickTag("msr-switch", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.TRACTION)
     }
 
     // Write a KFMIOP edit into draft R1 -> Simulate -> Finish R1 -> Revisions
@@ -859,6 +967,35 @@ private fun captureMe7Documentation() {
     println("All ME7 documentation screenshots generated.\n")
 }
 
+private fun captureMe7DrivetrainWheelsGears() {
+    val bin = File("example/me7/bin/8D0907551M-0002.bin")
+    val xdf = File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")
+    val log = File("example/me7/logs/me7/log_typical_20180722_131032.csv")
+    openCarWithFiles(
+        customerName = ProjectMigration.CUSTOMER_NAME,
+        carName = "2000 Audi S4 551M",
+        family = EcuPlatform.ME7,
+        bin = bin,
+        xdf = xdf,
+        partNumber = "8D0907551M",
+    )
+    val gearsCar = checkNotNull(harnessController.openCar.value)
+    harnessController.markRevisionOnTheCar(0)
+    awaitWorkflowBin(projectStore.revisionBin(gearsCar.id, 0))
+    useLogs(listOf(log))
+    captureInteractive(
+        filename = "drivetrain/wheels-gears.png",
+        readyTags = setOf("wheels-file-tyre", "wheels-fitted-tyre", "nvquot-y-2"),
+        interact = { scene, frame ->
+            scene.setTagText("wheels-file-tyre", "225/45 R17", frame)
+            scene.setTagText("wheels-fitted-tyre", "245/40 R18", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.WHEELS_GEARS)
+    }
+}
+
 /**
  * The Logger after pressing [tags] in turn. It goes back to the Logger page afterwards, because the car remembers where
  * the Logger was and the later captures start there.
@@ -875,7 +1012,7 @@ private fun captureLoggerTab(
         override fun open(title: String, filter: ((name: String) -> Boolean)?): File? = ecu
         override fun save(title: String, suggestedName: String?): File? = null
     }
-    val scene = ImageComposeScene(width, height, density = Density(1f)) {
+    val scene = Scene(width, height, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) {
                 val content: @Composable () -> Unit = {
@@ -921,7 +1058,7 @@ private fun captureWorkflowLogger(carId: String, restoreLogs: List<File>) {
     val log = pullsLog(File("example/me7/logs/me7/log_typical_20201016_211141.csv"))
     val mock = MockLoggerProcess(replayDelayMs = 40)
     runBlocking { mock.connectWithFile(log) }
-    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+    val scene = Scene(1480, 1080, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) {
                 CompositionLocalProvider(ui.screens.logger.LocalLoggerManager provides mock) {
@@ -947,7 +1084,7 @@ private fun captureWorkflowLogger(carId: String, restoreLogs: List<File>) {
 
 /**
  * Test captures allowed by scripts/check_doc_images.py TEST_CAPTURES:
- * configuration_required, KFURL-twice vs KFURL-assigned, dialogs, component gallery,
+ * configuration_required, a definition with KFURL twice, dialogs, component gallery,
  * narrow viewports, logs/ and draft/ audit captures.
  */
 private fun captureMe7TestSuite() {
@@ -990,34 +1127,29 @@ private fun captureMe7TestSuite() {
     )) autoSelectMap(slot, kw)
 
     val stockXdf = harnessWorkspace.state.value.xdfFile
-    fun awaitKfurlTables(count: Int) = runBlocking {
-        harnessCalibration.state.first { s -> s.tables.count { it.first.tableName == "KFURL" } == count }
+    fun switchDefinition(xdf: File?) {
+        harnessController.switchDefinitionFile(xdf = xdf, clearMapsOnNew = false)
+        runBlocking {
+            withTimeout(15_000) {
+                harnessCalibration.state.first { it.xdfSource?.absoluteFile == xdf?.absoluteFile && it.tables.isNotEmpty() }
+            }
+        }
     }
-    harnessController.switchDefinitionFile(xdf = File("example/me7/8D0907551M-20190711/8D0907551M-20190711.xdf"), clearMapsOnNew = false)
-    awaitKfurlTables(2)
+    // This definition has KFURL twice, once for each pressure scale. The BIN decides which one the pages use.
+    switchDefinition(File("example/me7/8D0907551M-20190711/8D0907551M-20190711.xdf"))
+    check(harnessCalibration.state.value.tables.count { it.first.tableName == "KFURL" } == 1) { "KFURL is not shown once" }
     val optimizerLogs = { useLogs(logFiles("example/me7/logs/me7")) }
     captureScreenWithLogData("optimizer_me7_kfurl_twice.png", height = 1400, loadData = optimizerLogs) {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
-    }
-    harnessCalibration.selectMap(
-        CalibrationMapSlot.KFURL,
-        harnessCalibration.state.value.tables.map { it.first }.first { it.tableName == "KFURL" && "2x value" !in it.tableDescription }
-    )
-    captureScreenWithLogData("optimizer_me7_kfurl_assigned.png", height = 1400, loadData = optimizerLogs) {
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
     }
     captureScreenWithLogData("narrow/optimizer_me7_1100x1400.png", width = 1100, height = 1400, loadData = optimizerLogs) {
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
     }
-    harnessController.openCar.value?.let { open ->
-        harnessController.updateCarSetup(open.id) { it.copy(maps = it.maps - CalibrationMapSlot.KFURL.storageKey) }
-    }
-    harnessController.switchDefinitionFile(xdf = stockXdf, clearMapsOnNew = false)
-    awaitKfurlTables(1)
+    switchDefinition(stockXdf)
 
     captureScreen("dialogs/eula.png") { EulaDialog(onAccept = {}, onDecline = {}) }
     captureTestDialogs()
-    captureScreen("components/gallery.png", width = 1180, height = 1180) { ComponentGallery() }
+    captureKitGallery()
 
     captureScreen("narrow/configuration_1100x800.png", width = 1100, height = 800) {
         MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) })
@@ -1175,13 +1307,13 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
         MxTApp(navState)
     }
-    captureScreen("med17/plsol_airflow_med17.png") {
+    captureScreenWithLogData("med17/plsol_airflow_med17.png") {
         val navState = carNavState()
         navState.plsolTab = 1
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
         MxTApp(navState)
     }
-    captureScreen("med17/plsol_power_med17.png") {
+    captureScreenWithLogData("med17/plsol_power_med17.png") {
         val navState = carNavState()
         navState.plsolTab = 2
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
@@ -1244,7 +1376,7 @@ private fun captureMed17NewCar(filename: String, med17Bin: File, med17Xdf: File,
         override fun save(title: String, suggestedName: String?): File? = null
     }
     val navState = NavigationState().also { it.navigateToNewCar() }
-    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+    val scene = Scene(1480, 1080, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) {
                 CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) }
@@ -1284,10 +1416,10 @@ private fun applyProfile(profileName: String) {
 
 // --- Semantics interaction helpers ---
 
-private fun ImageComposeScene.allNodes(): List<SemanticsNode> =
+private fun Scene.allNodes(): List<SemanticsNode> =
     semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
 
-private fun ImageComposeScene.taggedNodes(): Map<String, SemanticsNode> =
+private fun Scene.taggedNodes(): Map<String, SemanticsNode> =
     allNodes().mapNotNull { node -> node.config.getOrNull(SemanticsProperties.TestTag)?.let { it to node } }.toMap()
 
 private fun SemanticsNode.nodeTexts(): List<String> = buildList {
@@ -1295,7 +1427,7 @@ private fun SemanticsNode.nodeTexts(): List<String> = buildList {
     config.getOrNull(SemanticsProperties.ContentDescription)?.forEach { add(it) }
 }
 
-private fun ImageComposeScene.invokeClick(node: SemanticsNode, frame: IntArray) {
+private fun Scene.invokeClick(node: SemanticsNode, frame: IntArray) {
     val onClick = node.config.getOrNull(SemanticsActions.OnClick)?.action
     if (onClick != null) {
         onClick()
@@ -1306,7 +1438,7 @@ private fun ImageComposeScene.invokeClick(node: SemanticsNode, frame: IntArray) 
     }
 }
 
-private fun ImageComposeScene.clickTag(tag: String, frame: IntArray) {
+private fun Scene.clickTag(tag: String, frame: IntArray) {
     val node = taggedNodes()[tag]
         ?: error("No semantics node with tag '$tag' (available: ${taggedNodes().keys.sorted().take(30)})")
     invokeClick(node, frame)
@@ -1320,7 +1452,7 @@ private fun SemanticsNode.descendants(): List<SemanticsNode> = buildList {
     walk(this@descendants)
 }
 
-private fun ImageComposeScene.clickTextInTag(containerTag: String, label: String, frame: IntArray, exact: Boolean = true) {
+private fun Scene.clickTextInTag(containerTag: String, label: String, frame: IntArray, exact: Boolean = true) {
     val root = taggedNodes()[containerTag]
         ?: error("No container node with tag '$containerTag'")
     val match = root.descendants().firstOrNull { node ->
@@ -1335,7 +1467,7 @@ private fun ImageComposeScene.clickTextInTag(containerTag: String, label: String
     invokeClick(target ?: match, frame)
 }
 
-private fun ImageComposeScene.clickText(label: String, frame: IntArray, exact: Boolean = true, occurrence: Int = 0) {
+private fun Scene.clickText(label: String, frame: IntArray, exact: Boolean = true, occurrence: Int = 0) {
     val matches = allNodes().filter { node ->
         node.nodeTexts().any { t ->
             if (exact) t.equals(label, ignoreCase = false) else t.contains(label, ignoreCase = true)
@@ -1351,7 +1483,7 @@ private fun ImageComposeScene.clickText(label: String, frame: IntArray, exact: B
     invokeClick(target ?: matches[occurrence], frame)
 }
 
-private fun ImageComposeScene.setTagText(tag: String, text: String, frame: IntArray) {
+private fun Scene.setTagText(tag: String, text: String, frame: IntArray) {
     val node = taggedNodes()[tag] ?: error("No semantics node with tag '$tag'")
     val setText = checkNotNull(node.config.getOrNull(SemanticsActions.SetText)?.action) {
         "Node '$tag' has no SetText semantics action"
@@ -1360,12 +1492,12 @@ private fun ImageComposeScene.setTagText(tag: String, text: String, frame: IntAr
     repeat(10) { render((frame[0]++) * 16_000_000L) }
 }
 
-private fun ImageComposeScene.editableFieldsInOrder(): List<SemanticsNode> =
+private fun Scene.editableFieldsInOrder(): List<SemanticsNode> =
     allNodes()
         .filter { it.config.getOrNull(SemanticsActions.SetText) != null }
         .sortedWith(compareBy({ (it.boundsInRoot.top / 20f).toInt() }, { it.boundsInRoot.left }))
 
-private fun ImageComposeScene.setEditableField(index: Int, text: String, frame: IntArray) {
+private fun Scene.setEditableField(index: Int, text: String, frame: IntArray) {
     val fields = editableFieldsInOrder()
     check(index in fields.indices) { "Editable field index $index out of range (${fields.size} fields)" }
     val setText = checkNotNull(fields[index].config.getOrNull(SemanticsActions.SetText)?.action)
@@ -1373,7 +1505,7 @@ private fun ImageComposeScene.setEditableField(index: Int, text: String, frame: 
     repeat(8) { render((frame[0]++) * 16_000_000L) }
 }
 
-private fun ImageComposeScene.setEditableFieldByLabel(label: String, text: String, frame: IntArray) {
+private fun Scene.setEditableFieldByLabel(label: String, text: String, frame: IntArray) {
     val field = editableFieldsInOrder().firstOrNull { node ->
         node.nodeTexts().any { it.contains(label, ignoreCase = true) } ||
             node.children.any { ch -> ch.nodeTexts().any { it.contains(label, ignoreCase = true) } } ||
@@ -1384,31 +1516,14 @@ private fun ImageComposeScene.setEditableFieldByLabel(label: String, text: Strin
     repeat(10) { render((frame[0]++) * 16_000_000L) }
 }
 
-/** A pointer press and release at ([x], [y]) of an [ImageComposeScene] drawn at density 1 (px = dp). */
-private fun tap(scene: ImageComposeScene, x: Float, y: Float, frame: IntArray) {
+/** A pointer press and release at ([x], [y]) of a [Scene] drawn at density 1 (px = dp). */
+private fun tap(scene: Scene, x: Float, y: Float, frame: IntArray) {
     val at = Offset(x, y)
     scene.sendPointerEvent(PointerEventType.Move, at)
     scene.sendPointerEvent(PointerEventType.Press, at)
     scene.sendPointerEvent(PointerEventType.Release, at)
     repeat(12) { scene.render((frame[0]++) * 16_000_000L); Thread.sleep(16) }
 }
-
-private fun captureMe7Kftarx() = captureInteractive(
-    filename = "me7_intake_temp_kftarx.png",
-    readyTags = setOf("iat-KFTARX-original-root", "iat-KFTARX-calculated-root"),
-    interact = { scene, frame ->
-        val panel = scene.taggedNodes().getValue("iat-panel-KFTARX")
-        val viewport = generateSequence(panel.parent) { it.parent }
-            .first { it.config.getOrNull(SemanticsActions.ScrollBy) != null }
-        val scroll = checkNotNull(viewport.config[SemanticsActions.ScrollBy].action)
-        check(scroll(0f, panel.positionInRoot.y - viewport.positionInRoot.y))
-        check(waitFor(timeoutMs = 5000) {
-            scene.render((frame[0]++) * 16_000_000L)
-            val bounds = scene.taggedNodes().getValue("iat-panel-KFTARX").boundsInRoot
-            bounds.height > 0f && bounds.top < viewport.boundsInRoot.top + 32f
-        }) { "KFTARX panel did not scroll into view" }
-    },
-) { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
 
 /** Renders [content], waits for [readyTags] or [waitMs], runs [interact], settles, and writes [filename]. */
 private fun captureInteractive(
@@ -1418,12 +1533,12 @@ private fun captureInteractive(
     waitMs: Long = 2000,
     readyTags: Set<String> = emptySet(),
     loadData: () -> Unit = {},
-    interact: (ImageComposeScene, IntArray) -> Unit = { _, _ -> },
+    interact: (Scene, IntArray) -> Unit = { _, _ -> },
     content: @Composable () -> Unit,
 ) {
     print("Capturing $filename...")
     loadData()
-    val scene = ImageComposeScene(width, height, density = Density(1f)) {
+    val scene = Scene(width, height, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { content() }
         }
@@ -1452,12 +1567,12 @@ private fun captureAfterClicks(
     height: Int,
     fontScale: Float,
     loadData: () -> Unit,
-    interact: (ImageComposeScene, IntArray) -> Unit,
+    interact: (Scene, IntArray) -> Unit,
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename...")
     loadData()
-    val scene = ImageComposeScene(width, height, density = Density(1f, fontScale)) {
+    val scene = Scene(width, height, density = Density(1f, fontScale)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { content() }
         }
@@ -1592,7 +1707,7 @@ private fun captureLogsAndLogger() {
         val size = "${w}x$h"
         val mock = MockLoggerProcess(replayDelayMs = 40)
         runBlocking { mock.connectWithFile(log) }
-        val scene = ImageComposeScene(w, h, density = Density(1f)) {
+        val scene = Scene(w, h, density = Density(1f)) {
             CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
                 MxTTheme(darkTheme = darkTheme) {
                     CompositionLocalProvider(ui.screens.logger.LocalLoggerManager provides mock) {
@@ -1861,7 +1976,7 @@ private fun captureNewCarDetected(filename: String, carName: String? = null) {
         override fun save(title: String, suggestedName: String?): File? = null
     }
     val navState = NavigationState().also { it.navigateToNewCar() }
-    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+    val scene = Scene(1480, 1080, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) } }
         }
@@ -1907,7 +2022,7 @@ private fun captureScreen(
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename...")
-    val scene = ImageComposeScene(width, height, density = Density(1f)) {
+    val scene = Scene(width, height, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { content() }
         }
@@ -1936,7 +2051,7 @@ private fun captureScreenWithLogData(
 ) {
     print("Capturing $filename (with log data)...")
     loadData()
-    val scene = ImageComposeScene(width, height, density = Density(1f, fontScale)) {
+    val scene = Scene(width, height, density = Density(1f, fontScale)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { content() }
         }
@@ -1964,7 +2079,7 @@ private fun captureScreenWithLogData(
     println(" done")
 }
 
-private fun renderFor(scene: ImageComposeScene, millis: Long, next: () -> Int) {
+private fun renderFor(scene: Scene, millis: Long, next: () -> Int) {
     val end = System.currentTimeMillis() + millis
     while (System.currentTimeMillis() < end) {
         scene.render(next() * 16_000_000L)
@@ -1982,7 +2097,7 @@ private fun captureScreenWithTwoPhaseLogData(
 ) {
     print("Capturing $filename (with log data)...")
     loadPhase1()
-    val scene = ImageComposeScene(width, height, density = Density(1f)) {
+    val scene = Scene(width, height, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { content() }
         }
@@ -2112,6 +2227,63 @@ private fun AppBehindDialog(step: CalibrationStepId, view: String? = null) {
     MxTApp(navState)
 }
 
+private fun captureVeModelAndAlphaN() {
+    // VE Model (the measured heatmap and a calculated map, with R0's logs)
+    captureScreenWithLogData("ve_model.png") { AppBehindDialog(CalibrationStepId.VE_MODEL) }
+    captureInteractive(
+        filename = "ve_model_kfurl.png",
+        waitMs = 3500,
+        interact = { scene, frame ->
+            scene.clickTag("vemodel-view-kfurl", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.VE_MODEL)
+    }
+
+    // Alpha-N: WDKUGDN beside the file's, and below it MAF vs throttle model (with R0's logs)
+    captureScreen("wdkugdn.png") { AppBehindDialog(CalibrationStepId.ALPHA_N) }
+    captureScreenWithLogData("alpha_n.png", height = 1700) { AppBehindDialog(CalibrationStepId.ALPHA_N) }
+}
+
+private fun captureIntakeTemp() {
+    // Intake Temp: the boost chart, loads/limits, and the four map panels
+    captureScreenWithLogData("me7_intake_temp.png") { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
+    captureInteractive(
+        filename = "me7_intake_temp_limits.png",
+        waitMs = 3500,
+        interact = { scene, frame ->
+            scene.clickTextInTag("iat-views", "Limits", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.INTAKE_TEMP)
+    }
+    captureInteractive(
+        filename = "me7_intake_temp_kftarx.png",
+        readyTags = setOf("iat-KFTARX-calculated-root"),
+        interact = { scene, frame ->
+            val panel = scene.taggedNodes().getValue("iat-panel-KFTARX")
+            val scroll = generateSequence(panel.parent) { it.parent }
+                .firstNotNullOf { it.config.getOrNull(SemanticsActions.ScrollBy)?.action }
+            val distance = (panel.positionInRoot.y - 180f).coerceAtLeast(0f)
+            if (distance > 0f) check(scroll(0f, distance))
+            renderFor(scene, 600) { frame[0]++ }
+            val result = scene.taggedNodes().getValue("iat-KFTARX-calculated-root")
+            check(result.boundsInRoot.height > 0f) { "KFTARX proposal is outside the capture" }
+        },
+    ) { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
+}
+
+private fun captureKitGallery() {
+    captureScreen("components/gallery.png", width = 1180, height = 1180) { ComponentGallery() }
+    for (width in listOf(1100, 1440, 2000)) {
+        captureScreen("components/kit_${width}.png", width = width, height = 540) {
+            ScreenGround(Modifier.fillMaxSize()) { KitGallery(focusSwitch = true) }
+        }
+    }
+}
+
 @Composable
 private fun ComponentGallery() {
     var tab by remember { mutableStateOf(0) }
@@ -2181,6 +2353,42 @@ private fun ComponentGallery() {
                     }
                 }
             }
+            KitGallery()
+
         }
     }
+}
+
+@Composable
+private fun KitGallery(focusSwitch: Boolean = false) {
+    val baseline = remember {
+        Map3d(arrayOf(2000.0, 3000.0, 4000.0), arrayOf(60.0, 100.0),
+            arrayOf(arrayOf(12.0, 15.0, 18.0), arrayOf(24.0, 28.0, 33.0)))
+    }
+    var proposed by remember { mutableStateOf(Map3d(baseline).apply {
+        zAxis[0][0] = 14.0
+        zAxis[0][2] = 19.0
+        zAxis[1][1] = 30.0
+    }) }
+    val focus = remember { FocusRequester() }
+    var enabled by remember { mutableStateOf(true) }
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Plate(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Speed limit", color = TqTheme.colors.text)
+                TqSwitch(enabled, { enabled = it }, Modifier.focusRequester(focus), changed = true)
+                TqSwitch(false, {}, enabled = false)
+            }
+            OriginalAndCalculated(
+                "KFMIRL", baseline, proposed,
+                onEdited = { proposed = it },
+                onReset = { proposed = baseline },
+                tag = "gallery-map",
+                modifier = Modifier.fillMaxWidth().height(120.dp),
+                edits = CellEdits.between(baseline, proposed),
+            )
+        }
+        TqEmptyState("KFWDKMSN is not in this definition", actionLabel = "Open Setup", onAction = {})
+    }
+    LaunchedEffect(focusSwitch) { if (focusSwitch) focus.requestFocus() }
 }

@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _path = Path(__file__).resolve().parent / "verify-test-catches-bug"
 _loader = importlib.machinery.SourceFileLoader("vtcb", str(_path))
@@ -30,6 +31,47 @@ class ProductionPaths(unittest.TestCase):
                 self.assertFalse(vtcb.is_production(root + "src/test/kotlin/TargetTest.kt"))
                 self.assertFalse(vtcb.is_production(root + "build.gradle.kts"))
         self.assertFalse(vtcb.is_production("tools/src/main/example.kt"))
+
+
+    def test_restores_source_when_production_moves_between_modules(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            old = Path("src/main/kotlin/Calculation.kt")
+            new = Path("core/src/main/kotlin/Calculation.kt")
+            test = Path("src/test/kotlin/MoveTest.kt")
+
+            def git(*args):
+                return vtcb.git(*args, cwd=repo).strip()
+
+            git("init", "-q")
+            git("config", "user.name", "Verifier Test")
+            git("config", "user.email", "verifier@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            git("config", "diff.renames", "true")
+            (repo / old).parent.mkdir(parents=True)
+            (repo / old).write_text("fun calculate() = 1\n")
+            git("add", str(old))
+            git("commit", "-qm", "Before move")
+            base = git("rev-parse", "HEAD")
+            (repo / new).parent.mkdir(parents=True)
+            git("mv", str(old), str(new))
+            (repo / test).parent.mkdir(parents=True)
+            (repo / test).write_text("class MoveTest {\n    @Test\n    fun keepsCalculation() {}\n}\n")
+            git("add", str(test))
+            git("commit", "-qm", "Move calculation")
+
+            def run_tests(worktree, tests, label, *args, **kwargs):
+                source, absent = (old, new) if label == "without-fix" else (new, old)
+                self.assertTrue((worktree / source).is_file(), f"{label} must contain {source}")
+                self.assertFalse((worktree / absent).exists(), f"{label} must omit {absent}")
+                return vtcb.Run(results={item.key: "Passed" for item in tests})
+
+            with mock.patch.object(vtcb.Path, "cwd", return_value=repo), mock.patch.object(
+                vtcb, "run_tests", side_effect=run_tests
+            ), mock.patch.object(sys, "argv", [
+                "verify-test-catches-bug", "--base", base, "--expect-unchanged", "MoveTest#keepsCalculation"
+            ]):
+                self.assertEqual(2, vtcb.main())
 
 
 def tests_in(path, source):
@@ -463,6 +505,9 @@ class EveryGradleTaskRuns(unittest.TestCase):
     UNIT = ("pkg.UnitTest", "unit test fails without the fix")
     REPLAY = ("replay.E2eTest", "e2e fails without the fix")
 
+    def setUp(self):
+        self.sent = []
+
     def changed(self):
         return [vtcb.ChangedTest(task="test", file="src/test/kotlin/pkg/UnitTest.kt",
                                  class_fqn=self.UNIT[0], name=self.UNIT[1]),
@@ -482,6 +527,7 @@ class EveryGradleTaskRuns(unittest.TestCase):
                 (worktree / "outcomes.json").write_text(json.dumps(plan))
                 runs.append(vtcb.run_tests(worktree, self.changed(), label, logs,
                                            allow_dropping=label == "without-fix"))
+                self.sent.append(json.loads((worktree / "gradle-args.json").read_text()))
         tests = self.changed()
         verdicts = vtcb.classify(tests, runs[0], runs[1], set())
         return {v: {t.key: t for t in items} for v, items in verdicts.items()}
@@ -497,6 +543,11 @@ class EveryGradleTaskRuns(unittest.TestCase):
         verdicts = self.verdicts(self.plan("Failed", "Failed"), self.plan("Passed", "Passed"))
         self.assertEqual({self.key(self.UNIT), self.key(self.REPLAY)}, set(verdicts["CAUGHT"]),
                          {v: sorted(k) for v, k in verdicts.items() if k})
+
+    def test_both_runs_compile_whole_modules(self):
+        # An incremental compile after the fix is restored can keep a class from without it.
+        self.verdicts(self.plan("Failed", "Failed"), self.plan("Passed", "Passed"))
+        self.assertEqual([True, True], ["-Pkotlin.incremental=false" in args for args in self.sent])
 
     def test_a_task_that_never_ran_without_the_fix_is_broken_not_missing(self):
         verdicts = self.verdicts(self.plan("Failed", "Failed", never_runs=["replayTest"]),

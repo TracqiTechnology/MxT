@@ -5,10 +5,12 @@ import domain.math.AxisRescaler
 import domain.math.EdgeMode
 import domain.math.ResamplingMethod
 import domain.math.map.Map3d
+import domain.model.sharedaxis.PastTop
 
 /**
  * A map on a stretched axis: every cell comes from [AxisRescaler], linear between the old breakpoints and the
- * last value held past them, then rounded to what the map stores.
+ * last value held outside them, or past the old top on the row's own slope where [PastTop] says so, then rounded to
+ * what the map stores.
  *
  * An axis that does not move is replaced by its row or column numbers while the map is resampled or looked up,
  * because a factory axis may repeat a breakpoint and both refuse that. The result along the moved axis is the same.
@@ -16,16 +18,46 @@ import domain.math.map.Map3d
 object RangeResample {
 
     /** [original], whose cells are stored as [z] says, on [newX] and [newY]; null keeps that axis. */
-    fun onto(z: AxisDefinition, original: Map3d, newX: Array<Double>?, newY: Array<Double>?): Map3d {
+    fun onto(
+        z: AxisDefinition,
+        original: Map3d,
+        newX: Array<Double>?,
+        newY: Array<Double>?,
+        pastTop: PastTop = PastTop.HOLD,
+    ): Map3d {
         if (newX == null && newY == null) return Map3d(original)
         val source = indexed(original, keepX = newX != null, keepY = newY != null)
-        val result = AxisRescaler.rescaleMap(
-            original = source,
-            newXAxis = newX,
-            newYAxis = newY,
-            method = ResamplingMethod.BILINEAR,
-            edgeMode = EdgeMode.CLAMP,
-        ).rescaledMap
+        // One axis at a time, which for bilinear resampling is the same as both at once, so that a row or column
+        // can be extended past its old top before the other axis is resampled.
+        var result = source
+        if (newX != null) {
+            val held = rescale(result, newX, null)
+            if (pastTop.slopeX) {
+                for (r in held.zAxis.indices) {
+                    val row = result.zAxis[r].toList()
+                    for (c in newX.indices) {
+                        if (newX[c] > original.xAxis.last()) {
+                            held.zAxis[r][c] = pastTop.beyond(original.xAxis, row, newX[c])
+                        }
+                    }
+                }
+            }
+            result = held
+        }
+        if (newY != null) {
+            val held = rescale(result, null, newY)
+            if (pastTop.slopeY) {
+                for (c in held.zAxis[0].indices) {
+                    val column = result.zAxis.map { it[c] }
+                    for (r in newY.indices) {
+                        if (newY[r] > original.yAxis.last()) {
+                            held.zAxis[r][c] = pastTop.beyond(original.yAxis, column, newY[r])
+                        }
+                    }
+                }
+            }
+            result = held
+        }
         val codec = RangeCodec.of(z)
         return Map3d(
             newX ?: original.xAxis,
@@ -33,6 +65,14 @@ object RangeResample {
             Array(result.zAxis.size) { r -> Array(result.zAxis[r].size) { c -> codec.nearest(result.zAxis[r][c]) } },
         )
     }
+
+    private fun rescale(map: Map3d, newX: Array<Double>?, newY: Array<Double>?): Map3d = AxisRescaler.rescaleMap(
+        original = map,
+        newXAxis = newX,
+        newYAxis = newY,
+        method = ResamplingMethod.BILINEAR,
+        edgeMode = EdgeMode.CLAMP,
+    ).rescaledMap
 
     /** [map] with row or column numbers in the place of the axes that are not looked up by value. */
     internal fun indexed(map: Map3d, keepX: Boolean, keepY: Boolean): Map3d = Map3d(

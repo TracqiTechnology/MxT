@@ -31,10 +31,23 @@
   disables the button while keeping left-side `controls` interactive), and rely on `PageWithWriteBand`'s
   shared `WriteBandShadowHeight` (18 dp) bottom padding so the last scrolled row always rests above the
   upward fade. Use `WriteBandValue(before = null, after = ..., afterLabel = "Calculated")` when the file
-  value is unknown.
+  value is unknown. An idle band has no button. When the car has one closing action left, the
+  slot offers **Finish Rev. n** or **Import logs into Rev. n…**.
 - Mark cells that a write would change via `MapTable(..., ringed = ...)` (forwarded by
   `OriginalAndCalculated`) so the `1.5.dp` `cellChanged` ring renders without altering cell tags or
   selection borders.
+
+### Calculated tables and settings
+
+Pass `CellEdits.between(calculation, shown)` to `OriginalAndCalculated` when the page owns a
+calculated map and the tuner can edit it. Use `TypedCellActions` with a custom table header.
+The page owns the calculation, Reset and the write state. An edit can make the write available
+again when the shown result differs from the current revision. Use `mapTableHeight` to size a
+map viewport around the section's header and padding. The default viewport fits sixteen complete rows.
+
+Use `TqSwitch` for an on/off setting and give the field a label. The `changed` property marks a
+difference from the file. Use `TqEmptyState` with a title such as “No logs yet” or
+“KFWDKMSN is not in this definition”. Add an action such as “Open Setup” when available.
 
 ## Words on a screen
 
@@ -70,3 +83,7 @@
 `./gradlew screenshots` renders `ComponentGallery` to `documentation/images/components/`; add a new
 component there. `-Pscreenshots.theme=light` renders the light theme. See
 [maintaining-docs.md](../../documentation/maintaining-docs.md).
+
+For the shared controls and their ME7 pages, run `MXT_SCREENSHOTS_KIT=1 ./gradlew screenshots`.
+The focused gallery captures include the switch's focus ring and a calculated table with three edits
+at widths of 1100, 1440 and 2000 px.

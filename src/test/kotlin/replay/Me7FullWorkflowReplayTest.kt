@@ -608,7 +608,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             )
             // After restart the write still targets the next draft.
             openStep(CalibrationStepId.INJECTORS)
-            onNode(hasText("Write KRKTE to Rev. 2") and hasClickAction()).assertIsEnabled()
+            val write = onNode(hasText("Write KRKTE to Rev. 2") and hasClickAction())
+            write.assertDoesNotExist()
+            InjectionW7.run { fieldHolding("550.0") }.performScrollTo().performTextReplacement("600")
+            write.assertIsEnabled()
         }
     }
 

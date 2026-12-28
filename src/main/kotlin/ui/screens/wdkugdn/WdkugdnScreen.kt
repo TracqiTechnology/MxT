@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import di.rememberWdkugdnViewModel
+import domain.math.CellEdits
 import domain.math.map.Map3d
 import domain.model.alphan.AlphaNDiagnostic
 import domain.model.wdkugdn.WdkugdnCam
@@ -23,6 +24,7 @@ import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
 import ui.components.MapTable
+import ui.components.mapTableHeight
 import ui.components.OriginalAndCalculated
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
@@ -87,7 +89,7 @@ fun WdkugdnScreen(viewModel: WdkugdnViewModel? = null) {
 
     PageWithWriteBand(
         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp).testTag("alphan-screen"),
-        band = { AlphaNBand(state, writeTarget, onWrite = { vm.requestWdkugdnWrite(writeTarget) }) },
+        band = { AlphaNBand(state, writeTarget, vm.canWriteWdkugdn(state)) { vm.requestWdkugdnWrite(writeTarget) } },
     ) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -119,6 +121,7 @@ fun WdkugdnScreen(viewModel: WdkugdnViewModel? = null) {
                 onEdited = vm::editWdkugdn,
                 onReset = vm::resetWdkugdnEdits,
                 onOpenSetup = openSetup,
+                ringed = { row, column -> vm.cellDiffersFromFile(state, row, column) },
             )
             state.selectedView == AlphaNView.KFMSNWDK ->
                 ReadOnlyMap("KFMSNWDK", state.kfmsnwdkPair, "alphan-kfmsnwdk")
@@ -144,7 +147,7 @@ fun WdkugdnScreen(viewModel: WdkugdnViewModel? = null) {
 }
 
 @Composable
-private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, onWrite: () -> Unit) {
+private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, canWrite: Boolean, onWrite: () -> Unit) {
     val label = state.wdkugdnLabel
     if (state.availableViews.isNotEmpty() && state.selectedView != AlphaNView.WDKUGDN) {
         WriteBand(
@@ -153,6 +156,7 @@ private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, onWrite:
             target = writeTarget,
             onWrite = {},
             enabled = false,
+            idle = true,
             reason = "Read-only — no KFMSNWDK / KFWDKMSN calculator",
             modifier = Modifier.testTag("alphan-write-band"),
         )
@@ -161,7 +165,7 @@ private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, onWrite:
     val reason = when {
         !state.binLoaded -> "No BIN loaded"
         state.labelPair == null -> "$label is not in this definition"
-        // The page names the missing maps: the band does not say it twice.
+        // The page names the missing maps; keep the write refused in the band.
         state.missingMaps.isNotEmpty() -> null
         state.wdkugdnPair == null -> "Read-only — no $label calculator"
         state.setup.kfurlNeedsChoice || state.setup.kfprgNeedsChoice -> "Choose KFURL and KFPRG"
@@ -173,7 +177,9 @@ private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, onWrite:
         what = label,
         target = writeTarget,
         onWrite = onWrite,
-        enabled = state.canWriteWdkugdn,
+        enabled = canWrite,
+        pending = state.logsLoading,
+        writeRefused = state.missingMaps.isNotEmpty(),
         reason = reason,
         modifier = Modifier.testTag("alphan-write-band"),
         options = {
@@ -215,7 +221,7 @@ private fun MissingMap(names: List<String>, tag: String, onOpenSetup: () -> Unit
 }
 
 /** A table's height inside the scrolling page: the header, its rows up to a viewport of 420 dp, and the scrollbar. */
-private fun tableHeight(map: Map3d) = (28 + minOf(18 + map.zAxis.size.coerceAtLeast(1) * 24, 420) + 30).dp
+private fun tableHeight(map: Map3d) = mapTableHeight(map.zAxis.size.coerceAtLeast(1)) + 58.dp
 
 @Composable
 private fun ReadOnlyMap(name: String, pair: Pair<TableDefinition, Map3d>?, tag: String) {
@@ -242,6 +248,7 @@ private fun WdkugdnView(
     onEdited: (Map3d) -> Unit,
     onReset: () -> Unit,
     onOpenSetup: () -> Unit,
+    ringed: (Int, Int) -> Boolean,
 ) {
     val colors = TqTheme.colors
     val muted = colors.text2
@@ -279,9 +286,12 @@ private fun WdkugdnView(
                     calculated = state.activeMap,
                     onEdited = onEdited,
                     onReset = if (state.editedMap != null) onReset else null,
+                    edits = state.outputMap?.let { baseline ->
+                        state.editedMap?.let { CellEdits.between(baseline, it) }
+                    },
                     tag = "wdkugdn",
                     modifier = Modifier.fillMaxWidth().height(tableHeight(original)),
-                    ringed = { r, c -> state.differsFromFile(r, c) },
+                    ringed = ringed,
                 )
             } else {
                 Text(

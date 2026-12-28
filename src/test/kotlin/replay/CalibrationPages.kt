@@ -39,6 +39,11 @@ internal fun groupOfStep(step: CalibrationStepId): CalibrationGroupId = when (st
     CalibrationStepId.THROTTLE_HANDOFF,
     CalibrationStepId.BOOST_CONTROL,
     CalibrationStepId.INTAKE_TEMP -> CalibrationGroupId.BOOST
+    CalibrationStepId.REV_LIMIT,
+    CalibrationStepId.IDLE -> CalibrationGroupId.ENGINE_SPEED
+    CalibrationStepId.SPEED_LIMIT,
+    CalibrationStepId.WHEELS_GEARS,
+    CalibrationStepId.TRACTION -> CalibrationGroupId.DRIVETRAIN
 }
 
 /**

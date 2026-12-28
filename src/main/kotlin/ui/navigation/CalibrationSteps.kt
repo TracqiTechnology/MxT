@@ -14,6 +14,8 @@ val CalibrationGroupId.label: String
         CalibrationGroupId.AIR_MODEL -> "Air Model"
         CalibrationGroupId.TORQUE_TIMING -> "Torque & Timing"
         CalibrationGroupId.BOOST -> "Boost"
+        CalibrationGroupId.ENGINE_SPEED -> "Engine Speed"
+        CalibrationGroupId.DRIVETRAIN -> "Drivetrain"
     }
 
 /** The rail item representing this calibration group. */
@@ -24,6 +26,8 @@ val CalibrationGroupId.railItem: CarRailItem
         CalibrationGroupId.AIR_MODEL -> CarRailItem.AIR_MODEL
         CalibrationGroupId.TORQUE_TIMING -> CarRailItem.TORQUE_TIMING
         CalibrationGroupId.BOOST -> CarRailItem.BOOST
+        CalibrationGroupId.ENGINE_SPEED -> CarRailItem.ENGINE_SPEED
+        CalibrationGroupId.DRIVETRAIN -> CarRailItem.DRIVETRAIN
     }
 
 /** The step-tab label for a calibration step. */
@@ -45,6 +49,11 @@ val CalibrationStepId.label: String
         CalibrationStepId.THROTTLE_HANDOFF -> "Throttle Handoff"
         CalibrationStepId.BOOST_CONTROL -> "Boost Control"
         CalibrationStepId.INTAKE_TEMP -> "Intake Temp"
+        CalibrationStepId.REV_LIMIT -> "Rev Limit"
+        CalibrationStepId.IDLE -> "Idle"
+        CalibrationStepId.SPEED_LIMIT -> "Speed Limit"
+        CalibrationStepId.WHEELS_GEARS -> "Wheels & Gears"
+        CalibrationStepId.TRACTION -> "Traction"
     }
 
 /** Returns the group that lists [step] in this workflow, or null if the family does not list it. */

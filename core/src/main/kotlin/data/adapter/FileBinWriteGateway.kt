@@ -16,6 +16,7 @@ import domain.model.med17.Med17Checksum
 import domain.model.platform.CalibrationPlatform
 import domain.model.platform.CalibrationPlatformService
 import domain.model.platform.PlatformPair
+import domain.model.sharedaxis.AxisFamilies
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import ecu.registry.EcuModules
@@ -55,6 +56,7 @@ class FileBinWriteGateway(
     private val firstDraftWrite: () -> FirstDraftWrite? = { null },
     private val isReadingFirstDraft: (Draft) -> Boolean = { false },
     private val standaloneFamily: () -> EcuPlatform? = { null },
+    private val axisFamilies: () -> AxisFamilies = { AxisFamilies.NONE },
 ) : BinWriteGateway, WriteCommitObservable {
 
     /** Pre/post file freshness stamp captured synchronously around each committed BIN write. */
@@ -149,10 +151,20 @@ class FileBinWriteGateway(
             CalibrationPlatform.STOCK -> definitions.filterNot(policy::isSwitchDefinition)
             else -> definitions
         }
-        val refusal = policy.platformWriteRefusal(platform, known, writes.map { it.first })
-            ?: "Its definition does not fit this BIN.".takeIf { writes.any { (table, _) -> table in foreign } }
+        val targets = writes.map { it.first }
+        val refusal = policy.platformWriteRefusal(platform, known + followers(targets, known), targets)
+            ?: "Its definition does not fit this BIN.".takeIf { targets.any { it in foreign } }
         check(refusal == null) { "Refusing to write '${writes.firstOrNull()?.first?.tableName}'. $refusal" }
         return known
+    }
+
+    /** The maps that go with an axis of a listed map in [targets], where [targets] has any [known] does not list. */
+    private fun followers(targets: List<TableDefinition>, known: List<TableDefinition>): List<TableDefinition> {
+        val (listed, outside) = targets.partition { it in known }
+        if (outside.isEmpty()) return emptyList()
+        val families = axisFamilies()
+        return listed.flatMap { listOfNotNull(it.xAxis, it.yAxis) }.filter { it.address != 0 }
+            .flatMap { axis -> families.on(axis).maps.map { it.definition } }
     }
 
     override fun writeBatchToFile(file: File, writes: List<Pair<TableDefinition, Map3d>>) {

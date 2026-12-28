@@ -109,17 +109,19 @@ class ThrottleW10ReplayTest {
 
             val chooser = FakeFileChooser()
             app(chooser) {
-                // ── 1. WDKUGDN from the FR (#161), written, re-read, and written again ──
+                // ── 1. WDKUGDN from the FR (#161), written and re-read ──
                 // Public data only: the pairs over a private definition file or a tuned BIN have no WDKUGDN step (#161).
                 openStep(CalibrationStepId.INJECTORS)
-                val second = if (pair.wdkugdn) {
+                val afterWdkugdn = if (pair.wdkugdn) {
                     assignKfurlAndKfprg()
                     openStep(CalibrationStepId.ALPHA_N)
                     val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_FR)
-                    // ── 2. Nothing the tuner does in between changes the result: a second write changes no byte ──
+                    // ── 2. The saved result has no second Write ──
                     mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
                     waitForIdle()
-                    writeWdkugdn(pair, s, first, ThrottleW10.WDK_FR).also { assertContentEquals(first, it, "a second WDKUGDN write") }
+                    onNodeWithText("Write WDKUGDN to Rev. 1").assertDoesNotExist()
+                    assertContentEquals(first, s.bytes(), "the saved WDKUGDN result stays byte-identical")
+                    first
                 } else stock
 
                 // ── 3. KFVPDKSD from the WOT logs ──
@@ -151,7 +153,7 @@ class ThrottleW10ReplayTest {
                 assertEquals(ThrottleW10.SHARED_AXIS_WARNING, warning, "the confirmation must announce the shared axis")
                 assertEquals("• KFVPDKSE", listed, "the confirmation must list the map that is rewritten with it")
                 val written = s.bytes()
-                assertRatioBytes(second, written)
+                assertRatioBytes(afterWdkugdn, written)
                 AxisRescalerKfzwSession.assertGrid(
                     "suggested KFVPDKSD", List(12) { r -> List(12) { c -> ThrottleW10.suggestedText(r, c, pair.kfvpdkFactor) } },
                     suggested
@@ -352,11 +354,12 @@ class ThrottleW10ReplayTest {
                         openStep(CalibrationStepId.ALPHA_N)
                         assertTrue(!exists("wdkugdn-refusal"), "WDKUGDN is refused although the KP offers KFURL and KFPRG")
                         val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_FR_KP, ThrottleW10.WDKUGDN_KP_SCALE)
-                        // Nothing the tuner does in between changes the result: a second write changes no byte.
+                        // The saved result has no second Write.
                         mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
                         waitForIdle()
-                        written = writeWdkugdn(pair, s, first, ThrottleW10.WDK_FR_KP, ThrottleW10.WDKUGDN_KP_SCALE)
-                            .also { assertContentEquals(first, it, "a second WDKUGDN write") }
+                        onNodeWithText("Write WDKUGDN to Rev. 1").assertDoesNotExist()
+                        written = s.bytes()
+                        assertContentEquals(first, written, "the saved WDKUGDN result stays byte-identical")
                     }
 
                     // Reopened on the KP alone: the written words are what the app reads, and the tab computes the same.
@@ -389,7 +392,7 @@ class ThrottleW10ReplayTest {
                     awaitScreen("the empty tool") { toolLogsLabel() == "No logs yet" }
                     assertEquals("No logs yet", toolLogsLabel(), "a revision without logs")
                     assertTrue(textExists(NEEDS_BASE_RUN), "empty state must show '$NEEDS_BASE_RUN'")
-                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertDoesNotExist()
 
                     // A Zeitronix export is a log of the car that KFVPDKSD does not read: the screen names the file,
                     // what it is and what KFVPDKSD reads, and offers nothing to write.
@@ -399,7 +402,7 @@ class ThrottleW10ReplayTest {
                     awaitScreen("the reason for the Zeitronix log") { toolLogsLabel() == notRead }
                     assertEquals(notRead, toolLogsLabel(), "why the Zeitronix log is not read")
                     assertTrue(textExists(NEEDS_BASE_RUN), "empty state must show '$NEEDS_BASE_RUN'")
-                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertDoesNotExist()
 
                     // Good logs afterwards: a suggestion appears.
                     importOnTool(chooser, good.listFiles()!!.toList())
@@ -625,7 +628,7 @@ class ThrottleW10ReplayTest {
                     assertTrue(textExists(NEEDS_BASE_RUN), "no base-boost run in the boosted log")
                     assertTrue(!exists("kfvpdksd-calculated-cell-11-11"), "nothing is calculated yet")
                     assertTrue(!exists("kfvpdksd-wgdc-warning"), "the warning comes with the calculation")
-                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertDoesNotExist()
 
                     onNodeWithTag("kfvpdksd-use-these-logs").performClick()
                     awaitScreen("the table from the boosted log") { exists("kfvpdksd-calculated-cell-11-11") }

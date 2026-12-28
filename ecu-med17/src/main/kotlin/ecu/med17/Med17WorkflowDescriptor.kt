@@ -86,6 +86,13 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         )
     )
 
+    override val quietStops: Map<CalibrationStepId, Set<String>> = mapOf(
+        CalibrationStepId.TORQUE_TIMING to setOf("Pedal"),
+        CalibrationStepId.BOOST_CONTROL to setOf("Faults"),
+        CalibrationStepId.INTAKE_TEMP to emptySet(),
+        CalibrationStepId.OPEN_LOOP to setOf("Lambda Target"),
+    )
+
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
         ToolsWorkflowId.AXIS_RESCALER,
         ToolsWorkflowId.XDF_GENERATOR,
@@ -102,6 +109,7 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
     }
 
     override val range: RangeSpec get() = Med17Range.spec
+    override val unlistedCopiesOf: (TableDefinition) -> Boolean = Med17Range::isIgnition
 
     // MED17 Funktionsrahmen lines 108847-108849 (gain factors), 108931 (T0 = 0.05 s), 109521-109523 (limiter), 143148 (fho = pu_w / 1013 hPa)
     override val oscillationRun = OscillationSpec(

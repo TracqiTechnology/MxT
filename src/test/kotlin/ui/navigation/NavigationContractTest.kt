@@ -204,6 +204,8 @@ class NavigationContractTest {
                 "Air Model",
                 "Torque & Timing",
                 "Boost",
+                "Engine Speed",
+                "Drivetrain",
                 "Simulate",
                 "Tools",
                 "Setup",
@@ -285,15 +287,17 @@ class NavigationContractTest {
             LogTool.FKKVS to CalibrationStepId.INJECTORS,
             LogTool.KFZW to CalibrationStepId.TORQUE_TIMING,
             LogTool.INTAKE_TEMP to CalibrationStepId.INTAKE_TEMP,
+            LogTool.GEARS to CalibrationStepId.WHEELS_GEARS,
             LogTool.RANGE to CalibrationStepId.RANGE,
             LogTool.SIMULATOR to null,
             LogTool.PID_GAINS to CalibrationStepId.BOOST_CONTROL,
         )
         assertEquals(
             listOf("ldrpid", "optimizer", "ve-model", "fuel-trim", "plsol", "closed-loop", "open-loop",
-                "open-loop-afr", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "range", "simulator", "pid-gains"),
+                "open-loop-afr", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "gears", "range", "simulator", "pid-gains"),
             LogTool.entries.map { it.key },
         )
+        assertEquals(18, LogTool.entries.size)
         for (tool in LogTool.entries) {
             assertEquals(expected[tool], tool.step(), "LogTool.${tool.name}.step()")
             val label = when (tool) {
@@ -380,6 +384,8 @@ class NavigationContractTest {
                 "rail-sub-Air Model",
                 "rail-sub-Torque & Timing",
                 "rail-sub-Boost",
+                "rail-sub-Engine Speed",
+                "rail-sub-Drivetrain",
                 "rail-sub-Simulate",
                 "rail-sub-Tools",
                 "rail-sub-Setup",

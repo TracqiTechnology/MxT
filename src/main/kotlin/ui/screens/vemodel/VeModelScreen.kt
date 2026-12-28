@@ -39,13 +39,14 @@ import androidx.compose.ui.unit.sp
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import di.rememberVeModelViewModel
+import domain.math.CellEdits
 import domain.math.map.Map3d
-import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.KfurlSelection
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
 import ui.components.MapTable
+import ui.components.mapTableHeight
 import ui.components.OriginalAndCalculated
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
@@ -67,7 +68,6 @@ import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 import java.util.Locale
-import kotlin.math.abs
 
 private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
@@ -123,6 +123,9 @@ fun VeModelScreen(viewModel: VeModelViewModel? = null) {
                 onWrite = { vm.requestWrite(writeTarget) },
                 enabled = state.writeBatch.isNotEmpty(),
                 reason = state.writeBandReason,
+                pending = state.writeBatch.isEmpty() && (state.logsLoading || toolLogs?.readingFiles == true),
+                idle = state.writeBatch.isEmpty() && state.kfurlSelection.table != null &&
+                    (!state.hasLogs || state.writeBandReason == VeModelViewModel.WRITTEN_REASON),
                 status = state.writeOutcome.toWriteStatus(),
                 modifier = Modifier.testTag("vemodel-write-band"),
             )
@@ -203,8 +206,12 @@ fun VeModelScreen(viewModel: VeModelViewModel? = null) {
                 refusal = state.kfurlRefusal,
                 needsSetupAction = state.kfurlSelection.definedTwice,
                 hasManualEdits = state.hasKfurlEdits,
+                edits = state.kfurlCalculated?.let { baseline ->
+                    state.kfurlEdited?.let { CellEdits.between(baseline, it) }
+                },
                 onEdited = vm::editKfurl,
                 onReset = vm::resetKfurlEdits,
+                cellDiffersFromFile = vm::cellDiffersFromFile,
                 onOpenSetup = { nav?.openCarSection(CarSection.Setup) },
             )
             VeModelView.KFPRG -> VeMapView(
@@ -218,8 +225,12 @@ fun VeModelScreen(viewModel: VeModelViewModel? = null) {
                 needsSetupAction = state.kfprgSelection.definedTwice || state.kfurlSelection.definedTwice ||
                     state.kfurlSelection is KfurlSelection.NoneDefined,
                 hasManualEdits = state.hasKfprgEdits,
+                edits = state.kfprgCalculated?.let { baseline ->
+                    state.kfprgEdited?.let { CellEdits.between(baseline, it) }
+                },
                 onEdited = vm::editKfprg,
                 onReset = vm::resetKfprgEdits,
+                cellDiffersFromFile = vm::cellDiffersFromFile,
                 onOpenSetup = { nav?.openCarSection(CarSection.Setup) },
             )
             VeModelView.KFPBRK -> VeMapView(
@@ -232,8 +243,12 @@ fun VeModelScreen(viewModel: VeModelViewModel? = null) {
                 refusal = state.kfpbrkRefusal,
                 needsSetupAction = state.kfurlSelection.definedTwice || state.kfurlSelection is KfurlSelection.NoneDefined,
                 hasManualEdits = state.hasKfpbrkEdits,
+                edits = state.kfpbrkCalculated?.let { baseline ->
+                    state.kfpbrkEdited?.let { CellEdits.between(baseline, it) }
+                },
                 onEdited = vm::editKfpbrk,
                 onReset = vm::resetKfpbrkEdits,
+                cellDiffersFromFile = vm::cellDiffersFromFile,
                 onOpenSetup = { nav?.openCarSection(CarSection.Setup) },
             )
         }
@@ -597,8 +612,10 @@ private fun VeMapView(
     refusal: String?,
     needsSetupAction: Boolean,
     hasManualEdits: Boolean,
+    edits: CellEdits?,
     onEdited: (Map3d) -> Unit,
     onReset: () -> Unit,
+    cellDiffersFromFile: (TableDefinition, Double, Double) -> Boolean,
     onOpenSetup: () -> Unit,
 ) {
     val colors = TqTheme.colors
@@ -675,20 +692,20 @@ private fun VeMapView(
 
     Plate(modifier = Modifier.fillMaxWidth().testTag("vemodel-$tagKey-plate")) {
         val rows = maxOf(original?.zAxis?.size ?: 0, calculated?.zAxis?.size ?: 0).coerceAtLeast(1)
-        val tableHeight = (28 + minOf(18 + rows * 24, 420) + 12).dp
-        val cellTol = (def?.let { Hack5120Mode.linearSlope(it.zAxis) } ?: 1e-6) * 0.5
+        val tableHeight = mapTableHeight(rows) + 40.dp
         OriginalAndCalculated(
             name = mapName,
             original = original,
             calculated = calculated,
             onEdited = onEdited,
             onReset = if (hasManualEdits) onReset else null,
+            edits = edits,
             tag = "vemodel-$tagKey",
             modifier = Modifier.fillMaxWidth().height(tableHeight),
             ringed = { r, c ->
                 val orig = original?.zAxis?.getOrNull(r)?.getOrNull(c)
                 val cur = calculated?.zAxis?.getOrNull(r)?.getOrNull(c)
-                orig != null && cur != null && abs(cur - orig) > cellTol
+                def != null && orig != null && cur != null && cellDiffersFromFile(def, orig, cur)
             },
         )
     }

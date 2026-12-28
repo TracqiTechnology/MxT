@@ -5,6 +5,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
@@ -23,7 +25,9 @@ import replay.AxisRescalerKfzwSession.grid
 import replay.AxisRescalerKfzwSession.openRail
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.clickWriteAndConfirm
+import replay.ComposeInteractions.editCell
 import ui.components.LocalFileChooser
+import ui.components.MapCellRingedKey
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
@@ -82,7 +86,7 @@ class Wdkugdn161ReplayTest {
     // ── the bug: the stock BIN through the app ────────────────────────────
 
     @Test
-    fun `WDKUGDN is the Funktionsrahmen's, written to the BIN, re-read and written again unchanged`() = session(File(XDF)) { s ->
+    fun `WDKUGDN is the Funktionsrahmen's and has no Write after read-back`() = session(File(XDF)) { s ->
         val stock = s.bytes()
         assertContentEquals(STOCK, words(stock, WDKUGDN_Z), "the BIN is the stock 0002")
         app(s) {
@@ -106,11 +110,11 @@ class Wdkugdn161ReplayTest {
             assertChangedOnly(stock, first)
             assertOutput("the output after the app re-read the BIN", R1)
 
-            // The result does not depend on what WDKUGDN holds now: a second write changes nothing.
+            // The file already holds the calculated result, so the band has no second write.
             mainClock.advanceTimeBy(3500)
             waitForIdle()
-            val second = write(s, first)
-            assertContentEquals(first, second, "a second write")
+            onNodeWithText(WRITE).assertDoesNotExist()
+            assertContentEquals(first, s.bytes(), "the saved result stays byte-identical")
         }
         // Reopen: a fresh session over the written BIN reads the same words and calculates the same row.
         session(File(XDF), s.binFile) { fresh ->
@@ -122,6 +126,36 @@ class Wdkugdn161ReplayTest {
                 openWdkugdn()
                 assertOutput("the output over the written BIN", R1)
             }
+        }
+    }
+
+    @Test
+    fun `a hand edit after writing WDKUGDN writes only that cell and reads back`() = session(File(XDF)) { s ->
+        val stock = s.bytes()
+        app(s) {
+            openWdkugdn()
+            val first = write(s, stock)
+            assertContentEquals(R1_WORDS, words(first, WDKUGDN_Z))
+
+            editCell("wdkugdn-calculated-cell-0-0", "50")
+            assertEquals("1 by hand", tagText("wdkugdn-by-hand"))
+            onNodeWithText(WRITE).assertIsEnabled()
+            val edited = onNodeWithTag("wdkugdn-calculated-cell-0-0")
+            assertEquals(true, edited.fetchSemanticsNode().config.getOrNull(MapCellRingedKey))
+            onNodeWithTag("wdkugdn-reset").performScrollTo().performClick()
+            onNodeWithText(WRITE).assertDoesNotExist()
+            assertOutput("Reset restores the calculated row", R1)
+            for (column in R1.indices) {
+                val cell = onNodeWithTag("wdkugdn-calculated-cell-0-$column").fetchSemanticsNode()
+                assertFalse(cell.config.getOrNull(MapCellRingedKey) == true, "saved cell $column must have no ring")
+            }
+            editCell("wdkugdn-calculated-cell-0-0", "50")
+            val second = write(s, first)
+            // WDKUGDN stores an unsigned word at 0x14B56 with scale 100/65536. 50 % = 0x8000.
+            val expected = R1_WORDS.copyOf().also { it[0] = 0x8000 }
+            assertContentEquals(expected, words(second, WDKUGDN_Z))
+            assertChangedOnly(first, second)
+            assertEquals("50", tagText("wdkugdn-original-cell-0-0"))
         }
     }
 

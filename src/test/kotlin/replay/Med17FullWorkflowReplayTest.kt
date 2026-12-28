@@ -656,22 +656,28 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             rkwSnapshotAfterStep3, kflmirlWrittenBytes, kfldrlWrittenBytes, kfldimxAfterOptBytes
         )
 
-        if (daza) PackagedReplay.checkpoint("DAZA", stockBytes, finalR1Bytes)
         app(FakeFileChooser(), window = E2E_WINDOW) {
             awaitMapParsed { list -> list.any { it.first.zAxis.address == InjectionW7.KRKTE_PFI } }
             openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").firstOrNull() == "0.039385" }
-            onNode(hasText("Write KRKATE_PFI to Rev. 2") and hasClickAction()).assertIsEnabled()
+            val writePfi = onNode(hasText("Write KRKATE_PFI to Rev. 2") and hasClickAction())
+            typeInjectorField("med17-injector-flow", "900")
+            writePfi.assertIsEnabled()
+            typeInjectorField("med17-injector-flow", "880")
             assertTrue("E0 IN REV. 1" in writeBandTexts("med17-port-write-band"), "the values shown are Rev. 1's, without a draft too")
             showInjectorsView("direct")
             waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-direct-write-band").firstOrNull() == "0.021458" }
-            onNode(hasText("Write KRKATE_GDI to Rev. 2") and hasClickAction()).assertIsEnabled()
+            val writeGdi = onNode(hasText("Write KRKATE_GDI to Rev. 2") and hasClickAction())
+            typeInjectorField("med17-injector-flow", "1700")
+            writeGdi.assertIsEnabled()
+            typeInjectorField("med17-injector-flow", "1615.5")
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             assertEquals(listOf("5200", "5200"), analyzedPressures(), "$pairLabel: KFLMIOP analyzed pressures survive restart")
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             assertEquals("505.17", axisTexts("kfzw-input-x", 16)[15], "$pairLabel: KFZW load[15] survives restart")
             assertEquals("9000.00", axisTexts("kfzw-output-y", 20)[19], "$pairLabel: KFZW rpm[19] survives restart")
         }
+        if (daza) PackagedReplay.checkpoint("DAZA", storeRoot, stockBytes, finalR1Bytes)
     }
 
     private fun assertAll10Med17StepsIntact(

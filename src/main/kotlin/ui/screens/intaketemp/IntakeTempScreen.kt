@@ -35,10 +35,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import data.project.draft.WriteTarget
 import di.rememberIntakeTempViewModel
+import domain.math.CellEdits
 import domain.math.map.Map3d
 import domain.model.intaketemp.BoostVsIatChartData
 import domain.model.intaketemp.ColdLimit
 import domain.model.intaketemp.IntakeTempResult
+import domain.model.intaketemp.LoadCell
 import domain.model.intaketemp.LoadTables
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.BinWriteOutcome
@@ -48,6 +50,8 @@ import ui.components.BoundedWriteStatusLine
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.MapTable
+import ui.components.TypedCellActions
+import ui.components.mapTableHeight
 import ui.components.WriteBand
 import ui.components.rememberWriteTarget
 import ui.components.sampleCountColorProvider
@@ -96,7 +100,7 @@ private fun request(loadPct: Double, pressure: Double): String = "${fmt(0, loadP
 private val HEADER_STATUS_HEIGHT = 20.dp
 
 private fun mapPanelTableHeight(rowCount: Int): Dp =
-    (rowCount * 24 + 88).coerceIn(136, 400).dp
+    (mapTableHeight(rowCount) + 70.dp).coerceIn(136.dp, 400.dp)
 
 private fun cellDiffers(current: Map3d?, proposed: Map3d?, r: Int, c: Int): Boolean {
     if (current == null || proposed == null) return false
@@ -318,7 +322,7 @@ fun IntakeTempScreen(viewModel: IntakeTempViewModel? = null) {
                     LoadView(
                         result = result,
                         target = state.target,
-                        edits = state.edits.size,
+                        edits = state.edits,
                         onEdited = vm::editTarget,
                         onReset = vm::resetEdits,
                     )
@@ -451,7 +455,7 @@ private fun BoostAgainstIatChartPlate(
 private fun LoadView(
     result: IntakeTempResult,
     target: Map3d?,
-    edits: Int,
+    edits: Map<LoadCell, Double>,
     onEdited: (Map3d) -> Unit,
     onReset: () -> Unit,
 ) {
@@ -506,13 +510,7 @@ private fun LoadView(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Load to ask for (%, editable)", style = TqTheme.typography.labelMedium, color = tq.primaryText)
-                    if (edits > 0) {
-                        TextButton(
-                            onClick = onReset,
-                            modifier = Modifier.testTag("iat-reset"),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) { Text("Reset $edits by hand") }
-                    }
+                    if (edits.isNotEmpty()) TypedCellActions(edits.size, "iat", onReset)
                 }
                 MapTable(
                     map = target,
@@ -520,6 +518,7 @@ private fun LoadView(
                     onMapChanged = onEdited,
                     testTagPrefix = "iat-target",
                     decimals = 1,
+                    typed = { r, c -> LoadCell(target.yAxis[r], target.xAxis[c]) in edits },
                     cellColorProvider = { r, c -> if (r to c in over) tq.amber.copy(alpha = 0.25f) else null },
                     modifier = Modifier.fillMaxWidth().height(tableHeight),
                 )
@@ -685,6 +684,7 @@ private fun MapPanelPlate(
         } else {
             val decimals = if (table.current.zAxis.all { row -> row.all { it in 0.0..3.0 } }) 4 else 2
             val tableHeight = mapPanelTableHeight(table.current.zAxis.size)
+            val edits = state.editedMaps[map]?.let { CellEdits.between(table.proposed, it) }
             Row(
                 modifier = Modifier.fillMaxWidth().height(tableHeight),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -719,13 +719,7 @@ private fun MapPanelPlate(
                             style = TqTheme.typography.labelMedium,
                             color = tq.primaryText,
                         )
-                        if (state.isMapEdited(map)) {
-                            TextButton(
-                                onClick = onResetMap,
-                                modifier = Modifier.testTag("iat-${map.name}-reset"),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                            ) { Text("Reset") }
-                        }
+                        if (state.isMapEdited(map)) TypedCellActions(edits?.count ?: 0, "iat-${map.name}", onResetMap)
                     }
                     if (effectiveProposed != null) {
                         MapTable(
@@ -736,6 +730,7 @@ private fun MapPanelPlate(
                             onMapPasted = onPasteMap,
                             testTagPrefix = "iat-${map.name}-calculated",
                             ringed = { r, c -> cellDiffers(table.current, effectiveProposed, r, c) },
+                            typed = edits?.let { it::isTyped },
                             modifier = Modifier.fillMaxWidth().weight(1f),
                         )
                     } else {
@@ -767,6 +762,9 @@ private fun MapPanelPlate(
             target = writeTarget,
             enabled = state.canWrite(map),
             reason = state.writeBlockedReason(map),
+            idle = state.binLoaded && state.validPeakLoad && state.refusal == null &&
+                map.of(state.result) != null && state.effectiveChangedCells(map) == 0,
+            pending = state.isAnalyzing,
             status = null,
             onWrite = onWrite,
             modifier = Modifier.testTag("iat-band-${map.name}"),

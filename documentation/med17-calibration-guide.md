@@ -28,7 +28,7 @@ Open **Change logs** to set the inclusive **From** and **To** dates. The range s
 
 The first day with learned trim after a fueling change starts unchecked until a run accumulates 60 seconds with each learned trim staying within two percentage points. Flat logs add no time. When the run qualifies, MxT includes its logs from the start of the run. Logs without learned trim and logs on later days are eligible as usual.
 
-When the draft is ready, choose **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to flash. **New car** takes a BIN, which decides the workflow and finds the definition beside it; a car can also be made without one and given a BIN later with **Import BIN**. If a draft's BIN is deleted or damaged outside MxT, the draft bar offers **Discard draft…**, which removes that draft only; finished revisions stay.
+An amber dot on a rail item, step or view marks a result ready to write. A lime dot marks a map changed in the open draft. When all pending writes are complete, an idle write band offers **Finish Rev. 1**. Then choose **Export Rev. 1…** in its row on **Revisions** to flash. An idle band offers **Import logs into Rev. 1…** once the finished revision is ready for its first log. **New car** takes a BIN, which decides the workflow and finds the definition beside it; a car can also be made without one and given a BIN later with **Import BIN**. If a draft's BIN is deleted or damaged outside MxT, the draft bar offers **Discard draft…**, which removes that draft only; finished revisions stay.
 
 To record with MxT, open the car's **Logger**. **Edit signals** selects available channels used by the car's calibration steps and lists missing channels under the relevant step. **Standard UDS 0x22** reads by identifier without an `.ecu` and can record the percent trims `stft_pct` and `ltft_pct`. With a matching `.ecu`, **.ecu RAM (0x2C)** can record the trim factors `frm_w` and `longft1_w`. For Knock on a stock file, the `.ecu` also supplies the two cam factors (`fwnwe`, `fwnwa`), the charge-motion flap factor (`flb_w`) and the exhaust valve-lift state (`Ign_bVlvLExNxtIAs`). These identify the base ignition maps for each row. Steps that need DS1-only channels still require a DS1 recording.
 
@@ -656,6 +656,8 @@ For feed-forward pre-control, the proposed **KFLDRL** uses the duty of pulls on 
 The band lists the maps included in the finishing write. Untick an optional map to leave it as it is.
 
 **Tracking** shows requested and logged boost by rpm with the signed error. **PID gains** shows **KFLDRQ0**, **KFLDRQ1**, and **KFLDRQ2** where the file has those maps.
+
+Hand edits in the selected dynamic gain turn amber. The count above the table tracks that map's edits. **Reset** restores its suggestion, and typing after a write makes the changed gain available to write again.
 
 - On MED17, the boost controller scales the gains by gear and altitude factor maps (`F0 = KLLDRQ0GANG × KFLDRQ0H`, `F1 = KLLDRQ1GANG × KFLDRQ1H`, `F2 = KLLDRQ2GANG × KFLDRQ2H`, with `fho = pu_w / 1013 hPa`).
 - With a **0 % baseline** run, gear (`gangi`), ambient pressure (`pu_w`), and all six factor maps present, **KFLDRQ0** is `100 % / emax / F0` (using the largest `F0` across logged gears) and **KFLDRQ2** is capped at `0.6 × KFLDRQ0 × (F0 / F2)` (using the smallest `F0 / F2` across logged gears), `0` below 2500 rpm and outside 100–500 hPa of deviation; neither raises a cell above the file's value. **KFLDRQ1** keeps the log-based optimizer suggestion.

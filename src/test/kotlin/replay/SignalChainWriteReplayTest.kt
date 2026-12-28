@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -36,9 +37,13 @@ import ui.screens.vemodel.VeModelScreen
 import ui.screens.vemodel.VeModelViewModel
 import data.project.CarContext
 import data.project.draft.DraftCar
+import di.MxTKoin
 import domain.port.CalibrationMapSlot
 import domain.model.me7.Me7Checksum
 import domain.port.CarLogLibraryRepository.ToolLogChoice
+import domain.session.CarFlowService
+import domain.session.StepStatus
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.SIGNAL_CHAIN
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import replay.OptimizerW9Interactions.applyProfile
@@ -199,6 +204,59 @@ class SignalChainWriteReplayTest {
         app.ui.onNodeWithTag("torque-timing-from-signal-chain").assertDoesNotExist()
         assertEquals(null, app.torque.uiState.value.kfmiopState.kfmiopWrite)
         assertContentEquals(stock, open.bytes())
+    }
+
+    @Test
+    fun `a torque handoff alone gives Signal Chain no dot`() = session { open, app ->
+        val before = open.bytes()
+        chooseVeForScan(open, selected = false)
+        app.awaitWritableSteps("TORQUE")
+        assertEquals(StepStatus.NONE, signalChainStatus(open, app))
+        assertContentEquals(before, open.bytes())
+    }
+
+    @Test
+    fun `a torque handoff does not mask ready VE writes on Signal Chain`() = session { open, app ->
+        val before = open.bytes()
+        chooseVeForScan(open, selected = true)
+        app.awaitWritableSteps("TORQUE", "VE")
+        assertEquals(StepStatus.READY, signalChainStatus(open, app))
+        assertContentEquals(before, open.bytes())
+    }
+
+    @Test
+    fun `written VE maps give Signal Chain a lime dot while the torque handoff waits`() = session { open, app ->
+        chooseVeForScan(open, selected = true)
+        app.awaitWritableSteps("TORQUE", "VE")
+        val before = open.bytes()
+        app.ui.onNodeWithTag("sc-tick-TORQUE").performClick()
+        app.writeBand()
+        app.awaitWritableSteps("TORQUE")
+        assertTrue(!before.contentEquals(open.bytes()), "The VE write must change the draft")
+        assertEquals(StepStatus.DONE, signalChainStatus(open, app))
+    }
+
+    private fun chooseVeForScan(open: ReplaySession, selected: Boolean) {
+        val fixture = open.fixture
+        val car = checkNotNull(fixture.openCar)
+        val library = fixture.logLibrary
+        val default = checkNotNull(library.defaultRevision(car)).number
+        val ids = if (selected) library.listCarCached(car).byRevision.values.flatten().map { it.id }.toSet() else emptySet()
+        library.setChoice(car.id, "ldrpid", ToolLogChoice(default, emptySet()))
+        library.setChoice(car.id, "ve-model", ToolLogChoice(default, ids))
+    }
+
+    private fun signalChainStatus(open: ReplaySession, app: App): StepStatus {
+        val fixture = open.fixture
+        val (scope, _) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(checkNotNull(fixture.openCar)))
+        return try {
+            val scanner = scope.get<CarFlowService>()
+            scanner.start()
+            app.ui.waitUntil(timeoutMillis = 60_000) { scanner.state.value.settled }
+            scanner.state.value.status(SIGNAL_CHAIN)
+        } finally {
+            scope.close()
+        }
     }
 
     @Test
@@ -667,6 +725,18 @@ class SignalChainWriteReplayTest {
                     chain.band.value.steps.map { it.step.name } == listOf("TORQUE", "VE", "BOOST")
             }
             ui.waitForIdle()
+        }
+
+        fun awaitWritableSteps(vararg steps: String) {
+            awaitChain()
+            fun writable() = chain.band.value.steps.filter { it.writable }.map { it.step.name }
+            try {
+                ui.waitUntil(timeoutMillis = 20_000) {
+                    !veModel.uiState.value.logsLoading && !chain.uiState.value.analysing && writable() == steps.toList()
+                }
+            } catch (e: ComposeTimeoutException) {
+                throw AssertionError("Expected writable Signal Chain steps ${steps.toList()}, saw ${writable()}", e)
+            }
         }
 
         /** The app shows [bin] and every page has read it: the band offers [steps]. */

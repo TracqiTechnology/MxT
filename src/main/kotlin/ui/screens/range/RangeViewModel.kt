@@ -2,12 +2,13 @@ package ui.screens.range
 
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
+import data.writer.SharedAxisBatch
 import domain.math.map.Map3d
 import domain.model.range.RangeAnchorAxis
 import domain.model.range.RangeAxes
 import domain.model.range.RangeAxis
 import domain.model.range.RangeCodec
-import domain.model.range.RangeMapOnAxis
+import domain.model.range.RangeMapKind
 import domain.model.range.RangeProposal
 import domain.model.range.RangeQuantity
 import domain.model.range.RangeResample
@@ -18,14 +19,16 @@ import domain.model.range.RangeStorageKey
 import domain.model.range.RangeText
 import domain.model.range.RangeWritePlan
 import domain.model.range.RangeWritePlanner
+import domain.model.sharedaxis.PastTop
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
 import domain.session.CarSession
+import domain.session.calculateRangeRow
+import domain.session.readRangeLogPeaks
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -166,28 +169,8 @@ class RangeViewModel(
         if (files.isEmpty()) return
         inputs.update { it.copy(logged = Logged(reading = true)) }
         logJob = scope.launch {
-            var load: Double? = null
-            var rpm: Double? = null
-            val unread = mutableListOf<String>()
-            for (file in files) {
-                val summary = try {
-                    session.logs.summarizeKfmiopEnvelope(session.ecuModule, listOf(file), null)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    System.err.println("Range: could not read ${file.name}: ${e.message}")
-                    null
-                }
-                ensureActive()
-                // A parser gives nothing both for a file it cannot read and for one with nothing to count.
-                if (summary == null) {
-                    unread += file.name
-                    continue
-                }
-                load = maxOf(load ?: summary.peakLoadPercent, summary.peakLoadPercent)
-                if (summary.peakRpm > 0.0) rpm = maxOf(rpm ?: summary.peakRpm, summary.peakRpm)
-            }
-            inputs.update { it.copy(logged = Logged(load, rpm, unread = unread.toList())) }
+            val peaks = readRangeLogPeaks(session.logs, session.ecuModule, files)
+            inputs.update { it.copy(logged = Logged(peaks.load, peaks.rpm, unread = peaks.unread)) }
         }
     }
 
@@ -317,9 +300,11 @@ class RangeViewModel(
     private fun axes(calibration: CalibrationState): List<RangeAxis> {
         val range = spec ?: return emptyList()
         synchronized(proposals) {
-            axesOf?.let { (state, axes) -> if (state.tables === calibration.tables) return axes }
+            axesOf?.let { (state, axes) ->
+                if (state.tables === calibration.tables && state.axisFamilies === calibration.axisFamilies) return axes
+            }
             proposals.clear()
-            val axes = RangeAxes.find(range, calibration.definitionsInBin, calibration.tables)
+            val axes = RangeAxes.find(range, calibration.definitionsInBin, calibration.tables, calibration.axisFamilies)
             axesOf = calibration to axes
             return axes
         }
@@ -398,10 +383,7 @@ class RangeViewModel(
 
     private fun propose(storage: RangeStorage, top: Double): Result<RangeProposal> =
         proposals.getOrPut(storage to top) {
-            RangeRow.propose(
-                storage.breakpoints, top, storage.axis, storage.owner.first.tableName,
-                storage.readers.map { RangeMapOnAxis(it.kind, it.definition.zAxis, it.map, it.along) }
-            )
+            calculateRangeRow(storage, top)
         }
 
     private fun row(stretch: Stretch) = RangeAxisRowUi(
@@ -460,8 +442,17 @@ class RangeViewModel(
         val written = plan.batch.firstOrNull { it.first.zAxis.address == definition.zAxis.address }?.second
         val onX = stretch.axis.spec.anchorAxis == RangeAnchorAxis.X
         val row = stretch.rows[storage.key]?.toTypedArray()
+        val quantity = stretch.axis.spec.quantity
+        val pastTop = PastTop.of(
+            x = quantity.takeIf { onX },
+            y = quantity.takeUnless { onX },
+            ignition = storage.readers.any {
+                it.definition.zAxis.address == definition.zAxis.address && it.kind == RangeMapKind.IGNITION
+            },
+        )
         val map = written ?: if (row == null) original else runCatching {
-            RangeResample.onto(definition.zAxis, original, row.takeIf { onX }, row.takeUnless { onX })
+            val resampled = RangeResample.onto(definition.zAxis, original, row.takeIf { onX }, row.takeUnless { onX }, pastTop)
+            SharedAxisBatch.atStorageLimit(definition, resampled).first
         }.getOrDefault(original)
         return Triple(
             map,

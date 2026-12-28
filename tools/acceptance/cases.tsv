@@ -31,9 +31,9 @@ replay.Med17CalibrationMatrixReplayTest	MED17 Fuel Trim sweeps strict vs relaxed
 replay.Med17CalibrationMatrixReplayTest	MED17 Fueling and Dual Injection sweep E85 big injectors, offset slider, dual-fuel mode, pressure changes, and port share extremes
 replay.Med17CalibrationMatrixReplayTest	MED17 KFLMIOP and KFLMIRL sweep asymmetric boost targets and iterative R0 to R1 scale-up then R2 scale-down
 replay.Med17CalibrationMatrixReplayTest	MED17 Optimizer sweeps KFLDIMX overhead, WOT throttle threshold, and MAP tolerance and writes monotonically bounded duty
-replay.Med17CalibrationStrategyReplayTest	DNWA keeps native trims and switched ignition together when DS1 is confirmed
-replay.Med17CalibrationStrategyReplayTest	New car recomputes strategy for chosen definitions and never attaches a DS1 profile to OEM
-replay.Med17CalibrationStrategyReplayTest	confirmed DS1 survives profile application and OEM excludes switch targets even after restart
+replay.Med17CalibrationStrategyReplayTest	DNWA keeps native trims and switched ignition together when the binary is DS1
+replay.Med17CalibrationStrategyReplayTest	new car judges the definition chosen during creation
+replay.Med17CalibrationStrategyReplayTest	detected DS1 keeps its profile and targets after restart despite legacy stock strategy
 replay.Med17CalibrationStrategyReplayTest	switchingBetweenDazaAndDnwaKeepsTargetsWithTheirCar
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 injector pages refuse zero or negative flow, 16-bit KRKTE overflow, boost exceeding PFI rail, invalid manual share, and logs without PFI signal
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 Optimizer handles incomplete DS1 log missing requested load cleanly alone and when mixed with a valid WOT log
@@ -46,8 +46,8 @@ replay.Med17FullWorkflowReplayTest	complete 10-step MED17 404E OTS stage-1 calib
 replay.Med17FullWorkflowReplayTest	complete 10-step MED17 404E stock calibration and optimizer workflow writes every correction cleanly into R1 and survives finish and restart
 replay.Med17FullWorkflowReplayTest	cross-variant MED17 calibration writes KFLMIOP, KFLMIRL, and KFZW through Finish and restart on 404A, 404G, 404H, 404J, and 404L
 replay.Med17FullWorkflowReplayTest	dazaDs1FullSession
-replay.NativeCalibrationStrategyReplayTest	OEM uses corrected BIN addresses and still excludes corrected switch maps
-replay.NativeCalibrationStrategyReplayTest	replacing a BIN clears manual choices and a family switch cannot carry MED17 strategy to ME7
-replay.NativeCalibrationStrategyReplayTest	unconfirmed native maps require Apply and only a fresh OEM writer can edit the draft
+replay.NativeCalibrationStrategyReplayTest	stored stock fallback keeps corrected native addresses and excludes switch maps
+replay.NativeCalibrationStrategyReplayTest	replacing a BIN clears the family choice and the new car stores no strategy
+replay.NativeCalibrationStrategyReplayTest	native maps are writable immediately and an address outside the definition is refused
 replay.TunerSession404eTest	KFLMIOP, KFLMIRL and KFZW are rescaled, written and read back after reopening
 ui.screens.med17.replay.Med17KfzwopSharedAxisReplayTest	404E - KFZWOP load-axis change writes the resampled linked-axis family in one confirmed batch

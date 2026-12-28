@@ -21,7 +21,9 @@ interface EcuWorkflowDescriptor {
         FUELING,
         AIR_MODEL,
         TORQUE_TIMING,
-        BOOST
+        BOOST,
+        ENGINE_SPEED,
+        DRIVETRAIN
     }
 
     /** Platform-agnostic identifiers for Calibration steps inside a group. */
@@ -41,13 +43,30 @@ interface EcuWorkflowDescriptor {
         BOOST_REQUEST,
         THROTTLE_HANDOFF,
         BOOST_CONTROL,
-        INTAKE_TEMP
+        INTAKE_TEMP,
+        REV_LIMIT,
+        IDLE,
+        SPEED_LIMIT,
+        WHEELS_GEARS,
+        TRACTION
     }
 
     /** One calibration group in the rail and the ordered steps it shows. */
     data class CalibrationGroup(
         val id: CalibrationGroupId,
         val steps: List<CalibrationStepId>
+    )
+
+    /**
+     * A page of settings a tuner flips rather than calibrates. [title] names its one draft entry and [names] are the
+     * constants and curves it owns, in the order the band and the draft name them. A [quiet] page never asks to be
+     * done: no amber, no "Next", green once written.
+     */
+    data class SettingsPage(
+        val step: CalibrationStepId,
+        val title: String,
+        val names: List<String>,
+        val quiet: Boolean = true,
     )
 
     /** Platform-agnostic identifiers for Tools tabs. */
@@ -140,6 +159,12 @@ interface EcuWorkflowDescriptor {
     /** Ordered list of Calibration groups visible in the rail for this ECU family. */
     val calibrationGroups: List<CalibrationGroup>
 
+    /** Steps or individual views that show completed writes, but never request one. Empty views means the whole step. */
+    val quietStops: Map<CalibrationStepId, Set<String>> get() = emptyMap()
+
+    /** The settings pages of this family, in rail order. One list drives each page, Setup's rows and the draft entry. */
+    val settingsPages: List<SettingsPage> get() = emptyList()
+
     /** Ordered list of Tools workflows visible for this ECU family. */
     val toolsWorkflows: List<ToolsWorkflowId>
 
@@ -148,6 +173,12 @@ interface EcuWorkflowDescriptor {
 
     /** The axes the Range step stretches, or null for a family without it. */
     val range: RangeSpec? get() = null
+
+    /**
+     * The listed maps that software may keep two copies of which no definition lists, straight after the map
+     * (`domain.model.sharedaxis.AxisFamilies` finds them by their bytes). Null where no platform rule says so.
+     */
+    val unlistedCopiesOf: ((TableDefinition) -> Boolean)? get() = null
 
     /** Steady-state oscillation run symbols and sample time, or null when not grounded for this family. */
     val oscillationRun: OscillationSpec? get() = null

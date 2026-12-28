@@ -22,6 +22,7 @@ import data.repository.StoreLogPlotterRepository
 import data.repository.StoreLoggerGateway
 import data.repository.StoreProjectWorkspaceRepository
 import data.repository.createStoreBinWriteGateway
+import ecu.registry.EcuModules
 import domain.port.A2lToolsGateway
 import domain.port.AppProjectRepository
 import domain.port.BinWriteGateway
@@ -39,6 +40,11 @@ import domain.port.RamSnifferGateway
 import domain.port.RecordingCoordinator
 import domain.port.SharedAxisWorkspace
 import domain.port.SimulationGateway
+import domain.session.CarFlowHistory
+import domain.session.CarFlowService
+import domain.session.FlowLog
+import domain.session.FlowLogSelection
+import domain.session.FlowLogs
 import domain.session.CarSession
 import org.koin.core.module.Module
 import org.koin.core.parameter.parametersOf
@@ -59,11 +65,18 @@ import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
+import ui.screens.logs.LogTool
+import ui.screens.logs.resolveToolLogs
 import ui.screens.logger.LoggerConnections
 import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.pressuresensors.PressureSensorsViewModel
+import ui.screens.drivetrain.SpeedLimitViewModel
+import ui.screens.drivetrain.TractionViewModel
+import ui.screens.drivetrain.WheelsGearsViewModel
+import ui.screens.enginespeed.IdleViewModel
+import ui.screens.enginespeed.RevLimitViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.fueling.MlhfmWrites
 import ui.screens.openloop.OpenLoopViewModel
@@ -145,6 +158,21 @@ private fun ScopeDSL.registerCarViewModels() {
     factory { (carContext: CarContext) ->
         PressureSensorsViewModel(session = get { parametersOf(carContext) })
     }
+    factory { (carContext: CarContext) ->
+        RevLimitViewModel(session = get { parametersOf(carContext) }, projects = get())
+    }
+    factory { (carContext: CarContext) ->
+        IdleViewModel(session = get { parametersOf(carContext) })
+    }
+    factory { (carContext: CarContext) ->
+        SpeedLimitViewModel(session = get { parametersOf(carContext) })
+    }
+    factory { (carContext: CarContext) ->
+        WheelsGearsViewModel(session = get { parametersOf(carContext) })
+    }
+    factory { (carContext: CarContext) ->
+        TractionViewModel(session = get { parametersOf(carContext) }, projects = get())
+    }
     // What VE Model has written stays with the open car: leaving the page must not offer it again.
     scoped { (_: CarContext) -> VeModelWrites() }
     // Scoped like Torque & Timing: Signal Chain writes what these two pages hold, typed cells included.
@@ -219,7 +247,13 @@ fun mxTStoreAppModule(
     single<AppProjectRepository> { get<AppProjectController>() }
     single<DraftRepository> {
         val ctrl = get<AppProjectController>()
-        StoreDraftRepository(ctrl.draftService, ctrl.logStore, binWriteGatewayProvider = { get<BinWriteGateway>() })
+        StoreDraftRepository(
+            ctrl.draftService, ctrl.logStore, binWriteGatewayProvider = { get<BinWriteGateway>() },
+            pagesFor = { carId ->
+                ctrl.cars.value.firstOrNull { it.id == carId }
+                    ?.let { EcuModules.forPlatform(it.family).workflow.settingsPages }.orEmpty()
+            },
+        )
     }
     single<CarLogLibraryRepository> {
         StoreCarLogLibraryRepository(
@@ -249,6 +283,7 @@ fun mxTStoreAppModule(
                 val state = get<StoreCalibrationRepository>().state.value
                 state.firstDraftWrite?.draft == draft && state.mapSource != state.binFile
             },
+            axisFamilies = { get<StoreCalibrationRepository>().state.value.axisFamilies },
         )
     }
     single {
@@ -278,6 +313,8 @@ fun mxTStoreAppModule(
         StoreLogPlotterRepository(project = get(), logLibrary = get())
     } onClose { (it as? StoreLogPlotterRepository)?.close() }
     single<LoggerGateway> { StoreLoggerGateway(project = get(), logLibrary = get()) }
+
+    single { CarFlowHistory() }
 
     scope<CarScopeOwner> {
         scoped<CalibrationRepository> { (carContext: CarContext) ->
@@ -336,14 +373,7 @@ fun mxTStoreAppModule(
         } onClose { (it as? CarSharedAxisWorkspace)?.close() }
         scoped<LogSessionRepository> { (carContext: CarContext) ->
             val workspace = get<ProjectWorkspaceRepository> { parametersOf(carContext) }
-            ParserLogSessionRepository(
-                dispatchers = get(),
-                headersProvider = {
-                    val ws = workspace.state.value
-                    LogHeaderConfig(me7 = ws.logHeaders, med17 = ws.med17LogHeaders)
-                },
-                revisionHack5120 = workspace::hack5120Of,
-            )
+            carLogReader(get(), workspace)
         } onClose { (it as? ParserLogSessionRepository)?.close() }
         scoped { (carContext: CarContext) ->
             CarSession(
@@ -361,9 +391,44 @@ fun mxTStoreAppModule(
                 dispatchers = get()
             )
         }
+        scoped {
+            val session = get<CarSession>()
+            val library = get<CarLogLibraryRepository>()
+            val reader = carLogReader(session.dispatchers, session.workspace)
+            val service = CarFlowService(
+                session = session,
+                projects = get(),
+                drafts = get(),
+                logLibrary = library,
+                logSelection = FlowLogSelection { car, key ->
+                    val tool = LogTool.entries.firstOrNull { it.key == key }
+                    val selection = tool?.let { resolveToolLogs(car, it, library) }
+                    FlowLogs(
+                        logs = selection?.logs.orEmpty().map { FlowLog(it.id, it.revision, it.file) },
+                        referenceRevision = selection?.referenceRevision,
+                        sameFuelRevisions = selection?.sameFuelRevisions.orEmpty(),
+                        pending = selection != null && (selection.readingFiles || selection.pendingRevisions > 0),
+                        availableRevisions = selection?.available.orEmpty().filterValues { it.isNotEmpty() }.keys,
+                    )
+                },
+                scanLogs = reader,
+            )
+            session.scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { reader.close() }
+            service
+        }
         registerCarViewModels()
     }
 }
+
+private fun carLogReader(dispatchers: DispatcherProvider, workspace: ProjectWorkspaceRepository) =
+    ParserLogSessionRepository(
+        dispatchers = dispatchers,
+        headersProvider = {
+            val ws = workspace.state.value
+            LogHeaderConfig(me7 = ws.logHeaders, med17 = ws.med17LogHeaders)
+        },
+        revisionHack5120 = workspace::hack5120Of,
+    )
 
 /** The app's [UiPreferencesStore] (last-used folders), for screens that remember one. */
 @androidx.compose.runtime.Composable

@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -24,8 +26,6 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertIsFocused
 import data.model.EcuPlatform
 import data.project.Car
@@ -63,6 +63,21 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.assertDefinitionPrefix(name: String) {
+    val picker = onNodeWithTag("draft-context-def", useUnmergedTree = true).fetchSemanticsNode()
+    val layouts = mutableListOf<TextLayoutResult>()
+    runOnIdle {
+        fun collect(node: SemanticsNode) {
+            node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+            node.children.forEach(::collect)
+        }
+        collect(picker)
+    }
+    val label = layouts.single { it.layoutInput.text.text == name }
+    assertTrue(label.getLineEnd(0, visibleEnd = true) >= 10, "The definition part number must be visible")
+}
 
 @OptIn(ExperimentalTestApi::class)
 class DraftBannerTest {
@@ -115,7 +130,7 @@ class DraftBannerTest {
     }
 
     @Test
-    fun `platform mismatch shrinks before the definition name and the picker keeps keyboard focus`() {
+    fun `platform mismatch and the definition name show whole and the picker keeps keyboard focus`() {
         val stock = File("binaries/me7/8D0907551M-0002.bin")
         val scaled = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.xdf")
             .copyTo(File(root, "551M-5120.xdf"))
@@ -138,8 +153,7 @@ class DraftBannerTest {
                 val layouts = mutableListOf<TextLayoutResult>()
                 mismatch.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 val warningLayout = layouts.single()
-                assertEquals(
-                    width == 1100,
+                assertFalse(
                     warningLayout.isLineEllipsized(0) || warningLayout.multiParagraph.didExceedMaxLines ||
                         warningLayout.multiParagraph.maxIntrinsicWidth > warningLayout.size.width + 1f,
                     "width=$width dark=$dark warning renders at ${warningLayout.size.width}px with " +
@@ -430,7 +444,13 @@ class DraftBannerTest {
         onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
 
     /** Every one of [tags] that is shown is inside the bar, apart from the others and drawn in full. */
-    private fun ComposeUiTest.assertBarFits(state: String, barWidth: Int, definitionAtLeast: Float, tags: List<String>) {
+    private fun ComposeUiTest.assertBarFits(
+        state: String,
+        barWidth: Int,
+        definitionAtLeast: Float,
+        tags: List<String>,
+        textFitExceptions: Set<String> = emptySet(),
+    ) {
         val shown = tags.filter { onAllNodesWithTagExists(it) }
         val boxes = shown.map { it to onNodeWithTag(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
         boxes.forEachIndexed { i, (tag, rect) ->
@@ -444,7 +464,7 @@ class DraftBannerTest {
             val width = widthOf("draft-context-def")
             assertTrue(width >= definitionAtLeast, "$state: the definition has only $width px")
         }
-        shown.filterNot { it == "draft-context-def" }.forEach { assertDrawnWhole(it, state) }
+        shown.filterNot { it == "draft-context-def" || it in textFitExceptions }.forEach { assertDrawnWhole(it, state) }
     }
 
     private val openBarTags = listOf(
@@ -500,6 +520,9 @@ class DraftBannerTest {
                     fun check(step: String) {
                         val state = "$kind, $step, dark=$dark"
                         assertBarFits(state, 867, definitionAtLeast = 120f, openBarTags)
+                        val definition = onNodeWithTag("draft-context-def").fetchSemanticsNode().boundsInRoot
+                        val finish = onNodeWithTag("draft-finish").fetchSemanticsNode().boundsInRoot
+                        assertEquals(finish.center.y, definition.center.y, 1f, "$state: the picker fits on the controls' line")
                         assertEquals(exportWidth, widthOf("draft-export"), "$state: Export…")
                         assertEquals(finishWidth, widthOf("draft-finish"), "$state: Finish")
                     }
@@ -514,6 +537,70 @@ class DraftBannerTest {
                     waitUntil(timeoutMillis = 5_000) { "your own files" in collectedText("export-status") }
                     check("after a refused export")
                 }
+            }
+        }
+    }
+
+    @Test
+    fun `definition prefix stays visible at text size 150 percent beside the rail`() {
+        val name = "8D0907551M-20170411-16bit-kfzw-extra-long-definition-name.xdf"
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(root, name))
+        val stock = File("example/me7/bin/8D0907551M-0002.bin")
+        val variants = listOf(
+            "stock" to stock.readBytes(),
+            "bad-checksums" to stock.readBytes().also { it[0x14500] = (it[0x14500].toInt() xor 0x33).toByte() },
+            "signed" to stock.readBytes().also { bytes ->
+                for (i in 0x1F800 until 0x1F880) bytes[i] = ((i * 37) and 0x7F).toByte()
+            },
+        )
+
+        fun check(state: String, required: List<String>, textFitExceptions: Set<String> = emptySet()) {
+            for (dark in listOf(true, false)) {
+                runDesktopComposeUiTest(width = 867, height = 180) {
+                    setContent {
+                        CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 1.5f)) {
+                            MxTTheme(darkTheme = dark) {
+                                fixture.ProvideKoin { DraftBanner(onViewRevision = {}) }
+                            }
+                        }
+                    }
+                    required.forEach { awaitTag(it) }
+                    assertBarFits("$state, 150% text, dark=$dark", 867, 120f, required, textFitExceptions)
+                    assertDefinitionPrefix(name)
+                    if ("draft-finish" in required) {
+                        onNodeWithTag("draft-finish").performClick()
+                        awaitTag("draft-finish-name")
+                    }
+                    if ("draft-create" in required && !dark) {
+                        onNodeWithTag("draft-create").performClick()
+                        awaitTag("draft-banner")
+                    }
+                }
+            }
+        }
+        val draftControls = openBarTags - listOf("draft-checksum-fix", "draft-error", "export-status")
+        for ((kind, bytes) in variants) {
+            val bin = File(root, "$kind.bin").apply { writeBytes(bytes) }
+            val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, carName = kind, openDraft = true)
+            check(
+                kind,
+                if (kind == "bad-checksums") draftControls + "draft-checksum-fix" else draftControls,
+                textFitExceptions = when (kind) {
+                    // #481 tracks the existing Finish clipping when Fix is shown.
+                    "bad-checksums" -> setOf("draft-finish")
+                    // #480 tracks the RSA checksum sentence. #481 tracks the clipped Finish label.
+                    "signed" -> setOf("draft-checksum-status", "draft-finish")
+                    else -> emptySet()
+                },
+            )
+            if (kind == "signed") {
+                fixture.drafts.finish(DraftCar(opened.car.id, fixture.store.carDir(opened.car.id)), "First tune")
+                check(
+                    "finished",
+                    listOf("draft-bar-state", "draft-context-bin", "draft-context-def", "draft-mark-flashed", "draft-create"),
+                    // #481 also tracks the existing clip of the revision name and Create draft.
+                    textFitExceptions = setOf("draft-context-bin", "draft-create"),
+                )
             }
         }
     }
@@ -583,6 +670,7 @@ class DraftBannerTest {
             onNodeWithTag("draft-changes").assertTextContains("1 change").performClick()
             onNodeWithText("KRKTE").assertExists()
             onNodeWithTag("draft-discard").performClick()
+            onNodeWithText("1 change is removed. Rev. 0 stays.").assertExists()
             onNodeWithTag("draft-discard-cancel").performClick()
             assertTrue(draft.binFile.isFile)
         }
@@ -605,6 +693,7 @@ class DraftBannerTest {
                 capture("draft-changes-$state")
                 onNodeWithTag("draft-discard").performClick()
                 onNodeWithText("Discard Rev. 1?").assertExists()
+                onNodeWithText("2 changes are removed. Rev. 0 stays.").assertExists()
                 capture("draft-discard-$state")
                 if (width == 1100 && !dark) {
                     onNodeWithTag("draft-discard-confirm").performClick()

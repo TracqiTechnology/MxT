@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -17,18 +17,23 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import di.rememberCalibrationRepository
+import domain.session.CarFlow
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
-import ui.components.tq.TqSegmented
+import ui.components.tq.LocalViewStepStatus
 import ui.components.tq.TqTab
 import ui.components.tq.TqTabStrip
 import ui.theme.TqTheme
 import ui.screens.closedloop.ClosedLoopScreen
+import ui.screens.drivetrain.SpeedLimitScreen
+import ui.screens.drivetrain.TractionScreen
+import ui.screens.drivetrain.WheelsGearsScreen
 import ui.screens.dualinjection.Med17InjectorsScreen
 import ui.screens.dualinjection.Med17InjectorsView
 import ui.screens.dualinjection.Med17PfiShareScreen
+import ui.screens.enginespeed.IdleScreen
+import ui.screens.enginespeed.RevLimitScreen
 import ui.screens.fueling.FuelingScreen
 import ui.screens.fueltrim.FuelTrimScreen
 import ui.screens.intaketemp.IntakeTempScreen
@@ -47,6 +52,7 @@ import ui.screens.wdkugdn.WdkugdnScreen
 @Composable
 fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
     val workflow = currentEcuModule().workflow
+    val flow = LocalCarFlow.current
     val calState by rememberCalibrationRepository().state.collectAsState()
     val steps = remember(workflow, group, calState.tables) {
         workflow.offeredSteps(group, calState.tables)
@@ -68,6 +74,7 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                 steps.forEach { step ->
                     TqTab(
                         label = step.label,
+                        status = flow.status(step).toDot(),
                         selected = selectedStep == step,
                         onClick = { navState.selectStep(group, step) },
                         modifier = Modifier.testTag("step-${step.name}"),
@@ -77,60 +84,72 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
         }
 
         Box(modifier = Modifier.fillMaxSize().weight(1f).testTag("step-content")) {
-            key(selectedStep) {
-                when (selectedStep) {
-                    CalibrationStepId.INJECTORS -> if (workflow.capabilities.hasDualInjection) {
-                        Med17InjectorsScreen(
-                            initialView = when (navState.dualInjectionTab) {
-                                1 -> Med17InjectorsView.DIRECT_INJECTOR
-                                else -> Med17InjectorsView.PORT_INJECTOR
-                            },
+            val viewStatuses = remember(flow, selectedStep) { flow.stops.filterKeys { it.step == selectedStep } }
+            CompositionLocalProvider(LocalViewStepStatus provides { label ->
+                CarFlow.aggregate(viewStatuses.filterKeys { it.view?.let { view -> matchesPillLabel(label, view) } == true }.values).toDot()
+            }) {
+                key(selectedStep) {
+                    when (selectedStep) {
+                        CalibrationStepId.INJECTORS -> if (workflow.capabilities.hasDualInjection) {
+                            Med17InjectorsScreen(
+                                initialView = when (navState.dualInjectionTab) {
+                                    1 -> Med17InjectorsView.DIRECT_INJECTOR
+                                    else -> Med17InjectorsView.PORT_INJECTOR
+                                },
+                                onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                            )
+                        } else {
+                            FuelingScreen()
+                        }
+                        CalibrationStepId.PFI_SHARE -> Med17PfiShareScreen(
+                            initialKrktePfi = navState.dualInjectionKrktePfi,
+                            initialKrkteGdi = navState.dualInjectionKrkteGdi,
                             onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                         )
-                    } else {
-                        FuelingScreen()
+                        CalibrationStepId.FUEL_TRIM -> FuelTrimScreen(
+                            onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                            onOpenRange = { navState.openStep(CalibrationStepId.RANGE); Unit }
+                                .takeIf { workflow.calibrationGroups.any { CalibrationStepId.RANGE in it.steps } },
+                        )
+                        CalibrationStepId.CLOSED_LOOP -> ClosedLoopScreen(
+                            initialTab = navState.closedLoopTab,
+                            initialCorrectionSubTab = navState.closedLoopCorrectionSubTab,
+                            autoFitDegree = navState.autoFitDegree,
+                        )
+                        CalibrationStepId.OPEN_LOOP -> OpenLoopScreen(
+                            initialTab = navState.openLoopTab,
+                            initialLogSubTab = navState.openLoopLogSubTab,
+                            initialCorrectionSubTab = navState.openLoopCorrectionSubTab,
+                            autoFitDegree = navState.autoFitDegree,
+                        )
+                        CalibrationStepId.MAP_SENSOR -> Me7ProtectionScreen()
+                        CalibrationStepId.VE_MODEL -> VeModelScreen()
+                        CalibrationStepId.ALPHA_N -> WdkugdnScreen()
+                        CalibrationStepId.TORQUE_TIMING -> TorqueTimingScreen(navState = navState)
+                        CalibrationStepId.SIGNAL_CHAIN -> SignalChainScreen()
+                        CalibrationStepId.BOOST_REQUEST -> PlsolScreen(
+                            initialTab = navState.plsolTab,
+                            onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                            onOpenPressureSensors = { navState.openStep(CalibrationStepId.PRESSURE_SENSORS); Unit }
+                                .takeIf { workflow.groupOf(CalibrationStepId.PRESSURE_SENSORS) != null },
+                        )
+                        CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()
+                        CalibrationStepId.BOOST_CONTROL -> LdrpidScreen()
+                        CalibrationStepId.INTAKE_TEMP -> IntakeTempScreen()
+                        CalibrationStepId.REV_LIMIT -> RevLimitScreen()
+                        CalibrationStepId.IDLE -> IdleScreen()
+                        CalibrationStepId.SPEED_LIMIT -> SpeedLimitScreen()
+                        CalibrationStepId.WHEELS_GEARS -> WheelsGearsScreen(
+                            onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                        )
+                        CalibrationStepId.TRACTION -> TractionScreen()
+                        CalibrationStepId.RANGE -> RangeScreen(
+                            onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                        )
+                        CalibrationStepId.PRESSURE_SENSORS -> PressureSensorsScreen(
+                            onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                        )
                     }
-                    CalibrationStepId.PFI_SHARE -> Med17PfiShareScreen(
-                        initialKrktePfi = navState.dualInjectionKrktePfi,
-                        initialKrkteGdi = navState.dualInjectionKrkteGdi,
-                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
-                    )
-                    CalibrationStepId.FUEL_TRIM -> FuelTrimScreen(
-                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
-                        onOpenRange = { navState.openStep(CalibrationStepId.RANGE); Unit }
-                            .takeIf { workflow.calibrationGroups.any { CalibrationStepId.RANGE in it.steps } },
-                    )
-                    CalibrationStepId.CLOSED_LOOP -> ClosedLoopScreen(
-                        initialTab = navState.closedLoopTab,
-                        initialCorrectionSubTab = navState.closedLoopCorrectionSubTab,
-                        autoFitDegree = navState.autoFitDegree,
-                    )
-                    CalibrationStepId.OPEN_LOOP -> OpenLoopScreen(
-                        initialTab = navState.openLoopTab,
-                        initialLogSubTab = navState.openLoopLogSubTab,
-                        initialCorrectionSubTab = navState.openLoopCorrectionSubTab,
-                        autoFitDegree = navState.autoFitDegree,
-                    )
-                    CalibrationStepId.MAP_SENSOR -> Me7ProtectionScreen()
-                    CalibrationStepId.VE_MODEL -> VeModelScreen()
-                    CalibrationStepId.ALPHA_N -> WdkugdnScreen()
-                    CalibrationStepId.TORQUE_TIMING -> TorqueTimingScreen(navState = navState)
-                    CalibrationStepId.SIGNAL_CHAIN -> SignalChainScreen()
-                    CalibrationStepId.BOOST_REQUEST -> PlsolScreen(
-                        initialTab = navState.plsolTab,
-                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
-                        onOpenPressureSensors = { navState.openStep(CalibrationStepId.PRESSURE_SENSORS); Unit }
-                            .takeIf { workflow.groupOf(CalibrationStepId.PRESSURE_SENSORS) != null },
-                    )
-                    CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()
-                    CalibrationStepId.BOOST_CONTROL -> LdrpidScreen()
-                    CalibrationStepId.INTAKE_TEMP -> IntakeTempScreen()
-                    CalibrationStepId.RANGE -> RangeScreen(
-                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
-                    )
-                    CalibrationStepId.PRESSURE_SENSORS -> PressureSensorsScreen(
-                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
-                    )
                 }
             }
         }

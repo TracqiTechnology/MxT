@@ -7,16 +7,33 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import data.logs.ImportResult
 import data.model.EcuPlatform
 import data.parser.a2l.A2lParser
+import data.project.CarContext
 import data.project.draft.Draft
+import di.MxTKoin
 import di.rememberLdrpidViewModel
 import di.rememberPidGainsViewModel
 import domain.math.map.Map3d
@@ -25,18 +42,28 @@ import domain.model.pidgains.SteadyGainMaps
 import domain.model.pidgains.SteadyGains
 import domain.port.BinWriteOutcome
 import domain.port.CarLogLibraryRepository.ToolLogChoice
+import domain.session.CarFlowService
+import domain.session.FlowStop
+import domain.session.StepStatus
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.BOOST_CONTROL
 import ecu.registry.EcuModules
+import org.junit.jupiter.api.io.TempDir
+import replay.ComposeInteractions.bandWriteButton
+import replay.ComposeInteractions.clickWriteAndConfirm
+import replay.ComposeInteractions.editCell
 import support.DraftTestCar
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
 import support.runReplayUiTest
 import ui.components.LocalFileChooser
+import ui.components.MapCellTypedKey
 import ui.screens.ldrpid.BoostControlView
 import ui.screens.ldrpid.BoostMap
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.OscillationBandMode
+import ui.screens.ldrpid.PidGainMethod
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logs.LogTool
 import ui.theme.MxTTheme
@@ -114,10 +141,23 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             // 2. Open PID gains while still on Rev. 1 (0 % held run): Captain point 5 must block the tick!
             runOnIdle { ldrVm.selectView(BoostControlView.PID_GAINS) }
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                pidVm.uiState.value.hasBaselineRun && pidVm.uiState.value.suggested("LDRQ0DY") != null
+                pidVm.uiState.value.runContext?.revision == 1 &&
+                    pidVm.uiState.value.hasBaselineRun && pidVm.uiState.value.suggested("LDRQ0DY") != null
             }
             assertTrue(pidVm.uiState.value.isFixedDutyBlocked, "Rev. 1 holds a 0 % run")
             assertFalse(pidVm.uiState.value.canOfferSteadyTick, "Held 0 % run must block the oscillation tick (point 5)")
+            val (scope, _) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(requireNotNull(fixture.openCar)))
+            try {
+                val flow = scope.get<CarFlowService>()
+                flow.start()
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { flow.state.value.settled }
+                assertEquals(
+                    StepStatus.READY, flow.state.value.stops[FlowStop(BOOST_CONTROL, "PID gains")],
+                    "The selected 0 % log produces a writable sweep P gain",
+                )
+            } finally {
+                scope.close()
+            }
 
             // Restore closed-loop KFLDRL into Rev. 2 (keeping Rev. 1's baseline log selected).
             runOnIdle {
@@ -129,7 +169,8 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             awaitDraft(fixture, car)
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Closed-loop after baseline")
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                !pidVm.uiState.value.isFixedDutyBlocked && pidVm.uiState.value.canOfferSteadyTick
+                pidVm.uiState.value.runContext?.revision == 2 && pidVm.uiState.value.runContext?.draft == false &&
+                    !pidVm.uiState.value.isFixedDutyBlocked && pidVm.uiState.value.canOfferSteadyTick
             }
             val dynState = pidVm.uiState.value
             assertTrue(dynState.canOfferSteadyTick, "ME7 with baseline, closed loop, and UMDYLDR must offer steady-state tick")
@@ -177,7 +218,9 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Oscillation run")
             selectLogs(fixture, car, revision = 3, files = listOf(rampLog))
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                pidVm.uiState.value.holdsOscillationRun && pidVm.uiState.value.oscillationResult is OscillationDetector.Result.Refused
+                // The page learns which revisions have logs apart from reading the log, so wait for both.
+                pidVm.uiState.value.holdsOscillationRun && 3 in pidVm.uiState.value.loggedRevisions &&
+                    pidVm.uiState.value.oscillationResult is OscillationDetector.Result.Refused
             }
             assertNull(pidVm.uiState.value.steadyResult)
             assertEquals(OscillationBandMode.Run, pidVm.uiState.value.bandMode)
@@ -214,6 +257,255 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             assertEquals(4.0, q0sRaw * 0.05, 0.1, "LDRQ0S must be ~4.0 %/100 hPa")
             val q1stRaw = (resultBytes[me7Ldrq1stOffset].toInt() and 0xFF) or ((resultBytes[me7Ldrq1stOffset + 1].toInt() and 0xFF) shl 8)
             assertEquals(0.5, q1stRaw * 0.05, 0.1, "LDRQ1ST must be ~0.5 %/100 hPa")
+        }
+    }
+
+    @Test
+    fun `PID gains counts hand edits by map and a second write stores only the edited gain`(@TempDir tmp: File) {
+        // KFLDRQ2's 8×4 words start at 0x1D8EE. A file with those cells already at zero
+        // has no independent D-gain proposal during these two P-gain writes.
+        val stock = File(PROJECT_ROOT, "binaries/me7/8D0907551M-0002.bin").readBytes()
+        stock.fill(0, fromIndex = 0x1D8EE, toIndex = 0x1D8EE + 8 * 4 * 2)
+        val preparedBin = File(tmp, "551m-zero-d-gain.bin").apply { writeBytes(stock) }
+        val tune = loadTune(
+            platform = EcuPlatform.ME7,
+            xdfSource = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"),
+            binSource = preparedBin,
+            profileResource = "/profiles/MBox.mxtprofile.json",
+            xdfReady = { it.any { d -> d.tableName == "LDRQ0DY" } },
+            mapsReady = { it.any { (d, _) -> d.tableName == "LDRQ0DY" } }
+        )
+        val car = requireNotNull(draftCar)
+        val fixture = tune.fixture
+        val baselineLog = me7PullLog(fixture.root, "baseline.csv", duty = 0.0, actualMbar = 1450.0, requestedMbar = 2250.0)
+        val gain = "ldrpid-pid-ldrq0dy"
+        val firstCell = "$gain-calculated-cell-0-0"
+        val secondCell = "$gain-calculated-cell-0-1"
+        val band = "ldrpid-pid-write-band"
+        // The MBox XDF's 16-bit LDRQ0DY starts at 0x1D958 and stores 0.05 per count.
+        val gainOffset = 0x1D958
+        lateinit var ldrVm: LdrpidViewModel
+        lateinit var pidVm: PidGainsViewModel
+
+        runReplayUiTest(size = Size(1100f, 800f), paint = true) {
+            setFixtureContent {
+                MxTTheme(darkTheme = false) {
+                    val lvm = rememberLdrpidViewModel()
+                    val pvm = rememberPidGainsViewModel()
+                    SideEffect {
+                        ldrVm = lvm
+                        pidVm = pvm
+                    }
+                    Surface(Modifier.fillMaxSize()) { LdrpidScreen(viewModel = lvm, pidGainsViewModel = pvm) }
+                }
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.fixedDuty != null && !ldrVm.uiState.value.fixedDutyLoading }
+            runOnIdle { ldrVm.requestRunWrite(fixture.binWriter.resolveWriteTarget(), duty = 0) }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.pendingSweepWrite != null }
+            runOnIdle { assertEquals(BinWriteOutcome.Success, ldrVm.confirmSweepWrite()) }
+            awaitDraft(fixture, car)
+            fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Baseline 0%")
+            selectLogs(fixture, car, revision = 1, files = listOf(baselineLog))
+
+            runOnIdle { ldrVm.selectView(BoostControlView.PID_GAINS) }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { pidVm.uiState.value.suggested("LDRQ0DY") != null }
+            runOnIdle {
+                ldrVm.useTheseLogs()
+                ldrVm.requestFinishingWrite(fixture.binWriter.resolveWriteTarget())
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.pendingSweepWrite != null }
+            runOnIdle { assertEquals(BinWriteOutcome.Success, ldrVm.confirmSweepWrite()) }
+            val draft = awaitDraft(fixture, car)
+            assertEquals(2, draft.number)
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                val state = pidVm.uiState.value
+                !state.isFixedDutyBlocked && !state.showProgress && state.suggested("LDRQ0DY") != null
+            }
+
+            onNodeWithTag(gain).performScrollTo().performClick()
+            // The baseline log's 2250 - 1450 mbar error gives 10000 / 800 = 12.5.
+            onNodeWithTag(firstCell).assertTextEquals("12.5")
+            onNodeWithTag(secondCell).assertTextEquals("12.5")
+            editCell(firstCell, "10")
+            editCell(secondCell, "11")
+            onNodeWithTag("$gain-by-hand").assertTextEquals("2 by hand")
+            for ((tag, value) in listOf(firstCell to "10", secondCell to "11")) {
+                val cell = onNodeWithTag(tag).assertTextEquals(value)
+                assertEquals(true, cell.fetchSemanticsNode().config.getOrNull(MapCellTypedKey))
+                val layouts = mutableListOf<TextLayoutResult>()
+                onNode(hasText(value) and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val textStyle = layouts.single().layoutInput.style
+                assertEquals(Color(0xFF7A5000), textStyle.color)
+                assertEquals(FontWeight.Bold, textStyle.fontWeight)
+            }
+            onNodeWithTag("ldrpid-pid-kfldrq2").performScrollTo().performClick()
+            onNodeWithTag("ldrpid-pid-kfldrq2-calculated-cell-0-0").assertTextEquals("0")
+            onNodeWithTag("ldrpid-pid-kfldrq2-by-hand").assertDoesNotExist()
+
+            val fileOnly = "ldrpid-pid-ldrq1dy"
+            onNodeWithTag(fileOnly).performScrollTo().performClick()
+            onNodeWithTag("$fileOnly-original-root").assertExists()
+            onNodeWithTag("$fileOnly-calculated-root").assertDoesNotExist()
+            onNodeWithTag("$fileOnly-by-hand").assertDoesNotExist()
+            onNodeWithTag("$fileOnly-reset").assertDoesNotExist()
+
+            onNodeWithTag(gain).performScrollTo().performClick()
+            onNodeWithTag("$gain-by-hand").performScrollTo().assertIsDisplayed()
+            onNodeWithTag("$gain-reset").assertIsDisplayed()
+            capture("typed-light")
+            onNodeWithTag("$gain-reset").performClick()
+            onNodeWithTag("$gain-by-hand").assertDoesNotExist()
+            onNodeWithTag("$gain-reset").assertDoesNotExist()
+            for (tag in listOf(firstCell, secondCell)) {
+                val cell = onNodeWithTag(tag).assertTextEquals("12.5")
+                assertNull(cell.fetchSemanticsNode().config.getOrNull(MapCellTypedKey))
+            }
+
+            val writeP = "Write LDRQ0DY to Rev. 2"
+            val writePQuestion = "Are you sure you want to write LDRQ0DY to the binary?"
+            editCell(firstCell, "10")
+            onNode(bandWriteButton(band) and hasText(writeP)).assertIsEnabled()
+            clickWriteAndConfirm(writeP, writePQuestion)
+            val readonlyCell = "$gain-original-cell-0-0"
+            waitUntil("the first gain write is read back", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                onAllNodes(hasTestTag(readonlyCell) and hasText("10")).fetchSemanticsNodes().size == 1
+            }
+            onNode(bandWriteButton(band)).assertDoesNotExist()
+            val beforeSecondWrite = draft.binFile.readBytes()
+            assertContentEquals(byteArrayOf(0xC8.toByte(), 0), beforeSecondWrite.copyOfRange(gainOffset, gainOffset + 2))
+
+            editCell(firstCell, "9.5")
+            onNode(bandWriteButton(band) and hasText(writeP)).assertIsEnabled()
+            onNodeWithTag("$gain-reset").performScrollTo().performClick()
+            onNode(bandWriteButton(band)).assertDoesNotExist()
+            editCell(firstCell, "9.5")
+            clickWriteAndConfirm(writeP, writePQuestion)
+            waitUntil("the second gain write is read back", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                onAllNodes(hasTestTag(readonlyCell) and hasText("9.5")).fetchSemanticsNodes().size == 1
+            }
+            val afterSecondWrite = draft.binFile.readBytes()
+            assertContentEquals(byteArrayOf(0xBE.toByte(), 0), afterSecondWrite.copyOfRange(gainOffset, gainOffset + 2))
+            assertEquals(setOf(gainOffset), SweepOracles.nonChecksumChangedOffsets(beforeSecondWrite, afterSecondWrite).toSet())
+        }
+    }
+
+    @Test
+    fun `ME7 PID gains is settled after a write and keeps a KFLDRQ2 typed back to the file`() {
+        val tune = loadTune(
+            platform = EcuPlatform.ME7,
+            xdfSource = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"),
+            binSource = File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002.bin"),
+            profileResource = "/profiles/MBox.mxtprofile.json",
+            xdfReady = { it.any { d -> d.tableName == "UMDYLDR" } },
+            mapsReady = { it.any { (d, _) -> d.tableName == "UMDYLDR" } }
+        )
+        // emax = 2860 - 1450 = 1410 hPa: P = 7.09, stored as 7.05; 0.6 * 7.05 = 4.23, stored as 4.20.
+        val baselineLog = me7PullLog(tune.fixture.root, "baseline.csv", duty = 0.0, actualMbar = 1450.0, requestedMbar = 2860.0)
+        val car = requireNotNull(draftCar)
+        val fixture = tune.fixture
+        val chooser = FakeFileChooser()
+        lateinit var ldrVm: LdrpidViewModel
+        lateinit var pidVm: PidGainsViewModel
+
+        runReplayUiTest(size = Size(1100f, 800f), paint = true) {
+            setFixtureContent {
+                MxTTheme(true) {
+                    CompositionLocalProvider(LocalFileChooser provides chooser) {
+                        val lvm = rememberLdrpidViewModel()
+                        val pvm = rememberPidGainsViewModel()
+                        SideEffect {
+                            ldrVm = lvm
+                            pidVm = pvm
+                        }
+                        Surface(Modifier.fillMaxSize()) { LdrpidScreen(viewModel = lvm, pidGainsViewModel = pvm) }
+                    }
+                }
+            }
+            fun names() = pidVm.uiState.value.writes.map { it.first.tableName }
+            fun suggestedD() = pidVm.uiState.value.suggested("KFLDRQ2")?.zAxis?.get(5)?.get(1)
+            fun settleAt(revision: Int) {
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    ldrVm.uiState.value.fixedDuty?.revision == revision && !ldrVm.uiState.value.showProgress &&
+                        !pidVm.uiState.value.showProgress && suggestedD() != null &&
+                        pidVm.uiState.value.method("KFLDRQ2") == PidGainMethod.FR_SWEEP
+                }
+                waitForIdle()
+            }
+            fun write() {
+                runOnIdle { pidVm.requestWrite(fixture.binWriter.resolveWriteTarget()) }
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { pidVm.uiState.value.pendingWrite != null }
+                runOnIdle { assertEquals(BinWriteOutcome.Success, pidVm.confirmWrite()) }
+            }
+
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.fixedDuty != null && !ldrVm.uiState.value.fixedDutyLoading }
+            runOnIdle { ldrVm.requestRunWrite(fixture.binWriter.resolveWriteTarget(), duty = 0) }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.pendingSweepWrite != null }
+            runOnIdle { assertEquals(BinWriteOutcome.Success, ldrVm.confirmSweepWrite()) }
+            awaitDraft(fixture, car)
+            fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Baseline 0%")
+            selectLogs(fixture, car, revision = 1, files = listOf(baselineLog))
+            runOnIdle { ldrVm.selectView(BoostControlView.PID_GAINS) }
+            settleAt(1)
+            runOnIdle {
+                ldrVm.useTheseLogs()
+                ldrVm.requestFinishingWrite(fixture.binWriter.resolveWriteTarget())
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.pendingSweepWrite != null }
+            runOnIdle { assertEquals(BinWriteOutcome.Success, ldrVm.confirmSweepWrite()) }
+            awaitDraft(fixture, car)
+            fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Closed-loop after baseline")
+            settleAt(2)
+            assertEquals(4.20, assertNotNull(suggestedD()), 1e-9)
+            assertPidScan(fixture, StepStatus.READY)
+
+            // Type KFLDRQ2 back to the file's values: only LDRQ0DY is written.
+            runOnIdle { pidVm.edit("KFLDRQ2", assertNotNull(pidVm.uiState.value.maps["KFLDRQ2"]).second) }
+            assertEquals(listOf("LDRQ0DY"), names())
+            write()
+            awaitDraft(fixture, car)
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                pidVm.uiState.value.maps["LDRQ0DY"]?.second?.zAxis?.get(0)?.get(10)?.let { it < 7.2 } == true
+            }
+            settleAt(3)
+            assertEquals(emptyList(), names())
+
+            // Reset offers it again, and after that write nothing is left.
+            runOnIdle { pidVm.reset("KFLDRQ2") }
+            assertEquals(listOf("KFLDRQ2"), names())
+            write()
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                pidVm.uiState.value.maps["KFLDRQ2"]?.second?.zAxis?.get(5)?.get(1)?.let { it < 5.0 } == true
+            }
+            settleAt(3)
+            assertEquals(emptyList(), names())
+            assertPidScan(fixture, StepStatus.DONE, repeatScan = true)
+        }
+    }
+
+    private fun ComposeUiTest.assertPidScan(
+        fixture: TestCarFixture,
+        expected: StepStatus,
+        repeatScan: Boolean = false,
+    ) {
+        val open = assertNotNull(fixture.openCar)
+        val (scope, _) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(open))
+        try {
+            val flow = scope.get<CarFlowService>()
+            flow.start()
+            val stop = FlowStop(BOOST_CONTROL, "PID gains")
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { flow.state.value.settled }
+            assertEquals(expected, flow.state.value.stops[stop])
+            if (repeatScan) {
+                val prior = flow.state.value
+                fixture.logLibrary.bumpReload(open.id, LogTool.LDRPID.key)
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    flow.state.value !== prior && flow.state.value.settled
+                }
+                assertEquals(expected, flow.state.value.stops[stop])
+            }
+        } finally {
+            scope.close()
         }
     }
 
@@ -268,7 +560,8 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             // Only the other revision's log selected while Rev. 1 is open: no result, no tracking, no warning.
             chooseLogs(fixture, car, defaultRevision = 1, ids = setOf(otherId))
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                pidVm.uiState.value.holdsOscillationRun &&
+                pidVm.uiState.value.holdsOscillationRun && pidVm.uiState.value.runContext?.draft == false &&
+                    1 in pidVm.uiState.value.loggedRevisions &&
                     !ldrVm.uiState.value.fixedDutyLoading &&
                     !pidVm.uiState.value.showProgress
             }
@@ -340,7 +633,9 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Baseline 0%")
             selectLogs(fixture, car, revision = 1, files = listOf(baselineLog))
             runOnIdle { ldrVm.selectView(BoostControlView.PID_GAINS) }
-            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { pidVm.uiState.value.hasBaselineRun }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                pidVm.uiState.value.runContext?.revision == 1 && pidVm.uiState.value.hasBaselineRun
+            }
             assertFalse(pidVm.uiState.value.canOfferSteadyTick, "Held 0 % run must block the oscillation tick (point 5)")
 
             // Restore closed-loop KFLDRL into Rev. 2 so the oscillation run is offered.
@@ -352,7 +647,10 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             runOnIdle { assertEquals(BinWriteOutcome.Success, ldrVm.confirmSweepWrite()) }
             awaitDraft(fixture, car)
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Closed-loop after baseline")
-            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { pidVm.uiState.value.canOfferSteadyTick }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                pidVm.uiState.value.runContext?.revision == 2 && pidVm.uiState.value.runContext?.draft == false &&
+                    pidVm.uiState.value.canOfferSteadyTick
+            }
 
             // Write oscillation run with gain = 10.
             runOnIdle {

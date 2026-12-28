@@ -42,6 +42,7 @@ import data.project.UnreadableCar
 import data.project.draft.WriteTarget
 import data.writer.BinWriter
 import domain.math.map.Map3d
+import domain.model.drivetrain.GearRow
 import domain.model.fkkvs.FkkvsAnalysisResult
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.fueltrim.FuelTrimSettings
@@ -784,6 +785,13 @@ class FakeLogSessionRepository : LogSessionRepository {
         intakeTempReadAs5120 = files.associateWith(hack5120)
         suspendGate?.await()
         return nextIntakeTempRows
+    }
+
+    var nextGearRows: (File) -> Result<List<GearRow>> = { Result.success(emptyList()) }
+
+    override suspend fun loadGearRows(file: File): Result<List<GearRow>> {
+        suspendGate?.await()
+        return nextGearRows(file)
     }
 
     override suspend fun parsePfiSplitFile(file: File): Map<Med17LogFileContract.Header, List<Double>> {

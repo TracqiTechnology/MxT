@@ -691,7 +691,10 @@ def run_tests(worktree: Path, tests: list[ChangedTest], label: str, log_dir: Pat
         tasks = sorted({t.task for t in live})
         # --continue: replayTest shouldRunAfter test, so without it a unit test that
         # (correctly) fails here would stop Gradle before any replay test ran.
-        command = [gradlew, "--console=plain", "--continue", *gradle_args]
+        # Whole compiles only: after the fix is put back, Kotlin's incremental compile leaves an
+        # `object : Interface by delegate` in another module without the members the fix added
+        # to the interface, so a good test fails on the interface's default.
+        command = [gradlew, "--console=plain", "--continue", "-Pkotlin.incremental=false", *gradle_args]
         for task in tasks:
             filters = sorted({t.gradle_filter for t in live if t.task == task})
             command += [task, *[arg for f in filters for arg in ("--tests", f)]]
@@ -849,7 +852,7 @@ def main() -> int:
     repo = Path(git("rev-parse", "--show-toplevel", cwd=Path.cwd()).strip())
     head = git("rev-parse", args.head, cwd=repo).strip()
     base = git("merge-base", args.base, head, cwd=repo).strip()
-    changed = [p for p in git("diff", "--name-only", base, head, cwd=repo).splitlines() if p]
+    changed = [p for p in git("diff", "--no-renames", "--name-only", base, head, cwd=repo).splitlines() if p]
 
     production = [p for p in changed if is_production(p)]
     test_files = [p for p in changed if is_test_file(p)
