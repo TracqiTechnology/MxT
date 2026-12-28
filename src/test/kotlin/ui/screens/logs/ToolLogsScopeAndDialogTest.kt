@@ -65,9 +65,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.EnumSource
-import org.junit.jupiter.params.provider.ValueSource
 import org.koin.dsl.koinApplication
 import replay.FakeFileChooser
 import support.TestCarFixture
@@ -187,9 +184,14 @@ class ToolLogsScopeAndDialogTest {
         assertEquals(listOf(second), resolveToolLogs(car, LogTool.FKKVS, lib).logs)
     }
 
-    @ParameterizedTest(name = "{0}")
-    @EnumSource(value = LogTool::class, names = ["CLOSED_LOOP", "OPEN_LOOP", "VE_MODEL", "KFZW", "PID_GAINS"])
-    fun `on-car pages fall back to the newest usable logs until a revision is marked`(tool: LogTool) {
+    @Test
+    fun `on-car pages fall back to the newest usable logs until a revision is marked`() {
+        for (tool in listOf(LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP, LogTool.VE_MODEL, LogTool.KFZW, LogTool.PID_GAINS)) {
+            assertFallsBackUntilMarked(tool)
+        }
+    }
+
+    private fun assertFallsBackUntilMarked(tool: LogTool) {
         val poolsWithoutMark = tool == LogTool.VE_MODEL || tool == LogTool.PID_GAINS
         val defaultLabel = if (poolsWithoutMark) "1 log from Rev. 0" else "No logs selected"
         val unmarked = twoRevisionCar("unmarked").copy(
@@ -247,20 +249,21 @@ class ToolLogsScopeAndDialogTest {
         }
     }
 
-    @ParameterizedTest(name = "{0}")
-    @EnumSource(value = LogTool::class, names = ["VE_MODEL", "PID_GAINS"])
-    fun `on-car pooling fallback waits for boost agreement`(tool: LogTool) {
-        val car = twoRevisionCar("fallback-boost").copy(
-            revisions = listOf(rev(0, "Stock"), rev(1, "Next")), activeRevision = 1,
-        )
-        val original = me7Log(car.id, 0, "pull.csv")
-        val lib = FakeCarLogLibraryRepository().apply { putLogs(car.id, 0, listOf(original)) }
+    @Test
+    fun `on-car pooling fallback waits for boost agreement`() {
+        for (tool in listOf(LogTool.VE_MODEL, LogTool.PID_GAINS)) {
+            val car = twoRevisionCar("fallback-boost").copy(
+                revisions = listOf(rev(0, "Stock"), rev(1, "Next")), activeRevision = 1,
+            )
+            val original = me7Log(car.id, 0, "pull.csv")
+            val lib = FakeCarLogLibraryRepository().apply { putLogs(car.id, 0, listOf(original)) }
 
-        assertTrue(resolveToolLogs(car, tool, lib).logs.isEmpty())
-        lib.snapshotProvider = { CarLogAnalysisSnapshot(ready = true, boostDiffersRevisions = setOf(0)) }
-        assertTrue(resolveToolLogs(car, tool, lib).logs.isEmpty())
-        lib.snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
-        assertEquals(listOf(original), resolveToolLogs(car, tool, lib).logs)
+            assertTrue(resolveToolLogs(car, tool, lib).logs.isEmpty(), tool.label)
+            lib.snapshotProvider = { CarLogAnalysisSnapshot(ready = true, boostDiffersRevisions = setOf(0)) }
+            assertTrue(resolveToolLogs(car, tool, lib).logs.isEmpty(), tool.label)
+            lib.snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+            assertEquals(listOf(original), resolveToolLogs(car, tool, lib).logs, tool.label)
+        }
     }
 
     @Test
@@ -923,10 +926,11 @@ class ToolLogsScopeAndDialogTest {
         }
     }
 
-    @ParameterizedTest(name = "{0}")
-    @EnumSource(value = LogTool::class, names = ["CLOSED_LOOP", "OPEN_LOOP"])
-    fun `changed correction maps leave on-car logs unchecked`(tool: LogTool, @TempDir dir: File) {
-        assertCorrectionMapExclusion(tool, "MLHFM", "Fueling differs", dir)
+    @Test
+    fun `changed correction maps leave on-car logs unchecked`(@TempDir dir: File) {
+        for (tool in listOf(LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP)) {
+            assertCorrectionMapExclusion(tool, "MLHFM", "Fueling differs", File(dir, tool.name).apply { mkdirs() })
+        }
     }
 
     @Test
@@ -999,9 +1003,14 @@ class ToolLogsScopeAndDialogTest {
         }
     }
 
-    @ParameterizedTest(name = "import in Change logs={0}")
-    @ValueSource(booleans = [false, true])
-    fun `imports into custom picks respect late exclusions and preserve explicit ticks`(inDialog: Boolean, @TempDir dir: File) {
+    @Test
+    fun `imports into custom picks respect late exclusions and preserve explicit ticks`(@TempDir dir: File) {
+        for (inDialog in listOf(false, true)) {
+            assertImportsIntoCustomPicks(inDialog, File(dir, "in-dialog-$inDialog").apply { mkdirs() })
+        }
+    }
+
+    private fun assertImportsIntoCustomPicks(inDialog: Boolean, dir: File) {
         val bin = File("example/me7/bin/8D0907551M-0002.bin")
         val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
         TestCarFixture(File(dir, "project")).use { fixture ->

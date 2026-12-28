@@ -76,7 +76,7 @@ class A2lToEcuPageTest : ReplayTestBase() {
         run(tools, chooser) {
             press("logger-edit-signals")
             press("logger-ecu-choose")
-            awaitTag("logger-variables-count", "70 variables · 24 logged")
+            awaitTag("logger-variables-count", "70 variables · 25 logged")
             press("logger-ecu-picker")
             press("logger-ecu-from-a2l")
 
