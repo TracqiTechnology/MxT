@@ -29,6 +29,7 @@ enum class CarRailItem(
     TORQUE_TIMING(CalibrationGroupId.TORQUE_TIMING.label, calibrationGroup = CalibrationGroupId.TORQUE_TIMING),
     BOOST(CalibrationGroupId.BOOST.label, calibrationGroup = CalibrationGroupId.BOOST),
     ENGINE_SPEED(CalibrationGroupId.ENGINE_SPEED.label, calibrationGroup = CalibrationGroupId.ENGINE_SPEED),
+    DRIVETRAIN(CalibrationGroupId.DRIVETRAIN.label, calibrationGroup = CalibrationGroupId.DRIVETRAIN),
     SIMULATE("Simulate"),
     TOOLS("Tools"),
     SETUP("Setup"),

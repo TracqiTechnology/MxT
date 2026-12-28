@@ -51,4 +51,41 @@ object CalibrationDefaults {
 
     /** The dwell map's engine-speed axis step: the cut lands on a multiple of it, the last dwell this far below. */
     const val IGNITION_CUT_STEP_RPM = 40.0
+
+    /** Default road-speed limit (km/h) proposed when switching VMAXNB back on from Off. */
+    const val SPEED_LIMIT_DEFAULT_ON_KMH = 250.0
+
+    /** Minimum road speed (km/h) for a steady-gear log window. */
+    const val GEAR_MIN_SPEED_KMH = 8.0
+
+    /** Minimum engine speed (rpm) for a steady-gear log window. */
+    const val GEAR_MIN_RPM = 1000.0
+
+    /** Number of consecutive valid rows required to emit one steady-gear endpoint. */
+    const val GEAR_STEADY_WINDOW_ROWS = 6
+
+    /** Maximum max/min quotient ratio across a steady-gear window. */
+    const val GEAR_STEADY_MAX_MIN_RATIO = 1.02
+
+    /** Multiplicative width of a pooled log-space cluster window. */
+    const val GEAR_CLUSTER_WINDOW_RATIO = 1.06
+
+    /** Minimum steady endpoints in a cluster to count as a logged gear. */
+    const val GEAR_CLUSTER_MIN_ROWS = 12
+
+    /** Ratio radius around a chosen cluster median within which nearby duplicate peaks are suppressed. */
+    const val GEAR_DUPLICATE_SUPPRESS_RATIO = 1.10
+
+    /** Near-tie log-distance margin for disputing an incomplete gear-to-band assignment. */
+    const val GEAR_ASSIGNMENT_AMBIGUITY_RATIO = 1.02
+
+    /** Overlap fraction applied on each side of the geometric middle between adjacent logged gears (±3%). */
+    const val GEAR_BAND_OVERLAP_FRACTION = 0.03
+
+    /** Plausible rpm per km/h bounds for real forward gears; peaks outside are treated as slip/coasting outliers. */
+    const val GEAR_MIN_PLAUSIBLE_QUOTIENT = 5.0
+    const val GEAR_MAX_PLAUSIBLE_QUOTIENT = 400.0
+
+    /** Documented upper ceiling for NASNOTKL stall-guard speed (ME7 Funktionsrahmen me7/me7-raw.txt:108640). */
+    const val NASNOTKL_MAX_RPM = 2550.0
 }

@@ -5,6 +5,7 @@ import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
 import data.parser.me7log.LogLoadProgress
 import domain.math.map.Map3d
+import domain.model.drivetrain.GearRow
 import domain.model.fkkvs.FkkvsAnalysisResult
 import domain.model.intaketemp.IntakeTempRow
 import domain.model.kfmiop.Kfmiop
@@ -151,6 +152,9 @@ interface LogSessionRepository {
 
     /** The samples of ME7 [files] the intake temperature calibration reads; see [domain.model.intaketemp.IntakeTempLogs]. */
     suspend fun loadIntakeTempRows(files: List<File>, hack5120: (File) -> Boolean): List<IntakeTempRow>
+
+    /** Aligned positive finite `(rpm, speedKmh)` rows of an ME7 log for gear-band detection. */
+    suspend fun loadGearRows(file: File): Result<List<GearRow>>
 
     suspend fun parsePfiSplitFile(file: File): Map<Med17LogFileContract.Header, List<Double>>
 

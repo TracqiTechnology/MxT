@@ -251,6 +251,12 @@ fun main() {
     harnessController.closeCar()
     harnessKoinApp.close()
 
+    // --- ME7 Drivetrain Wheels & Gears (20170411 definition with NVQUOT1O..6U + real ME7 log) ---
+    initProjectStore(File(ProjectStore.appDataDir(), "drivetrain-me7"))
+    captureMe7DrivetrainWheelsGears()
+    harnessController.closeCar()
+    harnessKoinApp.close()
+
     // --- ME7 test captures (dialogs, gallery, narrow viewports, KFURL duplicate check, logs & draft audits) ---
     initProjectStore(File(ProjectStore.appDataDir(), "test-me7"))
     captureMe7TestSuite()
@@ -874,6 +880,29 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
         AppBehindDialog(CalibrationStepId.IDLE)
     }
 
+    // Drivetrain: Speed Limit and Traction (typed and not written, so the write band names what would change).
+    captureInteractive(
+        filename = "drivetrain/speed-limit.png",
+        readyTags = setOf("speed-limiter-switch", "speed-limit-field"),
+        interact = { scene, frame ->
+            scene.setTagText("speed-limit-field", "280", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.SPEED_LIMIT)
+    }
+    captureInteractive(
+        filename = "drivetrain/traction.png",
+        readyTags = setOf("asr-IGNITION_ONLY", "msr-switch", "lfb-switch"),
+        interact = { scene, frame ->
+            scene.clickTag("asr-IGNITION_ONLY", frame)
+            scene.clickTag("msr-switch", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.TRACTION)
+    }
+
     // Write a KFMIOP edit into draft R1 -> Simulate -> Finish R1 -> Revisions
     val (definition, stock) = checkNotNull(harnessCalibration.findMap(CalibrationMapSlot.KFMIOP))
     val row = stock.yAxis.size / 2
@@ -917,6 +946,35 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
         MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) })
     }
     println("All ME7 documentation screenshots generated.\n")
+}
+
+private fun captureMe7DrivetrainWheelsGears() {
+    val bin = File("example/me7/bin/8D0907551M-0002.bin")
+    val xdf = File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")
+    val log = File("example/me7/logs/me7/log_typical_20180722_131032.csv")
+    openCarWithFiles(
+        customerName = ProjectMigration.CUSTOMER_NAME,
+        carName = "2000 Audi S4 551M",
+        family = EcuPlatform.ME7,
+        bin = bin,
+        xdf = xdf,
+        partNumber = "8D0907551M",
+    )
+    val gearsCar = checkNotNull(harnessController.openCar.value)
+    harnessController.markRevisionOnTheCar(0)
+    awaitWorkflowBin(projectStore.revisionBin(gearsCar.id, 0))
+    useLogs(listOf(log))
+    captureInteractive(
+        filename = "drivetrain/wheels-gears.png",
+        readyTags = setOf("wheels-file-tyre", "wheels-fitted-tyre", "nvquot-y-2"),
+        interact = { scene, frame ->
+            scene.setTagText("wheels-file-tyre", "225/45 R17", frame)
+            scene.setTagText("wheels-fitted-tyre", "245/40 R18", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.WHEELS_GEARS)
+    }
 }
 
 /**
