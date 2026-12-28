@@ -168,6 +168,31 @@ fun main() {
         return
     }
 
+    if (System.getenv("MXT_LOG_REFRESH_ONLY") == "1") {
+        initProjectStore(File(ProjectStore.appDataDir(), "log-refresh-only"))
+        try {
+            openCarWithFiles(
+                customerName = ProjectMigration.CUSTOMER_NAME,
+                carName = "2000 Audi S4 551M",
+                family = EcuPlatform.ME7,
+                bin = File("example/me7/bin/8D0907551M-0002.bin"),
+                xdf = File("example/me7/xdf/8D0907551M-20190711.xdf"),
+            )
+            runBlocking { harnessCalibration.state.first { it.tables.isNotEmpty() } }
+            val car = checkNotNull(harnessController.openCar.value)
+            val revision = checkNotNull(harnessLogs.defaultRevision(car)).number
+            projectStore.setOnTheCar(car.id, revision)
+            val logs = listOf("log_typical_20190714_085416.csv", "log_typical_20200906_111205.csv")
+                .map { File("example/me7/logs/me7/$it") }
+            useLogs(logs)
+            captureLogRefresh(logs, revision)
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+        return
+    }
+
     // --- Brand banner ---
     initProjectStore(File(ProjectStore.appDataDir(), "banner"))
     @Suppress("DEPRECATION")
