@@ -5,7 +5,7 @@ import unittest
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from verify import application_jar, check_reports, required_cases, shard_of, unpassed_cases
+from verify import ROOT, application_jar, check_reports, required_cases, shard_of, unpassed_cases
 
 
 class AcceptanceChecks(unittest.TestCase):
@@ -71,6 +71,14 @@ class AcceptanceChecks(unittest.TestCase):
         })
         self.assertEqual(7, sum("CalibrationStrategyReplayTest" in case for case in portable))
         self.assertIn("replay.Med17FullWorkflowReplayTest\tdazaDs1FullSession", portable)
+
+    def test_every_named_test_is_in_the_sources(self):
+        # A renamed test otherwise fails first in the hour-long run after the merge.
+        for case in required_cases(windows=True):
+            suite, test = case.split("\t")
+            source = ROOT.joinpath("src/test/kotlin", *suite.split(".")).with_suffix(".kt").read_text(encoding="utf-8")
+            with self.subTest(case=case):
+                self.assertTrue(f"fun `{test}`(" in source or f"fun {test}(" in source)
 
     def test_upgrade_cannot_pass_with_baseline_still_installed(self):
         jar = self.folder / "app/MxT-example.jar"

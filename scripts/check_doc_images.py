@@ -34,7 +34,7 @@ HANDOFFS = os.path.join(ROOT, "docs", "handoffs")
 # Test captures: written by the harness, shown by no document.
 TEST_CAPTURES = (
     "narrow/", "components/", "logs/", "draft/",
-    "configuration_required.png", "optimizer_me7_kfurl_assigned.png", "optimizer_me7_kfurl_twice.png",
+    "configuration_required.png", "optimizer_me7_kfurl_twice.png",
     "dialogs/eula.png", "dialogs/map_picker.png",
     "dialogs/write_confirmation_plain.png", "dialogs/write_status.png",
 )
