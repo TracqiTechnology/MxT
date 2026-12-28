@@ -132,8 +132,8 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
                 flow.start()
                 waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { flow.state.value.settled }
                 assertEquals(
-                    StepStatus.NONE, flow.state.value.stops[FlowStop(BOOST_CONTROL, "PID gains")],
-                    "The scan must withhold the amber PID dot until it can use the page's sweep P/D calculation (#498)",
+                    StepStatus.READY, flow.state.value.stops[FlowStop(BOOST_CONTROL, "PID gains")],
+                    "The selected 0 % log produces a writable sweep P gain",
                 )
             } finally {
                 scope.close()
@@ -307,6 +307,7 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Closed-loop after baseline")
             settleAt(2)
             assertEquals(4.20, assertNotNull(suggestedD()), 1e-9)
+            assertPidScan(fixture, StepStatus.READY)
 
             // Type KFLDRQ2 back to the file's values: only LDRQ0DY is written.
             runOnIdle { pidVm.edit("KFLDRQ2", assertNotNull(pidVm.uiState.value.maps["KFLDRQ2"]).second) }
@@ -328,6 +329,33 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             }
             settleAt(3)
             assertEquals(emptyList(), names())
+            assertPidScan(fixture, StepStatus.DONE, repeatScan = true)
+        }
+    }
+
+    private fun ComposeUiTest.assertPidScan(
+        fixture: TestCarFixture,
+        expected: StepStatus,
+        repeatScan: Boolean = false,
+    ) {
+        val open = assertNotNull(fixture.openCar)
+        val (scope, _) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(open))
+        try {
+            val flow = scope.get<CarFlowService>()
+            flow.start()
+            val stop = FlowStop(BOOST_CONTROL, "PID gains")
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { flow.state.value.settled }
+            assertEquals(expected, flow.state.value.stops[stop])
+            if (repeatScan) {
+                val prior = flow.state.value
+                fixture.logLibrary.bumpReload(open.id, LogTool.LDRPID.key)
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    flow.state.value !== prior && flow.state.value.settled
+                }
+                assertEquals(expected, flow.state.value.stops[stop])
+            }
+        } finally {
+            scope.close()
         }
     }
 

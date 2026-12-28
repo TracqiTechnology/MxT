@@ -1,5 +1,6 @@
 package domain.session
 
+import data.contract.Me7LogFileContract.Header
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
@@ -55,7 +56,7 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
     if (session.ecuModule.workflow.ldrpidWriteBlockedReason(drl.first, imx.first) != null) return null
     val logs = inputs.logs("ldrpid")
     if (logs.pending || logs.logs.isEmpty()) return null
-    val settings = session.settings.optimizerSettings.value
+    val options = inputs.boostFlowOptions()
     val feedForward = session.settings.feedForward.value
     val hack5120 = session.settings.hack5120.value
     val history = inputs.boostRevisionReader(drl)
@@ -63,7 +64,7 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
     val revision = inputs.boostRevisionNumber()
     val logKeys = logs.logs.map(FlowLog::cacheKey)
     return StepProposal(listOf(
-        logKeys, settings.mapToleranceMbar, settings.kfldimxOverheadPercent, settings.minThrottleAngle,
+        logKeys, options,
         feedForward, hack5120, inputs.workspace.logHeaders, inputs.workspace.med17LogHeaders,
         inputs.workspace.revisions, inputs.draft, inputs.calibration.allTableDefinitions, revision,
         runMaps, logs.availableRevisions, inputs.workspace.openCarHack5120,
@@ -84,39 +85,14 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
                 }) return@StepProposal null // The band finishes the draft.
             if (draft == null && revision !in logs.availableRevisions) return@StepProposal null // The band imports the run's log.
         }
-        val selected = logs.logs.filterNot { it.revision in oscillationRevisions }
-        if (selected.isEmpty()) return@StepProposal null
-
-        suspend fun read(picked: List<FlowLog>) = inputs.logReader.parseLdrpidLogs(
-            session.ecuModule, picked.map { it.file }, "Boost Control", null,
-            BoostControlProposal.loadAxisSlope(imx), hack5120,
-        ) { _, _ -> }.me7FormatValues
-
-        val pooled = read(logs.logs)
-        val values = if (selected == logs.logs) pooled else read(selected)
-        val groups = logs.logs.groupBy { provenance.getValue(it.revision) }
-        val sweepGroups = groups.mapNotNull { (kind, files) ->
-            val group = try {
-                if (files == logs.logs) pooled else if (files == selected) values else read(files)
-            } catch (_: IllegalArgumentException) {
-                null
-            }
-            group?.let { FixedDutyMeasurements.LogGroup(kind, it) }
-        }
+        val analysis = inputs.analyzeBoostFlow(drl, imx, logs.logs, openRun, oscRevisions, provenance, options, hack5120)
+            ?: return@StepProposal null
+        val pooled = analysis.pooled
+        val proposal = analysis.proposal
         val original = openRun.base?.maps
-        val boost = BoostControlProposal.inputs(
-            values, original?.kfldrl?.second.takeIf { openRun.heldDuty != null } ?: drl.second, imx, session.binWriter,
-            BoostControlProposal.Options(
-                mode = if (feedForward) BoostControlMode.FEED_FORWARD_PRECONTROL else BoostControlMode.BOSCH_LINEARIZED_PID,
-                toleranceMbar = settings.mapToleranceMbar,
-                overheadPercent = settings.kfldimxOverheadPercent,
-                minThrottleAngle = settings.minThrottleAngle,
-            ),
-        )
-        val proposal = BoostControlProposal.propose(boost.copy(sweepLogs = sweepGroups))
         val curve = proposal.sweepCurve
         val sweep = curve?.sweep()
-        val pressureScale = 1.0 / BoostControlProposal.pressureUnitOf(pooled)
+        val pressureScale = analysis.pressureScale
         val cutScale = boostRunCutScale(runMaps, inputs.workspace.openCarHack5120)
         if (runWorkflow && !feedForward && sweep != null && !sweep.complete) {
             // The initial 0 % setup is available even without a measured result.
@@ -156,6 +132,66 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
             }
         }
     }
+}
+
+internal data class BoostFlowAnalysis(
+    val pooled: Map<Header, List<Double>>,
+    val proposal: BoostControlProposal.Proposal,
+) {
+    val pressureScale: Double get() = 1.0 / BoostControlProposal.pressureUnitOf(pooled)
+
+    fun pidSweep(): PidSweepInputs? = proposal.sweepCurve?.let { curve ->
+        val tracking = BoostTracking.perRpm(pooled, proposal.measured.nonLinearOutput.yAxis)
+        pidSweepInputs(curve, tracking, pressureScale, 0 in curve.sweep().runs)
+    }
+}
+
+internal fun StepInputs.boostFlowOptions(): BoostControlProposal.Options {
+    val settings = session.settings.optimizerSettings.value
+    return BoostControlProposal.Options(
+        mode = if (session.settings.feedForward.value) BoostControlMode.FEED_FORWARD_PRECONTROL
+        else BoostControlMode.BOSCH_LINEARIZED_PID,
+        toleranceMbar = settings.mapToleranceMbar,
+        overheadPercent = settings.kfldimxOverheadPercent,
+        minThrottleAngle = settings.minThrottleAngle,
+    )
+}
+
+/** Parse and classify the selected logs exactly as Boost Control does for its sweep. */
+internal suspend fun StepInputs.analyzeBoostFlow(
+    drl: FlowTable,
+    imx: FlowTable,
+    logs: List<FlowLog>,
+    resolution: FixedDutyRevision.Resolution,
+    oscillationRevisions: Set<Int>,
+    provenance: Map<Int, LogProvenance>,
+    options: BoostControlProposal.Options,
+    hack5120: Boolean,
+): BoostFlowAnalysis? {
+    val selected = logs.filterNot { it.revision in oscillationRevisions }
+    if (selected.isEmpty()) return null
+
+    suspend fun read(picked: List<FlowLog>) = logReader.parseLdrpidLogs(
+        session.ecuModule, picked.map { it.file }, "Boost Control", null,
+        BoostControlProposal.loadAxisSlope(imx), hack5120,
+    ) { _, _ -> }.me7FormatValues
+
+    val pooled = read(logs)
+    val values = if (selected == logs) pooled else read(selected)
+    val groups = logs.groupBy { provenance.getValue(it.revision) }
+    val sweepGroups = groups.mapNotNull { (kind, files) ->
+        val group = try {
+            if (files == logs) pooled else if (files == selected) values else read(files)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        group?.let { FixedDutyMeasurements.LogGroup(kind, it) }
+    }
+    val sourceDrl = resolution.base?.maps?.kfldrl?.second.takeIf { resolution.heldDuty != null } ?: drl.second
+    val boost = BoostControlProposal.inputs(
+        values, sourceDrl, imx, session.binWriter, options,
+    )
+    return BoostFlowAnalysis(pooled, BoostControlProposal.propose(boost.copy(sweepLogs = sweepGroups)))
 }
 
 fun restoreBoostOrientation(stored: FlowTable, proposal: Map3d): FlowTable =

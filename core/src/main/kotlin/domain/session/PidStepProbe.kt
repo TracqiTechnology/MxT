@@ -2,6 +2,8 @@ package domain.session
 
 import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
+import domain.model.ldrpid.FixedDutyMeasurements.LogProvenance
+import domain.model.pidgains.GainFactors
 import domain.model.pidgains.SteadyGainMaps
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.CalibrationMapSlot.KFLDIMX
@@ -28,41 +30,52 @@ private fun preparePid(inputs: StepInputs): StepProposal? {
     if (module.workflow.ldrpidWriteBlockedReason(drl.first, imx.first) != null) return null
     val logs = inputs.logs("ldrpid")
     if (logs.pending || logs.logs.isEmpty()) return null
-    val hack = module.workflow.capabilities.has5120Hack && session.settings.hack5120.value
+    val has5120 = module.workflow.capabilities.has5120Hack
+    val carHack = session.settings.hack5120.value
+    val hack = has5120 && carHack
     val (entries, normalized) = resolvePidGainMaps(inputs.tables, module.mapCatalog, hack, inputs::map)
     if (entries.isEmpty()) return null
+    val factorState = GainFactors.resolve(module.workflow.oscillationRun?.gainFactors, inputs.tables)
+    val options = inputs.boostFlowOptions()
+    val normalizedKey = normalized.mapValues { (_, map) -> listOf(map.forAnalysis, map.zScale, map.transposed) }
     return StepProposal(listOf(
-        drl, imx, entries, hack, logs.logs.map(FlowLog::cacheKey), inputs.workspace.logHeaders,
-        inputs.workspace.med17LogHeaders, inputs.workspace.revisions, inputs.draft?.parent,
+        drl, imx, entries, normalizedKey, carHack, logs.logs.map(FlowLog::cacheKey), inputs.workspace.logHeaders,
+        inputs.workspace.med17LogHeaders, inputs.workspace.revisions, inputs.workspace.openCarHack5120, inputs.draft,
+        factorState, options,
     )) {
         val history = inputs.boostRevisionReader(drl)
-        val shown = withContext(session.dispatchers.io) { inputs.boostRevision(history) }
+        val (shown, provenance, oscillations) = withContext(session.dispatchers.io) {
+            val revisions = logs.logs.map(FlowLog::revision).toSet()
+            val resolution = inputs.boostRevision(history)
+            val provenance = revisions.associateWith { if (it < 0) LogProvenance.Ordinary else history.logProvenance(it) }
+            val oscillations = revisions.filter { it >= 0 && history.isOscillationRunRevision(it) }.toSet()
+            Triple(resolution, provenance, oscillations)
+        }
         if (shown.refusal != null || shown.holdsOscillationRun) return@StepProposal null
-        val excluded = withContext(session.dispatchers.io) {
-            logs.logs.map { it.revision }.filter { it >= 0 }.distinct().filter(history::isRunRevision).toSet()
+        val sweep = if (LogProvenance.HeldRun(0) in provenance.values) {
+            inputs.analyzeBoostFlow(drl, imx, logs.logs, shown, oscillations, provenance, options, carHack)?.pidSweep()
+        } else null
+        val selected = logs.logs.filterNot { it.revision in oscillations || provenance[it.revision] is LogProvenance.HeldRun }
+        val values = if (selected.isEmpty()) emptyMap() else {
+            inputs.logReader.parseLdrpidLogs(
+                module, selected.map(FlowLog::file), "PID gains", null,
+                BoostControlProposal.loadAxisSlope(imx), carHack,
+            ).me7FormatValues
         }
-        // A grounded 0 % run lets the page choose the sweep-based P/D calculation.
-        // Leave that pair to the sweep path rather than announcing the fallback as its result.
-        val hasSweepBaseline = withContext(session.dispatchers.io) {
-            excluded.any { history.logProvenance(it) == domain.model.ldrpid.FixedDutyMeasurements.LogProvenance.HeldRun(0) }
-        }
-        val selected = logs.logs.filterNot { it.revision in excluded }
-        if (selected.isEmpty()) return@StepProposal null
-        val values = inputs.logReader.parseLdrpidLogs(
-            module, selected.map(FlowLog::file), "PID gains", null,
-            BoostControlProposal.loadAxisSlope(imx), session.settings.hack5120.value,
-        ).me7FormatValues
         fun rowsByRpm(map: Map3d) = if (EcuCalibrationSnapshot.isRpmOnXAxis(map)) Map3d.transpose(map) else map
-        val proposed = calculateDynamicPidOptimizer(
-            values, entries, normalized, rowsByRpm(drl.second), rowsByRpm(imx.second), inputs.car.family, session.binWriter,
-        ) ?: return@StepProposal null
+        val optimizer = if (values.isEmpty()) null else calculateDynamicPidOptimizer(
+            values, entries, normalized, rowsByRpm(drl.second), rowsByRpm(imx.second), session.context.family, session.binWriter,
+        )
+        val proposed = calculateDynamicPid(
+            DynamicPidInputs(
+                entries, normalized, pidDynamicToReal(entries, normalized, has5120, hack), optimizer,
+                sweep, factorState, edited = emptyMap(), declined = emptyMap(), holdsOscillationRun = false,
+            ),
+            pidOperatingPoints(values, 1.0 / BoostControlProposal.pressureUnitOf(values)),
+            session.binWriter::storedValue,
+        )
         entries.mapNotNull { entry ->
-            val map = when (entry.role) {
-                PidGainRole.DYNAMIC_P -> proposed.suggestedKfldrq0.takeUnless { hasSweepBaseline }
-                PidGainRole.DYNAMIC_I -> proposed.suggestedKfldrq1
-                PidGainRole.DYNAMIC_D -> proposed.suggestedKfldrq2.takeUnless { hasSweepBaseline }
-            }
-            map?.let { entry.table.first to Map3d(emptyArray(), emptyArray(), it.zAxis) }
+            proposed.dynamicSuggestions[entry.symbol]?.let { entry.table.first to Map3d(emptyArray(), emptyArray(), it.zAxis) }
         }
     }
 }
