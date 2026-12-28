@@ -302,13 +302,26 @@ class DefinitionMenuTest {
         }
     }
 
+    /** A car whose active profile is the user's own "Stage 1", with an air density of 1.11. */
+    private fun ComposeUiTest.showCarOnStage1(fixture: TestCarFixture): MenuCar {
+        val shown = showMenuCar(fixture, draft = false)
+        runOnIdle { shown.menu.loadProfile(profileFile(fixture.root, "Stage 1", airDensity = 1.11)) }
+        return MenuCar(fixture, shown.menu, shown.bin)
+    }
+
+    /** "Stage 1" in the list, on disk and as the car resolves it. */
+    private fun assertStage1(fixture: TestCarFixture, airDensity: Double) {
+        val users = fixture.workspace.state.value.userProfiles
+        assertEquals(listOf(airDensity), users.map { it.primaryFueling.airDensity })
+        assertEquals(listOf(airDensity), fixture.store.loadUserProfiles().map { it.primaryFueling.airDensity })
+        assertEquals(airDensity, fixture.openCar?.profileFrom(emptyList(), users)?.primaryFueling?.airDensity)
+    }
+
     @Test
-    fun `a profile the car cannot take gives back the one of the same name`() =
+    fun `a profile the car cannot take leaves the one of the same name`() =
         runDesktopComposeUiTest(width = 1100, height = 180) {
             TestCarFixture.unconfined().use { fixture ->
-                val shown = showMenuCar(fixture, draft = false)
-                runOnIdle { shown.menu.loadProfile(profileFile(fixture.root, "Stage 1", airDensity = 1.11)) }
-                val car = MenuCar(fixture, shown.menu, shown.bin)
+                val car = showCarOnStage1(fixture)
                 val blocker = blockCarJson(car.carDir)
 
                 assertReason("draft-bar-reason", "Failed to load profile: ", blocker.name) {
@@ -316,39 +329,78 @@ class DefinitionMenuTest {
                 }
 
                 car.assertCarAsItWas()
-                val users = fixture.workspace.state.value.userProfiles
-                assertEquals(listOf(1.11), users.map { it.primaryFueling.airDensity })
-                assertEquals(listOf(1.11), fixture.store.loadUserProfiles().map { it.primaryFueling.airDensity })
-                assertEquals(1.11, fixture.openCar?.profileFrom(emptyList(), users)?.primaryFueling?.airDensity)
+                assertStage1(fixture, 1.11)
             }
         }
 
     @Test
-    fun `the reason stays the car's when the replaced profile cannot be given back either`() =
+    fun `a disk that fills at the car's write leaves the active profile`() =
         runDesktopComposeUiTest(width = 1100, height = 180) {
             TestCarFixture.unconfined().use { fixture ->
                 fixture.open(Definitions(fixture.root))
-                fixture.controller.addUserProfile(ConfigurationProfile(name = "Stage 1"))
-                var kept = 0
+                // Once the car cannot be written, nothing else can be either.
+                var full = false
+                var filling = false
                 val workspace = object : ProjectWorkspaceRepository by fixture.workspace {
                     override fun addUserProfile(profile: ConfigurationProfile) {
-                        if (++kept > 1) throw IOException("The profile folder is gone")
+                        if (full) throw IOException("No space left on device")
                         fixture.workspace.addUserProfile(profile)
                     }
 
-                    override fun applyProfileToCar(profile: ConfigurationProfile): String =
-                        throw IOException("No space left on device")
+                    override fun applyProfileToCar(profile: ConfigurationProfile): String? {
+                        if (filling) {
+                            full = true
+                            throw IOException("No space left on device")
+                        }
+                        return fixture.workspace.applyProfileToCar(profile)
+                    }
                 }
                 val feedback = DefinitionMenuFeedback()
                 val menu = DefinitionMenuActions(workspace, feedback)
                 showBar(fixture, feedback)
+                runOnIdle { menu.loadProfile(profileFile(fixture.root, "Stage 1", airDensity = 1.11)) }
+                val car = MenuCar(fixture, menu, fixture.workspace.state.value.binFile)
 
+                filling = true
                 assertReason("draft-bar-reason", "Failed to load profile: No space left on device") {
-                    menu.loadProfile(profileFile(fixture.root, "Stage 1"))
+                    menu.loadProfile(profileFile(fixture.root, "Stage 1", airDensity = 1.33))
                 }
-                assertEquals(2, kept, "the replaced profile is given back")
+
+                car.assertCarAsItWas()
+                assertStage1(fixture, 1.11)
             }
         }
+
+    @Test
+    fun `a profile list that cannot replace a profile leaves the car on the earlier one`() =
+        runDesktopComposeUiTest(width = 1100, height = 180) {
+            TestCarFixture.unconfined().use { fixture ->
+                val car = showCarOnStage1(fixture)
+                val kept = File(fixture.root, "profiles").listFiles().orEmpty().single()
+                val blocker = File(kept.parentFile, kept.name + ".tmp")
+                assertTrue(File(blocker, "held").mkdirs())
+
+                assertReason("draft-bar-reason", "Failed to load profile: ", blocker.name) {
+                    car.menu.loadProfile(profileFile(fixture.root, "Stage 1", airDensity = 1.33))
+                }
+
+                car.assertCarAsItWas()
+                assertStage1(fixture, 1.11)
+            }
+        }
+
+    @Test
+    fun `a loaded profile replaces the one of the same name`() = runDesktopComposeUiTest(width = 1100, height = 180) {
+        TestCarFixture.unconfined().use { fixture ->
+            val car = showCarOnStage1(fixture)
+
+            runOnIdle { car.menu.loadProfile(profileFile(fixture.root, "Stage 1", airDensity = 1.33)) }
+
+            onNodeWithTag("draft-bar-reason").assertDoesNotExist()
+            assertStage1(fixture, 1.33)
+            assertEquals(1.33, fixture.openCar?.setup?.settings?.primaryFueling?.airDensity)
+        }
+    }
 
     @Test
     fun `Load Profile names why it could not read a profile`() = runDesktopComposeUiTest(width = 1100, height = 180) {
