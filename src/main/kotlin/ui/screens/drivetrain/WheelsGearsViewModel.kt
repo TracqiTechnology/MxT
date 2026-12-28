@@ -149,8 +149,11 @@ internal class WheelsGearsViewModel(
             if (committed && newAimvm != null && abs(newAimvm - pending.expectedAimvm) <= 1e-6) {
                 pendingPromotion = null
                 saveFileTyre(WheelsGears.aimvmKey(newAimvm), pending.tyre, afterBinWrite = true)
-            } else if (!committed && newOpen != pending.binFile) {
-                // Switched car/revision without completing the write.
+            } else if (!committed && newOpen != pending.binFile &&
+                calibration.firstDraftWrite?.moves(pending.binFile, newOpen) != true
+            ) {
+                // Switched car/revision without completing the write. A first write opens its new draft before it is
+                // counted, so that draft is no switch.
                 pendingPromotion = null
             }
         }

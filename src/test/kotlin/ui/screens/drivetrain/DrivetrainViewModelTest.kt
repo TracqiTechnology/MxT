@@ -1,5 +1,6 @@
 package ui.screens.drivetrain
 
+import data.adapter.WriteCommitObservable
 import data.logs.LogFacts
 import data.logs.LogKind
 import data.logs.LogOrigin
@@ -205,6 +206,31 @@ class DrivetrainViewModelTest {
             val legacy = assertNotNull(legacyStore.store.cars.value.firstOrNull { it.id == carId })
             assertTrue(legacy.setup.hardware.fileTyreByAimvm.isEmpty())
         }
+    }
+
+    @Test
+    fun `the fitted tyre is kept when the page reads the new draft before the first write is counted`() = withCar {
+        val page = wheelsGears()
+        page.ready()
+        page.fileTyre("225/45 R17")
+        page.fittedTyre("245/40 R18")
+        page.state.await { it.changes.isNotEmpty() }
+
+        val counted = session.binWriter.commitCount.value
+        var readBeforeCounted = false
+        (session.binWriter as WriteCommitObservable).addWriteCommitListener {
+            page.state.await { it.target is WriteTarget.ToDraft && !it.loading }
+            readBeforeCounted = session.binWriter.commitCount.value == counted
+        }
+        write(page, trigger = page::submitWrite)
+
+        assertTrue(readBeforeCounted, "the page read the draft while its first write was not counted yet")
+        assertEquals("245/40 R18", session.settings.hardware.value.fileTyreByAimvm["4.011"])
+        assertEquals("245/40 R18", page.state.value.view!!.plan.fileTyreText)
+
+        // So the next tyre needs only its own size: 245/40 R18 back to 225/45 R17.
+        page.fittedTyre("225/45 R17")
+        assertEquals(listOf("AIMVM"), page.state.await { it.changes.isNotEmpty() }.changes)
     }
 
     @Test
