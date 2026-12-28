@@ -3,6 +3,7 @@ package domain.model.axisrescaler
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
+import data.writer.BinWriter
 import domain.math.map.Map3d
 import domain.model.sharedaxis.CellStorage
 import domain.model.sharedaxis.SharedAxisWritePlan
@@ -14,7 +15,7 @@ import kotlin.math.abs
 
 /** What the Rescaler's write band offers for a map of the car. */
 sealed interface RescalerWrite {
-    /** The axes are the file's: there is nothing to write. */
+    /** The file stores the axes as it has them: there is nothing to write. */
     data object Nothing : RescalerWrite
 
     /** The map is one of the torque maps, which Torque & Timing writes together. */
@@ -26,7 +27,9 @@ sealed interface RescalerWrite {
     data class Ready(
         /** The map and every map that follows one of its moved axes, in one batch. */
         val batch: List<Pair<TableDefinition, Map3d>>,
-        /** The maps of [batch] by name, the rescaled one first. */
+        /** The maps of [batch] as they were read when it was planned: a file that holds others is not written. */
+        val from: List<Pair<TableDefinition, Map3d>>,
+        /** The maps of [batch] by name, each once, the rescaled one first. */
         val names: List<String>,
         /** How many maps [batch] stores, each once. */
         val mapCount: Int,
@@ -97,8 +100,8 @@ fun rescalerWrite(
     along: (AxisDefinition) -> RangeQuantity?,
     checkBatch: (File, List<Pair<TableDefinition, Map3d>>) -> Unit,
 ): RescalerWrite {
-    val movesX = moved(current.xAxis, rescaled.xAxis)
-    val movesY = moved(current.yAxis, rescaled.yAxis)
+    val movesX = moved(definition.xAxis, current.xAxis, rescaled.xAxis)
+    val movesY = moved(definition.yAxis, current.yAxis, rescaled.yAxis)
     // A torque map is Torque & Timing's whether or not an axis has been moved here yet.
     if (torque.writes(definition)) return RescalerWrite.OpenTorqueTiming
     if (!movesX && !movesY) return RescalerWrite.Nothing
@@ -117,11 +120,17 @@ fun rescalerWrite(
 
     return try {
         val binFile = checkNotNull(calibration.binFile) { "No BIN is loaded" }
+        // An axis the file stores as before is the file's axis: none of the maps on it follows.
+        val stored = Map3d(
+            if (movesX) rescaled.xAxis else current.xAxis,
+            if (movesY) rescaled.yAxis else current.yAxis,
+            rescaled.zAxis,
+        )
         val plan = SharedAxisWritePlanner.planSingleWithSiblings(
             tableDefinitions = calibration.definitionsInBin,
             tables = calibration.tables,
             binFile = binFile,
-            primary = definition to rescaled,
+            primary = definition to stored,
             currentPrimary = current,
             families = calibration.axisFamilies,
             along = along,
@@ -129,10 +138,15 @@ fun rescalerWrite(
         )
         val batch = plan.buildBatch()
         checkBatch(binFile, batch)
+        val read = calibration.tables + plan.familyMaps.map { it.definition to it.map }
+        val written = batch.map { it.first }.distinctBy { CellStorage(it.zAxis) }
         RescalerWrite.Ready(
             batch = batch,
-            names = listOf(name) + plan.listEntries,
-            mapCount = batch.distinctBy { CellStorage(it.first.zAxis) }.size,
+            from = batch.map { (entry, _) ->
+                entry to if (entry == definition) current else read.first { it.first == entry }.second
+            },
+            names = listOf(name) + followerNames(definition, written.drop(1)),
+            mapCount = written.size,
             notes = notes(plan, torque.apartWarning(batch)),
         )
     } catch (e: Exception) {
@@ -140,8 +154,21 @@ fun rescalerWrite(
     }
 }
 
-private fun moved(current: Array<Double>, wanted: Array<Double>): Boolean =
-    current.size != wanted.size || current.indices.any { abs(current[it] - wanted[it]) >= 1e-9 }
+/** Whether writing [wanted] changes what the file holds of [axis]; an axis that is not stored, whether it differs. */
+private fun moved(axis: AxisDefinition?, current: Array<Double>, wanted: Array<Double>): Boolean {
+    if (current.size != wanted.size) return true
+    val stored = axis?.takeIf { it.address != 0 && !it.isVirtual }
+    fun held(value: Double) = stored?.let { BinWriter.storedValue(it, value) } ?: value
+    return current.indices.any { abs(held(current[it]) - held(wanted[it])) >= 1e-9 }
+}
+
+/** The titles of the maps that follow [primary], by address where a title alone does not tell them apart. */
+private fun followerNames(primary: TableDefinition, followers: List<TableDefinition>): List<String> {
+    val titles = (followers + primary).groupingBy { it.tableName }.eachCount()
+    return followers.map {
+        if (titles.getValue(it.tableName) == 1) it.tableName else "${it.tableName} (z 0x${it.zAxis.address.toString(16)})"
+    }
+}
 
 private fun notes(plan: SharedAxisWritePlan, apart: String?): List<String> = buildList {
     apart?.let(::add)

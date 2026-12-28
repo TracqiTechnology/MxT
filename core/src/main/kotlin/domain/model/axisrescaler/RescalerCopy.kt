@@ -2,6 +2,7 @@ package domain.model.axisrescaler
 
 import domain.math.map.Map3d
 import java.math.BigDecimal
+import java.math.MathContext
 import java.math.RoundingMode
 import kotlin.math.abs
 import kotlin.math.max
@@ -9,16 +10,17 @@ import kotlin.math.max
 /** A typed or pasted map is copied with no fewer decimals than this, whatever its own values have. */
 private const val LEAST_DECIMALS_WITHOUT_DEFINITION = 2
 
-/** A breakpoint with more decimals than this was worked out, not given: it is copied at the axis's precision. */
-private const val MOST_DECIMALS_GIVEN = 6
-
 private const val MOST_DECIMALS = 10
+
+/** A given breakpoint is copied to this many digits: all that were typed, without a float's noise behind them. */
+private val GIVEN_DIGITS = MathContext(15, RoundingMode.HALF_UP)
 
 /**
  * The text Copy puts on the clipboard: tab separated, the X axis first, then each row behind its Y breakpoint.
  *
  * Each part has the precision of the map it came from: the definition's decimals for a map of the car, more where
- * a value of the file needs them to read back.
+ * a value of the file needs them to read back. A breakpoint that was typed, or is the source's own, is copied whole;
+ * one spread evenly between two of those has the axis's precision.
  */
 fun rescalerCopyText(state: Rescaler, result: Map3d): String {
     val source = state.source.map
@@ -30,17 +32,22 @@ fun rescalerCopyText(state: Rescaler, result: Map3d): String {
     val y = precision(source.yAxis.toList(), definition?.yAxis?.decimalPl)
     val z = precision(source.zAxis.flatMap { it.toList() }, definition?.zAxis?.decimalPl)
 
-    fun breakpoint(value: Double, decimals: Int): String {
-        val own = decimalsOf(value)
-        return written(value, if (own != null && own <= MOST_DECIMALS_GIVEN) max(own, decimals) else decimals)
-    }
+    val givenX = (state.newX.values ?: source.xAxis.toList()).toSet()
+    val givenY = (state.newY.values ?: source.yAxis.toList()).toSet()
+
+    fun breakpoint(value: Double, given: Set<Double>, decimals: Int): String =
+        if (value in given && value.isFinite()) {
+            BigDecimal.valueOf(value).round(GIVEN_DIGITS).stripTrailingZeros().toPlainString()
+        } else {
+            written(value, decimals)
+        }
 
     return buildString {
         append('\t')
-        append(result.xAxis.joinToString("\t") { breakpoint(it, x) })
+        append(result.xAxis.joinToString("\t") { breakpoint(it, givenX, x) })
         for (row in result.zAxis.indices) {
             append('\n')
-            result.yAxis.getOrNull(row)?.let { append(breakpoint(it, y)) }
+            result.yAxis.getOrNull(row)?.let { append(breakpoint(it, givenY, y)) }
             for (value in result.zAxis[row]) {
                 append('\t')
                 append(written(value, z))

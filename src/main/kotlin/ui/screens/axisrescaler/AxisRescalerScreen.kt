@@ -70,6 +70,14 @@ private val SIZE_FIELD_WIDTH = 104.dp
 private const val LEAST_DECIMALS = 2
 private const val MOST_DECIMALS = 4
 
+/** The rescaler as it would be with the text in the open [cell], made [from] the one that is held. */
+private class Typing(val cell: String, val from: Rescaler, val rescaler: Rescaler)
+
+/** An edit of the rescaler that an open [cell] would make; null when that cell closes. */
+private typealias TypingEdit = (cell: String, change: ((Rescaler) -> Rescaler)?) -> Unit
+
+private const val SOURCE_MAP = "axis-input-map"
+
 /**
  * The Axis Rescaler. Without a [viewModel] it is the tool for a typed or pasted map, [preloadedMap] being one that
  * was pasted; with one it also takes the car's maps and writes them.
@@ -96,6 +104,24 @@ fun AxisRescalerScreen(
     var picking by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
 
+    // What is typed into an open cell is shown before it is entered. It is not the state, so nothing writes it.
+    var typing by remember { mutableStateOf<Typing?>(null) }
+    val open = typing?.takeIf { it.from == rescaler }
+    val shown = open?.rescaler ?: rescaler
+
+    /** What stands in [cell]'s own row or table: the one with the open cell is left as it is under the cursor. */
+    fun around(cell: String): Rescaler = if (open?.cell == cell) rescaler else shown
+
+    val type: TypingEdit = { cell, change ->
+        if (change == null) {
+            if (typing?.cell == cell) typing = null
+        } else {
+            val next = change(rescaler)
+            // Text that makes no result yet leaves the last one up.
+            if (next.result().isSuccess) typing = Typing(cell, rescaler, next)
+        }
+    }
+
     fun edit(change: (Rescaler) -> Rescaler) {
         pasteRefusal = null
         if (viewModel != null) viewModel.edit(change) else local = change(local)
@@ -121,7 +147,7 @@ fun AxisRescalerScreen(
         }
     }
 
-    val outcome = remember(rescaler) { rescaler.result() }
+    val outcome = remember(shown) { shown.result() }
     val result = outcome.getOrNull()
     val source = rescaler.source
     val fromCar = source as? RescalerSource.FromCar
@@ -140,7 +166,7 @@ fun AxisRescalerScreen(
                     color = TqTheme.colors.bad,
                 )
             }
-            val summary = message?.takeIf { it.first == rescaler }?.second ?: result?.summary()
+            val summary = message?.takeIf { it.first == shown }?.second ?: result?.summary()
             summary?.let {
                 Text(
                     text = it,
@@ -154,6 +180,8 @@ fun AxisRescalerScreen(
                 val sourcePlate: @Composable (Modifier) -> Unit = { modifier ->
                     SourcePlate(
                         rescaler = rescaler,
+                        around = ::around,
+                        type = type,
                         onPaste = ::pasteFromClipboard,
                         onFromCar = viewModel?.let { { picking = true } },
                         onEmpty = { edit { it.withSource(RescalerSource.empty()) } },
@@ -162,7 +190,7 @@ fun AxisRescalerScreen(
                     )
                 }
                 val newAxesPlate: @Composable (Modifier) -> Unit = { modifier ->
-                    NewAxesPlate(rescaler, loadAxis, ::edit, modifier)
+                    NewAxesPlate(rescaler, ::around, loadAxis, ::edit, type, modifier)
                 }
                 if (maxWidth >= SIDE_BY_SIDE_FROM) {
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -179,27 +207,29 @@ fun AxisRescalerScreen(
 
             Plate(Modifier.fillMaxWidth()) {
                 Kicker(fromCar?.definition?.tableName ?: "Source map")
+                val inTable = around(SOURCE_MAP)
                 MapTable(
-                    map = source.map,
+                    map = inTable.source.map,
                     editable = fromCar == null,
                     onMapChanged = { map -> edit { it.withSourceMap(map) } },
                     onMapPasted = ::paste,
-                    testTagPrefix = "axis-input-map",
+                    testTagPrefix = SOURCE_MAP,
                     decimals = decimals,
-                    typed = rescaler::isTyped,
+                    typed = inTable::isTyped,
+                    onTyping = { map -> type(SOURCE_MAP, map?.let { typed -> { it.withSourceMap(typed) } }) },
                 )
             }
 
             if (result != null) {
                 ResultPlate(
                     title = (fromCar?.definition?.tableName ?: "Map") + " on the new axes",
-                    rescaler = rescaler,
+                    rescaler = shown,
                     result = result,
                     decimals = decimals,
                     onCopy = {
-                        clipboard.setText(AnnotatedString(rescalerCopyText(rescaler, result.rescaledMap)))
+                        clipboard.setText(AnnotatedString(rescalerCopyText(shown, result.rescaledMap)))
                         val map = result.rescaledMap
-                        message = rescaler to
+                        message = shown to
                             "Copied ${map.zAxis.size}×${map.zAxis.firstOrNull()?.size ?: 0} map to clipboard"
                     },
                 )
@@ -209,7 +239,7 @@ fun AxisRescalerScreen(
 
     if (viewModel != null && state != null && fromCar != null) {
         PageWithWriteBand(
-            band = { RescalerBand(state, fromCar, viewModel, onOpenTorqueTiming) },
+            band = { RescalerBand(state, fromCar, shown != rescaler, viewModel, onOpenTorqueTiming) },
             content = content,
         )
     } else {
@@ -235,6 +265,8 @@ fun AxisRescalerScreen(
 @Composable
 private fun SourcePlate(
     rescaler: Rescaler,
+    around: (String) -> Rescaler,
+    type: TypingEdit,
     onPaste: () -> Unit,
     onFromCar: (() -> Unit)?,
     onEmpty: () -> Unit,
@@ -277,11 +309,13 @@ private fun SourcePlate(
                     }
                 }
             }
-            AxisRow("X axis", map.xAxis, "axis-input-x", editable = !fromCar) { axis ->
-                edit { it.withSourceMap(Map3d(axis, it.source.map.yAxis, it.source.map.zAxis)) }
+            val inX = around("axis-input-x").source.map.xAxis
+            AxisRow("X axis", inX, "axis-input-x", editable = !fromCar, edit, type) { axis ->
+                withSourceMap(Map3d(axis, source.map.yAxis, source.map.zAxis))
             }
-            AxisRow("Y axis", map.yAxis, "axis-input-y", editable = !fromCar) { axis ->
-                edit { it.withSourceMap(Map3d(it.source.map.xAxis, axis, it.source.map.zAxis)) }
+            val inY = around("axis-input-y").source.map.yAxis
+            AxisRow("Y axis", inY, "axis-input-y", editable = !fromCar, edit, type) { axis ->
+                withSourceMap(Map3d(source.map.xAxis, axis, source.map.zAxis))
             }
         }
     }
@@ -291,8 +325,10 @@ private fun SourcePlate(
 @Composable
 private fun NewAxesPlate(
     rescaler: Rescaler,
+    around: (String) -> Rescaler,
     loadAxis: List<Double>?,
     edit: ((Rescaler) -> Rescaler) -> Unit,
+    type: TypingEdit,
     modifier: Modifier,
 ) {
     val x = rescaler.xAxis
@@ -312,11 +348,13 @@ private fun NewAxesPlate(
                     }
                 }
             }
-            AxisRow("X axis", x.toTypedArray(), "axis-output-x", editable = true) { axis ->
-                edit { it.withNewAxis(RescalerAxis.X, axis.toList()) }
+            val inX = around("axis-output-x").xAxis.toTypedArray()
+            AxisRow("X axis", inX, "axis-output-x", editable = true, edit, type) { axis ->
+                withNewAxis(RescalerAxis.X, axis.toList())
             }
-            AxisRow("Y axis", y.toTypedArray(), "axis-output-y", editable = true) { axis ->
-                edit { it.withNewAxis(RescalerAxis.Y, axis.toList()) }
+            val inY = around("axis-output-y").yAxis.toTypedArray()
+            AxisRow("Y axis", inY, "axis-output-y", editable = true, edit, type) { axis ->
+                withNewAxis(RescalerAxis.Y, axis.toList())
             }
             if (!loadAxis.isNullOrEmpty() && x.isNotEmpty()) {
                 TqOutlineButton(
@@ -365,16 +403,20 @@ private fun AxisRow(
     values: Array<Double>,
     tag: String,
     editable: Boolean,
-    onChange: (Array<Double>) -> Unit,
+    edit: ((Rescaler) -> Rescaler) -> Unit,
+    type: TypingEdit,
+    with: Rescaler.(Array<Double>) -> Rescaler,
 ) {
+    fun axisOf(rows: Array<Array<Double>>) = rows.firstOrNull()?.takeIf { it.isNotEmpty() }
     if (values.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = TqTheme.typography.labelMedium, color = TqTheme.colors.text2)
         MapAxis(
             data = arrayOf(values),
             editable = editable,
-            onDataChanged = { rows -> rows.firstOrNull()?.takeIf { it.isNotEmpty() }?.let(onChange) },
+            onDataChanged = { rows -> axisOf(rows)?.let { axis -> edit { it.with(axis) } } },
             testTagPrefix = tag,
+            onTyping = { rows -> type(tag, rows?.let(::axisOf)?.let { axis -> { it.with(axis) } }) },
         )
     }
 }
@@ -473,6 +515,8 @@ private fun CellCount(label: String, count: Int, kind: ChipKind = ChipKind.Neutr
 private fun RescalerBand(
     state: AxisRescalerUiState,
     source: RescalerSource.FromCar,
+    /** An open cell shows another value than the one a write would take. */
+    typing: Boolean,
     viewModel: AxisRescalerViewModel,
     onOpenTorqueTiming: () -> Unit,
 ) {
@@ -487,7 +531,7 @@ private fun RescalerBand(
         target = target,
         onWrite = { viewModel.write(target) },
         modifier = Modifier.testTag("axis-write-band"),
-        enabled = state.currentWrite is RescalerWrite.Ready && !state.busy,
+        enabled = state.currentWrite is RescalerWrite.Ready && !state.busy && !typing,
         reason = (write as? RescalerWrite.Refused)?.reason,
         status = when (val outcome = state.outcome) {
             null -> null

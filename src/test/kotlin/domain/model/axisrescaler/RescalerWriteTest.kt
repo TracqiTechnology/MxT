@@ -127,6 +127,34 @@ class RescalerWriteTest {
     }
 
     @Test
+    fun `a breakpoint typed closer than the file can tell apart leaves nothing to write`() {
+        // One count is 1.0: 20.01 is stored as the 20 the file already has.
+        val typed = arrayOf(10.0, 20.01, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0)
+
+        assertEquals(RescalerWrite.Nothing, decide(kfldimx, x = typed))
+    }
+
+    @Test
+    fun `an axis the file stores as before takes none of the maps on it`() {
+        // X moves by less than a count, Y moves: only the map itself has that Y axis.
+        val typed = arrayOf(10.0, 20.01, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0)
+
+        val write = assertIs<RescalerWrite.Ready>(decide(kfldimx, x = typed, y = arrayOf(3000.0, 5000.0)))
+
+        assertEquals(listOf("KFLDIMX"), write.names)
+        assertEquals(1, write.mapCount)
+        assertEquals("axes and map", write.what)
+        assertEquals(emptyList(), write.notes)
+        val before = bin.file.readBytes()
+        bin.gateway().writeBatchToFile(bin.file, write.batch)
+        val after = bin.file.readBytes()
+        assertEquals(oneToEight, bin.counts(0x100, 8))
+        assertEquals(listOf(3000, 5000), bin.counts(0x400, 2))
+        val written = listOf(0x400 until 0x404, 0x1200 until 0x1220)
+        assertEquals(emptyList(), before.indices.filter { at -> before[at] != after[at] && written.none { at in it } })
+    }
+
+    @Test
     fun `another size can be copied but not written`() {
         val current = values(kfldimx)
         val wider = Map3d(

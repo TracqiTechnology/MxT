@@ -85,6 +85,15 @@ class RescalerModelTest {
     }
 
     @Test
+    fun `a size typed again runs the axis evenly, also back at the first size`() {
+        val back = fromClipboard.withNewCount(RescalerAxis.X, 6).withNewCount(RescalerAxis.X, 4)
+
+        // 10 to 140 in three equal steps of 130/3.
+        assertEquals(listOf(10.0, 53.333333333333336, 96.66666666666667, 140.0), back.xAxis)
+        assertEquals(listOf(1000.0, 3000.0), back.yAxis, "a size that was not typed keeps its axis")
+    }
+
+    @Test
     fun `an untouched new axis follows a typed source breakpoint, a typed one stays`() {
         val wider = Map3d(pasted).also { it.xAxis[3] = 170.0 }
         assertEquals(listOf(10.0, 40.0, 100.0, 170.0), fromClipboard.withSourceMap(wider).xAxis)
@@ -180,6 +189,17 @@ class RescalerModelTest {
     fun `copy keeps a typed breakpoint's decimals`() {
         val typed = fromCar(pasted, x = 0).withNewAxis(RescalerAxis.X, listOf(10.125, 40.0, 100.0, 140.0))
         assertEquals("10.125", typed.copied().substringBefore("\n").split("\t")[1])
+    }
+
+    @Test
+    fun `copy gives a typed breakpoint every decimal that was typed`() {
+        val typed = fromClipboard
+            .withNewAxis(RescalerAxis.X, listOf(10.1234567, 40.0, 100.0, 140.0))
+            .withNewAxis(RescalerAxis.Y, listOf(1000.0000001, 3000.0))
+        val lines = typed.copied().split("\n")
+
+        assertEquals("\t10.1234567\t40\t100\t140", lines[0])
+        assertEquals("1000.0000001", lines[1].substringBefore("\t"))
     }
 
     @Test

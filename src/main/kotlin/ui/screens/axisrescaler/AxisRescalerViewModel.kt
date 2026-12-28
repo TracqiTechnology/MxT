@@ -65,7 +65,7 @@ class AxisRescalerViewModel(private val session: CarSession) : Closeable {
     private val _uiState = MutableStateFlow(AxisRescalerUiState())
     val uiState = _uiState.asStateFlow()
 
-    /** What a write needs beside its batch: the state it was planned from, and what the file held of its maps then. */
+    /** What a write needs beside its batch: the state it was planned from, and the file it goes over. */
     private class Plan(
         val calibration: CalibrationState,
         val target: WriteTarget,
@@ -73,7 +73,6 @@ class AxisRescalerViewModel(private val session: CarSession) : Closeable {
         val rescaler: Rescaler,
         val write: RescalerWrite.Ready,
         val file: File,
-        val held: List<Pair<TableDefinition, Map3d>>,
     )
 
     private var plan: Plan? = null
@@ -176,10 +175,18 @@ class AxisRescalerViewModel(private val session: CarSession) : Closeable {
         }
         return try {
             gateway.checkBatch(file, write.batch)
-            val held = repo.readTablesFromBin(file, write.batch.map { it.first }).getOrThrow()
-            write to Plan(calibration, target, commit, rescaler, write, file, held)
+            requireUnchanged(file, write)
+            write to Plan(calibration, target, commit, rescaler, write, file)
         } catch (e: Exception) {
             RescalerWrite.Refused(e.message ?: e.javaClass.simpleName) to null
+        }
+    }
+
+    /** Throws unless [file] still holds of the maps of [write] what it was planned from. */
+    private fun requireUnchanged(file: File, write: RescalerWrite.Ready) {
+        val held = repo.readTablesFromBin(file, write.from.map { it.first }).getOrThrow()
+        check(held.map { it.second } == write.from.map { it.second }) {
+            "The file's values changed. Nothing was written."
         }
     }
 
@@ -197,10 +204,7 @@ class AxisRescalerViewModel(private val session: CarSession) : Closeable {
         scope.launch {
             val check = withContext(session.dispatchers.io) {
                 runCatching {
-                    val held = repo.readTablesFromBin(candidate.file, candidate.write.batch.map { it.first }).getOrThrow()
-                    check(held.map { it.second } == candidate.held.map { it.second }) {
-                        "The file's values changed. Nothing was written."
-                    }
+                    requireUnchanged(candidate.file, candidate.write)
                     gateway.checkBatch(candidate.file, candidate.write.batch)
                 }
             }

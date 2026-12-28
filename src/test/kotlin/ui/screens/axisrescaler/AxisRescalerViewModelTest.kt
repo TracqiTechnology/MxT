@@ -1,5 +1,22 @@
 package ui.screens.axisrescaler
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
@@ -15,6 +32,7 @@ import di.FakeLoggerGateway
 import di.FakeProjectWorkspaceRepository
 import di.FakeSharedAxisWorkspace
 import di.FakeSimulationGateway
+import di.LocalCarSession
 import di.TestDispatcherProvider
 import domain.model.axisrescaler.RescalerAxis
 import domain.model.axisrescaler.RescalerSource
@@ -164,6 +182,63 @@ class AxisRescalerViewModelTest {
 
         assertEquals(BinWriteOutcome.Error("The file's values changed. Nothing was written."), state.outcome)
         assertContentEquals(changed, bin.file.readBytes())
+    }
+
+    @Test
+    fun `a follower changed in the file before the write was planned keeps its new value`() {
+        viewModel.pick(kfldimx)
+        // Another tool writes one cell of the follower: the page still holds the maps as they were read.
+        val changed = bin.file.readBytes().also { it[0x1300] = 7 }
+        bin.file.writeBytes(changed)
+
+        viewModel.edit { it.withNewAxis(RescalerAxis.X, stretched) }
+        viewModel.write(draft)
+
+        assertContentEquals(changed, bin.file.readBytes())
+        assertEquals(RescalerWrite.Refused("The file's values changed. Nothing was written."), state.currentWrite)
+    }
+
+    @Test
+    fun `the map itself changed in the file before the write was planned keeps its new value`() {
+        viewModel.pick(kfldimx)
+        val changed = bin.file.readBytes().also { it[0x1200] = 7 }
+        bin.file.writeBytes(changed)
+
+        viewModel.edit { it.withNewAxis(RescalerAxis.X, stretched) }
+        viewModel.write(draft)
+
+        assertContentEquals(changed, bin.file.readBytes())
+        assertEquals(RescalerWrite.Refused("The file's values changed. Nothing was written."), state.currentWrite)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `while a breakpoint is being typed the result follows it and nothing can be written`() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalCarSession provides session) { AxisRescalerScreen(viewModel = viewModel) }
+        }
+        stretchKfldimx()
+        waitForIdle()
+        val button = onNode(hasText("Write axes and 2 maps", substring = true) and hasClickAction())
+        button.assertIsEnabled()
+        val before = bin.file.readBytes()
+
+        onNodeWithTag("axis-output-x_cell_0_1").performScrollTo().performClick().performClick()
+        waitForIdle()
+        onNode(hasSetTextAction() and isFocused()).performTextReplacement("15")
+        waitForIdle()
+
+        // The result's second column is at 15: halfway from 0 to 10, shown with the cells' two decimals.
+        onNodeWithTag("axis-output-map-cell-0-1").assertTextEquals("5")
+        button.assertIsNotEnabled()
+        button.performClick()
+        waitForIdle()
+        assertContentEquals(before, bin.file.readBytes())
+
+        onNode(hasSetTextAction() and isFocused()).performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        button.assertIsEnabled()
+        assertEquals(stretched, state.rescaler.xAxis)
     }
 
     @Test

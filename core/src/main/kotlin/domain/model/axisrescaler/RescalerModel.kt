@@ -39,13 +39,14 @@ sealed interface RescalerSource {
 }
 
 /**
- * One new axis. It is the source's until breakpoints are given ([values]). Another [count] spreads that many evenly
- * between the ends of those, which are kept: a size typed digit by digit does not lose them.
+ * One new axis. It is the source's until breakpoints are given ([values]). A typed [count] spreads that many evenly
+ * between the ends of those, also the count they already have; the ends are kept, so a size typed digit by digit does
+ * not lose them.
  */
 data class NewAxis(val values: List<Double>? = null, val count: Int? = null) {
     fun on(source: Array<Double>): List<Double> {
         val axis = values ?: source.toList()
-        return if (axis.isEmpty() || count == null || count == axis.size) axis else evenly(axis.first(), axis.last(), count)
+        return if (axis.isEmpty() || count == null) axis else evenly(axis.first(), axis.last(), count)
     }
 }
 

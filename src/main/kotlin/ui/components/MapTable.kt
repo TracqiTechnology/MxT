@@ -145,6 +145,11 @@ fun MapTable(
     dashed: ((row: Int, col: Int) -> Boolean)? = null,
     /** Names the rows instead of their y breakpoints, in a wider row header. */
     rowLabels: List<String>? = null,
+    /**
+     * Follows the open cell: the map as [onMapChanged] would get it, each time the typed text is a number, and null
+     * when the cell closes, however it closes. Nothing is edited by it.
+     */
+    onTyping: ((Map3d?) -> Unit)? = null,
 ) {
     val rowHeaderWidth = if (rowLabels == null) HEADER_WIDTH else LABEL_WIDTH
     val valueFormatter = remember(decimals) { upTo(decimals) }
@@ -542,9 +547,20 @@ fun MapTable(
                                     if (isEditing && editable) {
                                         val focusRequester = remember { FocusRequester() }
                                         var hadFocus by remember { mutableStateOf(false) }
+                                        val typing by rememberUpdatedState(onTyping)
+                                        DisposableEffect(Unit) { onDispose { typing?.invoke(null) } }
                                         BasicTextField(
                                             value = editText,
-                                            onValueChange = { editText = it; didType = true },
+                                            onValueChange = {
+                                                editText = it
+                                                didType = true
+                                                val number = it.parseDecimalOrNull()?.takeIf { typed -> typed.isFinite() }
+                                                if (number != null && typing != null) {
+                                                    val typed = Array(rowCount) { row -> zAxis[row].copyOf() }
+                                                    typed[r][c] = number
+                                                    typing?.invoke(Map3d(map.xAxis, map.yAxis, typed))
+                                                }
+                                            },
                                             singleLine = true,
                                             textStyle = dataStyle.copy(textAlign = TextAlign.Center, color = colors.text),
                                             cursorBrush = SolidColor(colors.text),

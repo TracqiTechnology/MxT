@@ -52,7 +52,12 @@ fun MapAxis(
     onDataChanged: ((Array<Array<Double>>) -> Unit)? = null,
     testTagPrefix: String = "axis",
     /** Breakpoints in these columns are ringed, as [MapTable] rings a cell. */
-    ringed: ((col: Int) -> Boolean)? = null
+    ringed: ((col: Int) -> Boolean)? = null,
+    /**
+     * Follows the open cell: the data as [onDataChanged] would get it, each time the typed text makes a rising axis,
+     * and null when the cell closes, however it closes. Nothing is edited by it.
+     */
+    onTyping: ((Array<Array<Double>>?) -> Unit)? = null,
 ) {
     if (data.isEmpty() || data[0].isEmpty()) return
 
@@ -82,6 +87,7 @@ fun MapAxis(
     var editingRow by remember { mutableStateOf(-1) }
     var editingCol by remember { mutableStateOf(-1) }
     var editText by remember { mutableStateOf("") }
+    var didType by remember { mutableStateOf(false) }
     var editSelectsAll by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
     val axisFocusRequester = remember { FocusRequester() }
@@ -131,14 +137,17 @@ fun MapAxis(
         val committedRow = editingRow
         val committedCol = editingCol
         if (editingRow >= 0 && editingCol >= 0) {
-            val newVal = editText.parseDecimalOrNull()
-            if (newVal == null) {
-                validationError = "Axis values must be finite numbers"
-            } else {
-                val newData = Array(rowCount) { r -> Array(colCount) { c -> data[r][c] } }
-                newData[editingRow][editingCol] = newVal
-                validationError = validateAxis(newData)
-                if (validationError == null) notifyChanged(newData)
+            // The editor holds the value rounded to what the cell shows: left as it is, it is no edit.
+            if (didType) {
+                val newVal = editText.parseDecimalOrNull()
+                if (newVal == null) {
+                    validationError = "Axis values must be finite numbers"
+                } else {
+                    val newData = Array(rowCount) { r -> Array(colCount) { c -> data[r][c] } }
+                    newData[editingRow][editingCol] = newVal
+                    validationError = validateAxis(newData)
+                    if (validationError == null) notifyChanged(newData)
+                }
             }
             editingRow = -1
             editingCol = -1
@@ -186,6 +195,7 @@ fun MapAxis(
         editingRow = row
         editingCol = col
         editText = axisFormatter.format(data[row][col])
+        didType = false
         editSelectsAll = selectAll
     }
 
@@ -336,11 +346,24 @@ fun MapAxis(
                             val selection = if (editSelectsAll) TextRange(0, editText.length) else TextRange.Zero
                             mutableStateOf(TextFieldValue(editText, selection))
                         }
+                        val typing by rememberUpdatedState(onTyping)
+                        DisposableEffect(Unit) { onDispose { typing?.invoke(null) } }
                         BasicTextField(
                             value = field,
                             onValueChange = {
+                                // Moving the cursor changes the field too, and types nothing.
+                                val changed = it.text != field.text
                                 field = it
                                 editText = it.text
+                                if (changed) {
+                                    didType = true
+                                    val value = it.text.parseDecimalOrNull()
+                                    if (value != null && typing != null) {
+                                        val typed = Array(rowCount) { row -> data[row].copyOf() }
+                                        typed[r][c] = value
+                                        if (validateAxis(typed) == null) typing?.invoke(typed)
+                                    }
+                                }
                             },
                             singleLine = true,
                             textStyle = TqTheme.typography.monoNumbers.copy(
