@@ -92,6 +92,14 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationGroup(
             CalibrationGroupId.ENGINE_SPEED,
             listOf(CalibrationStepId.REV_LIMIT, CalibrationStepId.IDLE)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.DRIVETRAIN,
+            listOf(
+                CalibrationStepId.SPEED_LIMIT,
+                CalibrationStepId.WHEELS_GEARS,
+                CalibrationStepId.TRACTION,
+            )
         )
     )
 
@@ -104,6 +112,15 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
             )
         ),
         SettingsPage(CalibrationStepId.IDLE, "Idle speed", listOf("NLLM", "NFSM")),
+        SettingsPage(CalibrationStepId.SPEED_LIMIT, "Speed limit", listOf("VMAXNB")),
+        SettingsPage(
+            CalibrationStepId.WHEELS_GEARS, "Wheels & gears",
+            listOf("AIMVM", "CWGGVFZG") + (1..6).flatMap { listOf("NVQUOT${it}O", "NVQUOT${it}U") }
+        ),
+        SettingsPage(
+            CalibrationStepId.TRACTION, "Traction",
+            listOf("CWMSRCAN", "KLDMASRL", "NASNOTKL", "NWPMBBR", "VWPMBBR")
+        ),
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
@@ -137,6 +154,9 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.INTAKE_TEMP -> "#intake-temp"
         CalibrationStepId.REV_LIMIT -> "#rev-limit"
         CalibrationStepId.IDLE -> "#idle"
+        CalibrationStepId.SPEED_LIMIT -> "#speed-limit"
+        CalibrationStepId.WHEELS_GEARS -> "#wheels--gears"
+        CalibrationStepId.TRACTION -> "#traction"
         else -> ""
     }
 

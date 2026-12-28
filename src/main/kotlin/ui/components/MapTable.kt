@@ -145,6 +145,8 @@ fun MapTable(
     dashed: ((row: Int, col: Int) -> Boolean)? = null,
     /** Names the rows instead of their y breakpoints, in a wider row header. */
     rowLabels: List<String>? = null,
+    /** Names the columns instead of their x breakpoints. */
+    columnLabels: List<String>? = null,
 ) {
     val rowHeaderWidth = if (rowLabels == null) HEADER_WIDTH else LABEL_WIDTH
     val valueFormatter = remember(decimals) { upTo(decimals) }
@@ -173,15 +175,15 @@ fun MapTable(
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val cells = remember(zAxis, valueFormatter) { zAxis.map { row -> row.map(valueFormatter::shown) } }
-    val columnLabels = remember(map.xAxis) { map.xAxis.map(formatter::shown) }
-    val cellWidth = remember(cells, columnLabels, measurer, dataStyle, typedStyle, headerStyle, density, typed) {
+    val resolvedColumnLabels = remember(map.xAxis, columnLabels) { columnLabels ?: map.xAxis.map(formatter::shown) }
+    val cellWidth = remember(cells, resolvedColumnLabels, measurer, dataStyle, typedStyle, headerStyle, density, typed) {
         val dataWidth = cells.withIndex().maxOf { (r, row) ->
             row.withIndex().maxOf { (c, value) ->
                 val style = if (typed?.invoke(r, c) == true) typedStyle else dataStyle
                 measurer.measure(value, style, maxLines = 1).size.width
             }
         }
-        val headerWidth = columnLabels.maxOfOrNull { measurer.measure(it, headerStyle, maxLines = 1).size.width } ?: 0
+        val headerWidth = resolvedColumnLabels.maxOfOrNull { measurer.measure(it, headerStyle, maxLines = 1).size.width } ?: 0
         val measuredWidth = with(density) { maxOf(dataWidth, headerWidth).toDp() }
         // The handoff pads a cell by space1 on each side. With less, long values run together and touch the ring.
         maxOf(MxtDimens.sizeCellW, measuredWidth + MxtDimens.space1 * 2)
@@ -422,7 +424,7 @@ fun MapTable(
 
             Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
                 for (c in 0 until colCount) {
-                    val headerValue = columnLabels.getOrNull(c).orEmpty()
+                    val headerValue = resolvedColumnLabels.getOrNull(c).orEmpty()
                     Box(
                         modifier = Modifier.size(cellWidth, HEADER_HEIGHT)
                             .testTag("$testTagPrefix-x-$c"),

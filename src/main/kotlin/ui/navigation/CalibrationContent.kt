@@ -21,11 +21,16 @@ import androidx.compose.ui.unit.dp
 import di.rememberCalibrationRepository
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
 import ui.components.tq.TqSegmented
 import ui.components.tq.TqTab
 import ui.components.tq.TqTabStrip
 import ui.theme.TqTheme
 import ui.screens.closedloop.ClosedLoopScreen
+import ui.screens.drivetrain.SpeedLimitScreen
+import ui.screens.drivetrain.TractionScreen
+import ui.screens.drivetrain.WheelsGearsScreen
 import ui.screens.dualinjection.Med17InjectorsScreen
 import ui.screens.dualinjection.Med17InjectorsView
 import ui.screens.dualinjection.Med17PfiShareScreen
@@ -54,6 +59,11 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
         workflow.offeredSteps(group, calState.tables)
     }
     val selectedStep = navState.stepOf(group, calState.tables)
+    val writtenQuietSteps = rememberWrittenQuietSteps(
+        workflow = workflow,
+        definitions = calState.allTableDefinitions,
+        readCommit = calState.readCommit,
+    )
 
     val lineColor = TqTheme.colors.line
 
@@ -73,6 +83,9 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         selected = selectedStep == step,
                         onClick = { navState.selectStep(group, step) },
                         modifier = Modifier.testTag("step-${step.name}"),
+                        trailing = if (step in writtenQuietSteps) {
+                            { StatusDot(StatusKind.Ok, size = 6.dp, modifier = Modifier.testTag("step-dot-${step.name}")) }
+                        } else null,
                     )
                 }
             }
@@ -129,6 +142,11 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                     CalibrationStepId.INTAKE_TEMP -> IntakeTempScreen()
                     CalibrationStepId.REV_LIMIT -> RevLimitScreen()
                     CalibrationStepId.IDLE -> IdleScreen()
+                    CalibrationStepId.SPEED_LIMIT -> SpeedLimitScreen()
+                    CalibrationStepId.WHEELS_GEARS -> WheelsGearsScreen(
+                        onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                    )
+                    CalibrationStepId.TRACTION -> TractionScreen()
                     CalibrationStepId.RANGE -> RangeScreen(
                         onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                     )
