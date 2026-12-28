@@ -40,6 +40,7 @@ data class DynamicPidInputs(
     val edited: Map<String, Map3d>,
     val declined: Map<String, PidDeclinedSuggestion>,
     val holdsOscillationRun: Boolean,
+    val lastSuggested: Map<String, PidDeclinedSuggestion>,
 )
 
 data class DynamicPidResult(
@@ -47,6 +48,7 @@ data class DynamicPidResult(
     val dynamicMethods: Map<String, PidGainMethod>,
     val edited: Map<String, Map3d>,
     val declined: Map<String, PidDeclinedSuggestion>,
+    val lastSuggested: Map<String, PidDeclinedSuggestion>,
 )
 
 fun calculateDynamicPid(
@@ -57,7 +59,7 @@ fun calculateDynamicPid(
     fun stored(entry: PidGainEntry, map: Map3d): Map3d = storedPidGain(entry, map, storedValue)
     fun is2d(map: Map3d): Boolean = map.xAxis.size > 1 && map.yAxis.size > 1
     if (state.holdsOscillationRun) {
-        return DynamicPidResult(emptyMap(), emptyMap(), state.edited, state.declined)
+        return DynamicPidResult(emptyMap(), emptyMap(), state.edited, state.declined, state.lastSuggested)
     }
     val sweep = state.sweepInputs
     val hasBaseline = sweep?.hasBaselineRun == true
@@ -72,12 +74,17 @@ fun calculateDynamicPid(
     val methods = mutableMapOf<String, PidGainMethod>()
     var edited = state.edited
     var declined = state.declined
+    val lastSuggested = state.lastSuggested.toMutableMap()
 
     // A declined suggestion that comes out differently has new inputs, so it is offered again. This is decided
     // here, before the D limit reads the P gain.
     fun suggest(symbol: String, map: Map3d, method: PidGainMethod) {
         suggestions[symbol] = map
         methods[symbol] = method
+        // The optimizer only stands in while Boost Control reads its sweep again.
+        if (method != PidGainMethod.OPTIMIZER || lastSuggested[symbol]?.method != PidGainMethod.FR_SWEEP) {
+            lastSuggested[symbol] = PidDeclinedSuggestion(method, map)
+        }
         val past = declined[symbol] ?: return
         // A decline made under FR_SWEEP holds while the optimizer or nothing stands in, as right after a write,
         // before Boost Control has read the sweep again.
@@ -163,7 +170,8 @@ fun calculateDynamicPid(
         dynamicSuggestions = suggestions,
         dynamicMethods = methods,
         edited = edited,
-        declined = declined
+        declined = declined,
+        lastSuggested = lastSuggested.filterKeys(edited::containsKey),
     )
 }
 

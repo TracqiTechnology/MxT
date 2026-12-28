@@ -374,6 +374,54 @@ class PidGains5120ScaleTest {
     }
 
     @Test
+    fun `a KFLDRQ2 typed back to the file stays unwritten when the sweep is read again before the tables`(@TempDir dir: File) = runTest {
+        openPage(dir, stockBin, hack5120 = false) { vm, bin, _, cal, defs ->
+            vm.onSweepChanged(sweepForEmax(1410.0))
+            vm.edit("KFLDRQ2", vm.fileMap("KFLDRQ2"))
+            vm.write()
+
+            // Boost Control drops its sweep as soon as the draft changes, here before the page gets the new tables.
+            vm.onSweepChanged(null)
+            readBack(bin, cal, defs)
+            vm.onSweepChanged(sweepForEmax(1410.0))
+            assertEquals(4.20, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
+            assertEquals(emptyList(), vm.writtenNames())
+
+            // A lower P gain is still a new limit: emax 2000 gives P = 5.0.
+            vm.onSweepChanged(sweepForEmax(2000.0))
+            assertEquals(3.00, vm.uiState.value.calculated("KFLDRQ2")!!.zAxis[5][1], 1e-9)
+        }
+        openPage(File(dir, "new-limit").apply { mkdirs() }, stockBin, hack5120 = false) { vm, bin, _, cal, defs ->
+            vm.onSweepChanged(sweepForEmax(1410.0))
+            vm.edit("KFLDRQ2", vm.fileMap("KFLDRQ2"))
+            vm.write()
+
+            // The sweep comes back with another result, so its limit was never declined.
+            vm.onSweepChanged(null)
+            readBack(bin, cal, defs)
+            vm.onSweepChanged(sweepForEmax(2000.0))
+            assertEquals(3.00, vm.uiState.value.calculated("KFLDRQ2")!!.zAxis[5][1], 1e-9)
+        }
+    }
+
+    @Test
+    fun `an optimizer that stands in for the sweep right after a write is not what was declined`(@TempDir dir: File) = runTest {
+        openPage(dir, stockBin, hack5120 = false, logsToServe = overshootAt300HpaLog()) { vm, bin, _, cal, defs ->
+            vm.onSweepChanged(sweepForEmax(1410.0))
+            assertEquals(PidGainMethod.FR_SWEEP, vm.uiState.value.method("KFLDRQ2"))
+            vm.edit("KFLDRQ2", vm.fileMap("KFLDRQ2"))
+            vm.write()
+
+            vm.onSweepChanged(null)
+            assertEquals(PidGainMethod.OPTIMIZER, vm.uiState.value.method("KFLDRQ2"))
+            readBack(bin, cal, defs)
+            vm.onSweepChanged(sweepForEmax(1410.0))
+            assertEquals(4.20, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
+            assertEquals(emptyList(), vm.writtenNames())
+        }
+    }
+
+    @Test
     fun `KFLDRQ2 follows the P gain that is offered again, not the one typed back before`(@TempDir dir: File) = runTest {
         openPage(dir, stockBin, hack5120 = false) { vm, bin, _, cal, defs ->
             // emax 1410 offers LDRQ0DY 7.05. Typed back to the file's 7.4 it is not written, and 7.4 limits

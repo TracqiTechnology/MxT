@@ -70,6 +70,8 @@ private fun preparePid(inputs: StepInputs): StepProposal? {
             DynamicPidInputs(
                 entries, normalized, pidDynamicToReal(entries, normalized, has5120, hack), optimizer,
                 sweep, factorState, edited = emptyMap(), declined = emptyMap(), holdsOscillationRun = false,
+                lastSuggested = emptyMap(),
+
             ),
             pidOperatingPoints(values, 1.0 / BoostControlProposal.pressureUnitOf(values)),
             session.binWriter::storedValue,

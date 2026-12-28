@@ -89,6 +89,8 @@ data class PidGainsUiState(
     val edited: Map<String, Map3d> = emptyMap(),
     /** Entries of [edited] kept across a write for as long as the suggestion stays the one that was declined. */
     val declined: Map<String, PidDeclinedSuggestion> = emptyMap(),
+    /** What was last suggested for each entry of [edited], also while Boost Control reads its sweep again. */
+    val lastSuggested: Map<String, PidDeclinedSuggestion> = emptyMap(),
     val tracking: List<BoostTracking.Row> = emptyList(),
     /** A gain optimization needs both of these. */
     val hasKfldrl: Boolean = false,
@@ -371,7 +373,12 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             _uiState.update {
                 if (it.isFileOnly(symbol)) it
                 else recomputeDynamic(
-                    it.copy(edited = it.edited + (symbol to map), declined = it.declined - symbol, writeOutcome = null)
+                    it.copy(
+                        edited = it.edited + (symbol to map),
+                        declined = it.declined - symbol,
+                        lastSuggested = it.lastSuggested - symbol,
+                        writeOutcome = null
+                    )
                 )
             }
         }
@@ -418,7 +425,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     ) {
         synchronized(stateLock) {
             val nextSignature = signature?.takeIf { hasLogs && files.isNotEmpty() }
-            if (nextSignature != logSignature) _uiState.update { it.copy(declined = emptyMap()) }
+            if (nextSignature != logSignature) _uiState.update { it.copy(declined = emptyMap(), lastSuggested = emptyMap()) }
             logSignature = nextSignature
             logFiles = files
             logLabel = label.orEmpty()
@@ -657,9 +664,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             if (oldDef != newDef || !typed.zAxis.contentDeepEquals(oldMap.zAxis) ||
                 !newMap.zAxis.contentDeepEquals(oldMap.zAxis)
             ) continue
-            val declined = state.declined[symbol]
-                ?: state.suggested(symbol)?.let { PidDeclinedSuggestion(state.method(symbol), it) }
-                ?: continue
+            val declined = state.declined[symbol] ?: state.lastSuggested[symbol] ?: continue
             put(symbol, declined)
         }
     }
@@ -784,7 +789,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         val result = calculateDynamicPid(
             DynamicPidInputs(
                 state.entries, state.normalizedPidMaps, state.dynamicToReal, state.optimization,
-                state.sweepInputs, state.factorState, state.edited, state.declined, state.holdsOscillationRun,
+                state.sweepInputs, state.factorState, state.edited, state.declined, state.holdsOscillationRun, state.lastSuggested,
             ),
             lastOperatingPoints,
             session.binWriter::storedValue,
@@ -794,6 +799,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             dynamicMethods = result.dynamicMethods,
             edited = result.edited,
             declined = result.declined,
+            lastSuggested = result.lastSuggested,
         )
     }
 

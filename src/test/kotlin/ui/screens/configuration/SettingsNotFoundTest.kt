@@ -79,4 +79,20 @@ class SettingsNotFoundTest {
         open("bare")
         waitUntil(timeoutMillis = 30_000) { !onAllNodesWithTagExists("config-settings-not-found") }
     }
+
+    @Test
+    fun `definitions without a BIN still list the constants they lack`() =
+        runDesktopComposeUiTest(width = 1200, height = 1600, testTimeout = 5.minutes) {
+            fixture.openCar(
+                family = EcuPlatform.ME7,
+                bin = null,
+                kp = File("example/me7/kp/8D0907551M-20190711.kp"),
+                carName = "before-bin",
+            )
+            setContent { MxTTheme { fixture.ProvideKoin { ConfigurationScreen(NavigationState()) } } }
+            waitUntil(timeoutMillis = 30_000) { listed("NMAXOG") }
+            assertTrue(listed("CWNMAXMD"))
+            assertFalse(listed("NMAX"))
+            assertFalse(listed("NLLM"))
+        }
 }
