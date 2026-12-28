@@ -355,6 +355,54 @@ class PidGains5120ScaleTest {
             assertEquals(3.00, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
             assertEquals(3.00, vm.uiState.value.calculated("KFLDRQ2")!!.zAxis[5][1], 1e-9)
         }
+        openPage(File(dir, "typed-p").apply { mkdirs() }, stockBin, hack5120 = false) { vm, bin, _, cal, defs ->
+            vm.onSweepChanged(sweepForEmax(1410.0))
+            vm.edit("KFLDRQ2", vm.fileMap("KFLDRQ2"))
+            vm.write()
+            readBack(bin, cal, defs)
+
+            // A P gain typed lower is a new limit too: 5.05 gives 3.00.
+            vm.typePGainAt4000(5.09)
+            assertEquals(3.00, vm.uiState.value.calculated("KFLDRQ2")!!.zAxis[5][1], 1e-9)
+        }
+    }
+
+    @Test
+    fun `KFLDRQ2 follows the P gain that is offered again, not the one typed back before`(@TempDir dir: File) = runTest {
+        openPage(dir, stockBin, hack5120 = false) { vm, bin, _, cal, defs ->
+            // emax 1410 offers LDRQ0DY 7.05. Typed back to the file's 7.4 it is not written, and 7.4 limits
+            // KFLDRQ2 to 4.44, stored as 4.40.
+            vm.onSweepChanged(sweepForEmax(1410.0))
+            vm.edit("LDRQ0DY", vm.fileMap("LDRQ0DY"))
+            assertEquals(listOf("KFLDRQ2"), vm.writtenNames())
+            vm.write()
+            readBack(bin, cal, defs)
+            assertEquals(emptyList(), vm.writtenNames())
+
+            // emax 2000 offers P = 5.0 again, so the limit is 0.6 * 5.0 = 3.00.
+            vm.onSweepChanged(sweepForEmax(2000.0))
+            assertEquals(5.00, vm.uiState.value.calculated("LDRQ0DY")!!.zAxis[0][10], 1e-9)
+            assertEquals(3.00, vm.uiState.value.calculated("KFLDRQ2")!!.zAxis[5][1], 1e-9)
+        }
+    }
+
+    @Test
+    fun `a KFLDRQ2 declined from the optimizer is offered again when a baseline gives a limit`(@TempDir dir: File) = runTest {
+        openPage(dir, stockBin, hack5120 = false, logsToServe = overshootAt300HpaLog()) { vm, bin, _, cal, defs ->
+            // Without a 0 % baseline KFLDRQ2 comes from the optimizer. Row 4 is 3000 rpm, stock 23.0 at 300 hPa.
+            assertEquals(PidGainMethod.OPTIMIZER, vm.uiState.value.method("KFLDRQ2"))
+            assertNotEquals(23.0, vm.suggestedAt("KFLDRQ2", 4, 1), "the optimizer must have something to decline")
+            vm.edit("KFLDRQ2", vm.fileMap("KFLDRQ2"))
+            vm.typePGainAt4000(7.0)
+            vm.write()
+            readBack(bin, cal, defs)
+            assertEquals(emptyList(), vm.writtenNames())
+
+            // emax 1410: P at 3000 rpm is 7.092, stored as 7.05. 0.6 * 7.05 = 4.23, stored as 4.20.
+            vm.onSweepChanged(sweepForEmax(1410.0))
+            assertEquals(PidGainMethod.FR_SWEEP, vm.uiState.value.method("KFLDRQ2"))
+            assertEquals(4.20, vm.uiState.value.calculated("KFLDRQ2")!!.zAxis[4][1], 1e-9)
+        }
     }
 
     @Test

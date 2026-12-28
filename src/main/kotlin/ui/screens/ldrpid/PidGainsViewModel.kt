@@ -914,6 +914,24 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
 
         val suggestions = mutableMapOf<String, Map3d>()
         val methods = mutableMapOf<String, PidGainMethod>()
+        var edited = state.edited
+        var declined = state.declined
+
+        // A declined suggestion that comes out differently has new inputs, so it is offered again. This is decided
+        // here, before the D limit reads the P gain.
+        fun suggest(symbol: String, map: Map3d, method: PidGainMethod) {
+            suggestions[symbol] = map
+            methods[symbol] = method
+            val past = declined[symbol] ?: return
+            // A decline made under FR_SWEEP holds while the optimizer or nothing stands in, as right after a write,
+            // before Boost Control has read the sweep again.
+            val comparable = method == past.method ||
+                (past.method == PidGainMethod.OPTIMIZER && method == PidGainMethod.FR_SWEEP)
+            if (comparable && !map.zAxis.contentDeepEquals(past.suggestion.zAxis)) {
+                edited = edited - symbol
+                declined = declined - symbol
+            }
+        }
 
         val pEntry = state.entries.firstOrNull { it.role == PidGainRole.DYNAMIC_P }
         val pScale = pEntry?.let { state.dynamicToReal[it.symbol] } ?: 1.0
@@ -930,13 +948,11 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                         val realFileP = scaleZ(entry.table.second, pScale)
                         val realLowered = lowerDynamicP(realFileP, frP, state.factorState, lastOperatingPoints, pRpmOnX)
                         val suggestion = stored(entry, scaleZ(realLowered, 1.0 / pScale))
-                        suggestions[entry.symbol] = suggestion
-                        methods[entry.symbol] = PidGainMethod.FR_SWEEP
+                        suggest(entry.symbol, suggestion, PidGainMethod.FR_SWEEP)
                         // The D limit follows the P gain the same write stores.
-                        pMapForD = scaleZ(state.edited[entry.symbol]?.let { stored(entry, it) } ?: suggestion, pScale)
+                        pMapForD = scaleZ(edited[entry.symbol]?.let { stored(entry, it) } ?: suggestion, pScale)
                     } else if (is2dMap && state.optimization?.suggestedKfldrq0 != null) {
-                        suggestions[entry.symbol] = stored(entry, state.optimization.suggestedKfldrq0!!)
-                        methods[entry.symbol] = PidGainMethod.OPTIMIZER
+                        suggest(entry.symbol, stored(entry, state.optimization.suggestedKfldrq0!!), PidGainMethod.OPTIMIZER)
                     } else {
                         methods[entry.symbol] = PidGainMethod.FILE_ONLY
                     }
@@ -944,8 +960,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 PidGainRole.DYNAMIC_I -> {
                     val is2dMap = state.is2d(entry.table.second)
                     if (is2dMap && state.optimization?.suggestedKfldrq1 != null) {
-                        suggestions[entry.symbol] = stored(entry, state.optimization.suggestedKfldrq1!!)
-                        methods[entry.symbol] = PidGainMethod.OPTIMIZER
+                        suggest(entry.symbol, stored(entry, state.optimization.suggestedKfldrq1!!), PidGainMethod.OPTIMIZER)
                     } else {
                         // 1D LDRQ1DY has no FR formula: file-only, never suggested or written.
                         methods[entry.symbol] = PidGainMethod.FILE_ONLY
@@ -978,28 +993,21 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                             rpmOnXAxis = dRpmOnX
                         )
                         val cappedInNormScale = scaleZ(capped, normZScale / dScale)
-                        suggestions[entry.symbol] = stored(entry, normD?.writeDenormalize(cappedInNormScale) ?: cappedInNormScale)
-                        methods[entry.symbol] = PidGainMethod.FR_SWEEP
+                        val suggestion = stored(entry, normD?.writeDenormalize(cappedInNormScale) ?: cappedInNormScale)
+                        suggest(entry.symbol, suggestion, PidGainMethod.FR_SWEEP)
                     } else if (state.optimization?.suggestedKfldrq2 != null) {
-                        suggestions[entry.symbol] = stored(entry, state.optimization.suggestedKfldrq2!!)
-                        methods[entry.symbol] = PidGainMethod.OPTIMIZER
+                        suggest(entry.symbol, stored(entry, state.optimization.suggestedKfldrq2!!), PidGainMethod.OPTIMIZER)
                     } else {
                         methods[entry.symbol] = PidGainMethod.FILE_ONLY
                     }
                 }
             }
         }
-        // A declined suggestion that comes out differently has new inputs, so it is offered again.
-        val changed = state.declined.filter { (symbol, declined) ->
-            val suggestion = suggestions[symbol]
-            suggestion != null && methods[symbol] == declined.method &&
-                !suggestion.zAxis.contentDeepEquals(declined.suggestion.zAxis)
-        }.keys
         return state.copy(
             dynamicSuggestions = suggestions,
             dynamicMethods = methods,
-            edited = state.edited - changed,
-            declined = state.declined - changed
+            edited = edited,
+            declined = declined
         )
     }
 
