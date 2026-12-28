@@ -59,6 +59,8 @@ import domain.port.RecordingCoordinator
 import domain.port.SharedAxisWorkspace
 import ecu.api.CalibrationStrategy
 import domain.model.me7.MapSensorWizard.MapSensorPill
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -106,8 +108,10 @@ import ui.theme.TqTheme
 import java.io.File
 import java.lang.management.ManagementFactory
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 
 /** Output root; `./gradlew screenshots -Pscreenshots.out=<dir>` (default: documentation/images). */
 private val outputRoot = File(System.getProperty("screenshots.out") ?: "documentation/images")
@@ -149,6 +153,40 @@ private fun printThreads() {
             println("    at $frame")
             info.lockedMonitors.filter { it.lockedStackDepth == depth }.forEach { println("    - locked $it") }
         }
+    }
+}
+
+/**
+ * A screen drawn into memory, by one thread. What other threads give Compose to do waits for the next [render], as in
+ * the app's window, where it waits for the event thread. [ImageComposeScene] by itself does it at once on the thread
+ * that asks. A view model that publishes its state under a lock then waits for the drawing thread, and the drawing
+ * thread may be waiting for that lock.
+ */
+private class Scene(width: Int, height: Int, density: Density, content: @Composable () -> Unit) {
+    private val waiting = ConcurrentLinkedQueue<Runnable>()
+    private val dispatcher = object : CoroutineDispatcher() {
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            waiting += block
+        }
+    }
+    private val scene = ImageComposeScene(width, height, density, dispatcher, content)
+
+    val semanticsOwners get() = scene.semanticsOwners
+
+    fun render(nanoTime: Long): org.jetbrains.skia.Image {
+        doWaiting()
+        return scene.render(nanoTime)
+    }
+
+    fun sendPointerEvent(type: PointerEventType, position: Offset) = scene.sendPointerEvent(type, position)
+
+    fun close() {
+        scene.close()
+        doWaiting()
+    }
+
+    private fun doWaiting() {
+        while (true) (waiting.poll() ?: return).run()
     }
 }
 
@@ -271,7 +309,7 @@ private fun captureQuickCar() {
         override fun save(title: String, suggestedName: String?): File? = null
     }
     val navState = NavigationState().also { it.navigateToChooseCustomer() }
-    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+    val scene = Scene(1480, 1080, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) {
                 CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) }
@@ -621,13 +659,13 @@ private fun captureMe7Documentation() {
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
         MxTApp(navState)
     }
-    captureScreen("plsol_airflow.png") {
+    captureScreenWithLogData("plsol_airflow.png") {
         val navState = carNavState()
         navState.plsolTab = 1
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
         MxTApp(navState)
     }
-    captureScreen("plsol_power.png") {
+    captureScreenWithLogData("plsol_power.png") {
         val navState = carNavState()
         navState.plsolTab = 2
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
@@ -840,7 +878,7 @@ private fun captureMe7Documentation() {
  */
 private fun captureLoggerTab(filename: String, vararg tags: String) {
     print("Capturing $filename...")
-    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+    val scene = Scene(1480, 1080, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) }) }
         }
@@ -877,7 +915,7 @@ private fun captureWorkflowLogger(carId: String, restoreLogs: List<File>) {
     val log = pullsLog(File("example/me7/logs/me7/log_typical_20201016_211141.csv"))
     val mock = MockLoggerProcess(replayDelayMs = 40)
     runBlocking { mock.connectWithFile(log) }
-    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+    val scene = Scene(1480, 1080, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) {
                 CompositionLocalProvider(ui.screens.logger.LocalLoggerManager provides mock) {
@@ -1131,13 +1169,13 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
         MxTApp(navState)
     }
-    captureScreen("med17/plsol_airflow_med17.png") {
+    captureScreenWithLogData("med17/plsol_airflow_med17.png") {
         val navState = carNavState()
         navState.plsolTab = 1
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
         MxTApp(navState)
     }
-    captureScreen("med17/plsol_power_med17.png") {
+    captureScreenWithLogData("med17/plsol_power_med17.png") {
         val navState = carNavState()
         navState.plsolTab = 2
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
@@ -1200,7 +1238,7 @@ private fun captureMed17NewCar(filename: String, med17Bin: File, med17Xdf: File,
         override fun save(title: String, suggestedName: String?): File? = null
     }
     val navState = NavigationState().also { it.navigateToNewCar() }
-    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+    val scene = Scene(1480, 1080, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) {
                 CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) }
@@ -1240,10 +1278,10 @@ private fun applyProfile(profileName: String) {
 
 // --- Semantics interaction helpers ---
 
-private fun ImageComposeScene.allNodes(): List<SemanticsNode> =
+private fun Scene.allNodes(): List<SemanticsNode> =
     semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
 
-private fun ImageComposeScene.taggedNodes(): Map<String, SemanticsNode> =
+private fun Scene.taggedNodes(): Map<String, SemanticsNode> =
     allNodes().mapNotNull { node -> node.config.getOrNull(SemanticsProperties.TestTag)?.let { it to node } }.toMap()
 
 private fun SemanticsNode.nodeTexts(): List<String> = buildList {
@@ -1251,7 +1289,7 @@ private fun SemanticsNode.nodeTexts(): List<String> = buildList {
     config.getOrNull(SemanticsProperties.ContentDescription)?.forEach { add(it) }
 }
 
-private fun ImageComposeScene.invokeClick(node: SemanticsNode, frame: IntArray) {
+private fun Scene.invokeClick(node: SemanticsNode, frame: IntArray) {
     val onClick = node.config.getOrNull(SemanticsActions.OnClick)?.action
     if (onClick != null) {
         onClick()
@@ -1262,7 +1300,7 @@ private fun ImageComposeScene.invokeClick(node: SemanticsNode, frame: IntArray) 
     }
 }
 
-private fun ImageComposeScene.clickTag(tag: String, frame: IntArray) {
+private fun Scene.clickTag(tag: String, frame: IntArray) {
     val node = taggedNodes()[tag]
         ?: error("No semantics node with tag '$tag' (available: ${taggedNodes().keys.sorted().take(30)})")
     invokeClick(node, frame)
@@ -1276,7 +1314,7 @@ private fun SemanticsNode.descendants(): List<SemanticsNode> = buildList {
     walk(this@descendants)
 }
 
-private fun ImageComposeScene.clickTextInTag(containerTag: String, label: String, frame: IntArray, exact: Boolean = true) {
+private fun Scene.clickTextInTag(containerTag: String, label: String, frame: IntArray, exact: Boolean = true) {
     val root = taggedNodes()[containerTag]
         ?: error("No container node with tag '$containerTag'")
     val match = root.descendants().firstOrNull { node ->
@@ -1291,7 +1329,7 @@ private fun ImageComposeScene.clickTextInTag(containerTag: String, label: String
     invokeClick(target ?: match, frame)
 }
 
-private fun ImageComposeScene.clickText(label: String, frame: IntArray, exact: Boolean = true, occurrence: Int = 0) {
+private fun Scene.clickText(label: String, frame: IntArray, exact: Boolean = true, occurrence: Int = 0) {
     val matches = allNodes().filter { node ->
         node.nodeTexts().any { t ->
             if (exact) t.equals(label, ignoreCase = false) else t.contains(label, ignoreCase = true)
@@ -1307,7 +1345,7 @@ private fun ImageComposeScene.clickText(label: String, frame: IntArray, exact: B
     invokeClick(target ?: matches[occurrence], frame)
 }
 
-private fun ImageComposeScene.setTagText(tag: String, text: String, frame: IntArray) {
+private fun Scene.setTagText(tag: String, text: String, frame: IntArray) {
     val node = taggedNodes()[tag] ?: error("No semantics node with tag '$tag'")
     val setText = checkNotNull(node.config.getOrNull(SemanticsActions.SetText)?.action) {
         "Node '$tag' has no SetText semantics action"
@@ -1316,12 +1354,12 @@ private fun ImageComposeScene.setTagText(tag: String, text: String, frame: IntAr
     repeat(10) { render((frame[0]++) * 16_000_000L) }
 }
 
-private fun ImageComposeScene.editableFieldsInOrder(): List<SemanticsNode> =
+private fun Scene.editableFieldsInOrder(): List<SemanticsNode> =
     allNodes()
         .filter { it.config.getOrNull(SemanticsActions.SetText) != null }
         .sortedWith(compareBy({ (it.boundsInRoot.top / 20f).toInt() }, { it.boundsInRoot.left }))
 
-private fun ImageComposeScene.setEditableField(index: Int, text: String, frame: IntArray) {
+private fun Scene.setEditableField(index: Int, text: String, frame: IntArray) {
     val fields = editableFieldsInOrder()
     check(index in fields.indices) { "Editable field index $index out of range (${fields.size} fields)" }
     val setText = checkNotNull(fields[index].config.getOrNull(SemanticsActions.SetText)?.action)
@@ -1329,7 +1367,7 @@ private fun ImageComposeScene.setEditableField(index: Int, text: String, frame: 
     repeat(8) { render((frame[0]++) * 16_000_000L) }
 }
 
-private fun ImageComposeScene.setEditableFieldByLabel(label: String, text: String, frame: IntArray) {
+private fun Scene.setEditableFieldByLabel(label: String, text: String, frame: IntArray) {
     val field = editableFieldsInOrder().firstOrNull { node ->
         node.nodeTexts().any { it.contains(label, ignoreCase = true) } ||
             node.children.any { ch -> ch.nodeTexts().any { it.contains(label, ignoreCase = true) } } ||
@@ -1340,8 +1378,8 @@ private fun ImageComposeScene.setEditableFieldByLabel(label: String, text: Strin
     repeat(10) { render((frame[0]++) * 16_000_000L) }
 }
 
-/** A pointer press and release at ([x], [y]) of an [ImageComposeScene] drawn at density 1 (px = dp). */
-private fun tap(scene: ImageComposeScene, x: Float, y: Float, frame: IntArray) {
+/** A pointer press and release at ([x], [y]) of a [Scene] drawn at density 1 (px = dp). */
+private fun tap(scene: Scene, x: Float, y: Float, frame: IntArray) {
     val at = Offset(x, y)
     scene.sendPointerEvent(PointerEventType.Move, at)
     scene.sendPointerEvent(PointerEventType.Press, at)
@@ -1374,12 +1412,12 @@ private fun captureInteractive(
     waitMs: Long = 2000,
     readyTags: Set<String> = emptySet(),
     loadData: () -> Unit = {},
-    interact: (ImageComposeScene, IntArray) -> Unit = { _, _ -> },
+    interact: (Scene, IntArray) -> Unit = { _, _ -> },
     content: @Composable () -> Unit,
 ) {
     print("Capturing $filename...")
     loadData()
-    val scene = ImageComposeScene(width, height, density = Density(1f)) {
+    val scene = Scene(width, height, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { content() }
         }
@@ -1408,12 +1446,12 @@ private fun captureAfterClicks(
     height: Int,
     fontScale: Float,
     loadData: () -> Unit,
-    interact: (ImageComposeScene, IntArray) -> Unit,
+    interact: (Scene, IntArray) -> Unit,
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename...")
     loadData()
-    val scene = ImageComposeScene(width, height, density = Density(1f, fontScale)) {
+    val scene = Scene(width, height, density = Density(1f, fontScale)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { content() }
         }
@@ -1548,7 +1586,7 @@ private fun captureLogsAndLogger() {
         val size = "${w}x$h"
         val mock = MockLoggerProcess(replayDelayMs = 40)
         runBlocking { mock.connectWithFile(log) }
-        val scene = ImageComposeScene(w, h, density = Density(1f)) {
+        val scene = Scene(w, h, density = Density(1f)) {
             CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
                 MxTTheme(darkTheme = darkTheme) {
                     CompositionLocalProvider(ui.screens.logger.LocalLoggerManager provides mock) {
@@ -1774,7 +1812,7 @@ private fun captureNewCarDetected(filename: String, carName: String? = null) {
         override fun save(title: String, suggestedName: String?): File? = null
     }
     val navState = NavigationState().also { it.navigateToNewCar() }
-    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+    val scene = Scene(1480, 1080, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) } }
         }
@@ -1819,7 +1857,7 @@ private fun captureScreen(
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename...")
-    val scene = ImageComposeScene(width, height, density = Density(1f)) {
+    val scene = Scene(width, height, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { content() }
         }
@@ -1844,7 +1882,7 @@ private fun captureScreenWithLogData(
 ) {
     print("Capturing $filename (with log data)...")
     loadData()
-    val scene = ImageComposeScene(width, height, density = Density(1f, fontScale)) {
+    val scene = Scene(width, height, density = Density(1f, fontScale)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { content() }
         }
@@ -1872,7 +1910,7 @@ private fun captureScreenWithLogData(
     println(" done")
 }
 
-private fun renderFor(scene: ImageComposeScene, millis: Long, next: () -> Int) {
+private fun renderFor(scene: Scene, millis: Long, next: () -> Int) {
     val end = System.currentTimeMillis() + millis
     while (System.currentTimeMillis() < end) {
         scene.render(next() * 16_000_000L)
@@ -1890,7 +1928,7 @@ private fun captureScreenWithTwoPhaseLogData(
 ) {
     print("Capturing $filename (with log data)...")
     loadPhase1()
-    val scene = ImageComposeScene(width, height, density = Density(1f)) {
+    val scene = Scene(width, height, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { content() }
         }
