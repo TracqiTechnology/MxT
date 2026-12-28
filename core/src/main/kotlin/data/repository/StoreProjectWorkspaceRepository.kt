@@ -10,12 +10,15 @@ import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
 import data.profile.ProfileCatalog
 import data.project.Car
+import data.project.draft.Draft
 import data.project.draft.DraftCar
 import data.project.draft.DraftState
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationRepository
+import domain.port.DefaultDispatcherProvider
+import domain.port.DispatcherProvider
 import domain.port.DraftRepository
 import domain.port.ProjectWorkspaceRepository
 import domain.port.ProjectWorkspaceState
@@ -47,12 +50,14 @@ class StoreProjectWorkspaceRepository(
     private val drafts: DraftRepository,
     private val uiPrefs: UiPreferencesStore,
     private val pinnedCarId: String? = null,
+    private val dispatchers: DispatcherProvider = DefaultDispatcherProvider,
 ) : ProjectWorkspaceRepository, Closeable {
 
     val isCarPinned: Boolean get() = pinnedCarId != null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val refreshLock = Any()
+    private val readingPausedDrafts = mutableSetOf<String>()
     private val _state = MutableStateFlow(snapshotNow())
     override val state: StateFlow<ProjectWorkspaceState> = _state.asStateFlow()
 
@@ -79,9 +84,23 @@ class StoreProjectWorkspaceRepository(
         }
     }
 
-    private fun refreshNow() {
+    private fun refreshNow(expectedOpenCarId: String? = null) {
         synchronized(refreshLock) {
-            _state.value = snapshotNow()
+            if (expectedOpenCarId != null && controller.openCar.value?.id != expectedOpenCarId) return
+            _state.value = snapshotNow(::readPausedDraftScale)
+        }
+    }
+
+    // Only a cache miss starts a read. Keep one in flight per car until the stamped cache is filled.
+    private fun readPausedDraftScale(car: Car, draft: Draft) {
+        if (controller.openCar.value?.id != car.id || !readingPausedDrafts.add(car.id)) return
+        scope.launch(dispatchers.io) {
+            try {
+                controller.store.platformOfDraft(car, draft.binFile, draft.definitionId)
+            } finally {
+                synchronized(refreshLock) { readingPausedDrafts.remove(car.id) }
+            }
+            refreshNow(expectedOpenCarId = car.id)
         }
     }
 
@@ -144,7 +163,7 @@ class StoreProjectWorkspaceRepository(
 
     override fun hack5120Of(log: File): Boolean {
         val car = currentCar() ?: return false
-        return controller.store.hack5120Of(car, log) ?: car.hack5120
+        return controller.store.hack5120Of(car, log) ?: controller.store.platformOfOpenBin(car).hack5120
     }
 
     override fun openBinRevision(): Int? {
@@ -228,9 +247,13 @@ class StoreProjectWorkspaceRepository(
         scope.cancel()
     }
 
-    private fun snapshotNow(): ProjectWorkspaceState {
+    private fun snapshotNow(onPausedDraftScaleMiss: (Car, Draft) -> Unit = { _, _ -> }): ProjectWorkspaceState {
         val car = currentCar()
         val calState = calibration.state.value
+        val answer = calState.platformAnswer?.takeIf { it.carId == car?.id }
+        val platform = answer?.platform
+        val workingBin = car?.workingBin?.let(::File)
+        val revisionScales = if (platform == null) emptyMap() else calState.revisionHack5120
         val draftCar = car?.let { DraftCar(it.id, controller.carDir(it.id)) }
         val openDraft = draftCar?.let { (drafts.stateOf(it) as? DraftState.Open)?.draft }
         val revisions = if (car != null) {
@@ -242,7 +265,7 @@ class StoreProjectWorkspaceRepository(
                         name = rev.name,
                         onTheCar = rev.onTheCar,
                         file = f,
-                        hack5120 = car.hack5120For(rev.number),
+                        hack5120 = car.family == EcuPlatform.ME7 && (revisionScales[rev.number] ?: car.hack5120For(rev.number)),
                         hasOpenDefinition = car.definitionFor(rev.number)?.definitions?.normalized() == car.definitions.normalized(),
                     )
                 } else null
@@ -257,10 +280,10 @@ class StoreProjectWorkspaceRepository(
             openCarId = car?.id,
             openCarFamily = car?.family,
             openCarVin = car?.vin,
-            openCarHack5120 = car?.hack5120 ?: false,
+            openCarHack5120 = car?.family == EcuPlatform.ME7 && (platform?.hack5120 ?: car.hack5120),
             openCarProfileName = car?.profileName,
             xdfFile = car?.definitions?.xdf?.let(::File) ?: File(""),
-            binFile = car?.workingBin?.let(::File) ?: File(""),
+            binFile = workingBin ?: File(""),
             a2lFile = car?.definitions?.a2l?.let(::File) ?: File(""),
             kpFile = car?.definitions?.kp?.let(::File) ?: File(""),
             csvFile = car?.definitions?.winOlsCsv?.let(::File) ?: File(""),
@@ -273,11 +296,19 @@ class StoreProjectWorkspaceRepository(
             unresolvedKfzwSwitchRefs = unresolvedSwitch,
             revisions = revisions,
             openDraft = openDraft?.let {
+                val storedScale = car.draftHack5120 ?: car.hack5120
+                val loadedScale = when {
+                    car.family != EcuPlatform.ME7 -> false
+                    it.binFile.absoluteFile == workingBin?.absoluteFile ->
+                        answer?.takeIf { it.binFile == workingBin }?.platform?.hack5120
+                    else -> controller.store.cachedDraftHack5120(car, it.binFile, it.definitionId)
+                        .also { scale -> if (scale == null) onPausedDraftScaleMiss(car, it) }
+                }
                 WorkspaceOpenDraft(
                     number = it.number,
                     parent = it.parent,
                     binFile = it.binFile,
-                    hack5120 = controller.store.hack5120Of(car, it.binFile) ?: car.hack5120,
+                    hack5120 = loadedScale ?: storedScale,
                 )
             },
             draftVersion = drafts.version.value,

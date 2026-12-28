@@ -103,7 +103,14 @@ class MxTCliCommandsTest {
     @Test
     fun `boolean flags before positional args never swallow file paths or map names`(@TempDir dir: File) {
         val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(dir, "def.xdf"))
-        val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(dir, "stock.bin"))
+        val stock = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(dir, "stock.bin"))
+        val bin = File(dir, "ambiguous.bin").apply {
+            writeBytes(stock.readBytes().apply {
+                // A 270.5 hPa/V MAP slope conflicts with the stock pressure maps.
+                this[0x13DEC] = 0xA0.toByte()
+                this[0x13DED] = 0x43
+            })
+        }
         val engine = MxTAgentEngine(storeRoot = File(dir, "store"))
         try {
             val loaded = json.parseToJsonElement(
@@ -144,6 +151,13 @@ class MxTCliCommandsTest {
                 dynoRes["ok"]!!.jsonPrimitive.boolean || !(dynoRes["error"]?.jsonPrimitive?.content.orEmpty().contains("No logs", ignoreCase = true)),
                 "dyno --curves <log> must pass log path positionally rather than swallowing it as --curves value, got: $dynoRes"
             )
+
+            val stockLoad = json.parseToJsonElement(
+                capture(engine, "load-ecu", "--5120", "--draft", xdf.absolutePath, stock.absolutePath, "--json")
+            ).jsonObject
+            assertTrue(stockLoad["ok"]!!.jsonPrimitive.boolean)
+            assertFalse(stockLoad["hack_5120"]!!.jsonPrimitive.boolean)
+            assertEquals("The stock BIN takes precedence over hack_5120.", stockLoad["warning"]?.jsonPrimitive?.content)
         } finally {
             engine.close()
         }

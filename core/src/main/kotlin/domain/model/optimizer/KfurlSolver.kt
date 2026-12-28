@@ -44,9 +44,11 @@ object KfurlSolver {
      *
      * @return The KFURL Map3d, or null if not found.
      */
-    /** Every KFURL definition of the file (the name test [findKfurlMapFromBin] has always used). */
+    /** Every KFURL definition of the file (the name test [findKfurlMapFromBin] has always used), counting identical same-address views once. */
     fun kfurlCandidates(mapList: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> =
-        mapList.filter { it.first.tableName.contains("KFURL", ignoreCase = true) }
+        KfurlSelection.distinctIdenticalViews(
+            mapList.filter { it.first.tableName.contains("KFURL", ignoreCase = true) }
+        )
 
     /** The KFURL the Optimizer reads: the assigned one, the only one, or none (see [KfurlSelection]). */
     fun selectKfurl(

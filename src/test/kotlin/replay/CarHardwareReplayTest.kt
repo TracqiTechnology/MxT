@@ -25,6 +25,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -79,7 +80,7 @@ class CarHardwareReplayTest : ProjectReplayTest() {
         app(FakeFileChooser()) {
             openSection("Setup")
             typeSize("setup-injectors", "630")
-            pickOption("setup-map-sensor", "3.0 bar")
+            typeSize("setup-map-sensor", "3000")
             assertContentEquals(stock, draftBin.readBytes(), "Saying what is on the car writes nothing")
 
             openStep(CalibrationStepId.INJECTORS)
@@ -113,6 +114,7 @@ class CarHardwareReplayTest : ProjectReplayTest() {
             waitUntil("Setup still says 630", timeoutMillis = WAIT_MS) { fieldShows("630") }
             val hardware = projectFixture!!.settings.hardware.value
             assertEquals(630.0, hardware.injectorCcMin)
+            assertEquals(3000.0, hardware.mapSensorRangeMbar)
             val sensor = assertNotNull(hardware.mapSensor)
             assertEquals(MapSensorPill.entries.first { it.label == "3.0 bar" }.p2Hpa, sensor.p2Hpa)
         }
@@ -211,18 +213,11 @@ class CarHardwareReplayTest : ProjectReplayTest() {
         waitForTag("pressure-sensors-4-bar")
     }
 
-    private fun SkikoComposeUiTest.setupRange(shown: String) {
-        openSection("Setup")
-        waitUntil("Setup shows $shown", timeoutMillis = WAIT_MS) {
-            exists("setup-pressure-sensors") && text("setup-pressure-sensors").startsWith(shown)
-        }
-    }
-
     private fun savedRange() = projectFixture!!.settings.hardware.value.pressureSensorsBar
 
     @Test
     @RequiresPrivateTestData
-    fun `a digital MED17 car's sensor range is one value in Setup and on Pressure Sensors, and writes nothing`() {
+    fun `MED17 pressure sensors are edited on their page and a selection writes nothing`() {
         val store = tempDir("mxt-store")
         firstStart(store)
         val fixture = projectFixture!!
@@ -245,24 +240,20 @@ class CarHardwareReplayTest : ProjectReplayTest() {
             waitUntil("the file's range is picked", timeoutMillis = WAIT_MS) { isPicked(3) }
             assertNull(savedRange())
 
-            // A digital car has 3 bar (its factory file) and 4 bar; there is no 5 bar part.
             openSection("Setup")
-            waitForTag("setup-pressure-sensors")
-            click("setup-pressure-sensors")
-            onNodeWithTag("setup-pressure-sensors-option-3 bar", useUnmergedTree = true).assertExists()
-            onNodeWithTag("setup-pressure-sensors-option-5 bar", useUnmergedTree = true).assertDoesNotExist()
-            onNodeWithTag("setup-pressure-sensors-option-4 bar", useUnmergedTree = true).performClick()
-            waitForIdle()
+            waitForTag("setup-on-the-car")
+            assertFalse(exists("setup-pressure-sensors"))
+            pressurePage()
+            assertTrue(exists("pressure-sensors-3-bar"))
+            assertFalse(exists("pressure-sensors-5-bar"))
+            click("pressure-sensors-4-bar")
             assertEquals(4, savedRange())
 
-            // The page opens on the saved range though the file holds another, and offers the write.
-            pressurePage()
             waitUntil("4 bar is picked", timeoutMillis = WAIT_MS) { isPicked(4) && writeOffered() }
 
             click("pressure-sensors-3-bar")
             assertEquals(3, savedRange(), "A pick on the page is the car's range")
             waitUntil("nothing to write for the file's own range", timeoutMillis = WAIT_MS) { isPicked(3) && !writeOffered() }
-            setupRange("3 bar")
 
             // A range this car cannot have stays saved, and is neither picked nor offered.
             pressurePage()
@@ -272,9 +263,7 @@ class CarHardwareReplayTest : ProjectReplayTest() {
             waitUntil("the page says why", timeoutMillis = WAIT_MS) {
                 onAllNodesWithText("5 bar is not available on this car", substring = true).fetchSemanticsNodes().isNotEmpty()
             }
-            setupRange("5 bar")
-            waitForTag("setup-pressure-sensors-unavailable")
-            pickOption("setup-pressure-sensors", "4 bar")
+            click("pressure-sensors-4-bar")
             assertEquals(4, savedRange())
         }
         assertContentEquals(stock, draftBin.readBytes(), "No write was asked for")
@@ -284,14 +273,13 @@ class CarHardwareReplayTest : ProjectReplayTest() {
         app(FakeFileChooser()) {
             pressurePage()
             waitUntil("4 bar is still picked", timeoutMillis = WAIT_MS) { isPicked(4) }
-            setupRange("4 bar")
         }
         assertContentEquals(stock, draftBin.readBytes())
     }
 
     @Test
     @RequiresPrivateTestData
-    fun `a sensor range picked in Setup stays picked after the first write opens a draft`() {
+    fun `a pressure sensor range stays picked after the first write opens a draft`() {
         val store = tempDir("mxt-store")
         firstStart(store)
         val fixture = projectFixture!!
@@ -308,10 +296,8 @@ class CarHardwareReplayTest : ProjectReplayTest() {
         assertNull(fixture.workspace.state.value.openDraft)
 
         app(FakeFileChooser()) {
-            openSection("Setup")
-            waitForTag("setup-pressure-sensors")
-            pickOption("setup-pressure-sensors", "4 bar")
             pressurePage()
+            click("pressure-sensors-4-bar")
             waitUntil("4 bar is offered for writing", timeoutMillis = WAIT_MS) { isPicked(4) && writeOffered() }
             clickFuelingBandWrite("pressure-sensors-write-band")
             waitForTag("write-confirm-yes")
@@ -326,7 +312,6 @@ class CarHardwareReplayTest : ProjectReplayTest() {
                 isPicked(4) && !isPicked(3)
             }
             assertEquals(4, savedRange())
-            setupRange("4 bar")
         }
         assertContentEquals(stock, opened.r0Bin!!.readBytes(), "R0 is never written")
         assertTrue(!stock.contentEquals(fixture.workspace.state.value.openDraft!!.binFile.readBytes()))

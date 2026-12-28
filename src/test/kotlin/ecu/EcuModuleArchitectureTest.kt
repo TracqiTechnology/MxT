@@ -2780,4 +2780,30 @@ class EcuModuleArchitectureTest {
                 violations.joinToString("\n")
         )
     }
+
+    @Test
+    fun `oscillationRun descriptor contract matches grounded Funktionsrahmen and A2L specs`() {
+        val me7 = assertNotNull(EcuModules.forPlatform(EcuPlatform.ME7).workflow.oscillationRun)
+        assertEquals("LDRQ0S", me7.steadyP)
+        assertEquals("LDRQ1ST", me7.steadyI)
+        assertEquals(listOf("UMDYLDR"), me7.limiters)
+        assertEquals(0.05, me7.sampleTimeSec)
+        assertNull(me7.gainFactors)
+
+        val med17 = assertNotNull(EcuModules.forPlatform(EcuPlatform.MED17).workflow.oscillationRun)
+        assertEquals("LDRQ0ST", med17.steadyP)
+        assertEquals("LDRQ1ST", med17.steadyI)
+        assertEquals(listOf("KLUMDYLDRL", "KLUMDYLDRR"), med17.limiters)
+        assertEquals(0.05, med17.sampleTimeSec)
+        assertNotNull(med17.gainFactors)
+
+        val med9 = assertNotNull(EcuModules.forPlatform(EcuPlatform.MED9).workflow.oscillationRun)
+        assertEquals("LDRQ0S", med9.steadyP)
+        assertEquals("LDRQ1ST", med9.steadyI)
+        assertEquals(listOf("UMDYLDR"), med9.limiters)
+        assertEquals(0.05, med9.sampleTimeSec)
+        assertNull(med9.gainFactors)
+
+        assertNull(EcuModules.forPlatform(EcuPlatform.MOTRONIC).workflow.oscillationRun)
+    }
 }

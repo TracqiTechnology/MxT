@@ -15,12 +15,16 @@ import data.profile.MapDefinitionRef
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.MapAssignment
+import data.project.ResolvedProjectPlatform
 import data.project.draft.FirstDraftWrite
-import data.project.excludedDefinitions
+import data.project.ProjectPlatforms
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.CalibrationPlatformService
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
 import domain.port.BinWriteGateway
 import domain.port.CalibrationMapSlot
+import domain.port.CalibrationPlatformAnswer
 import domain.port.CalibrationRepository
 import domain.port.CalibrationState
 import domain.port.DispatcherProvider
@@ -73,6 +77,7 @@ class StoreCalibrationRepository(
         val kpMod: Long,
         val a2lPath: String?,
         val a2lMod: Long,
+        val ds1LibraryFiles: List<Pair<String, Long>>,
     )
 
     private data class ParsedDefs(
@@ -129,6 +134,9 @@ class StoreCalibrationRepository(
     private val emitSequence = java.util.concurrent.atomic.AtomicLong(0L)
     private var lastEmittedSequence: Long = 0L
     private var lastCarId: String? = null
+    private var publishedPlatform: PlatformSnapshot? = null
+    private var lastPlatformInputs: PlatformInputs? = null
+    private var visiblePlatformTables: VisiblePlatformTables? = null
     private var lastDefKey: DefKey? = null
     private var inFlightDefKey: DefKey? = null
     private var cachedDefs: ParsedDefs = ParsedDefs()
@@ -149,6 +157,33 @@ class StoreCalibrationRepository(
     private var lastSwitchSnapshot: List<MapDefinitionRef>? = null
 
     private data class Trigger(val car: Car?, val writeCommit: Long, val binSelectVersion: Long)
+
+    private data class PlatformInputs(
+        val family: EcuPlatform,
+        val hack5120: Boolean,
+        val draftHack5120: Boolean?,
+        val strategy: CalibrationStrategy?,
+        val library: List<PlatformDefinitionInput>,
+        val mapAssignments: Map<String, MapAssignment>,
+        val revisions: List<PlatformRevisionInput>,
+    )
+
+    private data class PlatformDefinitionInput(val id: String, val files: CarDefinitions, val maps: Map<String, MapAssignment>)
+    private data class PlatformRevisionInput(val number: Int, val definitionId: String?, val hack5120: Boolean?)
+
+    private data class VisiblePlatformTables(
+        val source: List<Pair<TableDefinition, Map3d>>,
+        val removed: Set<TableDefinition>,
+        val visible: List<Pair<TableDefinition, Map3d>>,
+    )
+
+    private data class PlatformSnapshot(
+        val carId: String,
+        val binFile: File?,
+        val resolved: ResolvedProjectPlatform,
+        val definitionPlatforms: Map<String, CalibrationPlatform>? = null,
+        val revisionHack5120: Map<Int, Boolean>? = null,
+    )
 
     init {
         observeScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -185,6 +220,7 @@ class StoreCalibrationRepository(
                 parseJob?.cancel()
                 parseJob = null
                 lastCarId = null
+                lastPlatformInputs = null
                 lastDefKey = null
                 inFlightDefKey = null
                 cachedDefs = ParsedDefs()
@@ -206,6 +242,15 @@ class StoreCalibrationRepository(
         }
 
         val activeCarId = car.id
+        fun pressureAssignments(maps: Map<String, MapAssignment>) = maps.filterKeys {
+            it == CalibrationMapSlot.KFURL.storageKey || it == CalibrationMapSlot.KFPRG.storageKey
+        }
+        val platformInputs = PlatformInputs(
+            car.family, car.hack5120, car.draftHack5120, car.setup.calibrationStrategy,
+            car.effectiveLibrary().map { PlatformDefinitionInput(it.id, it.definitions, pressureAssignments(it.maps)) },
+            pressureAssignments(car.setup.maps),
+            car.revisions.map { PlatformRevisionInput(it.number, it.definitionId, it.hack5120) },
+        )
 
         val mapsChanged = car.setup.maps != lastMapsSnapshot
         val switchChanged = car.setup.kfzwSwitchMaps != lastSwitchSnapshot
@@ -233,6 +278,9 @@ class StoreCalibrationRepository(
             kpMod = kpFile?.lastModified() ?: 0L,
             a2lPath = a2lFile?.absolutePath,
             a2lMod = a2lFile?.lastModified() ?: 0L,
+            ds1LibraryFiles = if (car.family == EcuPlatform.MED17) car.effectiveLibrary().flatMap { entry ->
+                with(entry.definitions) { listOfNotNull(xdf, kp, a2l, winOlsCsv) }
+            }.map { it to File(it).lastModified() } else emptyList(),
         )
         val binKey = BinKey(
             path = binFile?.takeIf { it.isFile }?.absolutePath,
@@ -243,6 +291,7 @@ class StoreCalibrationRepository(
 
         data class TransitionPlan(
             val needsReparse: Boolean,
+            val needsPlatform: Boolean,
             val defChanged: Boolean,
             val firstWrite: Boolean,
             val generation: Int,
@@ -268,9 +317,13 @@ class StoreCalibrationRepository(
                     activeFirstDraftWrite = firstWrite
                 }
             }
-            val reparse = carChanged || dChanged || binKey != effectiveBinKey
-            val gen = if (reparse) parseGeneration.incrementAndGet() else parseGeneration.get()
+            val platformChanged = platformInputs != lastPlatformInputs
+            val reparse = carChanged || dChanged || binKey != effectiveBinKey ||
+                (platformChanged && (car.family == EcuPlatform.MED17 || inFlightDefKey != null || inFlightBinKey != null))
+            val needsPlatform = reparse || platformChanged
+            val gen = if (needsPlatform) parseGeneration.incrementAndGet() else parseGeneration.get()
             lastCarId = activeCarId
+            lastPlatformInputs = platformInputs
             if (reparse) {
                 if (carChanged || dChanged) {
                     // Invalidate cached definition key/results so A->B->A switches never reuse wiped empty defs or skip reparsing.
@@ -291,6 +344,7 @@ class StoreCalibrationRepository(
             }
             TransitionPlan(
                 needsReparse = reparse,
+                needsPlatform = needsPlatform,
                 defChanged = carChanged || dChanged,
                 firstWrite = activeFirstDraftWrite != null,
                 generation = gen,
@@ -301,12 +355,36 @@ class StoreCalibrationRepository(
 
         // Publish immediate transition state (or updated metadata/selection state) strictly ordered by generation & sequence.
         emitIfCurrent(plan.generation, plan.sequence, activeCarId, plan.immediateSnapshot)
-        if (!plan.needsReparse) return
+        if (!plan.needsPlatform) return
 
         val generation = plan.generation
         val defChanged = plan.defChanged
-        val runParse: () -> Unit = {
+        val runParse: () -> Unit = parse@{
             if (!closed && generation == parseGeneration.get()) {
+                val platform = controller.store.platformOfOpenBin(car)
+                val platformSnapshot = PlatformSnapshot(activeCarId, binFile, platform)
+                val platformReady = synchronized(parseLock) {
+                    if (closed || generation != parseGeneration.get()) null
+                    else emitSequence.incrementAndGet() to buildSnapshotLocked(binFile, a2lFile, writeCommit)
+                } ?: return@parse
+                emitIfCurrent(generation, platformReady.first, activeCarId, platformReady.second, platformSnapshot)
+
+                fun completePlatform(): PlatformSnapshot = platformSnapshot.copy(
+                    definitionPlatforms = car.effectiveLibrary().associate { it.id to ProjectPlatforms.definition(car.family, it) },
+                    revisionHack5120 = if (car.family == EcuPlatform.ME7) {
+                        car.revisions.associate { it.number to controller.store.platformOfRevision(car, it).hack5120 }
+                    } else emptyMap(),
+                )
+                if (!plan.needsReparse) {
+                    val ready = completePlatform()
+                    val metadata = synchronized(parseLock) {
+                        if (closed || generation != parseGeneration.get()) null
+                        else emitSequence.incrementAndGet() to buildSnapshotLocked(binFile, a2lFile, writeCommit)
+                    } ?: return@parse
+                    emitIfCurrent(generation, metadata.first, activeCarId, metadata.second, ready)
+                    return@parse
+                }
+
                 val defs = synchronized(parseLock) {
                     if (!defChanged && defKey == lastDefKey) cachedDefs else null
                 } ?: parseDefinitions(xdfFile, csvFile, kpFile, a2lFile)
@@ -318,8 +396,15 @@ class StoreCalibrationRepository(
                 ) {
                     try {
                         val bytes = binFile.readBytes()
-                        onEcuAxes = InlineLayout.onEcuAxes(bytes, defs.merged)
-                        BinParser.parseToList(ByteArrayInputStream(bytes), defs.merged)
+                        val merged = when (car.family) {
+                            EcuPlatform.ME7 -> ProjectPlatforms.withPressureViews(defs.merged, defs.xdfDefs)
+                            EcuPlatform.MED17 -> if (platform.effectiveMed17Binary == CalibrationPlatform.MED17_DS1) {
+                                (defs.merged + ProjectPlatforms.librarySwitchDefinitions(car, binFile)).distinct()
+                            } else defs.merged
+                            else -> defs.merged
+                        }
+                        onEcuAxes = InlineLayout.onEcuAxes(bytes, merged)
+                        BinParser.parseToList(ByteArrayInputStream(bytes), merged)
                     } catch (e: Throwable) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         binErr = e.message ?: e.javaClass.simpleName
@@ -328,6 +413,9 @@ class StoreCalibrationRepository(
                 } else {
                     emptyList()
                 }
+
+                if (closed || generation != parseGeneration.get()) return@parse
+                val ready = completePlatform()
 
                 val built = synchronized(parseLock) {
                     if (closed || generation != parseGeneration.get()) {
@@ -349,7 +437,7 @@ class StoreCalibrationRepository(
                     }
                 }
                 if (built != null) {
-                    emitIfCurrent(generation, built.first, activeCarId, built.second)
+                    emitIfCurrent(generation, built.first, activeCarId, built.second, ready)
                 }
             }
         }
@@ -409,12 +497,14 @@ class StoreCalibrationRepository(
                     definitions.kp?.let(::File), definitions.a2l?.let(::File),
                 )
                 val tables = readTablesFromBin(bin, parsed.merged).getOrThrow()
-                val policy = EcuModules.forPlatform(family).calibrationStrategies
-                val excluded = if (strategy == null || policy == null) {
-                    emptySet()
-                } else {
-                    policy.excludedDefinitions(strategy, tables.map { it.first })
-                }
+                val pair = domain.model.platform.PlatformPair(
+                    CalibrationPlatformService.definition(family, parsed.merged),
+                    CalibrationPlatformService.binary(family, bin, parsed.merged),
+                )
+                val excluded = if (family == EcuPlatform.MED17 &&
+                    CalibrationPlatformService.effectiveMed17Binary(pair, strategy) == CalibrationPlatform.STOCK
+                ) tables.map { it.first }.filter(CalibrationPlatformService::isMed17SwitchDefinition).toSet()
+                else emptySet()
                 if (tables.isEmpty()) null else hasPortInjection(tables.filterNot { it.first in excluded })
             }.getOrNull()
         }
@@ -501,7 +591,13 @@ class StoreCalibrationRepository(
             firstDraftWrite = activeFirstDraftWrite,
         )
 
-    private fun emitIfCurrent(generation: Int, sequence: Long, carId: String?, snapshot: CalibrationState) {
+    private fun emitIfCurrent(
+        generation: Int,
+        sequence: Long,
+        carId: String?,
+        snapshot: CalibrationState,
+        newPlatform: PlatformSnapshot? = null,
+    ) {
         synchronized(emitLock) {
             if (closed || generation != parseGeneration.get() || sequence < lastEmittedSequence) return
             lastEmittedSequence = sequence
@@ -509,20 +605,66 @@ class StoreCalibrationRepository(
             _xdfSource.value = snapshot.xdfSource
             _parseError.value = snapshot.binParseError
             val car = currentCar()?.takeIf { it.id == carId }
-            val visible = if (car?.setup?.calibrationStrategy == CalibrationStrategy.OEM) {
-                // BinParser resolves inline addresses from the ECU headers. Match and guard
-                // those exact definitions, including corrected copies of hidden switch maps.
-                val resolved = snapshot.tables.map { it.first }.ifEmpty { snapshot.tableDefinitions }
-                val hidden = car.excludedDefinitions(resolved)
-                snapshot.copy(
-                    tables = snapshot.tables.filterNot { it.first in hidden },
-                    tableDefinitions = resolved.filterNot { it in hidden },
-                    excludedDefinitions = hidden.toList(),
-                )
-            } else snapshot
+            val previousPlatform = publishedPlatform?.takeIf { it.carId == car?.id }
+            val platform = if (newPlatform == null) previousPlatform
+            else newPlatform.copy(
+                definitionPlatforms = newPlatform.definitionPlatforms ?: previousPlatform?.definitionPlatforms,
+                revisionHack5120 = newPlatform.revisionHack5120 ?: previousPlatform?.revisionHack5120,
+            )
+            publishedPlatform = platform
+            if (car == null) visiblePlatformTables = null
+            val visible = if (car != null && platform != null) withPlatform(car, snapshot, platform) else snapshot
             _state.value = visible
             _attributedState.value = AttributedCalibrationState(carId, visible)
         }
+    }
+
+    private fun withPlatform(car: Car, snapshot: CalibrationState, data: PlatformSnapshot): CalibrationState {
+        val platform = data.resolved
+        val definitions = snapshot.definitionsInBin
+        val hidden = definitions.filterTo(hashSetOf()) { table ->
+            platform.effectiveMed17Binary == CalibrationPlatform.STOCK &&
+                CalibrationPlatformService.isMed17SwitchDefinition(table)
+        }
+        val redundant = if (car.family == EcuPlatform.ME7) {
+            val supported = if (platform.hack5120) CalibrationPlatform.ME7_5120 else CalibrationPlatform.STOCK
+            val groups = definitions.filter { CalibrationPlatformService.me7Symbol(it) != null }
+                .groupBy { CalibrationPlatformService.me7Symbol(it) to it.zAxis.address }
+            groups.values.flatMap { group ->
+                val symbol = CalibrationPlatformService.me7Symbol(group.first())
+                val slot = if (symbol == "KFURL") CalibrationMapSlot.KFURL else CalibrationMapSlot.KFPRG
+                val assignment = car.setup.maps[slot.storageKey]
+                if (assignment?.assigned == true) {
+                    val assigned = group.filter {
+                        it.tableName == assignment.title.orEmpty() && it.tableDescription == assignment.description.orEmpty() &&
+                            it.zAxis.unit == assignment.unit.orEmpty()
+                    }
+                    if (assigned.size == 1) return@flatMap group - assigned.toSet()
+                }
+                val scales = group.groupBy(CalibrationPlatformService::me7View)
+                if (scales.containsKey(CalibrationPlatform.STOCK) && scales.containsKey(CalibrationPlatform.ME7_5120)) {
+                    group - scales.getValue(supported).toSet()
+                } else emptyList()
+            }.toSet()
+        } else emptySet()
+        val removed = hidden + redundant
+        val previousTables = visiblePlatformTables
+        val tables = when {
+            removed.isEmpty() -> snapshot.tables
+            previousTables != null && previousTables.source === snapshot.tables && previousTables.removed == removed -> previousTables.visible
+            else -> snapshot.tables.filterNot { it.first in removed }
+        }
+        visiblePlatformTables = VisiblePlatformTables(snapshot.tables, removed, tables)
+        return snapshot.copy(
+            tables = tables,
+            tableDefinitions = if (removed.isEmpty()) snapshot.tableDefinitions else snapshot.tableDefinitions.filterNot { it in removed },
+            platformPair = platform.pair,
+            definitionPlatforms = data.definitionPlatforms.orEmpty(),
+            hiddenDs1Tables = hidden.isNotEmpty(),
+            hasMed17Switches = car.family != EcuPlatform.MED17 || platform.module(car.family).workflow.capabilities.hasMultiSwitchKfzw,
+            platformAnswer = CalibrationPlatformAnswer(data.carId, platform, data.binFile),
+            revisionHack5120 = data.revisionHack5120.orEmpty(),
+        )
     }
 
     override fun findMap(slot: CalibrationMapSlot): Pair<TableDefinition, Map3d>? =
@@ -553,12 +695,12 @@ class StoreCalibrationRepository(
         currentCar()?.setup?.maps.orEmpty()
 
     override fun kfzwSwitchMapCount(): Int =
-        currentCar()?.setup?.takeUnless { it.calibrationStrategy == CalibrationStrategy.OEM }?.kfzwSwitchMaps?.size ?: 0
+        currentCar()?.setup?.kfzwSwitchMaps?.size?.takeIf { _state.value.hasMed17Switches } ?: 0
 
     override fun kfzwSwitchMaps(): List<Pair<Int, Pair<TableDefinition, Map3d>?>> {
         val car = currentCar() ?: return emptyList()
         val tables = _state.value.tables
-        if (car.setup.calibrationStrategy == CalibrationStrategy.OEM) return emptyList()
+        if (!_state.value.hasMed17Switches) return emptyList()
         return car.setup.kfzwSwitchMaps.mapIndexed { idx, ref ->
             idx to MapSlotResolver.resolve(MapAssignment(ref.tableName, ref.tableDescription, ref.unit), tables)
         }
@@ -693,12 +835,12 @@ class PinnedCalibrationRepositoryView(
         pinnedCar()?.setup?.maps.orEmpty()
 
     override fun kfzwSwitchMapCount(): Int =
-        pinnedCar()?.setup?.takeUnless { it.calibrationStrategy == CalibrationStrategy.OEM }?.kfzwSwitchMaps?.size ?: 0
+        pinnedCar()?.setup?.kfzwSwitchMaps?.size?.takeIf { _state.value.hasMed17Switches } ?: 0
 
     override fun kfzwSwitchMaps(): List<Pair<Int, Pair<TableDefinition, Map3d>?>> {
         val car = pinnedCar() ?: return emptyList()
         val tables = _state.value.tables
-        if (car.setup.calibrationStrategy == CalibrationStrategy.OEM) return emptyList()
+        if (!_state.value.hasMed17Switches) return emptyList()
         return car.setup.kfzwSwitchMaps.mapIndexed { idx, ref ->
             idx to MapSlotResolver.resolve(MapAssignment(ref.tableName, ref.tableDescription, ref.unit), tables)
         }

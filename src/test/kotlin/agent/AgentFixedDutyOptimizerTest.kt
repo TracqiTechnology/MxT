@@ -66,4 +66,59 @@ class AgentFixedDutyOptimizerTest {
             }
         }
     }
+
+    @Test
+    fun `proposal and apply both keep all boost and PID maps of an oscillation run`(@TempDir dir: File) {
+        val root = File(dir, "store")
+        val store = ProjectStore(root)
+        val stock = File("binaries/me7/8D0907551M-0002.bin")
+        val definition = File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")
+        val car = store.createCar(
+            store.addCustomer("Shop").id, "S4-Osc", EcuPlatform.ME7, stock,
+            CarDefinitions(xdf = definition.absolutePath), Car.NO_PROFILE, null
+        )
+        val run = File(dir, "osc-run.bin")
+        // Stock 551M offsets from 8D0907551M-20170411-16bit-kfzw.xdf:
+        // UMDYLDR at 0x197A9 (8-bit, 10*X -> max 0xFF = 2550 hPa)
+        // LDRQ0S at 0x1D978 (16-bit LE, 0.05*X -> 10.0 %/100hPa = 200 = 0x00C8)
+        // LDRQ1ST at 0x1D99A (16x16-bit LE -> 0.0 in all 16 cells)
+        run.writeBytes(stock.readBytes().also { bytes ->
+            bytes[0x197A9] = 0xFF.toByte()
+            bytes[0x1D978] = 0xC8.toByte()
+            bytes[0x1D979] = 0x00
+            repeat(32) { offset -> bytes[0x1D99A + offset] = 0x00 }
+        })
+        store.importRevision(car.id, run, "Oscillation run", null, onTheCar = false, parent = 0)
+        MxTAgentEngine(storeRoot = root).use { engine ->
+            fun project(action: String, configure: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+                engine.callTool("mxt_project", buildJsonObject { put("action", action); configure() })
+                    .also { assertTrue(it["ok"]!!.jsonPrimitive.boolean, "$it") }
+            project("open_car") { put("car_id", car.id); put("revision", 1) }
+            project("create_draft") { put("from_revision", 1) }
+            val draft = requireNotNull(engine.activeBinFile)
+            val before = draft.readBytes()
+            AgentLogAndDynoService.setLogFiles(
+                engine, listOf(File("example/me7/logs/me7/log_typical_20180722_131032.csv")), replace = true
+            )
+            val allFive = listOf("KFLDRL", "KFLDIMX", "KFLDRQ0", "KFLDRQ1", "KFLDRQ2")
+            for (dryRun in listOf(true, false)) {
+                val response = engine.callTool("mxt_optimize", buildJsonObject {
+                    put("apply_to_draft", !dryRun)
+                    put("dry_run", dryRun)
+                    put("targets", kotlinx.serialization.json.JsonArray(allFive.map {
+                        kotlinx.serialization.json.JsonPrimitive(it)
+                    }))
+                })
+                assertTrue(response["ok"]!!.jsonPrimitive.boolean, "$response")
+                assertTrue(response["warnings"]!!.jsonArray.any { "holds an oscillation run" in it.jsonPrimitive.content })
+                assertFalse(response["suggested_maps"]!!.jsonArray.any {
+                    it.jsonObject["map"]?.jsonPrimitive?.content in allFive.toSet()
+                })
+                for (name in allFive) {
+                    assertFalse(name in engine.pendingProposals, "Expected no pending proposal for $name")
+                }
+                assertContentEquals(before, draft.readBytes())
+            }
+        }
+    }
 }

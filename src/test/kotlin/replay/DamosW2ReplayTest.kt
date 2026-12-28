@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import data.model.EcuPlatform
+import data.parser.bin.BinParser
+import data.parser.bin.InlineLayout
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
@@ -285,10 +287,25 @@ class DamosW2ReplayTest : ReplayTestBase() {
     )
 
     private fun mapList(run: Run, pair: BinPair, def: Def, session: ReplaySession, bin: ByteArray): List<String> {
-        val shown = session.shown
-        // What BinParser gets, before it adjusts a definition to the layout this BIN has; the axes of [RawXdf.ECU_AXES] are right by then.
-        val parsed = session.definitions
-        assertEquals(parsed.map { it.tableName }, shown.map { it.first.tableName }, "$pair: parsed and shown tables")
+        val visible = session.shown
+        val visibleDefinitions = session.definitions
+        assertEquals(visibleDefinitions.map { it.tableName }, visible.map { it.first.tableName }, "$pair: parsed and shown tables")
+
+        // The car shows one pressure view per table. The DAMOS audit still checks the other
+        // equation when the XDF supplies two views of the same stored cells.
+        val alternateViews = session.fixture.calibration.state.value.xdfDefinitions.filter { alternate ->
+            alternate.tableName in setOf("KFURL", "KFPRG") &&
+                visible.any { (definition, _) ->
+                    definition.tableName == alternate.tableName && definition.zAxis.address == alternate.zAxis.address
+                } &&
+                visible.none { (definition, _) ->
+                    definition.tableName == alternate.tableName && definition.zAxis.address == alternate.zAxis.address &&
+                        definition.zAxis.equation == alternate.zAxis.equation
+                }
+        }
+        val parsed = visibleDefinitions + InlineLayout.onEcuAxes(bin, alternateViews)
+        val shown = visible + BinParser.parseToList(ByteArrayInputStream(bin), alternateViews)
+        assertEquals(parsed.map { it.tableName }, shown.map { it.first.tableName }, "$pair: include alternate pressure views in the audit")
 
         val problems = ArrayList<String>()
         val unnamed = ArrayList<String>()

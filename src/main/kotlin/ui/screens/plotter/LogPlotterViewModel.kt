@@ -7,6 +7,7 @@ import data.project.Car
 import data.project.revLabel
 import domain.model.logplotter.*
 import domain.model.optimizer.PullSegmenter.PullQuality
+import domain.port.CarLogLibraryRepository.Companion.UNASSIGNED_REVISION
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -106,13 +107,13 @@ private data class LogLoadKey(
     /** Each stored log's id, content and its revision's 5120-hack mode. */
     val storedKeys: List<String>,
     val externalPaths: List<String>,
-    val hack5120: Boolean
+    val externalHack5120: Boolean?,
 )
 
 private data class CohortLoadKey(
     val carId: String,
-    /** 5120-hack mode of the open BIN, then of every revision. */
-    val hack5120: List<Boolean>,
+    /** Scales captured for the open and comparison cars. */
+    val scales: Map<String, Map<Int, Boolean>>,
     val members: List<Triple<String, Pair<Set<Int>, Set<String>>, Pair<List<String>, List<String>>>>,
     val repoChangeTick: Long
 )
@@ -122,7 +123,8 @@ private data class CohortLoadKey(
  * calculator, and Aggregate Cohort comparison workspace — scoped to [CarSession].
  */
 class LogPlotterViewModel(
-    private val session: CarSession
+    private val session: CarSession,
+    private val resolvedScales: ((Car) -> Map<Int, Boolean>)? = null,
 ) : Closeable {
 
     private val viewModelScope = CoroutineScope(
@@ -786,14 +788,23 @@ class LogPlotterViewModel(
         // 1. Check whether selected logs need async re-loading
         val selectedStored = preview.allCarLogs.filter { it.id in preview.selectedLogIds }
         val selectedExternal = preview.externalLogs.filter { it.id in preview.selectedLogIds }
+        val aggregateMode = preview.plotMode == PlotMode.AGGREGATE_SETS
+        val scales = if (selectedStored.isNotEmpty() || selectedExternal.isNotEmpty() || aggregateMode) {
+            resolvedScales?.invoke(car) ?: storedScales(
+                car, preview.logsByRevision.map { it.first } + preview.cohorts.flatMap { it.revisions },
+            )
+        } else emptyMap()
+        val openScale = scales[UNASSIGNED_REVISION]
+        val logScalesReady = selectedStored.all { it.revision in scales } &&
+            (selectedExternal.isEmpty() || openScale != null)
         val logKey = LogLoadKey(
-            storedKeys = selectedStored.map { "${it.id}:${it.sha256}:${car.hack5120For(it.revision)}" },
+            storedKeys = selectedStored.map { "${it.id}:${it.sha256}:${scales[it.revision]}" },
             externalPaths = selectedExternal.map { it.file.absolutePath },
-            hack5120 = car.hack5120
+            externalHack5120 = openScale.takeIf { selectedExternal.isNotEmpty() },
         )
         val hasSelectedLogs = selectedStored.isNotEmpty() || selectedExternal.isNotEmpty()
         var cancelLogs = forceCancelLogs
-        var logLoadRequest: Pair<Long, Triple<List<StoredLog>, List<ExternalLogSource>, Car>>? = null
+        var logLoadRequest: Pair<Long, Triple<List<StoredLog>, List<ExternalLogSource>, Map<Int, Boolean>>>? = null
         var clearLoadedTables = false
         var nextIsLoadingLogs: Boolean? = null
         if (logKey != lastLogLoadKey) {
@@ -801,7 +812,12 @@ class LogPlotterViewModel(
             val seq = ++logLoadSeq
             if (hasSelectedLogs) {
                 nextIsLoadingLogs = true
-                logLoadRequest = seq to Triple(selectedStored, selectedExternal, car)
+                if (logScalesReady) {
+                    logLoadRequest = seq to Triple(selectedStored, selectedExternal, scales)
+                } else {
+                    cancelLogs = true
+                    clearLoadedTables = true
+                }
             } else {
                 cancelLogs = true
                 clearLoadedTables = true
@@ -811,9 +827,23 @@ class LogPlotterViewModel(
 
         // 2. Check whether Aggregate Sets cohorts need async re-loading
         val repoTick = session.plotter.changes.value
+        val compareCarIds = preview.cohorts.flatMap { it.otherCarIds }.toSet()
+        val compareCars = if (preview.plotMode == PlotMode.AGGREGATE_SETS && compareCarIds.isNotEmpty()) {
+            session.plotter.allCars().filter { it.id in compareCarIds && it.id != car.id }
+        } else emptyList()
+        val cohortScales = compareCars.associate { other ->
+            other.id to (resolvedScales?.invoke(other) ?: storedScales(other, session.plotter.listCarLogs(other).keys))
+        } + (car.id to scales)
+        val cohortScalesReady = preview.cohorts.all { cohort ->
+            scales.keys.containsAll(cohort.revisions) &&
+                ((cohort.files.isEmpty() && cohort.folders.isEmpty()) || openScale != null)
+        } && compareCars.all { other ->
+            val otherScales = cohortScales.getValue(other.id)
+            UNASSIGNED_REVISION in otherScales && other.revisions.all { it.number in otherScales }
+        }
         val cohortKey = CohortLoadKey(
             carId = car.id,
-            hack5120 = listOf(car.hack5120) + car.revisions.map { car.hack5120For(it.number) },
+            scales = cohortScales,
             members = preview.cohorts.map { c ->
                 Triple(c.id, c.revisions to c.otherCarIds, c.folders.map { it.absolutePath } to c.files.map { it.absolutePath })
             },
@@ -821,7 +851,7 @@ class LogPlotterViewModel(
         )
         val hasAnyCohortSources = preview.cohorts.any { it.hasSources() }
         var cancelCohorts = forceCancelCohorts
-        var cohortLoadRequest: Pair<Long, Triple<Car, List<LogCohortDefinition>, List<Car>>>? = null
+        var cohortLoadRequest: Pair<Long, CohortLoadRequest>? = null
         var clearCohortTables = false
         var resetCohortProgress = false
         var nextIsLoadingCohorts: Boolean? = null
@@ -831,7 +861,12 @@ class LogPlotterViewModel(
             resetCohortProgress = true
             if (hasAnyCohortSources) {
                 nextIsLoadingCohorts = true
-                cohortLoadRequest = seq to Triple(car, preview.cohorts, session.plotter.allCars())
+                if (cohortScalesReady) {
+                    cohortLoadRequest = seq to CohortLoadRequest(car.id, preview.cohorts, compareCars, cohortScales)
+                } else {
+                    cancelCohorts = true
+                    clearCohortTables = true
+                }
             } else {
                 cancelCohorts = true
                 clearCohortTables = true
@@ -886,6 +921,9 @@ class LogPlotterViewModel(
 
         return JobsToStart(logJob = newLogJob, cohortJob = newCohortJob)
     }
+
+    private fun storedScales(car: Car, revisions: Collection<Int>): Map<Int, Boolean> =
+        revisions.associateWith(car::hack5120For) + (UNASSIGNED_REVISION to car.hack5120)
 
     private fun computeDerivedState(
         base: LogPlotterUiState,
@@ -962,9 +1000,9 @@ class LogPlotterViewModel(
 
     private fun createLogLoadJob(
         seq: Long,
-        payload: Triple<List<StoredLog>, List<ExternalLogSource>, Car>,
+        payload: Triple<List<StoredLog>, List<ExternalLogSource>, Map<Int, Boolean>>,
     ): Job {
-        val (stored, external, car) = payload
+        val (stored, external, scales) = payload
         return viewModelScope.launch(start = CoroutineStart.LAZY) {
             val outcome = try {
                 val tables = withContext(session.dispatchers.io) {
@@ -972,10 +1010,10 @@ class LogPlotterViewModel(
                     for (log in stored) {
                         val revNum = log.revision.takeIf { it >= 0 }
                         val label = if (revNum != null) "${revLabel(revNum)} · ${log.name}" else log.name
-                        session.plotter.loadLogTable(log.file, log.id, label, revNum, car.hack5120For(log.revision))?.let { out += it }
+                        session.plotter.loadLogTable(log.file, log.id, label, revNum, scales.getValue(log.revision))?.let { out += it }
                     }
                     for (ext in external) {
-                        session.plotter.loadLogTable(ext.file, ext.id, ext.file.name, null, car.hack5120)?.let { out += it }
+                        session.plotter.loadLogTable(ext.file, ext.id, ext.file.name, null, scales.getValue(UNASSIGNED_REVISION))?.let { out += it }
                     }
                     out
                 }
@@ -1016,11 +1054,19 @@ class LogPlotterViewModel(
         }
     }
 
+    private data class CohortLoadRequest(
+        val carId: String,
+        val cohorts: List<LogCohortDefinition>,
+        val compareCars: List<Car>,
+        val scalesByCar: Map<String, Map<Int, Boolean>>,
+    )
+
     private fun createCohortLoadJob(
         seq: Long,
-        payload: Triple<Car, List<LogCohortDefinition>, List<Car>>,
+        payload: CohortLoadRequest,
     ): Job {
-        val (car, cohorts, allCustomerCars) = payload
+        val (carId, cohorts, compareCars, scalesByCar) = payload
+        val scales = scalesByCar.getValue(carId)
         return viewModelScope.launch(start = CoroutineStart.LAZY) {
             val outcome = try {
                 val loaded = withContext(session.dispatchers.io) {
@@ -1039,32 +1085,33 @@ class LogPlotterViewModel(
                         val memberFiles = LinkedHashMap<String, CohortLogFile>()
                         for (rev in cohort.revisions.sorted()) {
                             val revNum = rev.takeIf { it >= 0 }
-                            for (log in session.plotter.listRevisionLogs(car.id, rev)) {
+                            for (log in session.plotter.listRevisionLogs(carId, rev)) {
                                 val canon = runCatching { log.file.canonicalPath }.getOrDefault(log.file.absolutePath)
                                 val label = if (revNum != null) "${revLabel(revNum)} · ${log.name}" else log.name
-                                memberFiles.putIfAbsent(canon, CohortLogFile(log.id, log.file, label, revNum, car.hack5120For(rev)))
+                                memberFiles.putIfAbsent(canon, CohortLogFile(log.id, log.file, label, revNum, scales.getValue(rev)))
                             }
                         }
                         for (otherId in cohort.otherCarIds) {
-                            val otherCar = allCustomerCars.firstOrNull { it.id == otherId } ?: continue
+                            val otherCar = compareCars.firstOrNull { it.id == otherId } ?: continue
+                            val otherScales = scalesByCar.getValue(otherId)
                             session.plotter.listCarLogs(otherCar).forEach { (rev, logs) ->
                                 val revNum = rev.takeIf { it >= 0 }
                                 for (log in logs) {
                                     val canon = runCatching { log.file.canonicalPath }.getOrDefault(log.file.absolutePath)
                                     val label = if (revNum != null) "${otherCar.name} ${revLabel(revNum)} · ${log.name}" else "${otherCar.name} · ${log.name}"
-                                    memberFiles.putIfAbsent(canon, CohortLogFile("${otherCar.id}/${log.id}", log.file, label, revNum, otherCar.hack5120For(rev)))
+                                    memberFiles.putIfAbsent(canon, CohortLogFile("${otherCar.id}/${log.id}", log.file, label, revNum, otherScales.getValue(rev)))
                                 }
                             }
                         }
                         for (folder in cohort.folders) {
                             for (f in session.plotter.scanLogFilesInFolder(folder)) {
                                 val canon = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
-                                memberFiles.putIfAbsent(canon, CohortLogFile("folder:$canon", f, "${folder.name}/${f.name}", null, car.hack5120))
+                                memberFiles.putIfAbsent(canon, CohortLogFile("folder:$canon", f, "${folder.name}/${f.name}", null, scales.getValue(UNASSIGNED_REVISION)))
                             }
                         }
                         for (f in cohort.files) {
                             val canon = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
-                            memberFiles.putIfAbsent(canon, CohortLogFile("file:$canon", f, f.name, null, car.hack5120))
+                            memberFiles.putIfAbsent(canon, CohortLogFile("file:$canon", f, f.name, null, scales.getValue(UNASSIGNED_REVISION)))
                         }
 
                         val list = memberFiles.values.toList()

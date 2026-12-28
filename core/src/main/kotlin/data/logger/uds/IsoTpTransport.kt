@@ -133,8 +133,8 @@ class IsoTpTransport(
             seqNum = (seqNum + 1) and 0x0F
             blockCount++
 
-            // Respect separation time
-            if (separationTimeMs > 0) delay(separationTimeMs)
+            // Respect separation time between consecutive frames
+            if (separationTimeMs > 0 && offset < data.size) delay(separationTimeMs)
 
             // Respect block size (0 = no limit)
             if (blockSize > 0 && blockCount >= blockSize && offset < data.size) {

@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -123,38 +124,45 @@ fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Mo
         }
     }
 
-    if (open != null && isOpenFile) {
-        val platformSupportsNative = projectCar?.family?.let { EcuModules.forPlatform(it).physics.supportsNativeChecksums }
-            ?: (open.binFile.length().let { it == 524_288L || it == 1_048_576L })
-        OpenDraftBar(
-            car = currentCar,
-            projectCar = projectCar,
-            draft = open,
-            draftRepo = draftRepo,
-            projectRepo = projectRepo,
-            binWriter = binWriter,
-            dispatchers = dispatchers,
-            platformSupportsNative = platformSupportsNative,
-            definitionLabel = activeDefName,
-            onViewRevision = onViewRevision,
-            modifier = modifier,
-        )
-    } else {
-        val target = draftRepo.resolveWriteTarget()
-        NoDraftBar(
-            car = currentCar,
-            projectCar = projectCar,
-            draftRepo = draftRepo,
-            projectRepo = projectRepo,
-            dispatchers = dispatchers,
-            state = state,
-            reason = (target as? WriteTarget.Refused)?.reason,
-            viewedRevision = viewedRevision,
-            openBin = bin,
-            definitionLabel = activeDefName,
-            modifier = modifier,
-            version = version,
-        )
+    val calibration by rememberCalibrationRepository().state.collectAsState()
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val definitionBelow = maxWidth < NARROW_BAR && LocalDensity.current.fontScale > 1f &&
+            calibration.platformPair.mismatchLabel != null
+        if (open != null && isOpenFile) {
+            val platformSupportsNative = projectCar?.family?.let { EcuModules.forPlatform(it).physics.supportsNativeChecksums }
+                ?: (open.binFile.length().let { it == 524_288L || it == 1_048_576L })
+            OpenDraftBar(
+                car = currentCar,
+                projectCar = projectCar,
+                draft = open,
+                draftRepo = draftRepo,
+                projectRepo = projectRepo,
+                binWriter = binWriter,
+                dispatchers = dispatchers,
+                platformSupportsNative = platformSupportsNative,
+                definitionLabel = activeDefName,
+                definitionBelow = definitionBelow,
+                onViewRevision = onViewRevision,
+                modifier = Modifier,
+            )
+        } else {
+            val target = draftRepo.resolveWriteTarget()
+            NoDraftBar(
+                car = currentCar,
+                projectCar = projectCar,
+                draftRepo = draftRepo,
+                projectRepo = projectRepo,
+                dispatchers = dispatchers,
+                state = state,
+                reason = (target as? WriteTarget.Refused)?.reason,
+                viewedRevision = viewedRevision,
+                openBin = bin,
+                definitionLabel = activeDefName,
+                definitionBelow = definitionBelow,
+                modifier = Modifier,
+                version = version,
+            )
+        }
     }
 }
 
@@ -193,14 +201,8 @@ private fun DraftDefinitionPicker(
         library.firstOrNull { it.definitions.normalized() == activeNorm }?.id
     }
 
-    TqPicker(
-        value = definitionLabel,
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-        enabled = enabled && projectCar != null,
-        size = TqButtonSize.SMALL,
-        modifier = modifier.testTag("draft-context-def"),
-    ) {
+    val calibration by rememberCalibrationRepository().state.collectAsState()
+    val menu: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
         library.forEachIndexed { idx, entry ->
             val selected = entry.id == selectedId
             Row(
@@ -226,7 +228,11 @@ private fun DraftDefinitionPicker(
                     color = if (selected) tq.text else tq.text2,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                calibration.definitionPlatforms[entry.id]?.badgeLabel?.let { badge ->
+                    Text(badge, style = TqTheme.typography.bodySmall, color = tq.text2, modifier = Modifier.padding(start = 8.dp))
+                }
             }
         }
         if (projectCar != null) {
@@ -265,10 +271,43 @@ private fun DraftDefinitionPicker(
             }
         }
     }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TqPicker(
+            value = definitionLabel,
+            expanded = expanded,
+            onExpandedChange = { expanded = it },
+            enabled = enabled && projectCar != null,
+            size = TqButtonSize.SMALL,
+            modifier = modifier.testTag("draft-context-def"),
+            menuContent = menu,
+        )
+        calibration.platformPair.mismatchLabel?.let { label ->
+            DraftPlatformMismatch(label, Modifier.weight(1f, fill = false)
+                .then(if (LocalDensity.current.fontScale > 1f) Modifier.widthIn(max = 150.dp) else Modifier))
+        }
+    }
 }
 
 /** A bar narrower than this holds its controls only by wrapping the checksum sentence. */
 private val NARROW_BAR = 1000.dp
+
+/** At large text sizes, let the definition and its notice wrap together below the actions. */
+@Composable
+private fun CompactDraftDefinition(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) { content() }
+}
+
+@Composable
+private fun DraftPlatformMismatch(label: String, modifier: Modifier = Modifier) {
+    Text(
+        text = label,
+        style = TqTheme.typography.bodySmall,
+        color = TqTheme.colors.warn,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.testTag("draft-platform-mismatch"),
+    )
+}
 
 /**
  * A refusal or an export's outcome, on its own line under the controls: beside them it would take the room of the
@@ -303,6 +342,7 @@ private fun OpenDraftBar(
     dispatchers: DispatcherProvider,
     platformSupportsNative: Boolean,
     definitionLabel: String?,
+    definitionBelow: Boolean,
     onViewRevision: ((Int) -> Unit)?,
     modifier: Modifier,
 ) {
@@ -432,12 +472,13 @@ private fun OpenDraftBar(
                         }
                     }
 
-                    if (definitionLabel != null) {
+                    if (definitionLabel != null && !definitionBelow) {
                         DraftHairlineDivider()
                     }
 
-                    // Middle flexible cluster: definition picker yields first when the window narrows to 1100 px.
-                    Box(
+                    if (definitionBelow) {
+                        Box(Modifier.weight(1f))
+                    } else Box(
                         modifier = Modifier.weight(1f).widthIn(min = 64.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
@@ -529,6 +570,9 @@ private fun OpenDraftBar(
                         }
                     }
                 }
+                if (definitionBelow) {
+                    CompactDraftDefinition { DraftDefinitionPicker(projectCar, definitionLabel, projectRepo, !busy, { actionError = it }) }
+                }
                 actionError?.let { DraftMessage(it, "draft-error", tq.bad, failed = true) }
                 export.message?.let {
                     DraftMessage(it, "export-status", if (export.failed) tq.bad else tq.text2, failed = export.failed)
@@ -605,6 +649,7 @@ private fun NoDraftBar(
     viewedRevision: Revision?,
     openBin: File,
     definitionLabel: String?,
+    definitionBelow: Boolean,
     modifier: Modifier,
     version: Long,
 ) {
@@ -671,12 +716,13 @@ private fun NoDraftBar(
                     )
                 }
 
-                if (definitionLabel != null && !unreadable) {
+                if (definitionLabel != null && !unreadable && !definitionBelow) {
                     DraftHairlineDivider()
                 }
 
-                // Middle flexible cluster: definition picker yields first at narrow widths.
-                Box(
+                if (definitionBelow) {
+                    Box(Modifier.weight(1f))
+                } else Box(
                     modifier = Modifier.weight(1f).widthIn(min = 64.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -773,6 +819,9 @@ private fun NoDraftBar(
                         }
                     }
                 }
+            }
+            if (definitionBelow && !unreadable) {
+                CompactDraftDefinition { DraftDefinitionPicker(projectCar, definitionLabel, projectRepo, !busy, { failure = it }) }
             }
             if (hint != null) {
                 val loud = failure != null || state is DraftState.Unreadable || state is DraftState.Lost

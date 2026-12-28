@@ -5,6 +5,7 @@ import data.contract.Med17LogFileContract.Header as H
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
 import domain.model.fueltrim.FuelTrimAnalyzer
+import domain.model.med17.rows.Med17RowChannels
 import org.apache.commons.csv.CSVFormat
 import org.apache.commons.csv.CSVRecord
 import java.io.File
@@ -62,6 +63,20 @@ class Med17LogParser(
         const val BOOST_FROM_PVDG1 = "Actual boost: pvdg1_w (pressure before throttle, measured)"
         const val BOOST_FROM_PSRG = "Actual boost: psrg_w (pvdg1_w not in the log)"
 
+        /** What a row ran on: the flex blends and the stock base-ignition mix. NaN where the log lacks them. */
+        private val ROW_MIX_HEADERS = listOf(
+            H.FUEL_BLEND_HEADER,
+            H.IGNITION_BLEND_HEADER,
+            H.LOAD_BLEND_HEADER,
+            H.INTAKE_CAM_FACTOR_HEADER,
+            H.EXHAUST_CAM_FACTOR_HEADER,
+            H.FLAP_FACTOR_HEADER,
+            H.VALVE_LIFT_STATE_HEADER
+        )
+
+        /** Read as a row channel: a cell that is not a finite number is unknown and never costs the row. */
+        private val ROW_CHANNEL_HEADERS = Med17RowChannels.HELD.map { it.first }.toSet()
+
         /**
          * Bug #6: optional fuel-trim channels — additive idle adaptation
          * (rka_w), the DS1 map-switch index, and every contamination filter
@@ -87,7 +102,7 @@ class Med17LogParser(
             H.PFI_SPLIT_FACTOR_HEADER,
             H.FUEL_PRESSURE_DIRECT_HEADER,
             H.FUEL_PRESSURE_PORT_HEADER
-        )
+        ) + ROW_MIX_HEADERS
 
         fun extractSignalName(header: String): String {
             val groups = Regex("\\(([^)]+)\\)").findAll(header).toList()
@@ -145,7 +160,8 @@ class Med17LogParser(
                 callback.onProgress(++count, numFiles)
             }
             return if (logType == LogType.FUEL_TRIM) {
-                FuelTrimAnalyzer.mergeAlignedLogs(perFile)
+                // The merge carries what the analyzer reads; each row's fuel and mix ride along beside it.
+                FuelTrimAnalyzer.mergeAlignedLogs(perFile) + pooledFuelAndMix(perFile)
             } else {
                 mergePfiSplitFilesAligned(perFile)
             }
@@ -153,14 +169,27 @@ class Med17LogParser(
         val map = generateMap(logType)
         val numFiles = files.size
         var count = 0
+        // Which file each optimizer row came from, so a held channel never crosses from one log into the next.
+        val sourceFiles = mutableListOf<Double>()
 
-        for (file in files) {
+        for ((fileIndex, file) in files.withIndex()) {
+            val rowsBefore = primaryRowCount(logType, map)
             parse(file, logType, map)
+            repeat(primaryRowCount(logType, map) - rowsBefore) { sourceFiles.add(fileIndex.toDouble()) }
             callback.onProgress(++count, numFiles)
         }
 
-        return map
+        return if (logType == LogType.OPTIMIZER && files.size > 1) map + (H.SOURCE_FILE_INDEX_HEADER to sourceFiles) else map
     }
+
+    /** The fuel and mix columns of [logs], file after file, for the same rows as `mergeAlignedLogs` keeps. */
+    private fun pooledFuelAndMix(logs: List<Map<H, List<Double>>>): Map<H, List<Double>> =
+        (listOf(H.ETHANOL_CONTENT_HEADER) + ROW_MIX_HEADERS + Med17RowChannels.HELD.map { it.second }).associateWith { header ->
+            logs.flatMap { log ->
+                val rows = minOf(log[H.RPM_COLUMN_HEADER].orEmpty().size, log[H.ENGINE_LOAD_HEADER].orEmpty().size)
+                List(rows) { log[header]?.getOrNull(it) ?: Double.NaN }
+            }
+        }
 
     private fun mergePfiSplitFilesAligned(
         logs: List<Map<H, List<Double>>>
@@ -173,7 +202,8 @@ class Med17LogParser(
                 h != H.PFI_SPLIT_FACTOR_HEADER &&
                 logs.any { !it[h].isNullOrEmpty() }
         }
-        for (log in logs) {
+        val sourceFiles = mutableListOf<Double>()
+        for ((fileIndex, log) in logs.withIndex()) {
             val rpm = log[H.RPM_COLUMN_HEADER].orEmpty()
             val pfi = log[H.PFI_SPLIT_FACTOR_HEADER].orEmpty()
             val rowCount = minOf(rpm.size, pfi.size)
@@ -186,9 +216,10 @@ class Med17LogParser(
                 for (header in presentOptional) {
                     output.getValue(header).add(log[header]?.getOrNull(i) ?: Double.NaN)
                 }
+                sourceFiles.add(fileIndex.toDouble())
             }
         }
-        return output
+        return output + (H.SOURCE_FILE_INDEX_HEADER to sourceFiles)
     }
 
     fun parseLogFile(
@@ -215,6 +246,12 @@ class Med17LogParser(
         var rejectedRows = 0
         val errors = mutableListOf<String>()
         var headersFound = false
+        var isLoggerExport = false
+        val timeColumn = map[H.TIME_STAMP_COLUMN_HEADER]
+        val firstRow = timeColumn?.size ?: 0
+        val rawTimes = mutableListOf<Double>()
+        // What each row channel reads at the tick being parsed. This file's own: nothing comes from an earlier one.
+        val rowValues = mutableMapOf<H, Double>()
 
         try {
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
@@ -231,6 +268,7 @@ class Med17LogParser(
                         // Check if this is a Dyno Spectrum metadata line
                         if (record.size() > 0) {
                             val first = record.get(0).removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF")
+                            isLoggerExport = first.startsWith("; MxT Logger Export")
                             if (first.contains("firmware") || first.contains("DS1") || first.contains("MED17")) {
                                 continue
                             }
@@ -269,6 +307,19 @@ class Med17LogParser(
                             if (H.FUPSRLS_HEADER !in columnIndices && signalName == "fupsrl_w") {
                                 columnIndices[H.FUPSRLS_HEADER] = i
                             }
+                            // Standard UDS 0x22 / ME7Logger barometric pressure alias (pus_w alongside pu_w)
+                            if (H.BAROMETRIC_PRESSURE_HEADER !in columnIndices && signalName == "pus_w") {
+                                columnIndices[H.BAROMETRIC_PRESSURE_HEADER] = i
+                            }
+                            // VAG Bosch MED17 UDS 0x22 0x149E linearized intake air temperature alias (tanslin alongside tans)
+                            if (H.INTAKE_TEMPERATURE_HEADER !in columnIndices && signalName == "tanslin") {
+                                columnIndices[H.INTAKE_TEMPERATURE_HEADER] = i
+                            }
+
+                            // The stock definitions name the 16-bit flap factor flb_w; some logs carry the byte flb.
+                            if (H.FLAP_FACTOR_HEADER !in columnIndices && signalName == "flb") {
+                                columnIndices[H.FLAP_FACTOR_HEADER] = i
+                            }
 
                             // Special case: Time column is "Time(s)" / "Time" / "TIME" / "TimeStamp"
                             if (H.TIME_STAMP_COLUMN_HEADER !in columnIndices &&
@@ -286,6 +337,30 @@ class Med17LogParser(
                         continue
                     }
 
+                    // MxT CsvExporter / ME7Logger CSVs emit two metadata lines immediately after the
+                    // signal-name header row before numeric samples begin: units ("sec.ms, ...") and
+                    // quoted aliases ("\"TIME\", ..."). Skip only those two preamble rows before data starts.
+                    if (attemptedRows == 0) {
+                        val timeIdx = columnIndices[H.TIME_STAMP_COLUMN_HEADER]
+                        if (timeIdx != null && timeIdx < record.size()) {
+                            val timeToken = record.get(timeIdx).trim().removeSurrounding("\"").trim()
+                            if (
+                                timeToken.equals("sec.ms", ignoreCase = true) ||
+                                timeToken.equals("TIME", ignoreCase = true) ||
+                                timeToken.equals("TimeStamp", ignoreCase = true)
+                            ) {
+                                continue
+                            }
+                        }
+                    }
+
+                    val rawTime = getOptionalDouble(record, H.TIME_STAMP_COLUMN_HEADER)
+                    // The Logger writes a units row and an alias row between the names and the first sample.
+                    if (isLoggerExport && attemptedRows == 0 && rawTime.isNaN()) continue
+                    rawTimes.add(rawTime)
+                    // Before the row is chosen: a channel sampled on a tick that is dropped still counts.
+                    takeRowChannels(record, rowValues)
+
                     // Parse data rows
                     attemptedRows++
                     try {
@@ -298,6 +373,7 @@ class Med17LogParser(
                             LogType.PLSOL -> parsePlsolRow(record, map)
                         }
                         if (primaryRowCount(logType, map) > before) {
+                            for ((logged, ran) in Med17RowChannels.HELD) map[ran]?.add(rowValues[logged] ?: Double.NaN)
                             acceptedRows++
                         } else {
                             rejectedRows++
@@ -320,6 +396,11 @@ class Med17LogParser(
                 errors = listOf(e.message ?: "CSV read error")
             )
             throw IllegalArgumentException("Could not read log file '${file.name}'", e)
+        }
+
+        val secondsPerUnit = Ds1TimeColumn.secondsPerUnit(rawTimes)
+        if (secondsPerUnit != 1.0 && timeColumn != null) {
+            for (i in firstRow until timeColumn.size) timeColumn[i] = timeColumn[i] * secondsPerUnit
         }
 
         val matched = columnIndices.keys.map { col(it) }.toSet()
@@ -385,6 +466,16 @@ class Med17LogParser(
         // Boost Control corrects boost with tans and bins the feed-forward proposal on plsolr_w, where logged.
         map[H.INTAKE_TEMPERATURE_HEADER]!!.add(getOptionalDouble(record, H.INTAKE_TEMPERATURE_HEADER))
         map[H.RELATIVE_REQUESTED_PRESSURE_HEADER]!!.add(getOptionalDouble(record, H.RELATIVE_REQUESTED_PRESSURE_HEADER))
+    }
+
+    /** A blank cell leaves a row channel as it was; one that is not a finite number leaves it unknown. */
+    private fun takeRowChannels(record: CSVRecord, values: MutableMap<H, Double>) {
+        for ((logged, _) in Med17RowChannels.HELD) {
+            val index = columnIndices[logged] ?: continue
+            if (index >= record.size()) continue
+            val cell = record.get(index).trim().removeSurrounding("\"").trim()
+            if (cell.isNotEmpty()) values[logged] = parseLogDouble(cell, currentDelimiter) ?: Double.NaN
+        }
     }
 
     /** NaN where the log lacks the column or the cell is not a number: an optional channel never costs a row. */
@@ -453,10 +544,13 @@ class Med17LogParser(
             ?: getDouble(record, H.STFT_COLUMN_HEADER)
         map[H.STFT_MIXED_COLUMN_HEADER]!!.add(stft ?: Double.NaN)
         map[H.REQUESTED_LAMBDA_HEADER]!!.add(getDouble(record, H.REQUESTED_LAMBDA_HEADER) ?: Double.NaN)
-        map[H.ETHANOL_CONTENT_HEADER]!!.add(getDouble(record, H.ETHANOL_CONTENT_HEADER) ?: Double.NaN)
-        map[H.MAP_SWITCH_HEADER]!!.add(getDouble(record, H.MAP_SWITCH_HEADER) ?: Double.NaN)
+        map[H.ETHANOL_CONTENT_HEADER]!!.add(getOptionalDouble(record, H.ETHANOL_CONTENT_HEADER))
+        map[H.MAP_SWITCH_HEADER]!!.add(getOptionalDouble(record, H.MAP_SWITCH_HEADER))
         map[H.FUEL_PRESSURE_DIRECT_HEADER]!!.add(getDouble(record, H.FUEL_PRESSURE_DIRECT_HEADER) ?: Double.NaN)
         map[H.FUEL_PRESSURE_PORT_HEADER]!!.add(getDouble(record, H.FUEL_PRESSURE_PORT_HEADER) ?: Double.NaN)
+        for (header in ROW_MIX_HEADERS) {
+            map[header]!!.add(getOptionalDouble(record, header))
+        }
     }
 
     private fun parseFuelTrimRow(
@@ -467,12 +561,21 @@ class Med17LogParser(
         val rpm = getDouble(record, H.RPM_COLUMN_HEADER) ?: return
         val load = getDouble(record, H.ENGINE_LOAD_HEADER) ?: return
 
+        // The Logger's OBD trims are in percent. They stand in only for a log without the factor columns, and are
+        // stored as factors: stft_pct as fr_w, ltft_pct as longft1_w, which is likewise the whole adaptation.
+        val stftIsPercent = H.STFT_MIXED_COLUMN_HEADER !in columnIndices && H.STFT_COLUMN_HEADER !in columnIndices &&
+            H.STFT_PERCENT_HEADER in columnIndices
+        val ltftIsPercent = H.LTFT_COLUMN_HEADER !in columnIndices && H.LONG_TERM_FT_HEADER !in columnIndices &&
+            H.LTFT_PERCENT_HEADER in columnIndices
+
         // STFT: prefer frm_w, fall back to fr_w
         val stft = getDouble(record, H.STFT_MIXED_COLUMN_HEADER)
             ?: getDouble(record, H.STFT_COLUMN_HEADER)
+            ?: if (stftIsPercent) getDouble(record, H.STFT_PERCENT_HEADER)?.let { 1.0 + it / 100.0 } else null
         // LTFT: prefer fra_w, fall back to longft1_w
         val ltft = getDouble(record, H.LTFT_COLUMN_HEADER)
             ?: getDouble(record, H.LONG_TERM_FT_HEADER)
+            ?: if (ltftIsPercent) getDouble(record, H.LTFT_PERCENT_HEADER)?.let { 1.0 + it / 100.0 } else null
 
         // Require at least one fuel trim signal
         if (stft == null && ltft == null) return
@@ -485,14 +588,14 @@ class Med17LogParser(
         // NaN and are ignored by the analyzer rather than compressing the list.
         val stftHeader = when {
             H.STFT_MIXED_COLUMN_HEADER in columnIndices -> H.STFT_MIXED_COLUMN_HEADER
-            H.STFT_COLUMN_HEADER in columnIndices -> H.STFT_COLUMN_HEADER
+            H.STFT_COLUMN_HEADER in columnIndices || stftIsPercent -> H.STFT_COLUMN_HEADER
             else -> null
         }
         stftHeader?.let { map[it]!!.add(stft ?: Double.NaN) }
 
         val ltftHeader = when {
             H.LTFT_COLUMN_HEADER in columnIndices -> H.LTFT_COLUMN_HEADER
-            H.LONG_TERM_FT_HEADER in columnIndices -> H.LONG_TERM_FT_HEADER
+            H.LONG_TERM_FT_HEADER in columnIndices || ltftIsPercent -> H.LONG_TERM_FT_HEADER
             else -> null
         }
         ltftHeader?.let { map[it]!!.add(ltft ?: Double.NaN) }
@@ -540,7 +643,10 @@ class Med17LogParser(
                     map[header]?.add(pfiVal)
                 }
             } else if (header in columnIndices) {
-                map[header]?.add(getDouble(record, header) ?: Double.NaN)
+                map[header]?.add(
+                    if (header in ROW_CHANNEL_HEADERS) getOptionalDouble(record, header)
+                    else getDouble(record, header) ?: Double.NaN
+                )
             }
         }
     }
@@ -642,19 +748,18 @@ class Med17LogParser(
             map[H.PFI_INJECTION_TIME_HEADER]?.add(pfiTime)
         }
         if (H.ETHANOL_CONTENT_HEADER in columnIndices) {
-            map[H.ETHANOL_CONTENT_HEADER]?.add(
-                getDouble(record, H.ETHANOL_CONTENT_HEADER) ?: Double.NaN
-            )
+            map[H.ETHANOL_CONTENT_HEADER]?.add(getOptionalDouble(record, H.ETHANOL_CONTENT_HEADER))
         }
         if (H.MAP_SWITCH_HEADER in columnIndices) {
-            map[H.MAP_SWITCH_HEADER]?.add(
-                getDouble(record, H.MAP_SWITCH_HEADER) ?: Double.NaN
-            )
+            map[H.MAP_SWITCH_HEADER]?.add(getOptionalDouble(record, H.MAP_SWITCH_HEADER))
         }
         if (H.REQUESTED_LAMBDA_HEADER in columnIndices) {
             map[H.REQUESTED_LAMBDA_HEADER]?.add(
                 getDouble(record, H.REQUESTED_LAMBDA_HEADER) ?: Double.NaN
             )
+        }
+        for (header in ROW_MIX_HEADERS) {
+            if (header in columnIndices) map[header]?.add(getOptionalDouble(record, header))
         }
     }
 
@@ -693,9 +798,11 @@ class Med17LogParser(
                     H.ENGINE_LOAD_HEADER in columnIndices
             LogType.FUEL_TRIM -> {
                 val hasStft = H.STFT_COLUMN_HEADER in columnIndices ||
-                              H.STFT_MIXED_COLUMN_HEADER in columnIndices
+                              H.STFT_MIXED_COLUMN_HEADER in columnIndices ||
+                              H.STFT_PERCENT_HEADER in columnIndices
                 val hasLtft = H.LTFT_COLUMN_HEADER in columnIndices ||
-                              H.LONG_TERM_FT_HEADER in columnIndices
+                              H.LONG_TERM_FT_HEADER in columnIndices ||
+                              H.LTFT_PERCENT_HEADER in columnIndices
                 val hasLoad = H.ENGINE_LOAD_HEADER in columnIndices
                 hasTime && hasRpm && hasLoad && (hasStft || hasLtft)
             }
@@ -766,11 +873,14 @@ class Med17LogParser(
                 require(H.ENGINE_LOAD_HEADER)
                 requireAny(
                     "${col(H.STFT_COLUMN_HEADER)} or ${col(H.STFT_MIXED_COLUMN_HEADER)} or " +
-                        "${col(H.LTFT_COLUMN_HEADER)} or ${col(H.LONG_TERM_FT_HEADER)}",
+                        "${col(H.LTFT_COLUMN_HEADER)} or ${col(H.LONG_TERM_FT_HEADER)} or " +
+                        "${col(H.STFT_PERCENT_HEADER)} or ${col(H.LTFT_PERCENT_HEADER)}",
                     H.STFT_COLUMN_HEADER,
                     H.STFT_MIXED_COLUMN_HEADER,
                     H.LTFT_COLUMN_HEADER,
-                    H.LONG_TERM_FT_HEADER
+                    H.LONG_TERM_FT_HEADER,
+                    H.STFT_PERCENT_HEADER,
+                    H.LTFT_PERCENT_HEADER
                 )
             }
             LogType.PFI_SPLIT -> {
@@ -845,6 +955,9 @@ class Med17LogParser(
                 map[H.MAP_SWITCH_HEADER] = mutableListOf()
                 map[H.FUEL_PRESSURE_DIRECT_HEADER] = mutableListOf()
                 map[H.FUEL_PRESSURE_PORT_HEADER] = mutableListOf()
+                for (header in ROW_MIX_HEADERS) {
+                    map[header] = mutableListOf()
+                }
             }
             LogType.FUEL_TRIM -> {
                 map[H.TIME_STAMP_COLUMN_HEADER] = mutableListOf()
@@ -880,6 +993,9 @@ class Med17LogParser(
                 map[H.ETHANOL_CONTENT_HEADER] = mutableListOf()
                 map[H.MAP_SWITCH_HEADER] = mutableListOf()
                 map[H.REQUESTED_LAMBDA_HEADER] = mutableListOf()
+                for (header in ROW_MIX_HEADERS) {
+                    map[header] = mutableListOf()
+                }
             }
             LogType.PLSOL -> {
                 map[H.TIME_STAMP_COLUMN_HEADER] = mutableListOf()
@@ -892,6 +1008,10 @@ class Med17LogParser(
                 map[H.INTAKE_TEMPERATURE_HEADER] = mutableListOf()
                 map[H.RPM_COLUMN_HEADER] = mutableListOf()
             }
+        }
+
+        if (logType == LogType.OPTIMIZER || logType == LogType.FUEL_TRIM || logType == LogType.PFI_SPLIT) {
+            for ((_, ran) in Med17RowChannels.HELD) map[ran] = mutableListOf()
         }
 
         return map

@@ -282,7 +282,7 @@ class MxTMcpServer(
                 prop("definition_path", "string", "Absolute path to .xdf, .kp, .a2l, or .csv definition file")
                 prop("bin_path", "string", "Absolute path to ECU .bin file")
                 prop("platform", "string", "Optional platform override: ME7, MED17, MED9, MOTRONIC (auto-inferred if omitted)")
-                prop("hack_5120", "boolean", "Enable ME7 5120 2x pressure scaling")
+                prop("hack_5120", "boolean", "Use ME7 5120 pressure scaling when the files cannot establish the binary scale")
                 prop("create_draft", "boolean", "Immediately create a writable .draft.bin copy (default false)")
                 prop("draft_path", "string", "Custom path for the writable draft BIN copy")
             },

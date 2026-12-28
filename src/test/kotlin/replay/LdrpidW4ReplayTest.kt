@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.ComposeInteractions.editCell
+import replay.ComposeInteractions.pasteBlock
 import replay.LdrpidW4.DRL_COLS
 import replay.LdrpidW4.DUTY_FACTOR
 import replay.LdrpidW4.HPA_PER_PSI
@@ -30,6 +31,7 @@ import replay.LdrpidW4Interactions.showApp
 import replay.LdrpidW4Interactions.textUnder
 import replay.LdrpidW4Interactions.texts
 import replay.LdrpidW4Interactions.write
+import ui.screens.axisrescaler.InMemoryClipboard
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import java.io.File
@@ -135,10 +137,11 @@ class LdrpidW4ReplayTest {
             val directory = LdrpidW4Interactions.logDirectory(pair.platform.logs.map(file)).also { logs = it }
             val chooser = FakeFileChooser()
             val generation = mutableStateOf(0)
+            val clipboard = InMemoryClipboard()
             val button = pair.platform.loadButton
 
             runReplayUiTest(size = WINDOW, testTimeout = 15.minutes) {
-                showApp(chooser, generation)
+                showApp(chooser, generation, clipboard)
                 openLdrpid()
 
                 // ── 1. Load the logs ──
@@ -152,7 +155,7 @@ class LdrpidW4ReplayTest {
                 }
 
                 // ── 2. Fix the outlier ──
-                applyEdits(pair)
+                applyEdits(pair, clipboard)
                 assertTrue(
                     expected.computed.isNotEmpty() || writeStatus() == null,
                     "the refusal must go once the fix makes a row writable, it still reads: ${writeStatus()}"
@@ -178,7 +181,7 @@ class LdrpidW4ReplayTest {
                     "KFLDRL reloaded", kfldrlCells(), drlShown, expected.computed, wordsAt(afterDrl, pair.platform.drlZ, DRL_COLS)
                 )
                 openView("Measured")
-                applyEdits(pair)
+                applyEdits(pair, clipboard)
                 openView("KFLDRL")
                 assertGrid("KFLDRL reloaded and fixed again", drlShown, kfldrlCells())
 
@@ -194,7 +197,7 @@ class LdrpidW4ReplayTest {
 
                 // ── 6. The same logs and fix on the written BIN write the same bytes ──
                 loadLogs(chooser, directory, button)
-                applyEdits(pair)
+                applyEdits(pair, clipboard)
                 openView("KFLDRL")
                 assertGrid("KFLDRL before writing again", drlShown, kfldrlCells())
                 assertEquals("Written", write("KFLDRL"), "second KFLDRL write status")
@@ -261,9 +264,16 @@ class LdrpidW4ReplayTest {
         }
     }
 
-    private fun ComposeUiTest.applyEdits(pair: LdrpidW4.Pair) {
+    private fun ComposeUiTest.applyEdits(pair: LdrpidW4.Pair, clipboard: InMemoryClipboard) {
         openView("Measured")
-        for (edit in pair.expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
+        for (edit in pair.expected.edits) {
+            val tag = "ldrpid-nonlinear-cell-${edit.row}-${edit.col}"
+            if (pair.expected.label.contains("5120")) {
+                pasteBlock(clipboard, "ldrpid-nonlinear-root", tag, edit.text)
+            } else {
+                editCell(tag, edit.text)
+            }
+        }
     }
 
     // ── the Boost Tables tab ──────────────────────────────────────────────
@@ -458,8 +468,9 @@ class LdrpidW4ReplayTest {
                 // The line read backwards, with the room the two shown decimals of its ends leave.
                 val starts = listOf(-0.005, 0.005).map { (boost.linear[row].first() + it) * HPA_PER_PSI }
                 val ends = listOf(-0.005, 0.005).map { (boost.linear[row].last() + it) * HPA_PER_PSI }
-                if (x[col] <= starts.max() || x[col] >= ends.min()) return@mapNotNull null
-                val duties = starts.flatMap { a -> ends.map { b -> lastDuty * (x[col] - a) / (b - a) } }
+                val physicalPressure = x[col] * if (pair.expected.label.contains("5120")) 2.0 else 1.0
+                if (physicalPressure <= starts.max() || physicalPressure >= ends.min()) return@mapNotNull null
+                val duties = starts.flatMap { a -> ends.map { b -> lastDuty * (physicalPressure - a) / (b - a) } }
                 onLine++
                 if (duty >= duties.min() - SHOWN_TOLERANCE && duty <= duties.max() + SHOWN_TOLERANCE) null
                 else "row $row (${expected.rpm[row]} rpm) at ${x[col]} hPa: shows $duty %, the linearized loop needs " +

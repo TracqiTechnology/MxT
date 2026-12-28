@@ -207,7 +207,7 @@ class ProjectStore(val root: File) {
                 workingBin = (if (workingBinIsR0) revisionBin(id, 0) else workingBin).absolutePath,
                 definitions = definitions, profileName = profileName,
                     profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
-                partNumber = partNumber, setup = setup, createdAt = now, copyNoticePending = copyNoticePending,
+                partNumber = partNumber, setup = setup.forNewCar(family, profileName, stockBin), createdAt = now, copyNoticePending = copyNoticePending,
                 revisions = listOf(
                     Revision(
                         0, r0Name, null, "R0.bin", stockBin.name, null, false, now,
@@ -251,7 +251,7 @@ class ProjectStore(val root: File) {
                     id = id, customerId = customerId, name = name.trim(), family = family,
                     workingBin = workingBin, definitions = definitions, profileName = profileName,
                     profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
-                    partNumber = partNumber, setup = setup, createdAt = Instant.now().toString(),
+                    partNumber = partNumber, setup = setup.forNewCar(family, profileName), createdAt = Instant.now().toString(),
                     definitionLibrary = listOfNotNull(initialDef),
                 )
             )
@@ -473,10 +473,39 @@ class ProjectStore(val root: File) {
     fun startDraftHack5120(carId: String, parent: Int): Car =
         updateCar(carId) { it.copy(draftHack5120 = it.hack5120For(parent)) }
 
-    /** 5120-hack mode of [file], a BIN or a log of [car]; null for a file that is not in the car's folder. */
+    /** Platform of the car's open file, using the current definition or the revision paired with that file. */
+    fun platformOfOpenBin(car: Car): ResolvedProjectPlatform {
+        val bin = car.workingBin?.takeIf { it.isNotBlank() }?.let(::File)
+        val revision = bin?.let { revisionOpenAs(car, it) }
+        return ProjectPlatforms.resolve(car, bin, revision, openDefinition(car, revision))
+    }
+
+    internal fun cachedOpenBinHack5120(car: Car): Boolean? {
+        if (car.family != EcuPlatform.ME7) return false
+        val bin = car.workingBin?.takeIf { it.isNotBlank() }?.let(::File)
+        val revision = bin?.let { revisionOpenAs(car, it) }
+        return ProjectPlatforms.cachedHack5120(car, bin, revision, openDefinition(car, revision))
+    }
+
+    private fun openDefinition(car: Car, revision: Revision?): DefinitionEntry? =
+        revision?.definitionId?.let { id -> car.effectiveLibrary().firstOrNull { it.id == id } }
+
+    fun platformOfRevision(car: Car, revision: Revision): ResolvedProjectPlatform =
+        ProjectPlatforms.resolve(car, revisionBin(car.id, revision.number), revision, car.definitionFor(revision.number))
+
+    fun platformOfDraft(car: Car, bin: File, definitionId: String?): ResolvedProjectPlatform =
+        ProjectPlatforms.resolve(car, bin, entry = draftDefinition(car, definitionId))
+
+    internal fun cachedDraftHack5120(car: Car, bin: File, definitionId: String?): Boolean? =
+        ProjectPlatforms.cachedHack5120(car, bin, entry = draftDefinition(car, definitionId))
+
+    private fun draftDefinition(car: Car, definitionId: String?): DefinitionEntry? =
+        car.effectiveLibrary().firstOrNull { it.id == definitionId }
+
+    /** 5120-hack mode of [file], a BIN or a log of [car]. */
     fun hack5120Of(car: Car, file: File): Boolean? {
-        if (isDraftBin(car.id, file)) return car.draftHack5120 ?: car.hack5120
-        return revisionHolding(car, file)?.let { car.hack5120For(it.number) }
+        if (isDraftBin(car.id, file)) return car.family == EcuPlatform.ME7 && ProjectPlatforms.resolve(car, file).hack5120
+        return revisionHolding(car, file)?.let { car.family == EcuPlatform.ME7 && platformOfRevision(car, it).hack5120 }
     }
 
     /** Applies [transform] and saves the car. A car whose open BIN changed takes that BIN's 5120-hack mode with it. */

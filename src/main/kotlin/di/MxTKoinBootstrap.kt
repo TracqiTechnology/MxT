@@ -156,7 +156,7 @@ internal inline fun <reified VM : Closeable> rememberCarScopedViewModel(
     val koin = LocalMxTKoin.current
     val activeScope = LocalCarScope.current
     val carContext = currentCarContext()
-    val ownedScope = remember(koin, activeScope, carContext.carId, carContext.family, carContext.hack5120, carContext.car?.setup?.calibrationStrategy) {
+    val ownedScope = remember(koin, activeScope, carContext.carId, carContext.family, carContext.hack5120, carContext.module) {
         if (activeScope != null) null
         else MxTKoin.openCarScope(koin, carContext, keyPrefix = standalonePrefix).first
     }

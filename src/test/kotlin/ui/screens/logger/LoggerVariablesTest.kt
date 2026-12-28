@@ -172,8 +172,34 @@ class LoggerVariablesTest : ReplayTestBase() {
     }
 
     private companion object {
-        const val STANDARD_CHANNELS = 26
-        const val STANDARD_DEFAULTS = 20
+        const val STANDARD_CHANNELS = 76
+        const val STANDARD_DEFAULTS = 50
+    }
+
+    @Test
+    fun `MED17 filters standard UDS channels by signal name alias or DID hex and defaults V8 bank-2 and temp channels`() = variables(EcuPlatform.MED17) {
+        typeInto("Filter channels", "pvd2_w")
+        assertTrue(tagExists("logger-variable-pvd2_w"), "pvd2_w is listed by name")
+        assertTrue(!tagExists("logger-variable-nmot_w"), "non-matching channels are hidden")
+        onNodeWithTag("logger-variable-pvd2_w").assertIsOn()
+        assertEquals("$STANDARD_DEFAULTS of $STANDARD_CHANNELS channels", textUnderTag("logger-uds-count"))
+
+        typeInto("Filter channels", "0x11BD")
+        assertTrue(tagExists("logger-variable-toel_w"), "toel_w is found by DID hex")
+        onNodeWithTag("logger-variable-toel_w").assertIsOn()
+
+        typeInto("Filter channels", "149e")
+        assertTrue(tagExists("logger-variable-tanslin"), "tanslin is found by unprefixed hex")
+        onNodeWithTag("logger-variable-tanslin").assertIsOn()
+
+        typeInto("Filter channels", "B2")
+        for (bank2 in listOf("psr2_w", "pvd2_w", "prist2_w", "tavso2_w")) {
+            assertTrue(tagExists("logger-variable-$bank2"), "$bank2 is listed under B2 filter")
+            onNodeWithTag("logger-variable-$bank2").assertIsOn()
+        }
+
+        typeInto("Filter channels", "zzzz_no_match")
+        assertEquals("No matching channels", textUnderTag("logger-uds-empty"))
     }
 
     @Test

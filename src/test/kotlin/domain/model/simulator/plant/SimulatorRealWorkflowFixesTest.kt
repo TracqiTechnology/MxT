@@ -694,7 +694,7 @@ class SimulatorRealWorkflowFixesTest {
         // 3) Feed-Forward Pre-Control tune (uniform KFLDIMX rows 0..20%) with shortfall must advise KFLDRL, not "raise KFLDIMX"
         val ffImx = map2d(relP, rpms) { p, _ -> (p / 1800.0) * 20.0 }
         val ffTune = baseMed17.copy(label = "MED17-FF", kfldimx = ffImx)
-        val ffCmp = ClosedLoopEngineSimulator.compareBins(plant, baseMed17, ffTune)
+        val ffCmp = ClosedLoopEngineSimulator.compareBins(plant, baseMed17, ffTune, feedForward = true)
         assertTrue(
             ffCmp.highlights.any { it.contains("feed-forward", ignoreCase = true) && it.contains("KFLDRL", ignoreCase = true) },
             "Feed-forward pre-control shortfall must highlight KFLDRL guidance, got: ${ffCmp.highlights}"
@@ -709,7 +709,7 @@ class SimulatorRealWorkflowFixesTest {
         val lowDrl = map2d(duties, rpms) { d, _ -> d * 0.25 }
         val gentleQ1 = map2d(ldes, rpms) { _, _ -> 0.2 }
         val ffLowDrlTune = baseMed17.copy(label = "MED17-FF-LowDRL", kfldimx = highUniformImx, kfldrl = lowDrl, kfldrq1 = gentleQ1)
-        val ffLowDrlCmp = ClosedLoopEngineSimulator.compareBins(plant, baseMed17, ffLowDrlTune)
+        val ffLowDrlCmp = ClosedLoopEngineSimulator.compareBins(plant, baseMed17, ffLowDrlTune, feedForward = true)
         assertTrue(
             ffLowDrlCmp.candidateResult.metrics.windupPctOfPull <= 35.0,
             "High-IMX feed-forward case must stay below 35% windup to exercise >80 mbar disjunct, got ${ffLowDrlCmp.candidateResult.metrics.windupPctOfPull}%"
@@ -727,7 +727,7 @@ class SimulatorRealWorkflowFixesTest {
             kfldrq0 = map2d(ldes, rpms) { _, _ -> 10.0 },
             kfldrq1 = map2d(ldes, rpms) { _, _ -> 3.0 }
         )
-        val ffMildCmp = ClosedLoopEngineSimulator.compareBins(plant, baseMed17, ffMildErrorTune)
+        val ffMildCmp = ClosedLoopEngineSimulator.compareBins(plant, baseMed17, ffMildErrorTune, feedForward = true)
         assertTrue(
             ffMildCmp.candidateResult.metrics.windupPctOfPull <= 35.0 &&
                 ffMildCmp.candidateResult.metrics.meanAbsBoostErrorMbar <= 80.0,
@@ -786,6 +786,69 @@ class SimulatorRealWorkflowFixesTest {
             calibration = smallGainCal.copy(kfldrq2 = map2d(ldes, rpms) { _, _ -> 0.0 }), physics = med17Mod.physics
         )
         assertEquals(0.0, zeroQ2Step.ldrdtv, 1e-6, "Intentional 0.0 KFLDRQ2 must remain 0.0")
+    }
+
+    @Test
+    fun `MED17 compareBins defaults to Bosch PID advice for uniform KFLDIMX`() {
+        val rpms = doubleArrayOf(2000.0, 3500.0, 5000.0, 6500.0)
+        val ldes = doubleArrayOf(50.0, 150.0, 300.0, 600.0)
+        val relP = doubleArrayOf(0.0, 600.0, 1200.0, 1800.0)
+        val duties = doubleArrayOf(0.0, 20.0, 40.0, 60.0, 80.0, 100.0)
+        val loads = doubleArrayOf(50.0, 150.0, 250.0)
+        val torques = doubleArrayOf(20.0, 60.0, 100.0)
+
+        fun map2d(x: DoubleArray, y: DoubleArray, fn: (Double, Double) -> Double) =
+            Map3d(x.toTypedArray(), y.toTypedArray(), Array(y.size) { r -> Array(x.size) { c -> fn(x[c], y[r]) } })
+
+        val baseMed17 = EcuCalibrationSnapshot(
+            label = "MED17-Base",
+            platform = EcuPlatform.MED17,
+            klmdmxnmot = Map3d(arrayOf(0.0), rpms.toTypedArray(), Array(rpms.size) { arrayOf(95.0) }),
+            kfmiop = map2d(loads, rpms) { l, _ -> (l / 260.0 * 100.0).coerceIn(5.0, 100.0) },
+            kfmirl = map2d(torques, rpms) { t, _ -> t * 2.6 },
+            kfldrl = map2d(duties, rpms) { d, _ -> d },
+            kfldimx = map2d(relP, rpms) { _, _ -> 85.0 },
+            kfldrq0 = map2d(ldes, rpms) { _, _ -> 40.0 },
+            kfldrq1 = map2d(ldes, rpms) { _, _ -> 18.0 },
+            kfldrq2 = map2d(ldes, rpms) { _, _ -> 200.0 },
+            displacementLiters = 2.5,
+            cylinders = 5
+        )
+        val logSamples = mutableListOf<EngineLogSample>()
+        for ((idx, wg) in listOf(30.0, 60.0, 85.0).withIndex()) {
+            var pAbs = 1150.0
+            for (i in 0 until 60) {
+                val rpm = 2200.0 + i * 70.0
+                val pSs = 1010.0 + 350.0 + 18.0 * wg
+                pAbs += (pSs - pAbs) * (0.04 / 0.16)
+                val rl = (pAbs - 150.0) * 0.11
+                logSamples += EngineLogSample(
+                    timeSec = i * 0.04, rpm = rpm, throttlePct = 100.0, baroMbar = 1010.0, iatC = 25.0,
+                    requestedLoadPct = rl, actualLoadPct = rl, requestedMapMbar = pSs, actualMapMbar = pAbs,
+                    wgdcPct = wg, fupsrls = 0.11, pbrintsMbar = 150.0, gear = 3, sourceFile = "med17_pid_default_$idx.csv"
+                )
+            }
+        }
+        val plant = EnginePlantCalibrator.calibrate(logSamples, baseMed17)
+        val ffImx = map2d(relP, rpms) { p, _ -> (p / 1800.0) * 20.0 }
+        val ffTune = baseMed17.copy(label = "MED17-UniformIMX", kfldimx = ffImx)
+
+        val defaultCmp = ClosedLoopEngineSimulator.compareBins(plant, baseMed17, ffTune)
+        val ffChoiceCmp = ClosedLoopEngineSimulator.compareBins(plant, baseMed17, ffTune, feedForward = true)
+        assertTrue(
+            defaultCmp.highlights.any { it.contains("raise KFLDIMX", ignoreCase = true) },
+            "Default (Bosch PID) must advise 'raise KFLDIMX' even for uniform KFLDIMX, got: ${defaultCmp.highlights}"
+        )
+        assertTrue(
+            defaultCmp.highlights.none { it.contains("feed-forward", ignoreCase = true) },
+            "Default (Bosch PID) must not emit feed-forward advice, got: ${defaultCmp.highlights}"
+        )
+        assertTrue(
+            ffChoiceCmp.highlights.any { it.contains("Feed-forward pre-control active: adjust KFLDRL", ignoreCase = true) },
+            "Feed-forward choice must emit feed-forward advice without '(uniform KFLDIMX)', got: ${ffChoiceCmp.highlights}"
+        )
+        assertEquals(ffChoiceCmp.candidateResult, defaultCmp.candidateResult, "Strategy choice must only change advice, not simulated numbers")
+        assertEquals(ffChoiceCmp.baseResult, defaultCmp.baseResult, "Strategy choice must only change advice, not base simulated numbers")
     }
 
     @Test

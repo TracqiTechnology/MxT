@@ -24,6 +24,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.assertIsFocused
 import data.model.EcuPlatform
 import data.project.Car
 import data.project.CarDefinitions
@@ -109,6 +112,73 @@ class DraftBannerTest {
         setContent { fixture.ProvideKoin { DraftBanner() } }
         waitForIdle()
         assertFalse(onAllNodesWithTagExists("draft-banner") || onAllNodesWithTagExists("draft-bar"))
+    }
+
+    @Test
+    fun `platform mismatch shrinks before the definition name and the picker keeps keyboard focus`() {
+        val stock = File("binaries/me7/8D0907551M-0002.bin")
+        val scaled = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.xdf")
+            .copyTo(File(root, "551M-5120.xdf"))
+        val native = File("binaries/me7/8D0907551M-0002.xdf").copyTo(File(root, "551M.xdf"))
+        val opened = fixture.openCar(EcuPlatform.ME7, stock, scaled, openDraft = true, profileName = Car.NO_PROFILE)
+        fixture.controller.addDefinition(opened.car.id, CarDefinitions(xdf = native.absolutePath))
+
+        for (width in listOf(1100, 1440, 2000)) for (dark in listOf(false, true)) {
+            val fontScale = if (width == 1100) 1.5f else 1f
+            runDesktopComposeUiTest(width = width - 233, height = 220) {
+                setContent {
+                    CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
+                        MxTTheme(darkTheme = dark) { fixture.ProvideKoin { DraftBanner() } }
+                    }
+                }
+                val mismatch = onNodeWithTag("draft-platform-mismatch", useUnmergedTree = true)
+                awaitTag("draft-platform-mismatch")
+                mismatch.assertTextContains("5120 definition · stock binary")
+                assertDrawnWhole("draft-context-def", "platform mismatch at $width")
+                val layouts = mutableListOf<TextLayoutResult>()
+                mismatch.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val warningLayout = layouts.single()
+                assertEquals(
+                    width == 1100,
+                    warningLayout.isLineEllipsized(0) || warningLayout.multiParagraph.didExceedMaxLines ||
+                        warningLayout.multiParagraph.maxIntrinsicWidth > warningLayout.size.width + 1f,
+                    "width=$width dark=$dark warning renders at ${warningLayout.size.width}px with " +
+                        "${warningLayout.multiParagraph.maxIntrinsicWidth}px of text",
+                )
+                val picker = onNodeWithTag("draft-context-def")
+                picker.performSemanticsAction(SemanticsActions.RequestFocus) { assertTrue(it()) }
+                picker.assertIsFocused()
+
+                System.getenv("MXT_PLATFORM_SHOTS")?.let { directory ->
+                    val folder = File(directory).apply { mkdirs() }
+                    val state = if (dark) "dark" else "light"
+                    val image = onAllNodes(isRoot())[0].captureToImage().toAwtImage()
+                    javax.imageio.ImageIO.write(image, "png", File(folder, "mismatch-$width-$state.png"))
+                }
+                picker.performClick()
+                assertTrue(collectedText("draft-def-option-0").endsWith("5120"))
+                assertTrue(collectedText("draft-def-option-1").endsWith("Stock"))
+            }
+        }
+    }
+
+    @Test
+    fun `an aligned or dual-scale definition has no mismatch`() = runComposeUiTest {
+        val bin = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.bin")
+        val stock = File("binaries/me7/8D0907551M-0002.xdf")
+        val dual = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        val scaled = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.xdf")
+        val opened = fixture.openCar(EcuPlatform.ME7, bin, stock, profileName = Car.NO_PROFILE)
+        val dualEntry = fixture.controller.addDefinition(opened.car.id, CarDefinitions(xdf = dual.absolutePath))
+        val scaledEntry = fixture.controller.addDefinition(opened.car.id, CarDefinitions(xdf = scaled.absolutePath))
+        setContent { fixture.ProvideKoin { DraftBanner() } }
+        awaitTag("draft-platform-mismatch")
+        onNodeWithTag("draft-platform-mismatch").assertTextContains("Stock definition · 5120 binary")
+        fixture.controller.useDefinition(dualEntry.id)
+        awaitTag("draft-platform-mismatch", present = false)
+        fixture.controller.useDefinition(scaledEntry.id)
+        waitForIdle()
+        assertFalse(onAllNodesWithTagExists("draft-platform-mismatch"))
     }
 
     @Test

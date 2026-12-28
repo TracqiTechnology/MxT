@@ -14,6 +14,9 @@ import domain.model.ldrpid.BoostRunMaps
 import domain.model.ldrpid.FixedDutyRevision
 import domain.model.optimizer.MapDelta
 import domain.model.optimizer.OptimizerCalculator
+import domain.model.platform.CalibrationPlatformService
+import ecu.api.EcuLogAdapter
+import ecu.shared.Me7StyleLogAdapter
 import ecu.shared.OptimizerBoostMaps
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -51,20 +54,52 @@ internal object AgentOptimizerRunner {
         val draft = engine.activeDraft?.takeIf { it.binFile == engine.activeBinFile }
         val number = draft?.number ?: engine.activeRevisionNumber ?: return null
         val byNumber = car.revisions.associateBy { it.number }
-        val maps = BoostRunMaps.resolve(engine.mapList, kfldrl, engine.hack5120)
-        val definitions = listOfNotNull(maps.kfldrl.first, maps.cut?.table?.first)
+        val oscillationSpec = ecu.registry.EcuModules.forPlatform(engine.platform).workflow.oscillationRun
+        val maps = BoostRunMaps.resolve(engine.mapList, kfldrl, engine.hack5120, oscillationSpec = oscillationSpec)
+        val definitions = (listOfNotNull(maps.kfldrl.first, maps.cut?.table?.first) +
+            maps.steadyGains?.definitions.orEmpty()).distinct()
         val open = FixedDutyRevision.Snapshot(number, draft?.parent ?: byNumber[number]?.parent, maps)
-        val history = FixedDutyRevision.resolve(open, draft != null) { parent ->
-            val metadata = byNumber[parent] ?: return@resolve null
-            if (car.definitionFor(parent)?.definitions?.normalized() != car.definitions.normalized()) return@resolve null
-            val file = engine.store.revisionBin(car.id, parent)
-            val tables = runCatching { file.inputStream().use { BinParser.parseToList(it, definitions) } }.getOrNull()
-                ?: return@resolve null
-            val drl = tables.firstOrNull { it.first == maps.kfldrl.first } ?: return@resolve null
-            if (tables.size != definitions.size) return@resolve null
-            FixedDutyRevision.Snapshot(parent, metadata.parent, BoostRunMaps.resolve(tables, drl, engine.hack5120))
-        }
+        val history = FixedDutyRevision.resolve(
+            open = open,
+            draft = draft != null,
+            read = { parent ->
+                val metadata = byNumber[parent] ?: return@resolve null
+                if (car.definitionFor(parent)?.definitions?.normalized() != car.definitions.normalized()) return@resolve null
+                val file = engine.store.revisionBin(car.id, parent)
+                val tables = runCatching { file.inputStream().use { BinParser.parseToList(it, definitions) } }.getOrNull()
+                    ?: return@resolve null
+                val drl = tables.firstOrNull { it.first == maps.kfldrl.first } ?: return@resolve null
+                if (tables.size != definitions.size) return@resolve null
+                val parentScale = engine.store.platformOfRevision(car, metadata).hack5120
+                FixedDutyRevision.Snapshot(
+                    parent, metadata.parent,
+                    BoostRunMaps.resolve(tables, drl, parentScale, oscillationSpec = oscillationSpec)
+                )
+            },
+            limiterMax = { def -> engine.binWriteGateway.encodableRange(def.zAxis)?.endInclusive }
+        )
         return history.refusal ?: history.caution(number)
+    }
+
+    internal data class OptimizerLogs(
+        val parsed: EcuLogAdapter.ParsedOptimizerLogs,
+        val hack5120: Boolean,
+    )
+
+    internal fun readOptimizerLogs(engine: MxTAgentEngine, minThrottleAngle: Double): OptimizerLogs {
+        require(engine.loadedLogFiles.isNotEmpty()) { "No log files loaded." }
+        val adapter = engine.ecuModule.logs
+        val files = engine.loadedLogFiles
+        val headers = engine.currentLogHeaderConfig()
+        val parsed = if (adapter is Me7StyleLogAdapter) {
+            adapter.parseOptimizerLogs(files, files.first().name, minThrottleAngle, { _, _ -> }, headers, engine::hack5120Of)
+        } else {
+            adapter.parseOptimizerLogs(files, files.first().name, minThrottleAngle, { _, _ -> }, headers)
+        }
+        return OptimizerLogs(
+            parsed,
+            CalibrationPlatformService.effectiveHack5120(engine.binaryPlatform, car = engine.hack5120 || parsed.normalizedFrom5120),
+        )
     }
 
     fun optimize(engine: MxTAgentEngine, args: JsonObject): JsonObject {
@@ -73,22 +108,14 @@ internal object AgentOptimizerRunner {
         // Read before anything is analysed or written: a value that is not known must not fall back to another strategy.
         val requested = requestedBoostMode(args.str("boost_control_mode"))
 
-        val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
-        require(engine.loadedLogFiles.isNotEmpty()) { "No log files loaded." }
+        val ecuModule = engine.ecuModule
         val minThrottleAngle = args.dbl("min_throttle_pct") ?: 80.0
-        val parsedLogs = ecuModule.logs.parseOptimizerLogs(
-            files = engine.loadedLogFiles,
-            label = engine.loadedLogFiles.first().name,
-            minThrottleAngle = minThrottleAngle,
-            onProgress = { _, _ -> },
-            headers = engine.currentLogHeaderConfig(),
-        )
+        val (parsedLogs, effectiveHack5120) = readOptimizerLogs(engine, minThrottleAngle)
         if (parsedLogs.fatalError != null) {
             throw IllegalStateException(parsedLogs.fatalError)
         }
         val rawMed17 = parsedLogs.rawMed17Values
         val logMap = parsedLogs.me7FormatValues
-        val effectiveHack5120 = engine.hack5120 || parsedLogs.normalizedFrom5120
 
         val kfldrlPair = engine.findMap("KFLDRL")
         val kfldimxPair = engine.findMap("KFLDIMX")
@@ -108,6 +135,7 @@ internal object AgentOptimizerRunner {
             kfldrq2Pair = rawKfldrq2Pair,
             hack5120 = effectiveHack5120,
             selectedMaps = engine.activeCar()?.setup?.maps.orEmpty(),
+            autoDetect5120FromBin = false,
             kfldrlPair = kfldrlPair,
         )
         val kfmiopMaxEncodable = kfmiopPair?.first?.let { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive }
@@ -131,8 +159,8 @@ internal object AgentOptimizerRunner {
         val boostRunWarning = drlPair?.let { boostRunWarning(engine, it) }
         if (boostRunWarning != null) {
             boostUnreadable = boostRunWarning
-            engine.pendingProposals.keys.removeAll(setOf("KFLDRL", "KFLDIMX"))
-            engine.latestDeltas.keys.removeAll(setOf("KFLDRL", "KFLDIMX"))
+            engine.pendingProposals.keys.removeAll(setOf("KFLDRL", "KFLDIMX", "KFLDRQ0", "KFLDRQ1", "KFLDRQ2"))
+            engine.latestDeltas.keys.removeAll(setOf("KFLDRL", "KFLDIMX", "KFLDRQ0", "KFLDRQ1", "KFLDRQ2"))
         }
         if (drlPair != null && imxPair != null && boostRunWarning == null) {
             // Boost Control's own parse, so the command and the page propose from the same rows.
@@ -222,19 +250,21 @@ internal object AgentOptimizerRunner {
         registerDelta("KFPBRK", kfpbrkPair, result.suggestedMaps.kfpbrk)
         registerDelta("KFMIOP", kfmiopPair, result.suggestedMaps.kfmiop)
         registerDelta("KFMIRL", kfmirlPair, result.suggestedMaps.kfmirl)
-        result.pidOptimization?.let { pid ->
-            fun registerPid(name: String, pidNorm: ecu.api.EcuMapCatalog.NormalizedPidMap, suggested: Map3d?) {
-                val pair = pidNorm.pair
-                if (pair == null || suggested == null) return
-                val denormFull = pidNorm.writeDenormalize(suggested)
-                stagedProposals[name] = pair.first to denormFull
-                if (name in wantedTargets) {
-                    proposedWrites += pair.first to Map3d(emptyArray(), emptyArray(), denormFull.zAxis)
+        if (boostRunWarning == null) {
+            result.pidOptimization?.let { pid ->
+                fun registerPid(name: String, pidNorm: ecu.api.EcuMapCatalog.NormalizedPidMap, suggested: Map3d?) {
+                    val pair = pidNorm.pair
+                    if (pair == null || suggested == null) return
+                    val denormFull = pidNorm.writeDenormalize(suggested)
+                    stagedProposals[name] = pair.first to denormFull
+                    if (name in wantedTargets) {
+                        proposedWrites += pair.first to Map3d(emptyArray(), emptyArray(), denormFull.zAxis)
+                    }
                 }
+                registerPid("KFLDRQ0", norm.kfldrq0, pid.suggestedKfldrq0)
+                registerPid("KFLDRQ1", norm.kfldrq1, pid.suggestedKfldrq1)
+                registerPid("KFLDRQ2", norm.kfldrq2, pid.suggestedKfldrq2)
             }
-            registerPid("KFLDRQ0", norm.kfldrq0, pid.suggestedKfldrq0)
-            registerPid("KFLDRQ1", norm.kfldrq1, pid.suggestedKfldrq1)
-            registerPid("KFLDRQ2", norm.kfldrq2, pid.suggestedKfldrq2)
         }
 
         val writeRes = if ((apply || dryRun) && proposedWrites.isNotEmpty()) {

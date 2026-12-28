@@ -1,5 +1,7 @@
 package ui.screens.projects
 
+import di.rememberCalibrationRepository
+import domain.model.platform.CalibrationPlatform
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -106,6 +108,8 @@ fun RevisionsScreen(navState: NavigationState) {
     val car = openCar ?: return
     val wsState by workspaceRepo.state.collectAsState()
     val openBin = wsState.binFile
+    val calibrationState by rememberCalibrationRepository().state.collectAsState()
+    val definitionPlatforms = calibrationState.definitionPlatforms
     var importing by remember { mutableStateOf<File?>(null) }
     var pickingDefForRev by remember { mutableStateOf<Revision?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -185,7 +189,7 @@ fun RevisionsScreen(navState: NavigationState) {
                         ) {
                             library.forEachIndexed { idx, entry ->
                                 val usedCount = car.revisions.count { rev -> car.definitionFor(rev.number)?.id == entry.id }
-                                val label = "${entry.displayName} ($usedCount)"
+                                val label = "${definitionLabel(entry, definitionPlatforms)} ($usedCount)"
                                 Box(Modifier.testTag("definition-entry-$idx")) {
                                     TqChip(label, ChipKind.Neutral, small = true)
                                 }
@@ -315,6 +319,7 @@ fun RevisionsScreen(navState: NavigationState) {
         ImportBinDialog(
             file = file,
             library = library,
+            definitionPlatforms = definitionPlatforms,
             initialDefinitionId = defaultDefId,
             onAddDefinition = ::addDefinitionFromChooser,
             onDismiss = { importing = null },
@@ -340,6 +345,7 @@ fun RevisionsScreen(navState: NavigationState) {
         PickDefinitionDialog(
             title = "Definition for ${revLabel(rev.number)} · ${rev.name}",
             library = car.effectiveLibrary(),
+            definitionPlatforms = definitionPlatforms,
             selectedId = car.definitionFor(rev.number)?.id,
             onAddDefinition = ::addDefinitionFromChooser,
             onSelect = { entry ->
@@ -445,6 +451,9 @@ internal fun RevisionRow(
     }
 }
 
+private fun definitionLabel(entry: DefinitionEntry, platforms: Map<String, CalibrationPlatform>): String =
+    platforms[entry.id]?.badgeLabel?.let { "${entry.displayName} · $it" } ?: entry.displayName
+
 @Composable
 internal fun ImportBinDialog(
     file: File,
@@ -452,6 +461,7 @@ internal fun ImportBinDialog(
     initialDefinitionId: String?,
     onAddDefinition: () -> DefinitionEntry?,
     onDismiss: () -> Unit,
+    definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
     onImport: (name: String, flashed: LocalDate?, onTheCar: Boolean, definitionId: String?) -> Unit,
 ) {
     var name by remember { mutableStateOf(file.nameWithoutExtension) }
@@ -476,7 +486,7 @@ internal fun ImportBinDialog(
                     defs.forEachIndexed { i, entry ->
                         ChoiceRow(
                             selected = selectedDefId == entry.id,
-                            label = entry.displayName,
+                            label = definitionLabel(entry, definitionPlatforms),
                             onClick = { selectedDefId = entry.id },
                             modifier = Modifier.testTag("import-def-option-$i"),
                         )
@@ -526,6 +536,7 @@ internal fun PickDefinitionDialog(
     onAddDefinition: () -> DefinitionEntry?,
     onSelect: (DefinitionEntry) -> Unit,
     onDismiss: () -> Unit,
+    definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
 ) {
     var defs by remember(library) { mutableStateOf(library) }
     var chosen by remember(selectedId) { mutableStateOf(selectedId) }
@@ -540,7 +551,7 @@ internal fun PickDefinitionDialog(
                     defs.forEachIndexed { i, entry ->
                         ChoiceRow(
                             selected = chosen == entry.id,
-                            label = entry.displayName,
+                            label = definitionLabel(entry, definitionPlatforms),
                             onClick = { chosen = entry.id },
                             modifier = Modifier.testTag("pick-def-option-$i"),
                         )

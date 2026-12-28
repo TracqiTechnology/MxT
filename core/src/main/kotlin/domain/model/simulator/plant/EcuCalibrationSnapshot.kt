@@ -557,7 +557,7 @@ data class EcuCalibrationSnapshot(
             cylinders: Int = profile?.primaryFueling?.numCylinders
                 ?: ecu.registry.EcuModules.forPlatform(platform).physics.defaultCylinders,
             ds1MapSwitchLabel: String = "Gasoline 0",
-            hack5120: Boolean = false,
+            hack5120: Boolean? = null,
             selectedMaps: Map<String, MapAssignment> = emptyMap()
         ): EcuCalibrationSnapshot {
             val mapList = FileInputStream(binFile).use { BinParser.parseToList(it, definitions) }
@@ -590,12 +590,12 @@ data class EcuCalibrationSnapshot(
             cylinders: Int = profile?.primaryFueling?.numCylinders
                 ?: ecu.registry.EcuModules.forPlatform(platform).physics.defaultCylinders,
             ds1MapSwitchLabel: String = "Gasoline 0",
-            hack5120: Boolean = false,
+            hack5120: Boolean? = null,
             selectedMaps: Map<String, MapAssignment> = emptyMap()
         ): EcuCalibrationSnapshot {
             val ecuModule = ecu.registry.EcuModules.forPlatform(platform)
             val effectiveHack5120 = ecuModule.workflow.capabilities.has5120Hack &&
-                (hack5120 || domain.model.me7.Hack5120Mode.detectHintFromBin(mapList) != null)
+                (hack5120 ?: (domain.model.me7.Hack5120Mode.detectHintFromBin(mapList) != null))
             fun scaleZ(m: Map3d, factor: Double): Map3d = Map3d(
                 m.xAxis.copyOf(),
                 m.yAxis.copyOf(),

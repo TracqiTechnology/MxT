@@ -26,6 +26,13 @@ object LegacyKpFixtures {
     private val DEFAULT_KP = File("example/me7/kp/8D0907551M-20190711.kp")
     private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
 
+    /** Knows DS1 from one unrelated switch table, with too few switches for a binary verdict. */
+    fun withDs1Marker(sourceKp: File = DEFAULT_KP): File =
+        patchedKp("ds1-marker", sourceKp) { intern ->
+            val old = "KFVPDKSE (AR 1577C)"
+            intern.replaceSingleAscii(old, "MAP GASOLINE 0 AXIS")
+        }
+
     /** Only `KFZWMS` falls back to legacy heuristic parsing (`12x16` 8-bit on `x = 0x100ff, y = 0x100c2`). */
     fun legacyKfzwms(sourceKp: File = DEFAULT_KP): File =
         patchedKp("legacy-kfzwms", sourceKp) { intern ->

@@ -6,19 +6,12 @@ import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
 import data.project.CarHardware
-import data.project.revLabel
 import domain.model.me7settings.Me7Settings
-import domain.model.med17.PressureSensorInterface
-import domain.model.med17.pressureSensorRanges
-import domain.model.med17.resolvePressureSensors
-import domain.model.me7.Hack5120Mode
+import domain.model.optimizer.KfurlSelection
 import domain.model.optimizer.KfurlSolver
 import domain.port.CalibrationMapSlot
-import domain.port.CalibrationState
 import domain.port.OptimizerSettings
-import domain.port.ProjectWorkspaceState
 import domain.session.CarSession
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -29,10 +22,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ui.components.parseDecimalOrNull
 import java.io.Closeable
 import java.io.File
@@ -64,14 +55,7 @@ data class ConfigurationUiState(
     /** What is bolted to the open car. */
     val hardware: CarHardware = CarHardware(),
     val hardwareError: String? = null,
-    /** The pressure sensor ranges this car can have; null while its file is not read. */
-    val pressureRanges: List<Int>? = null,
     val vinText: String = "",
-    val showHack5120Card: Boolean = false,
-    val hack5120Enabled: Boolean = false,
-    /** The BIN [hack5120Enabled] is for, as "Rev. 5", "Rev. 0 (mine.bin)" for the file R0 was copied from, "draft Rev. 6" or a file's name; null when none is open. */
-    val hack5120Bin: String? = null,
-    val hack5120Hint: String? = null,
     val xdfFile: File = File(""),
     val xdfLoaded: Boolean = false,
     val binFile: File = File(""),
@@ -90,6 +74,7 @@ data class ConfigurationUiState(
     val usersForPlatform: List<ConfigurationProfile> = emptyList(),
     val profileStatusMessage: String? = null,
     val tableDefinitions: List<TableDefinition> = emptyList(),
+    val definitionPlatforms: Map<String, domain.model.platform.CalibrationPlatform> = emptyMap(),
     val mapRows: List<ConfigurationMapRowUi> = emptyList(),
     /** The settings pages' constants the definition lacks, each with its page's title. */
     val settingsNotFound: List<Pair<String, String>> = emptyList(),
@@ -171,30 +156,11 @@ class ConfigurationViewModel(
                 _uiState.update { it.copy(hardware = hardware) }
             }
         }
-        if (session.ecuModule.workflow.calibrationGroups.any { CalibrationStepId.PRESSURE_SENSORS in it.steps }) {
-            viewModelScope.launch {
-                session.calibration.state.collectLatest { cal ->
-                    val ranges = if (cal.isReading || cal.isRereadPending || cal.tables.isEmpty()) null
-                    else withContext(session.dispatchers.io) { pressureRangesOf(cal) }
-                    _uiState.update { it.copy(pressureRanges = ranges) }
-                }
-            }
-        }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.optimizerSettings.collect {
                 recomputeState()
             }
         }
-    }
-
-    /** A digital sensor's factory range comes from Rev. 0, so those cars' ranges need that file too. */
-    private fun pressureRangesOf(cal: CalibrationState): List<Int> {
-        val definition = resolvePressureSensors(cal.tables)
-        val original = if (definition.interfaceType == PressureSensorInterface.Sent && definition.issue == null) {
-            session.context.carId?.let { session.calibration.findRevisionBin(it, 0) }
-                ?.let { session.calibration.readTablesFromBin(it, definition.definitions).getOrNull() }
-        } else null
-        return pressureSensorRanges(cal.tables, original)
     }
 
     /** Saves a part fitted to the car. Only `car.json` changes; no BIN is touched. */
@@ -292,10 +258,6 @@ class ConfigurationViewModel(
             _uiState.update { it.copy(vinText = value) }
         }
         session.workspace.setVin(value)
-    }
-
-    fun onHack5120Changed(enabled: Boolean) {
-        session.workspace.setHack5120(enabled)
     }
 
     fun onApplyProfile(profile: ConfigurationProfile) {
@@ -419,23 +381,6 @@ class ConfigurationViewModel(
             val platformModule = EcuModules.forPlatform(platform)
             val usesAutoDetectedLogs = platformModule.physics.usesAdaptiveVeModel
 
-            val showHack5120 = ws.openCarFamily?.let {
-                EcuModules.forPlatform(it).workflow.capabilities.has5120Hack
-            } ?: false
-            val hack5120Hint = if (showHack5120) Hack5120Mode.detectHintFromBin(cal.tables) else null
-
-            val openBin = ws.binFile.absoluteFile
-            val draft = ws.openDraft
-            val hack5120Bin = when {
-                !ws.binLoaded -> null
-                draft != null && draft.binFile.absoluteFile == openBin -> "draft ${revLabel(draft.number)}"
-                else -> {
-                    val revision = session.workspace.openBinRevision()
-                    val own = ws.revisions.none { it.number == revision && it.file.absoluteFile == openBin }
-                    if (revision == null) openBin.name else if (own) "${revLabel(revision)} (${openBin.name})" else revLabel(revision)
-                }
-            }
-
             val defs = cal.tableDefinitions
             fun isMissing(ref: MapDefinitionRef): Boolean =
                 defs.isNotEmpty() && session.workspace.resolveMapRef(ref, defs) == null
@@ -505,10 +450,7 @@ class ConfigurationViewModel(
                     hasOpenCar = ws.hasOpenCar,
                     openCarId = ws.openCarId,
                     vinText = vinDraft,
-                    showHack5120Card = showHack5120,
-                    hack5120Enabled = ws.openCarHack5120,
-                    hack5120Bin = hack5120Bin,
-                    hack5120Hint = hack5120Hint,
+                    definitionPlatforms = cal.definitionPlatforms,
                     xdfFile = ws.xdfFile,
                     xdfLoaded = ws.xdfLoaded,
                     binFile = ws.binFile,
@@ -525,7 +467,7 @@ class ConfigurationViewModel(
                     a2lParseError = ws.a2lParseError,
                     defaultsForPlatform = defaultsForPlatform,
                     usersForPlatform = usersForPlatform,
-                    tableDefinitions = defs,
+                    tableDefinitions = KfurlSelection.distinctIdenticalDefinitions(defs),
                     mapRows = mapRows,
                     settingsNotFound = settingsNotFound,
                     configuredMapCount = mapRows.count { it.isConfigured },

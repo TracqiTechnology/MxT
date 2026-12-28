@@ -182,8 +182,8 @@ object LogChannelCheck {
             Med17LogFileContract.Header.PRE_THROTTLE_PRESSURE_HEADER,
             Med17LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER,
         )
-        val baro = col(Med17LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER)
-        val tans = col(Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER)
+        val baro = channel(name(Med17LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER), "pus_w")
+        val tans = channel(name(Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER), "tanslin")
         val load = col(Med17LogFileContract.Header.ENGINE_LOAD_HEADER)
 
         return when (consumer) {

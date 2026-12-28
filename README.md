@@ -89,7 +89,7 @@ On the customer's page choose **New car**, then **Choose BIN** and pick the stoc
 <img src="/documentation/images/workflow/me7-new-car.png" alt="New car: the stock BIN, the detected ECU profile and the matching XDF">
 
 - **No BIN yet?** Under **Or start without a BIN**, pick the ECU family and name the car. It opens in the Logger so you can record straight away; import the BIN later with **Import BIN** on the Revisions page.
-- **MED17** cars carry a calibration strategy, **Dyno Spectrum DS1** or **OEM Bosch (experimental)**. MxT takes it from the definitions when they say; otherwise you choose. See [Choosing a calibration strategy](documentation/med17-calibration-guide.md#choosing-a-calibration-strategy).
+- For **MED17**, MxT reads the stock Bosch or DS1 platform from the definition and the BIN. If they disagree, the warning appears beside the selected definition. [Stock and DS1 calibration](documentation/med17-calibration-guide.md#stock-and-ds1-calibration)
 
 The car opens on **Revisions**: its definition files at the top, then **Rev. 0**, the locked copy of the stock BIN.
 
@@ -221,7 +221,9 @@ Each ECU family has its own Calibration and Tools tabs. The table lists supporte
 | **Checksums** | Updated on every write | Not updated by MxT | Not updated by MxT | Not updated by MxT |
 | **Guide** | [ME7 Calibration Guide](documentation/me7-calibration-guide.md) | [MED17 Calibration Guide](documentation/med17-calibration-guide.md) | [MED9 Tuning Workflow](technical/med9/med9-tuning-workflow.md) | [Motronic Tuning Workflow](technical/motronic/motronic-tuning-workflow.md) |
 
-Variant coverage depends on the available definitions. For MED17, [Dyno Spectrum DS1 is the supported workflow and OEM Bosch is experimental](documentation/med17-calibration-guide.md#choosing-a-calibration-strategy). Bundled profiles are included for the Audi B5 S4/RS4 2.7T, B5/B6 A4 1.8T, Audi TT 1.8T, VW Golf/Jetta 1.8T (ME7), Audi RS3/TTRS 2.5T TFSI (MED17), VW/Audi 1.8T AGU (Motronic), and VW Golf GTI 2.0 TFSI (MED9).
+Variant coverage depends on the available definitions. On MED17, the detected BIN platform governs which DS1 switch tables can be written. [Stock and DS1 calibration](documentation/med17-calibration-guide.md#stock-and-ds1-calibration)
+
+Bundled profiles are included for the Audi B5 S4/RS4 2.7T, B5/B6 A4 1.8T, Audi TT 1.8T, VW Golf/Jetta 1.8T (ME7), Audi RS3/TTRS 2.5T TFSI (MED17), VW/Audi 1.8T AGU (Motronic), and VW Golf GTI 2.0 TFSI (MED9).
 
 On MED9, **Closed Loop** and **Open Loop** open but say that no correction can be calculated: they correct a voltage-based MLHFM, and the MED9 MAF is period-based.
 
@@ -485,7 +487,7 @@ MxT makes the following assumptions about units:
 
 The definition picker filters as you type. A profile made for another ECU family is refused: the car carries its ECU.
 
-<img src="/documentation/images/configuration.png" alt="Setup: the car's files, Quick Setup and the map definitions" width="800">
+<img src="/documentation/images/configuration.png" alt="Setup with the car files, hardware and map definitions" width="800">
 
 </details>
 

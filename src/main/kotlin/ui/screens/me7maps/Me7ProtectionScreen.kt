@@ -25,7 +25,6 @@ import domain.model.me7.MapSensorWizard.MapSensorPill
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
-import ui.components.LabelledCheckbox
 import ui.components.PageWithWriteBand
 import ui.components.parseDecimalOrNull
 import ui.components.WriteBand
@@ -271,13 +270,6 @@ private fun MapSensorInputsColumn(
         )
 
         state.hardwareError?.let { Text(it, style = TqTheme.typography.bodySmall, color = colors.bad) }
-
-        LabelledCheckbox(
-            label = "5120-Hack Mode",
-            checked = state.hack5120,
-            onChange = vm::setHack5120,
-            modifier = Modifier.testTag("map-wizard-5120"),
-        )
 
         val warnings = state.calcResult?.warnings.orEmpty()
         if (warnings.isNotEmpty()) {

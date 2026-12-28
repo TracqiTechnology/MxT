@@ -4,6 +4,9 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.writer.BinWriter
 import domain.math.map.Map3d
+import domain.model.CalibrationDefaults
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.CalibrationPlatformService
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -44,14 +47,9 @@ object Hack5120Mode {
     fun is5120ScaledKfprg(def: TableDefinition): Boolean =
         def.zAxis.sizeBits == 16 && (linearSlope(def.zAxis) ?: 0.0) in 0.060..0.120
 
-    /**
-     * Whether [kfurl], shown for the 5120 hPa sensor, is from a BIN with the stock one: some definitions list no other view.
-     * Its values are then half the ECU's, below 0.085 %/hPa, and those of a KFPRG shown the same way are twice the ECU's.
-     */
-    fun isStockSensorBehind5120View(kfurl: Pair<TableDefinition, Map3d>, hack5120: Boolean): Boolean {
-        val most = kfurl.second.zAxis.flatMap { it.asList() }.filter { it.isFinite() }.maxOrNull() ?: return false
-        return !hack5120 && is5120ScaledKfurl(kfurl.first) && most < 0.085
-    }
+    /** Whether the selected view doubles the pressure scale of the resolved stock BIN. */
+    fun isStockSensorBehind5120View(kfurl: Pair<TableDefinition, Map3d>, hack5120: Boolean): Boolean =
+        !hack5120 && CalibrationPlatformService.me7View(kfurl.first) == CalibrationPlatform.ME7_5120
 
     /**
      * Inspects loaded ME7 maps and returns a non-null hint if the BIN looks like a 5120-hack calibration
@@ -134,16 +132,29 @@ object Hack5120Mode {
         return null
     }
 
-    /** Detects halved `pus_w` (~380–550 hPa) from logged barometric pressure samples. */
+    private fun baroMedian(samples: List<Double>): Double? {
+        val finite = samples.filter { it.isFinite() && it > 0.0 }.sorted()
+        return finite.getOrNull(finite.size / 2)
+    }
+
+    /** True for half scale, false for normal ambient pressure, null when the samples do not establish either. */
+    fun halfScaleFromBaro(samples: List<Double>): Boolean? {
+        val median = baroMedian(samples) ?: return null
+        return when (median) {
+            in CalibrationDefaults.ME7_HALF_SCALE_LOG_BARO_RANGE -> true
+            in CalibrationDefaults.ME7_NORMAL_LOG_BARO_RANGE -> false
+            else -> null
+        }
+    }
+
+    /** Detects halved `pus_w` from logged barometric pressure samples. */
     fun detectHintFromBaro(baroSamples: List<Double>): String? {
-        val finite = baroSamples.filter { it.isFinite() && it > 0.0 }.sorted()
-        if (finite.isEmpty()) return null
-        val med = finite[finite.size / 2]
-        return if (med in 380.0..550.0) {
+        val med = baroMedian(baroSamples) ?: return null
+        return if (med in CalibrationDefaults.ME7_HALF_SCALE_LOG_BARO_RANGE) {
             String.format(
                 Locale.ROOT,
                 "5120-hack log detected: median pus_w is %.1f hPa (half of ambient baro).",
-                med
+                med,
             )
         } else null
     }

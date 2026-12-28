@@ -15,7 +15,6 @@ import data.project.CarSetup
 import data.project.Detection
 import data.project.FoundDefinitions
 import di.FakeAppProjectRepository
-import di.FakeCalibrationRepository
 import di.FakeCarLogLibraryRepository
 import di.TestDispatcherProvider
 import domain.port.AppProjectRepository
@@ -88,7 +87,7 @@ class QuickCarRecordingTest {
         val unconfined = UnconfinedTestDispatcher()
         val coordinator = RecordingCoordinator(repo, FakeCarLogLibraryRepository(), TestDispatcherProvider(unconfined))
         val quick = QuickStart(
-            repo, coordinator, NavigationState(), FakeCalibrationRepository(),
+            repo, coordinator, NavigationState(),
             CoroutineScope(unconfined), io = unconfined, cpu = unconfined,
         )
 

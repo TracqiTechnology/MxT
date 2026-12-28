@@ -12,6 +12,7 @@ import domain.model.optimizer.KfurlSelection
 import domain.model.optimizer.KfurlSolver
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.simulator.Me7Simulator
+import domain.model.platform.CalibrationPlatformService
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.session.CarSession
@@ -559,8 +560,11 @@ class VeModelViewModel(
     private fun projectStateLocked(prev: VeModelUiState): VeModelUiState {
         val cal = session.calibration.state.value
         val logsLoading = activeHasLogs && parsedKey != lastLoadedKey
-        // 5120 logs put the page in 5120 mode, whatever the car's setting says.
-        val hack5120 = session.settings.hack5120.value || (!logsLoading && parsedSamples?.from5120 == true)
+        // A log's scale is evidence for the maps only when the BIN cannot establish their scale.
+        val hack5120 = CalibrationPlatformService.effectiveHack5120(
+            cal.platformPair.binary,
+            car = session.settings.hack5120.value || (!logsLoading && parsedSamples?.from5120 == true),
+        )
         val currentRevLabel = session.workspace.openBinRevision()?.let(::revLabel)
 
         val kfurlSelection = KfurlSolver.selectKfurl(cal.tables, session.calibration.findMap(CalibrationMapSlot.KFURL))
@@ -596,6 +600,7 @@ class VeModelViewModel(
             kfldimxPair = null,
             kfurlPair = kfurlPair,
             hack5120 = hack5120,
+            autoDetect5120FromBin = false,
             preferExplicitPairs = true
         )
         val kfurlZScale = norm.kfurlZScale
