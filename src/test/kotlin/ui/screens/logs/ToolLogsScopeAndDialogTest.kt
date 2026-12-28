@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.koin.dsl.koinApplication
 import replay.FakeFileChooser
@@ -182,6 +183,55 @@ class ToolLogsScopeAndDialogTest {
             assertFalse(resolved.customised, tool.label)
         }
         assertEquals(listOf(second), resolveToolLogs(car, LogTool.FKKVS, lib).logs)
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = LogTool::class, names = ["CLOSED_LOOP", "OPEN_LOOP", "VE_MODEL", "KFZW", "PID_GAINS"])
+    fun `on-car pages fall back to the newest usable logs until a revision is marked`(tool: LogTool) {
+        val unmarked = twoRevisionCar("unmarked").copy(
+            partNumber = "8D0907551M",
+            activeRevision = 1,
+            revisions = listOf(rev(0, "Stock"), rev(1, "Next")),
+        )
+        val stock = me7Log(unmarked.id, 0, "stock.csv")
+        val next = me7Log(unmarked.id, 1, "next.csv")
+        val lib = FakeCarLogLibraryRepository().apply { putLogs(unmarked.id, 0, listOf(stock)) }
+        val car = mutableStateOf(unmarked)
+        val koinApp = koinApplication { modules(fakeMxTModule(DefaultDispatcherProvider, logLibrary = lib)) }
+        try {
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        MxTTheme(darkTheme = false) {
+                            val changes by lib.changes.collectAsState()
+                            val resolved = remember(changes, car.value) { resolveToolLogs(car.value, tool, lib) }
+                            ToolLogsBar(resolved)
+                        }
+                    }
+                }
+                onNodeWithTag("tool-logs-label").assertTextEquals("1 log from Rev. 0")
+                onNodeWithTag("tool-logs-import").assertTextEquals("Import logs into Rev. 1…")
+                assertEquals(1, resolveToolLogs(unmarked, tool, lib).referenceRevision)
+
+                runOnIdle {
+                    val otherEcu = next.copy(facts = next.facts.copy(partNumber = "1K0907115S"))
+                    lib.putLogs(unmarked.id, 1, listOf(otherEcu, ds1Log(unmarked.id, 1, "ds1.csv")))
+                }
+                onNodeWithTag("tool-logs-label").assertTextEquals("1 log from Rev. 0")
+
+                runOnIdle { lib.putLogs(unmarked.id, 1, listOf(next)) }
+                onNodeWithTag("tool-logs-label").assertTextEquals("1 log from Rev. 1")
+
+                runOnIdle {
+                    lib.putLogs(unmarked.id, 1, emptyList())
+                    car.value = unmarked.copy(revisions = listOf(rev(0, "Stock"), rev(1, "Next", onTheCar = true)))
+                }
+                onNodeWithTag("tool-logs-label").assertTextEquals("No logs selected")
+                onNodeWithTag("tool-logs-import").assertTextEquals("Import logs into Rev. 1…")
+            }
+        } finally {
+            koinApp.close()
+        }
     }
 
     @Test

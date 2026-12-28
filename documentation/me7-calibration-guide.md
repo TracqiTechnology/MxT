@@ -18,6 +18,8 @@ The tools share the same car, draft and logs:
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KRKTE to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
 * **Logs are filed on the revision that was on the car when they were recorded.** VE Model, Closed Loop, Open Loop MAF, Knock and PID gains start with the logs from that revision. Boost Control, Boost Request, Throttle Handoff and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim starts with revisions whose fueling agrees.
 
+When no revision is marked **On the car**, those correction tools start with the open revision if it holds logs of the right format and ECU. Otherwise they read the newest revision with those logs. The import button still files new logs under the open revision.
+
 Open **Change logs** to edit the pool's **From** and **To** dates. Both dates are inclusive. The default starts on the most recent definition change or, if there is none, the oldest log date, and ends on the newest log date. MxT saves the range with the car and shares it across pooled tools. You can move **From** earlier than the definition change. Individual log selections last for the session.
 
 <img src="/documentation/images/logs/pool_date_picker_1440x900.png" alt="Change logs with From and To dates and one pressure-mismatched log unchecked" width="800">

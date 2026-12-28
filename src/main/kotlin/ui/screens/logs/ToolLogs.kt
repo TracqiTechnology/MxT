@@ -378,15 +378,20 @@ fun resolveToolLogs(
 
     val kinds = tool.kinds(car.family)
     val openRevision = logLibrary.defaultRevision(car)?.number
-    val reference = logLibrary.onTheCar(car)?.number ?: openRevision
-    val default = if (scope == LogScope.ON_THE_CAR) reference else openRevision
-    val choiceRevision = (if (tool == LogTool.PID_GAINS) openRevision else default)
-        ?: RevisionLogStore.UNASSIGNED_REVISION
-    val choice = logLibrary.getChoice(car.id, tool.choiceKey)?.takeIf { it.defaultRevision == choiceRevision }
+    val markedRevision = logLibrary.onTheCar(car)?.number
+    val reference = markedRevision ?: openRevision
     val listing = logLibrary.listCarCached(car)
     val all = listing.byRevision.mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
     val toolLogs = all.toSortedMap().values.flatten()
     val sameEcuByRev = all.mapValues { (_, list) -> list.filterNot { LogVerdicts.otherEcu(car, it.facts) } }
+    val default = if (scope == LogScope.ON_THE_CAR) {
+        markedRevision ?: openRevision?.takeIf { !sameEcuByRev[it].isNullOrEmpty() }
+            ?: car.revisions.asSequence().map { it.number }.filter { !sameEcuByRev[it].isNullOrEmpty() }.maxOrNull()
+            ?: openRevision
+    } else openRevision
+    val choiceRevision = (if (tool == LogTool.PID_GAINS) openRevision else default)
+        ?: RevisionLogStore.UNASSIGNED_REVISION
+    val choice = logLibrary.getChoice(car.id, tool.choiceKey)?.takeIf { it.defaultRevision == choiceRevision }
 
     val zone = ZoneId.systemDefault()
     val rangeDefaults = if (scope.pools) LogRange.defaults(car, listing.byRevision.values.flatten(), zone) else null
@@ -606,7 +611,7 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
     val chooser = LocalFileChooser.current
     val nav = LocalNavigationState.current
     var importMessages by remember { mutableStateOf<List<String>>(emptyList()) }
-    val revision = logs.defaultRevision
+    val revision = if (logs.scope == LogScope.ON_THE_CAR) logs.referenceRevision else logs.defaultRevision
     // Open Loop shows two bars (ME7 log, Zeitronix log): the second has its own tags.
     val tag = if (logs.tool == LogTool.OPEN_LOOP_AFR.key) "tool-logs-afr" else "tool-logs"
     val hasAnyAvailable = logs.logs.isNotEmpty() || logs.available.values.any { it.isNotEmpty() }
