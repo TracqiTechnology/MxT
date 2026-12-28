@@ -45,11 +45,15 @@ import domain.model.axisrescaler.RescalerWrite
 import domain.model.range.RangeSyntheticBin
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationRepository
+import domain.session.CarFlow
+import domain.session.CarFlowClosing
 import domain.session.CarSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import data.adapter.FileBinWriteGateway
 import org.junit.jupiter.api.Timeout
+import support.TestCarFixture
+import ui.navigation.LocalCarFlow
 import java.io.File
 import java.io.FileInputStream
 import java.time.Instant
@@ -417,6 +421,66 @@ class AxisRescalerViewModelTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun `a size of nought keeps the write off`() = runComposeUiTest { sizeThatCannotBeUsed("0") }
+
+    /** The page on KFLDIMX as the file holds it, in a car whose draft is ready to be finished. */
+    @OptIn(ExperimentalTestApi::class)
+    private fun withNothingToWrite(test: ComposeUiTest.() -> Unit) = TestCarFixture().use { fixture ->
+        fixture.openCar(bin = bin.file.copyTo(File(fixture.root, "open.bin")), openDraft = true)
+        viewModel.pick(kfldimx)
+        runComposeUiTest {
+            setContent {
+                fixture.ProvideKoin {
+                    CompositionLocalProvider(
+                        LocalCarSession provides session,
+                        LocalCarFlow provides CarFlow(closing = CarFlowClosing.Finish(1)),
+                    ) { AxisRescalerScreen(viewModel = viewModel) }
+                }
+            }
+            waitForIdle()
+            finishButton().assertIsEnabled()
+            test()
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.finishButton() = onNode(hasText("Finish Rev. 1") and hasClickAction())
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.offersNeitherFinishNorWrite() {
+        finishButton().assertDoesNotExist()
+        onNode(hasText("Write axes", substring = true) and hasClickAction()).assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `the draft is not finished while an axis cell shows other text`() = withNothingToWrite {
+        // Under the 10 before it, empty, and past the 30 after it.
+        for (text in listOf("1", "", "300")) {
+            open("axis-output-x_cell_0_1")
+            type(text)
+            offersNeitherFinishNorWrite()
+            press(Key.Escape)
+            finishButton().assertIsEnabled()
+        }
+
+        open("axis-output-x_cell_0_1")
+        type("15")
+        press(Key.Enter)
+        writeButton().assertIsEnabled()
+        finishButton().assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `the draft is not finished while a size field shows no size of the page`() = withNothingToWrite {
+        onNodeWithTag("axis-output-cols").performScrollTo().performClick()
+        for (text in listOf("", "0", "60")) {
+            type(text)
+            offersNeitherFinishNorWrite()
+        }
+        press(Key.Escape)
+        finishButton().assertIsEnabled()
+    }
 
     @OptIn(ExperimentalTestApi::class)
     @Test

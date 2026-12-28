@@ -568,7 +568,7 @@ private fun CellCount(label: String, count: Int, kind: ChipKind = ChipKind.Neutr
     }
 }
 
-/** The write of a map of the car. Its button stays off while there is nothing to write. */
+/** The write of a map of the car. With nothing to write the band offers the next thing to do with the draft. */
 @Composable
 private fun RescalerBand(
     state: AxisRescalerUiState,
@@ -588,6 +588,11 @@ private fun RescalerBand(
         onWrite = { viewModel.write(target) },
         modifier = Modifier.testTag("axis-write-band"),
         enabled = state.currentWrite is RescalerWrite.Ready && !state.busy && !state.typedNotEntered,
+        alwaysWrite = ready != null,
+        idle = write == RescalerWrite.Nothing,
+        // The draft is not finished on while something is typed, or a write may still come of it.
+        pending = (write == null || write == RescalerWrite.Nothing) &&
+            (state.typedNotEntered || state.currentWrite == null),
         reason = (write as? RescalerWrite.Refused)?.reason,
         status = when (val outcome = state.outcome) {
             null -> null
