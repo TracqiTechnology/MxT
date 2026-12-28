@@ -22,6 +22,7 @@ import domain.port.CalibrationState
 import domain.port.CarLogLibraryRepository
 import domain.port.DefaultDispatcherProvider
 import domain.port.DispatcherProvider
+import domain.session.resolvePidGainMaps
 import ecu.api.MapWriteTargetPolicy
 import ecu.registry.EcuModules
 import kotlinx.coroutines.CoroutineScope
@@ -220,7 +221,8 @@ class StoreCarLogLibraryRepository(
             ?.let { MapSlotResolver.liveVariant(it, tables) }
         fun assigned(slot: CalibrationMapSlot) = MapSlotResolver.resolve(car.setup.maps[slot.storageKey], tables)
         val mlhfm = assigned(CalibrationMapSlot.MLHFM) ?: named("MLHFM")
-        val ignitionPolicy = EcuModules.forPlatform(car.family).writeTargetPolicy
+        val module = EcuModules.forPlatform(car.family)
+        val ignitionPolicy = module.writeTargetPolicy
         val discoveredIgnition = if (ignitionPolicy.supportsMapSwitching) {
             val catalog = ignitionPolicy.discoverTargets(MapWriteTargetPolicy.CalibrationMapFamily.KFZW_MAIN, tables)
             (catalog.gasolineSlots + catalog.ethanolSlots).map { it.definition }
@@ -234,10 +236,14 @@ class StoreCarLogLibraryRepository(
             KfprgSolver.selectKfprg(tables, assigned(CalibrationMapSlot.KFPRG)).table?.first,
             assigned(CalibrationMapSlot.KFPBRK)?.first,
         )
+        val hack5120 = module.workflow.capabilities.has5120Hack &&
+            (calState?.platformAnswer?.takeIf { it.carId == car.id }?.platform?.hack5120 ?: car.hack5120)
+        val gainEntries = resolvePidGainMaps(tables, module.mapCatalog, hack5120, ::assigned).first
         val correctionDefinitions = mapOf(
             CorrectionMapGroup.FUELING to (fuelDefs + listOfNotNull(mlhfm?.first)),
             CorrectionMapGroup.IGNITION to (nativeIgnition + configuredSwitches + discoveredIgnition),
             CorrectionMapGroup.VE to veTables,
+            CorrectionMapGroup.PID_GAINS to gainEntries.map { it.table.first },
         )
         val revBins = if (fuelDefs.isNotEmpty() || correctionDefinitions.values.any { it.isNotEmpty() }) {
             car.revisions.associate { rev -> rev.number to controller.store.revisionBin(car.id, rev.number) }

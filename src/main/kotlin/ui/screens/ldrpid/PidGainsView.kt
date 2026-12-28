@@ -82,6 +82,14 @@ internal fun PidGainsView(
             Kicker(display.unit)
             BoostOverRpm(state.tracking, display, Modifier.fillMaxWidth().height(280.dp).testTag("ldrpid-pid-chart"))
         }
+        val hasOptimizerGain = entries.any { entry ->
+            (entry.role == PidGainRole.DYNAMIC_D || state.is2d(entry.table.second)) &&
+                state.method(entry.symbol) != PidGainMethod.FR_SWEEP
+        }
+        if (!state.holdsOscillationRun && hasOptimizerGain) state.optimizerBlockReason?.let {
+            Text(it, style = TqTheme.typography.bodySmall, color = TqTheme.colors.coral,
+                modifier = Modifier.testTag("ldrpid-pid-optimizer-block"))
+        }
         state.optimization?.let { optimization ->
             val diagnosis = optimization.baselineSimulation.diagnosis
             Spacer(Modifier.height(8.dp))

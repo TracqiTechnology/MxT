@@ -202,6 +202,10 @@ class ToolLogs internal constructor(
     internal val choiceRevision: Int = defaultRevision ?: RevisionLogStore.UNASSIGNED_REVISION,
     internal val autoImportedIds: Set<String> = emptySet(),
     internal val correctionExcluded: Set<String> = emptySet(),
+    /** The open revision whose maps match the automatically selected correction source. */
+    val matchingCorrectionParent: Int? = null,
+    val pidOptimizerBlock: String? = null,
+    val pidOptimizerPending: Boolean = false,
 ) {
     fun reload() = onReload()
 
@@ -435,6 +439,7 @@ fun resolveToolLogs(
         LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP -> CorrectionMapGroup.FUELING
         LogTool.KFZW -> CorrectionMapGroup.IGNITION
         LogTool.VE_MODEL -> CorrectionMapGroup.VE
+        LogTool.PID_GAINS -> CorrectionMapGroup.PID_GAINS
         else -> null
     }
     val comparesCorrection = correctionGroup != null && default != null && openRevision != null &&
@@ -443,15 +448,19 @@ fun resolveToolLogs(
     val correctionFingerprints = snapshot.correctionFingerprints[correctionGroup].orEmpty()
     val sourceFingerprint = correctionFingerprints[default]
     val openFingerprint = correctionFingerprints[openRevision]
-    val correctionReason = if (comparesCorrection && !checkingCorrection &&
+    val matchingCorrectionParent = openRevision.takeIf {
+        tool != LogTool.PID_GAINS && choice == null && comparesCorrection && !checkingCorrection &&
+            sourceFingerprint != null && sourceFingerprint == openFingerprint
+    }
+    val correctionDiffers = comparesCorrection && !checkingCorrection &&
         sourceFingerprint != null && openFingerprint != null && sourceFingerprint != openFingerprint
-    ) when (correctionGroup) {
+    val correctionReason = if (correctionDiffers) when (correctionGroup) {
         CorrectionMapGroup.FUELING -> ExclusionReason.CORRECTION_FUEL_DIFFERS
         CorrectionMapGroup.IGNITION -> ExclusionReason.IGNITION_DIFFERS
         CorrectionMapGroup.VE -> ExclusionReason.VE_DIFFERS
-        null -> null
+        CorrectionMapGroup.PID_GAINS, null -> null
     } else null
-    val correctionExcluded = if (checkingCorrection || correctionReason != null) {
+    val correctionExcluded = if (tool != LogTool.PID_GAINS && (checkingCorrection || correctionReason != null)) {
         sameEcuByRev[default].orEmpty().map { it.id }.toSet()
     } else emptySet()
 
@@ -516,6 +525,14 @@ fun resolveToolLogs(
         toolLogs.filter { it.id in included }
     } else defaultLogs
     val selectedIds = selected.mapTo(HashSet()) { it.id }
+    val comparePidGains = tool == LogTool.PID_GAINS && selected.isNotEmpty() &&
+        (choice == null || selectedIds.all { it in choice.autoImportedIds })
+    val pidOptimizerPending = comparePidGains && checkingCorrection
+    val pidOptimizerBlock = when {
+        pidOptimizerPending -> "Checking gain maps…"
+        comparePidGains && correctionDiffers -> "${revLabel(checkNotNull(default))} · Gains differ"
+        else -> null
+    }
 
     // A single-log tool reads one log whatever the scope, and before the analysis is in nothing is left out yet.
     val pooled = scope == LogScope.AGREEING_REVISIONS || scope == LogScope.SINCE_FUEL_CHANGE
@@ -565,7 +582,7 @@ fun resolveToolLogs(
     // Nothing to wait for when no other revision has a log to add.
     val pendingRevisions = when {
         choice != null -> 0
-        checkingCorrection -> 1
+        checkingCorrection && tool != LogTool.PID_GAINS -> 1
         waiting && withLogs.any { it != default } -> withLogs.size
         else -> 0
     }
@@ -615,6 +632,9 @@ fun resolveToolLogs(
         choiceRevision = choiceRevision,
         autoImportedIds = choice?.autoImportedIds.orEmpty(),
         correctionExcluded = correctionExcluded,
+        matchingCorrectionParent = matchingCorrectionParent,
+        pidOptimizerBlock = pidOptimizerBlock,
+        pidOptimizerPending = pidOptimizerPending,
     )
 }
 
@@ -1281,14 +1301,15 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                         val stillAutomatic = automaticImports - ticks.keys
                         val manuallyPickedImport = ticked.any { it in automaticImports }
                         val changedImports = stillAutomatic != logs.autoImportedIds
-                        if (picked != current || manuallyPickedImport || (logs.customised && changedImports)) {
+                        val confirmedPidLogs = logs.pidOptimizerBlock != null && ticked.isNotEmpty()
+                        if (picked != current || manuallyPickedImport || confirmedPidLogs || (logs.customised && changedImports)) {
                             // A shared choice can go back to automatic only if every view would keep these ticks.
                             val matchesDefaults = picked == preview.defaultPickedIds && LogTool.entries
                                 .filter { it.choiceKey == logs.choiceKey && it.key != logs.tool }
                                 .all { tool ->
                                     resolveToolLogs(preview.car, tool, logLibrary, logs.definitionPlatforms).defaultPickedIds == picked
                                 }
-                            if (matchesDefaults && stillAutomatic.isEmpty() && !manuallyPickedImport) {
+                            if (matchesDefaults && stillAutomatic.isEmpty() && !manuallyPickedImport && !confirmedPidLogs) {
                                 logLibrary.resetChoice(car.id, logs.choiceKey)
                             } else {
                                 logLibrary.setChoice(

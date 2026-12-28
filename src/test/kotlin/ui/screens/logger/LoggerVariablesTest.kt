@@ -115,6 +115,18 @@ class LoggerVariablesTest : ReplayTestBase() {
     }
 
     @Test
+    fun `ME7 Logger includes the Wheels & Gears speed channel`() {
+        val car = data.project.Car("me7", "owner", "S4", EcuPlatform.ME7, createdAt = "2026-12-01T00:00:00Z")
+        val calibration = domain.port.CalibrationState()
+        val withSpeed = LoggerStepVariables.forCar(car, listOf("nmot_w", "vfil_w"), calibration)
+        assertTrue("vfil_w" in withSpeed.selected)
+        assertFalse("Wheels & Gears" to "vfzg_w" in withSpeed.missing)
+
+        val withoutSpeed = LoggerStepVariables.forCar(car, listOf("nmot_w"), calibration)
+        assertTrue("Wheels & Gears" to "vfzg_w" in withoutSpeed.missing)
+    }
+
+    @Test
     fun `stock MED17 step selection reports the four channels Standard UDS lacks and adds registered bank companions`() {
         val car = data.project.Car("med17", "owner", "MED17", EcuPlatform.MED17, createdAt = "2026-12-01T00:00:00Z")
         val calibration = domain.port.CalibrationState(platformPair = domain.model.platform.PlatformPair(

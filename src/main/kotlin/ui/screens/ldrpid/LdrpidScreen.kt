@@ -104,11 +104,12 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
             LaunchedEffect(gains, state.fixedDuty, state.loggedRevisions) {
                 gains.onRunContext(state.fixedDuty, state.loggedRevisions)
             }
-            LaunchedEffect(gains, pidLogs?.signature) {
+            LaunchedEffect(gains, pidLogs?.signature, pidLogs?.pidOptimizerBlock) {
                 gains.onToolLogsChanged(
                     pidLogs?.signature, pidLogs?.files.orEmpty(), pidLogs?.label,
                     pidLogs != null && pidLogs.logs.isNotEmpty(),
-                    logsByRevision = pidLogs?.logs.orEmpty().associate { it.file to it.revision }
+                    logsByRevision = pidLogs?.logs.orEmpty().associate { it.file to it.revision },
+                    optimizerBlockReason = pidLogs?.pidOptimizerBlock,
                 )
             }
             LaunchedEffect(gainsState.writeOutcome) {

@@ -22,7 +22,7 @@ When no revision is marked **On the car**, the correction tools start with the o
 
 Closed Loop, Open Loop MAF, Knock and VE Model start with the source revision’s logs unchecked when the relevant fueling, ignition or VE maps differ from the open revision. Tick a log in **Change logs** to use it.
 
-PID gains uses the logs from the revision on the car even when they fall outside the Boost Control pool’s dates. A selection applied in **Change logs** is shared by both views. Reset the selection in the picker to restore each view’s automatic logs.
+PID gains uses the logs from the revision on the car even when they fall outside the Boost Control pool’s dates. A selection applied in **Change logs** is shared by both views. Reset the selection in the picker to restore each view’s automatic logs. If the on-car revision has different dynamic gain maps from the open revision, PID gains keeps the logs for tracking and shows **Gains differ**. Pick logs by hand to use them in the optimizer.
 
 Open **Change logs** to set the inclusive **From** and **To** dates. The range starts at the latest definition change, or the oldest log if the definition has never changed, and ends at the newest log. You can move either date. MxT saves the range with the car. Log ticks last for the session. The picker starts with disagreeing revisions unchecked, and you can tick them in.
 

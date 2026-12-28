@@ -407,8 +407,11 @@ fun mxTStoreAppModule(
                         logs = selection?.logs.orEmpty().map { FlowLog(it.id, it.revision, it.file) },
                         referenceRevision = selection?.referenceRevision,
                         sameFuelRevisions = selection?.sameFuelRevisions.orEmpty(),
-                        pending = selection != null && (selection.readingFiles || selection.pendingRevisions > 0),
+                        pending = selection != null &&
+                            (selection.readingFiles || selection.pendingRevisions > 0 || selection.pidOptimizerPending),
                         availableRevisions = selection?.available.orEmpty().filterValues { it.isNotEmpty() }.keys,
+                        matchingCorrectionParent = selection?.matchingCorrectionParent,
+                        pidOptimizerBlocked = selection?.pidOptimizerBlock != null,
                     )
                 },
                 scanLogs = reader,

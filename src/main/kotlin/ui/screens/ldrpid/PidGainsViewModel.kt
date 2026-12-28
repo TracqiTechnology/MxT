@@ -82,6 +82,7 @@ data class PidGainsUiState(
     val steadyIToReal: Double = 1.0,
     val chosenSymbol: String? = null,
     val optimization: PidGainOptimizer.PidOptimizationResult? = null,
+    val optimizerBlockReason: String? = null,
     /** Dynamic suggestions keyed by symbol (excludes FILE_ONLY maps such as 1D LDRQ1DY). */
     val dynamicSuggestions: Map<String, Map3d> = emptyMap(),
     val dynamicMethods: Map<String, PidGainMethod> = emptyMap(),
@@ -262,6 +263,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     private var logFiles: List<File> = emptyList()
     private var logLabel: String = ""
     private var logSignature: String? = null
+    private var optimizerBlockReason: String? = null
     private var logsByRevision: Map<File, Int> = emptyMap()
     private var identity: BoostCalibrationIdentity? = null
     private var kfldimxAxisChoice = 0
@@ -280,7 +282,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         val kfldimxAxisChoice: Int,
         val holdsOscillationRun: Boolean,
         val oscillationRevision: Int?,
-        val hack5120: Boolean
+        val hack5120: Boolean,
+        val optimizerBlockReason: String?,
     )
 
     private val _uiState = MutableStateFlow(PidGainsUiState())
@@ -421,18 +424,22 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         files: List<File>,
         label: String?,
         hasLogs: Boolean,
-        logsByRevision: Map<File, Int> = emptyMap()
+        logsByRevision: Map<File, Int> = emptyMap(),
+        optimizerBlockReason: String? = null,
     ) {
-        synchronized(stateLock) {
+        val keepEdits = synchronized(stateLock) {
             val nextSignature = signature?.takeIf { hasLogs && files.isNotEmpty() }
             if (nextSignature != logSignature) _uiState.update { it.copy(declined = emptyMap(), lastSuggested = emptyMap()) }
+            val comparisonChanged = nextSignature == logSignature && this.optimizerBlockReason != optimizerBlockReason
             logSignature = nextSignature
+            this.optimizerBlockReason = optimizerBlockReason
             logFiles = files
             logLabel = label.orEmpty()
             this.logsByRevision = logsByRevision
             _uiState.update { it.copy(hasLogs = hasLogs && files.isNotEmpty()) }
+            comparisonChanged
         }
-        loadIfStale()
+        loadIfStale(keepEdits)
     }
 
     fun requestOscillationRunWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
@@ -697,6 +704,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         synchronized(stateLock) {
             val ctx = runContext
             val holdsOsc = ctx?.holdsOscillationRun == true
+            val optimizerBlock = optimizerBlockReason.takeUnless { holdsOsc }
             val hack5120 = session.settings.hack5120.value
             val kfldrl = session.calibration.findMap(CalibrationMapSlot.KFLDRL)
             val kfldimx = session.calibration.findMap(CalibrationMapSlot.KFLDIMX)?.let { own ->
@@ -713,7 +721,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     kfldimxAxisChoice = kfldimxAxisChoice,
                     holdsOscillationRun = holdsOsc,
                     oscillationRevision = if (holdsOsc) ctx?.revision else null,
-                    hack5120 = hack5120
+                    hack5120 = hack5120,
+                    optimizerBlockReason = optimizerBlock,
                 )
                 val prevBase = waitingKey ?: loadedKey?.copy(filteredFiles = emptyList())
                 val isNewChange = pendingKey != prevBase
@@ -725,6 +734,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     recomputeDynamic(
                         it.copy(
                             optimization = null,
+                            optimizerBlockReason = optimizerBlock,
                             edited = if (!keepEdits && isNewChange) it.edited.filterKeys(it.declined::containsKey) else it.edited,
                             tracking = emptyList(),
                             oscillationResult = null,
@@ -745,7 +755,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 kfldimxAxisChoice = kfldimxAxisChoice,
                 holdsOscillationRun = holdsOsc,
                 oscillationRevision = if (holdsOsc) ctx?.revision else null,
-                hack5120 = hack5120
+                hack5120 = hack5120,
+                optimizerBlockReason = optimizerBlock,
             )
             val baseKey = key.copy(filteredFiles = emptyList())
             val wasWaiting = waitingKey != null
@@ -765,6 +776,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     it.copy(
                         hasLogs = if (filteredFiles != null) resolvedFiles.isNotEmpty() else it.hasLogs,
                         optimization = null,
+                        optimizerBlockReason = optimizerBlock.takeIf { canLoadLogs && resolvedFiles.isNotEmpty() },
                         edited = if (preserveEdits) it.edited else it.edited.filterKeys(it.declined::containsKey),
                         tracking = emptyList(),
                         oscillationResult = null,
@@ -780,7 +792,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             val state = _uiState.value
             loadJob = load(
                 runId, resolvedFiles, logLabel, state.entries, state.normalizedPidMaps, kfldrl!!, kfldimx!!,
-                holdsOsc, state.steadyMaps, state.oscillationSpec, state.factorState
+                holdsOsc, state.steadyMaps, state.oscillationSpec, state.factorState, optimizerBlock,
             )
         }
     }
@@ -817,7 +829,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         holdsOscillationRun: Boolean,
         steadyMaps: SteadyGainMaps,
         spec: OscillationSpec?,
-        factorState: GainFactors.State
+        factorState: GainFactors.State,
+        optimizerBlockReason: String?,
     ): Job = viewModelScope.launch {
         try {
             fun rowsByRpm(map: Map3d) = if (EcuCalibrationSnapshot.isRpmOnXAxis(map)) Map3d.transpose(map) else map
@@ -876,9 +889,11 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             }
 
             val (optimization, tracking) = withContext(session.dispatchers.default) {
-                val denormOpt = calculateDynamicPidOptimizer(
-                    logs.me7FormatValues, entries, normalizedPidMaps, drl, imx, session.context.family, session.binWriter,
-                )
+                val denormOpt = if (optimizerBlockReason == null) {
+                    calculateDynamicPidOptimizer(
+                        logs.me7FormatValues, entries, normalizedPidMaps, drl, imx, session.context.family, session.binWriter,
+                    )
+                } else null
                 denormOpt to BoostTracking.perRpm(logs.me7FormatValues, drl.yAxis)
             }
             synchronized(stateLock) {

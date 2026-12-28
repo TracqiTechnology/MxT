@@ -43,7 +43,7 @@ private fun prepareKnock(inputs: StepInputs): StepProposal? {
         is WriteTarget.ToNewDraft -> target.parent
         is WriteTarget.Refused -> return null
     }
-    if (logs.logs.any { it.revision != target }) return null
+    if (logs.matchingCorrectionParent != target && logs.logs.any { it.revision != target }) return null
     val original = inputs.revisionBin(target) ?: return null
     val session = inputs.session
     val module = session.ecuModule
