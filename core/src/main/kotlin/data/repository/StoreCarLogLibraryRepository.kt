@@ -121,7 +121,13 @@ class StoreCarLogLibraryRepository(
             var remapped = false
             for ((k, choice) in choices.entries.toList()) {
                 if (k.startsWith(prefix) && logId in choice.ids) {
-                    choices[k] = choice.copy(ids = (choice.ids - logId) + moved.id)
+                    val targetWasPickedByHand = moved.id in choice.ids && moved.id !in choice.autoImportedIds
+                    val keepAutomatic = logId in choice.autoImportedIds && !targetWasPickedByHand
+                    val otherAutomaticIds = choice.autoImportedIds - logId - moved.id
+                    choices[k] = choice.copy(
+                        ids = (choice.ids - logId) + moved.id,
+                        autoImportedIds = if (keepAutomatic) otherAutomaticIds + moved.id else otherAutomaticIds,
+                    )
                     remapped = true
                 }
             }

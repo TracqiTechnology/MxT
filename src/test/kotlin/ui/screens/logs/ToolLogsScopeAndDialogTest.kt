@@ -45,6 +45,8 @@ import data.logs.StoredLog
 import data.model.EcuPlatform
 import data.project.Car
 import data.project.CarDefinitions
+import data.project.CarSetup
+import data.project.MapAssignment
 import data.project.ProjectStore
 import data.project.Revision
 import data.repository.AppProjectController
@@ -54,13 +56,20 @@ import di.FakeCarLogLibraryRepository
 import di.LocalMxTKoin
 import di.fakeMxTModule
 import domain.port.CarLogLibraryRepository
+import domain.port.CalibrationMapSlot
 import domain.port.DefaultDispatcherProvider
 import domain.port.DispatcherProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.koin.dsl.koinApplication
+import replay.FakeFileChooser
+import support.TestCarFixture
+import ui.components.LocalFileChooser
 import ui.theme.MxTTheme
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -619,6 +628,23 @@ class ToolLogsScopeAndDialogTest {
     }
 
     @Test
+    fun `a different fueling revision is still named when its first drive is adapting`() {
+        val car = twoRevisionCar("trim-overlap").let {
+            it.copy(family = EcuPlatform.MED17, revisions = it.revisions + rev(3, "Different fueling"))
+        }
+        val adapting = ds1Log(car.id, 3, "first-drive.csv")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 2, listOf(ds1Log(car.id, 2, "current.csv")))
+            putLogs(car.id, 3, listOf(adapting))
+            snapshotProvider = {
+                CarLogAnalysisSnapshot(ready = true, fuelAgreeingRevisions = setOf(2), stillAdapting = setOf(adapting.id))
+            }
+        }
+
+        assertEquals(listOf("Rev. 3 left out", "1 still adapting"), resolveToolLogs(car, LogTool.FUEL_TRIM, lib).leftOutBadges)
+    }
+
+    @Test
     fun `a single-log tool and a car still being analysed claim nothing was left out`() {
         val car = twoRevisionCar("quiet")
         val lib = FakeCarLogLibraryRepository().apply {
@@ -744,6 +770,107 @@ class ToolLogsScopeAndDialogTest {
 
         fun runAll() {
             while (true) (queue.poll() ?: return).run()
+        }
+    }
+
+    @ParameterizedTest(name = "import in Change logs={0}")
+    @ValueSource(booleans = [false, true])
+    fun `imports into custom picks respect late exclusions and preserve explicit ticks`(inDialog: Boolean, @TempDir dir: File) {
+        val bin = File("example/me7/bin/8D0907551M-0002.bin")
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        TestCarFixture(File(dir, "project")).use { fixture ->
+            val opened = fixture.openCar(
+                bin = bin,
+                xdf = xdf,
+                setup = CarSetup(maps = mapOf(CalibrationMapSlot.KRKTE.storageKey to MapAssignment("KRKTE", null, "ms/%"))),
+            )
+            val calibration = MutableStateFlow(fixture.calibration.state.value)
+            val changed = File(dir, "fuel-change.bin").apply {
+                writeBytes(bin.readBytes().also { it[0x1C2BC] = (it[0x1C2BC] + 1).toByte() })
+            }
+            fixture.store.importRevision(opened.car.id, changed, "Changed KRKTE", null, onTheCar = true, parent = 0)
+            fixture.store.setActiveRevision(opened.car.id, 1)
+            val car = fixture.store.cars.value.single { it.id == opened.car.id }
+            val held = HeldDispatcher()
+            val dispatchers = object : DispatcherProvider {
+                override val main: CoroutineDispatcher = Dispatchers.Unconfined
+                override val io: CoroutineDispatcher = held
+                override val default: CoroutineDispatcher = held
+            }
+            StoreCarLogLibraryRepository(fixture.controller, dispatchers, calibrationState = { calibration }).use { lib ->
+                fun log(name: String, minute: Int, baro: Int = 1000, hasTrim: Boolean = false): File =
+                    File(dir, "$name.csv").apply {
+                        writeText(buildString {
+                            appendLine("; MxT Logger Export")
+                            appendLine("; Log started at: 2020-09-06 09:$minute:00")
+                            appendLine("TIME,nmot,wdkba,ldtvm,pvdks_w,pus_w,gangi,tans" + if (hasTrim) ",fra_w" else "")
+                            repeat(20) {
+                                appendLine("$it,${2500 + 50 * it},95,55,${baro * 2},$baro,3,22" +
+                                    if (hasTrim) (if (it % 2 == 0) ",1.04" else ",1.05") else "")
+                            }
+                        })
+                    }
+                val initial = lib.import(car, 1, listOf(log("keep", 10), log("unchecked", 11), log("leave-off", 16)))
+                    .map { assertIs<ImportResult.Imported>(it).log }
+                val tool = LogTool.LDRPID
+                lib.setChoice(car.id, tool.key, CarLogLibraryRepository.ToolLogChoice(1, setOf(initial.first().id)))
+                val chooser = FakeFileChooser()
+                val koinApp = koinApplication { modules(fakeMxTModule(dispatchers, projects = fixture.controller, logLibrary = lib)) }
+                try {
+                    runDesktopComposeUiTest(width = 1300, height = 1000) {
+                        setContent {
+                            CompositionLocalProvider(LocalMxTKoin provides koinApp.koin, LocalFileChooser provides chooser) {
+                                MxTTheme(darkTheme = false) {
+                                    val changes by lib.changes.collectAsState()
+                                    val resolved = remember(changes) { resolveToolLogs(car, tool, lib) }
+                                    ToolLogsBar(resolved)
+                                }
+                            }
+                        }
+                        fun finishScan() = repeat(4) {
+                            held.runAll()
+                            waitForIdle()
+                        }
+                        finishScan()
+                        onNodeWithTag("tool-logs-label").assertTextEquals("1 log from Rev. 1")
+
+                        chooser.queueOpenMultiple(listOf(log("ordinary", 12), log("wrong", 13, 2000), log("adapting", 14, hasTrim = true)))
+                        if (inDialog) {
+                            onNodeWithTag("tool-logs-change").performClick()
+                            onNodeWithTag("change-logs-import-1").performClick()
+                        } else {
+                            onNodeWithTag("tool-logs-import").performClick()
+                            onNodeWithTag("tool-logs-change").performClick()
+                        }
+                        // Apply an unrelated edit before classification. It must not convert imports to manual ticks.
+                        onNodeWithTag("change-logs-check-${initial[1].id}").performClick()
+                        onNodeWithTag("change-logs-count").assertTextEquals("5 of 6 logs")
+                        onNodeWithTag("change-logs-apply").performClick()
+                        finishScan()
+
+                        assertEquals(setOf("keep.csv", "unchecked.csv", "ordinary.csv"), resolveToolLogs(car, tool, lib).logs.map { it.name }.toSet())
+                        onNodeWithTag("tool-logs-warning-0").assertTextContains("1 on the wrong .ecu")
+                        onNodeWithTag("tool-logs-warning-1").assertTextContains("1 still adapting")
+                        onNodeWithTag("tool-logs-change").performClick()
+                        onNodeWithTag("change-logs-check-R1/ordinary.csv").assertIsOn()
+                        val wrong = onNodeWithTag("change-logs-1-double-check")
+                        val adapting = onNodeWithTag("change-logs-1-still-adapting-check")
+                        wrong.assertIsOff().performClick()
+                        adapting.assertIsOff().performClick()
+                        onNodeWithTag("change-logs-apply").performClick()
+
+                        chooser.queueOpenMultiple(listOf(log("second-ordinary", 15)))
+                        onNodeWithTag("tool-logs-import").performClick()
+                        finishScan()
+                        assertEquals(6, resolveToolLogs(car, tool, lib).logs.size)
+                        onNodeWithTag("tool-logs-change").performClick()
+                        wrong.assertIsOn()
+                        adapting.assertIsOn()
+                    }
+                } finally {
+                    koinApp.close()
+                }
+            }
         }
     }
 

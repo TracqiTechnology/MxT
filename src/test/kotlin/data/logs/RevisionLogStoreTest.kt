@@ -268,7 +268,8 @@ class RevisionLogStoreTest {
             val imported = assertIs<ImportResult.Imported>(repo.import(car, 0, listOf(source)).single())
             val originalSha = imported.log.sha256
             val originalAddedAt = imported.log.addedAt
-            repo.setChoice(car.id, "ldrpid", CarLogLibraryRepository.ToolLogChoice(0, setOf(imported.log.id)))
+            val picked = setOf(imported.log.id)
+            repo.setChoice(car.id, "ldrpid", CarLogLibraryRepository.ToolLogChoice(0, picked, autoImportedIds = picked))
 
             val moved = repo.moveToRevision(car, imported.log.id, 1)
             assertEquals("R1/${imported.log.name}", moved.id)
@@ -279,6 +280,18 @@ class RevisionLogStoreTest {
             assertEquals(0, repo.count(car.id, 0))
             assertEquals(1, repo.count(car.id, 1))
             assertEquals(setOf(moved.id), repo.getChoice(car.id, "ldrpid")?.ids)
+            assertEquals(setOf(moved.id), repo.getChoice(car.id, "ldrpid")?.autoImportedIds)
+
+            // A copy left by an interrupted move preserves an explicit pick that already names the destination.
+            val r0LogDir = project.revisionLogDir(car.id, 0).apply { mkdirs() }
+            moved.file.copyTo(File(r0LogDir, moved.name))
+            val duplicate = repo.list(car.id, 0).single()
+            repo.setChoice(car.id, "ldrpid", CarLogLibraryRepository.ToolLogChoice(
+                0, setOf(duplicate.id, moved.id), autoImportedIds = setOf(duplicate.id),
+            ))
+            assertEquals(moved.id, repo.moveToRevision(car, duplicate.id, 1).id)
+            assertEquals(setOf(moved.id), repo.getChoice(car.id, "ldrpid")?.ids)
+            assertEquals(emptySet<String>(), repo.getChoice(car.id, "ldrpid")?.autoImportedIds)
 
             // Rollback safety: block destination R0 log folder with a regular file; move back fails and leaves R1 intact.
             val r0Dir = project.revisionLogDir(car.id, 0)

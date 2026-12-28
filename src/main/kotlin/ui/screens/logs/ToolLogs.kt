@@ -189,6 +189,7 @@ class ToolLogs internal constructor(
     internal val definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
     internal val choiceKey: String = tool,
     internal val choiceRevision: Int = defaultRevision ?: RevisionLogStore.UNASSIGNED_REVISION,
+    internal val autoImportedIds: Set<String> = emptySet(),
 ) {
     fun reload() = onReload()
 
@@ -210,14 +211,14 @@ class ToolLogs internal constructor(
     val leftOutBadges: List<String>
         get() = buildList {
             if (otherPlatform.isNotEmpty()) add("${otherPlatform.size} on the wrong .ecu")
-            val adaptingCount = (stillAdapting - logs.mapTo(HashSet()) { it.id }).size
-            if (adaptingCount > 0) add("$adaptingCount still adapting")
             if (excludedRevisions.size == 1) {
                 add("${revLabel(excludedRevisions.single().number)} left out")
             } else if (excludedRevisions.size > 1) {
                 add("${excludedRevisions.size} revisions left out")
             }
-            for ((channel, count) in missingChannelCounts) {
+            val adaptingCount = (stillAdapting - logs.mapTo(HashSet()) { it.id }).size
+            if (adaptingCount > 0) add("$adaptingCount still adapting")
+            for ((channel, count) in missingChannelCounts.take((2 - size).coerceAtLeast(0))) {
                 add("$count without $channel")
             }
         }
@@ -444,9 +445,8 @@ fun resolveToolLogs(
     }
 
     val candidates = sameEcuByRev.toSortedMap().filterKeys { it in defaultRevisions }.values.flatten()
-    val defaultEligibleLogs = candidates.filterNot {
-        it.id in outsideDateRange || it.id in stillAdapting || it.id in otherPlatform
-    }
+    val autoExcluded = outsideDateRange + stillAdapting + otherPlatform.keys
+    val defaultEligibleLogs = candidates.filterNot { it.id in autoExcluded }
     // A single-log tool prefers the default revision within the eligible pool.
     val own = defaultEligibleLogs.filter { it.revision == default }
     val defaultLogs = if (!tool.single) {
@@ -456,7 +456,10 @@ fun resolveToolLogs(
     }
     val defaultPickedIds = defaultLogs.map { it.id }.toSet()
 
-    val selected = if (choice != null) toolLogs.filter { it.id in choice.ids } else defaultLogs
+    val selected = if (choice != null) {
+        val included = choice.ids - (choice.autoImportedIds intersect autoExcluded)
+        toolLogs.filter { it.id in included }
+    } else defaultLogs
     val selectedIds = selected.mapTo(HashSet()) { it.id }
 
     // A single-log tool reads one log whatever the scope, and before the analysis is in nothing is left out yet.
@@ -464,8 +467,12 @@ fun resolveToolLogs(
     val excludedRevisions: List<ExcludedRevision> = if (pooled && !tool.single && (choice != null || snapshot.ready)) {
         sameEcuByRev.entries
             .filter { (rev, list) ->
-                rev != RevisionLogStore.UNASSIGNED_REVISION && list.any { it.id !in outsideDateRange && it.id !in stillAdapting && it.id !in otherPlatform } &&
-                    list.none { it.id in selectedIds }
+                val reason = autoExclusionReasons[rev] ?: ExclusionReason.LEFT_OUT
+                rev != RevisionLogStore.UNASSIGNED_REVISION && list.none { it.id in selectedIds } && list.any { log ->
+                    log.id !in outsideDateRange &&
+                        (reason != ExclusionReason.LEFT_OUT || log.id !in stillAdapting) &&
+                        (reason == ExclusionReason.FUEL_DIFFERS || log.id !in otherPlatform)
+                }
             }
             .sortedByDescending { it.key }
             .map { (rev, _) -> ExcludedRevision(rev, autoExclusionReasons[rev] ?: ExclusionReason.LEFT_OUT) }
@@ -544,6 +551,7 @@ fun resolveToolLogs(
         definitionPlatforms = definitionPlatforms,
         choiceKey = tool.choiceKey,
         choiceRevision = choiceRevision,
+        autoImportedIds = choice?.autoImportedIds.orEmpty(),
     )
 }
 
@@ -660,7 +668,7 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
                 )
             }
 
-            logs.leftOutBadges.take(2).forEachIndexed { idx, badge ->
+            logs.leftOutBadges.forEachIndexed { idx, badge ->
                 val warnInteraction = remember { MutableInteractionSource() }
                 val warnHovered by warnInteraction.collectIsHoveredAsState()
                 val warnFocused by warnInteraction.collectIsFocusedAsState()
@@ -737,9 +745,8 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
 }
 
 /**
- * Imports [files] into R[revision] and, when the user had picked logs by hand on a tool that reads several, adds the
- * new ones to the pick, except other-ECU logs (the default set leaves those out too). A single-log tool's pick is left
- * as it is: a second id would leave the tool reading none.
+ * Imports [files] into R[revision]. In a custom selection, same-ECU imports follow the page's per-log exclusions as
+ * they are analysed. A single-log tool keeps its pick because a second id would leave it reading none.
  */
 internal fun importInto(
     logs: ToolLogs,
@@ -750,13 +757,21 @@ internal fun importInto(
     val results = logLibrary.import(logs.car, revision, files)
     val choice = logLibrary.getChoice(logs.car.id, logs.choiceKey)?.takeIf { it.defaultRevision == logs.choiceRevision }
     if (choice != null && !logs.single) {
-        val added = results.filterIsInstance<ImportResult.Imported>()
-            .filterNot { LogVerdicts.otherEcu(logs.car, it.log.facts) }
-            .map { it.log.id }
-        logLibrary.setChoice(logs.car.id, logs.choiceKey, choice.copy(ids = choice.ids + added))
+        val added = results.importedFor(logs.car)
+        if (added.isNotEmpty()) {
+            logLibrary.setChoice(
+                logs.car.id,
+                logs.choiceKey,
+                choice.copy(ids = choice.ids + added, autoImportedIds = choice.autoImportedIds + added),
+            )
+        }
     }
     return results
 }
+
+private fun List<ImportResult>.importedFor(car: Car): List<String> = filterIsInstance<ImportResult.Imported>()
+    .filterNot { LogVerdicts.otherEcu(car, it.log.facts) }
+    .map { it.log.id }
 
 @Composable
 internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
@@ -780,10 +795,13 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
     }
     // What the tool reads now, which grows while revisions are still being read, with the user's own ticks over it.
     val current = preview.logs.map { it.id }.toSet()
+    var importedHere by remember { mutableStateOf(emptySet<String>()) }
     var ticks by remember { mutableStateOf(emptyMap<String, Boolean>()) }
     val ticked = ticks.filterValues { it }.keys
+    val eligibleImports = importedHere - preview.otherPlatform.keys - preview.stillAdapting - preview.outsideRange
+    val withImports = current + eligibleImports
     // A single-log tool's pick replaces what it would read.
-    val picked = if (logs.single && ticks.isNotEmpty()) ticked else current.filter { ticks[it] != false }.toSet() + ticked
+    val picked = if (logs.single && ticks.isNotEmpty()) ticked else withImports.filter { ticks[it] != false }.toSet() + ticked
     fun pick(next: Set<String>) {
         ticks = ticks + (next - picked).associateWith { true } + (picked - next).associateWith { false }
     }
@@ -1127,11 +1145,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                     val results = logLibrary.import(car, rev.number, files)
                                     messages = results.map { it.summary(rev.number) }
                                     if (!logs.single) {
-                                        pick(
-                                            picked + results.filterIsInstance<ImportResult.Imported>()
-                                                .filterNot { LogVerdicts.otherEcu(car, it.log.facts) }
-                                                .map { it.log.id },
-                                        )
+                                        importedHere = importedHere + results.importedFor(car)
                                     }
                                 }
                             },
@@ -1198,19 +1212,23 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                 return@TqPrimaryButton
                             }
                         }
-                        if (picked != current) {
+                        val automaticImports = logs.autoImportedIds + importedHere
+                        val stillAutomatic = automaticImports - ticks.keys
+                        val manuallyPickedImport = ticked.any { it in automaticImports }
+                        val changedImports = stillAutomatic != logs.autoImportedIds
+                        if (picked != current || manuallyPickedImport || (logs.customised && changedImports)) {
                             val ownerDefaults = if (logs.tool == logs.choiceKey) preview.defaultPickedIds else {
                                 val owner = LogTool.entries.first { it.key == logs.choiceKey }
                                 val edited = if (dateChanged) car.copy(logRange = dateRange) else car
                                 resolveToolLogs(edited, owner, logLibrary, logs.definitionPlatforms).defaultPickedIds
                             }
-                            if (picked == ownerDefaults) {
+                            if (picked == ownerDefaults && stillAutomatic.isEmpty() && !manuallyPickedImport) {
                                 logLibrary.resetChoice(car.id, logs.choiceKey)
                             } else {
                                 logLibrary.setChoice(
                                     car.id,
                                     logs.choiceKey,
-                                    CarLogLibraryRepository.ToolLogChoice(logs.choiceRevision, picked),
+                                    CarLogLibraryRepository.ToolLogChoice(logs.choiceRevision, picked + stillAutomatic, stillAutomatic),
                                 )
                             }
                         }

@@ -59,7 +59,12 @@ interface CarLogLibraryRepository {
     fun defaultRevision(car: Car): Revision?
 
     // Per-session user log selection overrides (carId + toolKey)
-    data class ToolLogChoice(val defaultRevision: Int, val ids: Set<String>)
+    data class ToolLogChoice(
+        val defaultRevision: Int,
+        val ids: Set<String>,
+        /** IDs in [ids] added by import that still follow the page's per-log automatic exclusions. */
+        val autoImportedIds: Set<String> = emptySet(),
+    )
 
     fun getChoice(carId: String, toolKey: String): ToolLogChoice?
     fun setChoice(carId: String, toolKey: String, choice: ToolLogChoice)
