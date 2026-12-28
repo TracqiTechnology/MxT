@@ -234,7 +234,6 @@ private val DraftDefinitionMinWidth = 120.dp
 private val DraftDefinitionGap = 8.dp
 
 private class DraftDefinitionPlacement(hasBesideContent: Boolean) {
-    var separateLine by mutableStateOf(hasBesideContent)
     var besideWidthPx by mutableStateOf<Int?>(if (hasBesideContent) null else 0)
 
     fun minimumWidth(density: Density) = with(density) {
@@ -242,26 +241,6 @@ private class DraftDefinitionPlacement(hasBesideContent: Boolean) {
             DraftDefinitionMinWidth * fontScale + (if (width == 0) 0.dp else width.toDp() + DraftDefinitionGap)
         }
     }
-}
-
-/** The weighted slot is measured the same way even when the picker is on its own line. */
-@Composable
-private fun DraftDefinitionSlot(
-    modifier: Modifier,
-    placement: DraftDefinitionPlacement,
-    content: @Composable () -> Unit,
-) {
-    val minWidth = placement.minimumWidth(LocalDensity.current)
-    BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
-        val separateLine = minWidth == null || maxWidth < minWidth
-        SideEffect { placement.separateLine = separateLine }
-        if (!separateLine) content()
-    }
-}
-
-@Composable
-private fun DraftDefinitionLine(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) { content() }
 }
 
 @Composable
@@ -390,7 +369,7 @@ private fun DraftDefinitionControl(
 /** A bar narrower than this holds its controls only by wrapping the checksum sentence. */
 private val NARROW_BAR = 1000.dp
 
-/** The definition and the binary are for different platforms. Shown whole: [DraftDefinitionSlot] makes the room. */
+/** The definition and the binary are for different platforms. Shown whole: the picker takes a line of its own when it must. */
 @Composable
 private fun DraftPlatformMismatch(label: String) {
     Text(
@@ -855,6 +834,68 @@ private fun OpenDraftBar(
     }
 }
 
+/**
+ * The read-only bar's controls, on one line while they fit whole. The definition, then the actions, take lines of
+ * their own when they do not.
+ */
+@Composable
+private fun NoDraftControls(
+    leading: @Composable () -> Unit,
+    definition: (@Composable () -> Unit)?,
+    placement: DraftDefinitionPlacement,
+    actions: @Composable () -> Unit,
+) {
+    Layout(
+        contents = listOf<@Composable () -> Unit>(
+            leading,
+            { if (definition != null) DraftHairlineDivider() },
+            { if (definition != null) Box { definition() } },
+            actions,
+        ),
+        modifier = Modifier.fillMaxWidth().clipToBounds().padding(horizontal = MxtDimens.space3),
+    ) { (leadingSlot, dividerSlot, definitionSlot, actionsSlot), constraints ->
+        val width = constraints.maxWidth
+        val gap = DraftControlGap.roundToPx()
+        val verticalPadding = 2.dp.roundToPx()
+        val left = leadingSlot.single().measure(Constraints(maxWidth = width))
+        val trailing = actionsSlot.single().measure(Constraints(maxWidth = width))
+        val trailingRoom = if (trailing.width == 0) 0 else gap + trailing.width
+        val separateActions = left.width + trailingRoom > width
+
+        val divider = dividerSlot.singleOrNull()?.measure(Constraints())
+        val dividerRoom = divider?.let { gap + it.width } ?: 0
+        val definitionRoom =
+            (width - left.width - dividerRoom - gap - if (separateActions) 0 else trailingRoom).coerceAtLeast(0)
+        val definitionMinimum = placement.minimumWidth(this)?.roundToPx()
+        val separateDefinition = definitionMinimum == null || definitionRoom < definitionMinimum
+        val picker = definitionSlot.singleOrNull()?.measure(
+            if (separateDefinition) Constraints(maxWidth = width) else Constraints.fixedWidth(definitionRoom),
+        )
+
+        val controlsLineHeight = maxOf(
+            left.height,
+            if (separateDefinition) 0 else picker?.height ?: 0,
+            if (separateActions) 0 else trailing.height,
+        ) + 2 * verticalPadding
+        val definitionLineHeight =
+            if (separateDefinition && picker != null) picker.height + 2 * verticalPadding else 0
+        val actionsLineHeight = if (separateActions) trailing.height + 2 * verticalPadding else 0
+        val height = controlsLineHeight + definitionLineHeight + actionsLineHeight
+        layout(width, constraints.constrainHeight(height)) {
+            val center = controlsLineHeight / 2
+            left.placeRelative(0, center - left.height / 2)
+            if (!separateDefinition && picker != null) {
+                divider?.let { it.placeRelative(left.width + gap, center - it.height / 2) }
+                picker.placeRelative(left.width + dividerRoom + gap, center - picker.height / 2)
+            }
+            if (separateDefinition) picker?.placeRelative(0, controlsLineHeight + verticalPadding)
+            val actionsCenter =
+                if (separateActions) controlsLineHeight + definitionLineHeight + actionsLineHeight / 2 else center
+            trailing.placeRelative(width - trailing.width, actionsCenter - trailing.height / 2)
+        }
+    }
+}
+
 @Composable
 private fun NoDraftBar(
     car: DraftCar,
@@ -923,126 +964,127 @@ private fun NoDraftBar(
                     onBesideWidth = { placement.besideWidthPx = it },
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = stateLabel,
-                    style = TqTheme.typography.labelLarge.copy(fontSize = 11.sp),
-                    color = stateColor,
-                    maxLines = 1,
-                    modifier = Modifier.testTag("draft-bar-state"),
-                )
-
-                if (binaryLabel != null) {
-                    Text(
-                        text = binaryLabel,
-                        style = TqTheme.typography.monoNumbers.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
-                        color = tq.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 280.dp).testTag("draft-context-bin"),
-                    )
-                }
-
-                if (definitionLabel != null && !unreadable) {
-                    DraftHairlineDivider()
-                }
-
-                DraftDefinitionSlot(
-                    modifier = Modifier.weight(1f),
-                    placement = placement,
-                    content = definition,
-                )
-
-                if (markTarget != null) {
-                    DraftSecondaryAction(
-                        text = "Mark ${revLabel(markTarget)} flashed",
-                        tag = "draft-mark-flashed",
-                        enabled = !busy,
+            val fontScale = LocalDensity.current.fontScale
+            NoDraftControls(
+                leading = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DraftControlGap),
                     ) {
-                        if (busy) return@DraftSecondaryAction
-                        busy = true
-                        scope.launch {
-                            try {
-                                withContext(dispatchers.io + NonCancellable) {
-                                    draftRepo.markFlashed(car, markTarget)
-                                }
-                                failure = null
-                            } catch (e: DraftRefused) {
-                                failure = e.reason
-                            } catch (e: Exception) {
-                                failure = e.message ?: "Could not mark ${revLabel(markTarget)} flashed"
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    }
-                }
+                        Text(
+                            text = stateLabel,
+                            style = TqTheme.typography.labelLarge.copy(fontSize = 11.sp),
+                            color = stateColor,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("draft-bar-state"),
+                        )
 
-                when (state) {
-                    is DraftState.Open -> {
-                        DraftPrimaryAction(
-                            text = "Continue ${revLabel(state.draft.number)}",
-                            tag = "draft-continue",
-                            enabled = !busy,
-                        ) {
-                            if (busy) return@DraftPrimaryAction
-                            busy = true
-                            failure = null
-                            scope.launch {
-                                try {
-                                    withContext(dispatchers.io + NonCancellable) {
-                                        draftRepo.open(car)
+                        if (binaryLabel != null) {
+                            Text(
+                                text = binaryLabel,
+                                style = TqTheme.typography.monoNumbers.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
+                                color = tq.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 280.dp * fontScale).testTag("draft-context-bin"),
+                            )
+                        }
+                    }
+                },
+                definition = definition.takeIf { visibleDefinition != null },
+                placement = placement,
+                actions = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DraftControlGap),
+                    ) {
+                        if (markTarget != null) {
+                            DraftSecondaryAction(
+                                text = "Mark ${revLabel(markTarget)} flashed",
+                                tag = "draft-mark-flashed",
+                                enabled = !busy,
+                            ) {
+                                if (busy) return@DraftSecondaryAction
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        withContext(dispatchers.io + NonCancellable) {
+                                            draftRepo.markFlashed(car, markTarget)
+                                        }
+                                        failure = null
+                                    } catch (e: DraftRefused) {
+                                        failure = e.reason
+                                    } catch (e: Exception) {
+                                        failure = e.message ?: "Could not mark ${revLabel(markTarget)} flashed"
+                                    } finally {
+                                        busy = false
                                     }
-                                } catch (e: DraftRefused) {
-                                    failure = e.reason
-                                } catch (e: Exception) {
-                                    failure = e.message ?: "Could not open draft"
-                                } finally {
-                                    busy = false
+                                }
+                            }
+                        }
+
+                        when (state) {
+                            is DraftState.Open -> {
+                                DraftPrimaryAction(
+                                    text = "Continue ${revLabel(state.draft.number)}",
+                                    tag = "draft-continue",
+                                    enabled = !busy,
+                                ) {
+                                    if (busy) return@DraftPrimaryAction
+                                    busy = true
+                                    failure = null
+                                    scope.launch {
+                                        try {
+                                            withContext(dispatchers.io + NonCancellable) {
+                                                draftRepo.open(car)
+                                            }
+                                        } catch (e: DraftRefused) {
+                                            failure = e.reason
+                                        } catch (e: Exception) {
+                                            failure = e.message ?: "Could not open draft"
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
+                                }
+                            }
+                            DraftState.None, is DraftState.Lost -> if (base != null) {
+                                DraftPrimaryAction(
+                                    text = "Create draft from ${revLabel(base.number)}",
+                                    tag = "draft-create",
+                                    enabled = !busy,
+                                ) {
+                                    if (busy) return@DraftPrimaryAction
+                                    busy = true
+                                    failure = null
+                                    scope.launch {
+                                        try {
+                                            withContext(dispatchers.io + NonCancellable) {
+                                                draftRepo.create(car, base.number)
+                                            }
+                                        } catch (e: DraftRefused) {
+                                            failure = e.reason
+                                        } catch (e: Exception) {
+                                            failure = e.message ?: "Could not create draft"
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
+                                }
+                            }
+                            is DraftState.Unreadable -> {
+                                DraftSecondaryAction(
+                                    text = "Discard draft…",
+                                    tag = "draft-discard-lost",
+                                    enabled = !busy,
+                                ) {
+                                    showDiscardUnreadable = true
                                 }
                             }
                         }
                     }
-                    DraftState.None, is DraftState.Lost -> if (base != null) {
-                        DraftPrimaryAction(
-                            text = "Create draft from ${revLabel(base.number)}",
-                            tag = "draft-create",
-                            enabled = !busy,
-                        ) {
-                            if (busy) return@DraftPrimaryAction
-                            busy = true
-                            failure = null
-                            scope.launch {
-                                try {
-                                    withContext(dispatchers.io + NonCancellable) {
-                                        draftRepo.create(car, base.number)
-                                    }
-                                } catch (e: DraftRefused) {
-                                    failure = e.reason
-                                } catch (e: Exception) {
-                                    failure = e.message ?: "Could not create draft"
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        }
-                    }
-                    is DraftState.Unreadable -> {
-                        DraftSecondaryAction(
-                            text = "Discard draft…",
-                            tag = "draft-discard-lost",
-                            enabled = !busy,
-                        ) {
-                            showDiscardUnreadable = true
-                        }
-                    }
-                }
-            }
-            if (placement.separateLine && visibleDefinition != null) DraftDefinitionLine(definition)
+                },
+            )
             if (hint != null) {
                 val loud = failure != null || state is DraftState.Unreadable || state is DraftState.Lost
                 DraftMessage(hint, "draft-bar-reason", if (loud) tq.bad else tq.text2, failed = true)
