@@ -75,9 +75,9 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun kfmiopWriteButtonDisabledUntilTargetChanged() = runComposeUiTest {
+    fun kfmiopHasNoWriteButtonUntilTargetChanged() = runComposeUiTest {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
-        onNodeWithText("Write", substring = true).assertIsNotEnabled()
+        onNode(hasText("Write ", substring = true) and hasClickAction()).assertDoesNotExist()
     }
 
     @Test

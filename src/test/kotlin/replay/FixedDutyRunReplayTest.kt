@@ -30,14 +30,22 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import data.logs.ImportResult
 import data.model.EcuPlatform
+import data.project.CarContext
 import data.project.draft.Draft
 import data.project.draft.DraftCar
 import data.project.draft.WriteTarget
 import di.rememberLdrpidViewModel
+import di.MxTKoin
 import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import domain.port.BinWriteOutcome
 import domain.port.CarLogLibraryRepository.ToolLogChoice
+import domain.session.CarCardState
+import domain.session.CarFlow
+import domain.session.CarFlowService
+import domain.session.FlowStop
+import domain.session.StepStatus
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.BOOST_CONTROL
 import support.TestCarFixture
 import support.runReplayUiTest
 import ui.components.LocalFileChooser
@@ -105,6 +113,11 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             val parent = fixture.store.revisionBin(car.car.id, 1)
             assertNull(fixture.drafts.draftOf(car.car))
             val inherited = parent.readBytes()
+            val measured = FlowStop(BOOST_CONTROL, "Measured")
+            val beforeScan = fixture.binWriter.commitCount.value
+            assertEquals(StepStatus.READY, scanCar(fixture).stops[measured])
+            assertEquals(beforeScan, fixture.binWriter.commitCount.value)
+            assertContentEquals(inherited, parent.readBytes())
             // The baseline's 550 hPa at the one measured duty predicts 550 hPa at the next duty.
             // 550 over ambient - 100 over ambient + 150 margin = 600 hPa = 0x3c.
             try {
@@ -141,6 +154,9 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             assertEquals(1, nextDraft.parent)
             assertContentEquals(inherited, parent.readBytes())
             assertDoseAndCut(inherited, nextDraft.binFile.readBytes(), dutyWord = 2000, cutMinimum = 60)
+            val held = scanCar(fixture)
+            assertEquals(StepStatus.DONE, held.stops[measured])
+            assertEquals(CarCardState.FixedDutyRun(2, 10), held.card)
             onNodeWithText("10 % run").assertIsDisplayed()
             finishAndImport(2, "Ten percent run")
             val runParent = fixture.store.revisionBin(car.car.id, 2)
@@ -377,6 +393,19 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
         xdfReady = { definitions -> definitions.any { it.tableName == "KFLDRL" } },
         mapsReady = { tables -> tables.any { it.first.tableName == "KFLDRL" } }
     )
+
+    private fun ComposeUiTest.scanCar(fixture: TestCarFixture): CarFlow {
+        val context = CarContext.forCar(requireNotNull(fixture.openCar))
+        val (scope, _) = MxTKoin.openCarScope(fixture.koin, context)
+        return try {
+            val scanner = scope.get<CarFlowService>()
+            scanner.start()
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { scanner.state.value.settled }
+            scanner.state.value
+        } finally {
+            scope.close()
+        }
+    }
 
     private fun log(tune: LoadedTune, name: String, duty: Double, absolute: Int): File =
         File(tune.fixture.root, name).apply {

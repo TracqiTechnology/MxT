@@ -7,7 +7,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -408,7 +407,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
 
             // Idempotency: after the write nothing differs, so there is nothing to write a second time (no compounding)
             awaitTag("fuel-trim-no-cells", 120_000L) { it == "Nothing to write" }
-            onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+            onNode(fuelTrimWriteButton()).assertDoesNotExist()
             assertContentEquals(afterFirst, r1.readBytes(), "Second bulk apply must be byte-identical (no compounding)")
             assertContentEquals(stockBytes, r0.readBytes(), "R0.bin must stay completely untouched")
         }

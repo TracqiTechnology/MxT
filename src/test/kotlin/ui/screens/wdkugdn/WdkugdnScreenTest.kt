@@ -3,7 +3,6 @@ package ui.screens.wdkugdn
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -53,12 +52,12 @@ class WdkugdnScreenTest {
             waitForIdle()
             assertTrue(shows("alphan-kfmsnwdk-root"))
             assertTrue(onAllNodes(hasText("Read-only — no KFMSNWDK / KFWDKMSN calculator")).fetchSemanticsNodes().isNotEmpty())
-            onNode(hasText("Write KFMSNWDK + KFWDKMSN to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KFMSNWDK + KFWDKMSN to Rev. 1") and hasClickAction()).assertDoesNotExist()
 
             onNodeWithTag("alphan-view-kfwdkmsn").performClick()
             waitForIdle()
             assertTrue(shows("alphan-kfwdkmsn-root"))
-            onNode(hasText("Write KFMSNWDK + KFWDKMSN to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KFMSNWDK + KFWDKMSN to Rev. 1") and hasClickAction()).assertDoesNotExist()
             assertTrue(writer.writtenSingles.isEmpty() && writer.writtenBatches.isEmpty())
         }
 
@@ -102,7 +101,7 @@ class WdkugdnScreenTest {
         val file = vm.uiState.value.wdkugdnPair!!.second
         vm.editWdkugdn(Map3d(file.xAxis, file.yAxis, file.zAxis))
         waitForIdle()
-        onNode(hasText("Write WDKUGDN to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+        onNode(hasText("Write WDKUGDN to Rev. 1") and hasClickAction()).assertDoesNotExist()
     }
 
     /** #312: until the logs are in, the cam angles are not the car's. */
@@ -115,7 +114,8 @@ class WdkugdnScreenTest {
             vm.onToolLogsChanged("sig", listOf(File(tmp, "pull.csv")), "1 log", hasLogs = true)
             dispatcher.scheduler.advanceUntilIdle()
             waitForIdle()
-            onNode(write).assertIsNotEnabled()
+            onNodeWithTag("wdkugdn-logs-loading").assertExists()
+            onNode(write).assertDoesNotExist()
 
             gate.complete(Unit)
             dispatcher.scheduler.advanceUntilIdle()

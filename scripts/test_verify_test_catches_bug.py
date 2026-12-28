@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _path = Path(__file__).resolve().parent / "verify-test-catches-bug"
 _loader = importlib.machinery.SourceFileLoader("vtcb", str(_path))
@@ -30,6 +31,47 @@ class ProductionPaths(unittest.TestCase):
                 self.assertFalse(vtcb.is_production(root + "src/test/kotlin/TargetTest.kt"))
                 self.assertFalse(vtcb.is_production(root + "build.gradle.kts"))
         self.assertFalse(vtcb.is_production("tools/src/main/example.kt"))
+
+
+    def test_restores_source_when_production_moves_between_modules(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            old = Path("src/main/kotlin/Calculation.kt")
+            new = Path("core/src/main/kotlin/Calculation.kt")
+            test = Path("src/test/kotlin/MoveTest.kt")
+
+            def git(*args):
+                return vtcb.git(*args, cwd=repo).strip()
+
+            git("init", "-q")
+            git("config", "user.name", "Verifier Test")
+            git("config", "user.email", "verifier@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            git("config", "diff.renames", "true")
+            (repo / old).parent.mkdir(parents=True)
+            (repo / old).write_text("fun calculate() = 1\n")
+            git("add", str(old))
+            git("commit", "-qm", "Before move")
+            base = git("rev-parse", "HEAD")
+            (repo / new).parent.mkdir(parents=True)
+            git("mv", str(old), str(new))
+            (repo / test).parent.mkdir(parents=True)
+            (repo / test).write_text("class MoveTest {\n    @Test\n    fun keepsCalculation() {}\n}\n")
+            git("add", str(test))
+            git("commit", "-qm", "Move calculation")
+
+            def run_tests(worktree, tests, label, *args, **kwargs):
+                source, absent = (old, new) if label == "without-fix" else (new, old)
+                self.assertTrue((worktree / source).is_file(), f"{label} must contain {source}")
+                self.assertFalse((worktree / absent).exists(), f"{label} must omit {absent}")
+                return vtcb.Run(results={item.key: "Passed" for item in tests})
+
+            with mock.patch.object(vtcb.Path, "cwd", return_value=repo), mock.patch.object(
+                vtcb, "run_tests", side_effect=run_tests
+            ), mock.patch.object(sys, "argv", [
+                "verify-test-catches-bug", "--base", base, "--expect-unchanged", "MoveTest#keepsCalculation"
+            ]):
+                self.assertEqual(2, vtcb.main())
 
 
 def tests_in(path, source):

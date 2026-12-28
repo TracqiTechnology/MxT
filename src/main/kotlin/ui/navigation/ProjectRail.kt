@@ -68,6 +68,7 @@ fun ProjectRail(
     modifier: Modifier = Modifier,
 ) {
     val c = projectColors()
+    val flow = LocalCarFlow.current
     val projectRepo = rememberAppProjectRepository()
     val calRepo = rememberCalibrationRepository()
     val recordingCoordinator = rememberRecordingCoordinator()
@@ -155,11 +156,6 @@ fun ProjectRail(
                             )
                         }
                         val workflow = EcuModules.forPlatform(car.family).workflow
-                        val writtenQuietSteps = rememberWrittenQuietSteps(
-                            workflow = workflow,
-                            definitions = calState.allTableDefinitions,
-                            readCommit = calState.readCommit,
-                        )
                         val visibleItems = CarRailItem.entries.filter { item ->
                             when {
                                 item.calibrationGroup != null -> workflow.offersGroup(item.calibrationGroup, calState.tables)
@@ -172,12 +168,8 @@ fun ProjectRail(
                                 item.calibrationGroup != null || item == CarRailItem.SIMULATE -> isConfigured
                                 else -> true
                             }
-                            val writtenQuietGroup = item.calibrationGroup?.let { grp ->
-                                val groupSteps = workflow.calibrationGroups.firstOrNull { it.id == grp }?.steps.orEmpty()
-                                groupSteps.isNotEmpty() &&
-                                    groupSteps.all { step -> workflow.settingsPages.any { it.step == step && it.quiet } } &&
-                                    groupSteps.any { it in writtenQuietSteps }
-                            } == true
+                            val dot = item.calibrationGroup?.let { flow.status(workflow.offeredSteps(it, calState.tables)).toDot() }
+                                ?: TqStepStatus.NONE
                             NavRailSubItem(
                                 item.label,
                                 selected = (screen as? AppScreen.Car)?.section?.railItem == item,
@@ -186,11 +178,9 @@ fun ProjectRail(
                                     if (group != null) navState.openGroup(group)
                                     else navState.openCarSection(item.section())
                                 },
-                                modifier = Modifier.testTag("rail-sub-${item.label}"),
+                                modifier = Modifier.testTag("rail-sub-${item.label}").stepStatusSemantics(dot),
+                                trailing = if (dot == TqStepStatus.NONE) null else ({ StepStatusDot(dot) }),
                                 enabled = enabled,
-                                trailing = if (writtenQuietGroup) {
-                                    { StatusDot(StatusKind.Ok, size = 6.dp, modifier = Modifier.testTag("rail-dot-${item.label}")) }
-                                } else null,
                             )
                         }
                     }

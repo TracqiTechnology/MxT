@@ -121,8 +121,14 @@ fun SignalChainScreen(viewModel: SignalChainViewModel? = null) {
         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp).testTag("signalchain-screen"),
         band = {
             // After a write the pages read their logs again and offer no step for a while: what it said stays.
-            if (band.steps.isNotEmpty() || band.outcome != null || band.refusal != null) {
-                ChainWriteBand(band, writeTarget, otherLogs, onTick = vm::tick, onWrite = { vm.requestWrite(writeTarget) })
+            if (band.steps.isNotEmpty() || band.outcome != null || band.refusal != null ||
+                ui.navigation.LocalCarFlow.current.closing != null
+            ) {
+                ChainWriteBand(
+                    band, writeTarget, otherLogs,
+                    pending = band.names.isEmpty() && (state.analysing || toolLogs?.readingFiles == true),
+                    onTick = vm::tick, onWrite = { vm.requestWrite(writeTarget) },
+                )
             }
         },
     ) {
@@ -439,6 +445,7 @@ private fun ChainWriteBand(
     band: ChainBandState,
     target: WriteTarget,
     otherLogs: Map<ChainStep, String>,
+    pending: Boolean,
     onTick: (ChainStep, Boolean) -> Unit,
     onWrite: () -> Unit,
 ) {
@@ -455,6 +462,8 @@ private fun ChainWriteBand(
         target = target,
         onWrite = onWrite,
         enabled = names.isNotEmpty(),
+        pending = pending,
+        writeRefused = names.isEmpty() && band.refusal != null,
         status = status,
         modifier = Modifier.testTag("sc-write-band"),
         controls = {

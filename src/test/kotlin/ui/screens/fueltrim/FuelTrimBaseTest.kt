@@ -1,5 +1,7 @@
 package ui.screens.fueltrim
 
+import domain.session.FuelTrimBase
+
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs

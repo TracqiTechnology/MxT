@@ -15,13 +15,12 @@ import kotlin.test.assertTrue
  * Verifies:
  *  - Profile application resolves both KFLDRL and KFLDIMX calibration slots
  *  - Screen renders without "not in this definition" when both maps are set
- *  - The one write button for KFLDRL and KFLDIMX is present
+ *  - The shared KFLDRL and KFLDIMX band has an empty action slot without a measured result
  *  - Unconfigured state says which map is not in the definition
  *
  * Note: LDRPID's canWrite requires nonLinearMap/linearMap to be computed from log data.
- * Without loading log data, the maps default from the BIN file, so write buttons may
- * not be fully enabled until a log is loaded. The configured-state tests still validate
- * the profile resolves and the UI renders correctly.
+ * These tests check that the configured maps and measured diagnostics render, including where
+ * the data does not supply a writable batch.
  */
 @OptIn(ExperimentalTestApi::class)
 class Med17LdrpidScreenTest : Med17ScreenTestBase() {
@@ -48,7 +47,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun ldrpidScreenShowsOneWriteButtonForBothMaps() = runComposeUiTest {
+    fun ldrpidScreenShowsOneBandWithNoWriteForUnmeasuredMaps() = runComposeUiTest {
         setFixtureContent {
             ui.screens.ldrpid.LdrpidScreen()
         }
@@ -58,7 +57,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
         }
         onNodeWithTag("ldrpid-use-these-logs").performClick()
         onNodeWithText("KFLDRL · KFLDIMX").assertExists()
-        onNodeWithText("Write 2 maps to Rev. 1").assertExists()
+        onNodeWithText("Write 2 maps to Rev. 1").assertDoesNotExist()
     }
 
     @Test
@@ -71,7 +70,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             onAllNodesWithTag("ldrpid-use-these-logs").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag("ldrpid-use-these-logs").performClick()
-        onNodeWithText("Write 2 maps to Rev. 1").assertIsNotEnabled()
+        onNodeWithText("Write 2 maps to Rev. 1").assertDoesNotExist()
         onAllNodesWithText("Are you sure you want to write", substring = true).assertCountEquals(0)
     }
 
@@ -159,7 +158,8 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
                 onNodeWithTag("ldrpid-nonlinear-cell-$row-$col")
                     .assertTextEquals("14.5")
                 onNodeWithTag("ldrpid-use-these-logs").performClick()
-                onNodeWithText("Write 2 maps to Rev. 1").assertIsEnabled()
+                // This single measured cell supplies diagnostics but no writable map.
+                onNodeWithText("Write 2 maps to Rev. 1").assertDoesNotExist()
 
                 onNodeWithText("Tracking").performClick()
                 waitForIdle()

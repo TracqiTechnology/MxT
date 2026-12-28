@@ -899,7 +899,11 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
         app(FakeFileChooser(), window = WINDOW) {
             awaitMapParsed { it.any { (d, _) -> d.tableName == "KFLMIOP" || d.tableName.contains("Opt eng tq") } }
             openStep(CalibrationStepId.INJECTORS)
-            onNode(hasText("Write KRKATE_PFI to Rev. 3") and hasClickAction()).assertIsEnabled()
+            val write = onNode(hasText("Write KRKATE_PFI to Rev. 3") and hasClickAction())
+            write.assertDoesNotExist()
+            typeInjectorField("med17-injector-flow", "1900")
+            write.assertIsEnabled()
+            assertContentEquals(r2FinishedBytes, persistedR2.readBytes(), "Preparing the Rev. 3 write cannot change Rev. 2")
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             assertEquals(listOf("5200", "5200"), analyzedPressures(), "900 HP 5200/5200 mbar KFLMIOP survives restart")
         }

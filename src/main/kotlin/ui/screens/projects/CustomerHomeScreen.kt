@@ -19,7 +19,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,11 +31,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import data.project.Car
+import data.project.draft.DraftCar
+import data.project.draft.DraftState
 import data.project.isUnfiled
 import data.project.revLabel
 import di.rememberAppProjectRepository
+import di.rememberCarLogLibrary
+import di.rememberDispatcherProvider
+import di.rememberDraftRepository
 import di.rememberRecordingCoordinator
 import domain.port.RecordingCoordinator
+import domain.session.CarCardMetadata
+import domain.session.CarCardState
+import domain.session.CarFlow
+import domain.session.currentCard
+import domain.session.currentFlow
+import kotlinx.coroutines.withContext
 import ui.components.LocalFileChooser
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
@@ -70,7 +83,7 @@ internal fun metaLine(car: Car): String {
 }
 
 @Composable
-fun CustomerHomeScreen(navState: NavigationState) {
+fun CustomerHomeScreen(navState: NavigationState, scans: Map<String, CarFlow> = emptyMap()) {
     val c = projectColors()
     val projectRepo = rememberAppProjectRepository()
     val recordingCoordinator = rememberRecordingCoordinator()
@@ -139,6 +152,7 @@ fun CustomerHomeScreen(navState: NavigationState) {
                 )
                 CarGrid(
                     cars.filter { it.family == family },
+                    scans = scans,
                     onFile = if (unfiled) ({ car -> filing = car }) else null,
                     onDelete = if (unfiled) ({ car -> deleting = car }) else null,
                 ) { car ->
@@ -202,6 +216,7 @@ fun CustomerHomeScreen(navState: NavigationState) {
 @Composable
 private fun CarGrid(
     cars: List<Car>,
+    scans: Map<String, CarFlow>,
     onFile: ((Car) -> Unit)? = null,
     onDelete: ((Car) -> Unit)? = null,
     onOpen: (Car) -> Unit,
@@ -215,6 +230,7 @@ private fun CarGrid(
                     row.forEach { car ->
                         CarCard(
                             car = car,
+                            flow = scans.currentFlow(car),
                             modifier = Modifier.weight(1f),
                             onFile = onFile?.let { f -> { f(car) } },
                             onDelete = onDelete?.let { d -> { d(car) } },
@@ -229,11 +245,59 @@ private fun CarGrid(
 }
 
 @Composable
-private fun CarCard(car: Car, modifier: Modifier, onFile: (() -> Unit)?, onDelete: (() -> Unit)?, onClick: () -> Unit) {
+private fun rememberCardMetadata(car: Car): CarCardMetadata? {
+    val projects = rememberAppProjectRepository()
+    val drafts = rememberDraftRepository()
+    val library = rememberCarLogLibrary()
+    val dispatchers = rememberDispatcherProvider()
+    val draftVersion by drafts.version.collectAsState()
+    val logVersion by library.changes.collectAsState()
+    return key(car, draftVersion, logVersion) {
+        produceState<CarCardMetadata?>(null, projects, drafts, library) {
+            value = withContext(dispatchers.io) {
+                val draft = drafts.stateOf(DraftCar(car.id, projects.carDir(car.id)))
+                CarCardMetadata.read(car, draft, library.listCarCached(car))
+            }
+        }.value
+    }
+}
+
+internal data class CarCardSubtitle(val label: String, val dot: StatusKind)
+
+internal fun carCardSubtitle(car: Car, state: CarCardState?, metadata: CarCardMetadata?): CarCardSubtitle {
+    fun warning(label: String) = CarCardSubtitle(label, StatusKind.Warn)
+    fun waiting(revision: Int) = warning("Waiting for logs · ${revLabel(revision)}")
+
+    return when (state) {
+        is CarCardState.WaitingForLogs -> waiting(state.revision)
+        is CarCardState.FixedDutyRun -> warning("${revLabel(state.revision)} · ${state.percent} % run to finish")
+        is CarCardState.OscillationRun -> warning("${revLabel(state.revision)} · oscillation run to finish")
+        is CarCardState.ToWrite -> warning("${state.count} to write")
+        is CarCardState.ChangesToFinish -> {
+            val count = if (state.count == 1) "1 change" else "${state.count} changes"
+            warning("${revLabel(state.revision)} · $count to finish")
+        }
+        CarCardState.UpToDate -> CarCardSubtitle("Up to date", StatusKind.Ok)
+        null -> {
+            val setup = nextStep(car)
+            val draft = (metadata?.draft as? DraftState.Open)?.draft
+            val waitingRevision = metadata?.waitingRevision
+            when {
+                setup != "Ready to calibrate" -> warning(setup)
+                draft != null -> warning("${revLabel(draft.number)} to finish")
+                waitingRevision != null -> waiting(waitingRevision)
+                else -> CarCardSubtitle(setup, StatusKind.Ok)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CarCard(car: Car, flow: CarFlow?, modifier: Modifier, onFile: (() -> Unit)?, onDelete: (() -> Unit)?, onClick: () -> Unit) {
     val c = projectColors()
     val tq = TqTheme.colors
-    val step = nextStep(car)
-    val dotKind = if (step == "Ready to calibrate") StatusKind.Ok else StatusKind.Warn
+    val metadata = rememberCardMetadata(car)
+    val subtitle = carCardSubtitle(car, flow?.currentCard(metadata), metadata)
     Plate(
         modifier = modifier.testTag("car-card-${car.id}"),
         onClick = onClick,
@@ -245,9 +309,9 @@ private fun CarCard(car: Car, modifier: Modifier, onFile: (() -> Unit)?, onDelet
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("car-card-name-${car.id}"),
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusDot(dotKind)
+                StatusDot(subtitle.dot)
                 Text(
-                    step, style = ProjectType.body(), color = c.text,
+                    subtitle.label, style = ProjectType.body(), color = c.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("car-card-next-${car.id}"),
                 )
             }

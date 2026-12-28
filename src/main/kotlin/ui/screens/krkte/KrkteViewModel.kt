@@ -219,6 +219,12 @@ class KrkteViewModel(
         }
     }
 
+    fun hasChangeToWrite(state: KrkteUiState): Boolean {
+        if (!state.canWrite) return false
+        val definition = state.krkteMapPair?.first ?: return false
+        return session.binWriter.storedValue(definition.zAxis, state.valueToWrite) != state.binValue
+    }
+
     // ── Field Mutations ───────────────────────────────────────────────────
 
     fun updateDisplacement(value: String) {

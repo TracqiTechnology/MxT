@@ -14,6 +14,8 @@ import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.KfvpdksdLogOutcome
 import domain.session.CarSession
+import domain.session.calculateThrottleHandoff
+import domain.session.changesStoredCells
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -68,6 +70,7 @@ data class KfvpdksdUiState(
     /** The empty state holds logs with no base-boost run, which the tuner may calculate from anyway. */
     val canUseBoostedLogs: Boolean = false,
     val isLoading: Boolean = false,
+    val binReading: Boolean = false,
     val loadProgress: Float = 0f,
     val logFilePath: String = "No Directory Selected",
     val problem: String? = null,
@@ -425,17 +428,10 @@ class KfvpdksdViewModel(
         } else null
 
         val kfvpdksdResult = if (achievedRatio != null && rescaledPressureRatio != null && kfvpdksdPair != null) {
-            val (definition, kfvpdksdMap) = kfvpdksdPair
-            val suggestion = Kfvpdksd.generate(
-                achievedRatio,
-                kfvpdksdMap.yAxis,
-                rescaledPressureRatio,
-                throttled = session.binWriter.decodeRaw(definition.zAxis, Kfvpdksd.throttledCounts(effectivePspvdkug).toLong()),
-                open = session.binWriter.decodeRaw(definition.zAxis, Kfvpdksd.OPEN_COUNTS.toLong()),
-                smoothTransitionCells = if (smoothRamp) 2 else 0
+            calculateThrottleHandoff(
+                kfvpdksdPair, achievedRatio, rescaledPressureRatio, unsampledRows,
+                effectivePspvdkug, smoothRamp, session.binWriter,
             )
-            // Nothing is invented for an rpm the logs never reached at full throttle
-            Kfvpdksd.keepCurrentRows(definition, kfvpdksdMap, rescaledPressureRatio, suggestion, unsampledRows)
         } else null
 
         val autoOutputMap = if (kfvpdksdResult != null && rescaledPressureRatio != null && inputKfvpdksd != null) {
@@ -453,15 +449,13 @@ class KfvpdksdViewModel(
 
         // Resolve shared-axis sibling (e.g. KFVPDKSE on ME7) for the sibling pill & preview
         val siblingPair = kfvpdksdPair?.let { findSiblingPair(it.first, cal.tables) }
-        val siblingPreviewMap = if (siblingPair != null && effectiveOutputMap != null && kfvpdksdResult != null) {
+        val siblingWriteMap = if (siblingPair != null && effectiveOutputMap != null && kfvpdksdResult != null) {
             SharedAxisBatch.build(
                 primary = kfvpdksdPair.first to effectiveOutputMap,
                 siblings = listOf(siblingPair),
                 currentPrimary = kfvpdksdPair.second,
-            ).getOrNull(1)?.second ?: siblingPair.second
-        } else {
-            siblingPair?.second
-        }
+            ).getOrNull(1)?.second
+        } else null
 
         // #294: catch any encoding/range/overlap refusal BEFORE the Write button (never clamping, W5)
         val writerRefusalReason = if (
@@ -508,7 +502,11 @@ class KfvpdksdViewModel(
             kfvpdksdResult == null || effectiveOutputMap == null -> "No suggestion calculated."
             else -> null
         }
-        val canWrite = writeBlockedReason == null
+        val binReading = cal.isReading || cal.isRereadPending
+        val canWrite = !binReading && writeBlockedReason == null && kfvpdksdPair != null && effectiveOutputMap != null &&
+            (changesStoredCells(session.binWriter, kfvpdksdPair.first, kfvpdksdPair.second, effectiveOutputMap) ||
+                (siblingPair != null && siblingWriteMap != null &&
+                    changesStoredCells(session.binWriter, siblingPair.first, siblingPair.second, siblingWriteMap)))
 
         _uiState.update { prev ->
             prev.copy(
@@ -518,7 +516,7 @@ class KfvpdksdViewModel(
                 tableDefinitions = cal.tableDefinitions,
                 kfvpdksdPair = kfvpdksdPair,
                 siblingPair = siblingPair,
-                siblingPreviewMap = siblingPreviewMap,
+                siblingPreviewMap = siblingWriteMap ?: siblingPair?.second,
                 maxPressure = maxPressure,
                 boostChartPoints = boostChartPoints,
                 kfvpdksdResult = kfvpdksdResult,
@@ -529,6 +527,7 @@ class KfvpdksdViewModel(
                 needsBaseBoostRun = needsBaseBoostRun,
                 canUseBoostedLogs = needsBaseBoostRun && log != null,
                 isLoading = isLoading,
+                binReading = binReading,
                 loadProgress = loadProgress,
                 logFilePath = logFilePath,
                 problem = problem,

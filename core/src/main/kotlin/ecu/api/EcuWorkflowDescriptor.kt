@@ -159,6 +159,9 @@ interface EcuWorkflowDescriptor {
     /** Ordered list of Calibration groups visible in the rail for this ECU family. */
     val calibrationGroups: List<CalibrationGroup>
 
+    /** Steps or individual views that show completed writes, but never request one. Empty views means the whole step. */
+    val quietStops: Map<CalibrationStepId, Set<String>> get() = emptyMap()
+
     /** The settings pages of this family, in rail order. One list drives each page, Setup's rows and the draft entry. */
     val settingsPages: List<SettingsPage> get() = emptyList()
 

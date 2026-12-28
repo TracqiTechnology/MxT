@@ -1,12 +1,6 @@
 package ui.navigation
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import data.parser.xdf.TableDefinition
-import di.rememberBinWriteGateway
-import di.rememberDraftRepository
 import domain.math.map.Map3d
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
@@ -91,35 +85,4 @@ internal fun matchesPillLabel(pillLabel: String, view: String): Boolean {
     val trimmed = view.trim()
     if (pillLabel.equals(trimmed, ignoreCase = true)) return true
     return pillLabel.split(" / ").any { it.trim().equals(trimmed, ignoreCase = true) }
-}
-
-/**
- * Quiet settings pages whose constants currently differ between the open draft and its parent
- * revision, derived from [domain.port.DraftRepository.changedMaps]. Clears automatically on
- * draft discard, finish, or revert to parent bytes.
- */
-@Composable
-internal fun rememberWrittenQuietSteps(
-    workflow: EcuWorkflowDescriptor,
-    definitions: List<TableDefinition>,
-    readCommit: Long,
-): Set<CalibrationStepId> {
-    val draftRepo = rememberDraftRepository()
-    val binWriter = rememberBinWriteGateway()
-    val draftCar by draftRepo.car.collectAsState()
-    val draftVersion by draftRepo.version.collectAsState()
-    val commitCount by binWriter.commitCount.collectAsState()
-    val quietPages = remember(workflow) { workflow.settingsPages.filter { it.quiet } }
-    if (quietPages.isEmpty() || definitions.isEmpty()) return emptySet()
-    val currentCar = draftCar ?: return emptySet()
-    val changed = remember(currentCar, draftVersion, commitCount, readCommit, definitions) {
-        draftRepo.changedMaps(currentCar, definitions).orEmpty()
-    }
-    if (changed.isEmpty()) return emptySet()
-    return remember(quietPages, changed) {
-        quietPages.filter { page ->
-            val prefix = "${page.title}: "
-            changed.any { it.startsWith(prefix) }
-        }.mapTo(HashSet()) { it.step }
-    }
 }

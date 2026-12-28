@@ -268,6 +268,8 @@ fun TorqueTimingScreen(
             TorqueTimingWriteBand(
                 state = state,
                 writeTarget = writeTarget,
+                knockPending = knockLogs?.readingFiles == true || (knockLogs?.files.orEmpty().isNotEmpty() &&
+                    state.kfzwState.activeKnockTarget != null && !state.kfzwState.knockIsRead),
                 onWriteBatch = { vm.requestWrite(writeTarget) },
                 onWriteMonitor = { pendingMonitorWrite = it to writeTarget },
                 onKnockMarginChange = { vm.kfzw?.setKnockMarginFactor(it) },
@@ -827,6 +829,7 @@ private fun TargetFieldRow(
 private fun TorqueTimingWriteBand(
     state: TorqueTimingUiState,
     writeTarget: WriteTarget,
+    knockPending: Boolean,
     onWriteBatch: () -> Unit,
     onWriteMonitor: (MonitorTable) -> Unit,
     onKnockMarginChange: (Double) -> Unit,
@@ -842,6 +845,7 @@ private fun TorqueTimingWriteBand(
                 what = active?.map?.name ?: "Torque Monitor",
                 target = writeTarget,
                 enabled = active != null && active.changedCells > 0,
+                alwaysWrite = active != null,
                 status = status,
                 onWrite = { if (active != null) onWriteMonitor(active) },
                 modifier = Modifier.testTag("torque-timing-write-band"),
@@ -857,6 +861,7 @@ private fun TorqueTimingWriteBand(
                 what = knock.what,
                 target = writeTarget,
                 enabled = knock.canWrite,
+                pending = knockPending,
                 reason = knock.refusal,
                 // No numbers before there is knock to take out.
                 values = if (knock.mapCount == 0) emptyList() else listOf(
@@ -896,12 +901,20 @@ private fun TorqueTimingWriteBand(
             val status = state.writeOutcome.toWriteStatus()
             // A refused target adds its reason beside the button, so the last write's outcome goes under the band.
             val below = status.takeIf { writeTarget is WriteTarget.Refused && it != BinWriteStatus.Idle }
+            val selectedMapRefused = when (state.activePill) {
+                TorqueTimingPill.KFMIOP -> state.kfmiopState.kfmiopPair == null
+                TorqueTimingPill.KFMIRL -> state.kfmiopState.kfmirl.run { pair == null || leftOut != null }
+                TorqueTimingPill.KFZWOP, TorqueTimingPill.KFZWOP2 -> state.kfzwopState.kfzwopPair == null
+                TorqueTimingPill.KFZW, TorqueTimingPill.KFZW2 -> !state.kfzwState.useMultiSwitchMode && state.kfzwState.kfzwPair == null
+                else -> false
+            }
             Column(modifier = Modifier.testTag("torque-timing-write-band")) {
                 WriteBand(
                     title = batch.title,
                     what = batch.what,
                     target = writeTarget,
                     enabled = batch.canWrite,
+                    writeRefused = !batch.canWrite && selectedMapRefused,
                     reason = batch.refusal,
                     status = status.takeIf { below == null },
                     onWrite = onWriteBatch,

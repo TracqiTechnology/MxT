@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
@@ -29,6 +30,10 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import data.model.EcuPlatform
 import data.project.draft.DraftCar
+import domain.session.CarFlowClosing
+import domain.session.CarFlowHistory
+import domain.session.FlowStop
+import domain.session.StepStatus
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import org.junit.jupiter.api.Tag
 import support.runReplayUiTest
@@ -88,6 +93,27 @@ class EngineSpeedReplayTest : ReplayTestBase() {
                 showCarApp(FakeFileChooser(), NavigationState())
                 openStep(CalibrationStepId.REV_LIMIT)
                 await("the page's rows", "Overspeed fault at")
+                val rail = "rail-sub-Engine Speed"
+                val revLimit = "step-REV_LIMIT"
+                val idle = "step-IDLE"
+                val blank = SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)
+                val written = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Written")
+                val history = car.fixture.koin.get<CarFlowHistory>()
+                waitUntil("the car scan", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    history.scans.value[car.id]?.settled == true
+                }
+                val before = history.scans.value.getValue(car.id)
+                val settingsStops = setOf(FlowStop(CalibrationStepId.REV_LIMIT), FlowStop(CalibrationStepId.IDLE))
+                fun assertQuietSettings() {
+                    val flow = history.scans.value.getValue(car.id)
+                    assertEquals(settingsStops.associateWith { StepStatus.NONE }, flow.stops.filterKeys { it in settingsStops })
+                    val readyOutsideSettings =
+                        flow.stops.count { (stop, status) -> stop !in settingsStops && status == StepStatus.READY }
+                    assertEquals(readyOutsideSettings, flow.stops.values.count { it == StepStatus.READY })
+                    assertEquals(before.card, flow.card)
+                    for (tag in listOf(rail, revLimit, idle)) onNodeWithTag(tag).assert(blank)
+                }
+                assertQuietSettings()
                 assertTrue(
                     onAllNodes(button("Write") and hasAnyAncestor(hasTestTag("rev-limit-page-write-band")))
                         .fetchSemanticsNodes().isEmpty(),
@@ -100,8 +126,14 @@ class EngineSpeedReplayTest : ReplayTestBase() {
                 waitUntil("the write button", timeoutMillis = REPARSE_TIMEOUT_MS) {
                     onAllNodes(write and isEnabled()).fetchSemanticsNodes().size == 1
                 }
+                assertQuietSettings()
                 onNode(write).performClick()
                 await("the written state", "Written successfully")
+                waitUntil("Engine Speed and Rev Limit are written", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    onAllNodes(hasTestTag(rail) and written).fetchSemanticsNodes().size == 1 &&
+                        onAllNodes(hasTestTag(revLimit) and written).fetchSemanticsNodes().size == 1
+                }
+                onNodeWithTag(idle).assert(blank)
 
                 val draft = requireNotNull(car.fixture.drafts.draftOf(draftCar))
                 assertEquals(1, draft.number)
@@ -112,6 +144,17 @@ class EngineSpeedReplayTest : ReplayTestBase() {
                     SweepOracles.nonChecksumChangedOffsets(original, after),
                 )
                 assertContentEquals(original, car.fixture.store.revisionBin(car.id, 0).readBytes())
+                waitUntil("the settings-only draft can finish", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    history.scans.value[car.id]?.closing == CarFlowClosing.Finish(1)
+                }
+                val finish = button("Finish Rev. 1") and isEnabled()
+                onNode(finish and hasAnyAncestor(hasTestTag("rev-limit-page-write-band"))).assertExists()
+                // Idle has no local write or outcome to put in its band.
+                openStep(CalibrationStepId.IDLE)
+                onNode(finish and hasAnyAncestor(hasTestTag("idle-page-write-band"))).assertIsDisplayed()
+                save("repair-idle-finish")
+                assertContentEquals(after, draft.binFile.readBytes())
+                openStep(CalibrationStepId.REV_LIMIT)
                 await("the draft's one change", "1 change")
                 onNodeWithTag("draft-changes").performClick()
                 await("the page's entry", "Rev limit: NMAX, NMAXOG, NMAXF")

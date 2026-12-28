@@ -22,6 +22,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,7 +40,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import data.logs.summary
+import data.project.draft.Draft
+import data.project.draft.DraftCar
+import data.project.draft.DraftState
 import data.project.draft.WriteTarget
+import data.project.revLabel
+import di.rememberAppProjectRepository
+import di.rememberCarLogLibrary
+import di.rememberDispatcherProvider
+import di.rememberDraftRepository
+import domain.session.CarFlowClosing
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ui.navigation.LocalCarFlow
+import ui.screens.draft.FinishDraftDialog
+import ui.screens.logs.ToolLogs
+import ui.screens.logs.importInto
 import ui.components.tq.Kicker
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
@@ -79,9 +100,11 @@ data class WriteBandAction(val label: String, val onClick: () -> Unit, val enabl
  * button when it fits there, and otherwise a row of its own above everything else, which a band
  * pinned to the bottom grows into.
  *
- * Whenever [reason] is non-blank or [target] is [WriteTarget.Refused], [options] are omitted, the
- * refusal text is shown with an amber status dot, and the write button is disabled even if
- * [enabled] is true, while left-side [controls] remain usable (for example curve-fitting actions).
+ * A displayed [reason] replaces [options]. A refused write stays disabled while left-side
+ * [controls] remain usable. Use [writeRefused] when the page displays its refusal separately.
+ * [idle] keeps an informational reason when the page has no proposal. A car's closing action can
+ * use the empty slot. Use [pending] while inputs are being read or worked out; the primary slot stays empty.
+ * An [alwaysWrite] action keeps its own button at rest. [closingOverride] is for a held run.
  * At narrow viewports (e.g. 1100 px) clusters wrap onto separate rows before the primary write
  * button can be cut or ellipsized.
  */
@@ -99,12 +122,32 @@ fun WriteBand(
     status: BinWriteStatus? = null,
     controls: @Composable RowScope.() -> Unit = {},
     action: WriteBandAction? = null,
+    alwaysWrite: Boolean = false,
+    idle: Boolean = false,
+    writeRefused: Boolean = false,
+    pending: Boolean = false,
+    closingOverride: CarFlowClosing? = null,
+    closingLogs: ToolLogs? = null,
     options: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = TqTheme.colors
-    val activeReason = reason?.takeIf { it.isNotBlank() } ?: (target as? WriteTarget.Refused)?.reason?.takeIf { action == null }
+    val targetReason = reason?.takeIf { it.isNotBlank() } ?: (target as? WriteTarget.Refused)?.reason
     val (writeClick, copying) = rememberFirstWriteClick(target, onWrite)
-    val canWrite = enabled && activeReason == null && target.isWritable && !copying
+    val canWrite = !pending && enabled && !writeRefused && targetReason == null && target.isWritable && !copying
+    val suggestedClosing = closingOverride ?: LocalCarFlow.current.closing
+    val refused = !idle && targetReason != null && closingOverride == null &&
+        (reason?.isNotBlank() == true || enabled || suggestedClosing !is CarFlowClosing.ImportLogs)
+    val showWrite = !pending && (canWrite || copying || alwaysWrite || refused || writeRefused)
+    val closing = suggestedClosing.takeIf { !pending && action == null && !showWrite }
+    val lifecycle = closing?.let { rememberClosingBandAction(it, closingLogs, closingOverride != null) }
+    val button = when {
+        pending -> null
+        action != null -> action
+        lifecycle != null -> lifecycle.button
+        showWrite -> WriteBandAction(target.writeLabel(what), writeClick, canWrite)
+        else -> null
+    }
+    val activeReason = reason?.takeIf { it.isNotBlank() } ?: targetReason.takeIf { action == null && lifecycle == null }
     val shape = TqShapes.Plate
 
     Box(
@@ -132,6 +175,9 @@ fun WriteBand(
                         WriteBandValueBlock(value)
                     }
                     controls()
+                    lifecycle?.messages?.forEach {
+                        Text(it, color = colors.text2, style = TqTheme.typography.bodySmall)
+                    }
                 }
             },
             right = {
@@ -156,15 +202,76 @@ fun WriteBand(
                     } else {
                         options()
                     }
-                    TqPrimaryButton(
-                        text = action?.label ?: target.writeLabel(what),
-                        onClick = action?.onClick ?: writeClick,
-                        enabled = action?.enabled ?: canWrite,
-                        size = TqButtonSize.MEDIUM,
-                    )
+                    if (button != null) {
+                        TqPrimaryButton(
+                            text = button.label,
+                            onClick = button.onClick,
+                            enabled = button.enabled,
+                            size = TqButtonSize.MEDIUM,
+                        )
+                    }
                 }
             },
         )
+    }
+}
+
+private data class ClosingBandAction(val button: WriteBandAction, val messages: List<String> = emptyList())
+
+@Composable
+private fun rememberClosingBandAction(
+    closing: CarFlowClosing,
+    logs: ToolLogs?,
+    specificRun: Boolean,
+): ClosingBandAction? {
+    val projects = rememberAppProjectRepository()
+    val drafts = rememberDraftRepository()
+    val car = projects.openCar.value ?: return null
+    val draftCar = remember(car.id) { DraftCar(car.id, projects.carDir(car.id)) }
+    val label = revLabel(closing.revision)
+    return when (closing) {
+        is CarFlowClosing.Finish -> {
+            var finishing by remember(car.id, closing) { mutableStateOf<Draft?>(null) }
+            val candidate = finishing
+            if (candidate != null && drafts.draftOf(draftCar) == candidate) {
+                FinishDraftDialog(draftCar, onFinished = { finishing = null }, onDismiss = { finishing = null })
+            }
+            ClosingBandAction(WriteBandAction("Finish $label", {
+                if (projects.openCar.value?.id == car.id) {
+                    finishing = drafts.draftOf(draftCar)?.takeIf { it.number == closing.revision }
+                }
+            }))
+        }
+        is CarFlowClosing.ImportLogs -> {
+            val chooser = LocalFileChooser.current
+            val library = rememberCarLogLibrary()
+            val scope = rememberCoroutineScope()
+            val io = rememberDispatcherProvider().io
+            var busy by remember(car.id, closing) { mutableStateOf(false) }
+            var messages by remember(car.id, closing) { mutableStateOf(emptyList<String>()) }
+            val action = WriteBandAction("Import logs into $label…", import@{
+                if (projects.openCar.value?.id != car.id) return@import
+                val files = chooser.openMultiple("Import logs into $label")
+                if (files.isEmpty()) return@import
+                busy = true
+                scope.launch {
+                    try {
+                        messages = withContext(io) {
+                            val live = projects.openCar.value?.takeIf { it.id == car.id } ?: return@withContext emptyList()
+                            if (live.revisions.none { it.number == closing.revision }) return@withContext emptyList()
+                            if (!specificRun && (drafts.stateOf(draftCar) != DraftState.None ||
+                                    live.latestRevision?.number != closing.revision)) return@withContext emptyList()
+                            if (logs != null && logs.car.id == live.id) {
+                                importInto(logs, closing.revision, files, library)
+                            } else library.import(live, closing.revision, files)
+                        }.map { it.summary(closing.revision) }
+                    } finally {
+                        busy = false
+                    }
+                }
+            }, enabled = !busy && (!specificRun || logs?.car?.id == car.id))
+            ClosingBandAction(action, messages)
+        }
     }
 }
 

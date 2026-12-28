@@ -741,7 +741,10 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
         app(FakeFileChooser(), window = WINDOW) {
             awaitMapParsed { it.any { (d, _) -> d.tableName == "KRKTE" } }
             openStep(CalibrationStepId.INJECTORS)
-            onNode(hasText("Write KRKTE to Rev. 3") and hasClickAction()).assertIsEnabled()
+            val write = onNode(hasText("Write KRKTE to Rev. 3") and hasClickAction())
+            write.assertDoesNotExist()
+            InjectionW7.run { fieldHolding("1700.0") }.performScrollTo().performTextReplacement("1750")
+            write.assertIsEnabled()
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             assertEquals(listOf("4500", "4200"), analyzedPressures(), "900 HP 4500/4200 mbar KFMIOP survives restart")
         }
