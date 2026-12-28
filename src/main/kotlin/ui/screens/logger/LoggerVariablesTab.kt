@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -59,6 +60,8 @@ import java.util.Locale
 internal fun StandardUdsVariablesTab(
     selectedNames: Set<String>,
     onSelectionChange: (Set<String>) -> Unit,
+    stepVariables: LoggerStepVariables,
+    onApplySteps: () -> Unit,
 ) {
     val colors = TqTheme.colors
     val type = TqTheme.typography
@@ -84,10 +87,12 @@ internal fun StandardUdsVariablesTab(
         }
         Plate(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                StepSelectionButton(stepVariables, onApplySteps)
                 TqOutlineButton("Defaults", { onSelectionChange(StandardUdsDids.DEFAULTS.map { it.name }.toSet()) }, modifier = Modifier.testTag("logger-uds-defaults"), size = TqButtonSize.SMALL)
                 TqOutlineButton("Select all", { onSelectionChange(StandardUdsDids.ALL.map { it.name }.toSet()) }, modifier = Modifier.testTag("logger-uds-select-all"), size = TqButtonSize.SMALL)
                 TqOutlineButton("Clear", { onSelectionChange(emptySet()) }, modifier = Modifier.testTag("logger-uds-clear"), size = TqButtonSize.SMALL)
             }
+            StepMissingChannels(stepVariables.missing)
             Row {
                 TqTableHeaderCell("", Modifier.width(CHECK_WIDTH))
                 TqTableHeaderCell("DID", Modifier.weight(1f))
@@ -133,8 +138,8 @@ internal fun VariablesTab(
     sources: List<EcuFileSource>,
     selectedNames: Set<String>,
     onSelectionChange: (Set<String>) -> Unit,
-    onApplyBasicPreset: () -> Unit,
-    onApplyLdrpidPreset: () -> Unit,
+    stepVariables: LoggerStepVariables,
+    onApplySteps: () -> Unit,
     onSaveAsCfg: (File, List<String>) -> Unit,
     onChooseEcu: (String) -> Unit,
     onOpenPage: (VariablesPage) -> Unit,
@@ -216,8 +221,7 @@ internal fun VariablesTab(
 
         Plate(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                TqOutlineButton("+ Basic", onApplyBasicPreset, Modifier.testTag("logger-preset-basic"), size = TqButtonSize.SMALL)
-                TqOutlineButton("+ LDRPID", onApplyLdrpidPreset, Modifier.testTag("logger-preset-ldrpid"), size = TqButtonSize.SMALL)
+                StepSelectionButton(stepVariables, onApplySteps)
                 TqOutlineButton("Clear all", { onSelectionChange(emptySet()) }, Modifier.testTag("logger-clear-all"), size = TqButtonSize.SMALL)
                 TqOutlineButton(
                     "Save .cfg",
@@ -230,6 +234,7 @@ internal fun VariablesTab(
                     size = TqButtonSize.SMALL,
                 )
             }
+            StepMissingChannels(stepVariables.missing)
             Row {
                 TqTableHeaderCell("", Modifier.width(CHECK_WIDTH))
                 TqTableHeaderCell("Name", Modifier.weight(1.5f))
@@ -290,7 +295,7 @@ private val CHECK_WIDTH = 48.dp
 private fun <T> androidx.compose.foundation.layout.ColumnScope.ScrollingRows(items: List<T>, key: (T) -> Any, row: @Composable (T) -> Unit) {
     Box(Modifier.weight(1f)) {
         val listState = rememberLazyListState()
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("logger-variable-rows")) {
             items(items, key = key) { item ->
                 row(item)
                 TqTableRowDivider()
@@ -313,5 +318,23 @@ private fun VariableRow(name: String, checked: Boolean, onChecked: (Boolean) -> 
             Checkbox(checked = checked, onCheckedChange = null)
         }
         cells()
+    }
+}
+
+@Composable
+private fun StepSelectionButton(steps: LoggerStepVariables, onApply: () -> Unit) {
+    TqOutlineButton(
+        "Select step channels", onApply, modifier = Modifier.testTag("logger-select-step-channels"),
+        enabled = steps.selected.isNotEmpty(), size = TqButtonSize.SMALL,
+    )
+}
+
+@Composable
+private fun StepMissingChannels(missing: List<Pair<String, String>>) {
+    if (missing.isEmpty()) return
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 104.dp).testTag("logger-missing-step-channels")) {
+        items(missing) { (step, channel) ->
+            Text("$step · no $channel", style = TqTheme.typography.bodySmall, color = TqTheme.colors.warn)
+        }
     }
 }

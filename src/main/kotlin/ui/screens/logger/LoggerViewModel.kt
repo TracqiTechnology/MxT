@@ -21,6 +21,7 @@ import data.logger.uds.UdsProbeResult
 import data.model.EcuPlatform
 import data.parser.ecu.EcuFile
 import data.project.Car
+import domain.port.CalibrationState
 import domain.port.RecordingCoordinator
 import domain.session.CarSession
 import ecu.registry.EcuModules
@@ -117,7 +118,10 @@ data class LoggerUiState(
     val parsedEcuFile: EcuFile? = null,
     val selectedVariableNames: Set<String> = emptySet(),
     val selectedStandardDidNames: Set<String> = StandardUdsDids.DEFAULTS.map { it.name }.toSet(),
-    val minThrottleAngle: Double = 80.0
+    val minThrottleAngle: Double = 80.0,
+    val ecuSelectionEdited: Boolean = false,
+    val standardSelectionEdited: Boolean = false,
+    val udsMethodEdited: Boolean = false,
 ) {
     val variables: List<LogVariable>
         get() = openedLogVariables ?: loggerVariables
@@ -142,6 +146,7 @@ class LoggerViewModel(
         if (session.loggerGateway.isPcanAvailable()) CanAdapterType.PCAN else CanAdapterType.SLCAN
     private val initialCar = session.loggerGateway.openCar.value
     private val restored = desk.form
+    internal val calibrationState = session.calibration.state
 
     private val _uiState = MutableStateFlow(
         LoggerUiState(
@@ -152,7 +157,7 @@ class LoggerViewModel(
             openCar = initialCar,
             canStartLogging = session.loggerGateway.canStartLogging(initialCar),
             minThrottleAngle = session.settings.optimizerSettings.value.minThrottleAngle
-        ).let { fresh -> restored?.let { fresh.restoring(it) } ?: fresh }
+        ).let { fresh -> restored?.let { fresh.restoring(it) } ?: fresh.withStepDefaults(calibrationState.value) }
     )
     val uiState: StateFlow<LoggerUiState> = _uiState.asStateFlow()
 
@@ -193,6 +198,11 @@ class LoggerViewModel(
                 _uiState.update { it.copy(minThrottleAngle = settings.minThrottleAngle) }
             }
         }
+        vmScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            calibrationState.collect { calibration ->
+                _uiState.update { it.withStepDefaults(calibration) }
+            }
+        }
         // A parse that was still running when the last view model closed starts again.
         restored?.let { form ->
             if (form.ecuFile.isNotEmpty() && form.parsedEcuFile == null) setEcuFile(form.ecuFile)
@@ -201,7 +211,7 @@ class LoggerViewModel(
         vmScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             desk.handoff.collect { handoff ->
                 if (handoff != null) {
-                    adoptEcu(handoff.ecu, handoff.basicCfg)
+                    adoptEcu(handoff.ecu)
                     desk.handoffTaken(handoff)
                 }
             }
@@ -211,13 +221,9 @@ class LoggerViewModel(
         }
     }
 
-    /** Takes an `.ecu` a sub-page saved, and its `_basic.cfg` when the Logger has neither a `.cfg` nor a selection. */
-    fun adoptEcu(ecu: File, basicCfg: File?) {
-        val before = _uiState.value
+    /** Takes an `.ecu` a sub-page saved and returns to the Logger's signal list. */
+    fun adoptEcu(ecu: File) {
         setEcuFile(ecu.absolutePath)
-        if (basicCfg != null && before.cfgFile.isEmpty() && before.selectedVariableNames.isEmpty()) {
-            setCfgFile(basicCfg.absolutePath)
-        }
         showVariablesPage(VariablesPage.TABLE)
     }
 
@@ -274,7 +280,7 @@ class LoggerViewModel(
                     loggerMode = nextMode,
                     modeLogger = nextModeLogger,
                     activeLogger = nextActive
-                )
+                ).withStepDefaults(calibrationState.value)
             }
         }
 
@@ -320,7 +326,7 @@ class LoggerViewModel(
                     canStartLogging = canStart,
                     modeLogger = nextModeLogger,
                     activeLogger = nextActive
-                )
+                ).withStepDefaults(calibrationState.value)
             }
         }
 
@@ -645,7 +651,7 @@ class LoggerViewModel(
 
     fun selectUdsLoggingMethod(method: UdsLoggingMethod) {
         synchronized(stateLock) {
-            _uiState.update { it.copy(udsLoggingMethod = method) }
+            _uiState.update { it.copy(udsLoggingMethod = method, udsMethodEdited = true) }
         }
     }
 
@@ -714,24 +720,21 @@ class LoggerViewModel(
     fun setCanBitrate(value: String) = updateField { it.copy(canBitrate = value) }
     fun setCanTxId(value: String) = updateField { it.copy(canTxId = value) }
     fun setCanRxId(value: String) = updateField { it.copy(canRxId = value) }
-    fun setSelectedVariableNames(names: Set<String>) = updateField { it.copy(selectedVariableNames = names) }
-    fun setSelectedStandardDidNames(names: Set<String>) = updateField { it.copy(selectedStandardDidNames = names) }
+    fun setSelectedVariableNames(names: Set<String>) =
+        updateField { it.copy(selectedVariableNames = names, ecuSelectionEdited = true) }
 
-    fun applyBasicPreset() {
-        val preset = session.loggerGateway.basicPresetVariableNames()
-        synchronized(stateLock) {
-            val available = _uiState.value.parsedEcuFile?.entries?.keys.orEmpty()
-            val merged = _uiState.value.selectedVariableNames + preset.intersect(available)
-            _uiState.update { it.copy(selectedVariableNames = merged) }
-        }
-    }
+    fun setSelectedStandardDidNames(names: Set<String>) =
+        updateField { it.copy(selectedStandardDidNames = names, standardSelectionEdited = true) }
 
-    fun applyLdrpidPreset() {
-        val preset = session.loggerGateway.ldrpidPresetVariableNames()
-        synchronized(stateLock) {
-            val available = _uiState.value.parsedEcuFile?.entries?.keys.orEmpty()
-            val merged = _uiState.value.selectedVariableNames + preset.intersect(available)
-            _uiState.update { it.copy(selectedVariableNames = merged) }
+    internal fun applyStepVariables() {
+        val state = _uiState.value
+        val useStandard = state.usesStandardDids()
+        val selected = state.stepVariables(calibrationState.value, useStandard).selected
+        if (useStandard) {
+            setSelectedStandardDidNames(selected)
+        } else {
+            setCfgFile("")
+            setSelectedVariableNames(selected)
         }
     }
 
@@ -763,7 +766,7 @@ class LoggerViewModel(
             }
             synchronized(stateLock) {
                 if (_uiState.value.ecuFile == path) {
-                    _uiState.update { it.copy(parsedEcuFile = parsed, ecuLoading = false) }
+                    _uiState.update { it.copy(parsedEcuFile = parsed, ecuLoading = false).withStepDefaults(calibrationState.value) }
                 }
             }
         }
@@ -1293,6 +1296,9 @@ private fun LoggerUiState.form() = LoggerForm(
     canRxId = canRxId,
     selectedVariableNames = selectedVariableNames,
     selectedStandardDidNames = selectedStandardDidNames,
+    ecuSelectionEdited = ecuSelectionEdited,
+    standardSelectionEdited = standardSelectionEdited,
+    udsMethodEdited = udsMethodEdited,
     showFrame = showFrame,
     selectedTab = selectedTab,
     variablesPage = variablesPage,
@@ -1324,7 +1330,39 @@ private fun LoggerUiState.restoring(form: LoggerForm) = copy(
     canRxId = form.canRxId,
     selectedVariableNames = form.selectedVariableNames,
     selectedStandardDidNames = form.selectedStandardDidNames,
+    ecuSelectionEdited = form.ecuSelectionEdited,
+    standardSelectionEdited = form.standardSelectionEdited,
+    udsMethodEdited = form.udsMethodEdited,
     showFrame = form.showFrame,
     selectedTab = form.selectedTab,
     variablesPage = form.variablesPage,
 )
+
+internal fun LoggerUiState.stepVariables(
+    calibration: CalibrationState,
+    standardUds: Boolean = usesStandardDids(),
+): LoggerStepVariables {
+    val car = openCar ?: return LoggerStepVariables()
+    val available = if (standardUds) StandardUdsDids.ALL.map { it.name }
+        else parsedEcuFile?.entries?.values?.map { it.name }.orEmpty()
+    return LoggerStepVariables.forCar(car, available, calibration, standardUds)
+}
+
+private fun LoggerUiState.withStepDefaults(calibration: CalibrationState): LoggerUiState {
+    if (openCar == null || loggerStatus == LoggerStatus.LOGGING) return this
+    val ecu = if (parsedEcuFile != null) stepVariables(calibration, standardUds = false) else LoggerStepVariables()
+    val dids = if (standardSelectionEdited || loggerMode != LoggerMode.NATIVE_UDS) selectedStandardDidNames else {
+        stepVariables(calibration, standardUds = true).selected.ifEmpty {
+            StandardUdsDids.DEFAULTS.mapTo(linkedSetOf()) { it.name }
+        }
+    }
+    return copy(
+        selectedVariableNames = if (ecuSelectionEdited || cfgFile.isNotEmpty() || ecuLoading) selectedVariableNames else ecu.selected,
+        selectedStandardDidNames = dids,
+        udsLoggingMethod = when {
+            udsMethodEdited || loggerMode != LoggerMode.NATIVE_UDS -> udsLoggingMethod
+            ecu.needsStockRowChannels -> UdsLoggingMethod.RAM_ADDRESS_2C
+            else -> UdsLoggingMethod.STANDARD_DID
+        },
+    )
+}

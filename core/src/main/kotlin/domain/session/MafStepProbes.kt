@@ -136,5 +136,7 @@ private fun correctionRevision(inputs: StepInputs, logs: FlowLogs): File? {
         is WriteTarget.ToNewDraft -> target.parent
         is WriteTarget.Refused -> return null
     }
-    return revisions.singleOrNull()?.takeIf { it == parent }?.let(inputs::revisionBin)
+    val source = revisions.singleOrNull() ?: return null
+    if (source != parent && logs.matchingCorrectionParent != parent) return null
+    return inputs.revisionBin(parent)
 }

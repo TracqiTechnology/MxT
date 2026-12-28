@@ -70,6 +70,24 @@ class LoggerPageTest : ReplayTestBase() {
     private fun LogsCar.revision(number: Int) = fixture.store.cars.value.single { it.id == id }.revisions.single { it.number == number }
 
     @Test
+    fun `a 5120 ecu warns beside a stock destination and allows recording`() {
+        LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
+            val mock = MockLoggerProcess(replayDelayMs = 3)
+            run(car, mock) {
+                openLoggerConnection()
+                typeInto(".ecu File", File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.ecu").absolutePath)
+                typeInto(".cfg File", log.absolutePath)
+                backToLoggerPage()
+                awaitText("logger-ecu-platform", "5120 .ecu · Pressures double")
+                kotlinx.coroutines.runBlocking { mock.connectWithFile(log) }
+                awaitText("logger-state", "Connected")
+                onNodeWithTag("logger-start").assertIsEnabled()
+                assertEquals(0, car.fixture.logLibrary.count(car.id, 0))
+            }
+        }
+    }
+
+    @Test
     fun `Change lists every revision newest first, and choosing one marks it flashed and sends logs there`() {
         LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
             car.secondRevision()

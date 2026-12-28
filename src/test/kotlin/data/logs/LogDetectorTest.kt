@@ -2,6 +2,8 @@ package data.logs
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import support.PrivateTestData
+import support.RequiresPrivateTestData
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -139,6 +141,40 @@ class LogDetectorTest {
         assertEquals("2025-01-21T16:24:32", facts.startedAt)
         assertEquals(2, facts.rows)
         assertEquals(0.5, facts.durationSeconds!!, 1e-9)
+    }
+
+    @Test
+    fun `DS1 duration is in seconds when Time(s) contains milliseconds`() {
+        val log = File(dir, "millisecond-clock.csv")
+        log.writeText(buildString {
+            appendLine("DS1 firmware:1.0,V,E,Modified,Last flash:/a.bin")
+            appendLine("Time(s),Engine speed(nmot_w) (1/min)")
+            repeat(600) { appendLine("${1000 + it * 10},3000") }
+        })
+
+        val facts = LogDetector.inspect(log)
+        assertEquals(LogKind.DS1_CSV, facts.kind)
+        assertEquals(600, facts.rows)
+        assertEquals(5.99, assertNotNull(facts.durationSeconds), 1e-9)
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `the real DS1 millisecond log displays the span between its first and last time cells`() {
+        val source = PrivateTestData.resource("logs/2025-01-21_16.24.32_log(1).csv")
+        val copy = source.copyTo(File(dir, source.name))
+        val lines = copy.readLines(Charsets.ISO_8859_1)
+        val header = lines.indexOfFirst { it.trim().removePrefix("\"").startsWith("Time(s)") }
+        assertTrue(header >= 0, "Time(s) header is present")
+        val delimiter = if (lines[header].count { it == ';' } > lines[header].count { it == ',' }) ';' else ','
+        val cells = lines.drop(header + 1).mapNotNull {
+            val value = it.substringBefore(delimiter).trim().trim('"')
+            (if (delimiter == ';') value.replace(',', '.') else value).toDoubleOrNull()
+        }
+        assertTrue(cells.size > 10, "milliseconds are present")
+        val expected = (cells.last() - cells.first()) / 1000.0
+        val actual = assertNotNull(LogDetector.inspect(copy).durationSeconds)
+        assertTrue(kotlin.math.abs(expected - actual) < 1e-6, "duration agrees with the independently read endpoints")
     }
 
     @Test

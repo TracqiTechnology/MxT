@@ -1,5 +1,6 @@
 package di
 
+import data.logs.LogDateRange
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.logger.LogSample
@@ -1303,6 +1304,10 @@ class FakeAppProjectRepository(initialCar: Car? = null) : AppProjectRepository {
         val car = _openCar.value ?: return
         if (name.isBlank()) return
         _openCar.value = car.copy(name = name.trim())
+    }
+    override fun setLogRange(carId: String, range: LogDateRange?) {
+        _cars.value = _cars.value.map { if (it.id == carId) it.copy(logRange = range) else it }
+        if (_openCar.value?.id == carId) _openCar.value = _openCar.value?.copy(logRange = range)
     }
     override fun setVin(raw: String?) {}
     override fun setHack5120(enabled: Boolean) {}

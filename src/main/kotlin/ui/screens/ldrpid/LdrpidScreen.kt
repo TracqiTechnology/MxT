@@ -53,19 +53,24 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
     val state by vm.uiState.collectAsState()
     val writeTarget = rememberWriteTarget()
     val toolLogs = rememberToolLogs(LogTool.LDRPID)
+    val pidLogs = rememberToolLogs(LogTool.PID_GAINS)
+    // Both views need run provenance. Only the pooled files feed the Boost Control proposal.
+    val logsByRevision = remember(toolLogs?.logs, pidLogs?.logs) {
+        (toolLogs?.logs.orEmpty() + pidLogs?.logs.orEmpty()).associate { it.file to it.revision }
+    }
     val nav = LocalNavigationState.current
     val openSetup: (() -> Unit)? = nav?.let { { it.openCarSection(CarSection.Setup) } }
 
     // The view model stays with the car; a question left open does not.
     DisposableEffect(vm) { onDispose { vm.dismissWrite(); vm.dismissSweepWrite() } }
 
-    LaunchedEffect(toolLogs?.signature, toolLogs?.available) {
+    LaunchedEffect(vm, toolLogs?.signature, toolLogs?.available, logsByRevision) {
         vm.onToolLogsChanged(
             signature = toolLogs?.signature,
             files = toolLogs?.files.orEmpty(),
             label = toolLogs?.label,
             hasLogs = toolLogs != null && toolLogs.logs.isNotEmpty(),
-            logsByRevision = toolLogs?.logs.orEmpty().associate { it.file to it.revision },
+            logsByRevision = logsByRevision,
             availableRevisions = toolLogs?.available.orEmpty().filterValues { it.isNotEmpty() }.keys
         )
     }
@@ -99,11 +104,12 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
             LaunchedEffect(gains, state.fixedDuty, state.loggedRevisions) {
                 gains.onRunContext(state.fixedDuty, state.loggedRevisions)
             }
-            LaunchedEffect(gains, toolLogs?.signature, toolLogs?.logs) {
+            LaunchedEffect(gains, pidLogs?.signature, pidLogs?.pidOptimizerBlock) {
                 gains.onToolLogsChanged(
-                    toolLogs?.signature, toolLogs?.files.orEmpty(), toolLogs?.label,
-                    toolLogs != null && toolLogs.logs.isNotEmpty(),
-                    logsByRevision = toolLogs?.logs.orEmpty().associate { it.file to it.revision }
+                    pidLogs?.signature, pidLogs?.files.orEmpty(), pidLogs?.label,
+                    pidLogs != null && pidLogs.logs.isNotEmpty(),
+                    logsByRevision = pidLogs?.logs.orEmpty().associate { it.file to it.revision },
+                    optimizerBlockReason = pidLogs?.pidOptimizerBlock,
                 )
             }
             LaunchedEffect(gainsState.writeOutcome) {
@@ -114,10 +120,11 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
             }
             PageWithWriteBand(
                 modifier = Modifier.fillMaxSize().padding(16.dp),
-                band = { OscillationBand(gainsState, state, writeTarget, gains, toolLogs) }
+                band = { OscillationBand(gainsState, state, writeTarget, gains, pidLogs) }
             ) {
-                views()
-                EmptyLogs(state, toolLogs)
+                BoostHeader(state, pidLogs, vm)
+                Spacer(Modifier.height(12.dp))
+                EmptyLogs(pidLogs)
                 PidGainsView(
                     gainsState, display, gains, openSetup,
                     onOpenMeasured = { vm.selectView(BoostControlView.MEASURED) }
@@ -129,7 +136,7 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
         ) {
             views()
             MissingMaps(state, openSetup)
-            EmptyLogs(state, toolLogs)
+            EmptyLogs(toolLogs, state)
             if (state.logDiagnostics.isNotEmpty()) TrackingView(state, display)
         }
         else -> PageWithWriteBand(
@@ -145,7 +152,7 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
                 ) { MapChoices(state, vm) }
             }
             MissingMaps(state, openSetup)
-            EmptyLogs(state, toolLogs)
+            EmptyLogs(toolLogs, state)
             KeptRows(state)
             when (state.view) {
                 BoostControlView.MEASURED -> MeasuredBoostView(state, display, vm::selectRpmRow, vm::recomputeFromNonLinear)
@@ -183,8 +190,9 @@ private fun BoostHeader(state: LdrpidUiState, toolLogs: ToolLogs?, vm: LdrpidVie
             optionTag = { "ldrpid-view-${it.ordinal}" },
             modifier = Modifier.testTag("ldrpid-views")
         )
-        toolLogs?.let { ToolLogsBar(it, Modifier.widthIn(max = 640.dp), facts = state.ldrpidFacts) }
-        if (state.rowsWithoutTans > 0) {
+        val pidView = state.view == BoostControlView.PID_GAINS
+        toolLogs?.let { ToolLogsBar(it, Modifier.widthIn(max = 640.dp), facts = state.ldrpidFacts.takeUnless { pidView }) }
+        if (!pidView && state.rowsWithoutTans > 0) {
             Warning("${state.rowsWithoutTans} without tans", Modifier.testTag("ldrpid-without-tans"))
         }
         TqOutlineButton(
@@ -333,12 +341,12 @@ private fun MissingMaps(state: LdrpidUiState, onOpenSetup: (() -> Unit)?) {
 }
 
 @Composable
-private fun EmptyLogs(state: LdrpidUiState, toolLogs: ToolLogs?) {
+private fun EmptyLogs(toolLogs: ToolLogs?, state: LdrpidUiState? = null) {
     val text = when {
         toolLogs == null || (toolLogs.logs.isEmpty() && toolLogs.available.values.all { it.isEmpty() }) -> "No logs yet"
         toolLogs.logs.isEmpty() -> "No logs selected"
         // After a write the tables of the old BIN are gone until the logs are read again.
-        state.proposal == null && !state.showProgress && state.writeBlockReason == null &&
+        state != null && state.proposal == null && !state.showProgress && state.writeBlockReason == null &&
             state.kfldrlPair != null && state.kfldimxPair != null && !state.logDirName.startsWith("Error") ->
             "Load log data to generate maps."
         else -> return

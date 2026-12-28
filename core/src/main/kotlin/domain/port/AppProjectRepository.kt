@@ -1,5 +1,6 @@
 package domain.port
 
+import data.logs.LogDateRange
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
@@ -158,6 +159,9 @@ interface AppProjectRepository {
 
     /** Deletes [carId] with everything in its folder, its draft included; closes it first when open. */
     fun deleteCar(carId: String) { throw UnsupportedOperationException("Unfiled is not available") }
+
+    /** Saves the date range shared by the car's pooled log readers. */
+    fun setLogRange(carId: String, range: LogDateRange?)
 
     /** Clears the one-time "MxT copied <file> into this car as Rev. 0" notice of [carId]. */
     fun dismissCopyNotice(carId: String) { throw UnsupportedOperationException("Unfiled is not available") }

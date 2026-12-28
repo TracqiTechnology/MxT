@@ -409,7 +409,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
      * more per missing hPa, 25 % at most. Rows between the same four cells are one reading, the ones on their request
      * alone where there are any.
      */
-    private inner class FeedForward(drl: RawXdf.Table, imx: RawXdf.Table, bin: ByteArray) {
+    private inner class FeedForward(drl: RawXdf.Table, imx: RawXdf.Table, bin: ByteArray, at20C: Boolean) {
         val old = Upright(drl, bin)
         private val request = Upright(imx, bin)
 
@@ -429,7 +429,28 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         private fun setpoint(row: Row) = if (me7) row.setpoint else row.askedPressure
         private fun boostAsked(row: Row) = if (me7) row.loggedRequest ?: row.setpoint?.let { it - row.ambient } else row.request
 
-        val readings: List<Reading> = rows.filter { it.steadyDuty != null && boostAsked(it) != null && setpoint(it) != null && it.pressure > it.ambient }.map { row ->
+        private fun validIntake(value: Double?) = value != null && value.isFinite() && value > -273.15
+
+        private fun hasIntake(log: File): Boolean = log.bufferedReader(Charsets.ISO_8859_1).use { reader ->
+            val lines = reader.lineSequence().iterator()
+            val names = lines.asSequence().map { it.split(',') }.firstOrNull { cells ->
+                cells.any { it.trim() == "wdkba" || "(wdkba)" in it }
+            } ?: return@use false
+            val intake = names.indexOfFirst { it.trim() == "tans" || "(tans)" in it }
+            intake >= 0 && lines.asSequence().any { line ->
+                validIntake(line.split(',').getOrNull(intake)?.trim()?.toDoubleOrNull())
+            }
+        }
+
+        private val correctIntake = at20C && logs.any(::hasIntake)
+
+        // ME7 Funktionsrahmen, LDRPID 25.10 names intake temperature as a correction. Its mass-flow law
+        // "Wurzel tnorm/tans" gives the Kelvin ratio for boost over ambient at the 293.15 K reference.
+        val readings: List<Reading> = rows.filter { it.steadyDuty != null && boostAsked(it) != null && setpoint(it) != null && it.pressure > it.ambient }.mapNotNull { row ->
+            val actual = if (correctIntake) {
+                val intake = row.intake?.takeIf(::validIntake) ?: return@mapNotNull null
+                row.ambient + (row.pressure - row.ambient) / kotlin.math.sqrt(293.15 / (intake + 273.15))
+            } else row.pressure
             val duty = at(request.rpm, request.z.map { at(request.x, it, boostAsked(row)!!) }, row.rpm).coerceIn(0.0, 100.0)
             val (r, rt) = bracket(old.rpm, row.rpm)
             val (c, ct) = bracket(old.x, duty)
@@ -437,7 +458,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             for ((i, rowShare) in listOf(r to 1.0 - rt, r + 1 to rt)) for ((j, colShare) in listOf(c to 1.0 - ct, c + 1 to ct)) {
                 if (rowShare * colShare > 1e-9) weights.merge(i to column(j), rowShare * colShare, Double::plus)
             }
-            val error = (setpoint(row)!! - row.pressure) / pressureUnit
+            val error = (setpoint(row)!! - actual) / pressureUnit
             val held = abs(error) <= 30
             val need = if (held) row.steadyDuty!!.coerceIn(0.0, 100.0) else row.steadyDuty!! + (error * 0.04).coerceIn(-25.0, 25.0)
             Read(r to c, weights, need, held)
@@ -455,7 +476,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     }
 
     /** The engine speeds at which the logs prove a duty over 100 %: there MxT must refuse the whole KFLDRL. */
-    fun feedForwardBeyond(drl: RawXdf.Table, imx: RawXdf.Table, bin: ByteArray): List<Double> = FeedForward(drl, imx, bin).let { ff ->
+    fun feedForwardBeyond(drl: RawXdf.Table, imx: RawXdf.Table, bin: ByteArray, at20C: Boolean): List<Double> = FeedForward(drl, imx, bin, at20C).let { ff ->
         ff.beyond.flatMap { reading -> reading.weights.keys.filterNot { ff.anchored(it.first, it.second) }.map { ff.old.rpm[it.first] } }.distinct().sorted()
     }
 
@@ -466,10 +487,10 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
      * reads the logs closer than the old one, keeps every speed non-decreasing within 0..100 % and 0 % at 0 %, and
      * leaves the speeds no row reaches.
      */
-    fun feedForward(drl: RawXdf.Table, imx: RawXdf.Table, before: ByteArray, after: ByteArray, named: Set<Double>) {
-        val ff = FeedForward(drl, imx, before)
+    fun feedForward(drl: RawXdf.Table, imx: RawXdf.Table, before: ByteArray, after: ByteArray, named: Set<Double>, at20C: Boolean) {
+        val ff = FeedForward(drl, imx, before, at20C)
         val old = ff.old; val new = Upright(drl, after)
-        assertTrue(ff.beyond.isEmpty(), "$who: the logs need more than 100 % duty at ${feedForwardBeyond(drl, imx, before)} rpm, but MxT wrote a KFLDRL")
+        assertTrue(ff.beyond.isEmpty(), "$who: the logs need more than 100 % duty at ${feedForwardBeyond(drl, imx, before, at20C)} rpm, but MxT wrote a KFLDRL")
         assertTrue(ff.used.isNotEmpty(), "$who: the logs reach no KFLDRL cell")
         val held = ff.used.filter { it.held }
         for (reading in held) {

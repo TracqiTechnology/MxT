@@ -397,8 +397,8 @@ class ThrottleW10ReplayTest {
                     // A Zeitronix export is a log of the car that KFVPDKSD does not read: the screen names the file,
                     // what it is and what KFVPDKSD reads, and offers nothing to write.
                     importOnTool(chooser, foreign.listFiles()!!.toList())
-                    val notRead = "No logs in Rev. 0 that KFVPDKSD/E reads. Not read: zeitronix.csv (Zeitronix). " +
-                        "KFVPDKSD/E reads ME7Logger CSV, MxT Logger CSV."
+                    val notRead = "No logs in Rev. 0 that Throttle Handoff reads. Not read: zeitronix.csv (Zeitronix). " +
+                        "Throttle Handoff reads ME7Logger CSV, MxT Logger CSV."
                     awaitScreen("the reason for the Zeitronix log") { toolLogsLabel() == notRead }
                     assertEquals(notRead, toolLogsLabel(), "why the Zeitronix log is not read")
                     assertTrue(textExists(NEEDS_BASE_RUN), "empty state must show '$NEEDS_BASE_RUN'")

@@ -278,6 +278,7 @@ internal fun usedByEntries(
     car: Car,
     log: StoredLog,
     logLibrary: CarLogLibraryRepository,
+    tables: List<Pair<TableDefinition, Map3d>>,
     wotRows: Map<LogTool, Int> = emptyMap(),
 ): List<UsedByEntry> = LogTool.entries.filter { it.appliesTo(car.family) }.mapNotNull { tool ->
     val resolved = resolveToolLogs(car, tool, logLibrary)
@@ -285,7 +286,7 @@ internal fun usedByEntries(
     val missing = resolved.missingChannelsByLogId[log.id].orEmpty()
     UsedByEntry(
         key = tool.key,
-        label = tool.label,
+        label = tool.labelFor(car.family, tables),
         contribution = formatContribution(tool, log, wotRows[tool], missing, resolved.logs.size - 1),
         open = { nav, tables -> nav.openTool(tool, tables) },
     )
@@ -485,7 +486,9 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
                         .toMap()
                 }
             }
-            val used = remember(car, log, changes, counts) { usedByEntries(car, log, logLibrary, counts) }
+            val used = remember(car, log, changes, counts, calibration.tables) {
+                usedByEntries(car, log, logLibrary, calibration.tables, counts)
+            }
             Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
                     Text("Used by", style = typo.titleMedium, color = colors.text, modifier = Modifier.padding(bottom = 8.dp))

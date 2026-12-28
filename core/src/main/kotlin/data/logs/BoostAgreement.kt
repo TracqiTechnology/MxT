@@ -7,7 +7,6 @@ import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
 import data.parser.med17log.Med17LogParser
 import domain.math.Index
-import domain.model.me7.Hack5120Mode
 import java.io.File
 import java.util.Locale
 
@@ -90,7 +89,11 @@ object BoostAgreement {
      * What one pass over a log says: its WOT boost cells, and whether its pressures are a 5120 sensor's halved
      * signals ([halfScale] null when the file logs no barometric pressure to tell by).
      */
-    class LogBoost(val cells: Map<Int, DoubleArray>, val halfScale: Boolean?) {
+    class LogBoost(
+        val cells: Map<Int, DoubleArray>,
+        val halfScale: Boolean?,
+        val pressureScale: LogPressureScale? = null,
+    ) {
         companion object {
             val EMPTY = LogBoost(emptyMap(), null)
         }
@@ -250,10 +253,23 @@ object BoostAgreement {
             }
         }
 
-        val halfScale = Hack5120Mode.halfScaleFromBaro(baroSamples)
-        val scale = if (halfScale ?: hack5120Fallback) 2.0 else 1.0
+        val pressureScale = LogPressureScale.fromBaro(baroSamples)
+        val halfScale = when (pressureScale) {
+            LogPressureScale.HALF -> true
+            LogPressureScale.NORMAL -> false
+            else -> null
+        }
+        val scale = when (pressureScale) {
+            LogPressureScale.HALF -> 2.0
+            LogPressureScale.NORMAL, LogPressureScale.DOUBLE -> 1.0
+            null -> if (hack5120Fallback) 2.0 else 1.0
+        }
 
-        return LogBoost(cellBuffers.mapValues { (_, buf) -> buf.toScaledArray(scale) }, halfScale)
+        return LogBoost(
+            cellBuffers.mapValues { (_, buf) -> buf.toScaledArray(scale) },
+            halfScale,
+            pressureScale,
+        )
     }
 
     private fun extractDs1BoostCells(

@@ -119,6 +119,8 @@ The communication block is the same for every platform, including MED17 output: 
 
 `EcuWriter.writeCfgFile` writes a `[Configuration]` section (`ECUCharacteristics` naming the `.ecu`, `SamplesPerSecond = 20`) and a `[LogVariables]` section. The screen writes two of them next to the `.ecu`: `<name>_basic.cfg` and `<name>_ldrpid.cfg`. The two presets are fixed lists in `EcuWriter`; they are written whether or not the parsed A2L contains those names.
 
+Both files are available to choose explicitly. When the Logger opens the generated `.ecu` with no existing signal selection or `.cfg`, it selects the channels used by the car's calibration steps.
+
 | Preset | Signals |
 |---|---|
 | `BASIC_VARIABLES` (18) | `nmot_w`, `rl_w`, `rlsol_w`, `mshfm_w`, `pvdks_w`, `plsol_w`, `ldtvm`, `fr_w`, `fra_w`, `ti_w`, `zwist`, `lamsbg_w`, `lamsoni_w`, `wdkba`, `tmot`, `tans`, `wub`, `vfil_w` |

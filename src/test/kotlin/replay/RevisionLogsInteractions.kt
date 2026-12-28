@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onNodeWithTag
@@ -145,6 +146,25 @@ object RevisionLogsInteractions {
         waitForIdle()
     }
 
+    /** Changes one revision's warned first drive, optionally replacing the ordinary selections in the same dialog. */
+    fun ComposeUiTest.pickFirstDrive(revision: Int, include: Boolean = true, vararg ordinaryLogs: String) {
+        if (include) {
+            waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) {
+                onAllNodes(hasText("1 still adapting")).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        if (ordinaryLogs.isEmpty()) openChangeLogs() else tickOnly(*ordinaryLogs)
+        val checkbox = "change-logs-$revision-still-adapting-check"
+        waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) { tagExists(checkbox) }
+        val control = onNodeWithTag(checkbox, useUnmergedTree = true)
+        val state = control.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState)
+        val expected = if (include) androidx.compose.ui.state.ToggleableState.Off else androidx.compose.ui.state.ToggleableState.On
+        assertEquals(expected, state, "Rev. $revision · first drive")
+        control.performScrollTo().performClick()
+        onNodeWithTag("change-logs-apply").performClick()
+        waitForIdle()
+    }
+
     /** Opens "Change logs" on the open tool, unticks every log and leaves the dialog open: Apply must be off. */
     fun ComposeUiTest.untickAllThenCancel() {
         tickOnly()
@@ -233,6 +253,15 @@ object RevisionLogsInteractions {
         }
     }
 
+    private fun ComposeUiTest.openChangeLogs() {
+        // Some tools scroll, and an analysis result can move the link while loading (#365).
+        runCatching { onNodeWithTag("tool-logs-change").performScrollTo() }
+        awaitSettledControl("tool-logs-change", noProgress = tagExists("signalchain-screen"))
+        onNodeWithTag("tool-logs-change").performClick()
+        waitForIdle()
+        waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) { tagExists("change-logs-apply") }
+    }
+
     /**
      * Opens "Change logs", waits until the dialog has composed (Apply and every row with its checkbox, naming each
      * of [names]), ticks exactly the logs naming one of [names], and returns the last row it toggled (null when
@@ -240,15 +269,7 @@ object RevisionLogsInteractions {
      * that its rows are there (#359). Apply is only required to exist: it is off when nothing is ticked.
      */
     private fun ComposeUiTest.tickOnly(vararg names: String): DialogRow? {
-        // A tool screen that scrolls (Fuel Trim) may have its logs bar out of view.
-        runCatching { onNodeWithTag("tool-logs-change").performScrollTo() }
-        // Signal Chain puts its analysis result in front of the link when it ends, which moves the link between the
-        // press and the release of a click that was made while it was still loading (#365): wait for the bar to be the
-        // settled one, then click the control as it is now.
-        awaitSettledControl("tool-logs-change", noProgress = tagExists("signalchain-screen"))
-        onNodeWithTag("tool-logs-change").performClick()
-        waitForIdle()
-        waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) { tagExists("change-logs-apply") }
+        openChangeLogs()
         expandCollapsedRevisions()
         var rows = emptyList<DialogRow>()
         try {

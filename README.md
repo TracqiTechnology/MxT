@@ -762,12 +762,12 @@ A built-in data logger that replaces external tools like VisualME7Logger. Connec
    - **ME7Logger.exe** — path to `ME7Logger.exe` (the same binary used by VisualME7Logger)
    - **COM Port** — serial port connected to your ECU (e.g., `COM3`)
    - **.ecu File** — `.ecu` characteristics file for your ECU (a community file, or one made [from an A2L](#a2l--ecu-generator) or [from a BIN](#ram-sniffer))
-   - **.cfg File** — `.cfg` log configuration specifying which variables to log
+   - **.cfg File** — optional configuration for an explicit list of variables to log
 3. Click **Connect** to validate the configuration, then go back to the Logger page and press **Start logging**. **Stop** ends the recording and saves it
 
 | Logger mode | What it is | `.cfg` |
 |-------------|------------|--------|
-| **ME7Logger.exe** | The Windows ME7Logger.exe wrapper | Required |
+| **ME7Logger.exe** | The Windows ME7Logger.exe wrapper | Generated from the selected signals when none is supplied |
 | **Native KWP** | MxT's KWP2000 over K-line, through a serial port | Optional |
 | **Native UDS** | MxT's UDS over CAN, through an SLCAN or PCAN adapter | Optional |
 
@@ -778,7 +778,9 @@ On MED17, **Native UDS** reads in one of two ways:
 
 #### Variables
 
-**Edit signals** lists the variables of the chosen `.ecu`, with a filter, the **Basic** and **LDRPID** presets, **Clear all** and **Save .cfg**. The picker at the top chooses another `.ecu`, or makes one. On MED17's Standard UDS it lists the identifiers instead.
+**Edit signals** selects channels used by the car's calibration steps. Each step lists any of its channels that the current logging source lacks. Filter the list or change individual selections. **Save .cfg** exports the selected `.ecu` variables. The picker at the top chooses or creates an `.ecu` file. On MED17's Standard UDS, the list shows identifiers from the Standard UDS registry. When the Logger has an `.ecu` for a stock MED17, it can select the RAM channels needed to identify each row's Knock ignition map. On ME7, a pressure-scale mismatch is shown beside the `.ecu` before recording.
+
+<img src="/documentation/images/logs/logger_step_channels_1440x900.png" alt="Logger Variables with Select step channels and the selected channels checked" width="800">
 
 #### Live Data
 
@@ -835,7 +837,7 @@ The RAM Sniffer discovers RAM variable addresses in unknown ECU binaries using b
 2. Choose the **Reference** (a DAMOS `.dam`, an `.ecu` or an A2L file) and **Its BIN**. The signatures are built from the instruction patterns around each known RAM address
 3. The **Target BIN** is the revision marked **On the car**; choose another revision if you want to. The page searches it and resolves the relocated addresses
 4. Choose the lowest **Confidence** to keep: rows below it stay listed, dimmed, and are not saved
-5. **Save .ecu + .cfg…**. The Logger takes the new `.ecu`, and its `_basic.cfg` if no `.cfg` or variable was chosen
+5. **Save .ecu + .cfg…**. The Logger opens the new `.ecu` and selects the car's step channels when there is no existing selection or `.cfg`
 
 The ECU family is the car's.
 
@@ -877,7 +879,7 @@ Convert DAMOS A2L files into ME7Logger-compatible `.ecu` and `.cfg` files. If yo
 2. The car's A2L definition is read if it has one; **Choose A2L file…** reads another
 3. The parser extracts all loggable signals (typically 9,000–14,000+ entries) and displays them in a searchable table
 4. Check the header fields. **Part number** comes from the car; **SW number** and **Engine ID** from the Logger's current `.ecu`
-5. Click **Save .ecu + .cfg…** to generate the files. The Logger takes the new `.ecu`, and its `_basic.cfg` if no `.cfg` or variable was chosen
+5. Click **Save .ecu + .cfg…** to generate the files. The Logger opens the new `.ecu` and selects the car's step channels when there is no existing selection or `.cfg`
 
 #### What Gets Generated
 

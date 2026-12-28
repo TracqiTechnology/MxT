@@ -28,6 +28,8 @@ data class FlowLogs(
     val sameFuelRevisions: Set<Int> = emptySet(),
     val pending: Boolean = false,
     val availableRevisions: Set<Int> = emptySet(),
+    val matchingCorrectionParent: Int? = null,
+    val pidOptimizerBlocked: Boolean = false,
 )
 
 fun interface FlowLogSelection {

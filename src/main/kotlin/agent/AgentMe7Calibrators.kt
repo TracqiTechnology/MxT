@@ -26,6 +26,7 @@ import domain.model.kfvpdksd.Kfvpdksd
 import domain.model.krkte.KrkteCalculator
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.LdrpidCalculator
+import domain.model.ldrpid.LdrpidTansCorrection
 import domain.model.me7.MapSensorWizard
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.kfzw.CamTiming
@@ -351,9 +352,10 @@ internal object AgentMe7Calibrators {
             carIs5120 = engine.hack5120,
             headers = engine.currentLogHeaderConfig(),
         ).me7FormatValues
+        val pooled = LdrpidTansCorrection.apply(log)
         val maxEncX = imxPressureAxis?.let { engine.binWriteGateway.encodableRange(it)?.endInclusive }
         val res = LdrpidCalculator.calculateWithCounts(
-            log,
+            pooled.values,
             kfldrlWorking,
             kfldimxWorking,
             storedLoad = { v ->
@@ -386,6 +388,8 @@ internal object AgentMe7Calibrators {
 
         return okObj {
             put("calculator", calculatorName)
+            put("corrected_to_20c", pooled.correctedTo20C)
+            put("rows_without_tans", pooled.rowsWithoutTans)
             put("kfldrl_changed_cells", engine.summarizeMapDelta(kfldrlPair.second, outKfldrl).changedCells)
             put("kfldimx_changed_cells", engine.summarizeMapDelta(kfldimxPair.second, outKfldimx).changedCells)
             put("kfldimx_x_axis", doubleArrayJson(res.kfldimx.xAxis, 1))

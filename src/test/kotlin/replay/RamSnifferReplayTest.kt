@@ -151,7 +151,7 @@ class RamSnifferReplayTest : ReplayTestBase() {
         assertEquals(ecuOut.name, textsUnderTag("logger-ecu-picker").first())
         onNodeWithTag("logger-variables-filter").performTextReplacement("nmot_w")
         waitForIdle()
-        val row = tableRow("logger-variable-nmot_w")
+        val row = tableRow("logger-variable-nmot_w", tableTag = "logger-variable-rows")
         assertTrue("0x00F87A" in row, "Variables tab row for nmot_w in ${ecuOut.name}: $row")
     }
 

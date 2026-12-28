@@ -158,6 +158,9 @@ class NavigationContractTest {
                 Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.02))),
         )
 
+        assertEquals("Injectors", LogTool.DUAL_INJECTION.labelFor(EcuPlatform.MED17, emptyList()))
+        assertEquals("PFI Share", LogTool.DUAL_INJECTION.labelFor(EcuPlatform.MED17, portInjection))
+
         val without = open(EcuPlatform.MED17)
         assertTrue(without.openStep(CalibrationStepId.INJECTORS, "Fueling"))
         without.openTool(LogTool.DUAL_INJECTION, emptyList())
@@ -268,7 +271,7 @@ class NavigationContractTest {
     }
 
     @Test
-    fun logToolStepMappingCoversAll16ToolsAndGroupsOnlyOpenLoopPair() {
+    fun logToolStepMappingCoversEveryToolAndGroupsRelatedReaders() {
         val expected = mapOf(
             LogTool.LDRPID to CalibrationStepId.BOOST_CONTROL,
             LogTool.OPTIMIZER to CalibrationStepId.SIGNAL_CHAIN,
@@ -287,23 +290,39 @@ class NavigationContractTest {
             LogTool.GEARS to CalibrationStepId.WHEELS_GEARS,
             LogTool.RANGE to CalibrationStepId.RANGE,
             LogTool.SIMULATOR to null,
+            LogTool.PID_GAINS to CalibrationStepId.BOOST_CONTROL,
         )
-        assertEquals(17, LogTool.entries.size)
+        assertEquals(
+            listOf("ldrpid", "optimizer", "ve-model", "fuel-trim", "plsol", "closed-loop", "open-loop",
+                "open-loop-afr", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "gears", "range", "simulator", "pid-gains"),
+            LogTool.entries.map { it.key },
+        )
+        assertEquals(18, LogTool.entries.size)
         for (tool in LogTool.entries) {
             assertEquals(expected[tool], tool.step(), "LogTool.${tool.name}.step()")
+            val label = when (tool) {
+                LogTool.OPEN_LOOP_AFR -> "Open Loop (Zeitronix)"
+                LogTool.SIMULATOR -> "Simulate"
+                LogTool.PID_GAINS -> "PID gains"
+                else -> expected.getValue(tool)!!.label
+            }
+            assertEquals(label, tool.label, tool.key)
         }
         assertEquals("Knock", LogTool.KFZW.stepView())
-        for (tool in LogTool.entries.filter { it != LogTool.KFZW }) {
+        assertEquals("PID gains", LogTool.PID_GAINS.stepView())
+        for (tool in LogTool.entries.filter { it !in setOf(LogTool.KFZW, LogTool.PID_GAINS) }) {
             assertNull(tool.stepView(), "LogTool.${tool.name}.stepView() must be null")
         }
 
-        // Grouping invariant (ToolLogs.kt:195): only OPEN_LOOP and OPEN_LOOP_AFR share a non-null step.
         val sharedSteps: Map<CalibrationStepId?, List<LogTool>> = LogTool.entries
             .filter { it.step() != null }
             .groupBy { it.step() }
             .filterValues { it.size > 1 }
         assertEquals(
-            mapOf<CalibrationStepId?, List<LogTool>>(CalibrationStepId.OPEN_LOOP to listOf(LogTool.OPEN_LOOP, LogTool.OPEN_LOOP_AFR)),
+            mapOf<CalibrationStepId?, List<LogTool>>(
+                CalibrationStepId.OPEN_LOOP to listOf(LogTool.OPEN_LOOP, LogTool.OPEN_LOOP_AFR),
+                CalibrationStepId.BOOST_CONTROL to listOf(LogTool.LDRPID, LogTool.PID_GAINS),
+            ),
             sharedSteps,
         )
     }

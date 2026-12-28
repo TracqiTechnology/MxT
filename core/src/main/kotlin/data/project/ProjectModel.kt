@@ -1,5 +1,6 @@
 package data.project
 
+import data.logs.LogDateRange
 import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
@@ -289,6 +290,7 @@ data class Car(
      * car as Rev. 0" notice. Per-car state, so it lives here (D6) and survives a restart.
      */
     val copyNoticePending: Boolean = false,
+    val logRange: LogDateRange? = null,
 ) {
     /** The profile recorded on this car among [bundled] and [users]; the family's first bundled one when none is. */
     fun profileFrom(

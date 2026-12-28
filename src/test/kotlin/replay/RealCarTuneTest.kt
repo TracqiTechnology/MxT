@@ -1401,7 +1401,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitUntil("$name: Boost Control's feed-forward proposal", timeoutMillis = LOGS_MS) {
                 idle() && (exists("ldrpid-write-kfldrl-tick") || "more than 100 % duty" in textUnder("ldrpid-kfldrl-note"))
             }
-            val beyond = oracle.feedForwardBeyond(table(CalibrationMapSlot.KFLDRL), table(CalibrationMapSlot.KFLDIMX), before)
+            val at20C = with(OptimizerW9Interactions) { boostUses20C() }
+            val beyond = oracle.feedForwardBeyond(table(CalibrationMapSlot.KFLDRL), table(CalibrationMapSlot.KFLDIMX), before, at20C)
             if (!exists("ldrpid-write-kfldrl-tick")) { // refused whole: the duty these logs need cannot be stored
                 val said = textUnder("ldrpid-kfldrl-note")
                 assertTrue("No feed-forward KFLDRL: the logs need more than 100 % duty at " in said && " rpm (" in said, "$name: the refusal names speeds and cells: $said")
@@ -1419,7 +1420,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDRL") }, "$name: the feed-forward write")
             val after = bin()
             proof.wrote("Boost Control, feed-forward", "KFLDRL (Optimizer)", table, before, after, shown, direction = 0)
-            oracle.feedForward(table, table(CalibrationMapSlot.KFLDIMX), before, after, named)
+            oracle.feedForward(table, table(CalibrationMapSlot.KFLDIMX), before, after, named, at20C)
             awaitApp(CalibrationMapSlot.KFLDRL)
         }
 

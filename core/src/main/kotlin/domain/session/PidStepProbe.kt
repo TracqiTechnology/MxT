@@ -28,8 +28,9 @@ private fun preparePid(inputs: StepInputs): StepProposal? {
     val session = inputs.session
     val module = session.ecuModule
     if (module.workflow.ldrpidWriteBlockedReason(drl.first, imx.first) != null) return null
-    val logs = inputs.logs("ldrpid")
-    if (logs.pending || logs.logs.isEmpty()) return null
+    val logs = inputs.logs("pid-gains")
+    val sweepLogs = inputs.logs("ldrpid")
+    if (logs.pending || sweepLogs.pending || (logs.logs.isEmpty() && sweepLogs.logs.isEmpty())) return null
     val has5120 = module.workflow.capabilities.has5120Hack
     val carHack = session.settings.hack5120.value
     val hack = has5120 && carHack
@@ -39,21 +40,22 @@ private fun preparePid(inputs: StepInputs): StepProposal? {
     val options = inputs.boostFlowOptions()
     val normalizedKey = normalized.mapValues { (_, map) -> listOf(map.forAnalysis, map.zScale, map.transposed) }
     return StepProposal(listOf(
-        drl, imx, entries, normalizedKey, carHack, logs.logs.map(FlowLog::cacheKey), inputs.workspace.logHeaders,
+        drl, imx, entries, normalizedKey, carHack, logs.logs.map(FlowLog::cacheKey), sweepLogs.logs.map(FlowLog::cacheKey),
+        logs.pidOptimizerBlocked, inputs.workspace.logHeaders,
         inputs.workspace.med17LogHeaders, inputs.workspace.revisions, inputs.workspace.openCarHack5120, inputs.draft,
         factorState, options,
     )) {
         val history = inputs.boostRevisionReader(drl)
         val (shown, provenance, oscillations) = withContext(session.dispatchers.io) {
-            val revisions = logs.logs.map(FlowLog::revision).toSet()
+            val revisions = (logs.logs + sweepLogs.logs).map(FlowLog::revision).toSet()
             val resolution = inputs.boostRevision(history)
             val provenance = revisions.associateWith { if (it < 0) LogProvenance.Ordinary else history.logProvenance(it) }
             val oscillations = revisions.filter { it >= 0 && history.isOscillationRunRevision(it) }.toSet()
             Triple(resolution, provenance, oscillations)
         }
         if (shown.refusal != null || shown.holdsOscillationRun) return@StepProposal null
-        val sweep = if (LogProvenance.HeldRun(0) in provenance.values) {
-            inputs.analyzeBoostFlow(drl, imx, logs.logs, shown, oscillations, provenance, options, carHack)?.pidSweep()
+        val sweep = if (sweepLogs.logs.any { provenance[it.revision] == LogProvenance.HeldRun(0) }) {
+            inputs.analyzeBoostFlow(drl, imx, sweepLogs.logs, shown, oscillations, provenance, options, carHack)?.pidSweep()
         } else null
         val selected = logs.logs.filterNot { it.revision in oscillations || provenance[it.revision] is LogProvenance.HeldRun }
         val values = if (selected.isEmpty()) emptyMap() else {
@@ -63,7 +65,7 @@ private fun preparePid(inputs: StepInputs): StepProposal? {
             ).me7FormatValues
         }
         fun rowsByRpm(map: Map3d) = if (EcuCalibrationSnapshot.isRpmOnXAxis(map)) Map3d.transpose(map) else map
-        val optimizer = if (values.isEmpty()) null else calculateDynamicPidOptimizer(
+        val optimizer = if (logs.pidOptimizerBlocked || values.isEmpty()) null else calculateDynamicPidOptimizer(
             values, entries, normalized, rowsByRpm(drl.second), rowsByRpm(imx.second), session.context.family, session.binWriter,
         )
         val proposed = calculateDynamicPid(
@@ -71,7 +73,6 @@ private fun preparePid(inputs: StepInputs): StepProposal? {
                 entries, normalized, pidDynamicToReal(entries, normalized, has5120, hack), optimizer,
                 sweep, factorState, edited = emptyMap(), declined = emptyMap(), holdsOscillationRun = false,
                 lastSuggested = emptyMap(),
-
             ),
             pidOperatingPoints(values, 1.0 / BoostControlProposal.pressureUnitOf(values)),
             session.binWriter::storedValue,

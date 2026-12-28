@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performScrollTo
 import data.model.EcuPlatform
 import domain.model.fueltrim.FuelTrimSettings
 import org.junit.jupiter.api.Tag
+import replay.RevisionLogsInteractions.pickFirstDrive
 import support.RequiresPrivateTestData
 import ui.screens.fueltrim.FuelTrimScreen
 import java.io.File
@@ -274,7 +275,7 @@ class FuelTrimGridReplayTest {
 
             runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
-                waitForIdle()
+                pickFirstDrive(1)
                 awaitTag("fuel-trim-base-refused", 120_000) { it.isNotEmpty() }
                 val said = textOfTag("fuel-trim-base-refused").orEmpty()
                 assertTrue(
@@ -411,16 +412,17 @@ class FuelTrimGridReplayTest {
 
             runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
+                pickFirstDrive(1)
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
-                // The tool opens on the revision the car shows (R1, whose log is not the draft's parent's): tick the
-                // regression log of R0 first, a single revision the draft starts from.
-                with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name) }
+                // Use only the regression log of the revision the draft starts from.
+                val regressionLog = File(FuelTrimW3.REGRESSION_LOG).name
+                pickFirstDrive(1, false, regressionLog)
                 awaitFuelTrimWrite()
                 assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() })
                 assertTrue(writeButtonCount()!! >= 2, "the R0 log gives a write: ${textOfTag("fuel-trim-changed-cells")}")
 
                 // Tick both revisions' logs in Change logs.
-                with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name, File(FuelTrimW3.WARM_LOG).name) }
+                pickFirstDrive(1, true, regressionLog)
                 awaitTag("fuel-trim-base-refused", 120_000) { it.isNotEmpty() }
                 assertEquals("2 logs · 2 revisions", with(RevisionLogsInteractions) { toolLogsLabel() })
                 assertEquals(
@@ -437,7 +439,7 @@ class FuelTrimGridReplayTest {
                 onNode(fuelTrimWriteButton()).assertIsNotEnabled()
 
                 // Back to one revision's logs: the refusal goes and the write is offered again.
-                with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name) }
+                pickFirstDrive(1, false, regressionLog)
                 waitForIdle()
                 assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() })
                 awaitFuelTrimWrite()

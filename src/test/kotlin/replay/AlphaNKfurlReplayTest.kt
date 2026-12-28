@@ -8,10 +8,12 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
@@ -82,6 +84,17 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
             openStep(CalibrationStepId.VE_MODEL)
             importOnTool(chooser, listOf(log))
+            if (binPath == sensor5120) {
+                waitUntil(timeoutMillis = WAIT_MS) {
+                    onAllNodes(hasText("1 on the wrong .ecu")).fetchSemanticsNodes().isNotEmpty()
+                }
+                click("tool-logs-change")
+                val halfPressure = "change-logs-0-stock_ecu-check"
+                waitForTag(halfPressure)
+                onNodeWithTag(halfPressure).assertIsOff()
+                click(halfPressure)
+                click("change-logs-apply")
+            }
             // The same log suggests KFPRG and KFPBRK as well. Pasting the file's own table over them leaves KFURL the only
             // changed map, and the band writes changed maps only.
             click("vemodel-view-kfurl")

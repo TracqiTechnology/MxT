@@ -59,6 +59,7 @@ import ui.navigation.NavigationState
 import ui.navigation.groupOf
 import ui.navigation.label
 import ui.screens.logs.LogTool
+import ui.screens.logs.resolveToolLogs
 import ui.theme.MxTTheme
 import java.io.File
 import javax.imageio.ImageIO
@@ -334,9 +335,11 @@ class GuidedStepsReplayTest {
 
         protected fun selectTools(picks: Map<LogTool, Set<String>>) {
             val car = requireNotNull(fixture.openCar)
-            val default = requireNotNull(fixture.logLibrary.defaultRevision(car)).number
-            for (tool in LogTool.entries.filter { it.appliesTo(car.family) }) {
-                fixture.logLibrary.setChoice(car.id, tool.key, ToolLogChoice(default, picks[tool].orEmpty()))
+            val tools = LogTool.entries.filter { it.appliesTo(car.family) }.groupBy { it.choiceKey }
+            for ((key, views) in tools) {
+                val tool = views.firstOrNull { it in picks } ?: views.first()
+                val selection = resolveToolLogs(car, tool, fixture.logLibrary)
+                fixture.logLibrary.setChoice(car.id, key, ToolLogChoice(selection.choiceRevision, picks[tool].orEmpty()))
             }
         }
 
@@ -427,8 +430,7 @@ class GuidedStepsReplayTest {
             waitUntil(timeoutMillis = DEFAULT_TIMEOUT_MS) {
                 fixture.openCar?.latestRevision?.number == 1 && fixture.drafts.draftOf(draftCar) == null
             }
-            // Tool choices are scoped to the default revision. Keep this replay's completed stages
-            // scoped to their earlier drives when the new revision becomes the default.
+            // Leave the completed steps' logs unchecked so this scenario can proceed to Import.
             selectTools(emptyMap())
             afterFinish()
             val import = hasAnyAncestor(hasTestTag(band)) and hasText("Import logs into Rev. 1…") and isEnabled()

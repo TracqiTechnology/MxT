@@ -1,5 +1,6 @@
 package data.repository
 
+import data.logs.LogDateRange
 import data.logs.ImportResult
 import data.logs.LogDetector
 import data.logs.LogFamilyDetector
@@ -757,6 +758,10 @@ class AppProjectController(
     override fun deleteCar(carId: String) {
         if (_openCar.value?.id == carId) closeCar()
         removeCarCompletely(carId)
+    }
+
+    override fun setLogRange(carId: String, range: LogDateRange?) {
+        store.updateCar(carId) { it.copy(logRange = range) }
     }
 
     override fun dismissCopyNotice(carId: String) {

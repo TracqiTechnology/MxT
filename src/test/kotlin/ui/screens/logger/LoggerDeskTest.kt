@@ -34,6 +34,7 @@ import org.koin.dsl.module
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -258,7 +259,41 @@ class LoggerDeskTest {
     }
 
     @Test
-    fun `a saved ecu reaches the next view model, with the basic cfg only when the Logger had nothing chosen`() = runTest {
+    fun `a manually unticked Standard UDS bank companion stays off through car updates and reopening`() = runTest {
+        val med17 = car.copy(family = EcuPlatform.MED17)
+        val gateway = FakeLoggerGateway(initialCar = med17)
+        val rig = rig(gateway)
+        try {
+            val scope = rig.openCar()
+            val before = rig.vm(scope)
+            before.bindContext(EcuPlatform.MED17, null)
+            advanceUntilIdle()
+            val initial = before.uiState.value.selectedStandardDidNames
+            assertTrue(setOf("stft_pct", "stft_b2_pct", "ltft_pct", "ltft_b2_pct").all { it in initial })
+            assertFalse("tmot" in initial, "temperature not read by these steps is not added")
+
+            val edited = initial - "stft_b2_pct"
+            before.setSelectedStandardDidNames(edited)
+            gateway.setOpenCar(med17.copy(name = "Renamed"))
+            advanceUntilIdle()
+            assertEquals(edited, before.uiState.value.selectedStandardDidNames)
+            before.close()
+
+            val after = rig.vm(scope)
+            after.bindContext(EcuPlatform.MED17, null)
+            advanceUntilIdle()
+            assertEquals(edited, after.uiState.value.selectedStandardDidNames)
+            after.applyStepVariables()
+            assertEquals(initial, after.uiState.value.selectedStandardDidNames)
+            after.close()
+            scope.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
+
+    @Test
+    fun `a saved ecu reaches the next view model and selects step channels when the Logger had nothing chosen`() = runTest {
         val entry = EcuEntry("nmot", "EngineSpeed", 0x380000, 1, 0, "rpm", 0, 0, 40.0, 0.0, "")
         val a2l = object : A2lToolsGateway {
             override fun parseA2lForEcu(file: File) = A2lToolsGateway.A2lEcuBuildResult(1, 1, listOf(entry))
@@ -267,7 +302,9 @@ class LoggerDeskTest {
             override fun generateXdf(tableDefinitions: List<data.parser.xdf.TableDefinition>, title: String) = ""
         }
         val gateway = FakeLoggerGateway(initialCar = car).apply {
-            cfgVariables["made_basic.cfg"] = setOf("nmot")
+            ecuFiles["made.ecu"] = EcuFile("1.0", "SLOW-0x01", "HM0", 56000, "", "0002", "8D0907551M", "", "2.7T",
+                mapOf("nmot" to entry))
+            cfgVariables["made_basic.cfg"] = setOf("unused_preset_channel")
         }
         val rig = rig(gateway, a2l)
         try {
@@ -287,14 +324,14 @@ class LoggerDeskTest {
             val after = rig.vm(scope)
             advanceUntilIdle()
             assertEquals(File(dir, "made.ecu").absolutePath, after.uiState.value.ecuFile)
-            assertEquals(File(dir, "made_basic.cfg").absolutePath, after.uiState.value.cfgFile)
+            assertEquals("", after.uiState.value.cfgFile)
             assertEquals(setOf("nmot"), after.uiState.value.selectedVariableNames)
             assertEquals(VariablesPage.TABLE, after.uiState.value.variablesPage)
             assertNull(desk.handoff.value)
 
             after.setSelectedVariableNames(setOf("rl_w"))
             after.setCfgFile("")
-            after.adoptEcu(File(dir, "second.ecu"), File(dir, "made_basic.cfg"))
+            after.adoptEcu(File(dir, "second.ecu"))
             advanceUntilIdle()
             assertEquals(File(dir, "second.ecu").absolutePath, after.uiState.value.ecuFile)
             assertEquals("", after.uiState.value.cfgFile, "a selection the user made is not replaced")
@@ -304,7 +341,7 @@ class LoggerDeskTest {
             after.setCfgFile(File(dir, "mine.cfg").absolutePath)
             advanceUntilIdle()
             after.setSelectedVariableNames(emptySet())
-            after.adoptEcu(File(dir, "third.ecu"), File(dir, "made_basic.cfg"))
+            after.adoptEcu(File(dir, "third.ecu"))
             advanceUntilIdle()
             assertEquals(File(dir, "mine.cfg").absolutePath, after.uiState.value.cfgFile, "a .cfg the user chose stays")
             after.close()
