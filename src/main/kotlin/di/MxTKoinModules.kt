@@ -22,6 +22,7 @@ import data.repository.StoreLogPlotterRepository
 import data.repository.StoreLoggerGateway
 import data.repository.StoreProjectWorkspaceRepository
 import data.repository.createStoreBinWriteGateway
+import ecu.registry.EcuModules
 import domain.port.A2lToolsGateway
 import domain.port.AppProjectRepository
 import domain.port.BinWriteGateway
@@ -64,6 +65,8 @@ import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.pressuresensors.PressureSensorsViewModel
+import ui.screens.enginespeed.IdleViewModel
+import ui.screens.enginespeed.RevLimitViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.fueling.MlhfmWrites
 import ui.screens.openloop.OpenLoopViewModel
@@ -145,6 +148,12 @@ private fun ScopeDSL.registerCarViewModels() {
     factory { (carContext: CarContext) ->
         PressureSensorsViewModel(session = get { parametersOf(carContext) })
     }
+    factory { (carContext: CarContext) ->
+        RevLimitViewModel(session = get { parametersOf(carContext) }, projects = get())
+    }
+    factory { (carContext: CarContext) ->
+        IdleViewModel(session = get { parametersOf(carContext) })
+    }
     // What VE Model has written stays with the open car: leaving the page must not offer it again.
     scoped { (_: CarContext) -> VeModelWrites() }
     // Scoped like Torque & Timing: Signal Chain writes what these two pages hold, typed cells included.
@@ -219,7 +228,13 @@ fun mxTStoreAppModule(
     single<AppProjectRepository> { get<AppProjectController>() }
     single<DraftRepository> {
         val ctrl = get<AppProjectController>()
-        StoreDraftRepository(ctrl.draftService, ctrl.logStore, binWriteGatewayProvider = { get<BinWriteGateway>() })
+        StoreDraftRepository(
+            ctrl.draftService, ctrl.logStore, binWriteGatewayProvider = { get<BinWriteGateway>() },
+            pagesFor = { carId ->
+                ctrl.cars.value.firstOrNull { it.id == carId }
+                    ?.let { EcuModules.forPlatform(it.family).workflow.settingsPages }.orEmpty()
+            },
+        )
     }
     single<CarLogLibraryRepository> {
         StoreCarLogLibraryRepository(

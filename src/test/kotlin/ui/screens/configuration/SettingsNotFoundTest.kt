@@ -1,0 +1,82 @@
+package ui.screens.configuration
+
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import data.model.EcuPlatform
+import support.TestCarFixture
+import support.onAllNodesWithTagExists
+import ui.navigation.NavigationState
+import ui.theme.MxTTheme
+import java.io.File
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+
+/** Setup names the settings pages' constants a definition lacks, for the car that is open. */
+@OptIn(ExperimentalTestApi::class)
+class SettingsNotFoundTest {
+
+    private lateinit var fixture: TestCarFixture
+
+    @BeforeTest
+    fun setUp() {
+        fixture = TestCarFixture.unconfined()
+    }
+
+    @AfterTest
+    fun tearDown() {
+        fixture.close()
+    }
+
+    private fun open(name: String, xdf: File? = null, csv: File? = null) = fixture.openCar(
+        family = EcuPlatform.ME7,
+        bin = File("binaries/me7/8D0907551M-0002.bin").copyTo(File(fixture.root, "$name.bin")),
+        xdf = xdf,
+        winOlsCsv = csv,
+        carName = name,
+    )
+
+    private fun ComposeUiTest.listed(name: String): Boolean =
+        onAllNodes(hasText(name) and hasAnyAncestor(hasTestTag("config-settings-not-found")))
+            .fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun `the list follows the open car's definition`() = runDesktopComposeUiTest(width = 1200, height = 1600, testTimeout = 5.minutes) {
+        // The WinOLS export lacks CWNMAXMD and holds every other constant of the two pages.
+        open("export", csv = File("example/me7/kp/8D0907551M-20190711.csv"))
+        setContent { MxTTheme { fixture.ProvideKoin { ConfigurationScreen(NavigationState()) } } }
+        waitUntil(timeoutMillis = 30_000) { listed("CWNMAXMD") }
+        assertFalse(listed("NMAXOG"))
+        assertFalse(listed("NLLM"))
+
+        // The KP alone lacks NMAXOG too.
+        open("kp-only", xdf = null, csv = null)
+        fixture.workspace.selectKpFile(File("example/me7/kp/8D0907551M-20190711.kp"))
+        waitUntil(timeoutMillis = 30_000) { listed("NMAXOG") }
+        assertTrue(listed("CWNMAXMD"))
+
+        // A definition that holds them all lists nothing.
+        // The bundled definitions lack CWNMAXMD, so this one is given it.
+        val complete = File(fixture.root, "complete.xdf")
+        complete.writeText(
+            File("example/me7/xdf/8D0907551M-20190711.xdf").readText(Charsets.ISO_8859_1).replaceFirst(
+                "<XDFCONSTANT",
+                """<XDFCONSTANT uniqueid="0x0"><title>CWNMAXMD</title><EMBEDDEDDATA mmedaddress="0xF0000" mmedelementsizebits="8" /><MATH equation="X"><VAR id="X" /></MATH></XDFCONSTANT><XDFCONSTANT""",
+            ),
+            Charsets.ISO_8859_1,
+        )
+        open("complete", xdf = complete)
+        waitUntil(timeoutMillis = 30_000) { !onAllNodesWithTagExists("config-settings-not-found") }
+
+        // A car without a definition has nothing to say about them.
+        open("bare")
+        waitUntil(timeoutMillis = 30_000) { !onAllNodesWithTagExists("config-settings-not-found") }
+    }
+}

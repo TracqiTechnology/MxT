@@ -7,6 +7,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.api.EcuWorkflowDescriptor.EcuFileSource
+import ecu.api.EcuWorkflowDescriptor.SettingsPage
 import ecu.api.EcuWorkflowDescriptor.ToolsWorkflowId
 import ecu.shared.StandardWorkflowCopy
 
@@ -87,7 +88,22 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
                 CalibrationStepId.BOOST_CONTROL,
                 CalibrationStepId.INTAKE_TEMP
             )
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.ENGINE_SPEED,
+            listOf(CalibrationStepId.REV_LIMIT, CalibrationStepId.IDLE)
         )
+    )
+
+    override val settingsPages: List<SettingsPage> = listOf(
+        SettingsPage(
+            CalibrationStepId.REV_LIMIT, "Rev limit",
+            listOf(
+                "NMAX", "NMAXOG", "DNMAXH", "NMAXF", "VNMX", "ITNMXH", "TNMXH", "TMOTNMX", "CWNMAXMD",
+                "KFTSRL", "FTOMN",
+            )
+        ),
+        SettingsPage(CalibrationStepId.IDLE, "Idle speed", listOf("NLLM", "NFSM")),
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
@@ -119,6 +135,8 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.THROTTLE_HANDOFF -> "#kfvpdksd-throttle-transition"
         CalibrationStepId.BOOST_CONTROL -> "#ldrpid-feed-forward-pid"
         CalibrationStepId.INTAKE_TEMP -> "#intake-temp"
+        CalibrationStepId.REV_LIMIT -> "#rev-limit"
+        CalibrationStepId.IDLE -> "#idle"
         else -> ""
     }
 

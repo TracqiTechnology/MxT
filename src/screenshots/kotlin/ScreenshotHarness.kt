@@ -827,6 +827,42 @@ private fun captureMe7Documentation() {
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
     }
 
+    // Engine Speed: typed and not written, so that the write band names what would change.
+    captureInteractive(
+        filename = "me7-settings/rev-limit.png",
+        readyTags = setOf("launch-switch", "rev-limit-field"),
+        interact = { scene, frame ->
+            scene.setTagText("rev-limit-field", "6960", frame)
+            scene.clickTag("launch-switch", frame)
+            renderFor(scene, 600) { frame[0]++ }
+            scene.setTagText("launch-at-field", "4160", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.REV_LIMIT)
+    }
+    captureInteractive(
+        filename = "me7-settings/rev-limit-ignition.png",
+        readyTags = setOf("cut-by-IGNITION", "rev-limit-field"),
+        interact = { scene, frame ->
+            scene.setTagText("rev-limit-field", "6800", frame)
+            scene.clickTag("cut-by-IGNITION", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.REV_LIMIT)
+    }
+    captureInteractive(
+        filename = "me7-settings/idle.png",
+        readyTags = setOf("idle-raise-field"),
+        interact = { scene, frame ->
+            scene.setTagText("idle-raise-field", "50", frame)
+            renderFor(scene, 1500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.IDLE)
+    }
+
     // Write a KFMIOP edit into draft R1 -> Simulate -> Finish R1 -> Revisions
     val (definition, stock) = checkNotNull(harnessCalibration.findMap(CalibrationMapSlot.KFMIOP))
     val row = stock.yAxis.size / 2
