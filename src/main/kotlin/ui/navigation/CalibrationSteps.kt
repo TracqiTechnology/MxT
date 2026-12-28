@@ -1,6 +1,12 @@
 package ui.navigation
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import data.parser.xdf.TableDefinition
+import di.rememberBinWriteGateway
+import di.rememberDraftRepository
 import domain.math.map.Map3d
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
@@ -15,6 +21,7 @@ val CalibrationGroupId.label: String
         CalibrationGroupId.TORQUE_TIMING -> "Torque & Timing"
         CalibrationGroupId.BOOST -> "Boost"
         CalibrationGroupId.ENGINE_SPEED -> "Engine Speed"
+        CalibrationGroupId.DRIVETRAIN -> "Drivetrain"
     }
 
 /** The rail item representing this calibration group. */
@@ -26,6 +33,7 @@ val CalibrationGroupId.railItem: CarRailItem
         CalibrationGroupId.TORQUE_TIMING -> CarRailItem.TORQUE_TIMING
         CalibrationGroupId.BOOST -> CarRailItem.BOOST
         CalibrationGroupId.ENGINE_SPEED -> CarRailItem.ENGINE_SPEED
+        CalibrationGroupId.DRIVETRAIN -> CarRailItem.DRIVETRAIN
     }
 
 /** The step-tab label for a calibration step. */
@@ -49,6 +57,9 @@ val CalibrationStepId.label: String
         CalibrationStepId.INTAKE_TEMP -> "Intake Temp"
         CalibrationStepId.REV_LIMIT -> "Rev Limit"
         CalibrationStepId.IDLE -> "Idle"
+        CalibrationStepId.SPEED_LIMIT -> "Speed Limit"
+        CalibrationStepId.WHEELS_GEARS -> "Wheels & Gears"
+        CalibrationStepId.TRACTION -> "Traction"
     }
 
 /** Returns the group that lists [step] in this workflow, or null if the family does not list it. */
@@ -80,4 +91,35 @@ internal fun matchesPillLabel(pillLabel: String, view: String): Boolean {
     val trimmed = view.trim()
     if (pillLabel.equals(trimmed, ignoreCase = true)) return true
     return pillLabel.split(" / ").any { it.trim().equals(trimmed, ignoreCase = true) }
+}
+
+/**
+ * Quiet settings pages whose constants currently differ between the open draft and its parent
+ * revision, derived from [domain.port.DraftRepository.changedMaps]. Clears automatically on
+ * draft discard, finish, or revert to parent bytes.
+ */
+@Composable
+internal fun rememberWrittenQuietSteps(
+    workflow: EcuWorkflowDescriptor,
+    definitions: List<TableDefinition>,
+    readCommit: Long,
+): Set<CalibrationStepId> {
+    val draftRepo = rememberDraftRepository()
+    val binWriter = rememberBinWriteGateway()
+    val draftCar by draftRepo.car.collectAsState()
+    val draftVersion by draftRepo.version.collectAsState()
+    val commitCount by binWriter.commitCount.collectAsState()
+    val quietPages = remember(workflow) { workflow.settingsPages.filter { it.quiet } }
+    if (quietPages.isEmpty() || definitions.isEmpty()) return emptySet()
+    val currentCar = draftCar ?: return emptySet()
+    val changed = remember(currentCar, draftVersion, commitCount, readCommit, definitions) {
+        draftRepo.changedMaps(currentCar, definitions).orEmpty()
+    }
+    if (changed.isEmpty()) return emptySet()
+    return remember(quietPages, changed) {
+        quietPages.filter { page ->
+            val prefix = "${page.title}: "
+            changed.any { it.startsWith(prefix) }
+        }.mapTo(HashSet()) { it.step }
+    }
 }

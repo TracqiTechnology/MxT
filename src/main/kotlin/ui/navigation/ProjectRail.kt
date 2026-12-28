@@ -155,6 +155,11 @@ fun ProjectRail(
                             )
                         }
                         val workflow = EcuModules.forPlatform(car.family).workflow
+                        val writtenQuietSteps = rememberWrittenQuietSteps(
+                            workflow = workflow,
+                            definitions = calState.allTableDefinitions,
+                            readCommit = calState.readCommit,
+                        )
                         val visibleItems = CarRailItem.entries.filter { item ->
                             when {
                                 item.calibrationGroup != null -> workflow.offersGroup(item.calibrationGroup, calState.tables)
@@ -167,6 +172,12 @@ fun ProjectRail(
                                 item.calibrationGroup != null || item == CarRailItem.SIMULATE -> isConfigured
                                 else -> true
                             }
+                            val writtenQuietGroup = item.calibrationGroup?.let { grp ->
+                                val groupSteps = workflow.calibrationGroups.firstOrNull { it.id == grp }?.steps.orEmpty()
+                                groupSteps.isNotEmpty() &&
+                                    groupSteps.all { step -> workflow.settingsPages.any { it.step == step && it.quiet } } &&
+                                    groupSteps.any { it in writtenQuietSteps }
+                            } == true
                             NavRailSubItem(
                                 item.label,
                                 selected = (screen as? AppScreen.Car)?.section?.railItem == item,
@@ -177,6 +188,9 @@ fun ProjectRail(
                                 },
                                 modifier = Modifier.testTag("rail-sub-${item.label}"),
                                 enabled = enabled,
+                                trailing = if (writtenQuietGroup) {
+                                    { StatusDot(StatusKind.Ok, size = 6.dp, modifier = Modifier.testTag("rail-dot-${item.label}")) }
+                                } else null,
                             )
                         }
                     }
@@ -232,7 +246,8 @@ private fun CarRailItem.section(): CarSection = when (this) {
     CarRailItem.AIR_MODEL,
     CarRailItem.TORQUE_TIMING,
     CarRailItem.BOOST,
-    CarRailItem.ENGINE_SPEED -> CarSection.Calibration(requireNotNull(calibrationGroup))
+    CarRailItem.ENGINE_SPEED,
+    CarRailItem.DRIVETRAIN -> CarSection.Calibration(requireNotNull(calibrationGroup))
     CarRailItem.SIMULATE -> CarSection.Simulate
     CarRailItem.TOOLS -> CarSection.Tools
     CarRailItem.SETUP -> CarSection.Setup
