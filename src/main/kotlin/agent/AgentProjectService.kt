@@ -181,11 +181,11 @@ internal object AgentProjectService {
                     if (switchingCar) {
                         engine.resetSessionState()
                         engine.activeCarId = car.id
-                        engine.activeRevisionNumber = draft.parent
                         engine.platform = car.family
                         engine.hack5120 = hack5120
                         engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
                     }
+                    engine.activeRevisionNumber = draft.parent
                     engine.standaloneDraftBin = null
                     val entry = car.effectiveLibrary().firstOrNull { it.id == draft.definitionId }
                         ?: car.definitionFor(draft.parent)
@@ -266,6 +266,7 @@ internal object AgentProjectService {
                     val parentNum = discarded?.parent ?: engine.activeDraft!!.parent
                     val parentBin = engine.store.revisionBin(car.id, parentNum)
                     engine.activeDraft = null
+                    engine.activeRevisionNumber = parentNum
                     openCarBin(
                         engine, car, car.definitionFor(parentNum)?.definitions ?: car.definitions,
                         parentBin, parentBin, storedHack5120(engine, car.id, parentBin),

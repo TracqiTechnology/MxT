@@ -12,6 +12,8 @@ import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostRunMaps
 import domain.model.ldrpid.FixedDutyRevision
+import domain.model.ldrpid.KfldimxAxisConflict
+import domain.model.ldrpid.kfldimxAxisConflicts
 import domain.model.optimizer.MapDelta
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.platform.CalibrationPlatformService
@@ -280,6 +282,13 @@ internal object AgentOptimizerRunner {
         val maxAbsBoostErr = result.pressureErrors.maxOfOrNull { abs(it.second) }
         val meanAbsLoadErr = result.loadErrors.map { abs(it.second) }.takeIf { it.isNotEmpty() }?.average()
         val chain = result.chainDiagnosis
+        // The proposal bins on KFLDIMX's own axis, the app's default; another definition can read its words otherwise.
+        val axisWarnings = imxPair?.takeIf { boost != null && boostMode == OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID }
+            ?.let { kfldimxAxisConflicts(engine.mapList, it) }.orEmpty()
+            .map {
+                "WARNING: ${it.notice} KFLDIMX is binned on its own axis, " +
+                    "${KfldimxAxisConflict.range(it.ownReading)} ${it.unit}."
+            }
         return okObj {
             put("platform", engine.platform.name)
             put("boost_control_mode", result.boostControlMode.name)
@@ -319,7 +328,7 @@ internal object AgentOptimizerRunner {
                 "WARNING: Nothing is proposed for KFLDRL and KFLDIMX: no rpm row of these logs could be linearized. " +
                     "kfldimx_from_steady_duty takes KFLDIMX from the steady duty instead."
             ).takeIf { result.kfldrlRefusal == OptimizerBoostMaps.NO_LINEARIZABLE_ROW }.orEmpty()
-            put("warnings", JsonArray((result.warnings + boostWarnings + listOfNotNull(boostRunWarning)).distinct().map { JsonPrimitive(it) }))
+            put("warnings", JsonArray((result.warnings + boostWarnings + axisWarnings + listOfNotNull(boostRunWarning)).distinct().map { JsonPrimitive(it) }))
             writeRes?.let { put("write_result", it) }
         }
     }
