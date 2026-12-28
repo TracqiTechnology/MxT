@@ -677,7 +677,11 @@ internal object AgentProjectService {
         engine.axisFamilies = if (car == null || platform == null) AxisFamilies.NONE
             else engine.carFamilies.families(
                 car, engine.mapList,
-                engine.carFamilies.read(car, bytes, joined = engine.joinedDefinitions, foreign = foreign),
+                engine.carFamilies.read(
+                    car, bytes, joined = engine.joinedDefinitions, foreign = foreign,
+                    unjudged = if (platform.effectiveMed17Binary != CalibrationPlatform.MED17_DS1) emptySet()
+                        else ProjectPlatforms.unjudgedSwitchDefinitions(car, bytes),
+                ),
                 platform,
             )
     }

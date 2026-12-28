@@ -18,6 +18,7 @@ import data.parser.xdf.TableDefinition
 import data.writer.BinWriter
 import domain.model.range.RangeAxes
 import domain.model.sharedaxis.HeldCells
+import domain.model.sharedaxis.LeftAsIs
 import ecu.registry.EcuModules
 import domain.math.map.Map3d
 import domain.model.sharedaxis.SharedAxisWritePlanner
@@ -312,6 +313,7 @@ internal object AgentMapWriteService {
                 put("max_delta", num(cellDelta.maxDelta, 4))
                 put("round_trip_valid", true)
                 putHeldAtLimit(held)
+                putLeftAsIs(plan.leftAsIs)
             }
         }
 
@@ -336,6 +338,7 @@ internal object AgentMapWriteService {
             put("round_trip_valid", true)
             put("checksum", checksumStatusJson(csStatus))
             putHeldAtLimit(held)
+            putLeftAsIs(plan.leftAsIs)
         }
     }
 
@@ -404,6 +407,10 @@ internal object AgentMapWriteService {
     private fun JsonObjectBuilder.putHeldAtLimit(held: List<HeldCells>) {
         if (held.isEmpty()) return
         put("held_at_limit", JsonArray(held.map { JsonPrimitive("${it.definition.tableName}: ${it.cells} cells") }))
+    }
+
+    private fun JsonObjectBuilder.putLeftAsIs(leftAsIs: List<LeftAsIs>) {
+        if (leftAsIs.isNotEmpty()) put("tables_left_as_they_are", JsonArray(leftAsIs.map { JsonPrimitive(it.line) }))
     }
 
     fun checksumStatusJson(status: BinWriter.ChecksumWriteStatus?): JsonObject = buildJsonObject {

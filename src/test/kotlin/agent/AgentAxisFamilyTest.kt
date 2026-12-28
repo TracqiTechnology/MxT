@@ -199,6 +199,27 @@ class AgentAxisFamilyTest {
         }
     }
 
+    /** Four tables are too few to tell whether the BIN holds them. */
+    @Test
+    fun `write_map names the DS1 tables it leaves as they are`() {
+        car(ds1Tables = switchTables.take(4))
+
+        MxTAgentEngine(storeRoot = root).use { engine ->
+            engine.project("open_car")
+            val draft = engine.draftBin()
+
+            val written = engine.stretchKfzw { put("confirm_shared_axes", true) }
+
+            assertEquals(
+                listOf("ds1.xdf: 4 tables left as they are"),
+                written["tables_left_as_they_are"]?.jsonArray?.map { it.jsonPrimitive.content },
+                "$written",
+            )
+            assertEquals(stretched, draft.values(0x100, 8))
+            for ((name, address) in switchTables.take(4)) assertEquals(between + between, draft.values(address, 16), name)
+        }
+    }
+
     /** Its tables are on the load axis too, but the BIN has other data where they lie. */
     @Test
     fun `a DS1 definition for another DS1 file adds none of its tables to a write`() {
