@@ -170,4 +170,53 @@ class LockedLogDiscoveryTest {
 
         assertEquals(5.99, checkNotNull(store.list(car.id, 0).single().facts.durationSeconds), 1e-9)
     }
+
+    @Test
+    fun `a registered DS1 log from before milliseconds refreshes its cached duration once free`() {
+        val project = project()
+        val car = newCar(project, EcuPlatform.MED17)
+        val directory = project.revisionLogDir(car.id, 0).apply { mkdirs() }
+        // 600 rows, 10 ms apart: the last is 5990 ms after the first.
+        val file = File(directory, "old.csv").apply {
+            writeText(buildString {
+                appendLine("DS1 firmware:1.0,V,E,Modified,Last flash:/a.bin")
+                appendLine("Time(s),Engine speed(nmot_w) (1/min)")
+                repeat(600) { appendLine("${it * 10},3000") }
+            })
+        }
+        val sha = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+        File(directory, RevisionLogStore.INDEX).writeText(
+            """
+            {"schemaVersion":1,"entries":[{"fileName":"old.csv","origin":"IMPORTED",
+             "originalName":"before.csv","addedAt":"2026-12-01T14:00:00Z","sha256":"$sha",
+             "facts":{"kind":"DS1_CSV","durationSeconds":5990.0,"rows":600}}]}
+            """.trimIndent()
+        )
+        val controller = AppProjectController(project)
+        val clock = TestCoroutineScheduler()
+        val library = StoreCarLogLibraryRepository(controller, TestDispatcherProvider(StandardTestDispatcher(clock)))
+        try {
+            controller.openCar(car.id)
+            lock(file).use {
+                val first = library.listCarCached(car)
+                assertEquals(listOf(file), first.unread)
+                assertNull(first.byRevision.getValue(0).single().facts.durationSeconds)
+                clock.runCurrent()
+                val settled = library.listCarCached(car)
+                assertEquals(emptyList(), settled.unread)
+                assertNull(settled.byRevision.getValue(0).single().facts.durationSeconds)
+            }
+            val told = library.changes.value
+
+            clock.advanceTimeBy(2_000)
+            clock.runCurrent()
+
+            val refreshed = library.listCarCached(car)
+            assertEquals(5.99, checkNotNull(refreshed.byRevision.getValue(0).single().facts.durationSeconds), 1e-9)
+            assertEquals(told + 1, library.changes.value)
+        } finally {
+            library.close()
+            controller.close()
+        }
+    }
 }
