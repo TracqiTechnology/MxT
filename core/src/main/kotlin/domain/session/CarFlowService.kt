@@ -228,14 +228,14 @@ class CarFlowService(
         targetTables: Map<TableDefinition, domain.math.map.Map3d>,
         bin: File,
     ): Boolean = try {
-        val prepared = probe.prepare(inputs)
+        val (prepared, logFiles) = inputs.withRequestedFiles { probe.prepare(inputs) }
         if (prepared == null || owned.isEmpty()) {
             cache.remove(probe.stop)
             false
         } else {
             val key = ProposalKey(owned, prepared.inputs)
             val cached = cache[probe.stop]
-            if (cached?.key == key) cached.ready else {
+            if (cached?.key == key) cached.ready else holdingOpen(logFiles) { allOpened ->
                 fun currentTable(definition: TableDefinition) = targetTables[definition] ?:
                     owned.firstOrNull { it.first == definition }?.second
                 val proposal = prepared.calculate().orEmpty()
@@ -247,7 +247,8 @@ class CarFlowService(
                 // A differing number alone does not prove the writer could accept this batch.
                 if (differs) withContext(session.dispatchers.io) { session.binWriter.checkBatch(bin, proposal) }
                 currentCoroutineContext().ensureActive()
-                cache[probe.stop] = CachedReady(key, differs)
+                // A locked log is left out of the answer, and unlocking it changes nothing the key holds.
+                if (allOpened) cache[probe.stop] = CachedReady(key, differs) else cache.remove(probe.stop)
                 differs
             }
         }

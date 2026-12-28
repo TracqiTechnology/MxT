@@ -15,6 +15,7 @@ import domain.session.currentFlow
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.BOOST_CONTROL
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.CLOSED_LOOP
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.OPEN_LOOP
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.VE_MODEL
 import replay.FuelingBandTestHelpers.isBandWriteEnabled
@@ -42,13 +43,7 @@ class OnCarCorrectionStatusReplayTest : ReplayTestBase() {
     @Test
     fun `Knock and its dot agree when the on-car revision differs from the open revision`() {
         verify(TORQUE_TIMING, "Knock", "torque-timing-write-band", CalibrationMapSlot.KFZW, "KFZW", "Ignition differs") { root ->
-            File(root, "knock.csv").apply {
-                writeText(buildString {
-                    appendLine("TimeStamp,nmot,nmot_w,wdkba,rl_w,rlsol_w,pssol_w,pvdks_w,pus_w,ldtvm,ti_b1,fr_w,fra_w,b_lr,lamsbg_w,tmot,dwkrz_0,zwout")
-                    appendLine("s,rpm,rpm,%,%,%,mbar,mbar,mbar,%,ms,-,-,-,-,C,deg,deg")
-                    repeat(20) { appendLine("${it * 0.05},4000,4000,100,150,155,2100,2080,1013,65,11.5,1,1,0,0.82,92,3,11") }
-                })
-            }
+            knock(root, "knock.csv", samples = 20)
         }
     }
 
@@ -69,6 +64,28 @@ class OnCarCorrectionStatusReplayTest : ReplayTestBase() {
     fun `changed gains keep PID tracking but hold back the optimizer and its dot`() {
         verifyRevision(BOOST_CONTROL, "PID gains", "ldrpid-pid-write-band", CalibrationMapSlot.KFLDRQ2, "KFLDRQ2",
             "Gains differ", excludeFromPool = false, equal = false, log = ::overshoot)
+    }
+
+    @Test
+    fun `Closed Loop and its dot agree for logs of another revision ticked by hand`() {
+        verifyHandPick(CLOSED_LOOP, "MLHFM", "cl-write-band", CalibrationMapSlot.MLHFM, "MLHFM", "Fueling differs",
+            onCar = { listOf(File(ClosedOpenLoopW8.ME7_LOG)) },
+            open = { listOf(File(ClosedOpenLoopW8.ME7_LOG_2)) })
+    }
+
+    @Test
+    fun `Open Loop and its dot agree for logs of another revision ticked by hand`() {
+        verifyHandPick(OPEN_LOOP, "MLHFM", "ol-write-band", CalibrationMapSlot.MLHFM, "MLHFM", "Fueling differs",
+            onCar = { listOf(File(ClosedOpenLoopW8.OPEN_LOG), File(ClosedOpenLoopW8.AFR_LOG)) },
+            open = { listOf(File(ClosedOpenLoopW8.ME7_LOG)) })
+    }
+
+    @Test
+    fun `Knock and its dot agree for logs of another revision ticked by hand`() {
+        verifyHandPick(TORQUE_TIMING, "Knock", "torque-timing-write-band", CalibrationMapSlot.KFZW, "KFZW",
+            "Ignition differs",
+            onCar = { listOf(knock(it, "knock.csv", samples = 20)) },
+            open = { listOf(knock(it, "knock again.csv", samples = 30)) })
     }
 
     @Test
@@ -214,6 +231,95 @@ class OnCarCorrectionStatusReplayTest : ReplayTestBase() {
                 }
             }
         }
+    }
+
+    /**
+     * The logs sit in Rev. 0, on the car, whose map differs from the open Rev. 1's: they start unticked and offer
+     * nothing. Ticked by hand, alone or with logs of Rev. 1, the page calculates from them, and so does the dot.
+     */
+    private fun verifyHandPick(
+        step: CalibrationStepId,
+        view: String,
+        band: String,
+        slot: CalibrationMapSlot,
+        mapName: String,
+        mismatch: String,
+        onCar: (File) -> List<File>,
+        open: (File) -> List<File>,
+    ) {
+        for (revisions in listOf(listOf(0), listOf(0, 1))) {
+            val bin = File("example/me7/bin/8D0907551M-0002.bin")
+            val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+            LogsCar.install(EcuPlatform.ME7, bin, xdf).use { car ->
+                val fixture = car.fixture
+                openRevisionWithAnotherMap(car, bin, slot, mapName)
+                assertTrue(fixture.logLibrary.import(car.car, 0, onCar(car.root)).all { it is ImportResult.Imported })
+                if (1 in revisions) {
+                    assertTrue(fixture.logLibrary.import(car.car, 1, open(car.root)).all { it is ImportResult.Imported })
+                }
+
+                val nav = NavigationState()
+                val history = fixture.koin.get<CarFlowHistory>()
+                val stop = FlowStop(step, view)
+                val dot = if (step == TORQUE_TIMING) "torque-timing-pill-knock" else "step-${step.name}"
+                runReplayUiTest(size = Size(1440f, 900f)) {
+                    showCarApp(FakeFileChooser(), nav, fixture = fixture)
+                    runOnUiThread { assertTrue(nav.openStep(step, view)) }
+                    waitUntil("mismatched maps leave the on-car log unchecked", timeoutMillis = 30_000) {
+                        textUnderTag("tool-logs-warning-0")?.contains(mismatch) == true
+                    }
+                    waitUntil("finished Guided steps scan", timeoutMillis = 30_000) {
+                        history.scans.value[car.id]?.settled == true
+                    }
+                    assertEquals(false, isBandWriteEnabled(band), "page write before the pick")
+                    assertEquals(StepStatus.NONE, history.scans.value.getValue(car.id).stops[stop])
+                    assertEquals(null, markUnderTag(dot))
+
+                    onNodeWithTag("tool-logs-change").performClick()
+                    revisions.forEach { onNodeWithTag("change-logs-rev-check-$it").performClick() }
+                    onNodeWithTag("change-logs-apply").performClick()
+                    waitUntil("page write from Rev. $revisions ticked by hand", timeoutMillis = 30_000) {
+                        isBandWriteEnabled(band)
+                    }
+                    waitUntil("the dot turns amber for Rev. $revisions ticked by hand", timeoutMillis = 30_000) {
+                        history.scans.value[car.id]?.let { it.settled && it.stops[stop] == StepStatus.READY } == true &&
+                            markUnderTag(dot) == "Ready to write"
+                    }
+                }
+            }
+        }
+    }
+
+    /** Opens Rev. 1, whose [mapName] differs from the on-car Rev. 0's in one bit. */
+    private fun openRevisionWithAnotherMap(car: LogsCar, bin: File, slot: CalibrationMapSlot, mapName: String) {
+        val fixture = car.fixture
+        fixture.awaitTables()
+        fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
+        val tables = fixture.awaitTables()
+        val definition = fixture.findMap(slot)?.first ?: tables.first { (def, map) ->
+            def.tableName == mapName && map.zAxis.any { it.isNotEmpty() }
+        }.first
+        fixture.selectMap(slot, definition)
+        val changed = File(car.root, "different-map.bin").apply {
+            writeBytes(bin.readBytes().also { bytes ->
+                val address = definition.zAxis.address
+                bytes[address] = (bytes[address].toInt() xor 1).toByte()
+            })
+        }
+        fixture.store.importRevision(car.id, changed, "Open revision", null, onTheCar = false)
+        fixture.controller.openRevision(1)
+        car.edit { it }
+        awaitFlow(fixture.calibration.state, "open revision's calibration") {
+            !it.isReading && it.mapSource == fixture.store.revisionBin(car.id, 1)
+        }
+    }
+
+    private fun knock(root: File, name: String, samples: Int) = File(root, name).apply {
+        writeText(buildString {
+            appendLine("TimeStamp,nmot,nmot_w,wdkba,rl_w,rlsol_w,pssol_w,pvdks_w,pus_w,ldtvm,ti_b1,fr_w,fra_w,b_lr,lamsbg_w,tmot,dwkrz_0,zwout")
+            appendLine("s,rpm,rpm,%,%,%,mbar,mbar,mbar,%,ms,-,-,-,-,C,deg,deg")
+            repeat(samples) { appendLine("${it * 0.05},4000,4000,100,150,155,2100,2080,1013,65,11.5,1,1,0,0.82,92,3,11") }
+        })
     }
 
     private fun overshoot(root: File) = File(root, "overshoot.csv").apply {

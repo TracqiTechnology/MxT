@@ -1,28 +1,37 @@
 package domain.session
 
 import data.logs.ImportResult
+import data.model.EcuPlatform
 import data.project.CarContext
 import data.project.draft.DraftCar
 import di.MxTKoin
 import domain.math.map.Map3d
 import domain.port.BinWriteOutcome
+import domain.port.LogSessionRepository
 import domain.port.CalibrationMapSlot.KFPRG
 import domain.port.CalibrationMapSlot.KFURL
 import domain.port.CalibrationMapSlot.KRKTE
 import domain.port.CalibrationMapSlot.WDKUGDN
+import ecu.api.EcuLogAdapter
+import ecu.api.EcuModule
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.ALPHA_N
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.BOOST_CONTROL
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.CLOSED_LOOP
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.INJECTORS
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.OPEN_LOOP
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import replay.ClosedOpenLoopW8
 import support.RealWiringTestBase.Companion.ME7_BIN
 import support.RealWiringTestBase.Companion.ME7_PROFILE
 import support.RealWiringTestBase.Companion.ME7_XDF
 import support.TestCarFixture
+import support.UnreadableFile
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -300,6 +309,98 @@ class CarFlowServiceTest {
             assertEquals(StepStatus.NONE, service.state.firstValue { it.settled }.stops[stop])
             assertEquals(BinWriteOutcome.Success, session.binWriter.writeToDraft(definition, values))
             assertEquals(StepStatus.DONE, service.state.firstValue { it.settled && it.stops[stop] == StepStatus.DONE }.stops[stop])
+        } finally {
+            scope.close()
+        }
+    }
+
+    @Test
+    fun `a dot calculated while a log was locked is calculated again by the next scan`() = withCar { fixture ->
+        val car = assertNotNull(fixture.openCar)
+        fixture.settings.setFeedForward(true)
+        fun copy(source: String, name: String) = File(source).copyTo(File(fixture.root, name))
+        fun write(name: String, header: List<String>, samples: Int, row: (Int) -> String) =
+            File(fixture.root, name).apply {
+                writeText(buildString {
+                    header.forEach(::appendLine)
+                    repeat(samples) { appendLine(row(it)) }
+                })
+            }
+        val closed = copy(ClosedOpenLoopW8.ME7_LOG, "closed loop.csv")
+        val open = copy(ClosedOpenLoopW8.OPEN_LOG, "open loop.csv")
+        val wideband = copy(ClosedOpenLoopW8.AFR_LOG, "wideband.csv")
+        val knock = write("knock.csv", listOf(
+            "TimeStamp,nmot,nmot_w,wdkba,rl_w,rlsol_w,pssol_w,pvdks_w,pus_w,ldtvm,ti_b1,fr_w,fra_w,b_lr,lamsbg_w,tmot,dwkrz_0,zwout",
+            "s,rpm,rpm,%,%,%,mbar,mbar,mbar,%,ms,-,-,-,-,C,deg,deg",
+        ), 20) { "${it * 0.05},4000,4000,100,150,155,2100,2080,1013,65,11.5,1,1,0,0.82,92,3,11" }
+        // Boost Control reads its logs through the reader that keeps parses; the other three pages do not.
+        val boost = write("overshoot.csv", listOf(
+            "; MxT Logger Export", "; Log started at: 2026-12-02 11:00:00",
+            "TIME,nmot,wdkba,ldtvm,pvdks_w,pus_w,plsol_w,gangi,tans",
+        ), 50) { "${it / 10.0},${2500 + it * 55},95,70,${if (it < 5) 2200 else 2700},1000,2500,3,20" }
+        val byTool = mapOf(
+            "closed-loop" to closed, "open-loop" to open, "open-loop-afr" to wideband, "kfzw" to knock, "ldrpid" to boost,
+        )
+        val stops = listOf(
+            FlowStop(CLOSED_LOOP, "MLHFM"), FlowStop(OPEN_LOOP, "MLHFM"),
+            FlowStop(TORQUE_TIMING, "Knock"), FlowStop(BOOST_CONTROL, "Measured"),
+        )
+        val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))
+        val reads = CopyOnWriteArrayList<String>()
+        val parser = object : LogSessionRepository by session.logs {
+            override suspend fun parseLdrpidLogs(
+                ecuModule: EcuModule, files: List<File>, label: String, emptyMessage: String?,
+                kfldimxXSlope: Double?, carIs5120: Boolean, onProgress: (Int, Int) -> Unit,
+            ): EcuLogAdapter.ParsedLdrpidLogs {
+                reads += "boost"
+                return session.logs.parseLdrpidLogs(
+                    ecuModule, files, label, emptyMessage, kfldimxXSlope, carIs5120, onProgress,
+                )
+            }
+
+            override suspend fun loadClosedLoopFiles(files: List<File>, label: String, holder: String) =
+                session.logs.loadClosedLoopFiles(files, label, holder).also { reads += "closed loop" }
+
+            override suspend fun loadOpenLoopFiles(files: List<File>) =
+                session.logs.loadOpenLoopFiles(files).also { reads += "open loop" }
+
+            override suspend fun analyzeKfzwKnockFiles(
+                files: List<File>, platform: EcuPlatform, target: Map3d, switchedTarget: Map3d?, safetyMarginFactor: Double,
+            ) = session.logs.analyzeKfzwKnockFiles(files, platform, target, switchedTarget, safetyMarginFactor)
+                .also { reads += "knock" }
+        }
+        val service = CarFlowService(
+            session, fixture.controller, fixture.drafts, fixture.logLibrary,
+            FlowLogSelection { _, tool ->
+                FlowLogs(listOfNotNull(byTool[tool]?.let { FlowLog(it.name, 0, it) }))
+            },
+            RememberingLogReader(parser, session.workspace),
+        )
+        val locked = listOf(closed, wideband, knock, boost)
+        val written = locked.map { it.lastModified() to it.length() }
+        fun nextScan(before: CarFlow, maxBoost: Double): CarFlow {
+            fixture.settings.saveKfmiopSettings(fixture.settings.kfmiopSettings.value.copy(maxBoostPressure = maxBoost))
+            return service.state.firstValue { it.settled && it !== before }
+        }
+        try {
+            val held = locked.map(UnreadableFile::make)
+            val first = try {
+                assumeTrue(held.none { it.skipped }, "this user reads a file whatever its permissions")
+                service.start()
+                service.state.firstValue { it.settled }
+            } finally {
+                held.forEach { it.close() }
+            }
+            assertEquals(stops.map { StepStatus.NONE }, stops.map { first.stops[it] }, "scan with locked logs")
+            assertEquals(written, locked.map { it.lastModified() to it.length() }, "unlocking changes neither")
+
+            val second = nextScan(first, 2200.0)
+            assertEquals(stops.map { StepStatus.READY }, stops.map { second.stops[it] }, "scan after the lock")
+
+            val read = reads.toList()
+            val third = nextScan(second, 2300.0)
+            assertEquals(stops.map { StepStatus.READY }, stops.map { third.stops[it] })
+            assertEquals(read, reads.toList(), "a scan that opened every log is kept")
         } finally {
             scope.close()
         }
