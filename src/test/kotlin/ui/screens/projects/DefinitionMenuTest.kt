@@ -12,13 +12,16 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import data.model.EcuPlatform
+import data.profile.ConfigurationProfile
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.CarSetup
 import data.project.MapAssignment
 import domain.port.ProjectWorkspaceRepository
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.assertAll
 import support.TestCarFixture
+import support.UnreadableFile
 import support.runDesktopComposeUiTest
 import ui.components.DefinitionMenuFeedback
 import ui.components.DraftBanner
@@ -171,6 +174,262 @@ class DefinitionMenuTest {
                 message.assertDoesNotExist()
             }
         }
+
+    /** A car with a profile and a BIN open, and a menu whose reasons the bar shows. */
+    private class MenuCar(
+        val fixture: TestCarFixture,
+        val menu: DefinitionMenuActions,
+        val bin: File,
+    ) {
+        val carDir = fixture.store.carDir(requireNotNull(fixture.openCar).id)
+        val carJson = File(carDir, "car.json")
+        private val before = snapshot()
+
+        private fun snapshot(): List<Any?> {
+            val car = requireNotNull(fixture.openCar)
+            val workspace = fixture.workspace.state.value
+            return listOf(
+                carJson.readText(),
+                workspace.binFile,
+                car.workingBin,
+                car.profileName,
+                car.setup,
+                bin.readBytes().toList(),
+            )
+        }
+
+        fun assertCarAsItWas() = assertEquals(before, snapshot(), "the car's BIN and profile must stay as they were")
+
+        fun userProfiles() = fixture.workspace.state.value.userProfiles.map { it.name }
+    }
+
+    private fun ComposeUiTest.showMenuCar(fixture: TestCarFixture, draft: Boolean): MenuCar {
+        fixture.open(Definitions(fixture.root), draft)
+        val feedback = DefinitionMenuFeedback()
+        val menu = DefinitionMenuActions(fixture.workspace, feedback)
+        showBar(fixture, feedback)
+        return MenuCar(fixture, menu, fixture.workspace.state.value.binFile)
+    }
+
+    private fun ComposeUiTest.assertReason(tag: String, vararg parts: String, action: () -> Unit) {
+        val failure = runOnIdle { runCatching(action).exceptionOrNull() }
+        assertNull(failure, "The native callback must return after reporting the error")
+        parts.forEach { onNodeWithTag(tag).assertTextContains(it, substring = true) }
+    }
+
+    private fun profileFile(root: File, name: String, family: String = "ME7", airDensity: Double = 1.2) =
+        File(root, "picked-$family.mxtprofile.json").apply {
+            writeText("""{"name":"$name","ecuPlatform":"$family","primaryFueling":{"airDensity":$airDensity}}""")
+        }
+
+    private fun blockCarJson(carDir: File): File =
+        File(carDir, "car.json.tmp").also { assertTrue(File(it, "held").mkdirs()) }
+
+    @Test
+    fun `Open Bin names why a draft's bar could not open a file`() = checkOpenBinFailures(draft = true)
+
+    @Test
+    fun `Open Bin names why a revision's bar could not open a file`() = checkOpenBinFailures(draft = false)
+
+    private fun checkOpenBinFailures(draft: Boolean) = runDesktopComposeUiTest(width = 1100, height = 180) {
+        TestCarFixture.unconfined().use { fixture ->
+            val car = showMenuCar(fixture, draft)
+            val tag = if (draft) "draft-error" else "draft-bar-reason"
+            val missing = File(fixture.root, "gone.bin")
+            val folder = File(fixture.root, "folder.bin").apply { assertTrue(mkdirs()) }
+            for (file in listOf(missing, folder)) {
+                assertReason(tag, "Could not open ${file.name}: ") { car.menu.openBin(file) }
+                car.assertCarAsItWas()
+            }
+
+            val good = car.bin.copyTo(File(fixture.root, "other.bin"))
+            val blocker = blockCarJson(car.carDir)
+            assertReason(tag, "Could not open other.bin: ", blocker.name) { car.menu.openBin(good) }
+            car.assertCarAsItWas()
+        }
+    }
+
+    @Test
+    fun `Open Bin names why it could not read a file and keeps the BIN`() =
+        runDesktopComposeUiTest(width = 1100, height = 180) {
+            TestCarFixture.unconfined().use { fixture ->
+                val car = showMenuCar(fixture, draft = false)
+                val locked = car.bin.copyTo(File(fixture.root, "locked.bin"))
+                UnreadableFile.make(locked).use { unreadable ->
+                    assumeFalse(unreadable.skipped, "this user reads every file")
+                    assertReason("draft-bar-reason", "Could not open locked.bin: ") { car.menu.openBin(locked) }
+                    car.assertCarAsItWas()
+                }
+            }
+        }
+
+    @Test
+    fun `Load Profile names why a draft's car did not take the profile`() = checkLoadProfileFailures(draft = true)
+
+    @Test
+    fun `Load Profile names why a revision's car did not take the profile`() = checkLoadProfileFailures(draft = false)
+
+    private fun checkLoadProfileFailures(draft: Boolean) = runDesktopComposeUiTest(width = 1100, height = 180) {
+        TestCarFixture.unconfined().use { fixture ->
+            val car = showMenuCar(fixture, draft)
+            val tag = if (draft) "draft-error" else "draft-bar-reason"
+            val kept = car.userProfiles()
+            fun refused(file: File, vararg parts: String) {
+                assertReason(tag, *parts) { car.menu.loadProfile(file) }
+                car.assertCarAsItWas()
+                assertEquals(kept, car.userProfiles())
+            }
+
+            val broken = File(fixture.root, "broken.mxtprofile.json").apply { writeText("{ broken") }
+            refused(broken, "Failed to load profile: ")
+            refused(File(fixture.root, "gone.mxtprofile.json"), "Failed to load profile: ", "gone.mxtprofile.json")
+            refused(profileFile(fixture.root, "Other car", "MED17"), "This profile is for MED17; this car is ME7")
+            assertEquals(emptyList(), fixture.store.loadUserProfiles(), "another family's profile is not kept")
+            refused(profileFile(fixture.root, " "), "Failed to load profile: A profile needs a name")
+
+            // The profile list's folder cannot be written: nothing of the profile reaches the car.
+            val profiles = File(fixture.root, "profiles")
+            profiles.deleteRecursively()
+            profiles.writeText("not a folder")
+            refused(profileFile(fixture.root, "Stage 1"), "Failed to load profile: ")
+            assertTrue(profiles.delete())
+
+            val blocker = blockCarJson(car.carDir)
+            assertReason(tag, "Failed to load profile: ", blocker.name) {
+                car.menu.loadProfile(profileFile(fixture.root, "Stage 1"))
+            }
+            car.assertCarAsItWas()
+        }
+    }
+
+    @Test
+    fun `a profile the car cannot take gives back the one of the same name`() =
+        runDesktopComposeUiTest(width = 1100, height = 180) {
+            TestCarFixture.unconfined().use { fixture ->
+                val shown = showMenuCar(fixture, draft = false)
+                runOnIdle { shown.menu.loadProfile(profileFile(fixture.root, "Stage 1", airDensity = 1.11)) }
+                val car = MenuCar(fixture, shown.menu, shown.bin)
+                val blocker = blockCarJson(car.carDir)
+
+                assertReason("draft-bar-reason", "Failed to load profile: ", blocker.name) {
+                    car.menu.loadProfile(profileFile(fixture.root, "Stage 1", airDensity = 1.33))
+                }
+
+                car.assertCarAsItWas()
+                val users = fixture.workspace.state.value.userProfiles
+                assertEquals(listOf(1.11), users.map { it.primaryFueling.airDensity })
+                assertEquals(listOf(1.11), fixture.store.loadUserProfiles().map { it.primaryFueling.airDensity })
+                assertEquals(1.11, fixture.openCar?.profileFrom(emptyList(), users)?.primaryFueling?.airDensity)
+            }
+        }
+
+    @Test
+    fun `the reason stays the car's when the replaced profile cannot be given back either`() =
+        runDesktopComposeUiTest(width = 1100, height = 180) {
+            TestCarFixture.unconfined().use { fixture ->
+                fixture.open(Definitions(fixture.root))
+                fixture.controller.addUserProfile(ConfigurationProfile(name = "Stage 1"))
+                var kept = 0
+                val workspace = object : ProjectWorkspaceRepository by fixture.workspace {
+                    override fun addUserProfile(profile: ConfigurationProfile) {
+                        if (++kept > 1) throw IOException("The profile folder is gone")
+                        fixture.workspace.addUserProfile(profile)
+                    }
+
+                    override fun applyProfileToCar(profile: ConfigurationProfile): String =
+                        throw IOException("No space left on device")
+                }
+                val feedback = DefinitionMenuFeedback()
+                val menu = DefinitionMenuActions(workspace, feedback)
+                showBar(fixture, feedback)
+
+                assertReason("draft-bar-reason", "Failed to load profile: No space left on device") {
+                    menu.loadProfile(profileFile(fixture.root, "Stage 1"))
+                }
+                assertEquals(2, kept, "the replaced profile is given back")
+            }
+        }
+
+    @Test
+    fun `Load Profile names why it could not read a profile`() = runDesktopComposeUiTest(width = 1100, height = 180) {
+        TestCarFixture.unconfined().use { fixture ->
+            val car = showMenuCar(fixture, draft = false)
+            val locked = profileFile(fixture.root, "Stage 1")
+            UnreadableFile.make(locked).use { unreadable ->
+                assumeFalse(unreadable.skipped, "this user reads every file")
+                assertReason("draft-bar-reason", "Failed to load profile: ") { car.menu.loadProfile(locked) }
+                car.assertCarAsItWas()
+                assertEquals(emptyList(), car.userProfiles())
+            }
+        }
+    }
+
+    @Test
+    fun `Save Profile names why a draft's car could not save`() = checkSaveProfileFailure(draft = true)
+
+    @Test
+    fun `Save Profile names why a revision's car could not save`() = checkSaveProfileFailure(draft = false)
+
+    private fun checkSaveProfileFailure(draft: Boolean) = runDesktopComposeUiTest(width = 1100, height = 180) {
+        TestCarFixture.unconfined().use { fixture ->
+            val car = showMenuCar(fixture, draft)
+            // A folder where the file would go refuses the write on Windows and POSIX alike.
+            val target = File(fixture.root, "taken.mxtprofile.json").apply { assertTrue(mkdirs()) }
+            assertReason(
+                if (draft) "draft-error" else "draft-bar-reason",
+                "Failed to save profile: ",
+                target.name,
+            ) { car.menu.saveProfile("Stage 1", target) }
+            car.assertCarAsItWas()
+        }
+    }
+
+    @Test
+    fun `a menu action that succeeds clears the older reason`() = runDesktopComposeUiTest(width = 1100, height = 180) {
+        TestCarFixture.unconfined().use { fixture ->
+            val car = showMenuCar(fixture, draft = false)
+            val reason = onNodeWithTag("draft-bar-reason")
+            fun fail() = assertReason("draft-bar-reason", "Could not open gone.bin: ") {
+                car.menu.openBin(File(fixture.root, "gone.bin"))
+            }
+
+            fail()
+            val saved = File(fixture.root, "saved.mxtprofile.json")
+            runOnIdle { car.menu.saveProfile("Saved here", saved) }
+            reason.assertDoesNotExist()
+            assertTrue(""""name": "Saved here"""" in saved.readText())
+
+            fail()
+            runOnIdle { car.menu.loadProfile(profileFile(fixture.root, "Stage 1")) }
+            reason.assertDoesNotExist()
+            assertEquals("Stage 1", fixture.openCar?.profileName)
+            assertEquals(listOf("Stage 1"), car.userProfiles())
+
+            fail()
+            val other = car.bin.copyTo(File(fixture.root, "other.bin"))
+            runOnIdle { car.menu.openBin(other) }
+            reason.assertDoesNotExist()
+            assertEquals(other, fixture.workspace.state.value.binFile)
+        }
+    }
+
+    @Test
+    fun `Save Profile is off and writes nothing while no car is open`() {
+        TestCarFixture.unconfined().use { fixture ->
+            fixture.open(Definitions(fixture.root))
+            val feedback = DefinitionMenuFeedback()
+            val menu = DefinitionMenuActions(fixture.workspace, feedback)
+            assertTrue(menu.canSaveProfile(fixture.openCar))
+            assertFalse(menu.canSaveProfile(null))
+
+            fixture.controller.closeCar()
+            val target = File(fixture.root, "none.mxtprofile.json")
+            menu.saveProfile("Stage 1", target)
+
+            assertFalse(target.exists(), "without a car there is nothing to save")
+            assertNull(feedback.pending)
+        }
+    }
 
     @Test
     fun `Clear is off for a sole definition and clearing attachments survives reopening the revision`() {

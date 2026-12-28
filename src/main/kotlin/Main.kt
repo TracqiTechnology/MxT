@@ -7,6 +7,7 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import data.diagnostics.DiagnosticCollector
+import data.model.EcuPlatform
 import data.parser.bin.EquationEvaluator
 import data.preferences.AppUiPreferences
 import data.preferences.UiPreferencesStore
@@ -180,7 +181,7 @@ fun main(args: Array<String>) {
                     Item("Open Bin...", enabled = carOpen) {
                         val file = openWithExtension(windowChooser, "Open Bin File", "bin", workspaceRepo.lastBinDirectory())
                         if (file != null) {
-                            workspaceRepo.selectBinFile(file)
+                            definitionMenu.openBin(file)
                         }
                     }
                 }
@@ -216,16 +217,10 @@ fun main(args: Array<String>) {
                     Item("Load Profile...", enabled = carOpen) {
                         val file = openWithExtension(windowChooser, "Load Profile", "mxtprofile.json", "")
                         if (file != null) {
-                            projectRepo.loadProfileFromFile(file).onSuccess { profile ->
-                                // A profile of another ECU family is refused: the car carries its ECU.
-                                val defs = calibrationRepo.state.value.tableDefinitions
-                                if (projectRepo.applyProfile(profile, defs) == null) {
-                                    projectRepo.addUserProfile(profile)
-                                }
-                            }
+                            definitionMenu.loadProfile(file)
                         }
                     }
-                    Item("Save Profile...") {
+                    Item("Save Profile...", enabled = definitionMenu.canSaveProfile(car)) {
                         javax.swing.SwingUtilities.invokeLater {
                             val name = javax.swing.JOptionPane.showInputDialog(
                                 window,
@@ -237,10 +232,7 @@ fun main(args: Array<String>) {
                                 val safeName = name.replace(Regex("[^a-zA-Z0-9_ -]"), "").trim().trimEnd('.').ifBlank { "profile" }
                                 val target = windowChooser.save("Save Profile", "$safeName.mxtprofile.json")
                                 if (target != null) {
-                                    runCatching {
-                                        val profile = projectRepo.exportOpenCarProfile(name, calibrationRepo.state.value.tables)
-                                        projectRepo.saveProfileToFile(profile, target)
-                                    }
+                                    definitionMenu.saveProfile(name, target)
                                 }
                             }
                         }
@@ -337,6 +329,41 @@ internal class DefinitionMenuActions(
     fun clearKp() = choose("clear the KP") { workspace.clearKpFile() }
     fun clearCsv() = choose("clear the CSV") { workspace.clearCsvFile() }
 
+    fun openBin(file: File) = choose("open ${file.name}") {
+        // Read first: the car would keep the path of a file that cannot be read.
+        file.inputStream().use { it.read() }
+        workspace.selectBinFile(file)
+    }
+
+    fun loadProfile(file: File) = report("Failed to load profile") {
+        val profile = workspace.loadProfileFromFile(file).getOrThrow()
+        val car = workspace.state.value
+        val otherFamily = EcuPlatform.entries.any { it.name == profile.ecuPlatform && it != car.openCarFamily }
+        // Another family's profile is refused, and nothing of it is kept.
+        if (otherFamily) return@report workspace.applyProfileToCar(profile)
+        // Kept before it is applied: a copy that cannot be written leaves the car as it was.
+        val replaced = car.userProfiles.firstOrNull { it.name.trim() == profile.name.trim() }
+        workspace.addUserProfile(profile)
+        try {
+            workspace.applyProfileToCar(profile)
+        } catch (e: Exception) {
+            // The car did not take it, so the profile of that name is the earlier one again.
+            if (replaced != null) runCatching { workspace.addUserProfile(replaced) }
+            throw e
+        }
+    }
+
+    fun canSaveProfile(car: Car?): Boolean = car != null
+
+    fun saveProfile(name: String, target: File) {
+        // The name is asked first, and the car can be closed meanwhile.
+        if (!workspace.state.value.hasOpenCar) return
+        report("Failed to save profile") {
+            workspace.saveProfileToFile(workspace.exportCurrentProfile(name), target).getOrThrow()
+            null
+        }
+    }
+
     fun canClearKp(car: Car?): Boolean {
         val definitions = car?.definitions ?: return false
         return definitions.kp == null || definitions.copy(kp = null).normalized().hasDefinitionSource
@@ -347,14 +374,19 @@ internal class DefinitionMenuActions(
         return definitions.winOlsCsv == null || definitions.copy(winOlsCsv = null).normalized().hasDefinitionSource
     }
 
-    private inline fun choose(what: String, action: () -> Unit) {
-        val error = try {
+    private inline fun choose(what: String, action: () -> Unit) = report("Could not $what") {
+        action()
+        null
+    }
+
+    /** Reports what [action] refused with, or why it failed after [failed]; null clears an older reason. */
+    private inline fun report(failed: String, action: () -> String?) {
+        val outcome = try {
             action()
-            null
         } catch (e: Exception) {
-            "Could not $what: ${e.message ?: e.javaClass.simpleName}"
+            "$failed: ${e.message ?: e.javaClass.simpleName}"
         }
-        feedback.report(error)
+        feedback.report(outcome)
     }
 }
 
