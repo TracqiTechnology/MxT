@@ -142,6 +142,21 @@ class LogDetectorTest {
     }
 
     @Test
+    fun `DS1 duration is in seconds when Time(s) contains milliseconds`() {
+        val log = File(dir, "millisecond-clock.csv")
+        log.writeText(buildString {
+            appendLine("DS1 firmware:1.0,V,E,Modified,Last flash:/a.bin")
+            appendLine("Time(s),Engine speed(nmot_w) (1/min)")
+            repeat(600) { appendLine("${1000 + it * 10},3000") }
+        })
+
+        val facts = LogDetector.inspect(log)
+        assertEquals(LogKind.DS1_CSV, facts.kind)
+        assertEquals(600, facts.rows)
+        assertEquals(5.99, assertNotNull(facts.durationSeconds), 1e-9)
+    }
+
+    @Test
     fun `a DS1 name without a date gives no start`() {
         val f = File(dir, "log.csv")
         f.writeText("DS1 firmware:1.0,V,E,Modified,Last flash:/a.bin\nTime(s),x(-)\n1,2\n")

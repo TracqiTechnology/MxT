@@ -48,6 +48,12 @@ class LogChannelCheckTest {
     )
 
     @Test
+    fun `Logger percent trims satisfy the MED17 Fuel Trim step`() {
+        val recording = stored(LogKind.MXT_LOGGER_CSV, listOf("Time", "nmot_w", "rl_w", "stft_pct", "ltft_pct"))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(car(EcuPlatform.MED17), LogConsumer.FUEL_TRIM, recording))
+    }
+
+    @Test
     fun `every column an ME7 page's parser cannot do without is flagged, and no other`() {
         val source = File("example/me7/logs/me7/log_typical_20200825_141742.csv")
         val dir = File.createTempFile("channels", "").apply { delete(); mkdirs() }

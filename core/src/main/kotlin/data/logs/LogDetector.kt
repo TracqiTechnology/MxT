@@ -5,6 +5,7 @@ import data.logger.detectCsvDelimiter
 import data.logger.indexOfLogNamesRow
 import data.logger.parseLogDouble
 import data.logger.readLogLines
+import data.parser.med17log.Ds1TimeColumn
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -130,7 +131,11 @@ object LogDetector {
         val started = DS1_NAME_DATE.find(file.name)?.destructured?.let { (y, mo, d, h, mi, s) ->
             "$y-$mo-${d}T$h:$mi:$s"
         }
-        val (rows, duration) = numericRows(lines, namesRow, { plainTime(it, delim) }, delimiter = delim)
+        val times = ArrayList<Double>()
+        val (rows, rawDuration) = numericRows(lines, namesRow, { cell ->
+            plainTime(cell, delim)?.also { if (times.size < 512) times.add(it) }
+        }, delimiter = delim)
+        val duration = rawDuration?.times(Ds1TimeColumn.secondsPerUnit(times))
         return LogFacts(
             kind = LogKind.DS1_CSV,
             vin = meta.getOrNull(1)?.ifEmpty { null },

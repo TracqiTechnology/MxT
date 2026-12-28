@@ -205,6 +205,8 @@ object LogChannelCheck {
                     Med17LogFileContract.Header.STFT_COLUMN_HEADER,
                     Med17LogFileContract.Header.LTFT_COLUMN_HEADER,
                     Med17LogFileContract.Header.LONG_TERM_FT_HEADER,
+                    Med17LogFileContract.Header.STFT_PERCENT_HEADER,
+                    Med17LogFileContract.Header.LTFT_PERCENT_HEADER,
                 ),
             )
             LogConsumer.DUAL_INJECTION -> listOf(
