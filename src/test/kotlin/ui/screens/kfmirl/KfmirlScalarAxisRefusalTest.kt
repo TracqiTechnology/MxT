@@ -5,7 +5,6 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import replay.pageWriteButton
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
@@ -19,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import org.koin.dsl.module
 import support.TestCarFixture
 import support.nodeText
+import support.runComposeUiTest
 import support.textsContaining
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest

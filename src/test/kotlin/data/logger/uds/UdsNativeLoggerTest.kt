@@ -10,7 +10,6 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import data.logger.ConnectionType
 import data.logger.LoggerConfig
 import data.logger.LoggerManager
@@ -35,6 +34,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.koin.core.parameter.parametersOf
+import support.runComposeUiTest
 import ui.components.FileChooser
 import ui.components.LocalFileChooser
 import ui.screens.logger.ConnectionTab

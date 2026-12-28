@@ -1,6 +1,5 @@
 package ui.screens.torquetiming
 
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
@@ -33,6 +32,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import java.time.Instant

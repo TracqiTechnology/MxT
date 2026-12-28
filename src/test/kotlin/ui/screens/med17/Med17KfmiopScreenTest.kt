@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.assertEquals
+import support.runComposeUiTest
 
 /**
  * End-to-end Compose UI test for the KFMIOP screen on MED17.

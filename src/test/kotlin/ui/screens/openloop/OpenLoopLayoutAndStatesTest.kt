@@ -9,7 +9,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import di.CarScopeOwner
 import di.FakeCalibrationRepository
@@ -25,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.io.TempDir
 import org.koin.dsl.module
 import support.TestCarFixture
+import support.runDesktopComposeUiTest
 import ui.screens.closedloop.InAppWindow
 import ui.screens.closedloop.assertMlhfmSideBySide
 import ui.screens.closedloop.assertWhole

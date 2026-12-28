@@ -4,7 +4,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
@@ -15,6 +14,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
 import org.junit.jupiter.api.io.TempDir
 import support.TestCarFixture
+import support.runComposeUiTest
 import ui.screens.logs.LogTool
 import ui.screens.logs.openTool
 import ui.theme.MxTTheme

@@ -17,7 +17,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarHardware
 import data.project.CarSetup
@@ -25,6 +24,7 @@ import data.project.LegacyInjectorConflict
 import domain.model.me7.MapSensorWizard.MapSensorPill
 import support.TestCarFixture
 import support.onAllNodesWithTagExists
+import support.runDesktopComposeUiTest
 import ui.navigation.NavigationState
 import ui.screens.dualinjection.Med17InjectorsScreen
 import ui.screens.dualinjection.Med17InjectorsView

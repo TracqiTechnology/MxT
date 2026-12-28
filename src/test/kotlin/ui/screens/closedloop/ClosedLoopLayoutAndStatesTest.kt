@@ -12,7 +12,6 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.parser.me7log.LogLoadProgress
 import di.CarScopeOwner
@@ -31,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.junit.jupiter.api.io.TempDir
 import org.koin.dsl.module
 import support.TestCarFixture
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test

@@ -2,7 +2,6 @@ package di
 
 import AppShutdownCoordinator
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import data.contract.Me7LogFileContract
 import data.logger.LogSample
 import data.logger.LogSession
@@ -34,6 +33,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import support.TestCarFixture
+import support.runComposeUiTest
 import ui.screens.configuration.ConfigurationViewModel
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList

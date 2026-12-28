@@ -1,18 +1,24 @@
 package support
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
+import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 import javax.swing.SwingUtilities
 import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -88,5 +94,55 @@ class ReplayComposeTest {
         }
         assertTrue(writers.isNotEmpty(), "the collector wrote its state")
         assertEquals(setOf("AWT"), writers.toSet(), "threads that wrote the collected state: $writers")
+    }
+
+    /** The starter of the page tests; the check that the next test fails without the fix swaps it for Compose's own. */
+    private fun runPage(block: suspend ComposeUiTest.() -> Unit): TestResult = runComposeUiTest(block = block)
+
+    /**
+     * #513, as Boost Control does it: the page's effect takes the view model's lock on the event thread, while a
+     * worker publishes under that lock. The effect gives up after a while, so the test fails instead of hanging.
+     */
+    @Test
+    fun `a worker that publishes under a lock does not deadlock with an effect that takes it`() = runPage {
+        val lock = ReentrantLock()
+        val flow = MutableStateFlow(0)
+        val workerHasLock = CountDownLatch(1)
+        val effectRuns = CountDownLatch(1)
+        val tookLock = AtomicReference<Boolean>()
+        var state: State<Int>? = null
+        val worker = thread(name = "loading-worker") {
+            lock.withLock {
+                workerHasLock.countDown()
+                effectRuns.await(10, TimeUnit.SECONDS)
+                flow.value = 1
+            }
+        }
+        assertTrue(workerHasLock.await(10, TimeUnit.SECONDS))
+        setContent {
+            state = flow.collectAsState()
+            LaunchedEffect(Unit) {
+                effectRuns.countDown()
+                tookLock.set(lock.tryLock(5, TimeUnit.SECONDS).also { if (it) lock.unlock() })
+            }
+        }
+        waitUntil(timeoutMillis = 10_000) { tookLock.get() != null && state?.value == 1 }
+        worker.join(10_000)
+        assertEquals(true, tookLock.get(), "the effect got the lock the worker published under")
+    }
+
+    @Test
+    fun `no test starts Compose with a starter that runs a page's effects on the app's workers`() {
+        val starter = Regex("""androidx\.compose\.ui\.test\.(v2\.)?run\w*ComposeUiTest\b""")
+        val star = Regex("""import androidx\.compose\.ui\.test\.(v2\.)?\*""")
+        val call = Regex("""(?<![\w.])(run\w*ComposeUiTest)\b""")
+        val files = File("src/test/kotlin").walkTopDown().filter { it.extension == "kt" }.toList()
+        assertTrue(files.isNotEmpty())
+        val wrong = files.filter { file ->
+            val text = file.readText()
+            starter.containsMatchIn(text) || star.containsMatchIn(text) && text.lineSequence().first() != "package support" &&
+                call.findAll(text).any { "import support.${it.value}" !in text }
+        }
+        assertEquals(emptyList(), wrong.map { it.invariantSeparatorsPath }, "import the starter of the same name from support (#513)")
     }
 }

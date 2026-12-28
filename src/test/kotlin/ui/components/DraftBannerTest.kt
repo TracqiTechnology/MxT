@@ -23,8 +23,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertIsFocused
 import data.model.EcuPlatform
@@ -45,6 +43,8 @@ import replay.FakeFileChooser
 import support.TestCarFixture
 import support.GatedDispatchers
 import support.WorkGate
+import support.runComposeUiTest
+import support.runDesktopComposeUiTest
 import ui.screens.draft.FinishDraftDialog
 import support.onAllNodesWithTagExists
 import ui.theme.MxTTheme

@@ -9,10 +9,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.ProjectStore
 import support.TestCarFixture
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.io.IOException
 import kotlin.test.AfterTest

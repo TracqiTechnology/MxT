@@ -5,10 +5,10 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import support.TestCarFixture
 import support.onAllNodesWithTagExists
+import support.runComposeUiTest
 import ui.components.DraftBanner
 import java.io.File
 import kotlin.test.AfterTest

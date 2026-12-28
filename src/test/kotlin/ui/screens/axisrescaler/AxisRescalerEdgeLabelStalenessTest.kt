@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
 import kotlin.test.Test
+import support.runSkikoComposeUiTest
 
 /**
  * Bug #20 near-miss guard: the labels name the mode the displayed cells were computed with. The result follows the

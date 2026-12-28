@@ -12,13 +12,13 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import domain.port.CalibrationMapSlot
 import replay.OptimizerW9Interactions
 import replay.ComposeInteractions.bandWriteButton
 import replay.LdrpidW4Interactions
 import replay.OptimizerW9
 import replay.RawXdf
+import support.runDesktopComposeUiTest
 import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState
 import ui.screens.signalchain.SignalChainScreen

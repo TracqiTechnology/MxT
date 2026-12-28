@@ -20,7 +20,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runComposeUiTest
+import support.runComposeUiTest
 import ui.theme.MxTTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals

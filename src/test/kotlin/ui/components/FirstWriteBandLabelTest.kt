@@ -5,9 +5,9 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import java.time.Instant

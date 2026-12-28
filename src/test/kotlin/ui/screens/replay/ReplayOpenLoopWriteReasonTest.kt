@@ -6,7 +6,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import support.Me7RealWiringTestBase
@@ -16,6 +15,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.runDesktopComposeUiTest
 
 /**
  * Bug #15 follow-up: both "Write MLHFM" buttons of the Open Loop screen called

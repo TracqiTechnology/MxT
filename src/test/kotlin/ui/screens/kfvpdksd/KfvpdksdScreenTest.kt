@@ -12,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
@@ -38,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
+import support.runSkikoComposeUiTest
 import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState

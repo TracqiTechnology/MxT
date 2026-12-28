@@ -25,7 +25,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import data.logs.CarLogAnalysisSnapshot
 import data.logs.CarLogListing
@@ -55,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.dsl.koinApplication
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue

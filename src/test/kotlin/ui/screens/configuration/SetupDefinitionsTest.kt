@@ -10,12 +10,12 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarDefinitions
 import data.project.draft.DraftCar
 import replay.FakeFileChooser
 import support.TestCarFixture
+import support.runDesktopComposeUiTest
 import ui.components.LocalFileChooser
 import ui.navigation.NavigationState
 import ui.theme.MxTTheme

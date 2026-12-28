@@ -11,9 +11,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runComposeUiTest
 import domain.math.map.Map3d
 import kotlin.test.Test
+import support.runComposeUiTest
 
 /** The result follows the text in an open cell, before Enter. The maps here are linear, so each value is hand arithmetic. */
 @OptIn(ExperimentalTestApi::class)

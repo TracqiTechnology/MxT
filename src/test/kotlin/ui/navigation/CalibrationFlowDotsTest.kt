@@ -10,7 +10,6 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import data.project.Car
 import domain.session.CarFlow
 import domain.session.FlowStop
@@ -20,6 +19,7 @@ import support.RealWiringTestBase.Companion.ME7_BIN
 import support.RealWiringTestBase.Companion.ME7_PROFILE
 import support.RealWiringTestBase.Companion.ME7_XDF
 import support.TestCarFixture
+import support.runComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test

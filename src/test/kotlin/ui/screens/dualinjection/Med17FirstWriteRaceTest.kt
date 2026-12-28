@@ -8,7 +8,6 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarContext
 import di.LocalCarSession
@@ -33,6 +32,7 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
 import support.WorkGate
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList

@@ -26,7 +26,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import data.project.draft.Draft
 import data.model.EcuPlatform
@@ -34,6 +33,7 @@ import di.ProvideCarScope
 import domain.session.CarFlow
 import domain.session.CarFlowClosing
 import replay.FakeFileChooser
+import support.runDesktopComposeUiTest
 import ui.navigation.LocalCarFlow
 import support.RealWiringTestBase.Companion.ME7_BIN
 import data.project.CarContext
@@ -243,11 +243,15 @@ class WriteBandTest {
                         }
                     }
                     val button = onNode(hasText("Write KRKTE to Rev. 1") and hasClickAction())
-                    gate.holdOnly { button.assertIsEnabled().performClick() }
+                    gate.holdOnly {
+                        button.assertIsEnabled().performClick()
+                        waitForIdle()
+                    }
                     button.assertIsNotEnabled()
                     assertEquals(0, clicks)
                     assertTrue(!stage.exists())
                     button.performClick()
+                    waitForIdle()
                     assertEquals(1, gate.heldCount)
                     gate.release()
                     gate.awaitQuiescent()

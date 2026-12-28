@@ -8,7 +8,6 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import data.adapter.ParserLogSessionRepository
 import data.model.EcuPlatform
 import data.preferences.InMemoryUiPreferencesStore
@@ -37,6 +36,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.scope.Scope
 import support.TestCarFixture
+import support.runComposeUiTest
 import ui.navigation.CarSection
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState

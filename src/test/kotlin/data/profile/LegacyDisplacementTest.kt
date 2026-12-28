@@ -3,7 +3,6 @@ package data.profile
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarDefinitions
 import data.project.CarSetup
@@ -16,6 +15,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.runComposeUiTest
 
 /**
  * #183: #152 changed the bundled profiles to store the TOTAL displacement, but a car, a saved profile or the
