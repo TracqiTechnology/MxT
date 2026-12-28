@@ -18,8 +18,10 @@ import data.logger.LoggerStatus
 import data.logger.UdsLoggingMethod
 import data.logger.protocol.ProtocolConstants
 import data.model.EcuPlatform
+import data.parser.a2l.EcuEntry
 import data.project.Car
 import data.project.CarContext
+import data.writer.EcuWriter
 import di.FakeLoggerGateway
 import di.MxTKoin
 import di.TestDispatcherProvider
@@ -33,6 +35,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import support.runComposeUiTest
 import ui.components.FileChooser
@@ -243,6 +246,51 @@ temp     ;{CoolTemp}   ;{Coolant temperature}
     }
 
     @Test
+    fun `define by memory address encodes the UDS request in cfg order`(@TempDir tempDir: File) = runBlocking {
+        val ecuFile = File(tempDir, "synthetic.ecu")
+        val cfgFile = File(tempDir, "synthetic.cfg")
+        EcuWriter.writeEcuFile(
+            entries = listOf(
+                EcuEntry("short", "Short", 0xD0005678L, 1, 0, "", 0, 0, 1.0, 0.0, ""),
+                EcuEntry("word", "Word", 0xD0001234L, 2, 0, "", 0, 0, 1.0, 0.0, "")
+            ),
+            outputFile = ecuFile
+        )
+        EcuWriter.writeCfgFile(cfgFile, ecuFile.name, listOf(
+            Triple("word", "Word", ""),
+            Triple("short", "Short", "")
+        ))
+
+        val fakeCan = FakeCanTransport()
+        val logger = UdsNativeLogger(fakeCan)
+        logger.connect(LoggerConfig(ecuFile = ecuFile.absolutePath, cfgFile = cfgFile.absolutePath))
+        assertEquals(LoggerStatus.CONNECTED, logger.status.value)
+
+        queueSingleFrame(fakeCan, 0x7E8, byteArrayOf(0x50, 0x03, 0x00, 0x19, 0x01, 0xF4.toByte()))
+        queueFlowControl(fakeCan, 0x7E8)
+        queueSingleFrame(fakeCan, 0x7E8, byteArrayOf(0x6C, 0x02, 0xF2.toByte(), 0x00))
+
+        try {
+            logger.startLogging()
+            assertNotNull(logger.session.value, "The fake ECU should accept the dynamic DID")
+        } finally {
+            logger.disconnect()
+        }
+
+        val request = reconstructIsoTpMessages(fakeCan.sentFrames).single {
+            it.size >= 2 && it[0] == 0x2C.toByte() && it[1] == 0x02.toByte()
+        }
+        assertArrayEquals(
+            byteArrayOf(
+                0x2C, 0x02, 0xF2.toByte(), 0x00, 0x14,
+                0xD0.toByte(), 0x00, 0x12, 0x34, 0x02,
+                0xD0.toByte(), 0x00, 0x56, 0x78, 0x01
+            ),
+            request
+        )
+    }
+
+    @Test
     fun `full UDS session - connect, define DIDs, poll data, stop`() = runBlocking {
         val fakeCan = FakeCanTransport()
         val logger = UdsNativeLogger(fakeCan)
@@ -271,7 +319,7 @@ temp     ;{CoolTemp}   ;{Coolant temperature}
         //
         // ISO-TP frame ordering:
         // 1. Session start request [0x10, 0x03] = 2 bytes → single frame TX, needs SF response
-        // 2. DID define request [0x2C, 0x02, 0xF2, 0x00, ...vars...] = 19 bytes → multi-frame TX
+        // 2. DID define request [0x2C, 0x02, 0xF2, 0x00, 0x14, ...vars...] = 20 bytes → multi-frame TX
         //    ISO-TP sends First Frame, then waits for Flow Control from ECU,
         //    then sends Consecutive Frames, then waits for UDS response
         // 3. Poll requests [0x22, 0xF2, 0x00] = 3 bytes → single frame TX, needs MF response
@@ -389,7 +437,7 @@ temp     ;{CoolTemp}   ;{Coolant temperature}
         assertEquals(0x10.toByte(), firstFrame.data[1], "SID: DiagnosticSessionControl")
         assertEquals(0x03.toByte(), firstFrame.data[2], "Sub: extended session")
 
-        // Second frame: DID definition multi-frame FF (19 bytes → FF + CFs)
+        // Second frame: DID definition multi-frame FF (20 bytes → FF + CFs)
         val secondFrame = fakeCan.sentFrames[1]
         assertEquals(0x7E0, secondFrame.id)
         val secondPci = (secondFrame.data[0].toInt() and 0xF0) shr 4

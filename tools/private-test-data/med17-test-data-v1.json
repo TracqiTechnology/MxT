@@ -267,5 +267,36 @@
       "sha256": "e06262315a5cad6a21c2c90261551267efff2045557cb279a83ada5d71516688",
       "size": 38033
     }
-  ]
+  ],
+  "a2l": {
+    "source": "vag/a2l",
+    "target": "technical/vag/a2l",
+    "files": [
+      {
+        "path": "me7/06A906012AE_0901.A2L",
+        "sha256": "34eb068f3d2072a3caff7cf52fe4379c02ed41e6b45b3cf89d94a15f9f0a0f52",
+        "size": 5694837
+      },
+      {
+        "path": "me7/06A906012C_0002.A2L",
+        "sha256": "0c89557931b90a20b7440cbfaeee834c183b97da4c7db560d020e4e631eba1c5",
+        "size": 3681101
+      },
+      {
+        "path": "me7/06A906032TE_0040.A2L",
+        "sha256": "c8e6fb27f54d113f1f862f9f2c2184830f7e2b896089bbab78448f81a33c06f0",
+        "size": 6657218
+      },
+      {
+        "path": "med17/D17162A01C000_MY17I0.a2l",
+        "sha256": "1ddc60609e2938a93f9f133fa6bbea5d4fd090f0ffa6e3b39dd0726fe0494fa4",
+        "size": 21613915
+      },
+      {
+        "path": "med9/8J0907404D_0020.A2L",
+        "sha256": "3f886975966722236132bec89ce8525c46b30599a2dab68de5ea75db19a543d6",
+        "size": 15255784
+      }
+    ]
+  }
 }
