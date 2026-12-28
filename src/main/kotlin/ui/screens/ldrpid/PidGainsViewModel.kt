@@ -103,6 +103,8 @@ data class PidGainsUiState(
     val edited: Map<String, Map3d> = emptyMap(),
     /** Entries of [edited] kept across a write for as long as the suggestion stays the one that was declined. */
     val declined: Map<String, PidDeclinedSuggestion> = emptyMap(),
+    /** What was last suggested for each entry of [edited], also while Boost Control reads its sweep again. */
+    val lastSuggested: Map<String, PidDeclinedSuggestion> = emptyMap(),
     val tracking: List<BoostTracking.Row> = emptyList(),
     /** A gain optimization needs both of these. */
     val hasKfldrl: Boolean = false,
@@ -406,7 +408,12 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             _uiState.update {
                 if (it.isFileOnly(symbol)) it
                 else recomputeDynamic(
-                    it.copy(edited = it.edited + (symbol to map), declined = it.declined - symbol, writeOutcome = null)
+                    it.copy(
+                        edited = it.edited + (symbol to map),
+                        declined = it.declined - symbol,
+                        lastSuggested = it.lastSuggested - symbol,
+                        writeOutcome = null
+                    )
                 )
             }
         }
@@ -453,7 +460,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     ) {
         synchronized(stateLock) {
             val nextSignature = signature?.takeIf { hasLogs && files.isNotEmpty() }
-            if (nextSignature != logSignature) _uiState.update { it.copy(declined = emptyMap()) }
+            if (nextSignature != logSignature) _uiState.update { it.copy(declined = emptyMap(), lastSuggested = emptyMap()) }
             logSignature = nextSignature
             logFiles = files
             logLabel = label.orEmpty()
@@ -753,9 +760,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             if (oldDef != newDef || !typed.zAxis.contentDeepEquals(oldMap.zAxis) ||
                 !newMap.zAxis.contentDeepEquals(oldMap.zAxis)
             ) continue
-            val declined = state.declined[symbol]
-                ?: state.suggested(symbol)?.let { PidDeclinedSuggestion(state.method(symbol), it) }
-                ?: continue
+            val declined = state.declined[symbol] ?: state.lastSuggested[symbol] ?: continue
             put(symbol, declined)
         }
     }
@@ -916,12 +921,17 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         val methods = mutableMapOf<String, PidGainMethod>()
         var edited = state.edited
         var declined = state.declined
+        val lastSuggested = state.lastSuggested.toMutableMap()
 
         // A declined suggestion that comes out differently has new inputs, so it is offered again. This is decided
         // here, before the D limit reads the P gain.
         fun suggest(symbol: String, map: Map3d, method: PidGainMethod) {
             suggestions[symbol] = map
             methods[symbol] = method
+            // The optimizer only stands in while Boost Control reads its sweep again.
+            if (method != PidGainMethod.OPTIMIZER || lastSuggested[symbol]?.method != PidGainMethod.FR_SWEEP) {
+                lastSuggested[symbol] = PidDeclinedSuggestion(method, map)
+            }
             val past = declined[symbol] ?: return
             // A decline made under FR_SWEEP holds while the optimizer or nothing stands in, as right after a write,
             // before Boost Control has read the sweep again.
@@ -1007,7 +1017,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             dynamicSuggestions = suggestions,
             dynamicMethods = methods,
             edited = edited,
-            declined = declined
+            declined = declined,
+            lastSuggested = lastSuggested.filterKeys(edited::containsKey)
         )
     }
 
