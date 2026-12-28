@@ -10,6 +10,7 @@ import data.diagnostics.DiagnosticCollector
 import data.parser.bin.EquationEvaluator
 import data.preferences.AppUiPreferences
 import data.preferences.UiPreferencesStore
+import data.project.Car
 import data.project.ProjectStore
 import data.repository.AppProjectController
 import di.LocalMxTKoin
@@ -25,7 +26,9 @@ import domain.port.RecordingCoordinator
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import ui.components.AwtFileChooser
+import ui.components.DefinitionMenuFeedback
 import ui.components.EulaDialog
+import ui.components.LocalDefinitionMenuFeedback
 import ui.components.LocalFileChooser
 import ui.components.WindowSizing
 import ui.navigation.MxTApp
@@ -168,6 +171,10 @@ fun main(args: Array<String>) {
             )
         ) {
             val windowChooser = remember(window) { AwtFileChooser { window } }
+            val definitionMenuFeedback = remember(car?.id) { DefinitionMenuFeedback() }
+            val definitionMenu = remember(workspaceRepo, definitionMenuFeedback) {
+                DefinitionMenuActions(workspaceRepo, definitionMenuFeedback)
+            }
             MenuBar {
                 Menu("File") {
                     Item("Open Bin...", enabled = carOpen) {
@@ -181,7 +188,7 @@ fun main(args: Array<String>) {
                     Item("Select XDF...", enabled = carOpen) {
                         val file = openWithExtension(windowChooser, "Select XDF File", "xdf", workspaceRepo.lastXdfDirectory())
                         if (file != null) {
-                            workspaceRepo.selectXdfFile(file)
+                            definitionMenu.selectXdf(file)
                         }
                     }
                 }
@@ -189,20 +196,20 @@ fun main(args: Array<String>) {
                     Item("Open KP File...", enabled = carOpen) {
                         val file = openWithExtension(windowChooser, "Open WinOLS KP File", "kp", workspaceRepo.lastKpDirectory())
                         if (file != null) {
-                            workspaceRepo.selectKpFile(file)
+                            definitionMenu.openKp(file)
                         }
                     }
-                    Item("Clear KP File", enabled = carOpen) {
-                        workspaceRepo.clearKpFile()
+                    Item("Clear KP File", enabled = definitionMenu.canClearKp(car)) {
+                        definitionMenu.clearKp()
                     }
                     Item("Open WinOLS CSV Export...", enabled = carOpen) {
                         val file = openWithExtension(windowChooser, "Open WinOLS CSV Export", "csv", workspaceRepo.lastCsvDirectory())
                         if (file != null) {
-                            workspaceRepo.selectCsvFile(file)
+                            definitionMenu.openCsv(file)
                         }
                     }
-                    Item("Clear CSV Export", enabled = carOpen) {
-                        workspaceRepo.clearCsvFile()
+                    Item("Clear CSV Export", enabled = definitionMenu.canClearCsv(car)) {
+                        definitionMenu.clearCsv()
                     }
                 }
                 Menu("Profiles") {
@@ -271,6 +278,7 @@ fun main(args: Array<String>) {
                 CompositionLocalProvider(
                     LocalMxTKoin provides appKoin,
                     LocalFileChooser provides windowChooser,
+                    LocalDefinitionMenuFeedback provides definitionMenuFeedback,
                 ) {
                     MxTApp()
                 }
@@ -316,6 +324,37 @@ internal class AppShutdownCoordinator(
 
     fun completeOffMainBlocking() {
         runBlocking { completeOffMain() }
+    }
+}
+
+internal class DefinitionMenuActions(
+    private val workspace: ProjectWorkspaceRepository,
+    private val feedback: DefinitionMenuFeedback,
+) {
+    fun selectXdf(file: File) = choose("use ${file.name}") { workspace.selectXdfFile(file) }
+    fun openKp(file: File) = choose("attach ${file.name}") { workspace.selectKpFile(file) }
+    fun openCsv(file: File) = choose("attach ${file.name}") { workspace.selectCsvFile(file) }
+    fun clearKp() = choose("clear the KP") { workspace.clearKpFile() }
+    fun clearCsv() = choose("clear the CSV") { workspace.clearCsvFile() }
+
+    fun canClearKp(car: Car?): Boolean {
+        val definitions = car?.definitions ?: return false
+        return definitions.kp == null || definitions.copy(kp = null).normalized().hasDefinitionSource
+    }
+
+    fun canClearCsv(car: Car?): Boolean {
+        val definitions = car?.definitions ?: return false
+        return definitions.winOlsCsv == null || definitions.copy(winOlsCsv = null).normalized().hasDefinitionSource
+    }
+
+    private inline fun choose(what: String, action: () -> Unit) {
+        val error = try {
+            action()
+            null
+        } catch (e: Exception) {
+            "Could not $what: ${e.message ?: e.javaClass.simpleName}"
+        }
+        feedback.report(error)
     }
 }
 

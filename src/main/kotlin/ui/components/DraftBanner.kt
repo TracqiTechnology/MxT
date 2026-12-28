@@ -22,9 +22,11 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +91,24 @@ import ui.theme.TqTheme
 import java.io.File
 import java.nio.file.Files
 
+/** Hands each native menu outcome to the active draft bar, including while the car is loading. */
+internal class DefinitionMenuFeedback {
+    class Outcome(val message: String?)
+
+    var pending by mutableStateOf<Outcome?>(null)
+        private set
+
+    fun report(message: String?) {
+        pending = Outcome(message)
+    }
+
+    fun consume(outcome: Outcome) {
+        if (pending === outcome) pending = null
+    }
+}
+
+internal val LocalDefinitionMenuFeedback = compositionLocalOf<DefinitionMenuFeedback?> { null }
+
 /**
  * The flat neutral bar at the very top of every open-car section (`ChromeDraftBar`).
  *
@@ -120,6 +140,15 @@ fun DraftBanner(
     val openCar by projectRepo.openCar.collectAsState()
     val currentCar = car ?: return
     val projectCar = openCar?.takeIf { it.id == currentCar.id }
+    val error = remember(currentCar.id) { mutableStateOf<String?>(null) }
+    val menuFeedback = LocalDefinitionMenuFeedback.current
+    val menuOutcome = menuFeedback?.pending
+    if (menuFeedback != null && menuOutcome != null) {
+        SideEffect {
+            error.value = menuOutcome.message
+            menuFeedback.consume(menuOutcome)
+        }
+    }
 
     // Recomputed when the folder, the car's revisions or the open BIN change.
     val state = remember(currentCar, version, bin) { draftRepo.stateOf(currentCar) }
@@ -158,6 +187,7 @@ fun DraftBanner(
             definitionLabel = activeDefName,
             besideDefinition = besidePicker,
             onViewRevision = onViewRevision,
+            error = error,
             modifier = modifier,
         )
     } else {
@@ -174,6 +204,7 @@ fun DraftBanner(
             openBin = bin,
             definitionLabel = activeDefName,
             besideDefinition = besidePicker,
+            error = error,
             modifier = modifier,
             version = version,
         )
@@ -530,6 +561,7 @@ private fun OpenDraftBar(
     definitionLabel: String?,
     besideDefinition: (@Composable () -> Unit)?,
     onViewRevision: ((Int) -> Unit)?,
+    error: MutableState<String?>,
     modifier: Modifier,
 ) {
     val tq = TqTheme.colors
@@ -539,7 +571,7 @@ private fun OpenDraftBar(
     var showDiscard by remember(draft) { mutableStateOf(false) }
     var checksumTick by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    var actionError by remember { mutableStateOf<String?>(null) }
+    var actionError by error
     val export = rememberRevisionExport()
     val commitCount by binWriter.commitCount.collectAsState()
     val calibration by rememberCalibrationRepository().state.collectAsState()
@@ -811,7 +843,10 @@ private fun OpenDraftBar(
     if (showFinish) {
         FinishDraftDialog(
             car = car,
-            onFinished = { showFinish = false },
+            onFinished = {
+                actionError = null
+                showFinish = false
+            },
             onDismiss = { showFinish = false },
             onChecksumFixed = { checksumTick++ },
         )
@@ -831,12 +866,13 @@ private fun NoDraftBar(
     openBin: File,
     definitionLabel: String?,
     besideDefinition: (@Composable () -> Unit)?,
+    error: MutableState<String?>,
     modifier: Modifier,
     version: Long,
 ) {
     val tq = TqTheme.colors
     val scope = rememberCoroutineScope()
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by error
     var busy by remember { mutableStateOf(false) }
     var showDiscardUnreadable by remember { mutableStateOf(false) }
     val base = remember(car, version) { draftRepo.baseRevision(car) }
