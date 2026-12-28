@@ -766,6 +766,35 @@ class ToolLogsScopeAndDialogTest {
     }
 
     @Test
+    fun `applying all revisions from Boost Control after a custom pick keeps the shared selection for PID gains`() {
+        val car = twoRevisionCar("shared-apply").copy(
+            revisions = listOf(rev(1, "On car", onTheCar = true), rev(2, "Open")),
+            activeRevision = 2,
+        )
+        val first = me7Log(car.id, 1, "r1.csv")
+        val second = me7Log(car.id, 2, "r2.csv")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(first))
+            putLogs(car.id, 2, listOf(second))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+            setChoice(car.id, LogTool.LDRPID.key, CarLogLibraryRepository.ToolLogChoice(2, setOf(second.id)))
+        }
+        withDialog(lib, car) {
+            onNodeWithTag("tool-logs-change").performClick()
+            waitForIdle()
+            onNodeWithTag("change-logs-count").assertTextEquals("1 of 2 logs")
+            onNodeWithTag("change-logs-all-check").performClick()
+            waitForIdle()
+            onNodeWithTag("change-logs-count").assertTextEquals("2 of 2 logs")
+            onNodeWithTag("change-logs-apply").performClick()
+            waitForIdle()
+
+            assertEquals(listOf(first, second), resolveToolLogs(car, LogTool.LDRPID, lib).logs)
+            assertEquals(listOf(first, second), resolveToolLogs(car, LogTool.PID_GAINS, lib).logs)
+        }
+    }
+
+    @Test
     fun `a single-log tool and a car still being analysed claim nothing was left out`() {
         val car = twoRevisionCar("quiet")
         val lib = FakeCarLogLibraryRepository().apply {

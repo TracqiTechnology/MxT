@@ -55,6 +55,36 @@ class LogDateRangeTest {
     }
 
     @Test
+    fun `multiple definition changes start the pool at the latest change rather than an earlier one`() {
+        val stock = DefinitionEntry("stock", "Stock", CarDefinitions())
+        val interim = DefinitionEntry("interim", "Interim", CarDefinitions())
+        val finalDef = DefinitionEntry("final", "Final", CarDefinitions())
+        fun rev(n: Int, definition: DefinitionEntry, date: String) =
+            Revision(n, "Rev $n", binFileName = "$n.bin", sourceFileName = "$n.bin", createdAt = date, definitionId = definition.id)
+        val car = base.copy(
+            definitionLibrary = listOf(stock, interim, finalDef),
+            revisions = listOf(
+                rev(0, stock, "2026-12-01T04:00:00Z"),
+                rev(1, interim, "2026-12-04T04:00:00Z"),
+                rev(2, finalDef, "2026-12-10T04:00:00Z"),
+                rev(3, finalDef, "2026-12-14T04:00:00Z"),
+            ),
+        )
+        val stockLog = log("stock.csv", "2026-12-02T09:00:00")
+        val interimLog = log("interim.csv", "2026-12-06T09:00:00")
+        val finalLog = log("final.csv", "2026-12-11T09:00:00")
+        val newestLog = log("newest.csv", "2026-12-22T09:00:00")
+        val logs = listOf(stockLog, interimLog, finalLog, newestLog)
+
+        val range = LogRange.resolve(car, logs, utc)
+        assertEquals(LocalDate.parse("2026-12-10")..LocalDate.parse("2026-12-22"), range)
+        assertFalse(LogRange.inRange(stockLog, range, utc))
+        assertFalse(LogRange.inRange(interimLog, range, utc))
+        assertTrue(LogRange.inRange(finalLog, range, utc))
+        assertTrue(LogRange.inRange(newestLog, range, utc))
+    }
+
+    @Test
     fun `a legacy car opens and its edited dates survive reopening the store`(@TempDir root: File) {
         val store = ProjectStore(root)
         val owner = store.addCustomer("Owner")
