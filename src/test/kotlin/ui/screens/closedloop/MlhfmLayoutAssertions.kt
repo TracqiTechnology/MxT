@@ -72,11 +72,16 @@ internal fun ComposeUiTest.assertEditAndReset() {
 
     assertEquals("123.45", shown())
     assertTrue(cell().fetchSemanticsNode().config.contains(MapCellRingedKey), "the edited cell is not ringed")
-    assertEquals(bounds, cell().fetchSemanticsNode().boundsInRoot, "Reset moved the table")
+    // The column grows to a longer value, so only its width may differ while the value is there.
+    val typed = cell().fetchSemanticsNode().boundsInRoot
+    assertEquals(bounds.topLeft, typed.topLeft, "Reset moved the table")
+    assertEquals(bounds.height, typed.height, "Reset changed the row height")
+    assertTrue(typed.width >= bounds.width, "typing made the column narrower: $bounds, then $typed")
     onNodeWithTag("mlhfm-reset").assertWhole("Reset")
     onNodeWithTag("mlhfm-reset").performClick()
     waitForIdle()
     assertEquals(before, shown())
+    assertEquals(bounds, cell().fetchSemanticsNode().boundsInRoot, "the table is not back where it was")
 }
 
 /** Both MLHFM tables' first rows right of the chart and above the pinned band, with nothing scrolled. */
