@@ -51,7 +51,7 @@ Download the latest release [here](https://github.com/TracqiTechnology/MxT/relea
 
 ## Quick start
 
-You need the car's stock BIN. A definition file for it (XDF, WinOLS KP or A2L) is what lets MxT read and write maps; keep it in the same folder as the BIN and MxT finds it.
+You need the car's stock BIN. A definition file for it (XDF, WinOLS KP, WinOLS CSV or A2L) is what lets MxT read and write maps; keep it in the same folder as the BIN and MxT finds it.
 
 1. Open MxT and choose **I Accept the Risk** on first launch.
 2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **Rev. 0**, starts draft Rev. 1 and opens **Fueling**. If it needs a definition, add one from **Revisions**. Your own file is never changed.
@@ -271,7 +271,7 @@ The **Tools** rail item contains **Axis Rescaler** (move any map onto new axes a
 
 **Setup** is the car's configuration: its files, its profile, and which definition each tool uses.
 
-- **Load Files** shows the car's BIN and its XDF, A2L and WinOLS KP files.
+- **Load Files** shows the car's BIN and its XDF, A2L, WinOLS KP and WinOLS CSV files.
 - **Quick Setup** applies the map and log-header assignments bundled in a profile.
 - **Maps in the definition** lists each map a tool needs and the definition assigned to it. Many XDFs define the same map several times in different units. ***Pay attention to the units!*** Picking the wrong one is the most common setup mistake, and MxT cannot save you from it. [Unit assumptions](#unit-assumptions) lists what MxT expects.
 - **Log Headers** maps MxT's signals to the column names in your logs. Dyno Spectrum (DS1) logs are detected automatically and need no header setup.

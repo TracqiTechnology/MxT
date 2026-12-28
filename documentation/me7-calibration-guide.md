@@ -1372,7 +1372,7 @@ engine is held at **Launch at** (`NMAX`). That holds for any standstill, in gear
 (`ITNMXH`) to 0 and the coolant threshold (`TMOTNMX`) to its lowest, so it works on a cold engine. The timer counts
 while you are moving and above the launch speed: after 10:55 of that, the limit ramps down to the launch speed and
 stays there until the revs drop below it. Switching launch control off makes the two limits equal again and leaves the
-rest as it is. A definition without `NMAXOG` cannot have launch control: the bundled 2019 KP alone does not have it.
+rest as it is. A definition without `NMAXOG` cannot have launch control.
 
 **Cut by Ignition** moves the last two engine speeds of the dwell map `KFTSRL` to 40 rpm below the limit and to the
 limit. The row below the limit gets the dwell the map had at that speed, the row at the limit gets none, and the minimum
@@ -1397,7 +1397,7 @@ revision that had dwell there.
 every cell you have not typed. The temperature axis is shared with other maps and is never edited. The second set of
 curves (`NLL2M`, `NFS2M`), which the ECU takes under a diagnostic condition, is left as it is.
 
-With a WinOLS CSV and no XDF the temperatures read 48 °C too high, because the export leaves out the sensor's offset.
+With a WinOLS CSV and no XDF, `NLLM` and `NFSM` are withheld and named as not found with the reason, because the export does not carry the offset for their temperature axis; attach an XDF or KP alongside the CSV to provide it. Scalar temperature values (such as `TMOTNMX` on **Rev Limit**) derive their offset from the export's min/max columns.
 
 ---
 

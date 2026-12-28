@@ -119,9 +119,11 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
         // The table an axis points at may give any row and column count (the 404 XDFs write 14 x 14 for 14 loads): this axis's own count holds.
         fun follow(a: Axis?): Axis? = a?.link?.let { byId[it]?.z }?.copy(rows = 1, cols = a.cols) ?: a
         tables = read.map { it.copy(x = follow(it.x), y = follow(it.y)) }.map { t ->
-            fun ecu(a: Axis?): Axis? = ECU_AXES.firstOrNull { it.map == t.z.address && it.wrong == a?.address }?.let { a?.copy(address = it.right) } ?: a
+            fun ecuMatch(a: Axis?): EcuAxis? = ECU_AXES.firstOrNull { it.wrongMap == t.z.address && it.wrong == a?.address }
+            fun ecu(a: Axis?): Axis? = ecuMatch(a)?.let { a?.copy(address = it.right) } ?: a
+            val zFixed = (ecuMatch(t.x) ?: ecuMatch(t.y))?.let { if (it.wrongMap != it.map) t.z.copy(address = it.map) else t.z } ?: t.z
             fun load(a: Axis?): Axis? = if (oneByteKfzwLoad && a?.address == KFZW_LOAD_16_BIT) a.copy(address = KFZW_LOAD_8_BIT, bits = 8, equation = "0.750000 * X") else a
-            t.copy(x = load(ecu(t.x)), y = ecu(t.y), z = if (t.name == "KFURL") t.z.copy(equation = kfurl(t.z.equation)) else t.z)
+            t.copy(x = load(ecu(t.x)), y = ecu(t.y), z = if (t.name == "KFURL") zFixed.copy(equation = kfurl(zFixed.equation)) else zFixed)
         } + constants + extra
     }
 
@@ -131,7 +133,7 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
         else -> equation
     }
 
-    class EcuAxis(val name: String, val map: Int, val wrong: Int, val right: Int)
+    class EcuAxis(val name: String, val map: Int, val wrong: Int, val right: Int, val wrongMap: Int = map)
 
     companion object {
         /**
@@ -154,6 +156,7 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
             EcuAxis("RLKRLDA", 0x19866, 0x197B6, 0x10085), EcuAxis("WPEDKO", 0x11F8D, 0x11F34, 0x11F40),
             EcuAxis("KFFWL_0_A", 0x18CEF, 0x10165, 0x10158), EcuAxis("KFFWL_1_A", 0x18D7F, 0x10165, 0x10158),
             EcuAxis("KFMDZOF_UM", 0x14129, 0x1407E, 0x14075), EcuAxis("KFDYES", 0x1CB3E, 0x18278, 0x18267),
+            EcuAxis("KFNLLNST", 0x19A21, 0x1830A, 0x18303, wrongMap = 0x19A1B),
             EcuAxis("NFSM", 0x19A58, 0x1830A, 0x18303), EcuAxis("NLL2M_0_A", 0x19A5F, 0x1830A, 0x18303),
             EcuAxis("NLL2M_1_A", 0x19A65, 0x1830A, 0x18303), EcuAxis("NLLM", 0x19A7C, 0x1830A, 0x18303),
         )

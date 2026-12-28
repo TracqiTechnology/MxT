@@ -389,11 +389,19 @@ class ConfigurationViewModel(
             val missingSwitchMaps = ws.unresolvedKfzwSwitchRefs.filter(::isMissing).map { it.tableName }
 
             // Read-only: the pages take these by name, so there is nothing to select.
-            val settingsNotFound = if (cal.definitionsInBin.isEmpty()) emptyList() else {
-                platformModule.workflow.settingsPages.flatMap { page ->
+            val withheldByName = cal.withheldDefinitions.associateBy { it.name.lowercase(java.util.Locale.ROOT) }
+            val settingsNotFound = if (cal.definitionsInBin.isEmpty() && cal.withheldDefinitions.isEmpty()) emptyList() else {
+                val fromSettings = platformModule.workflow.settingsPages.flatMap { page ->
                     val found = Me7Settings.resolve(cal.definitionsInBin, page).keys
-                    page.names.filterNot(found::contains).map { it to page.title }
+                    page.names.filterNot(found::contains).map { name ->
+                        name to (withheldByName[name.lowercase(java.util.Locale.ROOT)]?.reason ?: page.title)
+                    }
                 }
+                val shown = fromSettings.mapTo(HashSet()) { it.first.lowercase(java.util.Locale.ROOT) }
+                val otherWithheld = cal.withheldDefinitions
+                    .filter { it.name.lowercase(java.util.Locale.ROOT) !in shown }
+                    .map { it.name to it.reason }
+                fromSettings + otherWithheld
             }
 
             val slots = session.workspace.setupSlots(platform)

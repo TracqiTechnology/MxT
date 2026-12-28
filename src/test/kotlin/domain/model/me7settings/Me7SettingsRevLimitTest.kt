@@ -125,12 +125,16 @@ class Me7SettingsRevLimitTest {
     }
 
     @Test
-    fun `the KP alone lacks NMAXOG, so the rev limit is written without launch`() {
+    fun `the KP alone offers NMAXOG's first word for launch and rev limit, leaving NMXDKPU untouched`() {
         val kp = Me7SettingsFixture.kp
         val snapshot = Me7Settings.read(Me7SettingsFixture.state(kp, Me7SettingsFixture.copy()), REV_LIMIT)
-        assertTrue("NMAXOG" in snapshot.missing)
-        val written = write(RevLimitEdits(rev = 6960.0, launch = true, launchAt = 4160.0), definitions = kp)
-        assertEquals(written.expect(0x1630A to "C0 6C", 0x13B52 to "70 71"), written.changes())
+        assertFalse("NMAXOG" in snapshot.missing)
+        val launch = write(RevLimitEdits(launch = true, launchAt = 4160.0), definitions = kp)
+        assertEquals(launch.expect(*launchRegions()), launch.changes())
+        assertEquals("C0 12", "%02X %02X".format(launch.bin.readBytes()[0x16314], launch.bin.readBytes()[0x16315]))
+        val raised = write(RevLimitEdits(rev = 6960.0), definitions = kp)
+        assertEquals(raised.expect(0x1630A to "C0 6C", 0x16312 to "C0 6C", 0x13B52 to "70 71"), raised.changes())
+        assertEquals("C0 12", "%02X %02X".format(raised.bin.readBytes()[0x16314], raised.bin.readBytes()[0x16315]))
     }
 
     private fun ignitionRegions() = arrayOf(

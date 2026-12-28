@@ -13,6 +13,7 @@ import di.LocalMxTKoin
 import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import di.rememberProjectWorkspace
+import domain.port.isSetUp
 import domain.session.CarFlow
 import domain.session.CarFlowHistory
 import domain.session.currentFlow
@@ -51,13 +52,8 @@ fun MxTApp(
     remember(family) { navState.syncEcuFamily(family) }
     remember(car?.id) { navState.syncCar(car?.id) }
 
-    val binLoaded = wsState.binFile.exists() && wsState.binFile.isFile
-    val xdfLoaded = wsState.xdfFile.exists() && wsState.xdfFile.isFile
-    val a2lLoaded = calState.a2lDefinitions.isNotEmpty()
-    val kpLoaded = calState.kpDefinitions.isNotEmpty()
-
-    // Calibration requires a BIN + at least one definition source (XDF, A2L or WinOLS KP)
-    val isConfigured = binLoaded && (xdfLoaded || a2lLoaded || kpLoaded)
+    // Calibration requires a BIN + at least one definition source (XDF, A2L, WinOLS KP or WinOLS CSV)
+    val isConfigured = wsState.isSetUp(calState)
 
     navState.syncOpen(hasCustomer = customer != null, hasCar = car != null)
     val screen = navState.screen
@@ -125,7 +121,7 @@ internal fun ConfigurationRequiredPlaceholder() {
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Load a BIN file and a definition file (XDF, WinOLS KP or A2L) in Setup to get started.",
+                text = "Load a BIN file and a definition file (XDF, WinOLS KP, WinOLS CSV or A2L) in Setup to get started.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

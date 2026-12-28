@@ -5,6 +5,7 @@ import data.parser.a2l.A2lParser
 import data.parser.bin.BinParser
 import data.parser.bin.InlineLayout
 import data.parser.csv.WinOlsCsvMapDefinition
+import data.parser.csv.WithheldCsvMap
 import data.parser.csv.WinOlsCsvParser
 import data.parser.kp.KpHintParser
 import data.parser.kp.KpMapDefinition
@@ -93,6 +94,7 @@ class StoreCalibrationRepository(
         val a2lSourceFile: File? = null,
         val a2lError: String? = null,
         val merged: List<TableDefinition> = emptyList(),
+        val withheld: List<WithheldCsvMap> = emptyList(),
     )
 
     private data class BinKey(
@@ -583,7 +585,7 @@ class StoreCalibrationRepository(
                 .onFailure { a2lErr = it.message ?: it.javaClass.simpleName }
         }
 
-        val merged = BinParser.mergeDefinitions(xdfDefs, csvDefs, kpDefs, a2lDefs)
+        val merged = BinParser.mergeDefinitionsWithReasons(xdfDefs, csvDefs, kpDefs, a2lDefs)
         return ParsedDefs(
             xdfDefs = xdfDefs,
             xdfError = xdfErr,
@@ -594,7 +596,8 @@ class StoreCalibrationRepository(
             a2lCharCount = a2lCount,
             a2lSourceFile = a2lSrc,
             a2lError = a2lErr,
-            merged = merged,
+            merged = merged.tables,
+            withheld = merged.withheld,
         )
     }
 
@@ -611,6 +614,7 @@ class StoreCalibrationRepository(
             kpHints = cachedDefs.kpHints,
             kpDefinitions = cachedDefs.kpDefs,
             csvDefinitions = cachedDefs.csvDefs,
+            withheldDefinitions = cachedDefs.withheld,
             a2lDefinitions = cachedDefs.a2lDefs,
             a2lCharacteristicCount = cachedDefs.a2lCharCount,
             a2lFile = a2lFile,

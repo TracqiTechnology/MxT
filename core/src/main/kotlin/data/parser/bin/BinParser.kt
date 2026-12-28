@@ -2,6 +2,7 @@ package data.parser.bin
 
 import data.parser.csv.WinOlsCsvDefinitionAdapter
 import data.parser.csv.WinOlsCsvMapDefinition
+import data.parser.csv.WithheldCsvMap
 import data.parser.kp.KpDefinitionAdapter
 import data.parser.kp.KpMapDefinition
 import data.parser.xdf.AxisDefinition
@@ -17,6 +18,12 @@ import java.nio.ByteOrder
  * Reactive BIN loading is owned by [data.repository.StoreCalibrationRepository].
  */
 object BinParser {
+    /** Result of [mergeDefinitionsWithReasons]: merged definitions plus CSV maps withheld for missing offsets. */
+    data class MergedDefinitions(
+        val tables: List<TableDefinition>,
+        val withheld: List<WithheldCsvMap> = emptyList(),
+    )
+
     /**
      * Merge table definitions from all sources.
      * Priority: XDF > CSV > KP > A2L — each source only fills gaps left by higher-priority sources.
@@ -29,9 +36,44 @@ object BinParser {
         csvDefs: List<WinOlsCsvMapDefinition>,
         kpDefs: List<KpMapDefinition> = emptyList(),
         a2lDefs: List<TableDefinition> = emptyList()
-    ): List<TableDefinition> {
-        val csvTableDefs = if (csvDefs.isNotEmpty()) WinOlsCsvDefinitionAdapter.toTableDefinitions(csvDefs) else emptyList()
+    ): List<TableDefinition> = mergeDefinitionsWithReasons(xdfDefs, csvDefs, kpDefs, a2lDefs).tables
+
+    /**
+     * Merge definitions by priority (XDF > CSV > KP > A2L) and report any CSV maps that stayed
+     * withheld because neither the CSV nor another definition source supplied a temperature offset.
+     */
+    fun mergeDefinitionsWithReasons(
+        xdfDefs: List<TableDefinition>,
+        csvDefs: List<WinOlsCsvMapDefinition>,
+        kpDefs: List<KpMapDefinition> = emptyList(),
+        a2lDefs: List<TableDefinition> = emptyList()
+    ): MergedDefinitions {
         val kpTableDefs  = if (kpDefs.isNotEmpty()) KpDefinitionAdapter.toTableDefinitions(kpDefs) else emptyList()
+
+        // Pool of axes with known offsets from XDF, counted KP records (kpAddressNote == false) and A2L,
+        // keyed by (address, sizeBits, indexCount), first in priority order.
+        val axisPool = HashMap<Triple<Int, Int, Int>, AxisDefinition>()
+        fun collectAxes(defs: List<TableDefinition>) {
+            for (def in defs) {
+                for (axis in listOfNotNull(def.xAxis, def.yAxis)) {
+                    if (axis.address > 0 && !axis.isVirtual) {
+                        axisPool.putIfAbsent(Triple(axis.address, axis.sizeBits, axis.indexCount), axis)
+                    }
+                }
+            }
+        }
+        if (csvDefs.isNotEmpty()) {
+            collectAxes(xdfDefs)
+            collectAxes(kpTableDefs.filterNot { it.kpAddressNote })
+            collectAxes(a2lDefs)
+        }
+
+        val csvConversion = if (csvDefs.isNotEmpty()) {
+            WinOlsCsvDefinitionAdapter.convert(csvDefs) { address, sizeBits, count ->
+                axisPool[Triple(address, sizeBits, count)]
+            }
+        } else null
+        val csvTableDefs = csvConversion?.tables.orEmpty()
 
         val names = mutableSetOf<String>()
         val result = mutableListOf<TableDefinition>()
@@ -71,7 +113,14 @@ object BinParser {
         addIfNew(kpTableDefs)
         addIfNew(a2lDefs)       // lowest priority — fills gaps when no XDF exists
 
-        return result
+        val remainingWithheld = csvConversion?.withheld
+            ?.filter { it.name.lowercase(java.util.Locale.ROOT) !in names }
+            .orEmpty()
+        for (item in remainingWithheld) {
+            System.err.println("NOTE: '${item.name}': ${item.reason}")
+        }
+
+        return MergedDefinitions(result, remainingWithheld)
     }
 
     /**

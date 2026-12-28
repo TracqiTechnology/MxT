@@ -73,7 +73,11 @@ data class WinOlsCsvMapDefinition(
     /** Physical maximum value */
     val valueMax: Double,
     /** Cross-references to values in other KP variants (other ECU part numbers) */
-    val crossRefs: Map<String, String> = emptyMap()
+    val crossRefs: Map<String, String> = emptyMap(),
+    /** Raw unsigned bit pattern for [valueMin] (column 16 `Value min*1`), or null when absent/unparseable. */
+    val rawMin: Long? = null,
+    /** Raw unsigned bit pattern for [valueMax] (column 17 `Value max*1`), or null when absent/unparseable. */
+    val rawMax: Long? = null,
 ) {
     /** True when the map has a valid binary address */
     val hasAddress: Boolean get() = address > 0
