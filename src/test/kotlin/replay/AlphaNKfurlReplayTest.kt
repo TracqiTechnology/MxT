@@ -88,6 +88,7 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
             click("vemodel-view-kfurl")
             val button = hasText("Write KFURL to Rev. 1") and hasClickAction() and isEnabled()
             waitUntil("a KFURL is suggested", timeoutMillis = WAIT_MS) { onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+            val readBefore = projectFixture!!.calibration.state.value.readCommit
             onNode(button).performClick()
             waitUntil("the question is asked", timeoutMillis = WAIT_MS) { shows("Yes") }
             onNode(hasText("Yes") and hasClickAction()).performClick()
@@ -102,9 +103,15 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
             val outside = SweepOracles.nonChecksumChangedOffsets(before, now).filter { it !in KFURL until KFURL + 120 }
             assertTrue(outside.isEmpty(), "bytes outside KFURL changed, first at 0x${outside.firstOrNull()?.toString(16)}")
             if (editAfter) {
-                waitUntil("the first KFURL write has settled", timeoutMillis = WAIT_MS) {
-                    onAllNodes(button).fetchSemanticsNodes().isEmpty()
+                waitUntil("the first KFURL write is read back", timeoutMillis = WAIT_MS) {
+                    projectFixture!!.calibration.state.value.readCommit != readBefore &&
+                        onAllNodes(button).fetchSemanticsNodes().isEmpty()
                 }
+                waitForIdle()
+                // The page starts again from the new file, so the other two maps are kept at its values once more.
+                keepFile("kfprg")
+                keepFile("kfpbrk")
+                click("vemodel-view-kfurl")
                 editCell("vemodel-kfurl-calculated-cell-0-0", "0.1875")
                 onNodeWithTag("vemodel-kfurl-by-hand").assertTextEquals("1 by hand")
                 waitUntil("only KFURL is offered again", timeoutMillis = WAIT_MS) {
