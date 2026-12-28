@@ -1,6 +1,7 @@
 package domain.session
 
 import data.project.Car
+import data.project.CarContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -17,8 +18,14 @@ class CarFlowHistory {
     }
 }
 
-fun Map<String, CarFlow>.currentFlow(car: Car?): CarFlow? =
-    car?.let { get(it.id)?.takeIf { result -> result.source == it.flowIdentity() } }
+fun Map<String, CarFlow>.currentFlow(car: Car?, context: CarContext? = null): CarFlow? =
+    car?.let { saved ->
+        get(saved.id)?.takeIf { result ->
+            result.source == saved.flowIdentity() && (context == null || result.context?.let {
+                it.module == context.module && it.hack5120 == context.hack5120
+            } == true)
+        }
+    }
 
 fun CarFlow.currentCard(metadata: CarCardMetadata?): CarCardState? =
     card.takeIf { metadata != null && metadata == cardMetadata }

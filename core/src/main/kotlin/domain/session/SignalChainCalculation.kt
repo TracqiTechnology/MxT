@@ -8,6 +8,8 @@ import domain.math.map.Map3d
 import domain.model.optimizer.FileTargetLookup
 import domain.model.optimizer.KfurlSolver
 import domain.model.optimizer.OptimizerCalculator
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.CalibrationPlatformService
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.PlantLogLoader
 import domain.model.simulator.plant.detectDs1MapSwitchLabel
@@ -25,6 +27,7 @@ fun analyzeSignalChain(
     files: List<File>,
     settings: OptimizerSettings,
     in5120: Boolean,
+    binaryPlatform: CalibrationPlatform,
     directInjectorFlowCcMin: Double,
     profileName: String?,
     profiles: List<ConfigurationProfile>,
@@ -34,7 +37,7 @@ fun analyzeSignalChain(
     writer: BinWriteGateway,
 ): OptimizerCalculator.OptimizerResult? {
     val kfurl = KfurlSolver.selectKfurl(tables, find(CalibrationMapSlot.KFURL)).table
-    val hack5120 = in5120 || parsed.normalizedFrom5120
+    val hack5120 = CalibrationPlatformService.effectiveHack5120(binaryPlatform, car = in5120 || parsed.normalizedFrom5120)
     val normalized = module.mapCatalog.normalizeOptimizerMaps(
         mapList = tables,
         kfldimxPair = find(CalibrationMapSlot.KFLDIMX),

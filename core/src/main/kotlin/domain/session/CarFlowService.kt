@@ -3,6 +3,7 @@ package domain.session
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.Car
+import data.project.CarContext
 import data.project.draft.Draft
 import data.project.draft.DraftCar
 import data.project.draft.DraftState
@@ -47,6 +48,7 @@ data class CarFlow(
     val closing: CarFlowClosing? = null,
     val card: CarCardState? = null,
     internal val cardMetadata: CarCardMetadata? = null,
+    internal val context: CarContext? = null,
 ) {
     fun status(step: CalibrationStepId): StepStatus = aggregate(stops.filterKeys { it.step == step }.values)
 
@@ -182,7 +184,7 @@ class CarFlowService(
             }
         } else null
         val card = metadata?.let { scannedCardState(it, stops.values, changedMaps.orEmpty(), run) }
-        return CarFlow(stops, settled, car.flowIdentity(), closing, card, metadata)
+        return CarFlow(stops, settled, car.flowIdentity(), closing, card, metadata, session.context)
     }
 
     private suspend fun finishedVeChanged(inputs: StepInputs, definitions: List<TableDefinition>): Boolean {

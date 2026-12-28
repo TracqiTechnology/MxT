@@ -406,7 +406,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
      */
     @Test
     fun `KP only - KFZW switch-map batch rescales KFZW and KFZW2, resamples counted KFZWMS as signed and reopens`() =
-        kpOnly(platform = EcuPlatform.MED17) { s ->
+        kpOnly(kp = LegacyKpFixtures.withDs1Marker(publicFixture(KP)), platform = EcuPlatform.MED17) { s ->
             val stock = s.bytes()
             assertLoadBreakpointPremise(stock)
             val want = stock.copyOf().also { image ->
@@ -431,7 +431,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 waitForIdle()
                 assertEquals("100.5", tagText("kfzw-original-x-11"), "re-read top load breakpoint")
             }
-            reopened(s, platform = EcuPlatform.MED17) { fresh ->
+            reopened(s, kp = s.xdfFile, platform = EcuPlatform.MED17) { fresh ->
                 app {
                     openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     assertEquals("100.5", tagText("kfzw-original-x-11"), "top load breakpoint after reopening")
@@ -448,7 +448,10 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
      */
     @Test
     fun `KP only - KFZW switch-map batch is refused naming KFZWMS when KFZWMS is legacy-scanned`() =
-        kpOnly(kp = LegacyKpFixtures.legacyKfzwms(publicFixture(KP)), platform = EcuPlatform.MED17) { s ->
+        kpOnly(
+            kp = LegacyKpFixtures.withDs1Marker(LegacyKpFixtures.legacyKfzwms(publicFixture(KP))),
+            platform = EcuPlatform.MED17,
+        ) { s ->
             val stock = s.bytes()
             app {
                 openSwitchMapsAndAddKfzwPair()
@@ -906,7 +909,11 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         block: (ReplaySession) -> Unit
     ) = ConfigurationW6.withOwnPreferences {
         ConfigurationW6.openKp(kp, publicFixture(BIN), family = platform).use { s ->
-            assertTrue(s.fixture.calibration.state.value.xdfDefinitions.isEmpty(), "no XDF is open")
+            val state = s.fixture.calibration.state.value
+            assertTrue(state.xdfDefinitions.isEmpty(), "no XDF is open")
+            if (platform == EcuPlatform.MED17) {
+                assertEquals(domain.model.platform.CalibrationPlatform.MED17_DS1, state.platformPair.definition, "the KP has a switch table")
+            }
             awaitKpMapListOnly(s)
             assertNull(s.fixture.findMap(CalibrationMapSlot.KFZW), "no map is selected before the user picks one")
             block(s)

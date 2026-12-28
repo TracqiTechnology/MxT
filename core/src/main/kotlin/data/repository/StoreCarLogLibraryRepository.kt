@@ -10,6 +10,7 @@ import data.logs.RevisionLogAnalyzer
 import data.logs.RevisionLogStore
 import data.logs.StoredLog
 import data.project.Car
+import data.project.ProjectPlatforms
 import data.project.Revision
 import domain.port.CalibrationState
 import domain.port.CarLogLibraryRepository
@@ -57,6 +58,7 @@ class StoreCarLogLibraryRepository(
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val pendingRequests = ConcurrentHashMap<String, RevisionLogAnalyzer.AnalysisRequest>()
     private val discovering = ConcurrentHashMap.newKeySet<File>()
+    private val resolvingPlatforms = ConcurrentHashMap.newKeySet<String>()
 
     override val changes: StateFlow<Long> = _changes.asStateFlow()
 
@@ -128,9 +130,48 @@ class StoreCarLogLibraryRepository(
         return moved
     }
 
+    private fun cachedHack5120(car: Car): Map<Int, Boolean> = buildMap {
+        for (revision in car.revisions) {
+            val file = controller.store.revisionBin(car.id, revision.number)
+            ProjectPlatforms.cachedHack5120(car, file, revision)?.let { put(revision.number, it) }
+        }
+        controller.store.cachedOpenBinHack5120(car)?.let { put(CarLogLibraryRepository.UNASSIGNED_REVISION, it) }
+    }
+
+    private fun resolveHack5120(car: Car, cached: Map<Int, Boolean>): Map<Int, Boolean> = buildMap {
+        putAll(cached)
+        for (revision in car.revisions) {
+            if (revision.number !in cached) put(revision.number, controller.store.platformOfRevision(car, revision).hack5120)
+        }
+        if (CarLogLibraryRepository.UNASSIGNED_REVISION !in cached) {
+            put(CarLogLibraryRepository.UNASSIGNED_REVISION, controller.store.platformOfOpenBin(car).hack5120)
+        }
+    }
+
+    override fun resolvedRevisionHack5120(car: Car): Map<Int, Boolean> {
+        val cached = cachedHack5120(car)
+        if (cached.size < car.revisions.size + 1 && resolvingPlatforms.add(car.id)) {
+            analysisScope.launch {
+                try {
+                    resolveHack5120(car, cached)
+                } finally {
+                    resolvingPlatforms.remove(car.id)
+                    bump()
+                }
+            }
+        }
+        return cached
+    }
+
     override fun analysisSnapshot(car: Car): CarLogAnalysisSnapshot {
         val listing = listCarCached(car)
-        val req = buildAnalysisRequest(car, listing.byRevision)
+        val platforms = cachedHack5120(car)
+        val req = buildAnalysisRequest(car, listing.byRevision, platforms)
+        val needed = listing.byRevision.filterValues { it.isNotEmpty() }.keys + listOfNotNull(defaultRevision(car)?.number)
+        if (!platforms.keys.containsAll(needed)) {
+            scheduleAnalysis(req)
+            return CarLogAnalysisSnapshot.EMPTY
+        }
         val snapshot = analyzer.peekSnapshot(req)
         if (!snapshot.ready) {
             scheduleAnalysis(req)
@@ -143,6 +184,7 @@ class StoreCarLogLibraryRepository(
     private fun buildAnalysisRequest(
         car: Car,
         logsByRev: Map<Int, List<StoredLog>>,
+        platforms: Map<Int, Boolean>,
     ): RevisionLogAnalyzer.AnalysisRequest {
         val refRev = onTheCar(car)?.number ?: defaultRevision(car)?.number
         val headerConfig = LogChannelCheck.headerConfigFor(car)
@@ -171,6 +213,7 @@ class StoreCarLogLibraryRepository(
             headerConfig = headerConfig,
             fuelDefinitions = fuelDefs,
             revisionBins = revBins,
+            revisionHack5120 = platforms,
         )
     }
 
@@ -183,8 +226,9 @@ class StoreCarLogLibraryRepository(
             try {
                 while (true) {
                     val next = pendingRequests.remove(carId) ?: break
-                    val updated = analyzer.computeMissing(next)
-                    if (updated) bump()
+                    val scales = resolveHack5120(next.car, next.revisionHack5120)
+                    val updated = analyzer.computeMissing(next.copy(revisionHack5120 = scales))
+                    if (updated || scales != next.revisionHack5120) bump()
                 }
             } finally {
                 activeJobs.remove(carId)

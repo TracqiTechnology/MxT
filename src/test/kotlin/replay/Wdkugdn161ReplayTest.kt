@@ -253,28 +253,21 @@ class Wdkugdn161ReplayTest {
     // ── KFURL defined twice ───────────────────────────────────────────────
 
     @Test
-    fun `KFURL defined twice and not assigned is a choice, nothing is shown or writable until it is made`() = session(File(XDF), assignKfurl = false) { s ->
-        val stock = s.bytes()
-        app(s) {
-            openWdkugdn()
-            awaitScreen("the KFURL picker") { exists("wdkugdn-kfurl-picker") }
-            assertFalse(exists("wdkugdn-calculated-cell-0-0"), "no output is shown while KFURL is undecided")
-            onNodeWithText(WRITE).assertIsNotEnabled()
-            val options = (0..1).map { tagText("wdkugdn-kfurl-option-$it") }
-            assertTrue(options.any { "2x value" in it } && options.any { "2x value" !in it }, options.toString())
-            assertTrue(options.all { "KFURL" in it && "%/hPa" in it && "X" in it }, "description, unit and equation: $options")
-            val plain = options.indexOfFirst { "2x value" !in it }
-            onNodeWithTag("wdkugdn-kfurl-option-$plain").performClick()
-            waitForIdle()
-            awaitScreen("the output once KFURL is chosen") { exists("wdkugdn-calculated-cell-0-11") }
-            assertFalse(exists("wdkugdn-kfurl-picker"))
-            // #192: the plain KFURL is Bosch's 0.3/65536 (0.00000457763671875), not the rounded 0.000005
-            assertTrue(s.fixture.findMap(CalibrationMapSlot.KFURL)!!.first.zAxis.equation.startsWith("0.0000045776"), "the car's KFURL assignment")
-            assertOutput("R1 after choosing the plain KFURL", R1)
-            onNodeWithText(WRITE).assertIsEnabled()
+    fun `the stock pressure view is selected on a dual definition without a manual assignment`() =
+        session(File(XDF), assignKfurl = false) { s ->
+            val stock = s.bytes()
+            app(s) {
+                openWdkugdn()
+                awaitScreen("the output with the stock KFURL") { exists("wdkugdn-calculated-cell-0-11") }
+                assertFalse(exists("wdkugdn-kfurl-picker"))
+                val kfurl = s.fixture.tables.single { it.first.tableName == "KFURL" }.first
+                // Bosch's exact 0.3/65536 coefficient replaces the rounded WinOLS expression.
+                assertTrue(kfurl.zAxis.equation.startsWith("0.0000045776"), "the stock KFURL view")
+                assertOutput("R1 with the detected stock pressure view", R1)
+                onNodeWithText(WRITE).assertIsEnabled()
+            }
+            assertContentEquals(stock, s.bytes(), "nothing was written without the tuner asking")
         }
-        assertContentEquals(stock, s.bytes(), "nothing was written")
-    }
 
     // ── harness ───────────────────────────────────────────────────────────
 

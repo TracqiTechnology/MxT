@@ -7,6 +7,7 @@ import domain.model.optimizer.KfurlSelection
 import domain.model.optimizer.KfurlSolver
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.SignalChain
+import domain.model.platform.CalibrationPlatform
 import domain.port.CalibrationMapSlot
 import domain.port.OptimizerSettings
 import domain.session.CarSession
@@ -90,6 +91,7 @@ class SignalChainViewModel(
         val logs: SignalChainLogs,
         val settings: OptimizerSettings,
         val hack5120: Boolean,
+        val binaryPlatform: CalibrationPlatform,
         val feedForward: Boolean,
         val directInjectorFlowCcMin: Double,
         val profileName: String?,
@@ -235,6 +237,7 @@ class SignalChainViewModel(
             ) null else Inputs(
                 platform, tables, selected, settings,
                 session.settings.hack5120.value || session.workspace.state.value.openCarHack5120,
+                calibration.platformPair.binary,
                 session.settings.feedForward.value,
                 session.settings.dualInjectionSettings.value.directInjectorFlowRateCcMin,
                 session.workspace.state.value.openCarProfileName,
@@ -277,7 +280,7 @@ class SignalChainViewModel(
                 val result = withContext(session.dispatchers.default) {
                     val profiles = session.workspace.state.value.let { it.defaultProfiles + it.userProfiles }
                     analyzeSignalChain(
-                        module, inputs.tables, inputs.logs.files, inputs.settings, inputs.hack5120,
+                        module, inputs.tables, inputs.logs.files, inputs.settings, inputs.hack5120, inputs.binaryPlatform,
                         inputs.directInjectorFlowCcMin, inputs.profileName, profiles,
                         session.calibration.selectedMapAssignments(), parsed, ::find, session.binWriter,
                     )

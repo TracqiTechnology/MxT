@@ -747,7 +747,8 @@ object LdrpidCalculator {
     fun analyzeLogDiagnostics(
         values: Map<Me7LogFileContract.Header, List<Double>>,
         rpmAxis: Array<Double>,
-        nonLinearCounts: Array<IntArray> = emptyArray()
+        nonLinearCounts: Array<IntArray> = emptyArray(),
+        pressureUnit: Double = BoostControlProposal.pressureUnitOf(values),
     ): List<LogDiagnosticRow> {
         val rpm = values[Me7LogFileContract.Header.RPM_COLUMN_HEADER].orEmpty()
         val throttle = values[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty()
@@ -771,7 +772,7 @@ object LdrpidCalculator {
             val accumulator = accumulators[rpmIndex]
             accumulator.samples++
             val target = requested.getOrNull(index)?.takeIf { it.isFinite() } ?: continue
-            val error = actual[index] - target
+            val error = (actual[index] - target) / pressureUnit
             accumulator.targetSamples++
             accumulator.absoluteError += kotlin.math.abs(error)
             accumulator.overshoot = maxOf(accumulator.overshoot, error)

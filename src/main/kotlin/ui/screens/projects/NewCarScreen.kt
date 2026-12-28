@@ -50,11 +50,9 @@ import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import di.rememberRecordingCoordinator
 import domain.port.RecordingCoordinator
-import ecu.api.CalibrationStrategy
 import ecu.registry.EcuModules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import ui.components.CalibrationStrategyPicker
 import ui.components.LocalFileChooser
 import ui.components.parseDecimalOrNull
 import ui.components.tq.ChamferShape
@@ -100,7 +98,6 @@ fun NewCarScreen(navState: NavigationState) {
     var bin by remember { mutableStateOf<File?>(null) }
     var draggingOver by remember { mutableStateOf(false) }
     var detection by remember(bin) { mutableStateOf<Detection?>(null) }
-    var initialStrategy by remember(bin) { mutableStateOf<CalibrationStrategy?>(null) }
     var family by remember { mutableStateOf<EcuPlatform?>(null) }
     var profile by remember { mutableStateOf<ConfigurationProfile?>(null) }   // chosen profile
     var noProfile by remember { mutableStateOf(false) }             // "No profile" chosen explicitly
@@ -116,7 +113,6 @@ fun NewCarScreen(navState: NavigationState) {
         val picked = bin ?: return@LaunchedEffect
         detection = null
         val result = withContext(Dispatchers.Default) { projectRepo.detectEcuForBin(picked) }
-        initialStrategy = result.family?.let { calibration.recommendStrategy(it, result.definitions.picked) }
         detection = result
         family = result.family
         profile = result.preselectedProfile
@@ -129,38 +125,21 @@ fun NewCarScreen(navState: NavigationState) {
 
     val det = detection
     val platform = family
-    val hasStrategy = platform != null && calibration.supportsCalibrationStrategies(platform)
     val definitions = CarDefinitions(xdf = xdf?.absolutePath, kp = kp?.absolutePath, a2l = a2l?.absolutePath)
-    val original = det != null && platform == det.family && definitions == det.definitions.picked
-    var strategy by remember(bin, platform) { mutableStateOf<CalibrationStrategy?>(null) }
-    var recommendation by remember(det, platform, definitions) {
-        mutableStateOf(if (original) initialStrategy else null)
-    }
-    var reading by remember(det, platform, definitions) {
-        mutableStateOf(hasStrategy && !original && definitions.hasDefinitionSource)
-    }
-    LaunchedEffect(det, platform, definitions) {
-        if (reading && platform != null) {
-            recommendation = calibration.recommendStrategy(platform, definitions)
-            reading = false
-        }
-    }
-    val confirmed = if (hasStrategy) strategy ?: recommendation else null
-    val nativeOnly = confirmed == CalibrationStrategy.OEM
     val familyProfiles: List<ConfigurationProfile> = family?.let { f -> (defaults + users).filter { it.ecuPlatform == f.name } }.orEmpty()
     // The profiles offered: those that matched the BIN when the family is the detected one, else the family's.
     val profileOptions = if (det != null && family != null && family in det.families && det.profiles.isNotEmpty())
         det.profiles.filter { it.ecuPlatform == family!!.name } else familyProfiles
-    val profileChosen = nativeOnly || profile != null || noProfile
+    val profileChosen = profile != null || noProfile
 
     // The one part New car asks for: the injectors the car has, if the tuner knows them.
     val module = platform?.let(EcuModules::forPlatform)
     val dualInjection = module?.workflow?.capabilities?.hasDualInjection == true
-    var portInjection by remember(bin, det, platform, definitions, confirmed) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(bin, det, platform, definitions, confirmed) {
+    var portInjection by remember(bin, det, platform, definitions) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(bin, det, platform, definitions) {
         val picked = bin
         if (platform != null && module != null && dualInjection && picked != null && det != null && definitions.hasDefinitionSource) {
-            portInjection = calibration.previewPortInjection(platform, definitions, picked, confirmed) { tables ->
+            portInjection = calibration.previewPortInjection(platform, definitions, picked, null) { tables ->
                 DualInjectionHelpers.hasPortInjection(tables, module.writeTargetPolicy)
             }
         }
@@ -181,8 +160,7 @@ fun NewCarScreen(navState: NavigationState) {
     }
 
     val canCreate = injectorValid && if (bin != null) {
-        det != null && family != null && carName.isNotBlank() && profileChosen && customer != null &&
-            (!hasStrategy || (!reading && confirmed != null))
+        det != null && family != null && carName.isNotBlank() && profileChosen && customer != null
     } else {
         family != null && carName.isNotBlank() && customer != null
     }
@@ -342,7 +320,7 @@ fun NewCarScreen(navState: NavigationState) {
                             TqLink(if (changing) "Done" else "Change", onClick = { changing = !changing }, modifier = Modifier.testTag("new-car-change"))
                         }
 
-                        val selected = profile?.takeUnless { nativeOnly }?.takeIf { it.ecuPlatform == family?.name }
+                        val selected = profile?.takeIf { it.ecuPlatform == family?.name }
                         val xdfName = xdf?.name
                         val defsLine = when {
                             det.definitions.none -> "No definitions found next to the BIN"
@@ -351,7 +329,6 @@ fun NewCarScreen(navState: NavigationState) {
                             else -> "No XDF picked"
                         }
                         val profileLine = when {
-                            nativeOnly -> "Manual map assignments"
                             selected != null && xdfName != null -> "${selected.name} profile, with $xdfName found next to the BIN"
                             selected != null -> "${selected.name} profile"
                             noProfile -> "No profile"
@@ -366,7 +343,7 @@ fun NewCarScreen(navState: NavigationState) {
                         det.reasons.forEach { Text(it, style = ProjectType.small(), color = c.text3, modifier = Modifier.testTag("new-car-reason")) }
 
                         // The profiles to choose from: always when several match, else under Change.
-                        if (!nativeOnly && family != null && (profileOptions.size > 1 || changing)) {
+                        if (family != null && (profileOptions.size > 1 || changing)) {
                             Kicker("Profile")
                             Column {
                                 profileOptions.forEachIndexed { i, p ->
@@ -414,13 +391,6 @@ fun NewCarScreen(navState: NavigationState) {
                 injectorLabel?.let { InjectorSizeField(it, injectorText, injectorValid) { text -> injectorText = text } }
             }
 
-            if (hasStrategy && (bin == null || det != null)) {
-                CalibrationStrategyPicker(
-                    selection = strategy, recommendation = recommendation, onSelect = { strategy = it },
-                    reading = reading, loggerOnly = bin == null,
-                )
-            }
-
             error?.let { Text(it, style = ProjectType.body(), color = c.bad, modifier = Modifier.testTag("new-car-error")) }
 
             Row(
@@ -447,9 +417,9 @@ fun NewCarScreen(navState: NavigationState) {
                                 projectRepo.createCar(
                                     customerId = owner.id, name = carName, family = chosenFamily, stockBin = picked,
                                     definitions = definitions,
-                                    setup = CarSetup(calibrationStrategy = confirmed, hardware = hardware),
-                                    profileName = if (noProfile || nativeOnly) Car.NO_PROFILE else profile?.name,
-                                    profileSource = profile?.takeUnless { noProfile || nativeOnly }
+                                    setup = CarSetup(hardware = hardware),
+                                    profileName = if (noProfile) Car.NO_PROFILE else profile?.name,
+                                    profileSource = profile?.takeUnless { noProfile }
                                         ?.let { Car.sourceOf(it, defaults) },
                                     partNumber = det?.matchedPartNumber?.takeIf { chosenFamily in det.families },
                                     workingBin = picked,
@@ -459,7 +429,7 @@ fun NewCarScreen(navState: NavigationState) {
                                     customerId = owner.id, name = carName, family = chosenFamily,
                                     workingBin = null,
                                     definitions = CarDefinitions(),
-                                    setup = CarSetup(calibrationStrategy = confirmed, hardware = hardware),
+                                    setup = CarSetup(hardware = hardware),
                                     profileName = Car.NO_PROFILE,
                                     partNumber = null,
                                 )

@@ -5,8 +5,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import data.model.EcuPlatform
 import data.project.CarContext
 import di.ProvideCarScope
 import di.LocalMxTKoin
@@ -46,7 +46,6 @@ fun MxTApp(
     val koin = LocalMxTKoin.current
     val flowHistory = remember(koin) { koin.getOrNull<CarFlowHistory>() }
     val scans = flowHistory?.scans?.collectAsState()?.value.orEmpty()
-    val carFlow = scans.currentFlow(car) ?: CarFlow()
 
     // The open car carries the ECU family; Calibration, Tools, Simulate and Logger follow it.
     remember(family) { navState.syncEcuFamily(family) }
@@ -62,9 +61,12 @@ fun MxTApp(
 
     navState.syncOpen(hasCustomer = customer != null, hasCar = car != null)
     val screen = navState.screen
-    val appCarContext = remember(car, family) {
-        car?.let { CarContext.forCar(it) } ?: CarContext.forPlatform(family ?: EcuPlatform.ME7)
+    val openedCar = car
+    val platform = calState.platformAnswer?.takeIf { it.carId == openedCar?.id }?.platform
+    val appCarContext = remember(openedCar, platform) {
+        if (openedCar != null && platform != null) CarContext.forCar(openedCar, platform) else null
     }
+    val carFlow = appCarContext?.let { scans.currentFlow(openedCar, it) } ?: CarFlow()
 
     CompositionLocalProvider(
         LocalNavigationState provides navState,
@@ -86,11 +88,14 @@ fun MxTApp(
                         AppScreen.CustomerHome -> CustomerHomeScreen(navState, scans)
                         AppScreen.NewCar -> NewCarScreen(navState)
                         is AppScreen.Car -> car?.let { activeCar ->
-                            key(activeCar.id, activeCar.setup.calibrationStrategy) {
-                                val scopedCarContext = remember(activeCar) { CarContext.forCar(activeCar) }
+                            if (appCarContext == null) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(Modifier.testTag("car-platform-loading"))
+                                }
+                            } else key(activeCar.id, appCarContext.module) {
                                 ProvideCarScope(
-                                    carContext = scopedCarContext,
-                                    scopeKey = "car-${activeCar.id}-${activeCar.hack5120}-${activeCar.setup.calibrationStrategy}"
+                                    carContext = appCarContext,
+                                    scopeKey = "car-${activeCar.id}-${appCarContext.hack5120}-${appCarContext.module.javaClass.name}"
                                 ) {
                                     CarSectionContent(screen.section, activeCar, navState)
                                 }

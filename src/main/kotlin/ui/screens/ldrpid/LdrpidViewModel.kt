@@ -1152,11 +1152,16 @@ class LdrpidViewModel(
     ) {
         constructor(state: ProjectWorkspaceState) : this(
             state.openCarId, state.binFile, state.openDraft,
-            state.revisions.map { SweepRevision(it.number, it.file, it.hasOpenDefinition) }
+            state.revisions.map { SweepRevision(it.number, it.file, it.hasOpenDefinition, it.hack5120) }
         )
     }
 
-    private data class SweepRevision(val number: Int, val file: File, val hasOpenDefinition: Boolean)
+    private data class SweepRevision(
+        val number: Int,
+        val file: File,
+        val hasOpenDefinition: Boolean,
+        val hack5120: Boolean
+    )
 
     private data class SweepSource(
         val workspace: SweepWorkspace,
@@ -1173,6 +1178,7 @@ class LdrpidViewModel(
         private val historyReader = BoostRevisionReader(
             session.ecuModule.workflow, session.binWriter,
             source.tables, source.definitions, source.kfldrl, source.hack5120, source.parents,
+            revisionHack5120 = { number -> source.workspace.revisions.firstOrNull { it.number == number }?.hack5120 },
         ) { number, definitions ->
             val bin = source.workspace.revisions.firstOrNull { it.number == number }
             if (bin?.hasOpenDefinition == false) null

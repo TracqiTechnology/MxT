@@ -1,7 +1,7 @@
 package ecu.shared
 
 import data.contract.LogHeaderConfig
-import data.contract.Me7LogFileContract
+import data.contract.Me7LogFileContract.Header
 import data.logs.LogKind
 import data.parser.me7log.Me7LogParser
 import data.parser.me7log.SetpointSource
@@ -19,7 +19,7 @@ import java.io.File
  */
 open class Me7StyleLogAdapter(
     private val supportedConsumers: Set<LogConsumer> = DEFAULT_ME7_CONSUMERS,
-    private val support5120Scaling: Boolean = true
+    private val support5120Scaling: Boolean = true,
 ) : EcuLogAdapter {
 
     override val acceptedLogKinds: List<LogKind> =
@@ -33,67 +33,51 @@ open class Me7StyleLogAdapter(
         minThrottleAngle: Double,
         onProgress: (Int, Int) -> Unit,
         headers: LogHeaderConfig,
+    ): EcuLogAdapter.ParsedOptimizerLogs =
+        parseOptimizerLogs(files, label, minThrottleAngle, onProgress, headers) { false }
+
+    fun parseOptimizerLogs(
+        files: List<File>,
+        label: String,
+        minThrottleAngle: Double,
+        onProgress: (Int, Int) -> Unit,
+        headers: LogHeaderConfig,
+        hack5120: (File) -> Boolean,
     ): EcuLogAdapter.ParsedOptimizerLogs {
+        val parser = Me7LogParser(headers.me7)
+        val summaries = mutableListOf<LogSummary>()
         var problem: String? = null
-        var fatal = false
-        val mergedValues: Map<Me7LogFileContract.Header, List<Double>> = try {
-            val parser = Me7LogParser(headers.me7)
-            parser.parseLogFiles(Me7LogParser.LogType.OPTIMIZER, files, onProgress).also {
-                if (it[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
+        var normalizedFrom5120 = false
+        val type = Me7LogParser.LogType.OPTIMIZER
+        val values = try {
+            merge(parser, type, files, onProgress) { file, columns ->
+                val halfScale = isHalfScale(file, columns, hack5120)
+                val normalized = scalePressures(columns, if (halfScale) 2.0 else 1.0)
+                normalizedFrom5120 = normalizedFrom5120 || (halfScale && !columns[Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty())
+                val wot = OptimizerCalculator.filterWotEntries(normalized, minThrottleAngle)
+                if (wot.isNotEmpty()) {
+                    val rpmRange = "${wot.minOf { it.rpm }.toInt()} – ${wot.maxOf { it.rpm }.toInt()}"
+                    summaries += LogSummary(file.name, wot.size, rpmRange, wot.map { it.requestedMap - it.actualMap }.average())
+                }
+                normalized
+            }.also {
+                if (it[Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
                     problem = Me7LogParser.noUsableDataReason(label, parser.filesWithoutColumns, headers.me7)
-                    fatal = true
                 }
             }
         } catch (e: Exception) {
-            fatal = true
             problem = "Could not read log data in $label: ${e.message ?: e::class.simpleName}"
             emptyMap()
         }
-
-        val summaries = mutableListOf<LogSummary>()
-        for (logFile in files) {
-            try {
-                val fileValues = Me7LogParser(headers.me7).parseLogFile(Me7LogParser.LogType.OPTIMIZER, logFile)
-                val wotEntries = OptimizerCalculator.filterWotEntries(fileValues, minThrottleAngle)
-                if (wotEntries.isNotEmpty()) {
-                    val rpmRange = "${wotEntries.minOf { it.rpm }.toInt()} – ${wotEntries.maxOf { it.rpm }.toInt()}"
-                    val avgPressureError = wotEntries.map { it.requestedMap - it.actualMap }.average()
-                    summaries.add(
-                        LogSummary(
-                            fileName = logFile.name,
-                            wotSampleCount = wotEntries.size,
-                            rpmRange = rpmRange,
-                            avgPressureError = avgPressureError
-                        )
-                    )
-                }
-            } catch (_: Exception) {
-                // skip unparseable individual files
-            }
-        }
-
-        val needs5120Scale = support5120Scaling &&
-            Hack5120Mode.detectHintFromBaro(
-                mergedValues[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()
-            ) != null
-
-        val normalized = if (needs5120Scale) {
-            mergedValues.mapValues { (hdr, list) ->
-                if (hdr in PRESSURE_HEADERS) list.map { if (it.isFinite()) it * 2.0 else it } else list
-            }
-        } else {
-            mergedValues
-        }
-
         return EcuLogAdapter.ParsedOptimizerLogs(
-            me7FormatValues = normalized,
+            me7FormatValues = values,
             rawMed17Values = null,
             logSummaries = summaries,
             boostChannel = null,
             diagnostics = null,
-            warning = if (!fatal) problem else null,
-            fatalError = if (fatal) problem else null,
-            normalizedFrom5120 = needs5120Scale
+            warning = null,
+            fatalError = problem,
+            normalizedFrom5120 = normalizedFrom5120,
         )
     }
 
@@ -105,40 +89,40 @@ open class Me7StyleLogAdapter(
         carIs5120: Boolean,
         onProgress: (Int, Int) -> Unit,
         headers: LogHeaderConfig,
+    ): EcuLogAdapter.ParsedLdrpidLogs =
+        parseLdrpidLogs(files, label, kfldimxXSlope, carIs5120, onProgress, headers) { carIs5120 }
+
+    fun parseLdrpidLogs(
+        files: List<File>,
+        label: String,
+        kfldimxXSlope: Double?,
+        carIs5120: Boolean,
+        onProgress: (Int, Int) -> Unit,
+        headers: LogHeaderConfig,
+        hack5120: (File) -> Boolean,
     ): EcuLogAdapter.ParsedLdrpidLogs {
         val parser = Me7LogParser(headers.me7)
-        val parsed = parser.parseLogFiles(Me7LogParser.LogType.LDRPID, files, onProgress)
-        require(!parsed[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
+        val sources = mutableListOf<SetpointSource>()
+        val targetHalfScale = support5120Scaling && carIs5120 && kfldimxXSlope != null && kfldimxXSlope < 0.055
+        val values = merge(parser, Me7LogParser.LogType.LDRPID, files, onProgress) { file, columns ->
+            sources += parser.setpointSources
+            val halfScale = isHalfScale(file, columns, hack5120)
+            val scale = when {
+                halfScale == targetHalfScale -> 1.0
+                halfScale -> 2.0
+                else -> 0.5
+            }
+            scalePressures(columns, scale)
+        }
+        require(!values[Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
             Me7LogParser.noUsableDataReason(label, parser.filesWithoutColumns, headers.me7)
         }
         val folders = files.associate { it.name to it.parentFile }
-        val setpointLine = SetpointSource.describe(parser.setpointSources) { folders[it.file] }
-
-        val normalized = if (support5120Scaling && kfldimxXSlope != null) {
-            val baroList = parsed[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()
-            val logIsRaw5120 = Hack5120Mode.detectHintFromBaro(baroList) != null
-            val kfldimxIsPhysical5120 = kfldimxXSlope >= 0.055
-            val pScale = when {
-                logIsRaw5120 && kfldimxIsPhysical5120 -> 2.0
-                !logIsRaw5120 && carIs5120 && !kfldimxIsPhysical5120 -> 0.5
-                else -> 1.0
-            }
-            if (pScale != 1.0) {
-                parsed.mapValues { (hdr, list) ->
-                    if (hdr in PRESSURE_HEADERS) list.map { if (it.isFinite()) it * pScale else it } else list
-                }
-            } else {
-                parsed
-            }
-        } else {
-            parsed
-        }
-
         return EcuLogAdapter.ParsedLdrpidLogs(
-            me7FormatValues = normalized,
+            me7FormatValues = values,
             consistencyWarning = null,
-            setpointLine = setpointLine,
-            skippedNote = null
+            setpointLine = SetpointSource.describe(sources) { folders[it.file] },
+            skippedNote = null,
         )
     }
 
@@ -148,34 +132,52 @@ open class Me7StyleLogAdapter(
         carIs5120: Boolean,
         onProgress: (Int, Int) -> Unit,
         headers: LogHeaderConfig,
+    ): EcuLogAdapter.ParsedPlsolLogs = parsePlsolLogs(files, label, onProgress, headers) { carIs5120 }
+
+    fun parsePlsolLogs(
+        files: List<File>,
+        label: String,
+        onProgress: (Int, Int) -> Unit,
+        headers: LogHeaderConfig,
+        hack5120: (File) -> Boolean,
     ): EcuLogAdapter.ParsedPlsolLogs {
         val parser = Me7LogParser(headers.me7)
-        val values = parser.parseLogFiles(Me7LogParser.LogType.PLSOL, files, onProgress)
-        val loadValues = values[Me7LogFileContract.Header.ENGINE_LOAD_HEADER] ?: emptyList()
-        val pressureValues = values[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER] ?: emptyList()
-        val baroValues = values[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER] ?: emptyList()
-        val throttleValues = values[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER] ?: emptyList()
-        val problem = if (values[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
-            Me7LogParser.noUsableDataReason(label, parser.filesWithoutColumns, headers.me7)
-        } else {
-            null
+        val values = merge(parser, Me7LogParser.LogType.PLSOL, files, onProgress) { file, columns ->
+            scalePressures(columns, if (isHalfScale(file, columns, hack5120)) 2.0 else 1.0)
         }
-
-        val baroHint5120 = support5120Scaling && Hack5120Mode.detectHintFromBaro(baroValues) != null
-        val pressureScale = if (support5120Scaling && (carIs5120 || baroHint5120) && (baroValues.isEmpty() || baroHint5120)) {
-            2.0
-        } else {
-            1.0
-        }
-
         return EcuLogAdapter.ParsedPlsolLogs(
-            loadValues = loadValues,
-            pressureValues = pressureValues,
-            baroValues = baroValues,
-            throttleValues = throttleValues,
-            pressureScale = pressureScale,
-            problem = problem
+            loadValues = values[Header.ENGINE_LOAD_HEADER].orEmpty(),
+            pressureValues = values[Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER].orEmpty(),
+            baroValues = values[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty(),
+            throttleValues = values[Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty(),
+            problem = if (values[Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
+                Me7LogParser.noUsableDataReason(label, parser.filesWithoutColumns, headers.me7)
+            } else null,
         )
+    }
+
+    private fun isHalfScale(file: File, columns: Map<Header, List<Double>>, fallback: (File) -> Boolean): Boolean =
+        support5120Scaling && (Hack5120Mode.halfScaleFromBaro(columns[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()) ?: fallback(file))
+
+    private fun scalePressures(columns: Map<Header, List<Double>>, factor: Double): Map<Header, List<Double>> =
+        if (factor == 1.0) columns else columns.mapValues { (header, values) ->
+            if (header in PRESSURE_HEADERS) values.map { if (it.isFinite()) it * factor else it } else values
+        }
+
+    private fun merge(
+        parser: Me7LogParser,
+        type: Me7LogParser.LogType,
+        files: List<File>,
+        onProgress: (Int, Int) -> Unit,
+        prepare: (File, Map<Header, List<Double>>) -> Map<Header, List<Double>>,
+    ): Map<Header, List<Double>> {
+        val columns = parser.parseLogFiles(type, emptyList()) { _, _ -> }.mapValues { ArrayList<Double>() }
+        files.forEachIndexed { index, file ->
+            val prepared = prepare(file, parser.parseLogFile(type, file))
+            prepared.forEach { (header, values) -> columns.getValue(header).addAll(values) }
+            onProgress(index + 1, files.size)
+        }
+        return columns
     }
 
     companion object {
@@ -190,15 +192,15 @@ open class Me7StyleLogAdapter(
             LogConsumer.WDKUGDN,
             LogConsumer.FKKVS,
             LogConsumer.KFZW_KNOCK,
-            LogConsumer.SIMULATOR
+            LogConsumer.SIMULATOR,
         )
 
         private val PRESSURE_HEADERS = setOf(
-            Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER,
-            Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER,
-            Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER,
-            Me7LogFileContract.Header.REQUESTED_PRESSURE_MAX_HEADER,
-            Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER
+            Header.BAROMETRIC_PRESSURE_HEADER,
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER,
+            Header.REQUESTED_PRESSURE_HEADER,
+            Header.REQUESTED_PRESSURE_MAX_HEADER,
+            Header.RELATIVE_REQUESTED_PRESSURE_HEADER,
         )
     }
 }

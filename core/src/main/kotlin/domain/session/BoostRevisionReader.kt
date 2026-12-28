@@ -16,6 +16,7 @@ class BoostRevisionReader(
     kfldrl: FlowTable,
     private val hack5120: Boolean,
     private val parents: Map<Int, Int?>,
+    private val revisionHack5120: (Int) -> Boolean? = { null },
     private val load: (Int, List<TableDefinition>) -> List<FlowTable>?,
 ) {
     private val oscillationSpec = workflow.oscillationRun
@@ -36,7 +37,8 @@ class BoostRevisionReader(
             else FixedDutyRevision.Snapshot(
                 number, parents[number],
                 BoostRunMaps.resolve(
-                    revisionTables, maps.kfldrl.first to drl, hack5120, oscillationSpec = oscillationSpec,
+                    revisionTables, maps.kfldrl.first to drl, revisionHack5120(number) ?: hack5120,
+                    oscillationSpec = oscillationSpec,
                 ),
             )
         }

@@ -37,7 +37,7 @@ import java.util.Locale
 internal object AgentSharedCalibrators {
 
     fun calcPlsol(engine: MxTAgentEngine, args: JsonObject): JsonObject {
-        val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
+        val ecuModule = engine.ecuModule
         val baro = args.dbl("baro_mbar") ?: 1013.0
         val iat = args.dbl("iat_c") ?: 25.0
         val kfurl = args.dbl("kfurl") ?: 0.106
@@ -89,7 +89,7 @@ internal object AgentSharedCalibrators {
         val pair = engine.findMap(args.str("map_name") ?: "KFMIOP")
             ?: throw IllegalArgumentException("KFMIOP map not found")
         val (def, baseMap) = pair
-        val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
+        val ecuModule = engine.ecuModule
         ecuModule.workflow.kfmiopWriteBlockedReason(def)?.let { throw IllegalStateException(it) }
         val targetMapMbar = args.dbl("target_map_mbar")
             ?: args.dbl("max_map_mbar")
@@ -282,7 +282,7 @@ internal object AgentSharedCalibrators {
     fun calcKfmirl(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
         val irlPair = engine.findMap(args.str("map_name") ?: "KFMIRL")
             ?: throw IllegalArgumentException("KFMIRL map not found")
-        val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
+        val ecuModule = engine.ecuModule
         val rawKfmiopPair = engine.findMap("KFMIOP")
         val iopMap = if (args.bool("use_pending_kfmiop", default = true)) {
             engine.pendingProposals["KFMIOP"]?.second
@@ -361,7 +361,7 @@ internal object AgentSharedCalibrators {
         dryRun: Boolean,
     ): JsonObject {
         val defaultName = if (isKfzwop) "KFZWOP" else "KFZW"
-        val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
+        val ecuModule = engine.ecuModule
         val explicitMapName = args.str("map_name")
         val isCanonicalKfzwAlias = explicitMapName == null ||
             explicitMapName.equals("KFZW", ignoreCase = true) ||

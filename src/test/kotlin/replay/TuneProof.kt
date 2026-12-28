@@ -29,6 +29,18 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
 
     /** The rk_w tables proper: the definitions list their axes under longer names. */
     private val rkw = Regex("Rel fuel mass fac inj type corr HO\\d(?: (?:Gasoline|Ethanol) \\d+)?")
+    private val nativeRkwTitles = setOf(
+        "InjSys_RelMCorHom1_MAP", "InjSys_RelMCorHom2_MAP", "InjSys_RelMCorHom3_MAP",
+        "InjSys_RelMCorHSp2_MAP", "InjSys_RelMCorHSp2Ign_MAP",
+        "InjSys_RelMCorHSp3_MAP", "InjSys_RelMCorHSp3Ign_MAP",
+        "InjSys_RelMCorPfiHom1_MAP",
+    )
+    private val rkwTables by lazy {
+        xdf.tables.filter { table ->
+            val title = table.title.trim()
+            rkw.matches(title) || title.substringAfterLast(' ').substringAfterLast('.') in nativeRkwTitles
+        }
+    }
 
     private val lines = mutableListOf<Line>()
     private val touched = mutableSetOf<Int>()
@@ -52,7 +64,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
 
     /** Fuel Trim's grid shows one of the BIN's rk_w tables as it is stored. */
     fun showsATrim(bin: ByteArray, shown: List<List<String>>) {
-        val tried = xdf.tables.filter { rkw.matches(it.title.trim()) }.map { t -> runCatching { assertShows("Fuel Trim's grid (${t.name})", t.z, bin, shown, rounding = true) }.exceptionOrNull() ?: return }
+        val tried = rkwTables.map { t -> runCatching { assertShows("Fuel Trim's grid (${t.name})", t.z, bin, shown, rounding = true) }.exceptionOrNull() ?: return }
         throw tried.firstOrNull() ?: AssertionError("$pair ${tune.word}: the definition has no rk_w table")
     }
 
@@ -351,7 +363,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
 
     /** Every rk_w table of the definition got the correction the logs ask for: [count] tables, all alike, nothing else. */
     fun trimmed(step: String, before: ByteArray, after: ByteArray, count: Int, asked: Double) {
-        val tables = xdf.tables.filter { rkw.matches(it.title.trim()) }.distinctBy { it.z.address }
+        val tables = rkwTables.distinctBy { it.z.address }
         val changed = tables.filter { it.z.values(before) != it.z.values(after) }
         assertEquals(count, changed.size, "$pair ${tune.word}: $step: the screen says $count tables, the BIN has ${changed.size} of ${tables.size} changed")
         assertEquals(tables.size, changed.size, "$pair ${tune.word}: $step: rk_w tables left as they were: ${(tables - changed.toSet()).map { it.name }}")

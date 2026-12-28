@@ -64,7 +64,7 @@ class MapSensorAndLimitMapsScreenTest {
     }
 
     @Test
-    fun `MAP Sensor initializes on Stock with zero diff, computes 3_0 bar and 5120 halving, and writes atomically`(
+    fun `MAP Sensor initializes on Stock with zero diff, computes 3_0 bar, and writes atomically`(
         @TempDir tmp: File
     ) {
         val (cal, binCopy) = load551MStock(tmp)
@@ -107,12 +107,6 @@ class MapSensorAndLimitMapsScreenTest {
                 onNodeWithText("-63.53").assertExists()
                 onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).assertIsEnabled()
 
-                // Toggle 5120-Hack Mode -> halves ECU after-values to 329.41 hPa/V and -31.76 hPa
-                onNodeWithTag("map-wizard-5120").performClick()
-                waitForIdle()
-                onNodeWithText("329.41").assertExists()
-                onNodeWithText("-31.76").assertExists()
-
                 // Confirm atomic write of DSLGRAD + DSLOFS
                 onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).performClick()
                 waitForIdle()
@@ -147,8 +141,10 @@ class MapSensorAndLimitMapsScreenTest {
         val writer = FakeBinWriteGateway(
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
         )
+        val platform = domain.model.platform.CalibrationPlatformService.binary(EcuPlatform.ME7, binCopy, cal.state.value.tableDefinitions)
+        val settings = FakeCarSettingsRepository(initialHack5120 = platform == domain.model.platform.CalibrationPlatform.ME7_5120)
         val koinApp = MxTKoin.createApplication(
-            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher()), cal, writer, FakeCarSettingsRepository()))
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher()), cal, writer, settings))
         )
         val ctx = CarContext.forPlatform(EcuPlatform.ME7)
         val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "map-sensor-ui")
@@ -189,14 +185,16 @@ class MapSensorAndLimitMapsScreenTest {
         onNode(write).assertDoesNotExist()
     }
 
-    /** A 5120 file opened with the setting off: turning it on changes how the file reads, not what is in it. */
     @Test
-    fun `turning 5120 on over the file's own sensor offers nothing to write`(@TempDir tmp: File) =
-        withSensorPage(tmp, transform = { it }, binName = "8D0907551M-0002 (stock MAP 5120).bin") {
+    fun `a detected 5120 file halves the new sensor values and offers no write until edited`(@TempDir tmp: File) =
+        withSensorPage(tmp, transform = { it }, binName = "8D0907551M-0002 (stock MAP 5120).bin") { vm ->
+            assertTrue(vm.uiState.value.hack5120)
             onNode(write).assertDoesNotExist()
-            onNodeWithTag("map-wizard-5120").performClick()
+            onNodeWithTag("map-wizard-5120").assertDoesNotExist()
+            onNodeWithTag("map-preset-2").performClick()
             waitForIdle()
-            onNode(write).assertDoesNotExist()
+            onNodeWithText("329.41").assertExists()
+            onNodeWithText("-31.76").assertExists()
         }
 
     /** The V1/P1 and V2/P2 dots are read from the fields: a comma is the same number, so the same chart. */

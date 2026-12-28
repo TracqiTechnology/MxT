@@ -89,7 +89,6 @@ class Wave4B1ViewModelTest {
 
             // Files, platform-filtered profiles, and unresolved reasons
             assertTrue(vm.uiState.value.filesLoaded)
-            assertTrue(vm.uiState.value.showHack5120Card)
             assertEquals("WAUDD68D", vm.uiState.value.vinText)
             assertEquals(listOf("ME7 551M"), vm.uiState.value.defaultsForPlatform.map { it.name })
             val kfzwRowBefore = vm.uiState.value.mapRows.first { it.title == "KFZW" }
@@ -117,13 +116,10 @@ class Wave4B1ViewModelTest {
             assertNull(kfzwRowAfter.missingReason)
             assertEquals(1, vm.uiState.value.configuredMapCount)
 
-            // VIN, 5120 toggle, profile apply, and ME7 log header customization
+            // VIN, profile apply, and ME7 log header customization
             vm.onVinChanged("waudd68d9ya")
             assertEquals("waudd68d9ya", vm.uiState.value.vinText)
             assertEquals("WAUDD68D9YA", ws.state.value.openCarVin)
-
-            vm.onHack5120Changed(true)
-            assertTrue(vm.uiState.value.hack5120Enabled)
 
             vm.onApplyProfile(me7Profile)
             assertEquals("Applied profile: ME7 551M", vm.uiState.value.profileStatusMessage)

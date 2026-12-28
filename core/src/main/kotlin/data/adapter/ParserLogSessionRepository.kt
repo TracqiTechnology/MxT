@@ -35,6 +35,7 @@ import domain.port.WdkugdnCamLog
 import domain.port.WdkugdnCamSample
 import ecu.api.EcuLogAdapter
 import ecu.api.EcuModule
+import ecu.shared.Me7StyleLogAdapter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +58,7 @@ import java.util.concurrent.atomic.AtomicLong
 class ParserLogSessionRepository(
     private val dispatchers: DispatcherProvider,
     private val headersProvider: () -> LogHeaderConfig = { LogHeaderConfig.DEFAULT },
+    private val revisionHack5120: ((File) -> Boolean)? = null,
 ) : LogSessionRepository, Closeable {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.default)
@@ -251,6 +253,10 @@ class ParserLogSessionRepository(
         onProgress: (Int, Int) -> Unit
     ): EcuLogAdapter.ParsedPlsolLogs = withContext(dispatchers.io) {
         val headers = headersProvider()
+        val adapter = ecuModule.logs
+        if (adapter is Me7StyleLogAdapter) {
+            return@withContext adapter.parsePlsolLogs(files, label, onProgress, headers, hack5120)
+        }
         val byMode = files.groupBy(hack5120)
         if (byMode.size < 2) {
             ecuModule.logs.parsePlsolLogs(files, label, byMode.keys.singleOrNull() ?: false, onProgress, headers)
@@ -393,7 +399,14 @@ class ParserLogSessionRepository(
         carIs5120: Boolean,
         onProgress: (Int, Int) -> Unit
     ): EcuLogAdapter.ParsedLdrpidLogs = withContext(dispatchers.io) {
-        ecuModule.logs.parseLdrpidLogs(
+        val adapter = ecuModule.logs
+        if (adapter is Me7StyleLogAdapter) {
+            return@withContext adapter.parseLdrpidLogs(
+                files, label, kfldimxXSlope, carIs5120, onProgress, headersProvider(),
+                revisionHack5120 ?: { carIs5120 },
+            )
+        }
+        adapter.parseLdrpidLogs(
             files = files,
             label = label,
             emptyMessage = emptyMessage,
@@ -410,7 +423,13 @@ class ParserLogSessionRepository(
         label: String,
         minThrottleAngle: Double
     ): EcuLogAdapter.ParsedOptimizerLogs = withContext(dispatchers.io) {
-        ecuModule.logs.parseOptimizerLogs(
+        val adapter = ecuModule.logs
+        if (adapter is Me7StyleLogAdapter) {
+            return@withContext adapter.parseOptimizerLogs(
+                files, label, minThrottleAngle, { _, _ -> }, headersProvider(), revisionHack5120 ?: { false },
+            )
+        }
+        adapter.parseOptimizerLogs(
             files = files,
             label = label,
             minThrottleAngle = minThrottleAngle,

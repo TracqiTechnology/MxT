@@ -342,7 +342,7 @@ fun resolveToolLogs(
                     }
                 }
                 val otherScale =
-                    if (tool.oneScale) otherScaleRevisions(car, default, sameEcuByRev, snapshot.halfScale) else emptySet()
+                    if (tool.oneScale) otherScaleRevisions(logLibrary.resolvedRevisionHack5120(car), default, sameEcuByRev, snapshot.halfScale) else emptySet()
                 for (rev in otherScale) autoExclusionReasons.putIfAbsent(rev, ExclusionReason.SCALE_DIFFERS)
                 // Logs filed before the car had a BIN belong to no revision: nothing says they agree.
                 sameEcuByRev.keys
@@ -462,16 +462,17 @@ fun resolveToolLogs(
  * ([halfScale]); a revision whose files do not tell has its 5120 setting's.
  */
 private fun otherScaleRevisions(
-    car: Car,
+    revisionHack5120: Map<Int, Boolean>,
     default: Int?,
     logsByRevision: Map<Int, List<StoredLog>>,
     halfScale: Map<String, Boolean>,
 ): Set<Int> {
     val own = default?.let { logsByRevision[it] }.orEmpty().mapNotNull { halfScale[it.id] }
-    val half = if (own.isEmpty()) car.hack5120For(default) else own.count { it } * 2 > own.size
+    val half = if (own.isEmpty()) revisionHack5120[default ?: RevisionLogStore.UNASSIGNED_REVISION] ?: return emptySet()
+        else own.count { it } * 2 > own.size
     return logsByRevision.filter { (revision, logs) ->
         revision != default && logs.isNotEmpty() &&
-            logs.mapNotNull { halfScale[it.id] }.ifEmpty { listOf(car.hack5120For(revision)) }.any { it != half }
+            logs.mapNotNull { halfScale[it.id] }.ifEmpty { listOfNotNull(revisionHack5120[revision]) }.any { it != half }
     }.keys
 }
 

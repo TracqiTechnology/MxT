@@ -235,7 +235,7 @@ EOF
 
 # Available commands
 status                                  # Open car, BIN, draft, logs, dyno profile
-load-ecu <def> <bin> [--5120] [--draft] # Load ECU files
+load-ecu <def> <bin> [--5120] [--draft] # Use --5120 when the files cannot establish the scale
 maps [filter] [--limit N]               # List maps
 map <name> [--no-values]                # Show map values
 logs load <paths...>                    # Load log files or folders

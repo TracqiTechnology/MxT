@@ -29,6 +29,7 @@ internal fun StepInputs.boostRevisionReader(drl: FlowTable): BoostRevisionReader
     BoostRevisionReader(
         session.ecuModule.workflow, session.binWriter, tables, calibration.allTableDefinitions, drl,
         workspace.openCarHack5120, car.revisions.associate { it.number to it.parent },
+        revisionHack5120 = { number -> workspace.revisions.firstOrNull { it.number == number }?.hack5120 },
     ) { number, definitions ->
         if (workspace.revisions.firstOrNull { it.number == number }?.hasOpenDefinition == false) null
         else revisionBin(number)?.let { session.calibration.readTablesFromBin(it, definitions).getOrNull() }

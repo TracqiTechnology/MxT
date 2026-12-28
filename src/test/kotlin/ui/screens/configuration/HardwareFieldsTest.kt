@@ -132,7 +132,7 @@ class HardwareFieldsTest {
 
             pick("setup-maf-housing", "82 mm RS4")
             assertEquals(82.0, hardware().mafHousingMm)
-            pick("setup-map-sensor", "3.0 bar")
+            type("setup-map-sensor", "3000")
             assertEquals(MapSensorPill.BAR_3_0.points(), hardware().mapSensor)
 
             show(Page.MAP_SENSOR)
@@ -151,7 +151,7 @@ class HardwareFieldsTest {
 
             show(Page.SETUP)
             onNodeWithTag("setup-map-sensor").performScrollTo()
-            onNode(hasText("Custom")).assertExists()
+            onNode(hasText("5000") and hasSetTextAction()).assertExists()
 
             click("setup-injectors-clear")
             assertNull(hardware().injectorCcMin)

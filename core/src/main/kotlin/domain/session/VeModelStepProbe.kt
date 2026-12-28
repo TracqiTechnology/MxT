@@ -3,6 +3,7 @@ package domain.session
 import data.project.draft.WriteTarget
 import domain.model.optimizer.KfprgSolver
 import domain.model.optimizer.KfurlSolver
+import domain.model.platform.CalibrationPlatformService
 import domain.port.CalibrationMapSlot.KFPBRK
 import domain.port.CalibrationMapSlot.KFPRG
 import domain.port.CalibrationMapSlot.KFURL
@@ -31,6 +32,7 @@ internal fun prepareVe(inputs: StepInputs): StepProposal? {
     val session = inputs.session
     val module = session.ecuModule
     val hack = session.settings.hack5120.value
+    val binaryPlatform = inputs.calibration.platformPair.binary
     val displacement = session.settings.plsolSettings.value.displacement
     val parent = when (val target = inputs.target) {
         is WriteTarget.ToDraft -> target.draft.parent
@@ -40,7 +42,7 @@ internal fun prepareVe(inputs: StepInputs): StepProposal? {
     val source = inputs.revisionBin(parent) ?: return null
     return StepProposal(listOf(
         logs.logs.map(FlowLog::cacheKey), source, source.lastModified(), source.length(),
-        hack, displacement, prgSelection.definedTwice, inputs.workspace.logHeaders, inputs.workspace.med17LogHeaders,
+        hack, binaryPlatform, displacement, prgSelection.definedTwice, inputs.workspace.logHeaders, inputs.workspace.med17LogHeaders,
     )) {
         val selected = listOfNotNull(url, prg, brk)
         val base = withContext(session.dispatchers.io) {
@@ -56,7 +58,7 @@ internal fun prepareVe(inputs: StepInputs): StepProposal? {
             inputs.logReader, module, logs.logs.map(FlowLog::file), "VE Model", displacement,
             module.workflow.capabilities.has5120Hack,
         )
-        val in5120 = hack || parsed.from5120
+        val in5120 = CalibrationPlatformService.effectiveHack5120(binaryPlatform, car = hack || parsed.from5120)
         val norm = module.mapCatalog.normalizeOptimizerMaps(
             inputs.tables, kfldimxPair = null, kfurlPair = urlBase, hack5120 = in5120,
             preferExplicitPairs = true,

@@ -25,19 +25,20 @@ private fun prepareSignalChain(inputs: StepInputs): StepProposal? {
     if (ve == null && boost == null) return null
     val settings = session.settings.optimizerSettings.value
     val hack5120 = session.settings.hack5120.value || inputs.workspace.openCarHack5120
+    val binaryPlatform = inputs.calibration.platformPair.binary
     val directFlow = session.settings.dualInjectionSettings.value.directInjectorFlowRateCcMin
     val profiles = inputs.workspace.defaultProfiles + inputs.workspace.userProfiles
     val assignments = session.calibration.selectedMapAssignments()
     val profileName = inputs.workspace.openCarProfileName
     return StepProposal(listOf(
-        logs.logs.map(FlowLog::cacheKey), settings, hack5120, directFlow, profileName, profiles, assignments,
+        logs.logs.map(FlowLog::cacheKey), settings, hack5120, binaryPlatform, directFlow, profileName, profiles, assignments,
         inputs.workspace.logHeaders, inputs.workspace.med17LogHeaders, inputs.tables, ve?.inputs, boost?.inputs,
     )) {
         val files = logs.logs.map(FlowLog::file)
         val parsed = inputs.logReader.parseOptimizerLogs(module, files, "Signal Chain", settings.minThrottleAngle)
         if (parsed.fatalError != null) return@StepProposal null
         val analysis = analyzeSignalChain(
-            module, inputs.tables, files, settings, hack5120, directFlow, profileName, profiles,
+            module, inputs.tables, files, settings, hack5120, binaryPlatform, directFlow, profileName, profiles,
             assignments, parsed, inputs::map, session.binWriter,
         ) ?: return@StepProposal null
         val duplicateKfurl = !module.physics.usesAdaptiveVeModel &&

@@ -250,7 +250,7 @@ object BoostAgreement {
             }
         }
 
-        val halfScale = baroSamples.takeIf { it.isNotEmpty() }?.let { Hack5120Mode.detectHintFromBaro(it) != null }
+        val halfScale = Hack5120Mode.halfScaleFromBaro(baroSamples)
         val scale = if (halfScale ?: hack5120Fallback) 2.0 else 1.0
 
         return LogBoost(cellBuffers.mapValues { (_, buf) -> buf.toScaledArray(scale) }, halfScale)

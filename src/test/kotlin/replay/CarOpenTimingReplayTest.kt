@@ -1,12 +1,15 @@
 package replay
 
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
-import domain.session.CarFlowHistory
+import kotlinx.coroutines.flow.StateFlow
 import org.junit.jupiter.api.Tag
 import support.RealWiringTestBase.Companion.ME7_BIN
 import support.RealWiringTestBase.Companion.ME7_PROFILE
@@ -20,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Measures UI idle separately from background parsing. No speed threshold depends on the worker. */
+/** Runs unchanged with and without the scanner. The driver drops the first open in each process. */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
 class CarOpenTimingReplayTest {
@@ -29,6 +32,12 @@ class CarOpenTimingReplayTest {
         val openTimes = mutableListOf<Double>()
         val scanTimes = mutableListOf<Double>()
         val pageTimes = mutableListOf<Double>()
+        val measuredRows = mutableListOf<Int>()
+        val wotRows = Regex("\\d+ rpm, ([1-9]\\d*) WOT rows")
+        val measuredBoost = SemanticsMatcher("a measured Boost row with WOT samples") { node ->
+            node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("ldrpid-heatmap-row-") == true &&
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any(wotRows::matches)
+        }
         repeat(5) {
             TestCarFixture().use { fixture ->
                 val stock = File(ME7_BIN).copyTo(File(fixture.root, "benchmark-source.bin"))
@@ -38,16 +47,17 @@ class CarOpenTimingReplayTest {
                 fixture.logLibrary.import(checkNotNull(fixture.openCar), 0, files)
                 assertEquals(30, fixture.logLibrary.count(opened.car.id, 0))
                 fixture.controller.closeCar()
+                val scans = scanStates(fixture)
 
                 runComposeUiTest {
                     val nav = NavigationState().apply { navigateToCustomerHome() }
                     val scanCompleted = AtomicLong()
                     setContent {
                         fixture.ProvideKoin {
-                            val history = fixture.koin.getOrNull<CarFlowHistory>()
-                            LaunchedEffect(history) {
-                                history?.scans?.collect { scans ->
-                                    if (scans[opened.car.id]?.settled == true) {
+                            LaunchedEffect(scans) {
+                                scans?.collect { entries ->
+                                    val flow = (entries as? Map<*, *>)?.get(opened.car.id)
+                                    if (flow?.javaClass?.getMethod("getSettled")?.invoke(flow) == true) {
                                         scanCompleted.compareAndSet(0, System.nanoTime())
                                     }
                                 }
@@ -67,19 +77,32 @@ class CarOpenTimingReplayTest {
                     onNodeWithTag("rail-sub-Boost").performClick()
                     val pageStart = System.nanoTime()
                     onNodeWithTag("step-BOOST_CONTROL").performClick()
-                    waitUntil(timeoutMillis = 90_000) { onAllNodesWithTag("ldrpid-heatmap").fetchSemanticsNodes().isNotEmpty() }
+                    waitUntil(timeoutMillis = 90_000) { onAllNodes(measuredBoost).fetchSemanticsNodes().isNotEmpty() }
                     pageTimes += millis(pageStart, System.nanoTime())
+                    measuredRows += onAllNodes(measuredBoost).fetchSemanticsNodes().sumOf { row ->
+                        val desc = row.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                        desc.firstNotNullOf { wotRows.matchEntire(it)?.groupValues?.get(1)?.toInt() }
+                    }
 
-                    if (fixture.koin.getOrNull<CarFlowHistory>() != null) {
+                    if (scans != null) {
                         waitUntil(timeoutMillis = 90_000) { scanCompleted.get() != 0L }
                         scanTimes += millis(openStart, scanCompleted.get())
                     }
                 }
             }
         }
-        println("CAR_OPEN_30 revisions_ms=${openTimes.sorted()[2]} boost_ms=${pageTimes.sorted()[2]} " +
-            "scan_ms=${scanTimes.sorted().getOrNull(2)}")
-        println("CAR_OPEN_30 samples revisions_ms=$openTimes boost_ms=$pageTimes scan_ms=$scanTimes")
+        println("CAR_OPEN_30 samples revisions_ms=$openTimes boost_ms=$pageTimes scan_ms=$scanTimes boost_wot_rows=$measuredRows")
+    }
+
+    /** The platform baseline has no scanner. Optional observation keeps the driver identical in both checkouts. */
+    private fun scanStates(fixture: TestCarFixture): StateFlow<*>? {
+        val type = try {
+            Class.forName("domain.session.CarFlowHistory")
+        } catch (_: ClassNotFoundException) {
+            return null
+        }
+        val history = checkNotNull(fixture.koin.getOrNull<Any>(type.kotlin))
+        return type.getMethod("getScans").invoke(history) as StateFlow<*>
     }
 
     private fun makeLogs(root: File): List<File> {

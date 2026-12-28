@@ -24,6 +24,7 @@ import domain.model.intaketemp.IntakeTempLogs
 import domain.model.intaketemp.IntakeTempTables
 import domain.model.kfvpdksd.Kfvpdksd
 import domain.model.krkte.KrkteCalculator
+import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.me7.MapSensorWizard
 import domain.model.me7.Me7ProtectionMaps
@@ -361,7 +362,7 @@ internal object AgentMe7Calibrators {
                         .getOrNull()?.takeIf { it.isFinite() } ?: v
                 } else v
             },
-            wastegateSpringPsi = args.dbl("wastegate_spring_psi"),
+            wastegateSpringPsi = args.dbl("wastegate_spring_psi")?.times(BoostControlProposal.pressureUnitOf(log)),
             filterTransients = args.bool("filter_transients", default = true),
             allowExpandPastNative = args.bool("allow_expand_kfldimx_axis", default = true),
             maxEncodableX = maxEncX,

@@ -7,8 +7,11 @@ import data.parser.kp.KpMapHint
 import data.parser.xdf.TableDefinition
 import data.project.CarDefinitions
 import data.project.MapAssignment
+import data.project.ResolvedProjectPlatform
 import data.project.draft.FirstDraftWrite
 import domain.math.map.Map3d
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.PlatformPair
 import ecu.api.CalibrationStrategy
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -65,6 +68,15 @@ enum class CalibrationMapSlot(
 }
 
 /**
+ * Platform judgement for a specific car, available before its table data finishes loading.
+ */
+data class CalibrationPlatformAnswer(
+    val carId: String,
+    val platform: ResolvedProjectPlatform,
+    val binFile: File? = null,
+)
+
+/**
  * Immutable snapshot of the open car's loaded calibration tables, definitions, BIN file,
  * secondary definition hints (KP / WinOLS CSV / A2L), and parse/write commit counters.
  */
@@ -93,6 +105,12 @@ data class CalibrationState(
     val excludedDefinitions: List<TableDefinition> = emptyList(),
     /** The first-write move recognized by this reader, until its BIN or definition changes again. */
     val firstDraftWrite: FirstDraftWrite? = null,
+    val platformPair: PlatformPair = PlatformPair(CalibrationPlatform.CANNOT_TELL, CalibrationPlatform.CANNOT_TELL),
+    val definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
+    val hiddenDs1Tables: Boolean = false,
+    val hasMed17Switches: Boolean = true,
+    val platformAnswer: CalibrationPlatformAnswer? = null,
+    val revisionHack5120: Map<Int, Boolean> = emptyMap(),
 ) {
     val allTableDefinitions: List<TableDefinition> get() =
         if (excludedDefinitions.isEmpty()) tableDefinitions else tableDefinitions + excludedDefinitions
