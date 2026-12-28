@@ -218,4 +218,32 @@ class DefinitionMenuTest {
             assertEquals("", fixture.workspace.state.value.csvFile.path)
         }
     }
+
+    @Test
+    fun `a KP beside a WinOLS CSV can be cleared, and the CSV left in use is on the library and the open revision`() {
+        TestCarFixture.unconfined().use { fixture ->
+            val defs = Definitions(fixture.root)
+            val opened = fixture.openCar(
+                family = EcuPlatform.ME7,
+                bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(fixture.root, "stock.bin")),
+                kp = defs.kp,
+                winOlsCsv = defs.csv,
+                profileName = Car.NO_PROFILE,
+            )
+            fixture.controller.openRevision(0)
+            val menu = DefinitionMenuActions(fixture.workspace, DefinitionMenuFeedback())
+
+            assertTrue(menu.canClearCsv(fixture.openCar))
+            assertTrue(menu.canClearKp(fixture.openCar), "Clear KP is off although the CSV stays")
+            menu.clearKp()
+            fixture.controller.closeCar()
+            fixture.controller.openCar(opened.car.id)
+
+            val car = requireNotNull(fixture.openCar)
+            assertEquals(CarDefinitions(winOlsCsv = defs.csv.absolutePath), car.definitions)
+            val entry = car.definitionLibrary.single { it.definitions == car.definitions }
+            assertEquals(entry.id, car.revisions.single().definitionId)
+            assertFalse(menu.canClearCsv(car), "Clear CSV would leave the car with no definition")
+        }
+    }
 }
