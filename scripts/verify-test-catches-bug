@@ -849,7 +849,7 @@ def main() -> int:
     repo = Path(git("rev-parse", "--show-toplevel", cwd=Path.cwd()).strip())
     head = git("rev-parse", args.head, cwd=repo).strip()
     base = git("merge-base", args.base, head, cwd=repo).strip()
-    changed = [p for p in git("diff", "--name-only", base, head, cwd=repo).splitlines() if p]
+    changed = [p for p in git("diff", "--no-renames", "--name-only", base, head, cwd=repo).splitlines() if p]
 
     production = [p for p in changed if is_production(p)]
     test_files = [p for p in changed if is_test_file(p)
