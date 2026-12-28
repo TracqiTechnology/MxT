@@ -124,6 +124,23 @@ class BoostControlProposalTest {
     }
 
     @Test
+    fun `feed-forward KFLDRL fits boost corrected to 20 C`() {
+        val cold = rising.map { it.copy(tans = -10.0) }
+        val at20 = rising.map { it.copy(boost = it.boost / kotlin.math.sqrt(293.15 / 263.15)) }
+        fun propose(rows: List<Row>, correct: Boolean) = BoostControlProposal.propose(
+            log(rows, withTans = true), kfldrl, feedForwardKfldimx,
+            BoostControlProposal.Options(correctTo20C = correct),
+        )
+
+        val expected = propose(at20, correct = false)
+        val raw = propose(cold, correct = false)
+        assertTrue(expected.kfldrl.zAxis.map { it.toList() } != raw.kfldrl.zAxis.map { it.toList() })
+        val corrected = propose(cold, correct = true)
+        assertSameMap(expected.kfldrl, corrected.kfldrl)
+        assertSameMap(feedForwardKfldimx, corrected.kfldimx)
+    }
+
+    @Test
     fun `inverted through KFLDRL keeps it and solves KFLDIMX as the Optimizer does`() {
         // A KFLDRL that does change the duty, so taking the steady duty back through it shows.
         val bent = Map3d(duty, rpm, Array(rpm.size) { arrayOf(10.0, 30.0, 50.0, 70.0, 95.0) })

@@ -171,7 +171,7 @@ object BoostControlProposal {
                 )
             )
         }
-        return choose(values, kfldrl, kfldimx, measured, options, pressureUnit, pooled.rowsWithoutTans, pooled.correctedTo20C)
+        return choose(values, pooled, kfldrl, kfldimx, measured, options, pressureUnit)
             .copy(sweepCurve = sweep?.curve, pressureUnit = pressureUnit)
     }
 
@@ -215,19 +215,19 @@ object BoostControlProposal {
 
     private fun choose(
         values: Map<Header, List<Double>>,
+        pooled: LdrpidTansCorrection.Result,
         kfldrl: Map3d,
         kfldimx: Map3d,
         measured: LdrpidCalculator.LdrpidResult,
         options: Options,
         pressureUnit: Double,
-        rowsWithoutTans: Int,
-        correctedTo20C: Boolean
     ): Proposal {
+        val (_, rowsWithoutTans, correctedTo20C) = pooled
         val strategy = OptimizerCalculator.resolveBoostControlMode(options.mode, kfldimx, kfldrl)
         fun kept(map: Map3d) = Array(map.yAxis.size) { IntArray(map.xAxis.size) }
         if (strategy == BoostControlMode.FEED_FORWARD_PRECONTROL) {
             val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(
-                wotEntries(values, options.minThrottleAngle), kfldrl, kfldimx, options.toleranceMbar * pressureUnit, pressureUnit
+                wotEntries(pooled.values, options.minThrottleAngle), kfldrl, kfldimx, options.toleranceMbar * pressureUnit, pressureUnit
             )
             val supported = delta.refusal == null && delta.sampleCounts.any { row -> row.any { it > 0 } }
             return Proposal(
