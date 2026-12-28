@@ -82,7 +82,7 @@ internal object AgentMapWriteService {
             "get", "read" -> {
                 val name = args.reqStr("map_name")
                 val addressHex = args.str("address_hex")
-                val (def, map) = engine.findMap(name, addressHex) ?: throw IllegalArgumentException("Map not found: $name")
+                val (def, map) = engine.findMap(name, addressHex) ?: throw engine.mapNotFound(name)
                 val includeValues = args.bool("include_values", default = true)
                 val maxRows = args.int("max_rows") ?: 64
                 val sharedNames = listOfNotNull(def.xAxis, def.yAxis)
@@ -119,7 +119,7 @@ internal object AgentMapWriteService {
                 val addressHex = args.str("address_hex")
                 val x = args.reqDbl("x")
                 val y = args.dbl("y") ?: 0.0
-                val (def, map) = engine.findMap(name, addressHex) ?: throw IllegalArgumentException("Map not found: $name")
+                val (def, map) = engine.findMap(name, addressHex) ?: throw engine.mapNotFound(name)
                 val col = nearestIdx(map.xAxis, x)
                 val row = nearestIdx(map.yAxis, y)
                 val v = map.zAxis.getOrNull(row)?.getOrNull(col)
@@ -140,7 +140,7 @@ internal object AgentMapWriteService {
                 val addressHex = args.str("address_hex")
                 val x = args.reqDbl("x")
                 val y = args.dbl("y") ?: 0.0
-                val (def, map) = engine.findMap(name, addressHex) ?: throw IllegalArgumentException("Map not found: $name")
+                val (def, map) = engine.findMap(name, addressHex) ?: throw engine.mapNotFound(name)
                 val v = map.lookup(x, y)
                 okObj {
                     put("map", def.tableName)
@@ -154,7 +154,7 @@ internal object AgentMapWriteService {
             "axis" -> {
                 val name = args.reqStr("map_name")
                 val addressHex = args.str("address_hex")
-                val (def, map) = engine.findMap(name, addressHex) ?: throw IllegalArgumentException("Map not found: $name")
+                val (def, map) = engine.findMap(name, addressHex) ?: throw engine.mapNotFound(name)
                 okObj {
                     put("map", def.tableName)
                     put("x_unit", def.xAxis?.unit ?: "")
@@ -180,7 +180,7 @@ internal object AgentMapWriteService {
         val allowSharedAxis = args.bool("confirm_shared_axes", default = true)
 
         val (def, currentMap) = engine.findMap(mapName, addressHex)
-            ?: throw IllegalArgumentException("Map not found: $mapName")
+            ?: throw engine.mapNotFound(mapName)
         val updated = Map3d(currentMap)
 
         args.dblList("x_axis").takeIf { it.isNotEmpty() }?.let { newX ->

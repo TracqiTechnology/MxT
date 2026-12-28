@@ -13,6 +13,7 @@ import data.parser.bin.BinParser
 import data.parser.bin.InlineLayout
 import data.parser.csv.WinOlsCsvDefinitionAdapter
 import data.parser.csv.WinOlsCsvParser
+import data.parser.csv.WithheldCsvMap
 import data.parser.kp.KpDefinitionAdapter
 import data.parser.kp.KpHintParser
 import data.parser.xdf.TableDefinition
@@ -516,11 +517,13 @@ internal object AgentProjectService {
         is5120: Boolean,
     ): PlatformPair {
         val ext = defFile.extension.lowercase(Locale.ROOT)
+        var withheld = emptyList<WithheldCsvMap>()
         val defs: List<TableDefinition> = when (ext) {
             "xdf" -> FileInputStream(defFile).use { XdfParser.parseToList(it).second }
             "kp" -> KpDefinitionAdapter.toTableDefinitions(KpHintParser.parseFileDefinitions(defFile))
             "a2l" -> A2lParser.parse(defFile).toTableDefinitions()
-            "csv" -> WinOlsCsvDefinitionAdapter.toTableDefinitions(WinOlsCsvParser.parseFile(defFile))
+            "csv" -> WinOlsCsvDefinitionAdapter.convert(WinOlsCsvParser.parseFile(defFile))
+                .also { withheld = it.withheld }.tables
             else -> throw IllegalArgumentException("Unsupported definition extension '.$ext' (supported: .xdf, .kp, .a2l, .csv)")
         }
         return applyLoadedDefinitionsAndBin(
@@ -532,12 +535,13 @@ internal object AgentProjectService {
             baseBin = baseBin,
             plat = plat,
             is5120 = is5120,
+            withheld = withheld,
         )
     }
 
     /**
      * Merges all configured [CarDefinitions] in ADR 0003 / Rule D2 priority order (`XDF > CSV > KP > A2L`)
-     * via [BinParser.mergeDefinitions], matching [data.repository.StoreCalibrationRepository].
+     * via [BinParser.mergeDefinitionsWithReasons], matching [data.repository.StoreCalibrationRepository].
      */
     private fun loadMergedCarDefinitionsAndBin(
         engine: MxTAgentEngine,
@@ -575,7 +579,8 @@ internal object AgentProjectService {
                 .getOrDefault(emptyList())
         } else emptyList()
 
-        val merged = ProjectPlatforms.withPressureViews(BinParser.mergeDefinitions(xdfDefs, csvDefs, kpDefs, a2lDefs), xdfDefs)
+        val (tables, withheld) = BinParser.mergeDefinitionsWithReasons(xdfDefs, csvDefs, kpDefs, a2lDefs)
+        val merged = ProjectPlatforms.withPressureViews(tables, xdfDefs)
         if (merged.isEmpty() && firstErr != null) throw firstErr!!
         val formats = listOfNotNull(
             "xdf".takeIf { xdfFile != null },
@@ -592,6 +597,7 @@ internal object AgentProjectService {
             baseBin = baseBin,
             plat = plat,
             is5120 = is5120,
+            withheld = withheld,
             carDefs = carDefs,
         )
     }
@@ -605,9 +611,11 @@ internal object AgentProjectService {
         baseBin: File?,
         plat: EcuPlatform,
         is5120: Boolean,
+        withheld: List<WithheldCsvMap>,
         carDefs: CarDefinitions? = null,
     ): PlatformPair {
         val platforms = readBin(engine, defs, carDefs, binFile, plat, is5120)
+        engine.withheldMaps = withheld
         engine.definitionFile = primaryDefFile
         engine.definitionFormat = defFormat
         engine.baseBinFile = baseBin ?: binFile

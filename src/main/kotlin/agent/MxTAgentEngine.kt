@@ -8,6 +8,7 @@ import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.logs.RevisionLogStore
 import data.model.EcuPlatform
+import data.parser.csv.WithheldCsvMap
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
@@ -138,6 +139,8 @@ class MxTAgentEngine(
     /** As in [domain.port.CalibrationState.axisFamilies]. */
     internal var axisFamilies: AxisFamilies = AxisFamilies.NONE
     internal var mapList: List<Pair<TableDefinition, Map3d>> = emptyList()
+    /** The CSV maps the definitions in use leave out, as no definition gives their temperature offset. */
+    internal var withheldMaps: List<WithheldCsvMap> = emptyList()
 
     /** Loaded log file paths in the current session (reused across Plotter, Calibrators, Optimizer & Plant Sim). */
     internal var loadedLogFiles: MutableList<File> = mutableListOf()
@@ -329,6 +332,13 @@ class MxTAgentEngine(
             ?: pickPreferred(mapList.filter { it.first.tableName.equals(name, ignoreCase = true) })
     }
 
+    /** The answer for a map [findMap] does not find, with the reason if it was left out of a CSV. */
+    internal fun mapNotFound(name: String): IllegalArgumentException {
+        val withheld = withheldMaps.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+        val what = withheld?.let { "${it.name} (${it.reason})" } ?: name
+        return IllegalArgumentException("Map not found: $what")
+    }
+
     internal fun currentLogHeaderConfig(): LogHeaderConfig {
         val car = activeCar()
         val settings = car?.setup?.settings
@@ -384,6 +394,7 @@ class MxTAgentEngine(
         joinedDefinitions = emptySet()
         axisFamilies = AxisFamilies.NONE
         mapList = emptyList()
+        withheldMaps = emptyList()
         loadedLogFiles.clear()
         loadedAfrFiles.clear()
         loadedLogTables = emptyList()
