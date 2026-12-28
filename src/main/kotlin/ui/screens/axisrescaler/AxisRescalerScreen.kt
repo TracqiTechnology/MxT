@@ -14,13 +14,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -46,6 +54,7 @@ import ui.components.MapAxis
 import ui.components.MapPickerDialog
 import ui.components.MapTable
 import ui.components.PageWithWriteBand
+import ui.components.UnenteredText
 import ui.components.WriteBand
 import ui.components.WriteBandAction
 import ui.components.rememberWriteTarget
@@ -79,8 +88,8 @@ private const val MOST_DECIMALS = 4
 /** The rescaler as it would be with the text in the open [cell], made [from] the one that is held. */
 private class Typing(val cell: String, val from: Rescaler, val rescaler: Rescaler)
 
-/** An edit of the rescaler that an open [cell] would make; null when that cell closes. */
-private typealias TypingEdit = (cell: String, change: ((Rescaler) -> Rescaler)?) -> Unit
+/** What the open [cell] or size field has typed and not entered, as an edit of the rescaler; null when nothing. */
+private typealias TypingEdit = (cell: String, typed: UnenteredText<(Rescaler) -> Rescaler>?) -> Unit
 
 private const val SOURCE_MAP = "axis-input-map"
 
@@ -118,13 +127,16 @@ fun AxisRescalerScreen(
     /** What stands in [cell]'s own row or table: the one with the open cell is left as it is under the cursor. */
     fun around(cell: String): Rescaler = if (open?.cell == cell) rescaler else shown
 
-    val type: TypingEdit = { cell, change ->
-        if (change == null) {
+    val type: TypingEdit = { cell, typed ->
+        viewModel?.setUnentered(cell, typed != null)
+        if (typed == null) {
             if (typing?.cell == cell) typing = null
         } else {
-            val next = change(rescaler)
             // Text that makes no result yet leaves the last one up.
-            if (next.result().isSuccess) typing = Typing(cell, rescaler, next)
+            typed.data?.let { change ->
+                val next = change(rescaler)
+                if (next.result().isSuccess) typing = Typing(cell, rescaler, next)
+            }
         }
     }
 
@@ -208,7 +220,9 @@ fun AxisRescalerScreen(
                     testTagPrefix = SOURCE_MAP,
                     decimals = decimals,
                     typed = inTable::isTyped,
-                    onTyping = { map -> type(SOURCE_MAP, map?.let { typed -> { it.withSourceMap(typed) } }) },
+                    onTyping = { open ->
+                        type(SOURCE_MAP, open?.map { map -> { it: Rescaler -> it.withSourceMap(map) } })
+                    },
                 )
             }
 
@@ -231,7 +245,7 @@ fun AxisRescalerScreen(
 
     if (viewModel != null && state != null && fromCar != null) {
         PageWithWriteBand(
-            band = { RescalerBand(state, fromCar, shown != rescaler, viewModel, onOpenTorqueTiming) },
+            band = { RescalerBand(state, fromCar, viewModel, onOpenTorqueTiming) },
             content = content,
         )
     } else {
@@ -322,10 +336,14 @@ private fun SourcePlate(
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (map.yAxis.isNotEmpty()) {
-                        SizeField("Rows", rows, "axis-input-rows") { size -> edit { it.withSourceSize(size, columns) } }
+                        SizeField("Rows", rows, "axis-input-rows", type) { size ->
+                            edit { it.withSourceSize(size, columns) }
+                        }
                     }
                     if (map.xAxis.isNotEmpty()) {
-                        SizeField("Columns", columns, "axis-input-cols") { size -> edit { it.withSourceSize(rows, size) } }
+                        SizeField("Columns", columns, "axis-input-cols", type) { size ->
+                            edit { it.withSourceSize(rows, size) }
+                        }
                     }
                 }
             }
@@ -358,12 +376,12 @@ private fun NewAxesPlate(
             Kicker("New axes")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (y.isNotEmpty()) {
-                    SizeField("Rows", y.size, "axis-output-rows") { size ->
+                    SizeField("Rows", y.size, "axis-output-rows", type) { size ->
                         edit { it.withNewCount(RescalerAxis.Y, size) }
                     }
                 }
                 if (x.isNotEmpty()) {
-                    SizeField("Columns", x.size, "axis-output-cols") { size ->
+                    SizeField("Columns", x.size, "axis-output-cols", type) { size ->
                         edit { it.withNewCount(RescalerAxis.X, size) }
                     }
                 }
@@ -436,15 +454,26 @@ private fun AxisRow(
             editable = editable,
             onDataChanged = { rows -> axisOf(rows)?.let { axis -> edit { it.with(axis) } } },
             testTagPrefix = tag,
-            onTyping = { rows -> type(tag, rows?.let(::axisOf)?.let { axis -> { it.with(axis) } }) },
+            onTyping = { open ->
+                type(tag, open?.map { rows -> axisOf(rows)?.let { axis -> { it: Rescaler -> it.with(axis) } } })
+            },
         )
     }
 }
 
-/** A number of breakpoints, taken as it is typed; what the tool cannot have stays in the field and changes nothing. */
+/**
+ * A number of breakpoints, taken as it is typed. What the tool cannot have changes nothing and counts as not entered,
+ * and the field goes back to the real size when it is left, or at Escape or Enter.
+ */
 @Composable
-private fun SizeField(label: String, size: Int, tag: String, onSize: (Int) -> Unit) {
+private fun SizeField(label: String, size: Int, tag: String, type: TypingEdit, onSize: (Int) -> Unit) {
     var text by remember(size) { mutableStateOf(size.toString()) }
+    val unentered = text.toIntOrNull() != size
+    val report by rememberUpdatedState(type)
+    DisposableEffect(unentered) {
+        if (unentered) report(tag, UnenteredText(null))
+        onDispose { report(tag, null) }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = TqTheme.typography.labelMedium, color = TqTheme.colors.text2)
         TqPillField(
@@ -453,7 +482,16 @@ private fun SizeField(label: String, size: Int, tag: String, onSize: (Int) -> Un
                 text = typed
                 typed.toIntOrNull()?.takeIf { it in 1..RESCALER_MAX_SIZE }?.let(onSize)
             },
-            modifier = Modifier.width(SIZE_FIELD_WIDTH).testTag(tag),
+            modifier = Modifier
+                .width(SIZE_FIELD_WIDTH)
+                .onFocusChanged { if (!it.isFocused) text = size.toString() }
+                .onPreviewKeyEvent { event ->
+                    val ends = event.key == Key.Escape || event.key == Key.Enter || event.key == Key.NumPadEnter
+                    val back = event.type == KeyEventType.KeyDown && ends && text != size.toString()
+                    if (back) text = size.toString()
+                    back
+                }
+                .testTag(tag),
         )
     }
 }
@@ -535,8 +573,6 @@ private fun CellCount(label: String, count: Int, kind: ChipKind = ChipKind.Neutr
 private fun RescalerBand(
     state: AxisRescalerUiState,
     source: RescalerSource.FromCar,
-    /** An open cell shows another value than the one a write would take. */
-    typing: Boolean,
     viewModel: AxisRescalerViewModel,
     onOpenTorqueTiming: () -> Unit,
 ) {
@@ -551,7 +587,7 @@ private fun RescalerBand(
         target = target,
         onWrite = { viewModel.write(target) },
         modifier = Modifier.testTag("axis-write-band"),
-        enabled = state.currentWrite is RescalerWrite.Ready && !state.busy && !typing,
+        enabled = state.currentWrite is RescalerWrite.Ready && !state.busy && !state.typedNotEntered,
         reason = (write as? RescalerWrite.Refused)?.reason,
         status = when (val outcome = state.outcome) {
             null -> null

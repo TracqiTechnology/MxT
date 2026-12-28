@@ -54,10 +54,12 @@ fun MapAxis(
     /** Breakpoints in these columns are ringed, as [MapTable] rings a cell. */
     ringed: ((col: Int) -> Boolean)? = null,
     /**
-     * Follows the open cell: the data as [onDataChanged] would get it, each time the typed text makes a rising axis,
-     * and null when the cell closes, however it closes. Nothing is edited by it.
+     * Follows the open cell, at each change of its text: what is typed and not entered, with the data as
+     * [onDataChanged] would get it while the text makes a rising axis. Null when the text says what the cell holds,
+     * and when the cell closes, however it closes. Nothing is edited by it, and with it text that says what the cell
+     * holds is not entered either.
      */
-    onTyping: ((Array<Array<Double>>?) -> Unit)? = null,
+    onTyping: ((UnenteredText<Array<Array<Double>>>?) -> Unit)? = null,
 ) {
     if (data.isEmpty() || data[0].isEmpty()) return
 
@@ -133,12 +135,20 @@ fun MapAxis(
         }
     }
 
+    /** [text] in the cell at [row], [col] as [onTyping] gets it. */
+    fun unentered(text: String, row: Int, col: Int): UnenteredText<Array<Array<Double>>>? {
+        val value = text.parseDecimalOrNull()
+        if (text == axisFormatter.format(data[row][col]) || value == data[row][col]) return null
+        val typed = value?.let { Array(rowCount) { r -> data[r].copyOf() }.apply { this[row][col] = value } }
+        return UnenteredText(typed?.takeIf { validateAxis(it) == null })
+    }
+
     fun commitEdit(advanceSelection: Boolean = false) {
         val committedRow = editingRow
         val committedCol = editingCol
         if (editingRow >= 0 && editingCol >= 0) {
             // The editor holds the value rounded to what the cell shows: left as it is, it is no edit.
-            if (didType) {
+            if (didType && (onTyping == null || unentered(editText, editingRow, editingCol) != null)) {
                 val newVal = editText.parseDecimalOrNull()
                 if (newVal == null) {
                     validationError = "Axis values must be finite numbers"
@@ -357,12 +367,7 @@ fun MapAxis(
                                 editText = it.text
                                 if (changed) {
                                     didType = true
-                                    val value = it.text.parseDecimalOrNull()
-                                    if (value != null && typing != null) {
-                                        val typed = Array(rowCount) { row -> data[row].copyOf() }
-                                        typed[r][c] = value
-                                        if (validateAxis(typed) == null) typing?.invoke(typed)
-                                    }
+                                    typing?.invoke(unentered(it.text, r, c))
                                 }
                             },
                             singleLine = true,

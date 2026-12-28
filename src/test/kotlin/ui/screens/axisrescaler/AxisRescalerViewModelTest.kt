@@ -1,7 +1,11 @@
 package ui.screens.axisrescaler
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -34,6 +38,7 @@ import di.FakeSharedAxisWorkspace
 import di.FakeSimulationGateway
 import di.LocalCarSession
 import di.TestDispatcherProvider
+import domain.math.map.Map3d
 import domain.model.axisrescaler.RescalerAxis
 import domain.model.axisrescaler.RescalerSource
 import domain.model.axisrescaler.RescalerWrite
@@ -53,8 +58,10 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The Axis Rescaler's write over a hand-made BIN and the real writer, its draft and its file changing underneath. */
 @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -239,6 +246,219 @@ class AxisRescalerViewModelTest {
         waitForIdle()
         button.assertIsEnabled()
         assertEquals(stretched, state.rescaler.xAxis)
+    }
+
+    // What is typed and not entered: a field shows other text than the page holds.
+
+    private var onPage by mutableStateOf(true)
+
+    /** The page on KFLDIMX with its load axis stretched: a write of two maps is ready. */
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.pageWithAWriteReady() {
+        setContent {
+            CompositionLocalProvider(LocalCarSession provides session) {
+                if (onPage) AxisRescalerScreen(viewModel = viewModel)
+            }
+        }
+        stretchKfldimx()
+        waitForIdle()
+        writeButton().assertIsEnabled()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.writeButton() =
+        onNode(hasText("Write axes and 2 maps", substring = true) and hasClickAction())
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.open(cell: String) {
+        onNodeWithTag(cell).performScrollTo().performClick().performClick()
+        waitForIdle()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.type(text: String) {
+        onNode(hasSetTextAction() and isFocused()).performTextReplacement(text)
+        waitForIdle()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.press(key: Key) {
+        onNode(isFocused()).performKeyInput { pressKey(key) }
+        waitForIdle()
+    }
+
+    /** The button is off, pressing it stores nothing, and the draft holds [before]. */
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.cannotWrite(before: ByteArray) {
+        writeButton().assertIsNotEnabled()
+        writeButton().performClick()
+        waitForIdle()
+        assertContentEquals(before, bin.file.readBytes())
+    }
+
+    /** Presses the button, which is back, and reads the load axis the draft then holds. */
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.writesLoadAxis(vararg breakpoints: Int) {
+        writeButton().assertIsEnabled()
+        writeButton().performClick()
+        waitForIdle()
+        assertEquals(BinWriteOutcome.Success, state.outcome)
+        assertEquals(breakpoints.toList(), bin.counts(0x100, 8))
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `a breakpoint typed past the next one keeps the write off`() = runComposeUiTest {
+        pageWithAWriteReady()
+        val before = bin.file.readBytes()
+
+        open("axis-output-x_cell_0_1")
+        type("35")
+
+        cannotWrite(before)
+        // The preview keeps the last result it could make.
+        onNodeWithTag("axis-output-x_cell_0_2").assertTextEquals("30.00")
+
+        press(Key.Escape)
+        writesLoadAxis(10, 20, 30, 40, 60, 80, 90, 100)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `the first digit of a breakpoint keeps the write off until it is entered`() = runComposeUiTest {
+        pageWithAWriteReady()
+        val before = bin.file.readBytes()
+
+        open("axis-output-x_cell_0_1")
+        type("1")
+        cannotWrite(before)
+        type("15")
+        cannotWrite(before)
+
+        press(Key.Enter)
+        writesLoadAxis(10, 15, 30, 40, 60, 80, 90, 100)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `an emptied axis cell keeps the write off`() = runComposeUiTest {
+        pageWithAWriteReady()
+        val before = bin.file.readBytes()
+
+        open("axis-output-x_cell_0_1")
+        type("")
+        cannotWrite(before)
+
+        press(Key.Escape)
+        writesLoadAxis(10, 20, 30, 40, 60, 80, 90, 100)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `text put back to what the cell shows is nothing typed`() = runComposeUiTest {
+        pageWithAWriteReady()
+        val before = bin.file.readBytes()
+
+        open("axis-output-x_cell_0_1")
+        type("15")
+        cannotWrite(before)
+        type("20")
+        writeButton().assertIsEnabled()
+        type("200")
+        cannotWrite(before)
+        type("20.00")
+        writesLoadAxis(10, 20, 30, 40, 60, 80, 90, 100)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `the write itself takes nothing while a cell shows other text`() = runComposeUiTest {
+        pageWithAWriteReady()
+        val before = bin.file.readBytes()
+
+        open("axis-output-x_cell_0_1")
+        type("35")
+        viewModel.write(draft)
+        waitForIdle()
+
+        assertContentEquals(before, bin.file.readBytes())
+        assertNull(state.outcome)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.sizeThatCannotBeUsed(typed: String) {
+        pageWithAWriteReady()
+        val before = bin.file.readBytes()
+
+        onNodeWithTag("axis-output-cols").performScrollTo().performClick()
+        type(typed)
+        cannotWrite(before)
+        viewModel.write(draft)
+        assertContentEquals(before, bin.file.readBytes())
+
+        press(Key.Escape)
+        onNodeWithTag("axis-output-cols").assertTextEquals("8")
+        writeButton().assertIsEnabled()
+
+        // Left for an axis row instead, the field goes back to the real size too.
+        onNodeWithTag("axis-output-cols").performClick()
+        type(typed)
+        cannotWrite(before)
+        onNodeWithTag("axis-output-x_cell_0_0").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithTag("axis-output-cols").assertTextEquals("8")
+        writesLoadAxis(10, 20, 30, 40, 60, 80, 90, 100)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `a size past the limit keeps the write off`() = runComposeUiTest { sizeThatCannotBeUsed("60") }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `a size of nought keeps the write off`() = runComposeUiTest { sizeThatCannotBeUsed("0") }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `an emptied size field keeps the write off`() = runComposeUiTest { sizeThatCannotBeUsed("") }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `a page that was left holds nothing typed`() = runComposeUiTest {
+        pageWithAWriteReady()
+
+        open("axis-output-x_cell_0_1")
+        type("35")
+        writeButton().assertIsNotEnabled()
+        onPage = false
+        waitForIdle()
+        onPage = true
+        waitForIdle()
+
+        writesLoadAxis(10, 20, 30, 40, 60, 80, 90, 100)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `a source table cell counts as typed until it closes`() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalCarSession provides session) { AxisRescalerScreen(viewModel = viewModel) }
+        }
+        val pasted = Map3d(arrayOf(10.0, 20.0), arrayOf(1000.0, 2000.0), arrayOf(arrayOf(1.0, 2.0), arrayOf(3.0, 4.0)))
+        viewModel.edit { it.withSource(RescalerSource.Pasted(pasted)) }
+        waitForIdle()
+        open("axis-input-map-cell-1-1")
+
+        for (text in listOf("9x", "", "-", "7")) {
+            type(text)
+            assertTrue(state.typedNotEntered, text)
+        }
+        type("4")
+        assertFalse(state.typedNotEntered)
+        type("")
+        press(Key.Escape)
+        assertFalse(state.typedNotEntered)
+        onNodeWithTag("axis-input-map-cell-1-1").assertTextEquals("4")
     }
 
     @Test

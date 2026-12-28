@@ -48,9 +48,14 @@ data class AxisRescalerUiState(
     val target: WriteTarget? = null,
     val busy: Boolean = false,
     val outcome: BinWriteOutcome? = null,
+    /** The open cells and the size fields whose text is not what the page holds. */
+    val unentered: Set<String> = emptySet(),
 ) {
     /** The write for what is on the screen; null while it is being worked out. */
     val currentWrite: RescalerWrite? get() = write?.takeIf { writeFor == rescaler }
+
+    /** Something on the page is typed and not entered: nothing is written meanwhile. */
+    val typedNotEntered: Boolean get() = unentered.isNotEmpty()
 }
 
 /**
@@ -99,6 +104,11 @@ class AxisRescalerViewModel(private val session: CarSession) : Closeable {
             val next = change(it.rescaler)
             if (next == it.rescaler) it else it.copy(rescaler = next, pickError = null, outcome = null)
         }
+    }
+
+    /** Whether [field] shows text that is not what the page holds. */
+    fun setUnentered(field: String, unentered: Boolean) {
+        _uiState.update { it.copy(unentered = if (unentered) it.unentered + field else it.unentered - field) }
     }
 
     /** Takes [definition], a map of [AxisRescalerUiState.carMaps], as the source. */
@@ -192,7 +202,7 @@ class AxisRescalerViewModel(private val session: CarSession) : Closeable {
 
     /** One batch into the draft, after the file still holds what the plan was made from. */
     fun write(asked: WriteTarget) {
-        if (_uiState.value.busy) return
+        if (_uiState.value.busy || _uiState.value.typedNotEntered) return
         if (gateway.resolveWriteTarget() != asked) {
             _uiState.update { it.copy(outcome = BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED)) }
             return
