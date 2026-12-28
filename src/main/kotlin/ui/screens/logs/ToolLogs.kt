@@ -108,6 +108,7 @@ enum class ExclusionReason {
     FUEL_DIFFERS,
     CORRECTION_FUEL_DIFFERS,
     IGNITION_DIFFERS,
+    VE_DIFFERS,
     /** Logged at the other pressure scale: a 5120 sensor's halved signals against full ones. */
     SCALE_DIFFERS,
     LEFT_OUT,
@@ -116,6 +117,7 @@ enum class ExclusionReason {
 private fun ExclusionReason.correctionLabel(): String? = when (this) {
     ExclusionReason.CORRECTION_FUEL_DIFFERS -> "Fueling differs"
     ExclusionReason.IGNITION_DIFFERS -> "Ignition differs"
+    ExclusionReason.VE_DIFFERS -> "VE differs"
     else -> null
 }
 
@@ -425,6 +427,7 @@ fun resolveToolLogs(
     val correctionGroup = when (tool) {
         LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP -> CorrectionMapGroup.FUELING
         LogTool.KFZW -> CorrectionMapGroup.IGNITION
+        LogTool.VE_MODEL -> CorrectionMapGroup.VE
         else -> null
     }
     val comparesCorrection = correctionGroup != null && default != null && openRevision != null &&
@@ -438,6 +441,7 @@ fun resolveToolLogs(
     ) when (correctionGroup) {
         CorrectionMapGroup.FUELING -> ExclusionReason.CORRECTION_FUEL_DIFFERS
         CorrectionMapGroup.IGNITION -> ExclusionReason.IGNITION_DIFFERS
+        CorrectionMapGroup.VE -> ExclusionReason.VE_DIFFERS
         null -> null
     } else null
     val correctionExcluded = if (checkingCorrection || correctionReason != null) {
@@ -1062,7 +1066,8 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                             val why = when (exclReason) {
                                 ExclusionReason.BOOST_DIFFERS -> "Boost differs"
                                 ExclusionReason.FUEL_DIFFERS -> "Fuel differs"
-                                ExclusionReason.CORRECTION_FUEL_DIFFERS, ExclusionReason.IGNITION_DIFFERS -> exclReason.correctionLabel()
+                                ExclusionReason.CORRECTION_FUEL_DIFFERS, ExclusionReason.IGNITION_DIFFERS,
+                                ExclusionReason.VE_DIFFERS -> exclReason.correctionLabel()
                                 ExclusionReason.SCALE_DIFFERS -> "5120 differs"
                                 ExclusionReason.LEFT_OUT, null -> null
                             }

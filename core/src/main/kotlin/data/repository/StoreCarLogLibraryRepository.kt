@@ -15,6 +15,8 @@ import data.project.MapAssignment
 import data.project.ProjectPlatforms
 import data.project.Revision
 import domain.model.calibration.MapSlotResolver
+import domain.model.optimizer.KfprgSolver
+import domain.model.optimizer.KfurlSolver
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.port.CarLogLibraryRepository
@@ -227,9 +229,15 @@ class StoreCarLogLibraryRepository(
             MapSlotResolver.resolve(MapAssignment(ref.tableName, ref.tableDescription, ref.unit), tables)?.first
         } else emptyList()
         val nativeIgnition = listOfNotNull((assigned(CalibrationMapSlot.KFZW) ?: named("KFZW"))?.first, named("KFZW2")?.first)
+        val veTables = listOfNotNull(
+            KfurlSolver.selectKfurl(tables, assigned(CalibrationMapSlot.KFURL)).table?.first,
+            KfprgSolver.selectKfprg(tables, assigned(CalibrationMapSlot.KFPRG)).table?.first,
+            assigned(CalibrationMapSlot.KFPBRK)?.first,
+        )
         val correctionDefinitions = mapOf(
             CorrectionMapGroup.FUELING to (fuelDefs + listOfNotNull(mlhfm?.first)),
             CorrectionMapGroup.IGNITION to (nativeIgnition + configuredSwitches + discoveredIgnition),
+            CorrectionMapGroup.VE to veTables,
         )
         val revBins = if (fuelDefs.isNotEmpty() || correctionDefinitions.values.any { it.isNotEmpty() }) {
             car.revisions.associate { rev -> rev.number to controller.store.revisionBin(car.id, rev.number) }
