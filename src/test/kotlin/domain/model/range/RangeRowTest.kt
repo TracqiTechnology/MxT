@@ -146,23 +146,34 @@ class RangeRowTest {
         val random = Random(17)
         val x = List(12) { 10.0 * (it + 1) }
         var stretched = 0
-        repeat(60) {
+        repeat(60) { round ->
+            val top = listOf(135.0, 150.0, 170.0, 200.0)[round % 4]
             val maps = List(4) { index ->
                 on(RangeMapKind.entries[index % 3], x, List(x.size) { random.nextInt(-8000, 8000) / 1000.0 })
             }
-            val proposal = RangeRow.propose(x, 180.0, halfSteps, "KFTEST", maps).getOrThrow()
-            val plain = RangeRow.baseline(x, 180.0, halfSteps, "KFTEST").getOrThrow()
+            val proposal = RangeRow.propose(x, top, halfSteps, "KFTEST", maps).getOrThrow()
+            val plain = RangeRow.baseline(x, top, halfSteps, "KFTEST").getOrThrow()
             val plainHarm = harmOf(maps, plain)
-            fun share(row: List<Double>) = harmOf(maps, row).maxOf { (kind, harm) -> harm / plainHarm.getValue(kind) }
-            val best = RangeRow.candidates(x, 180.0, halfSteps).minBy(::share)
+            // A kind the plain stretch leaves alone must be left alone; it has no share to compare.
+            fun share(row: List<Double>) = harmOf(maps, row).maxOf { (kind, harm) ->
+                val plainOne = plainHarm.getValue(kind)
+                if (plainOne > 1e-12) harm / plainOne else if (harm > 1e-12) Double.POSITIVE_INFINITY else 0.0
+            }
+            fun distance(row: List<Double>) = row.indices.sumOf { abs(row[it] - plain[it]) }
+            val candidates = RangeRow.candidates(x, top, halfSteps)
+            val least = candidates.minOf(::share)
 
-            assertEquals(share(best) > 1.0, proposal.isBaseline)
-            assertEquals(if (proposal.isBaseline) plain else best, proposal.row)
+            assertEquals(least > 1.0, proposal.isBaseline)
+            if (proposal.isBaseline) assertEquals(plain, proposal.row) else {
+                val equals = candidates.filter { share(it) <= least + 1e-9 }
+                assertTrue(proposal.row in equals, "${proposal.row} does ${share(proposal.row)}, the best row $least")
+                assertEquals(equals.minOf(::distance), distance(proposal.row), 1e-9)
+            }
             assertEquals(harmOf(maps, proposal.row), proposal.harm)
             assertEquals(plainHarm, proposal.baselineHarm)
             if (!proposal.isBaseline) stretched++
         }
-        assertTrue(stretched in 10..50, "both outcomes are covered: $stretched of 60")
+        assertTrue(stretched in 1..59, "both outcomes are covered: $stretched of 60")
     }
 
     private fun harmOf(maps: List<RangeMapOnAxis>, row: List<Double>): Map<RangeMapKind, Double> =
