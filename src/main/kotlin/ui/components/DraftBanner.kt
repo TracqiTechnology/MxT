@@ -109,6 +109,20 @@ internal class DefinitionMenuFeedback {
 
 internal val LocalDefinitionMenuFeedback = compositionLocalOf<DefinitionMenuFeedback?> { null }
 
+@Composable
+private fun rememberDraftBarError(carId: String): MutableState<String?> {
+    val error = remember(carId) { mutableStateOf<String?>(null) }
+    val menuFeedback = LocalDefinitionMenuFeedback.current
+    val menuOutcome = menuFeedback?.pending
+    if (menuFeedback != null && menuOutcome != null) {
+        SideEffect {
+            error.value = menuOutcome.message
+            menuFeedback.consume(menuOutcome)
+        }
+    }
+    return error
+}
+
 /**
  * The flat neutral bar at the very top of every open-car section (`ChromeDraftBar`).
  *
@@ -140,15 +154,6 @@ fun DraftBanner(
     val openCar by projectRepo.openCar.collectAsState()
     val currentCar = car ?: return
     val projectCar = openCar?.takeIf { it.id == currentCar.id }
-    val error = remember(currentCar.id) { mutableStateOf<String?>(null) }
-    val menuFeedback = LocalDefinitionMenuFeedback.current
-    val menuOutcome = menuFeedback?.pending
-    if (menuFeedback != null && menuOutcome != null) {
-        SideEffect {
-            error.value = menuOutcome.message
-            menuFeedback.consume(menuOutcome)
-        }
-    }
 
     // Recomputed when the folder, the car's revisions or the open BIN change.
     val state = remember(currentCar, version, bin) { draftRepo.stateOf(currentCar) }
@@ -187,7 +192,6 @@ fun DraftBanner(
             definitionLabel = activeDefName,
             besideDefinition = besidePicker,
             onViewRevision = onViewRevision,
-            error = error,
             modifier = modifier,
         )
     } else {
@@ -204,7 +208,6 @@ fun DraftBanner(
             openBin = bin,
             definitionLabel = activeDefName,
             besideDefinition = besidePicker,
-            error = error,
             modifier = modifier,
             version = version,
         )
@@ -561,7 +564,6 @@ private fun OpenDraftBar(
     definitionLabel: String?,
     besideDefinition: (@Composable () -> Unit)?,
     onViewRevision: ((Int) -> Unit)?,
-    error: MutableState<String?>,
     modifier: Modifier,
 ) {
     val tq = TqTheme.colors
@@ -571,7 +573,7 @@ private fun OpenDraftBar(
     var showDiscard by remember(draft) { mutableStateOf(false) }
     var checksumTick by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    var actionError by error
+    var actionError by rememberDraftBarError(car.id)
     val export = rememberRevisionExport()
     val commitCount by binWriter.commitCount.collectAsState()
     val calibration by rememberCalibrationRepository().state.collectAsState()
@@ -866,13 +868,12 @@ private fun NoDraftBar(
     openBin: File,
     definitionLabel: String?,
     besideDefinition: (@Composable () -> Unit)?,
-    error: MutableState<String?>,
     modifier: Modifier,
     version: Long,
 ) {
     val tq = TqTheme.colors
     val scope = rememberCoroutineScope()
-    var failure by error
+    var failure by rememberDraftBarError(car.id)
     var busy by remember { mutableStateOf(false) }
     var showDiscardUnreadable by remember { mutableStateOf(false) }
     val base = remember(car, version) { draftRepo.baseRevision(car) }
