@@ -12,7 +12,6 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.boolean
@@ -29,7 +28,7 @@ import support.RequiresPrivateTestData
 class Med17CalibrationStrategyReplayTest : ProjectReplayTest() {
 
     @Test
-    fun `DNWA keeps native trims and switched ignition together when DS1 is confirmed`() {
+    fun `DNWA keeps native trims and switched ignition together when the binary is DS1`() {
         firstStart()
         val fixture = projectFixture!!
         fixture.openCar(
@@ -40,9 +39,8 @@ class Med17CalibrationStrategyReplayTest : ProjectReplayTest() {
         )
         app(FakeFileChooser()) {
             openSection("Setup")
-            assertTrue(text("strategy-hint").contains("Dyno Spectrum DS1"))
-            click("strategy-apply")
-            assertText("strategy-active", "Active · Dyno Spectrum DS1")
+            assertEquals(domain.model.platform.CalibrationPlatform.MED17_DS1, fixture.calibration.state.value.platformPair.binary)
+            assertFalse(exists("strategy-active"))
             val titles = fixture.tables.map { it.first.tableName }
             val trims = (1..3).map { "Rel fuel mass fac inj type corr HO$it" }
             assertEquals(trims, titles.filter { it in trims }.sorted())
@@ -83,7 +81,7 @@ class Med17CalibrationStrategyReplayTest : ProjectReplayTest() {
                 val ignition = if (switched) "Ignition GDI" else "Ignition GDI+-PFI"
                 waitForMap("$ignition ex cam control/std valve lift (MAIN) Gasoline 0") { _, _ -> true }
                 assertEquals(car.id, fixture.openCar?.id)
-                assertText("strategy-active", "Active · Dyno Spectrum DS1")
+                assertEquals(domain.model.platform.CalibrationPlatform.MED17_DS1, fixture.calibration.state.value.platformPair.binary)
                 val tables = FuelTrimBulkApply.enumerateRkwTables(fixture.tables)
                 assertEquals(if (switched) 63 else 3, tables.size)
                 assertEquals(if (switched) 60 else 0, FuelTrimBulkApply.selectByMapSwitch(tables, true).size)
@@ -104,7 +102,7 @@ class Med17CalibrationStrategyReplayTest : ProjectReplayTest() {
     }
 
     @Test
-    fun `confirmed DS1 survives profile application and OEM excludes switch targets even after restart`() {
+    fun `detected DS1 keeps its profile and targets after restart despite legacy stock strategy`() {
         val root = tempDir()
         val store = firstStart(root)
         val chooser = FakeFileChooser()
@@ -112,66 +110,44 @@ class Med17CalibrationStrategyReplayTest : ProjectReplayTest() {
         val ignition = "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 0"
         val fuel = "PFI share normal op HOM warm"
         lateinit var id: String
+        lateinit var assignments: Map<String, data.project.MapAssignment>
         app(chooser) {
             addCustomer("DAZA")
             val car = createCar(chooser, stock, "RS3", chooseProfileOption = 0)
             id = car.id
             openSection("Setup")
             waitForMap(ignition) { _, _ -> true }
-            assertText("strategy-active", "Active · Dyno Spectrum DS1")
             val fixture = projectFixture!!
             waitUntil(timeoutMillis = WAIT_MS) { fixture.openCar!!.setup.maps.isNotEmpty() }
-            val assignments = fixture.openCar!!.setup.maps
-            val switched = fixture.tables.first { it.first.tableName == ignition }
-            click("strategy-OEM")
-            assertTrue(fixture.tables.contains(switched), "selection is only a preview until applied")
-            click("strategy-apply")
-            waitUntil(timeoutMillis = WAIT_MS) { fixture.tables.none { it.first.tableName == ignition } }
-            waitForMap(fuel) { _, _ -> true }
-            assertFalse(fixture.tables.any { it.first.tableName == "$fuel Gasoline 0" })
-            assertFalse(CarContext.forCar(fixture.openCar!!).module.writeTargetPolicy.supportsMapSwitching)
+            assignments = fixture.openCar!!.setup.maps
+            fixture.controller.setCalibrationStrategy(id, CalibrationStrategy.OEM)
+            waitForMap("$fuel Gasoline 0") { _, _ -> true }
+            assertTrue(CarContext.forCar(fixture.openCar!!).module.writeTargetPolicy.supportsMapSwitching)
             assertEquals(assignments, fixture.openCar!!.setup.maps)
-            val copy = stock.copyTo(File(tempDir(), "probe.bin"))
-            for (target in listOf(switched, fixture.tables.first { it.first.tableName == fuel })) {
-                val error = assertFailsWith<IllegalStateException> {
-                    fixture.binWriter.writeBatchToFile(copy, listOf(target))
-                }
-                assertTrue(error.message.orEmpty().contains("DS1"), error.message)
-            }
-            assertContentEquals(stock.readBytes(), copy.readBytes())
         }
 
         restart(root)
         projectFixture!!.awaitTables()
         assertEquals(id, projectFixture!!.openCar!!.id)
+        assertEquals(assignments, projectFixture!!.openCar!!.setup.maps)
         MxTAgentEngine(storeRoot = root).use { engine ->
             val result = engine.callTool("mxt_project", buildJsonObject {
                 put("action", "open_car")
                 put("car_id", id)
             })
             assertTrue(result.getValue("ok").jsonPrimitive.boolean, result.toString())
+            assertTrue(engine.mapList.any { it.first.tableName == ignition })
             val native = engine.mapList.first { it.first.tableName == fuel }
-            assertFalse(engine.mapList.any { it.first.tableName == ignition })
-            val probe = stock.copyTo(File(tempDir(), "headless.bin"))
-            val refusal = assertFailsWith<IllegalStateException> { engine.binWriteGateway.checkBatch(probe, listOf(native)) }
-            assertTrue(refusal.message.orEmpty().startsWith("Refusing to write '$fuel'"), refusal.message)
+            val copy = stock.copyTo(File(tempDir(), "headless.bin"))
+            engine.binWriteGateway.checkBatch(copy, listOf(native))
+            assertContentEquals(stock.readBytes(), copy.readBytes())
         }
-        assertFalse(projectFixture!!.tables.any { it.first.tableName == ignition })
-        app(chooser) {
-            openSection("Setup")
-            assertText("strategy-active", "Active · OEM Bosch (experimental)")
-            click("strategy-AUTO")
-            assertTrue(text("strategy-hint").contains("Dyno Spectrum DS1"))
-            click("strategy-apply")
-            waitForMap(ignition) { _, _ -> true }
-            waitForMap("$fuel Gasoline 0") { _, _ -> true }
-            assertTrue(CarContext.forCar(projectFixture!!.openCar!!).module.writeTargetPolicy.supportsMapSwitching)
-        }
+        assertTrue(projectFixture!!.tables.any { it.first.tableName == ignition })
         assertContentEquals(stock.readBytes(), store.revisionBin(id, 0).readBytes())
     }
 
     @Test
-    fun `New car recomputes strategy for chosen definitions and never attaches a DS1 profile to OEM`() {
+    fun `new car judges the definition chosen during creation`() {
         firstStart()
         val chooser = FakeFileChooser()
         val bin = stockWithDefinitions()
@@ -181,8 +157,7 @@ class Med17CalibrationStrategyReplayTest : ProjectReplayTest() {
             chooser.queueOpen(bin)
             click("new-car-choose-bin")
             waitForTag("new-car-detection")
-            assertTrue(text("strategy-hint").contains("Dyno Spectrum DS1"))
-            click("new-car-profile-option-0")
+            click("new-car-profile-none")
             typeInto("new-car-name", "TT RS")
             click("new-car-change")
             val nativeOnly = File(tempDir(), "native.xdf").apply {
@@ -193,41 +168,14 @@ class Med17CalibrationStrategyReplayTest : ProjectReplayTest() {
             }
             chooser.queueOpen(nativeOnly)
             click("new-car-xdf-browse")
-            waitUntil(timeoutMillis = WAIT_MS) { text("strategy-hint").contains("Definitions suggest OEM Bosch") }
-            assertFalse(exists("new-car-profile-option-0"))
-            click("new-car-xdf-none")
-            assertTrue(text("strategy-hint").contains("No strategy identified"))
-            assertEnabled("new-car-create", false)
-            click("strategy-DS1")
             assertEnabled("new-car-create", true)
-            click("new-car-xdf-404E_normal.xdf")
-            click("strategy-OEM")
-            assertFalse(exists("new-car-profile-option-0"))
-            assertTrue(text("strategy-hint").contains("read-only"))
             click("new-car-create")
             waitForTag("revisions-title")
             openSection("Setup")
-            waitForMap("PFI share normal op HOM warm") { _, _ -> true }
-            assertText("strategy-active", "Active · OEM Bosch (experimental)")
-            val car = projectFixture!!.openCar!!
-            assertEquals(Car.NO_PROFILE, car.profileName)
-            assertTrue(car.setup.maps.isEmpty())
-            val fixture = projectFixture!!
-            val ds1 = fixture.controller.defaultProfiles.value.first { it.ecuPlatform == EcuPlatform.MED17.name }
-            val refusal = fixture.controller.applyProfileForCar(car.id, ds1, fixture.defs)
-            assertTrue(refusal.orEmpty().contains("manual map assignments"))
-            fixture.controller.autoApplyProfileForCar(car.id, ds1, fixture.defs)
-            assertEquals(car.setup, fixture.openCar!!.setup)
-            assertEquals(Car.NO_PROFILE, fixture.openCar!!.profileName)
-            val replacement = File(bin.parentFile, "404E_normal.xdf").copyTo(File(tempDir(), "new-404E.xdf"))
-            chooser.queueOpen(replacement)
-            click(setupOpenTag("xdf"))
-            waitUntil(timeoutMillis = WAIT_MS) {
-                projectFixture!!.openCar?.definitions?.xdf == replacement.absolutePath &&
-                    projectFixture!!.tables.isNotEmpty()
-            }
-            assertText("strategy-active", "Active · OEM Bosch (experimental)")
-            assertFalse(projectFixture!!.tables.any { it.first.tableName.endsWith("Gasoline 0") })
+            waitForMap("KFZW") { _, _ -> true }
+            assertText("draft-platform-mismatch", "Stock definition · DS1 binary")
+            assertEquals(Car.NO_PROFILE, projectFixture!!.openCar!!.profileName)
+            assertFalse(CarContext.forCar(projectFixture!!.openCar!!).module.writeTargetPolicy.supportsMapSwitching)
         }
     }
 }

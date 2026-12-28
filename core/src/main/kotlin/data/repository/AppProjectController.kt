@@ -271,7 +271,14 @@ class AppProjectController(
     )
 
     override fun openCar(id: String) {
-        val loaded = store.cars.value.firstOrNull { it.id == id } ?: throw NoSuchElementException("No car $id")
+        val saved = store.cars.value.firstOrNull { it.id == id } ?: throw NoSuchElementException("No car $id")
+        val draftCar = DraftCar(id, store.carDir(id))
+        val draftDefinition = saved.workingBin?.let(::File)?.takeIf(draftCar::isDraftBin)
+            ?.let { draftService.draftOf(draftCar)?.definitionId }
+        val draftEntry = saved.effectiveLibrary().firstOrNull { it.id == draftDefinition }
+        val loaded = if (draftEntry != null && draftEntry.definitions.normalized() != saved.definitions.normalized()) {
+            store.updateCar(id) { it.using(draftEntry) }
+        } else saved
         val pf = loaded.setup.settings?.primaryFueling
         val normalizedDisp = pf?.let { ProfileCatalog.totalDisplacement(it.displacement, it.numCylinders) }
         val car = if (pf != null && normalizedDisp != null && normalizedDisp != pf.displacement) {
@@ -595,7 +602,6 @@ class AppProjectController(
         tableDefinitions: List<TableDefinition>,
     ): String? {
         val car = store.cars.value.firstOrNull { it.id == carId } ?: return null
-        if (car.setup.calibrationStrategy == CalibrationStrategy.OEM) return "OEM Bosch uses manual map assignments."
         val profileFamily = EcuPlatform.entries.firstOrNull { it.name == profile.ecuPlatform }
         if (profileFamily != null && profileFamily != car.family) {
             return "This profile is for ${profileFamily.shortName}; this car is ${car.family.shortName}"
@@ -610,7 +616,7 @@ class AppProjectController(
     }
 
     fun autoApplyProfileForCar(carId: String, profile: ConfigurationProfile, tableDefinitions: List<TableDefinition>) {
-        if (store.cars.value.none { it.id == carId && it.setup.calibrationStrategy != CalibrationStrategy.OEM }) return
+        if (store.cars.value.none { it.id == carId }) return
         applyProfileToCar(carId, profile, tableDefinitions, recordProfileName = false)
     }
 

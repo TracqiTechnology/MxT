@@ -199,18 +199,11 @@ object OptimizerW9 {
         unlogged(12, 6, 11200)                    // 5000 rpm / 850 hPa
     )
 
-    /**
-     * 551M with the 5120 BINs' x words (125..500 as shown).
-     * (7,5) 2750 / 350: 20180722 t 280.770 and 280.820, plsolr 320.7 and 319.9, duty
-     *   21.0938. By actual pressure (271.5, 279.3) they are 275 rows.
-     * (8,3) 3000 / 200: 10 rows of 20200922, all duty 0.
-     * (9,7) 3500 / 500: 20180722 t 152.442, plsolr 799.9 beyond the last column, duty 94.9219.
-     */
-    private val ME7_5120_CELLS = listOf(
-        Cell(7, 5, 21.0938, 6100, 4218, 4556),
-        Cell(8, 3, 0.0, 0, 0, 0),
-        Cell(9, 7, 94.9219, 12568, 18984, 20000),
-        unlogged(12, 6, 11200)                     // 5000 rpm / 850 hPa
+    // The detected 5120 BINs halve the stored x units. The same physical log rows
+    // meet the same breakpoints as the stock file, so they give the stock duty words.
+    private val ME7_5120_CELLS = ME7_STOCK_CELLS + listOf(
+        unlogged(7, 5, 6100),
+        unlogged(9, 7, 12568),
     )
 
     private val ME7_KFLDRL =

@@ -28,7 +28,6 @@ import domain.model.presets.FuelPresets
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import ecu.api.MapWriteTargetPolicy
 import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
-import ecu.registry.EcuModules
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -87,7 +86,7 @@ internal object AgentMed17Calibrators {
     }
 
     private fun med17Krkate(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
-        val ecuModule = EcuModules.forPlatform(engine.platform)
+        val ecuModule = engine.ecuModule
         val targetKind = (args.str("target") ?: args.str("injector") ?: "GDI").uppercase(Locale.ROOT)
         val isGdi = targetKind != "PFI"
         val airDensity = args.dbl("air_density_g_dm3") ?: 1.2929
@@ -225,7 +224,7 @@ internal object AgentMed17Calibrators {
         val activeSwitch = FuelTrimAnalyzer.detectActiveMapSwitchDetailed(logData)
         val ethDetection = FuelTrimAnalyzer.detectLoggedEthanol(logData)
         val autoEthanolPct = ethDetection?.takeIf { it.maxPercent - it.minPercent <= 25.0 }?.medianPercent
-        val policy = EcuModules.forPlatform(engine.platform).writeTargetPolicy
+        val policy = engine.ecuModule.writeTargetPolicy
         val rkwCatalog = policy.discoverTargets(CalibrationMapFamily.RKW_TRIM, engine.mapList)
         val nativeWarning = policy.nativeWriteOverwriteWarning(CalibrationMapFamily.RKW_TRIM, engine.mapList)
 
@@ -341,7 +340,7 @@ internal object AgentMed17Calibrators {
                 val isGdi = targetKind == "GDI"
                 var scaledSlots = 0
                 if (apply || dryRun) {
-                    val ecuModule = EcuModules.forPlatform(engine.platform)
+                    val ecuModule = engine.ecuModule
                     val family = if (isGdi) CalibrationMapFamily.KRKATE_GDI else CalibrationMapFamily.KRKATE_PFI
                     val catalog = ecuModule.writeTargetPolicy.discoverTargets(family, engine.mapList)
                     val byAddr = engine.mapList.associateBy { it.first.zAxis.address }
@@ -421,7 +420,7 @@ internal object AgentMed17Calibrators {
                 val pressureCtx = buildPressureContext(args)
                 val loadBins = if (extendedLoad) PfiShareCalculator.EXTENDED_2D_LOAD_BINS else PfiShareCalculator.DEFAULT_2D_LOAD_BINS
 
-                val ecuModule = EcuModules.forPlatform(engine.platform)
+                val ecuModule = engine.ecuModule
                 val pfiCatalog = ecuModule.writeTargetPolicy.discoverTargets(
                     MapWriteTargetPolicy.CalibrationMapFamily.PFI_SHARE_WARM,
                     engine.mapList,

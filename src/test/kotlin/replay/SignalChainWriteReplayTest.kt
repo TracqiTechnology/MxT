@@ -244,7 +244,7 @@ class SignalChainWriteReplayTest {
             app.awaitBand()
             app.writeBand()
             val written = open.bytes()
-            assertEquals("Write KFMIOP, KFMIRL, KFURL, KFPBRK, KFLDRL and KFLDIMX to Rev. 1?", app.question)
+            assertEquals("Write KFMIOP, KFMIRL, KFURL, KFPRG, KFPBRK, KFLDRL and KFLDIMX to Rev. 1?", app.question)
             assertTrue(!written.contentEquals(stock), "the band writes")
             assertContentEquals(pages, written, "one write from the chain and the pages' own writes")
         }
@@ -305,7 +305,7 @@ class SignalChainWriteReplayTest {
 
         assertContentEquals(untouched, second.binFile.readBytes(), "Rev. 2")
         assertContentEquals(untouched, finished.readBytes(), "Rev. 1")
-        assertEquals("Write KFURL, KFPBRK, KFLDRL and KFLDIMX to Rev. 1?", stillAsked)
+        assertEquals("Write KFURL, KFPRG, KFPBRK, KFLDRL and KFLDIMX to Rev. 1?", stillAsked)
         app.ui.onNodeWithText(draftChanged).assertIsDisplayed()
         assertEquals(null, app.chain.band.value.outcome, "no write was made")
         assertEquals(null, app.veModel.uiState.value.writeOutcome, "VE Model")
@@ -313,7 +313,7 @@ class SignalChainWriteReplayTest {
 
         // Asked again, the question is about Rev. 2 and its yes writes there.
         app.writeBand()
-        assertEquals("Write KFURL, KFPBRK, KFLDRL and KFLDIMX to Rev. 2?", app.question)
+        assertEquals("Write KFURL, KFPRG, KFPBRK, KFLDRL and KFLDIMX to Rev. 2?", app.question)
         assertTrue(!untouched.contentEquals(second.binFile.readBytes()), "Rev. 2 is written")
         assertContentEquals(untouched, finished.readBytes(), "Rev. 1 stays as it was finished")
     }
@@ -355,7 +355,7 @@ class SignalChainWriteReplayTest {
 
         app.awaitBand()
         app.writeBand()
-        assertEquals("Write KFMIOP, KFMIRL, KFURL, KFPBRK, KFLDRL and KFLDIMX to Rev. 2?", app.question)
+        assertEquals("Write KFMIOP, KFMIRL, KFURL, KFPRG, KFPBRK, KFLDRL and KFLDIMX to Rev. 2?", app.question)
         assertTrue(!stock.contentEquals(next.binFile.readBytes()), "the new draft is written")
     }
 
@@ -569,7 +569,7 @@ class SignalChainWriteReplayTest {
             app.open(Page.CHAIN)
             app.awaitBand()
             app.writeBand()
-            assertEquals("Write KFURL, KFPBRK, KFLDRL and KFLDIMX to Rev. 1?", app.question)
+            assertEquals("Write KFURL, KFPRG, KFPBRK, KFLDRL and KFLDIMX to Rev. 1?", app.question)
             assertEquals(rowBytes(stock, speeds, oracle.kept), rowBytes(open.bytes(), speeds, oracle.kept), "the named rows")
         }
     }

@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.openView
 import replay.OptimizerW9Interactions.applyProfile
+import replay.OptimizerW9Interactions.assertKfldimxAxes
 import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
 import support.TestCarFixture
@@ -18,6 +19,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
@@ -27,11 +29,9 @@ import support.runReplayUiTest
  * #201: Signal Chain's results belong to the BIN they were made from. File > Open Bin on its screen
  * (`controller.setWorkingBin`, as Main.kt's menu does) must not leave the previous BIN's results up.
  *
- * The session starts on the stock 551M BIN and its logs (1488 WOT rows); KFLDIMX's suggested cells are the
- * hand-derived ones of [OptimizerW9] for that BIN. The BIN opened next is the 551M 5120 hPa BIN: its KFLDIMX x axis
- * is 125..500 hPa, so the same log rows land in other columns (2750 rpm / 350 hPa is cell (7,5) at 4556 words =
- * 22.78 %, where the stock BIN has it at (7,1)). A result kept from the stock BIN shows those cells at the stock
- * columns.
+ * Opening another stock BIN keeps the car scope and its steady-duty option. The opened copy has a 50% cell
+ * where the old result had 56%. Opening a 5120 BIN recreates the scope, so the tuner selects steady duty again
+ * and sees the new BIN's own 125..500 hPa axis with the same physical duty bins and its 50% cell.
  */
 @Tag("replay")
 @OptIn(ExperimentalTestApi::class)
@@ -42,7 +42,13 @@ class OptimizerOpenBinReplayTest {
     }
 
     private val stock = OptimizerW9.me7Pairs.single { it.label == "551M stock" }
-    private val fiveK = OptimizerW9.me7Pairs.single { it.label == "551M nyet 5120" }
+    private val newStock = withSentinel(stock)
+    private val newFiveK = withSentinel(OptimizerW9.me7Pairs.single { it.label == "551M nyet 5120" })
+
+    private fun withSentinel(pair: OptimizerW9.Pair): OptimizerW9.Pair =
+        pair.copy(cells = pair.cells.map { cell ->
+            if (cell.row == 12 && cell.col == 6) OptimizerW9.Cell(12, 6, 50.0, 10000, 10000, 10000, logged = false) else cell
+        })
 
     /** The UI clock is held while the new file is read: no frame is composed with the emptied list. */
     @Test
@@ -58,7 +64,7 @@ class OptimizerOpenBinReplayTest {
                 mainClock.autoAdvance = true
             }
             waitForIdle()
-            assertOpenedResult()
+            assertOpenedResult(newStock)
         }
     }
 
@@ -84,9 +90,22 @@ class OptimizerOpenBinReplayTest {
                 if (held) mutex.unlock()
                 held = false
             }
-            assertOpenedResult()
+            assertOpenedResult(newStock)
         }
     }
+
+    @Test
+    fun `File Open Bin uses the detected 5120 axis and cells when steady duty is selected again`() =
+        session(newFiveK) { open, second ->
+            runReplayUiTest(testTimeout = 15.minutes) {
+                showStockResult(open)
+                val before = open.fixture.tables
+                open.fixture.controller.setWorkingBin(second)
+                awaitPublished(open, second, before)
+                awaitSteadyDutyAnalysis(newFiveK.wotRows)
+                assertOpenedResult(newFiveK)
+            }
+        }
 
     // ── helpers ──────────────────────────────────────────────────────────
 
@@ -101,23 +120,28 @@ class OptimizerOpenBinReplayTest {
         openStep(CalibrationStepId.BOOST_CONTROL)
         openView("KFLDIMX")
         assertKfldimxCells("Suggested KFLDIMX of the stock BIN", SUGGESTED, stock) { it.raw8 * OptimizerW9.Z_FACTOR }
+        val stale = assertFailsWith<AssertionError>("the unchanged stock result fails the opened BIN cell oracle") {
+            assertKfldimxCells("stale result", SUGGESTED, newStock) { it.raw8 * OptimizerW9.Z_FACTOR }
+        }
+        assertTrue("(12,6)" in stale.message.orEmpty(), stale.message)
         openStep(CalibrationStepId.SIGNAL_CHAIN)
         awaitAnalysis(stock.wotRows)
     }
 
     /** The chain judges the opened BIN, and Boost Control proposes from it. */
-    private fun ComposeUiTest.assertOpenedResult() {
-        awaitAnalysis(fiveK.wotRows)
+    private fun ComposeUiTest.assertOpenedResult(opened: OptimizerW9.Pair) {
+        awaitAnalysis(opened.wotRows)
         openStep(CalibrationStepId.BOOST_CONTROL)
         openView("KFLDIMX")
         runCatching {
             waitUntil(timeoutMillis = 180_000) {
                 runCatching {
-                    assertKfldimxCells("opened", SUGGESTED, fiveK) { it.raw8 * OptimizerW9.Z_FACTOR }
+                    assertKfldimxCells("opened", SUGGESTED, opened) { it.raw8 * OptimizerW9.Z_FACTOR }
                 }.isSuccess
             }
         }
-        assertKfldimxCells("Suggested KFLDIMX of the opened BIN", SUGGESTED, fiveK) { it.raw8 * OptimizerW9.Z_FACTOR }
+        assertKfldimxCells("Suggested KFLDIMX of the opened BIN", SUGGESTED, opened) { it.raw8 * OptimizerW9.Z_FACTOR }
+        assertKfldimxAxes(SUGGESTED, opened)
     }
 
     /** Waits on the test thread until the app's parser has published [file]'s maps (not the emptied list). */
@@ -133,8 +157,8 @@ class OptimizerOpenBinReplayTest {
     private fun ComposeUiTest.count(tag: String): Int =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
 
-    /** A car on the stock BIN with the logs imported, and a private copy of the 5120 BIN to open next. */
-    private fun session(test: (ReplaySession, File) -> Unit) {
+    /** A car on the stock BIN with logs and a private copy of the next BIN. */
+    private fun session(opened: OptimizerW9.Pair = newStock, test: (ReplaySession, File) -> Unit) {
         var logs: File? = null
         var session: ReplaySession? = null
         val dir = Files.createTempDirectory("mxt-open-bin").toFile()
@@ -145,7 +169,12 @@ class OptimizerOpenBinReplayTest {
                 applyProfile(stock)
                 logs = OptimizerW9Interactions.logDirectory(stock.logs.map { ReplayFixtures.file(it) })
                 OptimizerW9Interactions.openCarWithLogs(logs!!)
-                val second = ReplayFixtures.file(fiveK.bin).copyTo(File(dir, "opened-5120.bin"))
+                val second = File(dir, "opened.bin")
+                val at = OptimizerW9.cellAddress(opened, 12, 6)
+                second.writeBytes(ReplayFixtures.file(opened.bin).readBytes().apply {
+                    this[at] = 0x10
+                    this[at + 1] = 0x27
+                })
                 test(open, second)
             }
         } finally {

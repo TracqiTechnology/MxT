@@ -6,6 +6,8 @@ import data.project.CarContext
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.PlatformPair
 import domain.model.optimizer.OptimizerCalculator
 import domain.port.CalibrationMapSlot
 import domain.port.ProjectWorkspaceState
@@ -680,6 +682,19 @@ class Wave4B2ViewModelTest {
             val stockImxCounts = assertNotNull(boost.uiState.value.kfldimxSampleCounts)
             assertEquals(0, stockImxCounts.sumOf { it[2] }, "Un-doubled ECU [125..500] KFLDIMX clamps >=600 mbar into col 3")
             assertTrue(stockImxCounts.sumOf { it[3] } > 0)
+
+            // The same physical rows arriving from a half-scale log must not double the maps of a known stock BIN.
+            logsRepo.nextOptimizerLogs = EcuLogAdapter.ParsedOptimizerLogs(
+                me7FormatValues = overshootLogs,
+                normalizedFrom5120 = true,
+            )
+            cal.updateState { it.copy(platformPair = PlatformPair(CalibrationPlatform.STOCK, CalibrationPlatform.STOCK)) }
+            vm.onLogsChanged(logs("rev0:half_scale_on_stock.csv"))
+            advanceUntilIdle()
+            assertEquals(stockLogMeanPssol, vm.meanSimulatedPssol(), 1e-6, "the stock BIN is unchanged by log scale")
+            cal.updateState { it.copy(platformPair = PlatformPair(CalibrationPlatform.STOCK, CalibrationPlatform.CANNOT_TELL)) }
+            advanceUntilIdle()
+            assertTrue(vm.meanSimulatedPssol() in 1850.0..2400.0, "an inconclusive BIN can still use the half-scale log")
 
             vm.close()
             scope.close()

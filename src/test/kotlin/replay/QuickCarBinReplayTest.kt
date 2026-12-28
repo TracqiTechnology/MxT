@@ -174,42 +174,23 @@ class QuickCarBinReplayTest : QuickCarBase() {
     }
 
     @Test
-    fun `an unidentified BIN taken as MED17 asks the strategy, and Create waits for a concrete answer`() {
-        val dir = tempDir("mxt-user-folder")
-        val blank = File(dir, "mystery.bin").apply { writeBytes(ByteArray(4096) { 0 }) }
-        val root = tempDir("mxt-store")
-        val store = firstStart(root)
+    fun `an unidentified BIN starts a MED17 car as soon as the family is confirmed`() {
+        val blank = File(tempDir("mxt-user-folder"), "mystery.bin").apply { writeBytes(ByteArray(4096)) }
+        val store = firstStart(tempDir("mxt-store"))
         val chooser = FakeFileChooser()
 
         app(chooser) {
             openBin(chooser, blank)
             waitForTag("quick-family-dialog")
             click("quick-family-MED17")
-            click("quick-family-create")
-            waitForTag("quick-strategy-dialog")
-            assertEnabled("quick-strategy-create", false)
-            click("strategy-AUTO")
-            assertEnabled("quick-strategy-create", false)
-
-            // Cancel leaves nothing behind.
-            click("quick-strategy-cancel")
-            assertFalse(exists("quick-strategy-dialog"))
             assertTrue(carsOf(store).isEmpty())
-            assertFalse(unfiledRecord(root).exists())
-
-            // The same file again: a concrete choice enables Create and is what the car keeps.
-            openBin(chooser, blank)
-            waitForTag("quick-family-dialog")
-            click("quick-family-MED17")
             click("quick-family-create")
-            waitForTag("quick-strategy-dialog")
-            click("strategy-DS1")
-            assertEnabled("quick-strategy-create", true)
-            click("quick-strategy-create")
             waitForTag("copy-notice")
             val car = carsOf(store).single()
             assertEquals(EcuPlatform.MED17, car.family)
-            assertEquals(ecu.api.CalibrationStrategy.DS1, car.setup.calibrationStrategy)
+            assertEquals(null, car.setup.calibrationStrategy)
+            assertFalse(exists("quick-strategy-dialog"))
+            assertContentEquals(blank.readBytes(), store.revisionBin(car.id, 0).readBytes())
         }
     }
 }

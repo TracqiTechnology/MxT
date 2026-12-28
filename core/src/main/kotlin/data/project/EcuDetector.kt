@@ -52,6 +52,11 @@ data class Detection(
  */
 object EcuDetector {
 
+    private val med17Ea855PartNumber = Regex("[0-9A-Z]{3}907404")
+
+    internal fun hasMed17Ea855PartNumber(bin: File): Boolean =
+        runCatching { med17Ea855PartNumber.containsMatchIn(bin.readText(Charsets.ISO_8859_1)) }.getOrDefault(false)
+
     fun detect(
         bin: File,
         profiles: List<ConfigurationProfile> = ProfileCatalog.loadBundledProfiles(),

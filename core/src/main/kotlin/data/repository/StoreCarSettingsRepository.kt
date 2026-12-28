@@ -1,5 +1,7 @@
 package data.repository
 
+import data.model.EcuPlatform
+
 import data.contract.Me7LogFileContract
 import data.profile.ClosedLoopFuelingConfig
 import data.profile.ConfigurationProfile
@@ -16,6 +18,7 @@ import data.project.CarHardware
 import data.project.withHardware
 import data.project.withoutCleared
 import domain.model.fueltrim.FuelTrimSettings
+import domain.port.CalibrationState
 import domain.port.CarSettingsRepository
 import domain.port.ClosedLoopFilterSettings
 import domain.port.DualInjectionSettings
@@ -48,6 +51,7 @@ import java.io.Closeable
 class StoreCarSettingsRepository(
     private val controller: AppProjectController,
     private val pinnedCarId: String? = null,
+    private val calibrationState: StateFlow<CalibrationState>? = null,
 ) : CarSettingsRepository, Closeable {
 
     val isCarPinned: Boolean get() = pinnedCarId != null
@@ -60,6 +64,12 @@ class StoreCarSettingsRepository(
         controller.openCar.value
     }
 
+    private fun resolvedHack5120(car: Car?): Boolean {
+        if (car?.family != EcuPlatform.ME7) return false
+        val state = calibrationState ?: return controller.store.platformOfOpenBin(car).hack5120
+        return state.value.platformAnswer?.takeIf { it.carId == car.id }?.platform?.hack5120 ?: car.hack5120
+    }
+
     private fun currentProfile(): ConfigurationProfile = profileOf(currentCar())
 
     private fun profileOf(car: Car?): ConfigurationProfile =
@@ -68,7 +78,7 @@ class StoreCarSettingsRepository(
     private val _profileVersion = MutableStateFlow(controller.profileVersion.value)
     override val profileVersion: StateFlow<Int> = _profileVersion.asStateFlow()
 
-    private val _hack5120 = MutableStateFlow(currentCar()?.hack5120 ?: false)
+    private val _hack5120 = MutableStateFlow(resolvedHack5120(currentCar()))
     override val hack5120: StateFlow<Boolean> = _hack5120.asStateFlow()
 
     private val _feedForward = MutableStateFlow(currentCar()?.setup?.feedForward == true)
@@ -120,11 +130,16 @@ class StoreCarSettingsRepository(
                 refreshFromCar(car)
             }
         }
+        calibrationState?.let { state ->
+            scope.launch {
+                state.collect { _hack5120.value = resolvedHack5120(currentCar()) }
+            }
+        }
     }
 
     private fun refreshFromCar(car: Car?) {
         val profile = profileOf(car)
-        _hack5120.value = car?.hack5120 ?: false
+        _hack5120.value = resolvedHack5120(car)
         _feedForward.value = car?.setup?.feedForward == true
         _wdkugdnLogHeaders.value = readWdkugdnHeaders(profile)
         _closedLoopSettings.value = readClosedLoop(profile)

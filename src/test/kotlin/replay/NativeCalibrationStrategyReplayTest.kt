@@ -29,7 +29,7 @@ import org.junit.jupiter.api.Tag
 @Tag("replay")
 class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
     @Test
-    fun `replacing a BIN clears manual choices and a family switch cannot carry MED17 strategy to ME7`() {
+    fun `replacing a BIN clears the family choice and the new car stores no strategy`() {
         val store = firstStart()
         val chooser = FakeFileChooser()
         val dir = tempDir()
@@ -44,18 +44,14 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
             typeInto("new-car-name", "Workshop")
             click("new-car-family-MED17")
             click("new-car-profile-none")
-            assertTrue(text("strategy-hint").contains("No strategy identified"))
-            assertEnabled("new-car-create", false)
-            click("strategy-OEM")
             assertEnabled("new-car-create", true)
+            assertFalse(exists("strategy-hint"))
             chooser.queueOpen(second)
             click("new-car-replace-bin")
             waitForTag("new-car-no-family")
             click("new-car-family-MED17")
             click("new-car-profile-none")
-            assertTrue(text("strategy-hint").contains("No strategy identified"))
-            assertEnabled("new-car-create", false)
-            click("strategy-DS1")
+            assertEnabled("new-car-create", true)
             click("new-car-family-ME7")
             assertFalse(exists("strategy-hint"))
             click("new-car-profile-none")
@@ -65,7 +61,7 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
             assertEquals(EcuPlatform.ME7, car.family)
             assertContentEquals(second.readBytes(), store.revisionBin(car.id, 0).readBytes())
             val record = Json.parseToJsonElement(File(store.carDir(car.id), "car.json").readText()).jsonObject
-            assertEquals(JsonNull, record.getValue("setup").jsonObject["calibrationStrategy"])
+            assertTrue(record.getValue("setup").jsonObject["calibrationStrategy"] in listOf(null, JsonNull))
             openSection("Setup")
             assertFalse(exists("strategy-active"))
         }
@@ -95,7 +91,7 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
         """.trimIndent()
 
     @Test
-    fun `OEM uses corrected BIN addresses and still excludes corrected switch maps`() {
+    fun `stored stock fallback keeps corrected native addresses and excludes switch maps`() {
         firstStart()
         val fixture = projectFixture!!
         val dir = tempDir()
@@ -117,15 +113,14 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
         val chooser = FakeFileChooser()
         app(chooser) {
             openSection("Setup")
-            click("strategy-OEM")
-            click("strategy-apply")
-            assertText("strategy-active", "Active · OEM Bosch (experimental)")
+            fixture.controller.setCalibrationStrategy(opened.car.id, ecu.api.CalibrationStrategy.OEM)
+            assertFalse(exists("strategy-active"))
             assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(def, edit))
             assertEquals(17.toByte(), opened.draft!!.binFile.readBytes()[0x106])
             chooser.queueOpen(switched)
             click(setupOpenTag("xdf"))
             waitUntil(timeoutMillis = WAIT_MS) {
-                text("strategy-hint").contains("read-only") && !fixture.calibration.state.value.isReading
+                fixture.calibration.state.value.hiddenDs1Tables && !fixture.calibration.state.value.isReading
             }
             assertTrue(fixture.tables.isEmpty(), "the sole switched table must be excluded even after address correction")
             assertContentEquals(bin.readBytes(), opened.r0Bin!!.readBytes())
@@ -134,7 +129,7 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
 
     /** One native ignition table. The first Z byte is at offset 0x120. */
     @Test
-    fun `unconfirmed native maps require Apply and only a fresh OEM writer can edit the draft`() {
+    fun `native maps are writable immediately and an address outside the definition is refused`() {
         firstStart()
         val fixture = projectFixture!!
         val dir = tempDir()
@@ -155,18 +150,13 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
         PinnedBinWriteGateway(fixture.binWriter, fixture.controller, opened.car.id).use { previous ->
             app(FakeFileChooser()) {
                 openSection("Setup")
-                assertTrue(text("strategy-active").contains("Unconfirmed"))
-                assertTrue(text("strategy-hint").contains("OEM Bosch"))
-                assertTrue(CarContext.forCar(fixture.openCar!!).module.writeTargetPolicy.supportsMapSwitching)
-                click("strategy-apply")
-                assertText("strategy-active", "Active · OEM Bosch (experimental)")
+                assertFalse(exists("strategy-active"))
                 assertFalse(CarContext.forCar(fixture.openCar!!).module.workflow.capabilities.hasMultiSwitchKfzw)
-                assertTrue(previous.writeToDraft(def, edit) is BinWriteOutcome.Error)
                 val stale = def.copy(zAxis = def.zAxis.copy(address = 0x220))
                 val refusal = fixture.binWriter.writeToDraft(stale, edit)
                 assertTrue(refusal is BinWriteOutcome.Error && refusal.message.contains("active definitions"))
                 assertContentEquals(bin.readBytes(), draft.readBytes())
-                assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(def, edit))
+                assertEquals(BinWriteOutcome.Success, previous.writeToDraft(def, edit))
                 assertEquals(17.toByte(), draft.readBytes()[0x120])
                 assertContentEquals(bin.readBytes(), opened.r0Bin!!.readBytes())
             }
@@ -245,11 +235,11 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
             click("draft-def-add")
             waitForIdle()
 
-            // Confirm OEM Bosch strategy in Setup
             openSection("Setup")
-            waitUntil(timeoutMillis = WAIT_MS) { text("strategy-hint").contains("OEM Bosch") }
-            click("strategy-apply")
-            assertText("strategy-active", "Active · OEM Bosch (experimental)")
+            waitUntil(timeoutMillis = WAIT_MS) {
+                fixture.calibration.state.value.platformPair.definition == domain.model.platform.CalibrationPlatform.STOCK
+            }
+            assertFalse(exists("strategy-active"))
 
             // Full-flash MED17 draft banner displays Checksums OK (TooltipBox merges descendants, so query unmerged tree)
             waitUntil(timeoutMillis = WAIT_MS) {
@@ -282,25 +272,33 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
             assertEquals("0.031500", sixDecValues[0], "Stock KRKATE read on screen must be 0.031500")
             // Hand-derived expected KRKATE (Rule T3, independent of MxT calculator):
             // EA824 4.0T: 3.993 L / 8 cyl = 0.499125 dm^3/cyl; airDensity = 1.2929 g/dm^3;
-            // PrimaryFuelingSettings default Bosch n-heptane density = 0.70 g/cm^3, stoich AFR = 14.7, 1/60000 min/ms = 1.6667e-5;
+            // The handoff's unprofiled MED17 gasoline density is 0.7135 g/cm^3, AFR = 14.7, and the calculator uses 1.6667e-5 min/ms.
             // 1800 cc/min @ 100 bar (ref 100 bar -> pressureScale = 1.0):
-            // (1.2929 * 0.499125) / (100 * 1.6667e-5 * 14.7 * 1800 * 0.70) = 0.6453187125 / 30.8706174 = 0.020903978 ms/%
-            // -> UI displays "0.020904", COEFFS 10000 raw u16 LE = 209 (0x00D1 -> quantized readback "0.020900").
-            assertEquals("0.020904", sixDecValues[1], "Calculated KRKATE shown on screen must equal hand-derived 0.020904 ms/%")
-            val expectedRawU16 = 209
+            // (1.2929 * 0.499125) / (100 * 1.6667e-5 * 14.7 * 1800 * 0.7135) = 0.0205084585 ms/%. The inverse equation truncates 205.08 counts to 205.
+            assertEquals("0.020508", sixDecValues[1], "Calculated KRKATE shown on screen")
+            val expectedRawU16 = 205
 
             onNodeWithText("Write KRKATE_GDI to Rev. 1").performClick()
 
             // Wait for write to commit on disk and StoreCalibrationRepository to re-parse the updated BIN onto screen
-            waitUntil(timeoutMillis = WAIT_MS) {
-                !draftBin.readBytes().contentEquals(stockBytes) &&
-                    text("med17-direct-write-band").contains("0.020900")
+            try {
+                waitUntil(timeoutMillis = WAIT_MS) {
+                    !draftBin.readBytes().contentEquals(stockBytes) &&
+                        text("med17-direct-write-band").contains("0.020500")
+                }
+            } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                val bytes = draftBin.readBytes()
+                val raw = (bytes[0x182500].toInt() and 0xFF) or ((bytes[0x182501].toInt() and 0xFF) shl 8)
+                throw AssertionError(
+                    "KRKATE readback had raw $raw and band '${text("med17-direct-write-band")}'",
+                    failure,
+                )
             }
 
-            // Verify literal raw 16-bit LE bytes at offset 0x182500 on disk (209 = 0x00D1, zero MxT BinParser self-reference!)
+            // Verify literal raw 16-bit LE bytes at offset 0x182500 on disk (205 = 0x00CD)
             val writtenBytes = draftBin.readBytes()
             val diskRawU16 = (writtenBytes[0x182500].toInt() and 0xFF) or ((writtenBytes[0x182501].toInt() and 0xFF) shl 8)
-            assertEquals(expectedRawU16, diskRawU16, "Raw u16 LE at 0x182500 on disk must equal hand-derived 209")
+            assertEquals(expectedRawU16, diskRawU16, "Raw u16 LE at 0x182500 on disk must equal hand-derived 205")
 
             // Verify all 4 MED17 checksum layers + independent java.util.zip.CRC32 Mode 09 CVN preservation
             val report = Med17Checksum.verify(writtenBytes)

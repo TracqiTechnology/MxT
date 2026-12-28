@@ -206,6 +206,25 @@ class OptimizerKfldimxAxisReplayTest {
         }
     }
 
+    @Test
+    fun `both definitions of a detected 5120 load axis write the same KFLDIMX words`() {
+        fun writtenCells(useSpl08lduw: Boolean): ByteArray {
+            var written = byteArrayOf()
+            session { open ->
+                if (useSpl08lduw) chooseSpl08lduw()
+                val before = open.bytes()
+                for (map in offeredExports() - "kfldimx") uncheckExport(map)
+                assertTrue(askWrite() != null)
+                assertEquals(OptimizerW9.written(1), confirmWrite())
+                val after = open.bytes()
+                assertWrittenAs(ownScale, before, after)
+                written = after.copyOfRange(ownScale.z, ownScale.z + OptimizerW9.Z_BYTES)
+            }
+            return written
+        }
+        kotlin.test.assertContentEquals(writtenCells(false), writtenCells(true))
+    }
+
     /** The cells of [pair] hold their 0 %-overhead words, the load axis words are the BIN's, nothing else moved. */
     private fun assertWrittenAs(pair: OptimizerW9.Pair, before: ByteArray, after: ByteArray) {
         assertEquals(pair.xWords, words(after, pair.xAxisAt, OptimizerW9.COLS), "x words at 0x12B26 stay as the BIN has them")

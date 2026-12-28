@@ -136,11 +136,8 @@ object LdrpidW4Literals {
     private val stockImxX2 =
         listOf(3200, 3840, 4480, 5120, 7040, 8960, 10880, 12800)
 
-    private val lineStartBelowHpa2: Int? =
-        200
-
     private val newImxX2 =
-        // 125.0016 178.5570 232.1123 285.7068 339.2622 392.8566 446.4120 500.0064 hPa
+        // 250.0032 357.1139 464.2247 571.4136 678.5243 785.7132 892.8239 1000.0128 hPa
         listOf(3200, 4571, 5942, 7314, 8685, 10057, 11428, 12800)
 
     private val keptImx2 =
@@ -159,7 +156,7 @@ object LdrpidW4Literals {
         )
 
     private val literalImx2 =
-        listOf(Word(9, 6, 3161), Word(9, 7, 8096))
+        listOf(Word(9, 2, 4801), Word(9, 3, 14670))
 
     private val rpm2 =
         listOf(1000, 1500, 1850, 2000, 2500, 3000, 3500, 3800, 4000, 4300, 4500, 5000, 5500, 6000, 6500, 7000)
@@ -250,7 +247,7 @@ object LdrpidW4Literals {
     private val edits2 =
         listOf(Edit(10, 4, "7.25"), Edit(10, 5, "8.7"))
 
-    private val lineStartBelowHpa3: Int? =
+    private val lineStartBelowHpa2: Int? =
         100
 
     private val newImxX3 =
@@ -414,13 +411,6 @@ object LdrpidW4Literals {
             15 to row("0 183 367 551 734 918 1102 1285"),
         )
 
-    private val newImxX4 =
-        // 250.0032 357.1139 464.2247 571.4136 678.5243 785.7132 892.8239 1000.0128 hPa
-        listOf(3200, 4571, 5942, 7314, 8685, 10057, 11428, 12800)
-
-    private val literalImx4 =
-        listOf(Word(9, 2, 4801), Word(9, 3, 14670))
-
     val all: List<LdrpidW4.Literals> = listOf(
         // 551M stock: 8D0907551M-0002.bin, 1488 WOT samples. KFLDRL z 0x1D7AE, x 0x1D9BC, y 0x12AE2; KFLDIMX z 0x1D65C, x 0x12B26 (0.039063 * X), y 0x12AE2
         LdrpidW4.Literals(
@@ -440,7 +430,7 @@ object LdrpidW4Literals {
             keptImx = keptImx1,
             literalImx = literalImx1,
         ),
-        // 551M nyet 5120: 8D0907551M-002_5120-stock_map-nyet.bin, 1488 WOT samples. KFLDRL z 0x1D7AE, x 0x1D9BC, y 0x12AE2; KFLDIMX z 0x1D65C, x 0x12B26 (0.039063 * X), y 0x12AE2
+        // 551M nyet 5120: 8D0907551M-002_5120-stock_map-nyet.bin, 1488 WOT samples. KFLDRL z 0x1D7AE, x 0x1D9BC, y 0x12AE2; KFLDIMX z 0x1D65C, x 0x12B26 (0.078126 * X), y 0x12AE2
         LdrpidW4.Literals(
             label = "551M nyet 5120",
             rpm = rpm1,
@@ -453,12 +443,12 @@ object LdrpidW4Literals {
             notRising = notRising1,
             noData = noData1,
             edits = edits1,
-            lineStartBelowHpa = lineStartBelowHpa2,
+            lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX2,
             keptImx = keptImx2,
             literalImx = literalImx2,
         ),
-        // 551M stock MAP 5120: 8D0907551M-0002 (stock MAP 5120).bin, 1488 WOT samples. KFLDRL z 0x1D7AE, x 0x1D9BC, y 0x12AE2; KFLDIMX z 0x1D65C, x 0x12B26 (0.039063 * X), y 0x12AE2
+        // 551M stock MAP 5120: 8D0907551M-0002 (stock MAP 5120).bin, 1488 WOT samples. KFLDRL z 0x1D7AE, x 0x1D9BC, y 0x12AE2; KFLDIMX z 0x1D65C, x 0x12B26 (0.078126 * X), y 0x12AE2
         LdrpidW4.Literals(
             label = "551M stock MAP 5120",
             rpm = rpm1,
@@ -471,7 +461,7 @@ object LdrpidW4Literals {
             notRising = notRising1,
             noData = noData1,
             edits = edits1,
-            lineStartBelowHpa = lineStartBelowHpa2,
+            lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX2,
             keptImx = keptImx2,
             literalImx = literalImx2,
@@ -489,7 +479,7 @@ object LdrpidW4Literals {
             notRising = notRising2,
             noData = noData2,
             edits = edits2,
-            lineStartBelowHpa = lineStartBelowHpa3,
+            lineStartBelowHpa = lineStartBelowHpa2,
             newImxX = newImxX3,
             keptImx = keptImx3,
             literalImx = literalImx3,
@@ -507,7 +497,7 @@ object LdrpidW4Literals {
             notRising = notRising2,
             noData = noData2,
             edits = edits2,
-            lineStartBelowHpa = lineStartBelowHpa3,
+            lineStartBelowHpa = lineStartBelowHpa2,
             newImxX = newImxX3,
             keptImx = keptImx4,
             literalImx = literalImx3,
@@ -525,7 +515,7 @@ object LdrpidW4Literals {
             notRising = notRising2,
             noData = noData2,
             edits = edits2,
-            lineStartBelowHpa = lineStartBelowHpa3,
+            lineStartBelowHpa = lineStartBelowHpa2,
             newImxX = newImxX3,
             keptImx = keptImx4,
             literalImx = literalImx3,
@@ -543,7 +533,7 @@ object LdrpidW4Literals {
             notRising = notRising2,
             noData = noData2,
             edits = edits2,
-            lineStartBelowHpa = lineStartBelowHpa3,
+            lineStartBelowHpa = lineStartBelowHpa2,
             newImxX = newImxX3,
             keptImx = keptImx4,
             literalImx = literalImx3,
@@ -561,7 +551,7 @@ object LdrpidW4Literals {
             notRising = notRising2,
             noData = noData2,
             edits = edits2,
-            lineStartBelowHpa = lineStartBelowHpa3,
+            lineStartBelowHpa = lineStartBelowHpa2,
             newImxX = newImxX3,
             keptImx = keptImx4,
             literalImx = literalImx3,
@@ -579,7 +569,7 @@ object LdrpidW4Literals {
             notRising = notRising2,
             noData = noData2,
             edits = edits2,
-            lineStartBelowHpa = lineStartBelowHpa3,
+            lineStartBelowHpa = lineStartBelowHpa2,
             newImxX = newImxX3,
             keptImx = keptImx4,
             literalImx = literalImx3,
@@ -597,7 +587,7 @@ object LdrpidW4Literals {
             notRising = notRising2,
             noData = noData2,
             edits = edits2,
-            lineStartBelowHpa = lineStartBelowHpa3,
+            lineStartBelowHpa = lineStartBelowHpa2,
             newImxX = newImxX3,
             keptImx = keptImx4,
             literalImx = literalImx3,
@@ -615,7 +605,7 @@ object LdrpidW4Literals {
             notRising = notRising2,
             noData = noData2,
             edits = edits2,
-            lineStartBelowHpa = lineStartBelowHpa3,
+            lineStartBelowHpa = lineStartBelowHpa2,
             newImxX = newImxX3,
             keptImx = keptImx4,
             literalImx = literalImx3,
@@ -633,7 +623,7 @@ object LdrpidW4Literals {
             notRising = notRising2,
             noData = noData2,
             edits = edits2,
-            lineStartBelowHpa = lineStartBelowHpa3,
+            lineStartBelowHpa = lineStartBelowHpa2,
             newImxX = newImxX3,
             keptImx = keptImx5,
             literalImx = literalImx3,
@@ -652,9 +642,9 @@ object LdrpidW4Literals {
             noData = noData1,
             edits = edits1,
             lineStartBelowHpa = lineStartBelowHpa1,
-            newImxX = newImxX4,
+            newImxX = newImxX2,
             keptImx = keptImx2,
-            literalImx = literalImx4,
+            literalImx = literalImx2,
         ),
     )
 }

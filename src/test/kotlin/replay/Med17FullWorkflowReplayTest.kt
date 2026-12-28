@@ -1,5 +1,6 @@
 package replay
 
+import domain.model.platform.CalibrationPlatform
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -24,7 +25,6 @@ import data.project.ProjectStore
 import data.project.draft.WriteTarget
 import domain.model.fueltrim.FuelTrimBulkApply
 import domain.port.CalibrationMapSlot
-import ecu.api.CalibrationStrategy
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.tagText
@@ -233,7 +233,9 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             app(chooser, window = E2E_WINDOW) {
                 addCustomer("RS3 Customer")
                 val car = createCar(chooser, stockBin, carName, chooseProfileOption = if (daza) 1 else 0)
-                assertEquals(CalibrationStrategy.DS1, car.setup.calibrationStrategy)
+                waitUntil(timeoutMillis = WAIT_MS) {
+                    projectFixture!!.calibration.state.value.platformPair.binary == CalibrationPlatform.MED17_DS1
+                }
                 val engine = if (daza) "2.5T DAZA" else "2.5T"
                 assertEquals("Audi RS3 / TTRS $engine — MED17.1.62 (DS1)", car.profileName)
                 carId = car.id

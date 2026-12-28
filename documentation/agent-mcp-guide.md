@@ -167,7 +167,7 @@ Each one-shot command starts a new session. Use the REPL or `batch` when several
 - `status [--json]` — Calls `mxt_status`.
 - `project <action> [--key value ...]` — Calls `mxt_project` (`list_cars`, `open_car`, `create_draft`, `diff_draft`, `finish_draft`, `discard_draft`).
 - `draft create|diff|finish|discard [name] [--from <rev>] [--path <bin>]` — Shorthand for draft lifecycle management.
-- `load-ecu <def_path> <bin_path> [--platform ME7|MED17|MED9|MOTRONIC] [--5120] [--draft]` — Calls `mxt_load_ecu`.
+- `load-ecu <def_path> <bin_path> [--platform ME7|MED17|MED9|MOTRONIC] [--5120] [--draft]` calls `mxt_load_ecu`. Use `--5120` as a fallback when the files cannot establish the ME7 binary scale. A conflicting detected scale appears in the result’s warning.
 - `inspect <list|get|cell|lookup|axis> [map_name] [--filter <q>] [--x <v>] [--y <v>]` (plus shorthands `maps [filter]`, `map <name>`) — Calls `mxt_inspect_map`.
 - `logs <load|list|channels|limits> [paths...] [--afr <file>] [--rev <n>]` — Calls `mxt_logs`.
 - `dyno [paths...] [--preset "B5 S4"] [--gear 3] [--sae UNCORRECTED|SAE_J1349|STD_J607] [--loss 20] [--et 60-90mph] [--json]` — Calls `mxt_dyno`.
