@@ -171,6 +171,12 @@ interface EcuWorkflowDescriptor {
     /** The axes the Range step stretches, or null for a family without it. */
     val range: RangeSpec? get() = null
 
+    /**
+     * The listed maps that software may keep two copies of which no definition lists, straight after the map
+     * (`domain.model.sharedaxis.AxisFamilies` finds them by their bytes). Null where no platform rule says so.
+     */
+    val unlistedCopiesOf: ((TableDefinition) -> Boolean)? get() = null
+
     /** Steady-state oscillation run symbols and sample time, or null when not grounded for this family. */
     val oscillationRun: OscillationSpec? get() = null
 

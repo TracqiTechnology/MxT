@@ -487,10 +487,12 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 - KFURL is always the open file's. Without one there is no fit and no line on the chart
 - VE Model keeps its own choice of logs, apart from Signal Chain's
 - KFPRG is fitted to what is left after KFURL's shape over engine speed, and KFPBRK to what is left after the KFURL and KFPRG the write holds, so one write does not correct the same error twice. When boost tracks `pssol_w` within 30 mbar, only the matching samples correct KFPBRK and each map row within 2% of the file stays as it is. With no matching samples or no `pssol_w`, every sample is used and the whole map stays as it is if all corrections are within 2%
-- Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. A hand edit can still be written
+- Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. Hand edits appear in amber, the table counts them, and **Reset** restores the calculation. Editing a written map makes it available for another write
 - A fit needs 20 usable samples
 - MxT normalizes each log using its barometric pressure and uses the revision's scale when the samples are inconclusive.
 - When KFURL has stock and 5120 views at the same address, MxT uses the BIN's corresponding view. For different KFURL maps, choose the map in Setup.
+
+<img src="/documentation/images/ve_model_kfurl.png" alt="VE Model showing the calculated KFURL beside the original and the write band for the changed maps" width="800">
 
 ---
 
@@ -573,7 +575,7 @@ The stock 0002 holds 50.2 % at 6000 rpm: that map was tuned empirically, and MxT
 * Open **Air Model → Alpha-N** with the car's logs imported (full-throttle pulls that carry `nmot`, `wdkba` and the cam angle column set in Setup → Log Headers, `wnwsrm_w` by default)
 * If the definitions hold KFURL or KFPRG twice, choose the one this car uses
 * Where the definition has no KFURL, KFPRG, KUMSRL or KFWDKMSN, the file's WDKUGDN is shown read-only and nothing is calculated
-* The file's WDKUGDN stands beside the calculated one; ringed cells differ from the file. The calculated table can be edited or pasted over, and **Reset** puts the calculation back
+* The file's WDKUGDN stands beside the calculated one. Ringed cells differ from the file. Typing or pasting over the calculation marks the edited cells in amber and adds them to the **by hand** count. **Reset** puts the calculation back
 * Read the sources the page names (KLAF, KUMSRL, cam angles), then **Write WDKUGDN to Rev. 1**
 
 **KFMSNWDK and KFWDKMSN.** The same page shows the throttle flow map and its inverse, each only when the definition has it. Both are read-only: MxT has no calculator for the pair, and writing one without recomputing the other would leave the throttle model and the throttle command disagreeing.
@@ -1247,6 +1249,8 @@ Both maps are written into the draft together from the band: **Write 2 maps to R
 
 **PID gains** suggests **LDRQ0DY**, **KFLDRQ2**, and (opt-in) steady-state gains **LDRQ0S** and **LDRQ1ST** beside the map in the file. **LDRQ1DY** is shown with the file's values only because the Funktionsrahmen gives no numeric formula for it, and it is never written by this view.
 
+Hand edits in the selected dynamic gain turn amber. The count above the table tracks that map's edits. **Reset** restores its suggestion, and typing after a write makes the changed gain available to write again.
+
 - With a **0 % baseline** run in the sweep, **LDRQ0DY** is `100 % / emax` (`emax` = mean full-load requested boost minus mean 0 %-duty base boost over the shared rpm rows, in % per 100 hPa). **KFLDRQ2** is capped at `0` below 2500 rpm and outside 100–500 hPa of deviation, and at `0.6 × LDRQ0DY` otherwise. Suggestions only lower a cell (`min(file, calculated)`); cells already lower or zero are left unchanged.
 - Without a 0 % baseline, **LDRQ0DY** shows **No 0 % baseline** with **Open Measured**, and **KFLDRQ2** keeps the existing log-based optimizer suggestion.
 - **Steady-state gains** (tick in the write band, available when a 0 % baseline exists and the definition carries `LDRQ0S`, `LDRQ1ST`, and `UMDYLDR`, and not blocked by a fixed-duty run) runs the Ziegler-Nichols oscillation test: it writes `LDRQ1ST = 0`, `LDRQ0S` to the gain you enter, and `UMDYLDR` to its largest encodable value in one atomic draft batch.
@@ -1256,6 +1260,8 @@ Both maps are written into the draft together from the band: **Write 2 maps to R
 One practical tip: at RPM ranges where the turbo can't produce enough boost to crack the wastegates, request 95% duty cycle. There's no reason to be conservative when you're below the wastegate cracking pressure — you want the turbo spooling as hard as possible.
 
 ---
+
+<a id="load-and-boost-in-cold-air"></a>
 
 ### Intake Temp
 
@@ -1310,11 +1316,12 @@ The maps that follow, each with its own view of what is in the file beside what 
 3. If the drivetrain cannot take LDRXN's own peak at every engine speed, open **Options** and enter a **Peak load**. The
    header always shows the one in use.
 4. On **Load**, compare **Logged load** with **Load to ask for (editable)**, or switch to **Limits** to inspect what
-   holds each cold cell. Type another load into any cell you want to change; the four map panels follow immediately and
-   **Reset** brings the proposal back.
+   holds each cold cell. Type a load into any cell to pin it. Pinned cells appear in amber and the table counts them as
+   **by hand**. The map panels follow the new loads. **Reset** clears the pins and restores the proposal.
 5. Scroll through the four separate map panels (**KFTARX**, **LDIATA**, **FWFTBRTA**, **KFLDRL**). Each panel shows the
-   file's original table beside its editable, paste-able calculated table (with changed cells ringed) and keeps its own
-   write band. If **FWFTBRTA** has changed cells, write **FWFTBRTA** first so **KFTARX** recalculates against it; then
+   file's original table beside its editable calculated table and keeps its own write band. Ringed cells differ from
+   the file. Cells you edit or paste over are amber and included in the **by hand** count. **Reset** restores that table's
+   calculated values. If **FWFTBRTA** has changed cells, write **FWFTBRTA** first so **KFTARX** recalculates against it; then
    write each remaining map panel you want to apply to the active draft revision.
 6. Open **Simulate**, set **IAT (°C)** to the cold day and look for the note about the throttle closing.
 7. Flash it, log the first cold pulls and check knock before a hard one.

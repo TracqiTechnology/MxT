@@ -11,10 +11,14 @@ import data.model.EcuPlatform
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
+import data.project.CarDefinitions
 import data.project.ProjectStore
+import data.project.ResolvedProjectPlatform
 import data.project.draft.Draft
 import data.project.draft.DraftService
 import data.project.draft.StoreBackedDraftProjects
+import domain.model.sharedaxis.AxisFamilies
+import domain.model.sharedaxis.CarAxisFamilies
 import domain.model.platform.CalibrationPlatform
 import domain.math.map.Map3d
 import domain.model.openloopfueling.align.OpenLoopMe7Log
@@ -71,8 +75,9 @@ class MxTAgentEngine(
             knownDefinitionsProvider = {
                 definitionsInBin + excludedDefinitions
             },
-            activeCar = ::activeCar,
+            activeCar = { loadedCar() },
             standaloneFamily = { platform },
+            axisFamilies = { axisFamilies },
         )
     }
 
@@ -85,6 +90,10 @@ class MxTAgentEngine(
 
     internal fun activeCar(): data.project.Car? =
         activeCarId?.let { id -> store.cars.value.firstOrNull { it.id == id } }
+
+    /** The open car with [read], the definition its open BIN was read with, for every question about that BIN. */
+    internal fun loadedCar(read: CarDefinitions? = loadedCarDefinitions): data.project.Car? =
+        activeCar()?.let { car -> read?.let { car.copy(definitions = it) } ?: car }
     internal var activeRevisionNumber: Int? = null
     internal var activeDraft: Draft? = null
     internal var standaloneDraftBin: File? = null
@@ -111,13 +120,23 @@ class MxTAgentEngine(
 
     internal var binaryPlatform = CalibrationPlatform.CANNOT_TELL
     internal var resolvedModule: ecu.api.EcuModule? = null
+    internal var resolvedPlatform: ResolvedProjectPlatform? = null
     internal val ecuModule: ecu.api.EcuModule
         get() = resolvedModule?.takeIf { it.platform == platform } ?: ecu.registry.EcuModules.forPlatform(platform)
 
+    /** The definition in use as it was read, before the open BIN decided which of its tables are shown. */
+    internal var definitionTables: List<TableDefinition> = emptyList()
     internal var tableDefs: List<TableDefinition> = emptyList()
     /** [tableDefs] on the axes [mapList] was read from, as in [domain.port.CalibrationState.definitionsInBin]. */
     internal val definitionsInBin: List<TableDefinition> get() = mapList.map { it.first }.ifEmpty { tableDefs }
     internal var excludedDefinitions: Set<TableDefinition> = emptySet()
+    /** The car definition [tableDefs] were read from, which is not always the car's current one. */
+    internal var loadedCarDefinitions: CarDefinitions? = null
+    /** The maps of [mapList] that another definition of the car adds: the switch tables of a DS1 BIN. */
+    internal var joinedDefinitions: Set<TableDefinition> = emptySet()
+    internal val carFamilies = CarAxisFamilies()
+    /** As in [domain.port.CalibrationState.axisFamilies]. */
+    internal var axisFamilies: AxisFamilies = AxisFamilies.NONE
     internal var mapList: List<Pair<TableDefinition, Map3d>> = emptyList()
 
     /** Loaded log file paths in the current session (reused across Plotter, Calibrators, Optimizer & Plant Sim). */
@@ -344,8 +363,13 @@ class MxTAgentEngine(
         definitionFormat = null
         binaryPlatform = CalibrationPlatform.CANNOT_TELL
         resolvedModule = null
+        resolvedPlatform = null
+        definitionTables = emptyList()
         tableDefs = emptyList()
         excludedDefinitions = emptySet()
+        loadedCarDefinitions = null
+        joinedDefinitions = emptySet()
+        axisFamilies = AxisFamilies.NONE
         mapList = emptyList()
         loadedLogFiles.clear()
         loadedAfrFiles.clear()

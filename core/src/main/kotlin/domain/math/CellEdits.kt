@@ -5,6 +5,12 @@ import domain.math.map.Map3d
 /** What was typed into a calculated map, and how far that is from the calculation. */
 class CellEdits private constructor(private val typed: Map3d, private val difference: Map3d) {
 
+    /** Number of edited cells on the breakpoints where the values were entered. */
+    val count: Int = difference.zAxis.sumOf { row -> row.count { it != 0.0 } }
+
+    fun isTyped(row: Int, column: Int): Boolean =
+        difference.zAxis.getOrNull(row)?.getOrNull(column)?.let { it != 0.0 } == true
+
     /**
      * [calculated], the same calculation again, with the edits on it. On other breakpoints an edit stays at its load and
      * rpm: it runs out linearly towards the breakpoints beside it, as the map itself does, and is held past the ends.

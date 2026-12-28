@@ -22,6 +22,8 @@ import domain.model.platform.CalibrationPlatform
 import domain.model.platform.CalibrationPlatformService
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
+import domain.model.sharedaxis.AxisFamilies
+import domain.model.sharedaxis.CarAxisFamilies
 import domain.port.BinWriteGateway
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationPlatformAnswer
@@ -98,6 +100,8 @@ class StoreCalibrationRepository(
         val lastModified: Long,
         val writeCommit: Long,
         val selectVersion: Long,
+        /** The other definitions of the car, which the axis families are built from. */
+        val library: List<CarAxisFamilies.EntryStamp>,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
@@ -145,6 +149,9 @@ class StoreCalibrationRepository(
     private var lastBinKey: BinKey? = null
     private var inFlightBinKey: BinKey? = null
     private var cachedTables: List<Pair<TableDefinition, Map3d>> = emptyList()
+    private val carFamilies = CarAxisFamilies()
+    private var cachedLibrary: CarAxisFamilies.Library? = null
+    private var builtFamilies: BuiltFamilies? = null
     private var cachedMapSource: File? = null
     private var cachedXdfSource: File? = null
     private var cachedBinParseError: String? = null
@@ -175,6 +182,17 @@ class StoreCalibrationRepository(
         val source: List<Pair<TableDefinition, Map3d>>,
         val removed: Set<TableDefinition>,
         val visible: List<Pair<TableDefinition, Map3d>>,
+    )
+
+    /** What was read from the files, before the platform decides which tables show. */
+    private data class ReadState(val state: CalibrationState, val library: CarAxisFamilies.Library? = null)
+
+    /** The families of the tables that show, kept while nothing they are built from changes: an unchanged state compares equal. */
+    private class BuiltFamilies(
+        val library: CarAxisFamilies.Library,
+        val tables: List<Pair<TableDefinition, Map3d>>,
+        val platform: ResolvedProjectPlatform,
+        val families: AxisFamilies,
     )
 
     private data class PlatformSnapshot(
@@ -228,6 +246,7 @@ class StoreCalibrationRepository(
                 inFlightBinKey = null
                 cachedTables = emptyList()
                 cachedOnEcuAxes = null
+                cachedLibrary = null
                 cachedMapSource = null
                 cachedXdfSource = null
                 cachedBinParseError = null
@@ -237,7 +256,7 @@ class StoreCalibrationRepository(
                 lastSwitchSnapshot = null
                 nextGen to nextSeq
             }
-            emitIfCurrent(gen, seq, null, CalibrationState(writeCommit = writeCommit, readCommit = writeCommit))
+            emitIfCurrent(gen, seq, null, ReadState(CalibrationState(writeCommit = writeCommit, readCommit = writeCommit)))
             return
         }
 
@@ -287,6 +306,7 @@ class StoreCalibrationRepository(
             lastModified = binFile?.takeIf { it.isFile }?.lastModified() ?: 0L,
             writeCommit = writeCommit,
             selectVersion = binSelectVersion,
+            library = carFamilies.stamps(car),
         )
 
         data class TransitionPlan(
@@ -296,7 +316,7 @@ class StoreCalibrationRepository(
             val firstWrite: Boolean,
             val generation: Int,
             val sequence: Long,
-            val immediateSnapshot: CalibrationState,
+            val immediateSnapshot: ReadState,
         )
 
         val plan = synchronized(parseLock) {
@@ -335,6 +355,7 @@ class StoreCalibrationRepository(
                     lastBinKey = null
                     cachedTables = emptyList()
                     cachedOnEcuAxes = null
+                    cachedLibrary = null
                     cachedMapSource = null
                     cachedXdfSource = null
                     cachedBinParseError = null
@@ -391,6 +412,7 @@ class StoreCalibrationRepository(
 
                 var binErr: String? = null
                 var onEcuAxes: List<TableDefinition>? = null
+                var library: CarAxisFamilies.Library? = null
                 val parsedTables = if (!closed && generation == parseGeneration.get() && binFile != null &&
                     (binFile.isFile || plan.firstWrite) && defs.merged.isNotEmpty()
                 ) {
@@ -404,7 +426,14 @@ class StoreCalibrationRepository(
                             else -> defs.merged
                         }
                         onEcuAxes = InlineLayout.onEcuAxes(bytes, merged)
-                        BinParser.parseToList(ByteArrayInputStream(bytes), merged)
+                        BinParser.parseToList(ByteArrayInputStream(bytes), merged).also { tables ->
+                            // The tables a library definition adds come after the ones the definition in use lists.
+                            val joined = if (platform.effectiveMed17Binary != CalibrationPlatform.MED17_DS1) emptySet()
+                                else tables.drop(defs.merged.distinct().size).mapTo(HashSet()) { it.first }
+                            val foreign = if (platform.effectiveMed17Binary != CalibrationPlatform.MED17_DS1) emptySet()
+                                else ProjectPlatforms.foreignSwitchDefinitions(car, binFile)
+                            library = carFamilies.read(car, bytes, joined = joined, foreign = foreign)
+                        }
                     } catch (e: Throwable) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         binErr = e.message ?: e.javaClass.simpleName
@@ -428,6 +457,7 @@ class StoreCalibrationRepository(
                         inFlightBinKey = null
                         cachedTables = parsedTables
                         cachedOnEcuAxes = onEcuAxes
+                        cachedLibrary = library
                         cachedMapSource = if (binErr == null && binFile != null && binFile.isFile && parsedTables.isNotEmpty()) binFile else null
                         if (cachedMapSource == null) activeFirstDraftWrite = null
                         cachedXdfSource = if (defs.xdfError == null && defs.xdfDefs.isNotEmpty()) xdfFile else null
@@ -566,7 +596,7 @@ class StoreCalibrationRepository(
         )
     }
 
-    private fun buildSnapshotLocked(binFile: File?, a2lFile: File?, writeCommit: Long): CalibrationState =
+    private fun buildSnapshotLocked(binFile: File?, a2lFile: File?, writeCommit: Long): ReadState =
         CalibrationState(
             tables = cachedTables,
             tableDefinitions = cachedOnEcuAxes ?: cachedDefs.merged,
@@ -589,15 +619,16 @@ class StoreCalibrationRepository(
             xdfParseError = cachedDefs.xdfError,
             binParseError = cachedBinParseError,
             firstDraftWrite = activeFirstDraftWrite,
-        )
+        ).let { ReadState(it, cachedLibrary) }
 
     private fun emitIfCurrent(
         generation: Int,
         sequence: Long,
         carId: String?,
-        snapshot: CalibrationState,
+        read: ReadState,
         newPlatform: PlatformSnapshot? = null,
     ) {
+        val snapshot = read.state
         synchronized(emitLock) {
             if (closed || generation != parseGeneration.get() || sequence < lastEmittedSequence) return
             lastEmittedSequence = sequence
@@ -613,10 +644,26 @@ class StoreCalibrationRepository(
             )
             publishedPlatform = platform
             if (car == null) visiblePlatformTables = null
-            val visible = if (car != null && platform != null) withPlatform(car, snapshot, platform) else snapshot
+            if (car == null || read.library == null) builtFamilies = null
+            val visible = if (car != null && platform != null) {
+                withPlatform(car, snapshot, platform).let { it.copy(axisFamilies = familiesOf(car, it, read.library, platform)) }
+            } else snapshot
             _state.value = visible
             _attributedState.value = AttributedCalibrationState(carId, visible)
         }
+    }
+
+    private fun familiesOf(
+        car: Car,
+        visible: CalibrationState,
+        library: CarAxisFamilies.Library?,
+        data: PlatformSnapshot,
+    ): AxisFamilies {
+        if (library == null) return AxisFamilies.NONE
+        builtFamilies?.takeIf { it.library === library && it.tables === visible.tables && it.platform == data.resolved }
+            ?.let { return it.families }
+        return carFamilies.families(car, visible.tables, library, data.resolved)
+            .also { builtFamilies = BuiltFamilies(library, visible.tables, data.resolved, it) }
     }
 
     private fun withPlatform(car: Car, snapshot: CalibrationState, data: PlatformSnapshot): CalibrationState {

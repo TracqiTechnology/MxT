@@ -2,11 +2,13 @@ package ui.screens.range
 
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
+import data.writer.SharedAxisBatch
 import domain.math.map.Map3d
 import domain.model.range.RangeAnchorAxis
 import domain.model.range.RangeAxes
 import domain.model.range.RangeAxis
 import domain.model.range.RangeCodec
+import domain.model.range.RangeMapKind
 import domain.model.range.RangeMapOnAxis
 import domain.model.range.RangeProposal
 import domain.model.range.RangeQuantity
@@ -18,6 +20,7 @@ import domain.model.range.RangeStorageKey
 import domain.model.range.RangeText
 import domain.model.range.RangeWritePlan
 import domain.model.range.RangeWritePlanner
+import domain.model.sharedaxis.PastTop
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
 import domain.session.CarSession
@@ -317,9 +320,11 @@ class RangeViewModel(
     private fun axes(calibration: CalibrationState): List<RangeAxis> {
         val range = spec ?: return emptyList()
         synchronized(proposals) {
-            axesOf?.let { (state, axes) -> if (state.tables === calibration.tables) return axes }
+            axesOf?.let { (state, axes) ->
+                if (state.tables === calibration.tables && state.axisFamilies === calibration.axisFamilies) return axes
+            }
             proposals.clear()
-            val axes = RangeAxes.find(range, calibration.definitionsInBin, calibration.tables)
+            val axes = RangeAxes.find(range, calibration.definitionsInBin, calibration.tables, calibration.axisFamilies)
             axesOf = calibration to axes
             return axes
         }
@@ -460,8 +465,17 @@ class RangeViewModel(
         val written = plan.batch.firstOrNull { it.first.zAxis.address == definition.zAxis.address }?.second
         val onX = stretch.axis.spec.anchorAxis == RangeAnchorAxis.X
         val row = stretch.rows[storage.key]?.toTypedArray()
+        val quantity = stretch.axis.spec.quantity
+        val pastTop = PastTop.of(
+            x = quantity.takeIf { onX },
+            y = quantity.takeUnless { onX },
+            ignition = storage.readers.any {
+                it.definition.zAxis.address == definition.zAxis.address && it.kind == RangeMapKind.IGNITION
+            },
+        )
         val map = written ?: if (row == null) original else runCatching {
-            RangeResample.onto(definition.zAxis, original, row.takeIf { onX }, row.takeUnless { onX })
+            val resampled = RangeResample.onto(definition.zAxis, original, row.takeIf { onX }, row.takeUnless { onX }, pastTop)
+            SharedAxisBatch.atStorageLimit(definition, resampled).first
         }.getOrDefault(original)
         return Triple(
             map,

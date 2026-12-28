@@ -7,12 +7,28 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import data.logs.ImportResult
 import data.model.EcuPlatform
 import data.parser.a2l.A2lParser
@@ -26,12 +42,17 @@ import domain.model.pidgains.SteadyGains
 import domain.port.BinWriteOutcome
 import domain.port.CarLogLibraryRepository.ToolLogChoice
 import ecu.registry.EcuModules
+import org.junit.jupiter.api.io.TempDir
+import replay.ComposeInteractions.bandWriteButton
+import replay.ComposeInteractions.clickWriteAndConfirm
+import replay.ComposeInteractions.editCell
 import support.DraftTestCar
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
 import support.runReplayUiTest
 import ui.components.LocalFileChooser
+import ui.components.MapCellTypedKey
 import ui.screens.ldrpid.BoostControlView
 import ui.screens.ldrpid.BoostMap
 import ui.screens.ldrpid.LdrpidScreen
@@ -219,6 +240,133 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             assertEquals(4.0, q0sRaw * 0.05, 0.1, "LDRQ0S must be ~4.0 %/100 hPa")
             val q1stRaw = (resultBytes[me7Ldrq1stOffset].toInt() and 0xFF) or ((resultBytes[me7Ldrq1stOffset + 1].toInt() and 0xFF) shl 8)
             assertEquals(0.5, q1stRaw * 0.05, 0.1, "LDRQ1ST must be ~0.5 %/100 hPa")
+        }
+    }
+
+    @Test
+    fun `PID gains counts hand edits by map and a second write stores only the edited gain`(@TempDir tmp: File) {
+        // KFLDRQ2's 8×4 words start at 0x1D8EE. A file with those cells already at zero
+        // has no independent D-gain proposal during these two P-gain writes.
+        val stock = File(PROJECT_ROOT, "binaries/me7/8D0907551M-0002.bin").readBytes()
+        stock.fill(0, fromIndex = 0x1D8EE, toIndex = 0x1D8EE + 8 * 4 * 2)
+        val preparedBin = File(tmp, "551m-zero-d-gain.bin").apply { writeBytes(stock) }
+        val tune = loadTune(
+            platform = EcuPlatform.ME7,
+            xdfSource = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"),
+            binSource = preparedBin,
+            profileResource = "/profiles/MBox.mxtprofile.json",
+            xdfReady = { it.any { d -> d.tableName == "LDRQ0DY" } },
+            mapsReady = { it.any { (d, _) -> d.tableName == "LDRQ0DY" } }
+        )
+        val car = requireNotNull(draftCar)
+        val fixture = tune.fixture
+        val baselineLog = me7PullLog(fixture.root, "baseline.csv", duty = 0.0, actualMbar = 1450.0, requestedMbar = 2250.0)
+        val gain = "ldrpid-pid-ldrq0dy"
+        val firstCell = "$gain-calculated-cell-0-0"
+        val secondCell = "$gain-calculated-cell-0-1"
+        val band = "ldrpid-pid-write-band"
+        // The MBox XDF's 16-bit LDRQ0DY starts at 0x1D958 and stores 0.05 per count.
+        val gainOffset = 0x1D958
+        lateinit var ldrVm: LdrpidViewModel
+        lateinit var pidVm: PidGainsViewModel
+
+        runReplayUiTest(size = Size(1100f, 800f), paint = true) {
+            setFixtureContent {
+                MxTTheme(darkTheme = false) {
+                    val lvm = rememberLdrpidViewModel()
+                    val pvm = rememberPidGainsViewModel()
+                    SideEffect {
+                        ldrVm = lvm
+                        pidVm = pvm
+                    }
+                    Surface(Modifier.fillMaxSize()) { LdrpidScreen(viewModel = lvm, pidGainsViewModel = pvm) }
+                }
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.fixedDuty != null && !ldrVm.uiState.value.fixedDutyLoading }
+            runOnIdle { ldrVm.requestRunWrite(fixture.binWriter.resolveWriteTarget(), duty = 0) }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.pendingSweepWrite != null }
+            runOnIdle { assertEquals(BinWriteOutcome.Success, ldrVm.confirmSweepWrite()) }
+            awaitDraft(fixture, car)
+            fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Baseline 0%")
+            selectLogs(fixture, car, revision = 1, files = listOf(baselineLog))
+
+            runOnIdle { ldrVm.selectView(BoostControlView.PID_GAINS) }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { pidVm.uiState.value.suggested("LDRQ0DY") != null }
+            runOnIdle {
+                ldrVm.useTheseLogs()
+                ldrVm.requestFinishingWrite(fixture.binWriter.resolveWriteTarget())
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.pendingSweepWrite != null }
+            runOnIdle { assertEquals(BinWriteOutcome.Success, ldrVm.confirmSweepWrite()) }
+            val draft = awaitDraft(fixture, car)
+            assertEquals(2, draft.number)
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                val state = pidVm.uiState.value
+                !state.isFixedDutyBlocked && !state.showProgress && state.suggested("LDRQ0DY") != null
+            }
+
+            onNodeWithTag(gain).performScrollTo().performClick()
+            // The baseline log's 2250 - 1450 mbar error gives 10000 / 800 = 12.5.
+            onNodeWithTag(firstCell).assertTextEquals("12.5")
+            onNodeWithTag(secondCell).assertTextEquals("12.5")
+            editCell(firstCell, "10")
+            editCell(secondCell, "11")
+            onNodeWithTag("$gain-by-hand").assertTextEquals("2 by hand")
+            for ((tag, value) in listOf(firstCell to "10", secondCell to "11")) {
+                val cell = onNodeWithTag(tag).assertTextEquals(value)
+                assertEquals(true, cell.fetchSemanticsNode().config.getOrNull(MapCellTypedKey))
+                val layouts = mutableListOf<TextLayoutResult>()
+                onNode(hasText(value) and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val textStyle = layouts.single().layoutInput.style
+                assertEquals(Color(0xFF7A5000), textStyle.color)
+                assertEquals(FontWeight.Bold, textStyle.fontWeight)
+            }
+            onNodeWithTag("ldrpid-pid-kfldrq2").performScrollTo().performClick()
+            onNodeWithTag("ldrpid-pid-kfldrq2-calculated-cell-0-0").assertTextEquals("0")
+            onNodeWithTag("ldrpid-pid-kfldrq2-by-hand").assertDoesNotExist()
+
+            val fileOnly = "ldrpid-pid-ldrq1dy"
+            onNodeWithTag(fileOnly).performScrollTo().performClick()
+            onNodeWithTag("$fileOnly-original-root").assertExists()
+            onNodeWithTag("$fileOnly-calculated-root").assertDoesNotExist()
+            onNodeWithTag("$fileOnly-by-hand").assertDoesNotExist()
+            onNodeWithTag("$fileOnly-reset").assertDoesNotExist()
+
+            onNodeWithTag(gain).performScrollTo().performClick()
+            onNodeWithTag("$gain-by-hand").performScrollTo().assertIsDisplayed()
+            onNodeWithTag("$gain-reset").assertIsDisplayed()
+            capture("typed-light")
+            onNodeWithTag("$gain-reset").performClick()
+            onNodeWithTag("$gain-by-hand").assertDoesNotExist()
+            onNodeWithTag("$gain-reset").assertDoesNotExist()
+            for (tag in listOf(firstCell, secondCell)) {
+                val cell = onNodeWithTag(tag).assertTextEquals("12.5")
+                assertNull(cell.fetchSemanticsNode().config.getOrNull(MapCellTypedKey))
+            }
+
+            val writeP = "Write LDRQ0DY to Rev. 2"
+            val writePQuestion = "Are you sure you want to write LDRQ0DY to the binary?"
+            editCell(firstCell, "10")
+            onNode(bandWriteButton(band) and hasText(writeP)).assertIsEnabled()
+            clickWriteAndConfirm(writeP, writePQuestion)
+            val readonlyCell = "$gain-original-cell-0-0"
+            waitUntil("the first gain write is read back", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                onAllNodes(hasTestTag(readonlyCell) and hasText("10")).fetchSemanticsNodes().size == 1
+            }
+            onNode(bandWriteButton(band)).assertIsNotEnabled()
+            val beforeSecondWrite = draft.binFile.readBytes()
+            assertContentEquals(byteArrayOf(0xC8.toByte(), 0), beforeSecondWrite.copyOfRange(gainOffset, gainOffset + 2))
+
+            editCell(firstCell, "9.5")
+            onNode(bandWriteButton(band) and hasText(writeP)).assertIsEnabled()
+            clickWriteAndConfirm(writeP, writePQuestion)
+            waitUntil("the second gain write is read back", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                onAllNodes(hasTestTag(readonlyCell) and hasText("9.5")).fetchSemanticsNodes().size == 1
+            }
+            val afterSecondWrite = draft.binFile.readBytes()
+            assertContentEquals(byteArrayOf(0xBE.toByte(), 0), afterSecondWrite.copyOfRange(gainOffset, gainOffset + 2))
+            assertEquals(setOf(gainOffset), SweepOracles.nonChecksumChangedOffsets(beforeSecondWrite, afterSecondWrite).toSet())
         }
     }
 

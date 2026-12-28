@@ -26,12 +26,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ui.theme.MxtDimens
 import ui.theme.TqTheme
 
 /** Nav rail measurements (design-system.md, "Nav rail"). */
 object TqNavDefaults {
     /** Rail width, within the design's ~220-248 px. The rail container is `TqTheme.colors.nav` at 92 % with a right hairline. */
-    val Width: Dp = 232.dp
+    val Width: Dp = MxtDimens.sizeRail
 
     /** Item minimum height. */
     val ItemMinHeight: Dp = 40.dp

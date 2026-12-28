@@ -1,0 +1,374 @@
+package di
+
+import data.model.EcuPlatform
+import data.project.CarContext
+import data.project.CarDefinitions
+import data.project.CarSetup
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
+import ecu.api.CalibrationStrategy
+import domain.model.range.RangeAxes
+import domain.model.range.RangeWritePlanner
+import domain.model.sharedaxis.AxisFamily
+import domain.model.sharedaxis.AxisMapSource
+import domain.port.BinWriteOutcome
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import support.TestCarFixture
+import java.io.File
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The families of a MED17 car on the app's own wiring: the stock definition in use, a DS1 definition in the library.
+ * KFZW is at 0x200 and the DS1 tables from 0x400 on, all 2 rows of 8 little-endian 16-bit cells on the load axis at
+ * 0x100. In some BINs two slots follow KFZW, the second a copy of it.
+ *
+ * One DS1 table is too few to tell a BIN's platform, so the car's stored setting decides. Ten are enough: a BIN is
+ * DS1 where they hold maps, and stock where they are erased.
+ */
+class AxisFamilyWiringTest {
+    @TempDir
+    lateinit var tmp: File
+
+    private val oneToEight = listOf(10, 20, 30, 40, 50, 60, 70, 80)
+    private val stretched = listOf(10, 20, 30, 40, 60, 80, 90, 100)
+    private val ignition = listOf(0, 2, 4, 6, 8, 10, 12, 14)
+    private val between = listOf(1, 3, 5, 7, 9, 11, 13, 15)
+    private val ignitionAfter = listOf(0, 2, 4, 6, 10, 14, 16, 18)
+    private val betweenAfter = listOf(1, 3, 5, 7, 11, 15, 17, 19)
+
+    private val stockName = "KFZW"
+    private val nativeName = "KFZWOP"
+    private val switchTables = List(10) { 0x400 + 0x20 * it }
+
+    private fun switchName(index: Int) = "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline $index"
+
+    private fun table(name: String, address: Int) = """
+        <XDFTABLE uniqueid="0x${address.toString(16)}"><title>$name</title><description>$name</description>
+        <XDFAXIS id="x" uniqueid="0x0"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x100" mmedelementsizebits="16" mmedcolcount="8"/><indexcount>8</indexcount><units>%</units><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+        <XDFAXIS id="y" uniqueid="0x0"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x120" mmedelementsizebits="16" mmedrowcount="2"/><indexcount>2</indexcount><units>rpm</units><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+        <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x${address.toString(16)}" mmedelementsizebits="16" mmedrowcount="2" mmedcolcount="8"/><units>Grad KW</units><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+        </XDFTABLE>
+    """.trimIndent()
+
+    private fun xdf(file: String, vararg tables: String) = File(tmp, file).apply {
+        writeText("<XDFFORMAT version=\"1.60\">${tables.joinToString("")}</XDFFORMAT>")
+    }
+
+    private fun ByteArray.put(address: Int, values: List<Int>) = values.forEachIndexed { i, value ->
+        this[address + 2 * i] = (value and 0xFF).toByte()
+        this[address + 2 * i + 1] = ((value shr 8) and 0xFF).toByte()
+    }
+
+    private fun ByteArray.values(address: Int, size: Int): List<Int> = List(size) { i ->
+        (this[address + 2 * i + 1].toInt() shl 8) or (this[address + 2 * i].toInt() and 0xFF)
+    }
+
+    /** The first [tables] of [switchTables] hold maps where the BIN is [ds1], and are erased where it is not. */
+    private fun bin(copies: Boolean, tables: Int = 1, ds1: Boolean = true) = ByteArray(0x1000) { ((it * 31 + 17) and 0x7F).toByte() }.apply {
+        put(0x100, oneToEight)
+        put(0x120, listOf(1000, 2000))
+        put(0x200, ignition + ignition)
+        switchTables.take(tables).forEach { if (ds1) put(it, between + between) else fill(0xFF.toByte(), it, it + 0x20) }
+        put(0x700, between + between)
+        if (copies) {
+            put(0x220, between + between)
+            put(0x240, ignition + ignition)
+        }
+    }
+
+    private class Written(val family: AxisFamily, val before: ByteArray, val after: ByteArray)
+
+    /** The DS1 definition: KFZW and the first [tables] of [switchTables], and a stock map of its own with all of them. */
+    private fun ds1Definition(tables: Int) = xdf(
+        "ds1.xdf", table(stockName, 0x200),
+        *Array(tables) { table(switchName(it), switchTables[it]) },
+        if (tables == switchTables.size) table(nativeName, 0x700) else "",
+    )
+
+    /** A BIN no definition of the car can tell the platform of: [strategy], the car's stored setting, decides. */
+    private fun stretch(strategy: CalibrationStrategy, copies: Boolean, ds1InUse: Boolean = false): Written = stretch(
+        bin(copies), ds1Definition(1), CarSetup(calibrationStrategy = strategy), maps = if (copies) 4 else 2,
+        ds1InUse = ds1InUse,
+    )
+
+    /** A BIN whose DS1 tables tell its platform, on a car whose stored setting is the other one. */
+    private fun stretch(ds1: Boolean): Written = stretch(
+        bin(copies = true, switchTables.size, ds1), ds1Definition(switchTables.size),
+        CarSetup(calibrationStrategy = if (ds1) CalibrationStrategy.OEM else CalibrationStrategy.DS1), maps = 14,
+    )
+
+    /** Stretches the load axis of an ignition row and writes it to the draft, once [maps] of its family are known. */
+    private fun stretch(
+        bytes: ByteArray, ds1: File, setup: CarSetup, maps: Int, first: File? = null, ds1InUse: Boolean = false,
+    ): Written {
+        val bin = File(tmp, "stock.bin").apply { writeBytes(bytes) }
+        val stock = xdf("stock.xdf", table(stockName, 0x200))
+        TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
+            val opened = fixture.openCar(
+                family = EcuPlatform.MED17, bin = bin, xdf = if (ds1InUse) ds1 else stock, openDraft = true,
+                setup = setup,
+            )
+            listOfNotNull(first, ds1.takeUnless { ds1InUse }).forEach {
+                fixture.controller.addDefinition(opened.car.id, CarDefinitions(xdf = it.absolutePath))
+            }
+            val state = fixture.awaitCalibrationState { state ->
+                val kfzw = state.tableDefinitions.firstOrNull { it.tableName == stockName }
+                kfzw != null && state.axisFamilies.on(kfzw.xAxis!!).let { it.maps.size + it.leftOut.size >= maps }
+            }
+            val car = requireNotNull(fixture.openCar)
+            val spec = requireNotNull(CarContext.forCar(car).module.workflow.range)
+            val axis = RangeAxes.find(spec, state.tableDefinitions, state.tables, state.axisFamilies)
+                .single { it.id == "ignition-load" }
+            val plan = RangeWritePlanner.plan(
+                listOf(axis),
+                mapOf(axis.id to mapOf(axis.storages.single().key to stretched.map { it.toDouble() })),
+                state,
+                fixture.binWriter,
+            )
+            assertNull(plan.refusal)
+            val draft = requireNotNull(opened.draft).binFile
+            val before = draft.readBytes()
+            assertIs<BinWriteOutcome.Success>(fixture.binWriter.writeBatchToDraft(plan.batch))
+            val family = state.axisFamilies.on(state.tableDefinitions.single { it.tableName == stockName }.xAxis!!)
+            return Written(family, before, draft.readBytes())
+        }
+    }
+
+    private fun Written.addresses() = family.maps.map { it.definition.zAxis.address }.sorted()
+
+    /** Every changed byte is in the axis or in one of [maps]. */
+    private fun Written.assertOnlyChanged(vararg maps: Int) {
+        val owned = listOf(0x100 until 0x110) + maps.map { it until it + 0x20 }
+        assertEquals(emptyList(), before.indices.filter { at -> before[at] != after[at] && owned.none { at in it } }.take(5))
+    }
+
+    @Test
+    fun `a car stored as OEM moves the maps in use and names the DS1 tables as left out`() {
+        val written = stretch(CalibrationStrategy.OEM, copies = false)
+
+        assertEquals(listOf(0x200), written.addresses())
+        assertEquals(1, written.family.mapCount)
+        assertTrue(written.family.leftOut.single().reason.contains("stock binary"), "${written.family.leftOut}")
+        assertEquals(stretched, written.after.values(0x100, 8))
+        assertEquals(ignitionAfter + ignitionAfter, written.after.values(0x200, 16))
+        assertContentEquals(written.before.copyOfRange(0x400, 0x420), written.after.copyOfRange(0x400, 0x420))
+        written.assertOnlyChanged(0x200)
+    }
+
+    @Test
+    fun `a car stored as DS1 with the DS1 definition in use re-spaces the DS1 tables too`() {
+        val written = stretch(CalibrationStrategy.DS1, copies = false, ds1InUse = true)
+
+        assertEquals(listOf(0x200, 0x400), written.addresses())
+        assertEquals(betweenAfter + betweenAfter, written.after.values(0x400, 16))
+        assertEquals(ignitionAfter + ignitionAfter, written.after.values(0x200, 16))
+        written.assertOnlyChanged(0x200, 0x400)
+    }
+
+    /** The DS1 tables come from the car's DS1 definition, whether the pages show them or not, and count once. */
+    @Test
+    fun `a DS1 BIN with the stock definition in use moves the DS1 tables, each once`() {
+        val written = stretch(ds1 = true)
+
+        assertEquals((listOf(0x200, 0x220, 0x240, 0x700) + switchTables).sorted(), written.addresses())
+        assertEquals(14, written.family.mapCount)
+        assertEquals(emptyList(), written.family.leftOut)
+        val listedBy = written.family.maps.associate { map ->
+            map.definition.zAxis.address to (map.source as? AxisMapSource.Definition)?.id
+        }
+        assertEquals(null, listedBy.getValue(0x200))
+        assertEquals(1, (switchTables + 0x700).map { assertNotNull(listedBy.getValue(it), "$listedBy") }.distinct().size)
+        for (table in switchTables) assertEquals(betweenAfter + betweenAfter, written.after.values(table, 16))
+        assertEquals(betweenAfter + betweenAfter, written.after.values(0x700, 16))
+        assertEquals(ignitionAfter + ignitionAfter, written.after.values(0x200, 16))
+        assertEquals(ignitionAfter + ignitionAfter, written.after.values(0x240, 16))
+        written.assertOnlyChanged(0x200, 0x220, 0x240, 0x700, *switchTables.toIntArray())
+    }
+
+    /** Its tables lie elsewhere, on the same axis: one over the slots of KFZW's copies, ten where the BIN is erased. */
+    @Test
+    fun `a DS1 definition for another DS1 file adds none of its tables and hides no copies`() {
+        val elsewhere = List(10) { 0x800 + 0x20 * it }
+        val bytes = bin(copies = true, switchTables.size).apply { elsewhere.forEach { fill(0xFF.toByte(), it, it + 0x20) } }
+        val other = xdf(
+            "other-ds1.xdf", table(stockName, 0x200), table(switchName(0), 0x220),
+            *Array(elsewhere.size) { table(switchName(it), elsewhere[it]) },
+        )
+        val written = stretch(bytes, ds1Definition(switchTables.size), CarSetup(), maps = 15, first = other)
+
+        assertEquals((listOf(0x200, 0x220, 0x240, 0x700) + switchTables).sorted(), written.addresses())
+        assertEquals(2, written.family.maps.count { it.source is AxisMapSource.FoundCopy })
+        assertEquals("its DS1 tables do not read as DS1 in this BIN", written.family.leftOut.single().reason)
+        assertEquals(betweenAfter + betweenAfter, written.after.values(0x220, 16))
+        assertEquals(ignitionAfter + ignitionAfter, written.after.values(0x240, 16))
+        written.assertOnlyChanged(0x200, 0x220, 0x240, 0x700, *switchTables.toIntArray())
+    }
+
+    @Test
+    fun `a stock BIN moves every stock map on the axis and leaves the DS1 tables alone`() {
+        val written = stretch(ds1 = false)
+
+        assertEquals(listOf(0x200, 0x220, 0x240, 0x700), written.addresses())
+        assertEquals(switchTables.size, written.family.leftOut.count { "stock binary" in it.reason }, "${written.family.leftOut}")
+        assertEquals(betweenAfter + betweenAfter, written.after.values(0x220, 16))
+        assertEquals(ignitionAfter + ignitionAfter, written.after.values(0x240, 16))
+        assertEquals(betweenAfter + betweenAfter, written.after.values(0x700, 16))
+        written.assertOnlyChanged(0x200, 0x220, 0x240, 0x700)
+    }
+
+    private fun assertRefused(fixture: TestCarFixture, vararg writes: Pair<TableDefinition, Map3d>) {
+        val refused = assertIs<BinWriteOutcome.Error>(fixture.binWriter.writeBatchToDraft(writes.toList()))
+        assertTrue("active definitions" in refused.message, refused.message)
+    }
+
+    /** 0x220 is on the axis too, but no definition lists it and it is no copy: no family has it. */
+    @Test
+    fun `a stock BIN takes an unlisted map only with a listed map whose axis family has it`() {
+        val bin = File(tmp, "stock.bin").apply { writeBytes(bin(copies = false, switchTables.size, ds1 = false)) }
+        val stock = xdf("stock.xdf", table(stockName, 0x200))
+        TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
+            val opened = fixture.openCar(family = EcuPlatform.MED17, bin = bin, xdf = stock, openDraft = true)
+            fixture.controller.addDefinition(opened.car.id, CarDefinitions(xdf = ds1Definition(switchTables.size).absolutePath))
+            val state = fixture.awaitCalibrationState { state ->
+                state.tableDefinitions.firstOrNull { it.tableName == stockName }
+                    ?.let { state.axisFamilies.on(it.xAxis!!).mapCount == 2 } == true
+            }
+            val outside = state.axisFamilies.on(state.tableDefinitions.single().xAxis!!).maps
+                .single { it.definition.tableName == nativeName }
+            val draft = requireNotNull(opened.draft).binFile
+
+            val (listed, values) = state.tables.single { it.first.tableName == stockName }
+            val stranger = outside.definition.copy(
+                tableName = "KFZW2", zAxis = outside.definition.zAxis.copy(address = 0x220),
+            )
+
+            assertRefused(fixture, outside.definition to outside.map)
+            assertRefused(fixture, stranger to outside.map)
+            assertRefused(fixture, listed to values, stranger to outside.map)
+
+            assertContentEquals(bin.readBytes(), draft.readBytes())
+        }
+    }
+
+    /** What goes with the axis is what the car shows, as the agent counts it. */
+    @Test
+    fun `a car stored as OEM with the DS1 definition in use counts only the maps it shows`() {
+        val bin = File(tmp, "stock.bin").apply { writeBytes(bin(copies = false)) }
+        TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
+            fixture.openCar(
+                family = EcuPlatform.MED17, bin = bin, xdf = ds1Definition(1), openDraft = true,
+                setup = CarSetup(calibrationStrategy = CalibrationStrategy.OEM),
+            )
+            val state = fixture.awaitCalibrationState { state ->
+                state.hiddenDs1Tables && state.tableDefinitions.any { it.tableName == stockName }
+            }
+
+            val family = state.axisFamilies.on(state.tableDefinitions.single { it.tableName == stockName }.xAxis!!)
+
+            assertEquals(listOf(0x200), family.maps.map { it.definition.zAxis.address })
+        }
+    }
+
+    @Test
+    fun `a car stored as OEM moves the found copies, which are stock maps`() {
+        val written = stretch(CalibrationStrategy.OEM, copies = true)
+
+        assertEquals(listOf(0x200, 0x220, 0x240), written.addresses())
+        assertEquals(betweenAfter + betweenAfter, written.after.values(0x220, 16))
+        assertEquals(ignitionAfter + ignitionAfter, written.after.values(0x240, 16))
+        written.assertOnlyChanged(0x200, 0x220, 0x240)
+    }
+
+    /** Nothing shows that the DS1 tables of another definition are this BIN's, and the write guard refuses them. */
+    @Test
+    fun `a car stored as DS1 names the DS1 tables of another definition as left out where the BIN does not tell`() {
+        val written = stretch(CalibrationStrategy.DS1, copies = true)
+
+        assertEquals(listOf(0x200, 0x220, 0x240), written.addresses())
+        assertEquals("its DS1 tables do not read as DS1 in this BIN", written.family.leftOut.single().reason)
+        written.assertOnlyChanged(0x200, 0x220, 0x240)
+    }
+
+    @Test
+    fun `a car stored as DS1 moves the found copies`() {
+        val written = stretch(CalibrationStrategy.DS1, copies = true, ds1InUse = true)
+
+        assertEquals(listOf(0x200, 0x220, 0x240, 0x400), written.addresses())
+        assertEquals(2, written.family.maps.count { it.source is AxisMapSource.FoundCopy })
+        assertEquals(betweenAfter + betweenAfter, written.after.values(0x220, 16))
+        assertEquals(ignitionAfter + ignitionAfter, written.after.values(0x240, 16))
+        written.assertOnlyChanged(0x200, 0x220, 0x240, 0x400)
+    }
+
+    /** A BIN that does not tell its platform follows the car's stored setting. */
+    @Test
+    fun `switching the stored setting on an open car rebuilds the axis families`() {
+        val binFile = File(tmp, "switch-ds1.bin").apply { writeBytes(bin(copies = false)) }
+        val ds1 = xdf("switch-ds1.xdf", table(stockName, 0x200), table(switchName(0), 0x400))
+        TestCarFixture.unconfined(File(tmp, "store-ds1-to-oem")).use { fixture ->
+            val opened = fixture.openCar(
+                family = EcuPlatform.MED17, bin = binFile, xdf = ds1, openDraft = true,
+                setup = CarSetup(calibrationStrategy = CalibrationStrategy.DS1),
+            )
+            val ds1State = fixture.awaitCalibrationState { state ->
+                state.tableDefinitions.any { it.tableName == switchName(0) }
+            }
+            val xAxis = ds1State.tableDefinitions.single { it.tableName == stockName }.xAxis!!
+            assertEquals(
+                listOf(0x200, 0x400),
+                ds1State.axisFamilies.on(xAxis).maps.map { it.definition.zAxis.address }.sorted(),
+            )
+
+            fixture.controller.setCalibrationStrategy(opened.car.id, CalibrationStrategy.OEM)
+            val oemState = fixture.awaitCalibrationState { state -> state.hiddenDs1Tables }
+            assertEquals(listOf(0x200), oemState.axisFamilies.on(xAxis).maps.map { it.definition.zAxis.address })
+        }
+
+        val copyBin = File(tmp, "switch-oem.bin").apply { writeBytes(bin(copies = true)) }
+        TestCarFixture.unconfined(File(tmp, "store-oem-to-ds1")).use { fixture ->
+            val opened = fixture.openCar(
+                family = EcuPlatform.MED17, bin = copyBin, xdf = ds1, openDraft = true,
+                setup = CarSetup(calibrationStrategy = CalibrationStrategy.OEM),
+            )
+            val oemState = fixture.awaitCalibrationState { state ->
+                state.hiddenDs1Tables && state.tableDefinitions.any { it.tableName == stockName }
+            }
+            val xAxis = oemState.tableDefinitions.single { it.tableName == stockName }.xAxis!!
+            assertEquals(
+                listOf(0x200, 0x220, 0x240),
+                oemState.axisFamilies.on(xAxis).maps.map { it.definition.zAxis.address }.sorted(),
+            )
+
+            fixture.controller.setCalibrationStrategy(opened.car.id, CalibrationStrategy.DS1)
+            val switched = fixture.awaitCalibrationState { !it.hiddenDs1Tables }
+            assertEquals(
+                listOf(0x200, 0x220, 0x240, 0x400),
+                switched.axisFamilies.on(xAxis).maps.map { it.definition.zAxis.address }.sorted(),
+            )
+
+            val car = requireNotNull(fixture.openCar)
+            val spec = requireNotNull(CarContext.forCar(car).module.workflow.range)
+            val axis = RangeAxes.find(spec, switched.tableDefinitions, switched.tables, switched.axisFamilies)
+                .single { it.id == "ignition-load" }
+            val plan = RangeWritePlanner.plan(
+                listOf(axis),
+                mapOf(axis.id to mapOf(axis.storages.single().key to stretched.map { it.toDouble() })),
+                switched,
+                fixture.binWriter,
+            )
+            assertNull(plan.refusal)
+            assertIs<BinWriteOutcome.Success>(fixture.binWriter.writeBatchToDraft(plan.batch))
+            val after = requireNotNull(opened.draft).binFile.readBytes()
+            assertEquals(ignitionAfter + ignitionAfter, after.values(0x200, 16))
+            assertEquals(betweenAfter + betweenAfter, after.values(0x220, 16))
+            assertEquals(ignitionAfter + ignitionAfter, after.values(0x240, 16))
+            assertEquals(betweenAfter + betweenAfter, after.values(0x400, 16))
+        }
+    }
+}
