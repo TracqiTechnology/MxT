@@ -264,7 +264,7 @@ After a recording the page offers to plot it, to start a new log, or to continue
 
 ### Tools
 
-The **Tools** rail item contains **Axis Rescaler** (move a pasted map onto new axes) and, on MED9, **A2L → XDF Generator** (an XDF from a MED9.1 A2L).
+The **Tools** rail item contains **Axis Rescaler** (move any map onto new axes and write a map of the car) and, on MED9, **A2L → XDF Generator** (an XDF from a MED9.1 A2L).
 
 ### Setup
 
@@ -932,15 +932,17 @@ The XDF is written for the MED9 MPC562: PowerPC Big-Endian, `BASEOFFSET = 0`. VA
 
 <img src="/documentation/images/tools/axis_rescaler.png" alt="Axis Rescaler in Tools" width="800">
 
-Rescale any map onto new axes, for example when a load axis has to reach further than the stock one. It works on pasted data and needs no BIN.
+Move any map onto new axes, for example when a load axis has to reach further than the stock one. A pasted or empty map needs no BIN.
 
 1. Open a car and choose **Tools → Axis Rescaler**
-2. Set the input **Rows** and **Cols**, then paste the map, or use **Paste Complete TSV Map** to paste a map with its axes in one go
-3. Set the output dimensions and edit or paste the output X and Y axes
-4. Choose the interpolation, **Bilinear (default)** or **Monotone cubic**, and click **Rescale**
-5. **Copy to Clipboard** copies the result with its axes
+2. Choose the source: **Map from this car** (the whole definition, searchable), **Paste map** (a map with its axes), or **Empty map** and its **Rows** and **Columns**. A map from the car is shown as the file holds it; the others can be typed over
+3. Set the new axes. They start as the source's own. A new row or column count runs that axis evenly between its ends, and **Torque & Timing load axis** puts the load axis of Torque & Timing on the X axis
+4. Choose what the map does past the old axis, **Hold the last value** (default) or **Follow the slope**, and between breakpoints, **Bilinear** (default) or **Monotone cubic**
+5. The result follows every change. **Copy** takes it with its axes
 
-Exact source intersections are copied unchanged. Cells outside the source range hold the nearest edge value by default, which is what the ECU itself used there. **Extrapolate linearly** extends them from the two outermost source breakpoints instead, bounded to the source map's value range unless **Cap to source min/max** is unchecked. Either way they are starting guesses, not calibrated values: review them before raising load or rpm.
+A value at an unchanged breakpoint is carried over exactly. Cells past the source range are dashed. **Follow the slope** continues the two outermost breakpoints, bounded to the source map's value range unless **Cap to source min/max** is unchecked. Either way those cells are starting guesses, not calibrated values: review them before raising load or rpm.
+
+**Writing a map from the car** keeps its size in the file: at another size it can only be copied out. An axis is one array in the file, so the write takes every map stored on an axis it moves, and the band names and counts them. It goes to the draft. On a DS1 car, switch tables the BIN cannot confirm are left as they are and counted on the band. KFMIOP, KFMIRL and, on ME7, KFZWOP and KFZWOP2 can be rescaled and copied here; they are written on Torque & Timing. Where a write re-spaces KFMIOP or KFMIRL but not the other, the band says so.
 
 </details>
 

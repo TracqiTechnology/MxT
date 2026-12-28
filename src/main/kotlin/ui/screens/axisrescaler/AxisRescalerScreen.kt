@@ -186,6 +186,7 @@ fun AxisRescalerScreen(
                     onMapPasted = ::paste,
                     testTagPrefix = "axis-input-map",
                     decimals = decimals,
+                    typed = rescaler::isTyped,
                 )
             }
 
@@ -449,9 +450,7 @@ private fun ResultPlate(
                 editable = false,
                 testTagPrefix = "axis-output-map",
                 decimals = decimals,
-                cellColorProvider = { row, column ->
-                    if (result.extrapolatedCells[row][column]) colors.chart[0].copy(alpha = 0.45f) else null
-                },
+                dashed = { row, column -> result.extrapolatedCells[row][column] },
             )
         }
     }

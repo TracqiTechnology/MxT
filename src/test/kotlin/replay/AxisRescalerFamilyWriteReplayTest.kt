@@ -1,0 +1,263 @@
+package replay
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
+import domain.model.me7.Me7Checksum
+import org.junit.jupiter.api.Tag
+import replay.ComposeInteractions.bandWriteButton
+import replay.ComposeInteractions.clickBandWrite
+import replay.ComposeInteractions.editCell
+import support.Me7RealWiringTestBase
+import support.runReplayUiTest
+import ui.navigation.MxTApp
+import ui.navigation.NavigationState
+import ui.navigation.ToolsTab
+import java.math.BigDecimal
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The Axis Rescaler writing a map of the car with its family, on the app's own wiring: ME7 551M,
+ * `8D0907551M-0002.bin` with `8D0907551M-20190711.xdf`. Which maps stand on an axis, and every address, scale and
+ * expected byte, come from the XDF and the BIN as [RawXdf] reads them, never from MxT's parser, writer or math.
+ *
+ * On the shared addresses: KFLDIMX has a load axis of its own at 0x12B26 and shares the engine-speed axis at 0x12AE2
+ * with KFLDRL; the 8-bit load axis of KFZW at 0x100FF carries KFZW, KFZW2, KFZWMS, KFDZK and KFSWKFZK; KFMDS stands
+ * on KFMIOP's axes, at 0x162E8 and 0x12B04, with KFZWOP and KFZWOP2.
+ */
+@OptIn(ExperimentalTestApi::class)
+@Tag("replay")
+class AxisRescalerFamilyWriteReplayTest : Me7RealWiringTestBase() {
+
+    private val xdf by lazy { RawXdf(xdfFile) }
+
+    private fun table(name: String, xAt: Int? = null) =
+        xdf.tables.first { it.name == name && (xAt == null || it.x?.address == xAt) }
+
+    private fun onRescaler(test: ComposeUiTest.() -> Unit) {
+        runReplayUiTest(size = Size(1440f, 2400f)) {
+            val navState = NavigationState().also { it.navigateToTools(ToolsTab.AXIS_RESCALER) }
+            setFixtureContent { MxTApp(navState) }
+            waitForIdle()
+            test()
+        }
+    }
+
+    private fun ComposeUiTest.pick(name: String) {
+        onNodeWithTag("axis-car-map").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithTag("map-picker-list").performScrollToNode(hasTestTag("map-picker-item-$name"))
+        onAllNodesWithTag("map-picker-item-$name").onFirst().performClick()
+        waitForIdle()
+        onNodeWithTag("map-picker-set").performClick()
+        waitForIdle()
+        waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithTag("axis-input-size").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun axisRaw(axis: RawXdf.Axis, bin: ByteArray, i: Int): Long =
+        if (axis.rows == 1) axis.raw(bin, 0, i) else axis.raw(bin, i, 0)
+
+    private fun elementBytes(axis: RawXdf.Axis, i: Int): IntRange {
+        val size = axis.bits / 8
+        return axis.address!! + i * size until axis.address!! + (i + 1) * size
+    }
+
+    private fun cellBytes(map: RawXdf.Axis, row: Int, column: Int): IntRange {
+        val size = map.bits / 8
+        val at = map.address!! + size * (row * map.cols + column)
+        return at until at + size
+    }
+
+    /** The second breakpoint of [axis] moved halfway to the third, on a whole raw count. */
+    private inner class Move(val axis: RawXdf.Axis, bin: ByteArray) {
+        val first = axisRaw(axis, bin, 1)
+        val second = axisRaw(axis, bin, 2)
+        val wanted = (first + second) / 2
+        val typed: String = BigDecimal(axis.value(wanted.toDouble()).toString()).stripTrailingZeros().toPlainString()
+        val share = (wanted - first).toDouble() / (second - first)
+
+        init {
+            assertTrue(wanted > first, "the two breakpoints at 0x${axis.address!!.toString(16)} leave no room")
+        }
+    }
+
+    /** What the ECU read at the new breakpoint: the straight line between the two it lay between, to one count. */
+    private fun assertBetween(what: String, from: Long, to: Long, share: Double, stored: Long) {
+        val expected = from + (to - from) * share
+        assertTrue(abs(stored - expected) <= 0.5 + 1e-6, "$what: expected $expected, stored $stored")
+    }
+
+    private fun assertLoadMoved(before: ByteArray, after: ByteArray, move: Move, maps: List<RawXdf.Table>) {
+        assertEquals(move.wanted, axisRaw(move.axis, after, 1), "the new breakpoint")
+        for (map in maps) for (row in 0 until map.z.rows) {
+            assertBetween(
+                "${map.name} row $row", map.z.raw(before, row, 1), map.z.raw(before, row, 2), move.share,
+                map.z.raw(after, row, 1),
+            )
+        }
+        assertOnlyChanged(
+            before, after,
+            listOf(elementBytes(move.axis, 1)) + maps.flatMap { map -> (0 until map.z.rows).map { cellBytes(map.z, it, 1) } },
+        )
+    }
+
+    private fun assertOnlyChanged(before: ByteArray, after: ByteArray, owned: List<IntRange>) {
+        assertEquals(before.size, after.size)
+        // The ME7 checksums follow every write, as in the other ME7 readback tests.
+        val allowed = owned + Me7Checksum.checksumByteRanges(after)
+        val stray = before.indices.filter { at -> before[at] != after[at] && allowed.none { at in it } }
+        assertEquals(emptyList(), stray.take(8).map { "0x" + it.toString(16) }, "bytes outside the batch changed")
+    }
+
+    private fun ComposeUiTest.bandSays(text: String) =
+        onAllNodes(hasText(text, substring = true) and hasAnyAncestor(hasTestTag("axis-write-band")), useUnmergedTree = true)
+            .fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.canWrite() =
+        onAllNodes(bandWriteButton("axis-write-band") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.write(before: ByteArray): ByteArray {
+        clickBandWrite("axis-write-band")
+        waitUntil(timeoutMillis = WAIT_MS) { !tempBinFile.readBytes().contentEquals(before) }
+        waitForIdle()
+        return tempBinFile.readBytes()
+    }
+
+    @Test
+    fun `an axis KFLDIMX has to itself takes KFLDIMX alone, and the car reads it back`() = onRescaler {
+        val before = tempBinFile.readBytes()
+        val map = table("KFLDIMX")
+        val move = Move(map.x!!, before)
+
+        pick("KFLDIMX")
+        editCell("axis-output-x_cell_0_1", move.typed)
+        waitUntil(timeoutMillis = WAIT_MS) { canWrite() }
+        assertTrue(bandSays("KFLDIMX axes"))
+        assertTrue(bandSays("axes and map"))
+
+        assertLoadMoved(before, write(before), move, listOf(map))
+
+        // The app reads the draft again; picking the map anew shows the breakpoint the file now has.
+        awaitParsedMap("KFLDIMX") { abs(it.xAxis[1] - move.axis.value(move.wanted.toDouble())) < 1e-6 }
+        pick("KFLDIMX")
+        onNodeWithTag("axis-input-x_cell_0_1").assertTextEquals(twoDecimals(move.axis.value(move.wanted.toDouble())))
+    }
+
+    @Test
+    fun `the engine-speed axis KFLDIMX shares takes KFLDRL with it`() = onRescaler {
+        val before = tempBinFile.readBytes()
+        val maps = listOf(table("KFLDIMX"), table("KFLDRL"))
+        val move = Move(maps.first().y!!, before)
+        assertEquals(maps.first().y!!.address, maps.last().y!!.address)
+
+        pick("KFLDIMX")
+        editCell("axis-output-y_cell_0_1", move.typed)
+        waitUntil(timeoutMillis = WAIT_MS) { canWrite() }
+        assertTrue(bandSays("KFLDRL"))
+        assertTrue(bandSays("axes and 2 maps"))
+        val after = write(before)
+
+        assertEquals(move.wanted, axisRaw(move.axis, after, 1))
+        for (map in maps) for (column in 0 until map.z.cols) {
+            assertBetween(
+                "${map.name} column $column", map.z.raw(before, 1, column), map.z.raw(before, 2, column), move.share,
+                map.z.raw(after, 1, column),
+            )
+        }
+        assertOnlyChanged(
+            before, after,
+            listOf(elementBytes(move.axis, 1)) + maps.flatMap { map -> (0 until map.z.cols).map { cellBytes(map.z, 1, it) } },
+        )
+    }
+
+    @Test
+    fun `the KFZW load axis takes every map on it`() = onRescaler {
+        val before = tempBinFile.readBytes()
+        val maps = listOf("KFZW", "KFZW2", "KFZWMS", "KFDZK", "KFSWKFZK").map { table(it, xAt = 0x100FF) }
+        assertEquals(maps.map { it.name }.sorted(), xdf.tables.filter { it.x?.address == 0x100FF }.map { it.name }.sorted())
+        val move = Move(maps.first().x!!, before)
+
+        pick("KFZW")
+        editCell("axis-output-x_cell_0_1", move.typed)
+        waitUntil(timeoutMillis = WAIT_MS) { canWrite() }
+        assertTrue(bandSays("axes and 5 maps"))
+
+        assertLoadMoved(before, write(before), move, maps)
+    }
+
+    @Test
+    fun `KFMDS takes KFMIOP with it, and the band says KFMIRL stays`() = onRescaler {
+        val before = tempBinFile.readBytes()
+        val maps = listOf("KFMDS", "KFMIOP", "KFZWOP", "KFZWOP2").map { table(it) }
+        val move = Move(maps.first().x!!, before)
+        assertEquals(listOf(0x162E8), maps.map { it.x!!.address }.distinct())
+
+        pick("KFMDS")
+        assertTrue(!bandSays("stays as it is"))
+        editCell("axis-output-x_cell_0_1", move.typed)
+        waitUntil(timeoutMillis = WAIT_MS) { canWrite() }
+        assertTrue(bandSays("KFMIOP moves, KFMIRL stays as it is"))
+        assertTrue(bandSays("axes and 4 maps"))
+
+        assertLoadMoved(before, write(before), move, maps)
+    }
+
+    @Test
+    fun `the torque maps are not written here, the band opens Torque & Timing`() = onRescaler {
+        val before = sha256(tempBinFile)
+        for (name in listOf("KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2")) {
+            pick(name)
+            waitUntil(timeoutMillis = WAIT_MS) { bandSays("Open Torque & Timing") }
+            assertTrue(!canWrite(), "$name has no write here")
+        }
+        onNode(hasText("Open Torque & Timing") and hasClickAction()).performClick()
+        waitForIdle()
+        waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithTag("torque-timing-page").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(before, sha256(tempBinFile))
+    }
+
+    @Test
+    fun `nothing is written with nothing moved, at another size, or with a breakpoint the file cannot hold`() =
+        onRescaler {
+            val before = sha256(tempBinFile)
+
+            pick("KFZW")
+            assertTrue(!canWrite(), "nothing has moved")
+
+            onNodeWithTag("axis-output-cols").performScrollTo().performTextReplacement("10")
+            waitForIdle()
+            waitUntil(timeoutMillis = WAIT_MS) { bandSays("KFZW is 16 × 12 in the file") }
+            assertTrue(!canWrite())
+
+            onNodeWithTag("axis-output-cols").performScrollTo().performTextReplacement("12")
+            waitForIdle()
+            // 300 % load is past the 191.25 % the 8-bit axis can hold.
+            editCell("axis-output-x_cell_0_11", "300")
+            waitUntil(timeoutMillis = WAIT_MS) { bandSays("191.25") }
+            assertTrue(!canWrite())
+
+            assertEquals(before, sha256(tempBinFile))
+        }
+
+    private fun twoDecimals(value: Double) = String.format(java.util.Locale.ROOT, "%.2f", value)
+
+    private companion object {
+        const val WAIT_MS = 120_000L
+    }
+}
