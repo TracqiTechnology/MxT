@@ -276,11 +276,17 @@ class OnCarCorrectionStatusReplayTest : ReplayTestBase() {
                     assertEquals(null, markUnderTag(dot))
 
                     onNodeWithTag("tool-logs-change").performClick()
-                    revisions.forEach { onNodeWithTag("change-logs-rev-check-$it").performClick() }
+                    revisions.forEach {
+                        // A fueling change holds back the first drive after it, which is ticked in its own row.
+                        val firstDrive = "change-logs-$it-still-adapting-check"
+                        onNodeWithTag(if (tagExists(firstDrive)) firstDrive else "change-logs-rev-check-$it").performClick()
+                    }
                     onNodeWithTag("change-logs-apply").performClick()
                     waitUntil("page write from Rev. $revisions ticked by hand", timeoutMillis = 30_000) {
                         isBandWriteEnabled(band)
                     }
+                    val picked = if (revisions.size == 1) "1 log from Rev. 0" else "2 logs · 2 revisions"
+                    assertEquals(picked, textUnderTag("tool-logs-label")?.take(picked.length))
                     waitUntil("the dot turns amber for Rev. $revisions ticked by hand", timeoutMillis = 30_000) {
                         history.scans.value[car.id]?.let { it.settled && it.stops[stop] == StepStatus.READY } == true &&
                             markUnderTag(dot) == "Ready to write"
