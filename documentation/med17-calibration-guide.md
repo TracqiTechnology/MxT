@@ -647,6 +647,8 @@ The band lists the maps included in the finishing write. Untick an optional map 
 
 **Tracking** shows requested and logged boost by rpm with the signed error. **PID gains** shows **KFLDRQ0**, **KFLDRQ1**, and **KFLDRQ2** where the file has those maps.
 
+Hand edits in the selected dynamic gain turn amber. The count above the table tracks that map's edits. **Reset** restores its suggestion, and typing after a write makes the changed gain available to write again.
+
 - On MED17, the boost controller scales the gains by gear and altitude factor maps (`F0 = KLLDRQ0GANG × KFLDRQ0H`, `F1 = KLLDRQ1GANG × KFLDRQ1H`, `F2 = KLLDRQ2GANG × KFLDRQ2H`, with `fho = pu_w / 1013 hPa`).
 - With a **0 % baseline** run, gear (`gangi`), ambient pressure (`pu_w`), and all six factor maps present, **KFLDRQ0** is `100 % / emax / F0` (using the largest `F0` across logged gears) and **KFLDRQ2** is capped at `0.6 × KFLDRQ0 × (F0 / F2)` (using the smallest `F0 / F2` across logged gears), `0` below 2500 rpm and outside 100–500 hPa of deviation; neither raises a cell above the file's value. **KFLDRQ1** keeps the log-based optimizer suggestion.
 - Without a 0 % baseline, or when gear, ambient pressure, or any factor map is missing, the existing **PidGainOptimizer** suggestions are kept for **KFLDRQ0**, **KFLDRQ1**, and **KFLDRQ2** (MxT never assumes factor = 1).

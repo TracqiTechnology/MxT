@@ -54,10 +54,10 @@ class TqColors(
     /** tq-ok / tq-ok-fill: success chip text and fill. */
     val ok: Color,
     val okFill: Color,
-    /** tq-warn / tq-warn-fill: warning chip ("Beta"), draft banner. */
+    /** tq-warn / tq-warn-fill: warning chip, draft banner. */
     val warn: Color,
     val warnFill: Color,
-    /** tq-bad / tq-bad-fill: error chip ("Alpha"). */
+    /** tq-bad / tq-bad-fill: error chip. */
     val bad: Color,
     val badFill: Color,
     /** tq-info / tq-info-fill: info chip. */
@@ -112,6 +112,24 @@ class TqColors(
     val bandShadow: Color,
     /** mxt-cell-changed: MapTable inset ring on cells a write would change. */
     val cellChanged: Color,
+    val textFaint: Color,
+    val hover: Color,
+    val chipFill: Color,
+    val badEdge: Color,
+    val signalTint: Color,
+    val signalEdge: Color,
+    val hitFill: Color,
+    val draftFill: Color,
+    val scrim: Color,
+    val dropEdge: Color,
+    val dropFill: Color,
+    val mapLo: Color,
+    val mapHi: Color,
+    val deltaUpMin: Color,
+    val deltaUp: Color,
+    val deltaDownMin: Color,
+    val deltaDown: Color,
+    val chartCurrent: Color,
 )
 
 private fun argb(hex: Long) = Color(hex)
@@ -171,6 +189,24 @@ val TqDarkColors = TqColors(
     bandEdge = rgba(0xFFFFFFFF, 0.13f),
     bandShadow = rgba(0xFF09090B, 0.78f),
     cellChanged = argb(0xFFF9B925),
+    textFaint = argb(0xFF6B6580),
+    hover = argb(0x08FFFFFF),
+    chipFill = argb(0x12FFFFFF),
+    badEdge = argb(0x66EF6157),
+    signalTint = argb(0x1AA98BFF),
+    signalEdge = argb(0x99A98BFF),
+    hitFill = argb(0x47A98BFF),
+    draftFill = argb(0x0DF9B925),
+    scrim = argb(0xB805040A),
+    dropEdge = argb(0x73A98BFF),
+    dropFill = argb(0x0DA98BFF),
+    mapLo = argb(0x0DA98BFF),
+    mapHi = argb(0x8CA98BFF),
+    deltaUpMin = argb(0x24F9B925),
+    deltaUp = argb(0x80F9B925),
+    deltaDownMin = argb(0x2452A8FF),
+    deltaDown = argb(0x8052A8FF),
+    chartCurrent = argb(0x99F7F3FF),
 )
 
 val TqLightColors = TqColors(
@@ -227,6 +263,24 @@ val TqLightColors = TqColors(
     bandEdge = rgba(0xFF15121D, 0.16f),
     bandShadow = rgba(0xFF15121D, 0.12f),
     cellChanged = argb(0xFFC98A00),
+    textFaint = argb(0xFF6B6580),
+    hover = rgba(0xFF15121D, 0.05f),
+    chipFill = rgba(0xFF15121D, 0.08f),
+    badEdge = rgba(0xFFA92A1F, 0.75f),
+    signalTint = rgba(0xFF5B30B5, 0.10f),
+    signalEdge = rgba(0xFF5B30B5, 0.72f),
+    hitFill = rgba(0xFF5B30B5, 0.20f),
+    draftFill = rgba(0xFFE8A80E, 0.12f),
+    scrim = rgba(0xFF15121D, 0.55f),
+    dropEdge = rgba(0xFF5B30B5, 0.68f),
+    dropFill = rgba(0xFF5B30B5, 0.07f),
+    mapLo = rgba(0xFFA98BFF, 0.05f),
+    mapHi = rgba(0xFFA98BFF, 0.39f),
+    deltaUpMin = rgba(0xFFC98A00, 0.14f),
+    deltaUp = rgba(0xFFC98A00, 0.50f),
+    deltaDownMin = rgba(0xFF1565C8, 0.14f),
+    deltaDown = rgba(0xFF1565C8, 0.40f),
+    chartCurrent = rgba(0xFF15121D, 0.62f),
 )
 
 /**
@@ -259,7 +313,7 @@ object TqFonts {
 /**
  * The ten TracQi type styles (design-system.md, "Type styles"), plus [monoNumbers]
  * (mono with tabular figures) for tables and tiles. Where the design gives a range the
- * middle is used: title-large 21, title-medium 17.5, body-medium 14, body-small 12.5.
+ * middle is used: body-medium 14. MxT's map, readout and row styles use the same bundled families.
  */
 @Immutable
 class TqTypography(
@@ -274,6 +328,14 @@ class TqTypography(
     val labelMedium: TextStyle,
     val labelSmall: TextStyle,
     val monoNumbers: TextStyle,
+    val value: TextStyle,
+    val titleCard: TextStyle,
+    val rowTitle: TextStyle,
+    val chip: TextStyle,
+    val dataSmall: TextStyle,
+    val dataLarge: TextStyle,
+    val readout: TextStyle,
+    val file: TextStyle,
 )
 
 internal fun tqTypography(): TqTypography = TqTypography(
@@ -284,10 +346,10 @@ internal fun tqTypography(): TqTypography = TqTypography(
         fontFamily = TqFonts.Display, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 30.8.sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = TqFonts.Display, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 25.2.sp,
+        fontFamily = TqFonts.Display, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 26.4.sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = TqFonts.Display, fontWeight = FontWeight.SemiBold, fontSize = 17.5.sp, lineHeight = 21.9.sp,
+        fontFamily = TqFonts.Display, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 22.5.sp,
     ),
     bodyLarge = TextStyle(
         fontFamily = TqFonts.Body, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.5.sp,
@@ -296,7 +358,7 @@ internal fun tqTypography(): TqTypography = TqTypography(
         fontFamily = TqFonts.Body, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.3.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = TqFonts.Body, fontWeight = FontWeight.Normal, fontSize = 12.5.sp, lineHeight = 17.5.sp,
+        fontFamily = TqFonts.Body, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 18.2.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = TqFonts.Mono, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, lineHeight = 12.5.sp,
@@ -313,4 +375,12 @@ internal fun tqTypography(): TqTypography = TqTypography(
         fontFamily = TqFonts.Mono, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp,
         fontFeatureSettings = "tnum",
     ),
+    value = TextStyle(fontFamily = TqFonts.Display, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 28.sp, fontFeatureSettings = "tnum"),
+    titleCard = TextStyle(fontFamily = TqFonts.Display, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 24.sp),
+    rowTitle = TextStyle(fontFamily = TqFonts.Body, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.2.sp),
+    chip = TextStyle(fontFamily = TqFonts.Mono, fontWeight = FontWeight.Bold, fontSize = 10.5.sp, lineHeight = 10.5.sp, letterSpacing = 1.2.sp),
+    dataSmall = TextStyle(fontFamily = TqFonts.Mono, fontWeight = FontWeight.Medium, fontSize = 11.5.sp, lineHeight = 15.sp, fontFeatureSettings = "tnum"),
+    dataLarge = TextStyle(fontFamily = TqFonts.Mono, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 19.8.sp, fontFeatureSettings = "tnum"),
+    readout = TextStyle(fontFamily = TqFonts.Mono, fontWeight = FontWeight.SemiBold, fontSize = 26.sp, lineHeight = 28.6.sp, fontFeatureSettings = "tnum"),
+    file = TextStyle(fontFamily = TqFonts.Mono, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 28.8.sp),
 )

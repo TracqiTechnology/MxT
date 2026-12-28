@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -26,6 +24,7 @@ import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqSegmented
+import ui.components.tq.TqSwitch
 import ui.theme.TqTheme
 import java.text.NumberFormat
 import java.util.Locale
@@ -87,14 +86,11 @@ fun RevLimitScreen() {
             second = if ("NMAXOG" in view.present && "NMAX" in view.present) { modifier ->
                 SettingsPlate("Launch control", modifier) {
                     SettingsRow("Launch control", if (plan.launchOn) "On" else "Off") {
-                        Switch(
+                        TqSwitch(
                             checked = plan.launchOn,
                             onCheckedChange = viewModel::launch,
-                            colors = SwitchDefaults.colors(
-                                checkedTrackColor = TqTheme.colors.violet,
-                                uncheckedTrackColor = TqTheme.colors.plate2,
-                            ),
                             modifier = Modifier.testTag("launch-switch"),
+                            changed = plan.launchOn != plan.file.launch,
                         )
                     }
                     if (plan.launchOn) {
