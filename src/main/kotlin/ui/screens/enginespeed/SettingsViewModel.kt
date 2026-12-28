@@ -104,9 +104,12 @@ internal abstract class SettingsViewModel<E : Any, V : Any>(
         replan()
     }
 
-    /** Makes the plan again after something beside the edits changed; the last write's outcome stays shown. */
+    /**
+     * Makes the plan again after something beside the edits changed. The last write's outcome stays shown, but a
+     * success goes once the new plan has something to write: it would read as if that were written too.
+     */
     protected fun replan() {
-        active?.let(::prepare)
+        active?.let { prepare(it, replanned = true) }
     }
 
     private suspend fun refresh(cal: CalibrationState, target: WriteTarget, commit: Long) {
@@ -162,7 +165,7 @@ internal abstract class SettingsViewModel<E : Any, V : Any>(
 
     private var lastSettings: SettingsSnapshot? = null
 
-    private fun prepare(snapshot: Snapshot) {
+    private fun prepare(snapshot: Snapshot, replanned: Boolean = false) {
         validation?.cancel()
         prepared = null
         val edits = _state.value.edits
@@ -198,7 +201,14 @@ internal abstract class SettingsViewModel<E : Any, V : Any>(
             if (active !== snapshot || _state.value.edits != edits) return@launch
             val writable = batch.isNotEmpty() && writeBin != null && reason == null
             if (writable) prepared = Write(snapshot, edits, batch)
-            _state.update { it.copy(changes = names, reason = reason, canWrite = writable) }
+            // Until the file is read again after a write, the plan still holds what that write wrote.
+            val newChanges = replanned && batch.isNotEmpty() && isCurrent(snapshot)
+            _state.update {
+                it.copy(
+                    changes = names, reason = reason, canWrite = writable,
+                    outcome = it.outcome.takeUnless { last -> newChanges && last == BinWriteOutcome.Success },
+                )
+            }
         }
     }
 
