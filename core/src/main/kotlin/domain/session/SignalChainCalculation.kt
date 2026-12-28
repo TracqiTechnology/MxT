@@ -35,6 +35,7 @@ fun analyzeSignalChain(
     parsed: ecu.api.EcuLogAdapter.ParsedOptimizerLogs,
     find: (CalibrationMapSlot) -> FlowTable?,
     writer: BinWriteGateway,
+    loggedMapSwitch: (List<File>, Boolean) -> String = { logs, hack5120 -> readLoggedMapSwitch(logs, module.platform, hack5120) },
 ): OptimizerCalculator.OptimizerResult? {
     val kfurl = KfurlSolver.selectKfurl(tables, find(CalibrationMapSlot.KFURL)).table
     val hack5120 = CalibrationPlatformService.effectiveHack5120(binaryPlatform, car = in5120 || parsed.normalizedFrom5120)
@@ -53,7 +54,7 @@ fun analyzeSignalChain(
     val kfmiop = find(CalibrationMapSlot.KFMIOP)
     val kfmirl = find(CalibrationMapSlot.KFMIRL)
     val targets = FileTargetLookup.of(module.platform, tables) { fileTables ->
-        val mapSwitch = mapSwitchOf(module, module.platform, files, fileTables, hack5120)
+        val mapSwitch = mapSwitchOf(module, fileTables) { loggedMapSwitch(files, hack5120) }
         EcuCalibrationSnapshot.fromMapList(
             mapList = fileTables,
             platform = module.platform,
@@ -95,17 +96,14 @@ fun analyzeSignalChain(
  * The DS1 slot the selected logs ran, as Simulate finds it and under its conditions; its own start, Gasoline 0, where
  * the file has no switched maps or the logs name no slot.
  */
-private fun mapSwitchOf(
-    module: EcuModule,
-    platform: EcuPlatform,
-    files: List<File>,
-    tables: List<Pair<TableDefinition, Map3d>>,
-    hack5120: Boolean,
-): String {
-    val start = "Gasoline 0"
-    if (!module.writeTargetPolicy.supportsMapSwitching || !module.mapCatalog.hasActiveMapSwitchCalibration(tables)) {
-        return start
-    }
+private fun mapSwitchOf(module: EcuModule, tables: List<Pair<TableDefinition, Map3d>>, logged: () -> String): String =
+    if (module.writeTargetPolicy.supportsMapSwitching && module.mapCatalog.hasActiveMapSwitchCalibration(tables)) logged()
+    else DS1_START_SLOT
+
+/** The DS1 slot [files] ran, or the start slot where they name none. Reads every file. */
+internal fun readLoggedMapSwitch(files: List<File>, platform: EcuPlatform, hack5120: Boolean): String {
     val samples = files.map { PlantLogLoader.loadFiles(listOf(it), platform, hack5120Fallback = hack5120) }
-    return if (samples.all { it.isEmpty() }) start else detectDs1MapSwitchLabel(samples, start)
+    return if (samples.all { it.isEmpty() }) DS1_START_SLOT else detectDs1MapSwitchLabel(samples, DS1_START_SLOT)
 }
+
+private const val DS1_START_SLOT = "Gasoline 0"

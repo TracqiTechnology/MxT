@@ -77,13 +77,20 @@ internal fun rangeProbe(spec: RangeSpec) = StepProbe(
     prepare = prepare@{ inputs ->
         val logs = inputs.logs("range")
         if (logs.pending || logs.logs.isEmpty()) return@prepare null
+        val calibration = inputs.calibration
+        val families = calibration.axisFamilies
+        val axes = RangeAxes.find(spec, calibration.definitionsInBin, inputs.tables, families)
+        // Every read of the BIN makes new families. What they hold on the axes this page writes is what counts here.
+        val onOwners = axes.flatMap { it.storages }.flatMap { storage ->
+            storage.owner.first.let { listOfNotNull(it.xAxis, it.yAxis) }.map(families::on)
+        }
         StepProposal(listOf(
             logs.logs.map(FlowLog::cacheKey), inputs.workspace.med17LogHeaders,
-            inputs.calibration.definitionsInBin, inputs.calibration.axisFamilies,
+            calibration.allTableDefinitions, calibration.definitionsInBin, calibration.binFile, calibration.platformPair,
+            inputs.car.setup.calibrationStrategy, inputs.car.definitions, inputs.car.definitionLibrary, axes, onOwners,
         )) {
             val peaks = readRangeLogPeaks(inputs.logReader, inputs.session.ecuModule, logs.logs.map { it.file })
             val writer = inputs.session.binWriter
-            val axes = RangeAxes.find(spec, inputs.calibration.definitionsInBin, inputs.tables, inputs.calibration.axisFamilies)
             val choices = mutableMapOf<String, Map<RangeStorageKey, List<Double>>>()
             for (axis in axes) {
                 val logged = (if (axis.spec.quantity == RangeQuantity.LOAD) peaks.load else peaks.rpm) ?: continue
@@ -96,7 +103,7 @@ internal fun rangeProbe(spec: RangeSpec) = StepProbe(
                 }.toMap()
             }
             val plan = withContext(inputs.session.dispatchers.io) {
-                RangeWritePlanner.plan(axes, choices, inputs.calibration, writer)
+                RangeWritePlanner.plan(axes, choices, calibration, writer)
             }
             plan.batch.takeIf { plan.refusal == null }
         }

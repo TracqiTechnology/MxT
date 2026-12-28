@@ -109,7 +109,7 @@ object RangeRow {
         requireStretchable(old, newTop, table)
         val plain = baseline(old, newTop, axis, table).getOrThrow()
         val ranked = maps.filter { it.kind in RANKED }
-        val plainHarm = harm(ranked, plain)
+        val plainHarm = harm(ranked, plain).orEmpty()
         val fallback = RangeProposal(plain, isBaseline = true, harm = plainHarm, baselineHarm = plainHarm)
         if (ranked.isEmpty()) return@runCatching fallback
 
@@ -118,7 +118,9 @@ object RangeRow {
         var bestScore = Double.POSITIVE_INFINITY
         var bestDistance = Double.POSITIVE_INFINITY
         for (row in candidates(old, newTop, axis)) {
-            val harm = harm(ranked, row)
+            // Harm only grows from map to map, so a row that is already worse than the best one needs no further maps.
+            val harm = harm(ranked, row) { soFar -> score(soFar, plainHarm).let { it != null && !(it > bestScore + NO_HARM) } }
+                ?: continue
             val score = score(harm, plainHarm) ?: continue
             val distance = row.indices.sumOf { abs(row[it] - plain[it]) }
             val better = when {
@@ -197,7 +199,12 @@ object RangeRow {
         return score
     }
 
-    private fun harm(maps: List<RangeMapOnAxis>, row: List<Double>): Map<RangeMapKind, Double> {
+    /** The worst change per kind of map, or null as soon as [goOn] turns down what the maps so far add up to. */
+    private fun harm(
+        maps: List<RangeMapOnAxis>,
+        row: List<Double>,
+        goOn: (Map<RangeMapKind, Double>) -> Boolean = { true },
+    ): Map<RangeMapKind, Double>? {
         val worst = LinkedHashMap<RangeMapKind, Double>()
         val axis = row.toTypedArray()
         for (entry in maps) {
@@ -209,6 +216,7 @@ object RangeRow {
                 harm = max(harm, if (entry.kind == RangeMapKind.FUEL_MASS) abs(delta) else delta)
             }
             worst[entry.kind] = harm
+            if (!goOn(worst)) return null
         }
         return worst
     }
