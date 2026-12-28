@@ -3,6 +3,8 @@ package ui.screens.a2lecu
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextReplacement
 import data.parser.xdf.TableDefinition
@@ -15,6 +17,7 @@ import replay.ReplayHarness
 import replay.ReplayTestBase
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.textUnderTag
+import support.OldStyleA2l
 import ui.screens.logger.SubPageCar
 import ui.screens.logger.SubPageCar.awaitTag
 import ui.screens.logger.SubPageCar.fieldText
@@ -130,6 +133,27 @@ class A2lToEcuPageTest : ReplayTestBase() {
             waitUntil(timeoutMillis = 30_000) { textsUnderTag("a2l-ecu-source").firstOrNull() == "other.a2l" }
             waitForIdle()
             assertEquals(2, tools.parses)
+        }
+    }
+
+    @Test
+    fun `an A2L whose addresses MxT cannot read says so, and one with IF_DATA lines lists them`() {
+        val blocks = File(temp, "blocks.a2l").apply { writeText(OldStyleA2l.noReadableAddress) }
+        val lines = File(temp, "lines.a2l").apply { writeText(OldStyleA2l.lineForm) }
+        // The app's own parser, not a fake.
+        SubPageCar.run(module {}, FakeFileChooser(openAnswers = listOf(lines)), a2l = blocks) { _ ->
+            press("logger-edit-signals")
+            press("logger-ecu-from-a2l")
+            awaitTag("a2l-ecu-error", "No addresses MxT can read")
+            assertTrue(!tagExists("a2l-ecu-empty") && !tagExists("a2l-ecu-parsed"))
+            onNodeWithTag("a2l-ecu-save").assertIsNotEnabled()
+
+            press("a2l-ecu-source")
+            press("a2l-ecu-source-choose")
+            awaitTag("a2l-ecu-parsed", "1 COMPU_METHODs · 1 MEASUREMENTs")
+            assertEquals(listOf("ext_word", "", "0x381234", "2"), textsUnderTag("a2l-ecu-row-ext_word").take(4))
+            assertTrue(!tagExists("a2l-ecu-error"))
+            onNodeWithTag("a2l-ecu-save").assertIsEnabled()
         }
     }
 

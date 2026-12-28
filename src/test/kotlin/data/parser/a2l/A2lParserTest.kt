@@ -11,6 +11,57 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/**
+ * A hand-written A2L in the style from before ASAP2 1.3, with invented names and addresses: no
+ * ECU_ADDRESS, and interface data as plain `IF_DATA <interface> <address> <memory>` lines.
+ * `both_forms` also has an ECU_ADDRESS. The last five have nothing that is an address.
+ */
+internal val OLD_STYLE_A2L = """
+    /begin COMPU_METHOD CM_raw "raw counts" RAT_FUNC "%5.0" "-" COEFFS 0 1 0 0 0 1
+    /end COMPU_METHOD
+
+    /begin MEASUREMENT ext_byte "external RAM" UBYTE CM_raw 0 0 0 255
+        IF_DATA DIM_X 0x381234 EXTERN WORD
+        IF_DATA MCMESS
+            0x381234
+            EXTERN
+    /end MEASUREMENT
+
+    /begin MEASUREMENT int_word "internal RAM" SWORD CM_raw 0 0 -32768 32767
+        IF_DATA DIM_X 0xF2A6 INTERN BYTE
+    /end MEASUREMENT
+
+    /begin MEASUREMENT mcmess_only "one line" UWORD CM_raw 0 0 0 65535
+        IF_DATA MCMESS 0x382468 EXTERN
+    /end MEASUREMENT
+
+    /begin MEASUREMENT both_forms "two addresses" UBYTE CM_raw 0 0 0 255
+        ECU_ADDRESS 0x381000
+        IF_DATA DIM_X 0x382000 EXTERN WORD
+    /end MEASUREMENT
+
+    /begin MEASUREMENT block_keyword "protocol blob" UBYTE CM_raw 0 0 0 255
+        /begin IF_DATA ASAP1B_ADDRESS KP_BLOB 0x381300 /end IF_DATA
+    /end MEASUREMENT
+
+    /begin MEASUREMENT block_same_name "block with an interface MxT reads as a line" UBYTE CM_raw 0 0 0 255
+        /begin IF_DATA DIM_X 0x381400 EXTERN /end IF_DATA
+    /end MEASUREMENT
+
+    /begin MEASUREMENT lines_disagree "two different lines" UBYTE CM_raw 0 0 0 255
+        IF_DATA DIM_X 0x381500 EXTERN WORD
+        IF_DATA MCMESS 0x381502 EXTERN
+    /end MEASUREMENT
+
+    /begin MEASUREMENT other_interface "unknown interface" UBYTE CM_raw 0 0 0 255
+        IF_DATA OTHER 0x381600 EXTERN
+    /end MEASUREMENT
+
+    /begin MEASUREMENT no_memory_word "number without its memory" UBYTE CM_raw 0 0 0 255
+        IF_DATA DIM_X 0x381700 WORD
+    /end MEASUREMENT
+""".trimIndent()
+
 class A2lParserTest {
     @kotlin.test.Test
     fun `WinOLS binary mislabeled as A2L reports its actual format`() {
@@ -91,6 +142,42 @@ class A2lParserTest {
     fun `skip measurements without ECU_ADDRESS`() {
         val result = A2lParser.parse(SYNTHETIC_A2L)
         assertFalse(result.measurements.any { it.name == "no_addr" })
+    }
+
+    private fun oldStyleEntries(): Map<String, EcuEntry> {
+        val result = A2lParser.parse(OLD_STYLE_A2L)
+        return A2lParser.buildEcuEntries(result.measurements, result.compuMethods).associateBy { it.name }
+    }
+
+    @Test
+    fun `an IF_DATA line gives the address and the data type gives the size`() {
+        val entries = oldStyleEntries()
+
+        // UBYTE, although the DIM_X line says WORD.
+        val external = entries.getValue("ext_byte")
+        assertEquals(0x381234, external.address.toInt())
+        assertEquals(1, external.size)
+        assertEquals(0, external.signed)
+        // SWORD, although the DIM_X line says BYTE.
+        val internal = entries.getValue("int_word")
+        assertEquals(0xF2A6, internal.address.toInt())
+        assertEquals(2, internal.size)
+        assertEquals(1, internal.signed)
+
+        assertEquals(0x382468, entries.getValue("mcmess_only").address.toInt())
+    }
+
+    @Test
+    fun `ECU_ADDRESS wins over an IF_DATA line`() {
+        assertEquals(0x381000, oldStyleEntries().getValue("both_forms").address.toInt())
+    }
+
+    @Test
+    fun `IF_DATA that is not an address line MxT knows gives no variable`() {
+        val names = A2lParser.parse(OLD_STYLE_A2L).measurements.map { it.name }
+        for (name in listOf("block_keyword", "block_same_name", "lines_disagree", "other_interface", "no_memory_word")) {
+            assertFalse(name in names, "$name has no address MxT can read")
+        }
     }
 
     @Test
@@ -414,8 +501,7 @@ class DefaultEcuFileGeneratorTest {
         val outputName: String,
         val partNumber: String,
         val swNumber: String,
-        val engineId: String,
-        val hasEcuAddresses: Boolean = true
+        val engineId: String
     )
 
     companion object {
@@ -439,8 +525,7 @@ class DefaultEcuFileGeneratorTest {
                 outputName = "ME7_06A906012C",
                 partNumber = "06A906012C",
                 swNumber = "0002",
-                engineId = "1.8L R4 20VT (Bora)",
-                hasEcuAddresses = false
+                engineId = "1.8L R4 20VT (Bora)"
             ),
             A2lSource(
                 path = "technical/vag/a2l/med9/8J0907404D_0020.A2L",
@@ -464,17 +549,8 @@ class DefaultEcuFileGeneratorTest {
         for (source in SOURCES) {
             val a2lFile = PrivateTestData.file(source.path)
             val result = A2lParser.parse(a2lFile)
-            val ecuEntries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
-            if (!source.hasEcuAddresses) {
-                val text = a2lFile.readText(Charsets.ISO_8859_1)
-                assertTrue(Regex("""/begin\s+MEASUREMENT\b""").containsMatchIn(text),
-                    "${a2lFile.name}: expected measurement blocks")
-                assertFalse(Regex("""\bECU_ADDRESS\b""").containsMatchIn(text),
-                    "${a2lFile.name}: expected measurements without ECU_ADDRESS")
-                assertTrue(ecuEntries.isEmpty(), "${a2lFile.name}: expected no ECU entries")
-                continue
-            }
-            val entries = ecuEntries.filter { it.address > 0 }
+            val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
+                .filter { it.address > 0 }
             assertTrue(entries.isNotEmpty(), "${a2lFile.name}: expected mapped ECU entries")
 
             // Write .ecu file
@@ -540,13 +616,41 @@ class DefaultEcuFileGeneratorTest {
     }
 
     @Test
+    fun `the Bora file's variables are at the addresses of its IF_DATA lines`() {
+        val file = PrivateTestData.file("technical/vag/a2l/me7/06A906012C_0002.A2L")
+        // Read the file without MxT's parser: the number after `IF_DATA DIM_X`, and the data type.
+        val text = file.readText(Charsets.ISO_8859_1).replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), " ")
+        val methods = Regex("""/begin\s+COMPU_METHOD\s+(\S+)""").findAll(text).map { it.groupValues[1] }.toSet()
+        val block = Regex(
+            """/begin\s+MEASUREMENT\s+(\S+)\s+"(?:[^"]|"")*+"\s+(\S+)\s+(\S+)(.*?)/end\s+MEASUREMENT""",
+            RegexOption.DOT_MATCHES_ALL
+        )
+        val expected = block.findAll(text).mapNotNull { match ->
+            val (name, type, method, body) = match.destructured
+            val address = Regex("""IF_DATA\s+DIM_X\s+0x([0-9A-Fa-f]+)""").find(body)?.groupValues?.get(1)
+            if (address == null || method !in methods || type !in setOf("UBYTE", "SBYTE", "UWORD", "SWORD")) null
+            else name to address.toLong(16)
+        }.toMap()
+        assertTrue(expected.isNotEmpty(), "the file has IF_DATA measurements")
+
+        val result = A2lParser.parse(file)
+        val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
+
+        assertEquals(expected.size, entries.size)
+        val wrong = entries.count { it.address.toLong() != expected[it.name] }
+        assertEquals(0, wrong, "entries away from their IF_DATA address")
+        // ME7's C167: internal RAM and registers, or the external RAM page.
+        val outside = entries.count { it.address.toLong() !in 0xE000L..0xFFFFL && it.address.toLong() !in 0x380000L..0x383FFFL }
+        assertEquals(0, outside, "entries outside the C167's RAM")
+    }
+
+    @Test
     fun `all generated ecu files have finite conversion factors`() {
         for (source in SOURCES) {
             val result = A2lParser.parse(PrivateTestData.file(source.path))
             val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
                 .filter { it.address > 0 }
 
-            // The generation test checks why the Bora file has no conversions to validate.
             for (e in entries) {
                 assertTrue(e.factor.isFinite(),
                     "${source.outputName}: entry '${e.name}' has non-finite factor ${e.factor}")
