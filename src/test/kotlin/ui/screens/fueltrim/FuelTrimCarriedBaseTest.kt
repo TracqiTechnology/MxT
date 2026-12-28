@@ -109,8 +109,8 @@ class FuelTrimCarriedBaseTest {
             assertNull(state.baseProblem)
             val grid = state.gridData!!
             assertContentEquals(arrayOf(20.0, 50.0, 80.0), grid.load)
-            // Halfway between 40 % and 60 %, and past the last breakpoint the last factor.
-            grid.parent.forEach { assertContentEquals(arrayOf(100.0, 130.0, 140.0), it) }
+            // Halfway between 40 % and 60 %; past the old top the last two go on: 140 + (140 - 120) / (60 - 40) * (80 - 60) = 160.
+            grid.parent.forEach { assertContentEquals(arrayOf(100.0, 130.0, 160.0), it) }
             assertContentEquals(doubleArrayOf(20.0, 50.0, 80.0), state.diagnosticResult!!.loadBins)
         }
 

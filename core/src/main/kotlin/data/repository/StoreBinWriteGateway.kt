@@ -13,6 +13,7 @@ import data.writer.BinWriter
 import domain.math.map.Map3d
 import domain.model.me7.Me7Checksum
 import domain.model.med17.Med17Checksum
+import domain.model.sharedaxis.AxisFamilies
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +38,7 @@ fun createStoreBinWriteGateway(
     activeCar: () -> Car? = { null },
     knownDefinitionsProvider: () -> List<TableDefinition> = { emptyList() },
     isReadingFirstDraft: (Draft) -> Boolean = { false },
+    axisFamilies: () -> AxisFamilies = { AxisFamilies.NONE },
 ): BinWriteGateway =
     FileBinWriteGateway(
         writeTargetFlow = draftService.writeTarget,
@@ -49,6 +51,7 @@ fun createStoreBinWriteGateway(
         withDraftLock = { write -> draftService.withDraftWriteLock(write) },
         firstDraftWrite = { draftService.lastFirstDraftWrite },
         isReadingFirstDraft = isReadingFirstDraft,
+        axisFamilies = axisFamilies,
     )
 
 /**

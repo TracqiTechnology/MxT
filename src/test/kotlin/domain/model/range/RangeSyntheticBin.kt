@@ -92,8 +92,9 @@ class RangeSyntheticBin {
             id: String,
             anchorAxis: RangeAnchorAxis,
             vararg anchors: String,
+            quantity: RangeQuantity = RangeQuantity.LOAD,
         ) = RangeAxisSpec(
-            id = id, label = id, quantity = RangeQuantity.LOAD, unit = "%", anchorAxis = anchorAxis,
+            id = id, label = id, quantity = quantity, unit = "%", anchorAxis = anchorAxis,
             anchors = { tables -> anchors.mapNotNull { name -> tables.firstOrNull { it.first.tableName == name } } },
             missingMapName = anchors.firstOrNull() ?: id, previewTitle = id,
         )

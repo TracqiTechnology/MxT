@@ -109,9 +109,13 @@ class FuelTrimStretchedAxisTest {
         return List(axis.indexCount) { raw(bytes, axis, it) * factor }
     }
 
-    private fun place(axis: List<Double>, value: Double): Pair<Int, Double> {
+    private fun place(axis: List<Double>, value: Double, pastTop: Boolean = false): Pair<Int, Double> {
         if (value <= axis.first()) return 0 to 0.0
-        if (value >= axis.last()) return axis.size - 2 to 1.0
+        if (value >= axis.last()) {
+            // Past the old top along load a map follows its last two breakpoints; along rpm the last value holds.
+            val step = axis.last() - axis[axis.size - 2]
+            return axis.size - 2 to if (pastTop) 1.0 + (value - axis.last()) / step else 1.0
+        }
         val at = (1 until axis.size).first { axis[it] >= value } - 1
         return at to (value - axis[at]) / (axis[at + 1] - axis[at])
     }
@@ -264,7 +268,7 @@ class FuelTrimStretchedAxisTest {
     /** The logged revision's [table] at the new breakpoint, rounded as Range stores it, in counts. */
     private fun Car.carried(table: TableDefinition, after: ByteArray, row: Int, column: Int): Int {
         val (r, v) = place(axis(stock, table.yAxis!!), axis(after, table.yAxis!!)[row])
-        val (c, u) = place(axis(stock, table.xAxis!!), axis(after, table.xAxis!!)[column])
+        val (c, u) = place(axis(stock, table.xAxis!!), axis(after, table.xAxis!!)[column], pastTop = true)
         fun at(y: Int, x: Int) = raw(stock, table.zAxis, y * table.zAxis.columnCount + x).toDouble()
         val low = at(r, c) * (1 - u) + at(r, c + 1) * u
         val high = at(r + 1, c) * (1 - u) + at(r + 1, c + 1) * u
