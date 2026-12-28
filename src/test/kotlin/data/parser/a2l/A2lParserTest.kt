@@ -1,10 +1,15 @@
 package data.parser.a2l
 
+import data.logger.uds.reconstructIsoTpMessages
 import data.writer.EcuWriter
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.*
-import org.junit.jupiter.api.condition.EnabledIf
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import support.PrivateTestData
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 class A2lParserTest {
     @kotlin.test.Test
@@ -190,40 +195,24 @@ class A2lParserTest {
         assertTrue(tmotCm.unit.contains("C"), "Unit should contain 'C', got: ${tmotCm.unit}")
     }
 
-    // Real A2L file tests — conditional on fixture availability
+    // Real A2L file tests
     companion object {
-        private val DAMOS_A2L = File("/tmp/med9_damos/Golf V 2.0 GTI TFSI 0261S02469 387445 Damos.A2L")
-        private val ME7_JETTA_A2L = File("technical/vag/a2l/me7/06A906012AE_0901.A2L")
-        private val ME7_TOURAN_A2L = File("technical/vag/a2l/me7/06A906032TE_0040.A2L")
-        private val ME7_BORA_A2L = File("technical/vag/a2l/me7/06A906012C_0002.A2L")
-        private val MED17_RS3_A2L = File("technical/vag/a2l/med17/D17162A01C000_MY17I0.a2l")
-        private val MED9_TTRS_A2L = File("technical/vag/a2l/med9/8J0907404D_0020.A2L")
-
-        @JvmStatic
-        fun damosAvailable(): Boolean = DAMOS_A2L.exists()
-        @JvmStatic
-        fun me7JettaAvailable(): Boolean = ME7_JETTA_A2L.exists()
-        @JvmStatic
-        fun me7TouranAvailable(): Boolean = ME7_TOURAN_A2L.exists()
-        @JvmStatic
-        fun me7BoraAvailable(): Boolean = ME7_BORA_A2L.exists()
-        @JvmStatic
-        fun med17Rs3Available(): Boolean = MED17_RS3_A2L.exists()
-        @JvmStatic
-        fun med9TtrsAvailable(): Boolean = MED9_TTRS_A2L.exists()
+        private const val DAMOS_A2L = "example/med9/a2l/D915A_N43J050.A2L"
+        private const val ME7_JETTA_A2L = "technical/vag/a2l/me7/06A906012AE_0901.A2L"
+        private const val ME7_TOURAN_A2L = "technical/vag/a2l/me7/06A906032TE_0040.A2L"
+        private const val MED17_RS3_A2L = "technical/vag/a2l/med17/D17162A01C000_MY17I0.a2l"
+        private const val MED9_TTRS_A2L = "technical/vag/a2l/med9/8J0907404D_0020.A2L"
     }
 
     @Test
-    @EnabledIf("damosAvailable")
     fun `parse real MED9 DAMOS - COMPU_METHODs`() {
-        val result = A2lParser.parse(DAMOS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(DAMOS_A2L))
         assertTrue(result.compuMethods.size > 500, "Expected 500+ COMPU_METHODs, got ${result.compuMethods.size}")
     }
 
     @Test
-    @EnabledIf("damosAvailable")
     fun `parse real MED9 DAMOS - MEASUREMENTs`() {
-        val result = A2lParser.parse(DAMOS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(DAMOS_A2L))
         assertTrue(result.measurements.size > 14000, "Expected 14000+ measurements, got ${result.measurements.size}")
 
         // Verify key signals exist
@@ -238,9 +227,8 @@ class A2lParserTest {
     }
 
     @Test
-    @EnabledIf("damosAvailable")
     fun `real DAMOS generates 14K+ ECU entries`() {
-        val result = A2lParser.parse(DAMOS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(DAMOS_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
         assertTrue(entries.size > 14000, "Expected 14000+ entries, got ${entries.size}")
 
@@ -252,9 +240,8 @@ class A2lParserTest {
     }
 
     @Test
-    @EnabledIf("damosAvailable")
     fun `real DAMOS nmot_w has correct conversion`() {
-        val result = A2lParser.parse(DAMOS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(DAMOS_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
         val nmot = entries.first { it.name == "nmot_w" }
         assertEquals("EngineSpeed", nmot.alias)
@@ -266,17 +253,17 @@ class A2lParserTest {
     // ---- ME7.5 Jetta 1.8T A2L (VAG archive) ----
 
     @Test
-    @EnabledIf("me7JettaAvailable")
+    @Tag("private-a2l")
     fun `ME7 Jetta A2L parses without error`() {
-        val result = A2lParser.parse(ME7_JETTA_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(ME7_JETTA_A2L))
         assertTrue(result.compuMethods.isNotEmpty(), "Should have COMPU_METHODs")
         assertTrue(result.measurements.isNotEmpty(), "Should have MEASUREMENTs")
     }
 
     @Test
-    @EnabledIf("me7JettaAvailable")
+    @Tag("private-a2l")
     fun `ME7 Jetta A2L has expected entry counts`() {
-        val result = A2lParser.parse(ME7_JETTA_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(ME7_JETTA_A2L))
         assertTrue(result.compuMethods.size > 100,
             "Expected 100+ COMPU_METHODs, got ${result.compuMethods.size}")
         assertTrue(result.measurements.size > 2000,
@@ -284,9 +271,9 @@ class A2lParserTest {
     }
 
     @Test
-    @EnabledIf("me7JettaAvailable")
+    @Tag("private-a2l")
     fun `ME7 Jetta A2L contains key ME7 calibration signals`() {
-        val result = A2lParser.parse(ME7_JETTA_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(ME7_JETTA_A2L))
         val names = result.measurements.map { it.name }.toSet()
         val cmNames = result.compuMethods.keys
 
@@ -304,9 +291,9 @@ class A2lParserTest {
     }
 
     @Test
-    @EnabledIf("me7JettaAvailable")
+    @Tag("private-a2l")
     fun `ME7 Jetta A2L generates valid ECU entries`() {
-        val result = A2lParser.parse(ME7_JETTA_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(ME7_JETTA_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
         assertTrue(entries.size > 1000, "Expected 1000+ ECU entries, got ${entries.size}")
 
@@ -328,9 +315,9 @@ class A2lParserTest {
     // ---- ME7.5 Touran 1.8T A2L (cross-validation) ----
 
     @Test
-    @EnabledIf("me7TouranAvailable")
+    @Tag("private-a2l")
     fun `ME7 Touran A2L parses and cross-validates with Jetta`() {
-        val touran = A2lParser.parse(ME7_TOURAN_A2L)
+        val touran = A2lParser.parse(PrivateTestData.file(ME7_TOURAN_A2L))
         assertTrue(touran.compuMethods.size > 100,
             "Touran should have 100+ COMPU_METHODs, got ${touran.compuMethods.size}")
         assertTrue(touran.measurements.size > 2000,
@@ -346,17 +333,17 @@ class A2lParserTest {
     // ---- MED17.1.62 RS3 2.5T A2L ----
 
     @Test
-    @EnabledIf("med17Rs3Available")
+    @Tag("private-a2l")
     fun `MED17 RS3 A2L parses without error`() {
-        val result = A2lParser.parse(MED17_RS3_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED17_RS3_A2L))
         assertTrue(result.compuMethods.isNotEmpty(), "Should have COMPU_METHODs")
         assertTrue(result.measurements.isNotEmpty(), "Should have MEASUREMENTs")
     }
 
     @Test
-    @EnabledIf("med17Rs3Available")
+    @Tag("private-a2l")
     fun `MED17 RS3 A2L has large entry counts`() {
-        val result = A2lParser.parse(MED17_RS3_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED17_RS3_A2L))
         assertTrue(result.compuMethods.size > 300,
             "Expected 300+ COMPU_METHODs for MED17, got ${result.compuMethods.size}")
         assertTrue(result.measurements.size > 5000,
@@ -364,9 +351,9 @@ class A2lParserTest {
     }
 
     @Test
-    @EnabledIf("med17Rs3Available")
+    @Tag("private-a2l")
     fun `MED17 RS3 A2L generates valid ECU entries`() {
-        val result = A2lParser.parse(MED17_RS3_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED17_RS3_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
         assertTrue(entries.size > 3000, "Expected 3000+ ECU entries, got ${entries.size}")
 
@@ -379,17 +366,17 @@ class A2lParserTest {
     // ---- MED9.1.2 TT RS 2.5T A2L ----
 
     @Test
-    @EnabledIf("med9TtrsAvailable")
+    @Tag("private-a2l")
     fun `MED9 TTRS A2L parses without error`() {
-        val result = A2lParser.parse(MED9_TTRS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED9_TTRS_A2L))
         assertTrue(result.compuMethods.isNotEmpty(), "Should have COMPU_METHODs")
         assertTrue(result.measurements.isNotEmpty(), "Should have MEASUREMENTs")
     }
 
     @Test
-    @EnabledIf("med9TtrsAvailable")
+    @Tag("private-a2l")
     fun `MED9 TTRS A2L has expected entry counts`() {
-        val result = A2lParser.parse(MED9_TTRS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED9_TTRS_A2L))
         assertTrue(result.compuMethods.size > 200,
             "Expected 200+ COMPU_METHODs for MED9, got ${result.compuMethods.size}")
         assertTrue(result.measurements.size > 5000,
@@ -397,9 +384,9 @@ class A2lParserTest {
     }
 
     @Test
-    @EnabledIf("med9TtrsAvailable")
+    @Tag("private-a2l")
     fun `MED9 TTRS A2L generates valid ECU entries`() {
-        val result = A2lParser.parse(MED9_TTRS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED9_TTRS_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
         assertTrue(entries.size > 3000, "Expected 3000+ ECU entries, got ${entries.size}")
 
@@ -412,95 +399,83 @@ class A2lParserTest {
 }
 
 /**
- * Generate default .ecu + .cfg files from all available A2L fixtures.
- * Produces files in the `example/` directories alongside existing BIN/XDF files.
+ * Generate default .ecu + .cfg files from the private A2L fixtures in a temporary directory.
  *
  * Each A2L generates:
  *   - {name}.ecu         — Full measurement file for ME7Logger / native logging
  *   - {name}_basic.cfg   — 17 essential tuning variables
  *   - {name}_ldrpid.cfg  — 13 boost/LDRPID variables
  */
+@Tag("private-a2l")
 class DefaultEcuFileGeneratorTest {
 
     data class A2lSource(
-        val a2lFile: File,
-        val outputDir: String,
+        val path: String,
         val outputName: String,
         val partNumber: String,
         val swNumber: String,
-        val engineId: String
+        val engineId: String,
+        val hasEcuAddresses: Boolean = true
     )
 
     companion object {
         private val SOURCES = listOf(
             A2lSource(
-                a2lFile = File("technical/vag/a2l/me7/06A906012AE_0901.A2L"),
-                outputDir = "example/me7",
+                path = "technical/vag/a2l/me7/06A906012AE_0901.A2L",
                 outputName = "ME7_06A906012AE",
                 partNumber = "06A906012AE",
                 swNumber = "0901",
                 engineId = "1.8L R4 20VT (Jetta/Golf)"
             ),
             A2lSource(
-                a2lFile = File("technical/vag/a2l/me7/06A906032TE_0040.A2L"),
-                outputDir = "example/me7",
+                path = "technical/vag/a2l/me7/06A906032TE_0040.A2L",
                 outputName = "ME7_06A906032TE",
                 partNumber = "06A906032TE",
                 swNumber = "0040",
                 engineId = "1.8L R4 20VT (Touran)"
             ),
             A2lSource(
-                a2lFile = File("technical/vag/a2l/me7/06A906012C_0002.A2L"),
-                outputDir = "example/me7",
+                path = "technical/vag/a2l/me7/06A906012C_0002.A2L",
                 outputName = "ME7_06A906012C",
                 partNumber = "06A906012C",
                 swNumber = "0002",
-                engineId = "1.8L R4 20VT (Bora)"
+                engineId = "1.8L R4 20VT (Bora)",
+                hasEcuAddresses = false
             ),
             A2lSource(
-                a2lFile = File("technical/vag/a2l/med9/8J0907404D_0020.A2L"),
-                outputDir = "example/med9",
+                path = "technical/vag/a2l/med9/8J0907404D_0020.A2L",
                 outputName = "MED9_8J0907404D",
                 partNumber = "8J0907404D",
                 swNumber = "0020",
                 engineId = "2.5L R5 TFSI (TT RS)"
             ),
             A2lSource(
-                a2lFile = File("technical/vag/a2l/med17/D17162A01C000_MY17I0.a2l"),
-                outputDir = "example/med17",
+                path = "technical/vag/a2l/med17/D17162A01C000_MY17I0.a2l",
                 outputName = "MED17_D17162A01C000",
                 partNumber = "D17162A01C000",
                 swNumber = "MY17I0",
                 engineId = "2.5L R5 TFSI EA855 EVO (RS3/TTRS)"
             ),
         )
-
-        @JvmStatic
-        fun anyA2lAvailable(): Boolean = SOURCES.any { it.a2lFile.exists() }
     }
 
     @Test
-    @EnabledIf("anyA2lAvailable")
-    fun `generate default ecu files from all available A2L sources`() {
+    fun `generate default ecu files from all available A2L sources`(@TempDir outDir: File) {
         for (source in SOURCES) {
-            if (!source.a2lFile.exists()) {
-                println("SKIP: ${source.a2lFile} not found")
+            val a2lFile = PrivateTestData.file(source.path)
+            val result = A2lParser.parse(a2lFile)
+            val ecuEntries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
+            if (!source.hasEcuAddresses) {
+                val text = a2lFile.readText(Charsets.ISO_8859_1)
+                assertTrue(Regex("""/begin\s+MEASUREMENT\b""").containsMatchIn(text),
+                    "${a2lFile.name}: expected measurement blocks")
+                assertFalse(Regex("""\bECU_ADDRESS\b""").containsMatchIn(text),
+                    "${a2lFile.name}: expected measurements without ECU_ADDRESS")
+                assertTrue(ecuEntries.isEmpty(), "${a2lFile.name}: expected no ECU entries")
                 continue
             }
-
-            println("Generating from ${source.a2lFile.name}...")
-            val result = A2lParser.parse(source.a2lFile)
-            val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
-                .filter { it.address > 0 }  // Skip unmapped variables with address 0x00000000
-
-            if (entries.isEmpty()) {
-                println("  → SKIP: ${source.a2lFile.name} produced 0 entries (incompatible A2L format?)")
-                continue
-            }
-
-            // Create output directory if needed
-            val outDir = File(source.outputDir)
-            outDir.mkdirs()
+            val entries = ecuEntries.filter { it.address > 0 }
+            assertTrue(entries.isNotEmpty(), "${a2lFile.name}: expected mapped ECU entries")
 
             // Write .ecu file
             val ecuFile = File(outDir, "${source.outputName}.ecu")
@@ -565,15 +540,13 @@ class DefaultEcuFileGeneratorTest {
     }
 
     @Test
-    @EnabledIf("anyA2lAvailable")
     fun `all generated ecu files have finite conversion factors`() {
         for (source in SOURCES) {
-            if (!source.a2lFile.exists()) continue
-
-            val result = A2lParser.parse(source.a2lFile)
+            val result = A2lParser.parse(PrivateTestData.file(source.path))
             val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
                 .filter { it.address > 0 }
 
+            // The generation test checks why the Bora file has no conversions to validate.
             for (e in entries) {
                 assertTrue(e.factor.isFinite(),
                     "${source.outputName}: entry '${e.name}' has non-finite factor ${e.factor}")
@@ -594,13 +567,11 @@ class DefaultEcuFileGeneratorTest {
  * Exercises the complete pipeline from a real MED17 A2L file through to protocol-level
  * address encoding, proving the UDS logger can log TriCore RAM addresses.
  */
+@Tag("private-a2l")
 class Med17A2lToUdsLoggingE2ETest {
 
     companion object {
-        private val MED17_RS3_A2L = File("technical/vag/a2l/med17/D17162A01C000_MY17I0.a2l")
-
-        @JvmStatic
-        fun med17Rs3Available(): Boolean = MED17_RS3_A2L.exists()
+        private const val MED17_RS3_A2L = "technical/vag/a2l/med17/D17162A01C000_MY17I0.a2l"
     }
 
     // Key MED17 tuning variables with known addresses from the A2L
@@ -622,9 +593,8 @@ class Med17A2lToUdsLoggingE2ETest {
     // --- Phase 1: A2L → ECU entries ---
 
     @Test
-    @EnabledIf("med17Rs3Available")
     fun `A2L produces ECU entries with correct TriCore addresses for key variables`() {
-        val result = A2lParser.parse(MED17_RS3_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED17_RS3_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
         val entryMap = entries.associateBy { it.name }
 
@@ -640,9 +610,8 @@ class Med17A2lToUdsLoggingE2ETest {
     }
 
     @Test
-    @EnabledIf("med17Rs3Available")
     fun `A2L entries have valid aliases for key variables`() {
-        val result = A2lParser.parse(MED17_RS3_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED17_RS3_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
         val entryMap = entries.associateBy { it.name }
 
@@ -656,9 +625,8 @@ class Med17A2lToUdsLoggingE2ETest {
     // --- Phase 2: ECU entries → .ecu file → parse back ---
 
     @Test
-    @EnabledIf("med17Rs3Available")
     fun `ecu file round-trip preserves MED17 addresses and conversions`() {
-        val result = A2lParser.parse(MED17_RS3_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED17_RS3_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
 
         // Write .ecu file
@@ -693,9 +661,8 @@ class Med17A2lToUdsLoggingE2ETest {
     // --- Phase 3: ECU entries → .cfg file → parse back ---
 
     @Test
-    @EnabledIf("med17Rs3Available")
     fun `cfg file round-trip selects correct variables`() {
-        val result = A2lParser.parse(MED17_RS3_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED17_RS3_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
 
         // Write .ecu file (needed for .cfg reference)
@@ -738,9 +705,8 @@ class Med17A2lToUdsLoggingE2ETest {
     // --- Phase 4: .ecu + .cfg → UdsNativeLogger connect ---
 
     @Test
-    @EnabledIf("med17Rs3Available")
     fun `UdsNativeLogger resolves log entries from generated ecu and cfg files`() = kotlinx.coroutines.runBlocking {
-        val result = A2lParser.parse(MED17_RS3_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED17_RS3_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
 
         // Generate .ecu + .cfg
@@ -791,9 +757,8 @@ class Med17A2lToUdsLoggingE2ETest {
     // --- Phase 5: UDS protocol frame address encoding ---
 
     @Test
-    @EnabledIf("med17Rs3Available")
     fun `UDS define request encodes 4-byte TriCore addresses correctly`() = kotlinx.coroutines.runBlocking {
-        val result = A2lParser.parse(MED17_RS3_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(MED17_RS3_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
         val entryMap = entries.associateBy { it.name }
 
@@ -831,79 +796,30 @@ class Med17A2lToUdsLoggingE2ETest {
         // 1. DiagnosticSessionControl (extended) response
         queueSingleFrame(fakeCan, 0x7E8, byteArrayOf(0x50, 0x03, 0x00, 0x19, 0x01, 0xF4.toByte()))
 
-        // 2. DynamicDefineDataIdentifier response (positive)
-        // 3 vars × 5 bytes = 15 bytes payload → request is 4 + 15 = 19 bytes → multi-frame
-        // Need Flow Control from ECU for outgoing multi-frame
+        // 5 header bytes + 3 address/size pairs of 5 bytes each require ISO-TP flow control.
         queueFlowControl(fakeCan, 0x7E8)
-        // Positive response to define DID
         queueSingleFrame(fakeCan, 0x7E8, byteArrayOf(0x6C, 0x02, 0xF2.toByte(), 0x00))
 
-        // 3. ReadDataByIdentifier response — just enough to not crash
-        // 3 vars: nmot_w(2 bytes) + rl_w(2 bytes) + ldtvm(1 byte) = 5 bytes data
-        queueSingleFrame(fakeCan, 0x7E8, byteArrayOf(
-            0x62, 0xF2.toByte(), 0x00,  // ReadDID positive response header
-            0x10, 0x00,                   // nmot_w raw = 0x1000 = 4096
-            0x08, 0x00,                   // rl_w raw = 0x0800 = 2048
-            0x50                          // ldtvm raw = 0x50 = 80
-        ))
-
-        // Start logging (will send frames then poll)
         try {
             logger.startLogging()
-            // Give poll loop a moment, then stop
-            kotlinx.coroutines.delay(200)
-        } catch (_: Exception) {
-            // Expected — FakeCanTransport runs out of queued responses
-        }
-        try { logger.stopLogging() } catch (_: Exception) {}
-
-        // Inspect sent frames — find the DynamicDefineDID request
-        // It should contain our 3 variable addresses encoded as 4-byte big-endian
-        val defineFrames = fakeCan.sentFrames.filter { frame ->
-            frame.data.isNotEmpty() && (
-                // Single frame: first byte is length, then service ID 0x2C
-                (frame.data[0].toInt() and 0xF0 == 0x00 && frame.data.size > 1 && frame.data[1] == 0x2C.toByte()) ||
-                // First frame of multi-frame: starts with 0x1X
-                (frame.data[0].toInt() and 0xF0 == 0x10)
-            )
+            assertNotNull(logger.session.value, "The fake ECU should accept the dynamic DID")
+        } finally {
+            logger.disconnect()
         }
 
-        // We should have at least one define frame (it'll be multi-frame for 3 vars)
-        assertTrue(defineFrames.isNotEmpty() || fakeCan.sentFrames.size >= 3,
-            "Should have sent DynamicDefineDID request frames. Total sent: ${fakeCan.sentFrames.size}")
-
-        // Verify by reconstructing the full ISO-TP message from sent frames
-        // For multi-frame: FF (first frame) has [0x1X, length, service_id, ...]
-        // then CF (consecutive frames) have [0x2X, data...]
-        val allSentData = reconstructIsoTpMessage(fakeCan.sentFrames)
-
-        // Find the DynamicDefineDID message (service 0x2C)
-        val defineMsg = allSentData.firstOrNull { it.isNotEmpty() && it[0] == 0x2C.toByte() }
-        assertNotNull(defineMsg, "Should have sent a 0x2C DynamicDefineDID request")
-
-        // Verify address encoding: [0x2C, 0x02, DID_hi, DID_lo, size1, addr1[3:0]..., size2, addr2[3:0]..., ...]
-        // For our 3 vars:
-        // Expected addresses (sorted by .ecu order, which is sorted by address):
-        //   plsol_w won't be here — we have nmot_w, rl_w, ldtvm
-        //   Sorted: rl_w(0xD0000ECA), nmot_w(0xD000167C), ldtvm(0xD0003043)
-        assertTrue(defineMsg!!.size >= 4 + 15,
-            "Define message should be at least 19 bytes (4 header + 3×5 payload), got ${defineMsg.size}")
-
-        // Parse the payload after the 4-byte header
-        val payload = defineMsg.drop(4)
-        // Each variable: [memorySize, addr_31:24, addr_23:16, addr_15:8, addr_7:0]
-        val var1Size = payload[0].toInt() and 0xFF
-        val var1Addr = ((payload[1].toLong() and 0xFF) shl 24) or
-                ((payload[2].toLong() and 0xFF) shl 16) or
-                ((payload[3].toLong() and 0xFF) shl 8) or
-                (payload[4].toLong() and 0xFF)
-
-        // The .ecu entries are sorted by address, so first should be rl_w (0xD0000ECA, size 2)
-        // or the order the .cfg lists them in
-        assertTrue(var1Addr >= 0xD0000000L,
-            "First variable address should be in TriCore range, got 0x${var1Addr.toString(16)}")
-        assertTrue(var1Size in 1..2,
-            "Variable size should be 1 or 2, got $var1Size")
+        val defineMsg = reconstructIsoTpMessages(fakeCan.sentFrames).single {
+            it.size >= 2 && it[0] == 0x2C.toByte() && it[1] == 0x02.toByte()
+        }
+        // ISO 14229-1 defineByMemoryAddress: format byte followed by address then size.
+        // Use the known fixture addresses in the order named by the .cfg.
+        val expected = ByteBuffer.allocate(20).order(ByteOrder.BIG_ENDIAN)
+            .put(byteArrayOf(0x2C, 0x02, 0xF2.toByte(), 0x00, 0x14))
+        for ((name, size) in listOf("nmot_w" to 2, "rl_w" to 2, "ldtvm" to 1)) {
+            expected.putInt(KEY_VARIABLES.single { it.name == name }.address.toInt())
+            expected.put(size.toByte())
+        }
+        assertEquals(20, defineMsg.size, "The define request needs 5 header bytes and 3 address/size pairs")
+        assertTrue(expected.array().contentEquals(defineMsg), "Define request does not match the expected UDS payload")
     }
 
     // --- Helper functions ---
@@ -917,57 +833,6 @@ class Med17A2lToUdsLoggingE2ETest {
 
     private fun queueFlowControl(fake: data.logger.uds.FakeCanTransport, rxId: Int) {
         fake.queueResponse(data.logger.uds.CanFrame(rxId, byteArrayOf(0x30, 0x00, 0x00, 0, 0, 0, 0, 0)))
-    }
-
-    /**
-     * Reconstruct ISO-TP messages from raw CAN frames.
-     * Groups frames into complete messages by detecting SF/FF/CF patterns.
-     */
-    private fun reconstructIsoTpMessage(frames: List<data.logger.uds.CanFrame>): List<ByteArray> {
-        val messages = mutableListOf<ByteArray>()
-        var currentMsg: MutableList<Byte>? = null
-        var remaining = 0
-
-        for (frame in frames) {
-            val d = frame.data
-            if (d.isEmpty()) continue
-            val pci = d[0].toInt() and 0xF0
-
-            when (pci) {
-                0x00 -> {
-                    // Single Frame: length in low nibble
-                    val len = d[0].toInt() and 0x0F
-                    if (len > 0 && len <= 7) {
-                        messages.add(d.copyOfRange(1, 1 + len))
-                    }
-                }
-                0x10 -> {
-                    // First Frame: length in bits [11:8] from byte 0, bits [7:0] from byte 1
-                    val len = ((d[0].toInt() and 0x0F) shl 8) or (d[1].toInt() and 0xFF)
-                    currentMsg = mutableListOf()
-                    for (i in 2 until minOf(8, d.size)) {
-                        currentMsg.add(d[i])
-                    }
-                    remaining = len - (minOf(8, d.size) - 2)
-                }
-                0x20 -> {
-                    // Consecutive Frame
-                    if (currentMsg != null && remaining > 0) {
-                        val bytesToCopy = minOf(7, remaining)
-                        for (i in 1..minOf(bytesToCopy, d.size - 1)) {
-                            currentMsg.add(d[i])
-                        }
-                        remaining -= bytesToCopy
-                        if (remaining <= 0) {
-                            messages.add(currentMsg.toByteArray())
-                            currentMsg = null
-                        }
-                    }
-                }
-                0x30 -> { /* Flow Control — skip */ }
-            }
-        }
-        return messages
     }
 }
 

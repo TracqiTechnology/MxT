@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.security.MessageDigest
 import java.util.zip.CRC32
@@ -137,7 +138,7 @@ pitest {
     targetTests.set(pitestScope("pitest.tests", "$pitestScopeDefault,zoo.*"))
     // The same tag exclusions as the `test` task; replay, bin-sweep and fixture tests need their
     // own tasks (own JVM, --add-opens, private data) and would not pass beside the fast suite.
-    excludedGroups.set(setOf("internal-fixture", "contributed-fixture", "replay", "bin-sweep", "packaged-fixture"))
+    excludedGroups.set(setOf("internal-fixture", "private-a2l", "contributed-fixture", "replay", "bin-sweep", "packaged-fixture"))
     threads.set(providers.gradleProperty("pitest.threads").map { it.toInt() }.orElse(2))
     verbose.set(providers.gradleProperty("pitest.verbose").map { it.toBoolean() }.orElse(false))
     // Kotlin null-check intrinsics give survivors no test should pin.
@@ -158,7 +159,7 @@ pitest {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("internal-fixture", "contributed-fixture", "replay", "bin-sweep", "packaged-fixture")
+        excludeTags("internal-fixture", "private-a2l", "contributed-fixture", "replay", "bin-sweep", "packaged-fixture")
     }
 }
 
@@ -276,18 +277,30 @@ val installPrivateTestData = tasks.register("installPrivateTestData") {
     description = "Copies the private MED17 test data from me7-internal into this checkout (hash-checked)"
     val rootPath = internalFixtureRoot
     val required = requirePrivateTestData
+    val a2lRequired = providers.provider { required.get() && gradle.taskGraph.hasTask(":privateA2lTest") }
     val manifestFile = layout.projectDirectory.file("tools/private-test-data/med17-test-data-v1.json").asFile
     val projectRoot = layout.projectDirectory.asFile
     val stampFile = layout.buildDirectory.file("private-test-data-verified.stamp")
     inputs.file(manifestFile)
     inputs.property("root", rootPath)
     inputs.property("required", required)
+    inputs.property("a2lRequired", a2lRequired)
     outputs.file(stampFile)
     @Suppress("UNCHECKED_CAST")
     val configuredManifest = if (manifestFile.isFile) {
-        groovy.json.JsonSlurper().parse(manifestFile) as Map<String, Any>
+        JsonSlurper().parse(manifestFile) as Map<String, Any>
     } else null
     val configuredSource = configuredManifest?.let { File(rootPath.get(), it["source"] as String) }
+    @Suppress("UNCHECKED_CAST")
+    val a2lGroup = configuredManifest?.get("a2l") as Map<String, Any>?
+    val a2lSource = a2lGroup?.let { File(rootPath.get(), it["source"] as String) }
+    val a2lTarget = a2lGroup?.let { File(projectRoot, it["target"] as String) }
+    @Suppress("UNCHECKED_CAST")
+    val a2lFiles = (a2lGroup?.get("files") as List<Map<String, Any>>?).orEmpty()
+    if (a2lSource != null && a2lTarget != null) {
+        inputs.files(a2lFiles.map { File(a2lSource, it["path"] as String) })
+        outputs.files(a2lFiles.map { File(a2lTarget, it["path"] as String) })
+    }
     fun canonicalMed17Target(manifestPath: String): String? {
         if (!manifestPath.startsWith("example/med17/") || manifestPath.contains("/ots/")) return null
         val name = manifestPath.substringAfterLast('/')
@@ -320,26 +333,9 @@ val installPrivateTestData = tasks.register("installPrivateTestData") {
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
 
-        @Suppress("UNCHECKED_CAST")
-        val manifest = groovy.json.JsonSlurper().parse(manifestFile) as Map<String, Any>
+        val manifest = checkNotNull(configuredManifest) { "Private test data manifest is missing: $manifestFile" }
         val source = File(rootPath.get(), manifest["source"] as String)
-        if (!source.isDirectory) {
-            val message = "Private MED17 test data not found at ${source.absolutePath}. " +
-                "Tests that need it will be skipped. Clone TracqiTechnology/me7-internal next to mxt, " +
-                "or pass -PmxtInternalFixtures=/path/to/me7-internal."
-            if (required.get()) throw GradleException(message)
-            logger.warn("WARNING: $message")
-            return@doLast
-        }
-
-        @Suppress("UNCHECKED_CAST")
-        val files = manifest["files"] as List<Map<String, Any>>
-        var copied = 0
-        for (entry in files) {
-            val path = entry["path"] as String
-            val expected = entry["sha256"] as String
-            val from = File(source, path)
-            if (!from.isFile) throw GradleException("Private test data file is missing: ${from.absolutePath}")
+        fun verify(from: File, path: String, expected: String) {
             val actual = sha256(from)
             if (actual != expected) {
                 throw GradleException(
@@ -347,26 +343,68 @@ val installPrivateTestData = tasks.register("installPrivateTestData") {
                         "(${from.absolutePath}). Update me7-internal, or review the manifest change."
                 )
             }
-            val to = File(projectRoot, path)
+        }
+
+        var copied = 0
+        fun copyVerified(from: File, to: File, expected: String) {
             if (!to.isFile || sha256(to) != expected) {
                 to.parentFile.mkdirs()
                 from.copyTo(to, overwrite = true)
                 copied++
             }
-            canonicalMed17Target(path)?.let { canonicalRel ->
-                val canonicalTo = File(projectRoot, canonicalRel)
-                if (!canonicalTo.isFile || sha256(canonicalTo) != expected) {
-                    canonicalTo.parentFile.mkdirs()
-                    from.copyTo(canonicalTo, overwrite = true)
-                    copied++
+        }
+
+        if (source.isDirectory) {
+            @Suppress("UNCHECKED_CAST")
+            val files = manifest["files"] as List<Map<String, Any>>
+            for (entry in files) {
+                val path = entry["path"] as String
+                val expected = entry["sha256"] as String
+                val from = File(source, path)
+                if (!from.isFile) throw GradleException("Private test data file is missing: ${from.absolutePath}")
+                verify(from, path, expected)
+                copyVerified(from, File(projectRoot, path), expected)
+                canonicalMed17Target(path)?.let { canonicalRel ->
+                    copyVerified(from, File(projectRoot, canonicalRel), expected)
                 }
             }
+            stampFile.get().asFile.apply {
+                parentFile.mkdirs()
+                writeText("${files.size}\n")
+            }
+            logger.lifecycle("Private MED17 test data: ${files.size} files verified, $copied copied into the checkout.")
+        } else {
+            val message = "Private MED17 test data not found at ${source.absolutePath}. " +
+                "Tests that need it will be skipped. Clone TracqiTechnology/me7-internal next to mxt, " +
+                "or pass -PmxtInternalFixtures=/path/to/me7-internal."
+            if (required.get()) throw GradleException(message)
+            logger.warn("WARNING: $message")
         }
-        stampFile.get().asFile.apply {
-            parentFile.mkdirs()
-            writeText("${files.size}\n")
+
+        if (a2lRequired.get() && (a2lSource == null || a2lFiles.isEmpty())) {
+            throw GradleException("The private test data manifest has no A2L files.")
         }
-        logger.lifecycle("Private MED17 test data: ${files.size} files verified, $copied copied into the checkout.")
+        if (a2lSource != null && a2lTarget != null) {
+            for (entry in a2lFiles) {
+                val path = entry["path"] as String
+                val from = File(a2lSource, path)
+                val isLfsPointer = from.isFile && from.length() <= 1024 &&
+                    from.useLines { it.firstOrNull() == "version https://git-lfs.github.com/spec/v1" }
+                if (!from.isFile || isLfsPointer) {
+                    if (a2lRequired.get()) {
+                        throw GradleException(
+                            "Private A2L test data is missing or still a Git LFS pointer: ${from.absolutePath}. " +
+                                "Fetch the vag/a2l files with Git LFS in me7-internal."
+                        )
+                    }
+                    continue
+                }
+                val expected = entry["sha256"] as String
+                val to = File(a2lTarget, path)
+                verify(from, to.relativeTo(projectRoot).invariantSeparatorsPath, expected)
+                copyVerified(from, to, expected)
+            }
+        }
     }
 }
 
@@ -398,6 +436,17 @@ tasks.named("pitest") { dependsOn(installPrivateTestData) }
 tasks.withType<Test>().configureEach {
     dependsOn(installPrivateTestData)
     systemProperty("mxt.requirePrivateTestData", requirePrivateTestData.get().toString())
+}
+
+tasks.register<Test>("privateA2lTest") {
+    group = "verification"
+    description = "Runs the hash-pinned A2L parser, ECU writer and UDS logging tests"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("private-a2l")
+    }
+    shouldRunAfter(tasks.named("test"))
 }
 
 tasks.register<Test>("internalFixtureTest") {
