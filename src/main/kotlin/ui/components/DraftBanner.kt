@@ -409,6 +409,7 @@ private fun OpenDraftBar(
     val calibration by rememberCalibrationRepository().state.collectAsState()
     val definitions = calibration.allTableDefinitions
     var changes by remember(draft) { mutableStateOf(emptyList<String>()) }
+    var compared by remember(draft, commitCount) { mutableStateOf(false) }
 
     var hasNativeChecksums by remember(draft.binFile, platformSupportsNative) { mutableStateOf(platformSupportsNative) }
     var checksumReport by remember(draft.binFile, platformSupportsNative) { mutableStateOf<NativeBinChecksumStatus?>(null) }
@@ -427,7 +428,10 @@ private fun OpenDraftBar(
         checksumReport = report
         untouched = sameAsParent
         changes = changedMaps
+        compared = true
     }
+    // Nothing was written yet, or no map of the definition in use names what was.
+    val nothingToList = compared && changes.isEmpty()
 
     val parentLogs = remember(car, draft.parent) { draftRepo.parentLogsOf(car, draft.parent) }
 
@@ -496,13 +500,25 @@ private fun OpenDraftBar(
                         }
                     }
 
-                    Text(
-                        text = draft.binFile.name,
-                        style = TqTheme.typography.monoNumbers.copy(fontSize = 11.5.sp),
-                        color = tq.text2,
-                        maxLines = 1,
-                        modifier = Modifier.testTag("draft-context-bin"),
-                    )
+                    // Beside the rail Discard takes this room: "Rev. <n> DRAFT" says the same.
+                    if (!(narrow && nothingToList)) {
+                        Text(
+                            text = draft.binFile.name,
+                            style = TqTheme.typography.monoNumbers.copy(fontSize = 11.5.sp),
+                            color = tq.text2,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("draft-context-bin"),
+                        )
+                    }
+
+                    if (nothingToList) {
+                        TqQuietLink(
+                            text = "Discard",
+                            onClick = { showDiscard = true },
+                            enabled = !busy,
+                            modifier = Modifier.testTag("draft-discard"),
+                        )
+                    }
 
                     if (changes.isNotEmpty()) {
                         TqPicker(
@@ -634,13 +650,18 @@ private fun OpenDraftBar(
 
     if (showDiscard) {
         val revision = revLabel(draft.number)
-        val changeCount = if (changes.size == 1) "1 change is" else "${changes.size} changes are"
+        val removed = when {
+            changes.size == 1 -> "1 change is removed. "
+            changes.isNotEmpty() -> "${changes.size} changes are removed. "
+            compared && untouched -> ""
+            else -> "Its changes are removed. "
+        }
         AlertDialog(
             onDismissRequest = { if (!busy) showDiscard = false },
             shape = TqShapes.Plate,
             containerColor = tq.plate1,
             title = { Text("Discard $revision?", style = TqTheme.typography.titleMedium, color = tq.text) },
-            text = { Text("$changeCount removed. ${revLabel(draft.parent)} stays.", color = tq.text2) },
+            text = { Text("$removed${revLabel(draft.parent)} stays.", color = tq.text2) },
             confirmButton = {
                 TqPrimaryButton(
                     text = "Discard $revision",

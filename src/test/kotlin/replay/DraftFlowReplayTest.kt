@@ -23,6 +23,7 @@ import replay.ClosedOpenLoopW8.openMlhfmTab
 import replay.ComposeInteractions.editCell
 import support.PrivateTestData
 import support.RequiresPrivateTestData
+import support.firstWriteCopy
 import java.io.File
 import replay.FuelingBandTestHelpers.bandBefore
 import replay.FuelingBandTestHelpers.clickFuelingBandWrite
@@ -208,9 +209,10 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             pageWriteButton().assertIsEnabled()
             clickWrite(case)
             val draft = draftBin(store, car.id, 1)
-            assertTrue(draft.isFile && draft.canWrite(), "the staged BIN is a writable copy")
-            assertContentEquals(fixtureBytes, draft.readBytes(), "the draft starts as a byte copy of R0")
-            assertFalse(File(draft.parentFile, "draft.json").exists(), "the question has not published a draft")
+            val staged = firstWriteCopy(store.carDir(car.id))
+            assertTrue(staged.isFile && staged.canWrite(), "the staged BIN is a writable copy")
+            assertContentEquals(fixtureBytes, staged.readBytes(), "the draft starts as a byte copy of R0")
+            assertEquals(listOf(staged.name), staged.parentFile.list()?.toList(), "the question has not published a draft")
             if (case.sharedAxis) {
                 onNodeWithTag("shared-axis-warning").assertExists()
             }

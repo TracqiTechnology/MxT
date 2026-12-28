@@ -34,6 +34,7 @@ import org.koin.dsl.module
 import support.GatedDispatchers
 import support.TestCarFixture
 import support.WorkGate
+import support.firstWriteCopy
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test
@@ -54,7 +55,7 @@ class FuelingInjectorsLayoutTest {
         TestCarFixture(root = File(dir, "store"), dispatchers = GatedDispatchers(gate, gateDefault = false)).use { fixture ->
             val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf)
             val parent = requireNotNull(opened.r0Bin)
-            val stage = File(File(fixture.store.carDir(opened.car.id), "draft"), "R1.bin")
+            val stage = firstWriteCopy(fixture.store.carDir(opened.car.id))
             try {
                 runDesktopComposeUiTest(width = 1100, height = 800) {
                     lateinit var vm: FuelingViewModel

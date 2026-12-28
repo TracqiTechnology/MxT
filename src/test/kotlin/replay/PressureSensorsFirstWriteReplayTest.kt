@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
+import support.firstWriteCopy
 import support.runReplayUiTest
 import ui.navigation.NavigationState
 import java.io.File
@@ -34,7 +35,7 @@ class PressureSensorsFirstWriteReplayTest : ReplayTestBase() {
         val commits = gateway.commitCount.value
         val original = open.stock.readBytes()
         askForFourBar(open)
-        val prepared = File(File(open.car.dir, "draft"), "R1.bin")
+        val prepared = firstWriteCopy(open.car.dir)
         assertNull(open.fixture.drafts.draftOf(open.car))
         assertTrue(prepared.isFile, "The Write Band prepares the copy before the question")
         assertContentEquals(original, prepared.readBytes())
