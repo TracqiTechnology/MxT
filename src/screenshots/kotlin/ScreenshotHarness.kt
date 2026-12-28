@@ -977,7 +977,7 @@ private fun captureWorkflowLogger(carId: String, restoreLogs: List<File>) {
 
 /**
  * Test captures allowed by scripts/check_doc_images.py TEST_CAPTURES:
- * configuration_required, KFURL-twice vs KFURL-assigned, dialogs, component gallery,
+ * configuration_required, a definition with KFURL twice, dialogs, component gallery,
  * narrow viewports, logs/ and draft/ audit captures.
  */
 private fun captureMe7TestSuite() {
