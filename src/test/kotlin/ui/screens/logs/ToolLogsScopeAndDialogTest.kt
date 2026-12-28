@@ -267,6 +267,35 @@ class ToolLogsScopeAndDialogTest {
     }
 
     @Test
+    fun `a pick made while the revisions are still compared is kept when the comparison ends`() {
+        val car = twoRevisionCar("pick-while-comparing").copy(
+            revisions = listOf(rev(0, "Stock"), rev(1, "Next")), activeRevision = 1,
+        )
+        val first = me7Log(car.id, 0, "first.csv")
+        val second = me7Log(car.id, 0, "second.csv")
+        for (tool in listOf(LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP, LogTool.VE_MODEL, LogTool.KFZW, LogTool.PID_GAINS)) {
+            for (picked in listOf(emptyList(), listOf(second))) {
+                val lib = FakeCarLogLibraryRepository().apply { putLogs(car.id, 0, listOf(first, second)) }
+                fun resolved() = resolveToolLogs(car, tool, lib)
+                fun assertPicked(whenResolved: String) {
+                    assertEquals(picked, resolved().logs, "${tool.name} $whenResolved")
+                    assertTrue(resolved().customised, "${tool.name} $whenResolved")
+                }
+
+                lib.setChoice(
+                    car.id, tool.choiceKey,
+                    CarLogLibraryRepository.ToolLogChoice(resolved().choiceRevision, picked.map { it.id }.toSet()),
+                )
+                assertPicked("while comparing")
+                lib.snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+                assertPicked("once compared")
+                lib.snapshotProvider = { CarLogAnalysisSnapshot.EMPTY }
+                assertPicked("while comparing again")
+            }
+        }
+    }
+
+    @Test
     fun `PID Gains selection changes only with the selected logs and their bytes`() {
         val car = twoRevisionCar("pid-selection")
         val first = me7Log(car.id, 1, "earlier.csv")
