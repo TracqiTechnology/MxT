@@ -320,10 +320,12 @@ class MxTMcpServer(
         )
         tool(
             name = "mxt_dyno",
-            description = "Run WOT pull detection, Virtual Dyno HP/TQ estimation (Wheel & Crank), SAE J1349 / STD J607 logged-data-gated correction, and arbitrary speed/RPM ET timers (e.g. 60–90 mph, 60–130 mph across shifts, FATS).",
+            description = "Run WOT pull detection, Virtual Dyno HP/TQ estimation (Wheel & Crank), SAE J1349 / STD J607 logged-data-gated correction, and arbitrary speed/RPM ET timers (e.g. 60–90 mph, 60–130 mph across shifts, FATS), or persist vehicle physics to car.json via action='set_profile'.",
             properties = {
+                prop("action", "string", "Optional: 'analyze' (default) or 'set_profile' (save/update vehicle dyno profile without requiring loaded logs)")
+                prop("persist", "boolean", "Persist vehicle profile changes to the open car's car.json (default true when log_paths is omitted, false when ad-hoc log_paths are passed)")
                 prop("log_paths", "array", "Optional override list of log files/folders (defaults to session logs)")
-                prop("vehicle_preset", "string", "Preset name substring: 'B5 S4', 'RS3', 'B5 RS4', 'Golf R'")
+                prop("vehicle_preset", "string", "Preset name substring: 'B5 S4', 'B5 RS4', 'S6', 'RS3', 'Golf R'")
                 prop("curb_weight_lb", "number", "Vehicle curb weight in lb")
                 prop("curb_weight_kg", "number", "Vehicle curb weight in kg")
                 prop("occupant_lb", "number", "Driver + cargo/fuel weight in lb")
@@ -334,8 +336,9 @@ class MxTMcpServer(
                 prop("road_grade_pct", "number", "Road slope grade in % (positive = uphill)")
                 prop("tire_size", "string", "Tire spec, e.g. '225/45R17', '235/35R19', '25.0 in', '635 mm'")
                 prop("final_drive_ratio", "number", "Primary differential final drive ratio (e.g. 4.111)")
-                prop("secondary_final_drive_ratio", "number", "Optional secondary final drive ratio (e.g. DQ500 3.444)")
-                prop("gear_ratios", "object", "Map of gear numbers to ratios, e.g. {'1': 3.5, '3': 1.231}")
+                prop("secondary_final_drive_ratio", "number", "Optional secondary final drive ratio (e.g. DQ500 3.444; omit when setting a single final_drive_ratio)")
+                prop("secondary_final_drive_gears", "array", "Optional gear numbers using secondary_final_drive_ratio (e.g. [2, 3, 6, 7])")
+                prop("gear_ratios", "object", "Map of gear numbers to ratios, e.g. {'1': 3.5, '3': 1.231} (>=4 entries replaces the full gearset unless merge_gears=true)")
                 prop("default_gear", "integer", "Fallback gear when gangi is not logged (default 3)")
                 prop("drivetrain_loss_pct", "number", "Drivetrain loss % for Wheel -> Crank conversion (default 20)")
                 prop("correction_standard", "string", "UNCORRECTED, SAE_J1349, or STD_J607")
@@ -356,6 +359,7 @@ class MxTMcpServer(
             description = "Aggregate and statistically compare multiple multi-log sets (e.g. 2.7T Engine vs 2.8T Engine, or Revision Set A vs Set B) with RPM-binned Mean ± 1σ WHP/WTQ/Crank HP, custom ET distributions, Welch's t-test p-values, and live SAE on/off.",
             properties = {
                 prop("cohorts", "array", "Array of cohorts: [{ name, folders?: [...], files?: [...], revisions?: [...], car_id?: '...' }]")
+                prop("persist", "boolean", "Persist vehicle profile overrides to the open car's car.json (default false for cohort benchmarks)")
                 prop("correction_standard", "string", "UNCORRECTED, SAE_J1349, or STD_J607")
                 prop("require_logged_data_for_sae", "boolean", "Gate SAE strictly on logged baro data (default true)")
                 prop("drivetrain_loss_pct", "number", "Drivetrain loss % for Crank HP")

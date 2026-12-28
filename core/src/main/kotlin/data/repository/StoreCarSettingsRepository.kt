@@ -18,6 +18,7 @@ import data.project.CarHardware
 import data.project.withHardware
 import data.project.withoutCleared
 import domain.model.fueltrim.FuelTrimSettings
+import domain.model.logplotter.VehicleDynoProfile
 import domain.port.CalibrationState
 import domain.port.CarSettingsRepository
 import domain.port.ClosedLoopFilterSettings
@@ -90,6 +91,9 @@ class StoreCarSettingsRepository(
     private val _mlhfmHousingByCurve = MutableStateFlow(currentCar()?.setup?.mlhfmHousingByCurve.orEmpty())
     override val mlhfmHousingByCurve: StateFlow<Map<String, Double>> = _mlhfmHousingByCurve.asStateFlow()
 
+    private val _dynoProfile = MutableStateFlow(currentCar()?.setup?.dynoProfile?.sanitized())
+    override val dynoProfile: StateFlow<VehicleDynoProfile?> = _dynoProfile.asStateFlow()
+
     private val _wdkugdnLogHeaders = MutableStateFlow(readWdkugdnHeaders(currentProfile()))
     override val wdkugdnLogHeaders: StateFlow<WdkugdnLogHeaders> = _wdkugdnLogHeaders.asStateFlow()
 
@@ -153,6 +157,7 @@ class StoreCarSettingsRepository(
         _optimizerSettings.value = readOptimizer(profile)
         // Last: whoever hears of new hardware finds the settings above already carrying it.
         _mlhfmHousingByCurve.value = car?.setup?.mlhfmHousingByCurve.orEmpty()
+        _dynoProfile.value = car?.setup?.dynoProfile?.sanitized()
         _hardware.value = car?.setup?.hardware ?: CarHardware()
     }
 
@@ -367,6 +372,12 @@ class StoreCarSettingsRepository(
     override fun setFeedForward(enabled: Boolean) {
         val car = currentCar() ?: return
         _feedForward.value = controller.updateCarSetup(car.id) { it.copy(feedForward = enabled) }.setup.feedForward == true
+    }
+
+    override fun saveDynoProfile(profile: VehicleDynoProfile?) {
+        val clean = profile?.sanitized()
+        val car = currentCar() ?: return
+        _dynoProfile.value = controller.updateCarSetup(car.id) { it.copy(dynoProfile = clean) }.setup.dynoProfile?.sanitized()
     }
 
     override fun setHack5120(enabled: Boolean) {

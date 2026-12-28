@@ -62,7 +62,11 @@ data class SimulationRunRequest(
     /** The BIN of each revision of the car, for the check against logs the simulator has not seen. */
     val revisionBins: Map<Int, SimulationBinChoice> = emptyMap(),
     /** The car's saved boost-control strategy choice; false is Bosch PID. */
-    val feedForward: Boolean = false
+    val feedForward: Boolean = false,
+    /** Display name of the open car, used as fallback when no explicit [dynoProfile] is persisted on the car. */
+    val openCarName: String? = null,
+    /** Persisted Virtual Dyno vehicle setup from `car.json`; overrides platform/name defaults when present. */
+    val dynoProfile: domain.model.logplotter.VehicleDynoProfile? = null
 )
 
 /**

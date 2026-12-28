@@ -361,7 +361,8 @@ data class DynoPlantModel(
     val calibratedGear: Int,
     val calibratedFromLoggedTorque: Boolean,
     val calibratedFromLoggedPulls: Boolean,
-    val platform: EcuPlatform = EcuPlatform.ME7
+    val platform: EcuPlatform = EcuPlatform.ME7,
+    val gearRatiosByGear: Map<Int, Double> = emptyMap()
 ) {
     /**
      * Predicts brake torque (Nm) from cylinder load and ignition timing relative to MBT (`KFZWOP`).
@@ -392,7 +393,13 @@ data class DynoPlantModel(
     /** Predicts `d(RPM)/dt` (RPM/s) during a WOT pull in [gear]. */
     fun predictRpmAccel(rpm: Double, torqueNm: Double, gear: Int = calibratedGear): Double {
         val rpmK = rpm / 1000.0
-        val ratioScale = gearRatioScale(platform, calibratedGear, gear)
+        val rRef = gearRatiosByGear[calibratedGear]?.takeIf { it.isFinite() && it > 0.0 }
+        val rTgt = gearRatiosByGear[gear]?.takeIf { it.isFinite() && it > 0.0 }
+        val ratioScale = if (calibratedGear > 0 && gear > 0 && calibratedGear != gear && rRef != null && rTgt != null) {
+            (rRef / rTgt).coerceIn(0.35, 2.8)
+        } else {
+            gearRatioScale(platform, calibratedGear, gear)
+        }
         // Reflected aero drag torque at crank scales as (r_ref / r_gear)^3 (v^2 * 1/r), rolling as (r_ref / r_gear)
         val dragNm = dragBaseNm * ratioScale + dragQuadCoeff * rpmK * rpmK * ratioScale.pow(3)
         val netTorque = (torqueNm - dragNm).coerceAtLeast(15.0)

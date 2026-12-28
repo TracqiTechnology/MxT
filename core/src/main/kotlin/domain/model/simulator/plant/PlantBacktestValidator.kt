@@ -153,14 +153,21 @@ object PlantBacktestValidator {
      * Predicts the pulls of the newest [count] of [runs] (newest first), each from the revision before it and the history
      * before that, with the BIN it ran.
      */
-    fun heldOut(runs: List<RevisionPulls>, count: Int, calibrationOf: (Int) -> EcuCalibrationSnapshot?): List<HeldOutPull> =
+    fun heldOut(
+        runs: List<RevisionPulls>,
+        count: Int,
+        dynoProfile: domain.model.logplotter.VehicleDynoProfile? = null,
+        calibrationOf: (Int) -> EcuCalibrationSnapshot?
+    ): List<HeldOutPull> =
         (0 until min(count, runs.size - 1)).toList().parallelStream().flatMap { i ->
             val before = runs[i + 1]
             val trainCal = calibrationOf(before.revision)
             val testCal = calibrationOf(runs[i].revision)
             if (trainCal == null || testCal == null) return@flatMap Stream.empty<HeldOutPull>()
             val (base, candidate) = trainCal.reconcilePairForComparison(testCal)
-            val plant = EnginePlantCalibrator.calibrate(before.pulls.flatMap { it.samples }, base, runs.drop(i + 2))
+            val effectiveDyno = dynoProfile?.sanitized()
+                ?: domain.model.logplotter.VehicleDynoProfile.defaultFor(base.platform)
+            val plant = EnginePlantCalibrator.calibrate(before.pulls.flatMap { it.samples }, base, runs.drop(i + 2), effectiveDyno)
             val boostBefore = curve(before.pulls) { it.relativeBoostMbar }
             val loadBefore = curve(before.pulls) { it.actualLoadPct }
             runs[i].pulls.stream().map { pull ->

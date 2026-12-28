@@ -400,6 +400,7 @@ class FakeCarSettingsRepository(
     initialWdkugdnHeaders: WdkugdnLogHeaders = WdkugdnLogHeaders(),
     initialFeedForward: Boolean = false,
     initialHardware: CarHardware = CarHardware(),
+    initialDynoProfile: domain.model.logplotter.VehicleDynoProfile? = null,
 ) : CarSettingsRepository {
 
     private val _hardware = MutableStateFlow(initialHardware)
@@ -430,6 +431,12 @@ class FakeCarSettingsRepository(
     private val _feedForward = MutableStateFlow(initialFeedForward)
     override val feedForward: StateFlow<Boolean> = _feedForward.asStateFlow()
     override fun setFeedForward(enabled: Boolean) { _feedForward.value = enabled }
+
+    private val _dynoProfile = MutableStateFlow(initialDynoProfile?.sanitized())
+    override val dynoProfile: StateFlow<domain.model.logplotter.VehicleDynoProfile?> = _dynoProfile.asStateFlow()
+    override fun saveDynoProfile(profile: domain.model.logplotter.VehicleDynoProfile?) {
+        _dynoProfile.value = profile?.sanitized()
+    }
 
     private val _profileVersion = MutableStateFlow(0)
     override val profileVersion: StateFlow<Int> = _profileVersion.asStateFlow()

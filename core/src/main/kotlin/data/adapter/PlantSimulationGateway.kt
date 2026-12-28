@@ -7,6 +7,7 @@ import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import data.project.MapAssignment
 import domain.math.map.Map3d
+import domain.model.logplotter.VehicleDynoProfile
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -83,7 +84,14 @@ class PlantSimulationGateway : SimulationGateway {
         val candSnap = snapshotOf(request, request.candidateChoice, candMaps, "Active BIN", effectiveDs1Label)
 
         val history = if (request.useCarHistory && samples.isNotEmpty()) pullsOfOtherRevisions(request) else emptyList()
-        val plant = EnginePlantCalibrator.calibrate(samples = samples, baseCalibration = baseSnap, history = history)
+        val dynoProfile = request.dynoProfile?.sanitized()
+            ?: VehicleDynoProfile.defaultFor(request.platform, request.openCarName.orEmpty())
+        val plant = EnginePlantCalibrator.calibrate(
+            samples = samples,
+            baseCalibration = baseSnap,
+            history = history,
+            dynoProfile = dynoProfile
+        )
         val defaultCond = ClosedLoopEngineSimulator.defaultConditionsFor(plant)
         val cond = defaultCond.copy(
             baroMbar = request.baroOverrideMbar ?: defaultCond.baroMbar,
@@ -162,7 +170,8 @@ class PlantSimulationGateway : SimulationGateway {
             bins.map { Triple(it.file.absolutePath, it.file.lastModified(), it.hack5120) },
             request.activeDefinitions, request.selectedMaps,
             listOf(
-                request.platform, request.openCarProfileName, request.allProfiles, request.primaryDisplacementLiters, request.primaryNumCylinders,
+                request.platform, request.openCarProfileName, request.openCarName, request.dynoProfile,
+                request.allProfiles, request.primaryDisplacementLiters, request.primaryNumCylinders,
                 request.hasOpenCar, request.ds1MapSwitchLabel
             )
         )
@@ -173,7 +182,9 @@ class PlantSimulationGateway : SimulationGateway {
                 snapshotOf(request, bin, maps, "", detectDs1MapSwitchLabel(run.pulls.map { it.samples }, request.ds1MapSwitchLabel))
             }
         }.toList().toMap()
-        PlantBacktestValidator.accuracyOf(PlantBacktestValidator.heldOut(runs, HELD_OUT_REVISIONS) { calibrations[it] })
+        val dynoProfile = request.dynoProfile?.sanitized()
+            ?: VehicleDynoProfile.defaultFor(request.platform, request.openCarName.orEmpty())
+        PlantBacktestValidator.accuracyOf(PlantBacktestValidator.heldOut(runs, HELD_OUT_REVISIONS, dynoProfile) { calibrations[it] })
             .also { lastAccuracy = key to it }
     }
 

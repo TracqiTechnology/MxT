@@ -146,8 +146,16 @@ class MxTAgentEngine(
     internal var cachedMe7LogMap: Map<Me7LogFileContract.Header, List<Double>>? = null
     internal var cachedMed17LogMap: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
 
-    /** Virtual Dyno profile & custom ET specs (persisted across turns in the session). */
-    internal var dynoProfile: VehicleDynoProfile = VehicleDynoProfile.B5_S4
+    /** Standalone Virtual Dyno profile (used only when no project car is open; open cars read `car.json`). */
+    internal var standaloneDynoProfile: VehicleDynoProfile = VehicleDynoProfile.B5_S4
+
+    /** Authoritative Virtual Dyno profile: `ProjectStore` (`car.json`) when a project car is open, else [standaloneDynoProfile]. */
+    internal fun currentDynoProfile(reloadStore: Boolean = false): VehicleDynoProfile {
+        val id = activeCarId ?: return standaloneDynoProfile
+        if (reloadStore) store.reload()
+        val car = store.cars.value.firstOrNull { it.id == id } ?: return standaloneDynoProfile
+        return car.setup.dynoProfile?.sanitized() ?: VehicleDynoProfile.defaultFor(car.family, car.name)
+    }
     internal var pullFilter: PullFilterConfig = PullFilterConfig()
     internal var etRanges: MutableList<EtRangeSpec> = EtRangeSpec.DEFAULTS.toMutableList()
 
@@ -219,18 +227,19 @@ class MxTAgentEngine(
         put("logs_loaded", loadedLogFiles.size)
         put("afr_logs_loaded", loadedAfrFiles.size)
         put("pending_proposals", JsonArray(pendingProposals.keys.map { JsonPrimitive(it) }))
+        val dp = currentDynoProfile(reloadStore = activeCarId != null)
         putJsonObject("dyno_profile") {
-            put("name", dynoProfile.name)
-            put("curb_weight_lb", num(dynoProfile.curbWeightLb, 1))
-            put("occupant_lb", num(dynoProfile.occupantCargoLb, 1))
-            put("drag_cd", num(dynoProfile.dragCoefficientCd, 3))
-            put("frontal_area_m2", num(dynoProfile.frontalAreaM2, 3))
-            put("tire_size", dynoProfile.tireSizeSpec)
-            put("tire_diameter_mm", num(dynoProfile.tireDiameterMm, 1))
-            put("final_drive", num(dynoProfile.finalDriveRatio, 3))
-            put("drivetrain_loss_pct", num(dynoProfile.drivetrainLossPct, 1))
-            put("correction_standard", dynoProfile.correctionStandard.name)
-            put("require_logged_data_for_sae", dynoProfile.requireLoggedDataForSae)
+            put("name", dp.name)
+            put("curb_weight_lb", num(dp.curbWeightLb, 1))
+            put("occupant_lb", num(dp.occupantCargoLb, 1))
+            put("drag_cd", num(dp.dragCoefficientCd, 3))
+            put("frontal_area_m2", num(dp.frontalAreaM2, 3))
+            put("tire_size", dp.tireSizeSpec)
+            put("tire_diameter_mm", num(dp.tireDiameterMm, 1))
+            put("final_drive", num(dp.finalDriveRatio, 3))
+            put("drivetrain_loss_pct", num(dp.drivetrainLossPct, 1))
+            put("correction_standard", dp.correctionStandard.name)
+            put("require_logged_data_for_sae", dp.requireLoggedDataForSae)
         }
     }
 

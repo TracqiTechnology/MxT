@@ -278,6 +278,7 @@ class StoreProjectWorkspaceRepository(
         val settings = car?.setup?.settings
         return ProjectWorkspaceState(
             openCarId = car?.id,
+            openCarName = car?.name,
             openCarFamily = car?.family,
             openCarVin = car?.vin,
             openCarHack5120 = car?.family == EcuPlatform.ME7 && (platform?.hack5120 ?: car.hack5120),

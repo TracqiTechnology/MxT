@@ -182,6 +182,8 @@ data class CarSetup(
     val hardware: CarHardware = CarHardware(),
     /** The MAF housing diameter (mm) each MLHFM curve of this car was made for, by the curve's fingerprint. */
     val mlhfmHousingByCurve: Map<String, Double> = emptyMap(),
+    /** Persisted Virtual Dyno vehicle physics (weight, aero, tire size, gearing); null until configured. */
+    val dynoProfile: VehicleDynoProfile? = null,
 )
 
 /** Seed calculator defaults only when creating a new unconfigured MED17 car. */

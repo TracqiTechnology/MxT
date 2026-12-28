@@ -667,7 +667,8 @@ object EnginePlantCalibrator {
             calibratedGear = dominantGear,
             calibratedFromLoggedTorque = hasLoggedTorque,
             calibratedFromLoggedPulls = calibratedFromPulls,
-            platform = baseCal.platform
+            platform = baseCal.platform,
+            gearRatiosByGear = dynoProfile.totalGearRatios
         )
     }
 

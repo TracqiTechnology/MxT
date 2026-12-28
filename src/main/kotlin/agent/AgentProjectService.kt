@@ -134,7 +134,6 @@ internal object AgentProjectService {
                     car, binToLoad, car.revisions.firstOrNull { draft == null && it.number == revNum }, entry,
                 ).hack5120
                 engine.hack5120 = hack5120
-                engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
 
                 if (defFile != null && binToLoad != null && binToLoad.isFile) {
                     loadMergedCarDefinitionsAndBin(engine, carDefs, defFile, binToLoad, baseBin, car.family, hack5120)
@@ -164,6 +163,7 @@ internal object AgentProjectService {
             "create_draft" -> {
                 val carId = args.str("car_id") ?: engine.activeCarId
                 if (carId != null) {
+                    engine.store.reload()
                     val car = engine.store.cars.value.firstOrNull { it.id == carId }
                         ?: throw IllegalArgumentException("Car not found: $carId")
                     val switchingCar = car.id != engine.activeCarId
@@ -184,7 +184,6 @@ internal object AgentProjectService {
                         engine.activeRevisionNumber = draft.parent
                         engine.platform = car.family
                         engine.hack5120 = hack5120
-                        engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
                     }
                     engine.standaloneDraftBin = null
                     val entry = car.effectiveLibrary().firstOrNull { it.id == draft.definitionId }
@@ -240,6 +239,7 @@ internal object AgentProjectService {
                         code = "no_draft",
                     )
                 }
+                engine.store.reload()
                 val car = engine.store.cars.value.firstOrNull { it.id == carId }
                     ?: throw IllegalArgumentException("Active car not found: $carId")
                 val dc = DraftCar(car.id, engine.store.carDir(car.id))
@@ -260,6 +260,7 @@ internal object AgentProjectService {
             "discard_draft" -> {
                 val carId = engine.activeCarId
                 if (carId != null && engine.activeDraft != null) {
+                    engine.store.reload()
                     val car = engine.store.cars.value.first { it.id == carId }
                     val dc = DraftCar(car.id, engine.store.carDir(car.id))
                     val discarded = engine.draftService.discard(dc)
@@ -442,7 +443,7 @@ internal object AgentProjectService {
 
         engine.resetSessionState()
         engine.activeCarId = null
-        engine.dynoProfile = VehicleDynoProfile.defaultFor(plat)
+        engine.standaloneDynoProfile = VehicleDynoProfile.defaultFor(plat)
 
         val pair = loadDefinitionsAndBin(engine, defFile, binFile, binFile, plat, is5120)
 

@@ -90,6 +90,8 @@ data class SimulatorUiState(
 
 private data class SimulationRunKey(
     val carId: String?,
+    val carName: String?,
+    val dynoProfile: domain.model.logplotter.VehicleDynoProfile?,
     val platform: EcuPlatform,
     val hack5120: Boolean,
     val baseId: String?,
@@ -166,6 +168,9 @@ class SimulatorViewModel(
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.feedForward.collect { recomputeAndMaybeSimulate() }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.dynoProfile.collect { recomputeAndMaybeSimulate() }
         }
     }
 
@@ -248,12 +253,17 @@ class SimulatorViewModel(
         val feedForward = session.settings.feedForward.value
         val platform = ws.openCarFamily ?: session.context.family
         val hack5120 = if (ws.hasOpenCar) ws.openCarHack5120 else session.settings.hack5120.value
+        val effectiveDynoProfile = session.settings.dynoProfile.value?.sanitized()
 
         var pendingRequest: Triple<Long, SimulationRunRequest, Boolean>? = null
 
         synchronized(stateLock) {
             val ecuModule = if (platform == session.context.family) session.ecuModule else EcuModules.forPlatform(platform)
-            val availableGears = (2..ecuModule.simulator.defaultGearRatios().lastIndex).toList()
+            val resolvedForGears = effectiveDynoProfile
+                ?: domain.model.logplotter.VehicleDynoProfile.defaultFor(platform, ws.openCarName.orEmpty())
+            val topGear = resolvedForGears.gearRatios.keys.maxOrNull()?.coerceIn(2, 7)
+                ?: ecuModule.simulator.defaultGearRatios().lastIndex
+            val availableGears = (2..topGear).toList()
             val supportsMapSwitching = ecuModule.writeTargetPolicy.supportsMapSwitching
 
             val binChoices = buildBinChoices(ws, cal)
@@ -294,7 +304,12 @@ class SimulatorViewModel(
                 gearCustomized = false
                 ds1SwitchCustomized = false
             }
-            val nextSelectedGear = if (carChanged) 3 else current.selectedGear
+            val rawSelectedGear = if (carChanged) 3 else current.selectedGear
+            val nextSelectedGear = if (rawSelectedGear in availableGears) {
+                rawSelectedGear
+            } else {
+                availableGears.firstOrNull { it == 3 } ?: availableGears.last()
+            }
             val requestGear = if (gearCustomized) nextSelectedGear else 0
             val nextDs1Label = if (carChanged) "Gasoline 0" else current.ds1MapSwitchLabel
             val requestDs1Label = if (ds1SwitchCustomized) nextDs1Label else "Gasoline 0"
@@ -325,6 +340,8 @@ class SimulatorViewModel(
 
             val runKey = SimulationRunKey(
                 carId = ws.openCarId,
+                carName = ws.openCarName,
+                dynoProfile = effectiveDynoProfile,
                 platform = platform,
                 hack5120 = hack5120,
                 baseId = baseChoice?.id,
@@ -380,7 +397,9 @@ class SimulatorViewModel(
                     selectedMaps = session.calibration.selectedMapAssignments(),
                     revisionBins = ws.revisions.filter { it.hasOpenDefinition }
                         .mapNotNull { rev -> binChoices.firstOrNull { it.id == "rev-${rev.number}" }?.let { rev.number to it } }.toMap(),
-                    feedForward = feedForward
+                    feedForward = feedForward,
+                    openCarName = ws.openCarName,
+                    dynoProfile = effectiveDynoProfile
                 )
                 val isDraftAgainstParent = ws.openDraft?.let {
                     candChoice?.id == "draft-${it.number}" && baseChoice?.id == "rev-${it.parent}"
@@ -429,7 +448,13 @@ class SimulatorViewModel(
                     }
                     synchronized(stateLock) {
                         if (runId == runSequence) {
-                            val syncedGear = if (!gearCustomized) result.baseResult.conditions.gear else _uiState.value.selectedGear
+                            val rawSyncedGear = if (!gearCustomized) result.baseResult.conditions.gear else _uiState.value.selectedGear
+                            val avail = _uiState.value.availableGears
+                            val syncedGear = if (avail.isEmpty() || rawSyncedGear in avail) {
+                                rawSyncedGear
+                            } else {
+                                avail.firstOrNull { it == 3 } ?: avail.last()
+                            }
                             val syncedDs1 = if (!ds1SwitchCustomized) {
                                 result.plant.baseCalibration.ds1MapSwitchLabel ?: _uiState.value.ds1MapSwitchLabel
                             } else {

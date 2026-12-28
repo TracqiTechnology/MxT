@@ -43,6 +43,7 @@ data class WorkspaceOpenDraft(
  */
 data class ProjectWorkspaceState(
     val openCarId: String? = null,
+    val openCarName: String? = null,
     val openCarFamily: EcuPlatform? = null,
     val openCarVin: String? = null,
     /** 5120-hack mode of the BIN that is open; [hack5120For] has another revision's. */

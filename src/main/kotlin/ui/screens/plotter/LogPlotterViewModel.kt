@@ -134,6 +134,7 @@ class LogPlotterViewModel(
 
     private var boundCar: Car? = null
     private var boundInitialLogId: String? = null
+    private var lastObservedStoredProfile: VehicleDynoProfile? = null
     private var nextPaneId: Int = 3
     private var userEditedPullSelection: Boolean = false
     private var lastLogLoadKey: LogLoadKey? = null
@@ -151,6 +152,27 @@ class LogPlotterViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.plotter.changes.collect {
                 refreshFromRepository()
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.dynoProfile.collect { persisted ->
+                val clean = persisted?.sanitized()
+                val (prevStored, carSnap) = synchronized(stateLock) {
+                    val old = lastObservedStoredProfile
+                    lastObservedStoredProfile = clean
+                    old to boundCar
+                }
+                if (clean != null) {
+                    if (_uiState.value.dynoProfile != clean) {
+                        mutateAndRecompute { it.copy(dynoProfile = clean) }
+                    }
+                } else if (prevStored != null) {
+                    val fallback = carSnap?.let { VehicleDynoProfile.defaultFor(it.family, it.name) }
+                        ?: VehicleDynoProfile.defaultFor(session.context.family)
+                    if (_uiState.value.dynoProfile != fallback) {
+                        mutateAndRecompute { it.copy(dynoProfile = fallback) }
+                    }
+                }
             }
         }
     }
@@ -178,7 +200,9 @@ class LogPlotterViewModel(
                     nextPaneId = 3
                     userEditedPullSelection = false
                     val defaultCohorts = buildDefaultCohorts(availRevs)
-                    val defaultProfile = VehicleDynoProfile.defaultFor(car.family, car.name)
+                    val persisted = (session.settings.dynoProfile.value ?: car.setup.dynoProfile)?.sanitized()
+                    lastObservedStoredProfile = persisted
+                    val defaultProfile = persisted ?: VehicleDynoProfile.defaultFor(car.family, car.name)
                     applyAndRecomputeLocked(
                         car = car,
                         forceCancelLogs = true,
@@ -228,13 +252,41 @@ class LogPlotterViewModel(
                                 defaults
                             else -> prev.selectedLogIds
                         }
+                        val persisted = (session.settings.dynoProfile.value ?: car.setup.dynoProfile)?.sanitized()
+                        lastObservedStoredProfile = persisted
+                        val nextProfile = when {
+                            persisted != null -> persisted
+                            prev.car != null && prev.car.name != car.name -> {
+                                val oldDefault = VehicleDynoProfile.defaultFor(prev.car.family, prev.car.name)
+                                val uncustomized = prev.dynoProfile.copy(
+                                    correctionStandard = oldDefault.correctionStandard,
+                                    speedSource = oldDefault.speedSource,
+                                    smoothingLevel = oldDefault.smoothingLevel,
+                                    showCrankEstimate = oldDefault.showCrankEstimate,
+                                    requireLoggedDataForSae = oldDefault.requireLoggedDataForSae,
+                                    useLoggedAtmosphere = oldDefault.useLoggedAtmosphere,
+                                ) == oldDefault
+                                if (uncustomized) {
+                                    VehicleDynoProfile.defaultFor(car.family, car.name).copy(
+                                        correctionStandard = prev.dynoProfile.correctionStandard,
+                                        speedSource = prev.dynoProfile.speedSource,
+                                        smoothingLevel = prev.dynoProfile.smoothingLevel,
+                                        showCrankEstimate = prev.dynoProfile.showCrankEstimate,
+                                        requireLoggedDataForSae = prev.dynoProfile.requireLoggedDataForSae,
+                                        useLoggedAtmosphere = prev.dynoProfile.useLoggedAtmosphere,
+                                    )
+                                } else prev.dynoProfile
+                            }
+                            else -> prev.dynoProfile
+                        }
                         prev.copy(
                             car = car,
                             otherCars = otherCars,
                             logsByRevision = logsByRev,
                             availableRevisions = availRevs,
                             allCarLogs = allLogs,
-                            selectedLogIds = nextSelected
+                            selectedLogIds = nextSelected,
+                            dynoProfile = nextProfile
                         )
                     }
                 }
@@ -439,7 +491,11 @@ class LogPlotterViewModel(
     // ── Dyno Setup, Units, Pull Filters & ET Ranges ───────────────────────
 
     fun updateDynoProfile(profile: VehicleDynoProfile) {
-        mutateAndRecompute { it.copy(dynoProfile = profile) }
+        val clean = profile.sanitized()
+        mutateAndRecompute { it.copy(dynoProfile = clean) }
+        if (boundCar != null) {
+            session.settings.saveDynoProfile(clean)
+        }
     }
 
     fun updateUnits(units: PlotterUnits) {
