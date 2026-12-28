@@ -183,8 +183,8 @@ fun MapTable(
         }
         val headerWidth = columnLabels.maxOfOrNull { measurer.measure(it, headerStyle, maxLines = 1).size.width } ?: 0
         val measuredWidth = with(density) { maxOf(dataWidth, headerWidth).toDp() }
-        // Give the displayed text one separator's width on each side.
-        maxOf(MxtDimens.sizeCellW, measuredWidth + CellSeparatorWidth * 2)
+        // The handoff pads a cell by space1 on each side. With less, long values run together and touch the ring.
+        maxOf(MxtDimens.sizeCellW, measuredWidth + MxtDimens.space1 * 2)
     }
 
     val clipboardManager = LocalClipboardManager.current

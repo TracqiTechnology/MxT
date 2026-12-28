@@ -173,7 +173,7 @@ ships its OFL text.
 | Tab | at least 44 dp high, 16 dp side padding, 2 dp violet underline when selected, optional 6 dp status dot | `Tabs.kt` |
 | Write band (`WriteBand`, `PageWithWriteBand`) | `TqShapes.Plate` with 24 x 14 dp padding, 38 dp primary CTA, 18 dp upward shadow fade (`WriteBandShadowHeight`) paired with 18 dp scroll bottom clearance | `WriteBand.kt` |
 | Map table changed-cell ring | 1.5 dp inset `cellChanged` stroke inside the 1 dp cell separator | `MapTable.kt` |
-| Map data cell | 26 dp high and at least 44 dp wide. A table expands every column to fit its widest displayed value or column heading. | `MxtDimens`, `MapTable.kt` |
+| Map data cell | 26 dp high and at least 44 dp wide. Every column grows to its widest displayed value or column heading, with 4 dp on each side. | `MxtDimens`, `MapTable.kt` |
 | Switch | 44 × 24 dp track, 18 dp thumb and 44 dp target | `TqSwitch.kt` |
 | Nav rail | width 248 dp (`TqNavDefaults.Width`), item at least 40 dp (`TqNavDefaults.ItemMinHeight`) | `NavRail.kt` |
 | Plate content padding | 20 dp default | `Plate.kt` |
