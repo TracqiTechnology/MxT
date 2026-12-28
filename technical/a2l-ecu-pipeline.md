@@ -31,7 +31,7 @@ DAMOS A2L ──▸ A2lParser.parse(file) ──▸ A2lParseResult ──▸ A2l
 - A file that starts with the WinOLS KP signature is refused with "This is a WinOLS KP file, not an A2L", even if it is named `.a2l`.
 - **`COMPU_METHOD`:** only a six-number `COEFFS a b c d e f` line is used. The conversion type keyword (`RAT_FUNC`, `TAB_VERB`, ...) is never checked. A method with no `COEFFS` line gets the identity coefficients `0 1 0 0 0 1`.
 - **Unit:** the unit is the third quoted string of the `COMPU_METHOD` block, not the second (the second is the display format).
-- **`MEASUREMENT`:** name, description, data type, `COMPU_METHOD` reference and `ECU_ADDRESS`. Only hexadecimal `0x...` addresses are read. A measurement with no `ECU_ADDRESS` is skipped, and so is a second measurement with an already-seen name.
+- **`MEASUREMENT`:** name, description, data type, `COMPU_METHOD` reference, optional `BIT_MASK`, and address. Address comes from `ECU_ADDRESS`, or in older pre-ASAP2 1.3 files from plain `IF_DATA DIM_X` / `IF_DATA MCMESS` `<0xaddr> EXTERN|INTERN` lines when they agree. A measurement with neither is skipped (if none are readable, the tool reports `"No addresses MxT can read"`), and so is a second measurement with an already-seen name.
 
 ```
 /begin COMPU_METHOD
@@ -65,7 +65,7 @@ Quadratic rational functions, `FORM` formulas, `TAB_INTP` and `TAB_VERB` tables 
 - has a data type larger than two bytes (ME7Logger reads one or two bytes), which removes `ULONG`, `SLONG` and `FLOAT32_IEEE`; or
 - names a `COMPU_METHOD` the file does not define.
 
-The rest is sorted by address. The bit mask is always `0x0000`.
+The rest is sorted by address. Each entry's bit mask comes from the measurement's `BIT_MASK` (`0x0000` when absent); matching ASAP2, both native loggers right-shift masked bits down to bit 0 before applying the conversion factor.
 
 | A2L type | Size | Signed | In the `.ecu` |
 |---|---|---|---|

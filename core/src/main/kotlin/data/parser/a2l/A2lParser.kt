@@ -83,6 +83,7 @@ object A2lParser {
         """(/begin\s+)?\bIF_DATA\s+(?:DIM_X|MCMESS)\s+(0x[0-9A-Fa-f]+)\s+(?:EXTERN|INTERN)\b"""
     )
     private val ARRAY_SIZE_PATTERN = Regex("""ARRAY_SIZE\s+(\d+)""")
+    private val BIT_MASK_PATTERN = Regex("""\bBIT_MASK\s+(0x[0-9A-Fa-f]+|\d+)""")
 
     // ── CHARACTERISTIC parsing ───────────────────────────────────────────────
     // /begin CHARACTERISTIC name "desc" type address recordLayout maxDiff compuMethod lo hi ... /end CHARACTERISTIC
@@ -435,6 +436,7 @@ object A2lParser {
 
             val arrayMatch = ARRAY_SIZE_PATTERN.find(rest)
             val arraySize = arrayMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val bitMask = BIT_MASK_PATTERN.find(rest)?.let { parseAddressLong(it.groupValues[1])?.toInt() } ?: 0
 
             val sizeBytes = dataTypeToSizeBytes(dtype)
 
@@ -455,7 +457,8 @@ object A2lParser {
                             lowerLimit = lo,
                             upperLimit = hi,
                             ecuAddress = elemAddr,
-                            arraySize = 0
+                            arraySize = 0,
+                            bitMask = bitMask
                         )
                     )
                 }
@@ -472,7 +475,8 @@ object A2lParser {
                         lowerLimit = lo,
                         upperLimit = hi,
                         ecuAddress = addr,
-                        arraySize = arraySize
+                        arraySize = arraySize,
+                        bitMask = bitMask
                     )
                 )
             }
@@ -526,13 +530,18 @@ object A2lParser {
 
             val conv = compuToEcuConversion(cm)
             val alias = resolveAlias(meas.name)
+            // ASAP2 BIT_MASK selects bits within the 1-2 byte word; both native loggers right-shift
+            // masked bits to bit 0 before applying factor/offset, matching ASAP2's default conversion.
+            val widthMask = if (size == 1) 0xFF else 0xFFFF
+            val rawMask = meas.bitMask and widthMask
+            val bitmask = if (signed == 1 && rawMask == widthMask) 0x0000 else rawMask
 
             EcuEntry(
                 name = meas.name,
                 alias = alias,
                 address = meas.ecuAddress,
                 size = size,
-                bitmask = 0x0000,
+                bitmask = bitmask,
                 unit = cm.unit,
                 signed = signed,
                 inverse = conv.inverse,
