@@ -34,13 +34,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import data.project.Car
@@ -78,6 +84,7 @@ import ui.components.tq.TqQuietLink
 import ui.screens.draft.FinishDraftDialog
 import ui.screens.projects.definitionsFromFile
 import ui.screens.projects.rememberRevisionExport
+import ui.theme.MxtDimens
 import ui.theme.TqTheme
 import java.io.File
 import java.nio.file.Files
@@ -195,6 +202,12 @@ private val DraftDefinitionGap = 8.dp
 private class DraftDefinitionPlacement(hasBesideContent: Boolean) {
     var separateLine by mutableStateOf(hasBesideContent)
     var besideWidthPx by mutableStateOf<Int?>(if (hasBesideContent) null else 0)
+
+    fun minimumWidth(density: Density) = with(density) {
+        besideWidthPx?.let { width ->
+            DraftDefinitionMinWidth * fontScale + (if (width == 0) 0.dp else width.toDp() + DraftDefinitionGap)
+        }
+    }
 }
 
 /** The weighted slot is measured the same way even when the picker is on its own line. */
@@ -204,11 +217,7 @@ private fun DraftDefinitionSlot(
     placement: DraftDefinitionPlacement,
     content: @Composable () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val pickerWidth = DraftDefinitionMinWidth * density.fontScale
-    val minWidth = placement.besideWidthPx?.let { width ->
-        pickerWidth + (if (width == 0) 0.dp else with(density) { width.toDp() } + DraftDefinitionGap)
-    }
+    val minWidth = placement.minimumWidth(LocalDensity.current)
     BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
         val separateLine = minWidth == null || maxWidth < minWidth
         SideEffect { placement.separateLine = separateLine }
@@ -380,7 +389,134 @@ private fun DraftMessage(text: String, tag: String, color: Color, failed: Boolea
     }
 }
 
+private val DraftControlGap = MxtDimens.space2
+private val DraftChecksumDotSize = 7.dp
+private val DraftChecksumDotGap = 6.dp
+private val NarrowChecksumWidth = 200.dp
+
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DraftChecksumStatus(report: NativeBinChecksumStatus, sentence: String) {
+    val (kind, tooltipText) = when {
+        report.allValid -> StatusKind.Ok to report.bannerValidTooltip
+        report.supported -> StatusKind.Warn to report.bannerInvalidTooltip
+        else -> StatusKind.Bad to report.bannerUnsupportedTooltip
+    }
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(tooltipText) } },
+        state = rememberTooltipState(),
+    ) {
+        Row(
+            modifier = Modifier.testTag("draft-checksum-status"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DraftChecksumDotGap),
+        ) {
+            StatusDot(kind, size = DraftChecksumDotSize)
+            Text(sentence, style = TqTheme.typography.labelMedium, color = TqTheme.colors.text2)
+        }
+    }
+}
+
+/** Reserve the action labels first, then fit the definition and checksum into the remaining room. */
+@Composable
+private fun OpenDraftControls(
+    leading: @Composable () -> Unit,
+    actions: @Composable () -> Unit,
+    placement: DraftDefinitionPlacement,
+    definition: (@Composable () -> Unit)?,
+    report: NativeBinChecksumStatus?,
+    narrow: Boolean,
+    fix: (@Composable () -> Unit)?,
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val checksumStyle = TqTheme.typography.labelMedium
+    val checksumSentence = report?.let {
+        when {
+            it.allValid -> "Checksums OK"
+            it.supported -> "${it.invalidBlocks} of ${it.totalBlocks} checksums to fix"
+            else -> it.bannerUnsupportedSentence
+        }
+    }
+    Layout(
+        contents = listOf<@Composable () -> Unit>(
+            leading,
+            { if (definition != null) Box { definition() } },
+            { if (report != null && checksumSentence != null) DraftChecksumStatus(report, checksumSentence) },
+            { if (fix != null) fix() },
+            actions,
+        ),
+        modifier = Modifier.fillMaxWidth().clipToBounds().padding(horizontal = MxtDimens.space3),
+    ) { (leadingSlot, definitionSlot, checksumSlot, fixSlot, actionsSlot), constraints ->
+        val width = constraints.maxWidth
+        val gap = DraftControlGap.roundToPx()
+        val verticalPadding = 2.dp.roundToPx()
+        val trailing = actionsSlot.single().measure(Constraints())
+        val left = leadingSlot.single().measure(Constraints(maxWidth = (width - trailing.width - gap).coerceAtLeast(0)))
+        val room = (width - trailing.width - left.width - gap).coerceAtLeast(0)
+        val definitionMinimum = placement.minimumWidth(this)?.roundToPx()
+        val definitionReserve = definitionMinimum
+            ?.takeIf { definition != null && it + gap <= room }
+            ?.plus(gap) ?: 0
+
+        val fixAction = fixSlot.singleOrNull()?.measure(Constraints(maxWidth = width))
+        val fixWidth = fixAction?.let { it.width + gap } ?: 0
+        val dotWidth = DraftChecksumDotSize.roundToPx() + DraftChecksumDotGap.roundToPx()
+        val sentenceRoom = (room - definitionReserve - gap - fixWidth - dotWidth).coerceAtLeast(0)
+        val inlineLimit = if (narrow) minOf(sentenceRoom, NarrowChecksumWidth.roundToPx()) else sentenceRoom
+        val separateChecksum = checksumSentence != null && (
+            inlineLimit == 0 || textMeasurer.measure(
+                text = checksumSentence,
+                style = checksumStyle,
+                maxLines = 2,
+                constraints = Constraints(maxWidth = inlineLimit),
+                density = this,
+            ).hasVisualOverflow
+        )
+        val status = checksumSlot.singleOrNull()?.measure(
+            Constraints(maxWidth = if (separateChecksum) (width - fixWidth).coerceAtLeast(0) else inlineLimit + dotWidth),
+        )
+        val statusGroupWidth = (status?.width ?: 0) + fixWidth
+        val inlineStatusWidth = if (separateChecksum || status == null) 0 else statusGroupWidth + gap
+        val definitionRoom = (room - gap - inlineStatusWidth).coerceAtLeast(0)
+        val separateDefinition = definition != null && (definitionMinimum == null || definitionRoom < definitionMinimum)
+        val picker = definitionSlot.singleOrNull()?.measure(
+            if (separateDefinition) Constraints(maxWidth = width) else Constraints.fixedWidth(definitionRoom),
+        )
+
+        val checksumHeight = maxOf(status?.height ?: 0, fixAction?.height ?: 0)
+        val controlsHeight = maxOf(
+            left.height,
+            trailing.height,
+            if (separateDefinition) 0 else picker?.height ?: 0,
+            if (separateChecksum) 0 else checksumHeight,
+        )
+        val controlsLineHeight = controlsHeight + 2 * verticalPadding
+        val definitionLineHeight = if (separateDefinition) requireNotNull(picker).height + 2 * verticalPadding else 0
+        val checksumLineHeight = if (separateChecksum) checksumHeight + 2 * verticalPadding else 0
+        val height = controlsLineHeight + definitionLineHeight + checksumLineHeight
+        layout(width, constraints.constrainHeight(height)) {
+            fun placeChecksum(x: Int, centerY: Int) {
+                status?.let {
+                    it.placeRelative(x, centerY - it.height / 2)
+                    fixAction?.placeRelative(x + it.width + gap, centerY - fixAction.height / 2)
+                }
+            }
+
+            val center = controlsLineHeight / 2
+            val actionsX = width - trailing.width
+            left.placeRelative(0, center - left.height / 2)
+            if (!separateDefinition) picker?.placeRelative(left.width + gap, center - picker.height / 2)
+            if (!separateChecksum) placeChecksum(actionsX - gap - statusGroupWidth, center)
+            trailing.placeRelative(actionsX, center - trailing.height / 2)
+            if (separateDefinition) picker?.placeRelative(0, controlsLineHeight + verticalPadding)
+            if (separateChecksum) {
+                placeChecksum(0, controlsLineHeight + definitionLineHeight + checksumLineHeight / 2)
+            }
+        }
+    }
+}
+
 @Composable
 private fun OpenDraftBar(
     car: DraftCar,
@@ -437,7 +573,7 @@ private fun OpenDraftBar(
 
     DraftTopBarSurface(modifier = modifier.testTag("draft-banner")) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // Beside the rail the long checksum sentence wraps, so the definition keeps its room.
+            // Beside the rail the inline checksum width is capped to leave room for the definition.
             val narrow = maxWidth < NARROW_BAR
             Column(Modifier.fillMaxWidth()) {
                 val placement = remember(besideDefinition != null) { DraftDefinitionPlacement(besideDefinition != null) }
@@ -452,194 +588,167 @@ private fun OpenDraftBar(
                         onBesideWidth = { placement.besideWidthPx = it },
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    // Left fixed cluster: "Rev. <n> DRAFT from Rev. <parent>" + draft filename + divider
-                    Row(
-                        modifier = Modifier.testTag("draft-banner-summary"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = revLabel(draft.number),
-                            style = TqTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                            color = tq.text,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "DRAFT",
-                            style = TqTheme.typography.labelLarge.copy(fontSize = 11.sp),
-                            color = tq.amber,
-                            maxLines = 1,
-                        )
-                        if (onViewRevision != null) {
-                            TqQuietLink(
-                                text = "from ${revLabel(draft.parent)}",
-                                onClick = { onViewRevision(draft.parent) },
-                                underline = true,
-                                modifier = Modifier.testTag("draft-view-parent"),
-                            )
-                        } else {
-                            Text(
-                                text = "from ${revLabel(draft.parent)}",
-                                style = TqTheme.typography.labelMedium,
-                                color = tq.text3,
-                                maxLines = 1,
-                            )
-                        }
-                        if (parentLogs != null) {
-                            Text(
-                                text = "· ${revLabel(draft.parent)}'s ${parentLogs.size} ${if (parentLogs.size == 1) "log" else "logs"} loaded",
-                                style = TqTheme.typography.labelMedium,
-                                color = tq.text3,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    // Beside the rail Discard takes this room: "Rev. <n> DRAFT" says the same.
-                    if (!(narrow && nothingToList)) {
-                        Text(
-                            text = draft.binFile.name,
-                            style = TqTheme.typography.monoNumbers.copy(fontSize = 11.5.sp),
-                            color = tq.text2,
-                            maxLines = 1,
-                            modifier = Modifier.testTag("draft-context-bin"),
-                        )
-                    }
-
-                    if (nothingToList) {
-                        TqQuietLink(
-                            text = "Discard",
-                            onClick = { showDiscard = true },
-                            enabled = !busy,
-                            modifier = Modifier.testTag("draft-discard"),
-                        )
-                    }
-
-                    if (changes.isNotEmpty()) {
-                        TqPicker(
-                            value = if (changes.size == 1) "1 change" else "${changes.size} changes",
-                            expanded = showChanges,
-                            onExpandedChange = { showChanges = it },
-                            enabled = !busy,
-                            size = TqButtonSize.SMALL,
-                            modifier = Modifier.testTag("draft-changes"),
+                val report = checksumReport
+                OpenDraftControls(
+                    leading = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DraftControlGap),
                         ) {
-                            changes.forEachIndexed { index, name ->
-                                Text(
-                                    name,
-                                    color = tq.text,
-                                    style = TqTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(DraftPickerOptionPadding).testTag("draft-change-$index"),
-                                )
-                            }
-                            HorizontalDivider(color = tq.line)
-                            TqOutlineButton(
-                                text = "Discard ${revLabel(draft.number)}…",
-                                onClick = {
-                                    showChanges = false
-                                    showDiscard = true
-                                },
-                                size = TqButtonSize.SMALL,
-                                modifier = Modifier.padding(DraftPickerOptionPadding).testTag("draft-discard"),
-                            )
-                        }
-                    }
-
-                    if (definitionLabel != null) {
-                        DraftHairlineDivider()
-                    }
-
-                    DraftDefinitionSlot(
-                        modifier = Modifier.weight(1f),
-                        placement = placement,
-                        content = definition,
-                    )
-
-                    // Trailing cluster: checksum sentence, error/export feedback, Export…, Finish Rev. <n>
-                    val report = checksumReport
-                    if (report != null) {
-                        val csKind = when {
-                            report.allValid -> StatusKind.Ok
-                            report.supported -> StatusKind.Warn
-                            else -> StatusKind.Bad
-                        }
-                        val csSentence = when {
-                            report.allValid -> "Checksums OK"
-                            report.supported -> "${report.invalidBlocks} of ${report.totalBlocks} checksums to fix"
-                            else -> report.bannerUnsupportedSentence
-                        }
-                        val csTooltip = when {
-                            report.allValid -> report.bannerValidTooltip
-                            report.supported -> report.bannerInvalidTooltip
-                            else -> report.bannerUnsupportedTooltip
-                        }
-                        TooltipBox(
-                            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-                            tooltip = { PlainTooltip { Text(csTooltip) } },
-                            state = rememberTooltipState(),
-                        ) {
+                            // Left fixed cluster: "Rev. <n> DRAFT from Rev. <parent>" + draft filename + divider
                             Row(
-                                modifier = Modifier.testTag("draft-checksum-status"),
+                                modifier = Modifier.testTag("draft-banner-summary"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                StatusDot(csKind, size = 7.dp)
                                 Text(
-                                    text = csSentence,
-                                    style = TqTheme.typography.labelMedium,
+                                    text = revLabel(draft.number),
+                                    style = TqTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                    color = tq.text,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = "DRAFT",
+                                    style = TqTheme.typography.labelLarge.copy(fontSize = 11.sp),
+                                    color = tq.amber,
+                                    maxLines = 1,
+                                )
+                                if (onViewRevision != null) {
+                                    TqQuietLink(
+                                        text = "from ${revLabel(draft.parent)}",
+                                        onClick = { onViewRevision(draft.parent) },
+                                        underline = true,
+                                        modifier = Modifier.testTag("draft-view-parent"),
+                                    )
+                                } else {
+                                    Text(
+                                        text = "from ${revLabel(draft.parent)}",
+                                        style = TqTheme.typography.labelMedium,
+                                        color = tq.text3,
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (parentLogs != null) {
+                                    Text(
+                                        text = "· ${revLabel(draft.parent)}'s ${parentLogs.size} ${if (parentLogs.size == 1) "log" else "logs"} loaded",
+                                        style = TqTheme.typography.labelMedium,
+                                        color = tq.text3,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+
+                            // Beside the rail Discard takes this room: "Rev. <n> DRAFT" says the same.
+                            if (!(narrow && nothingToList)) {
+                                Text(
+                                    text = draft.binFile.name,
+                                    style = TqTheme.typography.monoNumbers.copy(fontSize = 11.5.sp),
                                     color = tq.text2,
-                                    maxLines = 2,
-                                    modifier = if (narrow) Modifier.widthIn(max = 200.dp) else Modifier,
+                                    maxLines = 1,
+                                    modifier = Modifier.testTag("draft-context-bin"),
+                                )
+                            }
+
+                            if (nothingToList) {
+                                TqQuietLink(
+                                    text = "Discard",
+                                    onClick = { showDiscard = true },
+                                    enabled = !busy,
+                                    modifier = Modifier.testTag("draft-discard"),
+                                )
+                            }
+
+                            if (changes.isNotEmpty()) {
+                                TqPicker(
+                                    value = if (changes.size == 1) "1 change" else "${changes.size} changes",
+                                    expanded = showChanges,
+                                    onExpandedChange = { showChanges = it },
+                                    enabled = !busy,
+                                    size = TqButtonSize.SMALL,
+                                    modifier = Modifier.testTag("draft-changes"),
+                                ) {
+                                    changes.forEachIndexed { index, name ->
+                                        Text(
+                                            name,
+                                            color = tq.text,
+                                            style = TqTheme.typography.bodyMedium,
+                                            modifier = Modifier.padding(DraftPickerOptionPadding).testTag("draft-change-$index"),
+                                        )
+                                    }
+                                    HorizontalDivider(color = tq.line)
+                                    TqOutlineButton(
+                                        text = "Discard ${revLabel(draft.number)}…",
+                                        onClick = {
+                                            showChanges = false
+                                            showDiscard = true
+                                        },
+                                        size = TqButtonSize.SMALL,
+                                        modifier = Modifier.padding(DraftPickerOptionPadding).testTag("draft-discard"),
+                                    )
+                                }
+                            }
+
+                            if (definitionLabel != null) {
+                                DraftHairlineDivider()
+                            }
+                        }
+                    },
+                    actions = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DraftControlGap),
+                        ) {
+                            DraftSecondaryAction(
+                                text = "Export…",
+                                tag = "draft-export",
+                                enabled = !busy && !export.busy,
+                            ) {
+                                val carName = projectRepo.cars.value.firstOrNull { it.id == car.id }?.name ?: "car"
+                                export.export(car.id, carName, draft.number)
+                            }
+
+                            // Nothing written yet: outline button; once written, amber primary CTA.
+                            if (untouched) {
+                                DraftSecondaryAction("Finish ${revLabel(draft.number)}", "draft-finish", enabled = !busy) {
+                                    showFinish = true
+                                }
+                            } else {
+                                DraftPrimaryAction("Finish ${revLabel(draft.number)}", "draft-finish", enabled = !busy) {
+                                    showFinish = true
+                                }
+                            }
+                        }
+                    },
+                    placement = placement,
+                    definition = definition.takeIf { definitionLabel != null },
+                    report = report,
+                    narrow = narrow,
+                    fix = if (report != null && report.supported && !report.allValid) {
+                        {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DraftControlGap),
+                            ) {
+                                Text("·", style = TqTheme.typography.labelMedium, color = tq.text3)
+                                TqLink(
+                                    text = "Fix",
+                                    enabled = !busy,
+                                    // The write lock protects the draft until this click returns.
+                                    onClick = {
+                                        actionError = null
+                                        try {
+                                            draftRepo.fixNativeChecksum(draft.binFile, car)
+                                            checksumTick++
+                                        } catch (e: Exception) {
+                                            actionError = e.message ?: "Failed to fix ${report.familyLabel} checksums"
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("draft-checksum-fix"),
                                 )
                             }
                         }
-                        if (report.supported && !report.allValid) {
-                            Text("·", style = TqTheme.typography.labelMedium, color = tq.text3)
-                            TqLink(
-                                text = "Fix",
-                                enabled = !busy,
-                                // On the UI thread, unlike the copies: it rewrites the draft in place under
-                                // BinWriteGateway's draft write lock so a map write cannot interleave after click returns.
-                                onClick = {
-                                    actionError = null
-                                    try {
-                                        draftRepo.fixNativeChecksum(draft.binFile, car)
-                                        checksumTick++
-                                    } catch (e: Exception) {
-                                        actionError = e.message ?: "Failed to fix ${report.familyLabel} checksums"
-                                    }
-                                },
-                                modifier = Modifier.testTag("draft-checksum-fix"),
-                            )
-                        }
-                    }
-
-                    DraftSecondaryAction(
-                        text = "Export…",
-                        tag = "draft-export",
-                        enabled = !busy && !export.busy,
-                    ) {
-                        val carName = projectRepo.cars.value.firstOrNull { it.id == car.id }?.name ?: "car"
-                        export.export(car.id, carName, draft.number)
-                    }
-
-                    // Nothing written yet: outline button; once written, amber primary CTA.
-                    if (untouched) {
-                        DraftSecondaryAction("Finish ${revLabel(draft.number)}", "draft-finish", enabled = !busy) {
-                            showFinish = true
-                        }
-                    } else {
-                        DraftPrimaryAction("Finish ${revLabel(draft.number)}", "draft-finish", enabled = !busy) {
-                            showFinish = true
-                        }
-                    }
-                }
-                if (placement.separateLine && definitionLabel != null) DraftDefinitionLine(definition)
+                    } else null,
+                )
                 actionError?.let { DraftMessage(it, "draft-error", tq.bad, failed = true) }
                 export.message?.let {
                     DraftMessage(it, "export-status", if (export.failed) tq.bad else tq.text2, failed = export.failed)
