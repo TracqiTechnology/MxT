@@ -5,7 +5,6 @@ import data.project.draft.WriteTarget
 import data.project.revLabel
 import domain.math.map.Map3d
 import domain.model.alphan.AlphaNDiagnostic
-import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.KfprgSolver
 import domain.model.optimizer.KfurlSelection
 import domain.model.optimizer.KfurlSolver
@@ -17,6 +16,8 @@ import domain.port.CalibrationMapSlot
 import domain.session.CarSession
 import domain.session.ParsedVeSamples
 import domain.session.VeModelFits
+import domain.session.changesStoredCell
+import domain.session.changesStoredCells
 import domain.session.fitVeModel
 import domain.session.firstNonZeroRowAverage
 import domain.session.lookupRpmRow0
@@ -560,17 +561,17 @@ class VeModelViewModel(
         val writeBatch = mutableListOf<Pair<String, Pair<TableDefinition, Map3d>>>()
         if (!kfurlSelection.definedTwice) {
             if (kfurlPair != null && activeKfurlMap != null && kfurlRefusal == null &&
-                mapHasChangedCells(kfurlPair.first, kfurlPair.second, activeKfurlMap)
+                changesStoredCells(session.binWriter, kfurlPair.first, kfurlPair.second, activeKfurlMap)
             ) {
                 writeBatch += "KFURL" to (kfurlPair.first to activeKfurlMap)
             }
             if (kfprgPair != null && activeKfprgMap != null && kfprgRefusal == null &&
-                mapHasChangedCells(kfprgPair.first, kfprgPair.second, activeKfprgMap)
+                changesStoredCells(session.binWriter, kfprgPair.first, kfprgPair.second, activeKfprgMap)
             ) {
                 writeBatch += "KFPRG" to (kfprgPair.first to activeKfprgMap)
             }
             if (kfpbrkPair != null && activeKfpbrkMap != null && kfpbrkRefusal == null &&
-                mapHasChangedCells(kfpbrkPair.first, kfpbrkPair.second, activeKfpbrkMap)
+                changesStoredCells(session.binWriter, kfpbrkPair.first, kfpbrkPair.second, activeKfpbrkMap)
             ) {
                 writeBatch += "KFPBRK" to (kfpbrkPair.first to activeKfpbrkMap)
             }
@@ -761,17 +762,6 @@ class VeModelViewModel(
         )
     }
 
-    private fun mapHasChangedCells(def: TableDefinition, original: Map3d, proposed: Map3d): Boolean {
-        val tol = (Hack5120Mode.linearSlope(def.zAxis) ?: 1e-6) * 0.5
-        val rows = minOf(original.zAxis.size, proposed.zAxis.size)
-        for (r in 0 until rows) {
-            val cols = minOf(original.zAxis[r].size, proposed.zAxis[r].size)
-            for (c in 0 until cols) {
-                val a = original.zAxis[r][c]
-                val b = proposed.zAxis[r][c]
-                if (a.isFinite() && b.isFinite() && abs(a - b) > tol) return true
-            }
-        }
-        return false
-    }
+    fun cellDiffersFromFile(definition: TableDefinition, current: Double, proposed: Double): Boolean =
+        changesStoredCell(session.binWriter, definition.zAxis, current, proposed)
 }

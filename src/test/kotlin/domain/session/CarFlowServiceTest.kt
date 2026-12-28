@@ -171,7 +171,7 @@ class CarFlowServiceTest {
 
         withNewScan { session ->
             WdkugdnViewModel(session).use { vm ->
-                assertTrue(vm.uiState.value.canWriteWdkugdn)
+                assertTrue(vm.canWriteWdkugdn())
                 assertEquals(wdkugdn.second, vm.uiState.value.wdkugdnPair?.second)
             }
             writeVe(session, 1.15)
@@ -180,7 +180,7 @@ class CarFlowServiceTest {
         withNewScan { session ->
             val commit = session.binWriter.commitCount.value
             WdkugdnViewModel(session).use { vm ->
-                assertTrue(vm.uiState.value.canWriteWdkugdn)
+                assertTrue(vm.canWriteWdkugdn())
                 vm.requestWdkugdnWrite()
                 assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
             }

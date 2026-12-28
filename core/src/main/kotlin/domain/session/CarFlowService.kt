@@ -280,6 +280,9 @@ fun Car.flowIdentity(): List<Any?> = listOf(
     activeRevision, hack5120, draftHack5120,
 )
 
+fun changesStoredCell(writer: BinWriteGateway, axis: AxisDefinition, current: Double, proposed: Double): Boolean =
+    writer.storedValue(axis, proposed) != current
+
 fun changesStoredCells(
     writer: BinWriteGateway,
     definition: TableDefinition,
@@ -288,7 +291,7 @@ fun changesStoredCells(
 ): Boolean {
     fun changed(axis: AxisDefinition?, before: Array<Double>, after: Array<Double>): Boolean =
         axis != null && after.isNotEmpty() && (before.size != after.size ||
-            after.indices.any { writer.storedValue(axis, after[it]) != before[it] })
+            after.indices.any { changesStoredCell(writer, axis, before[it], after[it]) })
 
     return (proposed.zAxis.isNotEmpty() && (current.zAxis.size != proposed.zAxis.size ||
         proposed.zAxis.indices.any { changed(definition.zAxis, current.zAxis[it], proposed.zAxis[it]) })) ||

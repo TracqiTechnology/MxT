@@ -89,7 +89,7 @@ fun WdkugdnScreen(viewModel: WdkugdnViewModel? = null) {
 
     PageWithWriteBand(
         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp).testTag("alphan-screen"),
-        band = { AlphaNBand(state, writeTarget, onWrite = { vm.requestWdkugdnWrite(writeTarget) }) },
+        band = { AlphaNBand(state, writeTarget, vm.canWriteWdkugdn(state)) { vm.requestWdkugdnWrite(writeTarget) } },
     ) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -121,6 +121,7 @@ fun WdkugdnScreen(viewModel: WdkugdnViewModel? = null) {
                 onEdited = vm::editWdkugdn,
                 onReset = vm::resetWdkugdnEdits,
                 onOpenSetup = openSetup,
+                ringed = { row, column -> vm.cellDiffersFromFile(state, row, column) },
             )
             state.selectedView == AlphaNView.KFMSNWDK ->
                 ReadOnlyMap("KFMSNWDK", state.kfmsnwdkPair, "alphan-kfmsnwdk")
@@ -146,7 +147,7 @@ fun WdkugdnScreen(viewModel: WdkugdnViewModel? = null) {
 }
 
 @Composable
-private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, onWrite: () -> Unit) {
+private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, canWrite: Boolean, onWrite: () -> Unit) {
     val label = state.wdkugdnLabel
     if (state.availableViews.isNotEmpty() && state.selectedView != AlphaNView.WDKUGDN) {
         WriteBand(
@@ -176,7 +177,7 @@ private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, onWrite:
         what = label,
         target = writeTarget,
         onWrite = onWrite,
-        enabled = state.canWriteWdkugdn,
+        enabled = canWrite,
         pending = state.logsLoading,
         writeRefused = state.missingMaps.isNotEmpty(),
         reason = reason,
@@ -247,6 +248,7 @@ private fun WdkugdnView(
     onEdited: (Map3d) -> Unit,
     onReset: () -> Unit,
     onOpenSetup: () -> Unit,
+    ringed: (Int, Int) -> Boolean,
 ) {
     val colors = TqTheme.colors
     val muted = colors.text2
@@ -289,7 +291,7 @@ private fun WdkugdnView(
                     },
                     tag = "wdkugdn",
                     modifier = Modifier.fillMaxWidth().height(tableHeight(original)),
-                    ringed = { r, c -> state.differsFromFile(r, c) },
+                    ringed = ringed,
                 )
             } else {
                 Text(

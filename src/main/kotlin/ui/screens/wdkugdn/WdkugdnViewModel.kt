@@ -5,7 +5,6 @@ import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.alphan.AlphaNDiagnostic
-import domain.model.me7.Hack5120Mode
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.optimizer.KfurlSelection
 import domain.model.wdkugdn.Wdkugdn
@@ -17,6 +16,8 @@ import domain.port.CalibrationMapSlot
 import domain.port.ParsedWdkugdnLogs
 import domain.port.WdkugdnLogHeaders
 import domain.session.CarSession
+import domain.session.changesStoredCell
+import domain.session.changesStoredCells
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -35,7 +36,6 @@ import ui.components.writeQuestion
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.abs
 
 /** Views of `Air Model -> Alpha-N`, each offered only when the open definition has its map. */
 enum class AlphaNView { WDKUGDN, KFMSNWDK, KFWDKMSN }
@@ -92,13 +92,6 @@ data class WdkugdnUiState(
     val kfwdkmsnConfigured: Boolean get() = kfwdkmsnPair != null
     val camUsed: List<Double>? get() = (calculation as? Wdkugdn.Calculation.Done)?.cam
     val activeMap: Map3d? get() = editedMap ?: outputMap
-
-    /** There is a calculation from the logs that are picked, and it is not what the file holds. */
-    val canWriteWdkugdn: Boolean get() = outputMap != null && !logsLoading && differs(wdkugdnPair, activeMap)
-
-    /** True when the cell to be written differs from the file's by more than half a count. */
-    fun differsFromFile(row: Int, col: Int): Boolean =
-        wdkugdnPair?.let { cellDiffers(it, activeMap, row, col) } == true
 }
 
 /**
@@ -208,11 +201,24 @@ class WdkugdnViewModel(
 
     // ── Write Actions ─────────────────────────────────────────────────────
 
+    fun canWriteWdkugdn(state: WdkugdnUiState = _uiState.value): Boolean {
+        val (definition, current) = state.wdkugdnPair ?: return false
+        val calculated = state.outputMap ?: return false
+        return !state.logsLoading && changesStoredCells(session.binWriter, definition, current, state.editedMap ?: calculated)
+    }
+
+    fun cellDiffersFromFile(state: WdkugdnUiState, row: Int, column: Int): Boolean {
+        val (definition, original) = state.wdkugdnPair ?: return false
+        val current = original.zAxis.getOrNull(row)?.getOrNull(column) ?: return false
+        val proposed = state.activeMap?.zAxis?.getOrNull(row)?.getOrNull(column) ?: return false
+        return changesStoredCell(session.binWriter, definition.zAxis, current, proposed)
+    }
+
     fun requestWdkugdnWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
         val def = state.wdkugdnPair?.first ?: return
         val map = state.activeMap ?: return
-        if (!state.canWriteWdkugdn) return
+        if (!canWriteWdkugdn(state)) return
         _uiState.update {
             it.copy(
                 pendingWrite = WdkugdnPendingWrite(
@@ -437,16 +443,4 @@ class WdkugdnViewModel(
             refusal = refusal
         )
     }
-}
-
-private fun cellDiffers(file: Pair<TableDefinition, Map3d>, map: Map3d?, row: Int, col: Int): Boolean {
-    val (def, original) = file
-    val a = original.zAxis.getOrNull(row)?.getOrNull(col) ?: return false
-    val b = map?.zAxis?.getOrNull(row)?.getOrNull(col) ?: return false
-    return abs(a - b) > (Hack5120Mode.linearSlope(def.zAxis) ?: 1e-6) * 0.5
-}
-
-private fun differs(file: Pair<TableDefinition, Map3d>?, map: Map3d?): Boolean {
-    if (file == null || map == null) return false
-    return map.zAxis.indices.any { r -> map.zAxis[r].indices.any { c -> cellDiffers(file, map, r, c) } }
 }
