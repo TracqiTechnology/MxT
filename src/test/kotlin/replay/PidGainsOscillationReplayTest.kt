@@ -130,7 +130,8 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             awaitDraft(fixture, car)
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Closed-loop after baseline")
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                !pidVm.uiState.value.isFixedDutyBlocked && pidVm.uiState.value.canOfferSteadyTick
+                pidVm.uiState.value.runContext?.revision == 2 && pidVm.uiState.value.runContext?.draft == false &&
+                    !pidVm.uiState.value.isFixedDutyBlocked && pidVm.uiState.value.canOfferSteadyTick
             }
             val dynState = pidVm.uiState.value
             assertTrue(dynState.canOfferSteadyTick, "ME7 with baseline, closed loop, and UMDYLDR must offer steady-state tick")
@@ -271,7 +272,8 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             // Only the other revision's log selected while Rev. 1 is open: no result, no tracking, no warning.
             chooseLogs(fixture, car, defaultRevision = 1, ids = setOf(otherId))
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                pidVm.uiState.value.holdsOscillationRun &&
+                pidVm.uiState.value.holdsOscillationRun && pidVm.uiState.value.runContext?.draft == false &&
+                    1 in pidVm.uiState.value.loggedRevisions &&
                     !ldrVm.uiState.value.fixedDutyLoading &&
                     !pidVm.uiState.value.showProgress
             }
@@ -357,7 +359,10 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             runOnIdle { assertEquals(BinWriteOutcome.Success, ldrVm.confirmSweepWrite()) }
             awaitDraft(fixture, car)
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Closed-loop after baseline")
-            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { pidVm.uiState.value.canOfferSteadyTick }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                pidVm.uiState.value.runContext?.revision == 2 && pidVm.uiState.value.runContext?.draft == false &&
+                    pidVm.uiState.value.canOfferSteadyTick
+            }
 
             // Write oscillation run with gain = 10.
             runOnIdle {
