@@ -384,10 +384,15 @@ fun resolveToolLogs(
     val all = listing.byRevision.mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
     val toolLogs = all.toSortedMap().values.flatten()
     val sameEcuByRev = all.mapValues { (_, list) -> list.filterNot { LogVerdicts.otherEcu(car, it.facts) } }
+    val snapshot = logLibrary.analysisSnapshot(car)
+    val canFallBack = snapshot.ready && (tool == LogTool.VE_MODEL || tool == LogTool.PID_GAINS)
+    val fallback = if (canFallBack && markedRevision == null && sameEcuByRev[openRevision].isNullOrEmpty()) {
+        car.revisions.asSequence().map { it.number }.filter {
+            it !in snapshot.boostDiffersRevisions && !sameEcuByRev[it].isNullOrEmpty()
+        }.maxOrNull()
+    } else null
     val default = if (scope == LogScope.ON_THE_CAR) {
-        markedRevision ?: openRevision?.takeIf { !sameEcuByRev[it].isNullOrEmpty() }
-            ?: car.revisions.asSequence().map { it.number }.filter { !sameEcuByRev[it].isNullOrEmpty() }.maxOrNull()
-            ?: openRevision
+        markedRevision ?: fallback ?: openRevision
     } else openRevision
     val choiceRevision = (if (tool == LogTool.PID_GAINS) openRevision else default)
         ?: RevisionLogStore.UNASSIGNED_REVISION
@@ -396,7 +401,6 @@ fun resolveToolLogs(
     val zone = ZoneId.systemDefault()
     val rangeDefaults = if (scope.pools) LogRange.defaults(car, listing.byRevision.values.flatten(), zone) else null
     val range = rangeDefaults?.let { LogRange.resolve(car.logRange, it) }
-    val snapshot = logLibrary.analysisSnapshot(car)
     val revision5120 = logLibrary.resolvedRevisionHack5120(car)
     val otherPlatform = snapshot.platformWarnings(car.family, all, revision5120)
     val stillAdapting = if (scope != LogScope.THIS_REVISION) {

@@ -18,7 +18,7 @@ The tools share the same car, draft and logs:
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KFLMIOP to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT does not update MED17 checksums: your flashing tool has to.
 * **Logs are filed on the revision that was on the car when they were recorded.** The correction tools VE Model, Closed Loop, Open Loop MAF, Knock and PID gains start with that revision's logs where the step is available. Boost Control and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim, PFI Share and Boost Request pool revisions whose fueling agrees.
 
-When no revision is marked **On the car**, those correction tools start with the open revision if it holds logs of the right format and ECU. Otherwise they read the newest revision with those logs. The import button still files new logs under the open revision.
+When no revision is marked **On the car**, the correction tools start with the open revision. If it has no compatible logs, VE Model and PID gains can use the newest revision with compatible logs whose measured boost agrees. The import button files new logs under the open revision.
 
 Open **Change logs** to set the inclusive **From** and **To** dates. The range starts at the latest definition change, or the oldest log if the definition has never changed, and ends at the newest log. You can move either date. MxT saves the range with the car. Log ticks last for the session. The picker starts with disagreeing revisions unchecked, and you can tick them in.
 

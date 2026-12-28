@@ -188,6 +188,8 @@ class ToolLogsScopeAndDialogTest {
     @ParameterizedTest(name = "{0}")
     @EnumSource(value = LogTool::class, names = ["CLOSED_LOOP", "OPEN_LOOP", "VE_MODEL", "KFZW", "PID_GAINS"])
     fun `on-car pages fall back to the newest usable logs until a revision is marked`(tool: LogTool) {
+        val poolsWithoutMark = tool == LogTool.VE_MODEL || tool == LogTool.PID_GAINS
+        val defaultLabel = if (poolsWithoutMark) "1 log from Rev. 0" else "No logs selected"
         val unmarked = twoRevisionCar("unmarked").copy(
             partNumber = "8D0907551M",
             activeRevision = 1,
@@ -195,7 +197,10 @@ class ToolLogsScopeAndDialogTest {
         )
         val stock = me7Log(unmarked.id, 0, "stock.csv")
         val next = me7Log(unmarked.id, 1, "next.csv")
-        val lib = FakeCarLogLibraryRepository().apply { putLogs(unmarked.id, 0, listOf(stock)) }
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(unmarked.id, 0, listOf(stock))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+        }
         val car = mutableStateOf(unmarked)
         val koinApp = koinApplication { modules(fakeMxTModule(DefaultDispatcherProvider, logLibrary = lib)) }
         try {
@@ -209,7 +214,7 @@ class ToolLogsScopeAndDialogTest {
                         }
                     }
                 }
-                onNodeWithTag("tool-logs-label").assertTextEquals("1 log from Rev. 0")
+                onNodeWithTag("tool-logs-label").assertTextEquals(defaultLabel)
                 onNodeWithTag("tool-logs-import").assertTextEquals("Import logs into Rev. 1…")
                 assertEquals(1, resolveToolLogs(unmarked, tool, lib).referenceRevision)
 
@@ -217,7 +222,7 @@ class ToolLogsScopeAndDialogTest {
                     val otherEcu = next.copy(facts = next.facts.copy(partNumber = "1K0907115S"))
                     lib.putLogs(unmarked.id, 1, listOf(otherEcu, ds1Log(unmarked.id, 1, "ds1.csv")))
                 }
-                onNodeWithTag("tool-logs-label").assertTextEquals("1 log from Rev. 0")
+                onNodeWithTag("tool-logs-label").assertTextEquals(defaultLabel)
 
                 runOnIdle { lib.putLogs(unmarked.id, 1, listOf(next)) }
                 onNodeWithTag("tool-logs-label").assertTextEquals("1 log from Rev. 1")
@@ -232,6 +237,22 @@ class ToolLogsScopeAndDialogTest {
         } finally {
             koinApp.close()
         }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = LogTool::class, names = ["VE_MODEL", "PID_GAINS"])
+    fun `on-car pooling fallback waits for boost agreement`(tool: LogTool) {
+        val car = twoRevisionCar("fallback-boost").copy(
+            revisions = listOf(rev(0, "Stock"), rev(1, "Next")), activeRevision = 1,
+        )
+        val original = me7Log(car.id, 0, "pull.csv")
+        val lib = FakeCarLogLibraryRepository().apply { putLogs(car.id, 0, listOf(original)) }
+
+        assertTrue(resolveToolLogs(car, tool, lib).logs.isEmpty())
+        lib.snapshotProvider = { CarLogAnalysisSnapshot(ready = true, boostDiffersRevisions = setOf(0)) }
+        assertTrue(resolveToolLogs(car, tool, lib).logs.isEmpty())
+        lib.snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+        assertEquals(listOf(original), resolveToolLogs(car, tool, lib).logs)
     }
 
     @Test
