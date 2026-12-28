@@ -3,6 +3,7 @@ package data.parser.csv
 import data.parser.bin.BinParser
 import data.parser.bin.EquationEvaluator
 import data.parser.kp.KpHintParser
+import data.parser.kp.KpMapDefinition
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import java.io.File
@@ -68,6 +69,39 @@ class CsvTemperatureAxisTest {
         val xAxis = assertNotNull(nllm.xAxis, "NLLM must carry its temperature x-axis")
         // Raw 0x18 (24) at 0.75 * X - 48 = -30.0 C (missing offset would give +18.0 C)
         assertEquals(-30.0, EquationEvaluator.evaluate(24.0, xAxis.equation), 1e-6)
+    }
+
+    @Test
+    fun `legacy KP cannot replace a CSV map withheld for a missing temperature offset`() {
+        assertTrue(csvFile.isFile, "Missing CSV fixture: ${csvFile.path}")
+        val csvDefs = WinOlsCsvParser.parseFile(csvFile)
+        val legacyNllm = KpMapDefinition(
+            name = "nllm",
+            description = "Idle speed",
+            arAddress = 0x19A7C,
+            columns = 6,
+            rows = 1,
+            sizeBits = 8,
+            scale = 10.0,
+            units = "U/min",
+            zAddress = 0x19A7C,
+            xAddress = 0x1830A,
+            xScale = 0.75,
+            xUnits = "Grad C",
+            addressNote = true,
+        )
+        val unrelatedLegacyMap = legacyNllm.copy(name = "OTHER_LEGACY_MAP", zAddress = 0x19900)
+
+        val merged = BinParser.mergeDefinitionsWithReasons(emptyList(), csvDefs, listOf(legacyNllm, unrelatedLegacyMap))
+        assertFalse(
+            merged.tables.any { it.tableName.equals("NLLM", ignoreCase = true) },
+            "Legacy KP cannot supply NLLM's temperature offset",
+        )
+        assertEquals("no CSV temperature axis offset", merged.withheld.single { it.name == "NLLM" }.reason)
+        assertTrue(merged.tables.any { it.tableName == unrelatedLegacyMap.name })
+
+        val kpOnly = BinParser.mergeDefinitions(emptyList(), emptyList(), listOf(legacyNllm))
+        assertEquals(legacyNllm.name, kpOnly.single().tableName)
     }
 
     @Test

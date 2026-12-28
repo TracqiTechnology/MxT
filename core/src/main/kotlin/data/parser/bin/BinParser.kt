@@ -12,6 +12,7 @@ import java.io.BufferedInputStream
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 
 /**
  * Pure stateless BIN binary table decoder and multi-source definition merger.
@@ -88,14 +89,14 @@ object BinParser {
             val namesThisSource = mutableSetOf<String>()
             val addrEqByTriple = mutableMapOf<Triple<String, String, String>, Pair<Int, MutableSet<String>>>()
             for (def in defs) {
-                val nameKey = def.tableName.lowercase(java.util.Locale.ROOT)
+                val nameKey = def.tableName.lowercase(Locale.ROOT)
                 if (nameKey in names) continue
                 val tripleKey = Triple(
                     nameKey,
-                    def.tableDescription.lowercase(java.util.Locale.ROOT),
-                    def.zAxis.unit.lowercase(java.util.Locale.ROOT)
+                    def.tableDescription.lowercase(Locale.ROOT),
+                    def.zAxis.unit.lowercase(Locale.ROOT)
                 )
-                val eqKey = def.zAxis.equation.trim().lowercase(java.util.Locale.ROOT)
+                val eqKey = def.zAxis.equation.trim().lowercase(Locale.ROOT)
                 val existing = addrEqByTriple[tripleKey]
                 if (existing == null) {
                     addrEqByTriple[tripleKey] = def.zAxis.address to mutableSetOf(eqKey)
@@ -110,12 +111,13 @@ object BinParser {
 
         addIfNew(xdfDefs)       // highest priority
         addIfNew(csvTableDefs)
-        addIfNew(kpTableDefs)
+        val withheld = csvConversion?.withheld.orEmpty()
+        val withheldNames = withheld.mapTo(HashSet()) { it.name.lowercase(Locale.ROOT) }
+        // Legacy KP records cannot supply the temperature offset missing from the CSV.
+        addIfNew(kpTableDefs.filterNot { it.kpAddressNote && it.tableName.lowercase(Locale.ROOT) in withheldNames })
         addIfNew(a2lDefs)       // lowest priority — fills gaps when no XDF exists
 
-        val remainingWithheld = csvConversion?.withheld
-            ?.filter { it.name.lowercase(java.util.Locale.ROOT) !in names }
-            .orEmpty()
+        val remainingWithheld = withheld.filter { it.name.lowercase(Locale.ROOT) !in names }
         for (item in remainingWithheld) {
             System.err.println("NOTE: '${item.name}': ${item.reason}")
         }
