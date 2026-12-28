@@ -22,6 +22,13 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import domain.model.axisrescaler.RescalerAxis
+import domain.model.axisrescaler.RescalerWrite
+import domain.port.CalibrationState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import ui.screens.axisrescaler.AxisRescalerViewModel
 
 /**
  * The families of a MED17 car on the app's own wiring: the stock definition in use, a DS1 definition in the library.
@@ -40,6 +47,7 @@ class AxisFamilyWiringTest {
     private val ignition = listOf(0, 2, 4, 6, 8, 10, 12, 14)
     private val between = listOf(1, 3, 5, 7, 9, 11, 13, 15)
     private val ignitionAfter = listOf(0, 2, 4, 6, 10, 14, 16, 18)
+    private val heldPastTop = listOf(0, 2, 4, 6, 10, 14, 14, 14)
     private val betweenAfter = listOf(1, 3, 5, 7, 11, 15, 17, 19)
 
     private val stockName = "KFZW"
@@ -106,6 +114,7 @@ class AxisFamilyWiringTest {
     /** Stretches the load axis of an ignition row and writes it to the draft, once [maps] of its family are known. */
     private fun stretch(
         bytes: ByteArray, ds1: File, setup: CarSetup, maps: Int, first: File? = null, ds1InUse: Boolean = false,
+        write: (TestCarFixture, CalibrationState) -> Unit = ::rangeWrite,
     ): Written {
         val bin = File(tmp, "stock.bin").apply { writeBytes(bytes) }
         val stock = xdf("stock.xdf", table(stockName, 0x200))
@@ -119,24 +128,49 @@ class AxisFamilyWiringTest {
             }
             val state = fixture.awaitCalibrationState { state ->
                 val kfzw = state.tableDefinitions.firstOrNull { it.tableName == stockName }
-                kfzw != null && state.axisFamilies.on(kfzw.xAxis!!).let { it.maps.size + it.leftOut.size >= maps }
+                kfzw != null && state.axisFamilies.on(kfzw.xAxis!!).let { it.maps.size + it.leftOut.size + it.leftAsIs.size >= maps }
             }
-            val car = requireNotNull(fixture.openCar)
-            val spec = requireNotNull(CarContext.forCar(car).module.workflow.range)
-            val axis = RangeAxes.find(spec, state.tableDefinitions, state.tables, state.axisFamilies)
-                .single { it.id == "ignition-load" }
-            val plan = RangeWritePlanner.plan(
-                listOf(axis),
-                mapOf(axis.id to mapOf(axis.storages.single().key to stretched.map { it.toDouble() })),
-                state,
-                fixture.binWriter,
-            )
-            assertNull(plan.refusal)
             val draft = requireNotNull(opened.draft).binFile
             val before = draft.readBytes()
-            assertIs<BinWriteOutcome.Success>(fixture.binWriter.writeBatchToDraft(plan.batch))
+            write(fixture, state)
             val family = state.axisFamilies.on(state.tableDefinitions.single { it.tableName == stockName }.xAxis!!)
             return Written(family, before, draft.readBytes())
+        }
+    }
+
+    private fun rangeWrite(fixture: TestCarFixture, state: CalibrationState) {
+        val car = requireNotNull(fixture.openCar)
+        val spec = requireNotNull(CarContext.forCar(car).module.workflow.range)
+        val axis = RangeAxes.find(spec, state.tableDefinitions, state.tables, state.axisFamilies)
+            .single { it.id == "ignition-load" }
+        val plan = RangeWritePlanner.plan(
+            listOf(axis),
+            mapOf(axis.id to mapOf(axis.storages.single().key to stretched.map { it.toDouble() })),
+            state,
+            fixture.binWriter,
+        )
+        assertNull(plan.refusal)
+        assertIs<BinWriteOutcome.Success>(fixture.binWriter.writeBatchToDraft(plan.batch))
+    }
+
+    /** The same load axis put on KFZW by the Axis Rescaler and written from there; [notes] takes what its band says. */
+    private fun rescalerWrite(notes: MutableList<String>): (TestCarFixture, CalibrationState) -> Unit = { fixture, state ->
+        val context = CarContext.forCar(requireNotNull(fixture.openCar))
+        val (scope, session) = MxTKoin.openCarScope(fixture.koin, context, keyPrefix = "test-rescaler")
+        val viewModel = AxisRescalerViewModel(session)
+        try {
+            viewModel.pick(state.tables.single { it.first.tableName == stockName }.first)
+            viewModel.edit { rescaler -> rescaler.withNewAxis(RescalerAxis.X, stretched.map { it.toDouble() }) }
+            val ready = runBlocking {
+                withTimeout(30_000) { viewModel.uiState.first { it.currentWrite is RescalerWrite.Ready } }
+            }
+            notes += (ready.currentWrite as RescalerWrite.Ready).notes
+            viewModel.write(fixture.binWriter.resolveWriteTarget())
+            val done = runBlocking { withTimeout(30_000) { viewModel.uiState.first { it.outcome != null } } }
+            assertEquals(BinWriteOutcome.Success, done.outcome)
+        } finally {
+            viewModel.close()
+            scope.close()
         }
     }
 
@@ -222,6 +256,65 @@ class AxisFamilyWiringTest {
         written.assertOnlyChanged(0x200, 0x220, 0x240, 0x700)
     }
 
+    /** Four tables are too few to tell a DS1 file from one the definition does not fit, though all read as maps. */
+    @Test
+    fun `tables the BIN cannot judge are left as they are and counted`() {
+        val bytes = bin(copies = false, tables = 4)
+
+        val written = stretch(bytes, ds1Definition(4), CarSetup(calibrationStrategy = CalibrationStrategy.DS1), maps = 2)
+
+        assertEquals(listOf(0x200), written.addresses())
+        assertEquals(listOf("ds1.xdf: 4 tables left as they are"), written.family.leftAsIs.map { it.line })
+        for (table in switchTables.take(4)) {
+            assertContentEquals(bytes.copyOfRange(table, table + 0x20), written.after.copyOfRange(table, table + 0x20))
+        }
+        written.assertOnlyChanged(0x200)
+    }
+
+    @Test
+    fun `tables of a definition that does not fit the BIN are not counted`() {
+        val bytes = bin(copies = false, tables = 4, ds1 = false)
+
+        val written = stretch(bytes, ds1Definition(4), CarSetup(calibrationStrategy = CalibrationStrategy.DS1), maps = 2)
+
+        assertEquals(emptyList(), written.family.leftAsIs)
+        assertEquals("its DS1 tables do not read as DS1 in this BIN", written.family.leftOut.single().reason)
+        written.assertOnlyChanged(0x200)
+    }
+
+    /** The Axis Rescaler's KFZW write names the tables it leaves and still writes. */
+    @Test
+    fun `the Rescaler names the tables the BIN cannot judge and writes KFZW`() {
+        val bytes = bin(copies = false, tables = 4)
+        val notes = mutableListOf<String>()
+
+        val written = stretch(
+            bytes, ds1Definition(4), CarSetup(calibrationStrategy = CalibrationStrategy.DS1), maps = 2,
+            write = rescalerWrite(notes),
+        )
+
+        assertEquals(listOf("ds1.xdf: 4 tables left as they are"), notes)
+        assertEquals(stretched, written.after.values(0x100, 8))
+        // The map written from the Rescaler holds its last value past the old top.
+        assertEquals(heldPastTop + heldPastTop, written.after.values(0x200, 16))
+        written.assertOnlyChanged(0x200)
+    }
+
+    @Test
+    fun `the Rescaler names no tables where the definition does not fit the BIN`() {
+        val bytes = bin(copies = false, tables = 4, ds1 = false)
+        val notes = mutableListOf<String>()
+
+        val written = stretch(
+            bytes, ds1Definition(4), CarSetup(calibrationStrategy = CalibrationStrategy.DS1), maps = 2,
+            write = rescalerWrite(notes),
+        )
+
+        assertEquals(emptyList(), notes)
+        assertEquals(heldPastTop + heldPastTop, written.after.values(0x200, 16))
+        written.assertOnlyChanged(0x200)
+    }
+
     private fun assertRefused(fixture: TestCarFixture, vararg writes: Pair<TableDefinition, Map3d>) {
         val refused = assertIs<BinWriteOutcome.Error>(fixture.binWriter.writeBatchToDraft(writes.toList()))
         assertTrue("active definitions" in refused.message, refused.message)
@@ -287,11 +380,12 @@ class AxisFamilyWiringTest {
 
     /** Nothing shows that the DS1 tables of another definition are this BIN's, and the write guard refuses them. */
     @Test
-    fun `a car stored as DS1 names the DS1 tables of another definition as left out where the BIN does not tell`() {
+    fun `a car stored as DS1 names the DS1 tables of another definition as left as they are where the BIN does not tell`() {
         val written = stretch(CalibrationStrategy.DS1, copies = true)
 
         assertEquals(listOf(0x200, 0x220, 0x240), written.addresses())
-        assertEquals("its DS1 tables do not read as DS1 in this BIN", written.family.leftOut.single().reason)
+        assertEquals(listOf("ds1.xdf: 1 table left as it is"), written.family.leftAsIs.map { it.line })
+        assertEquals(emptyList(), written.family.leftOut)
         written.assertOnlyChanged(0x200, 0x220, 0x240)
     }
 

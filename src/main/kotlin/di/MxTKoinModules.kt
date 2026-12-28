@@ -46,6 +46,7 @@ import org.koin.core.parameter.parametersOf
 import org.koin.dsl.ScopeDSL
 import org.koin.dsl.module
 import org.koin.dsl.onClose
+import ui.screens.axisrescaler.AxisRescalerViewModel
 import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
@@ -99,6 +100,9 @@ private fun ScopeDSL.registerCarViewModels() {
     factory { (carContext: CarContext) ->
         RangeViewModel(session = get { parametersOf(carContext) })
     }
+    scoped { (carContext: CarContext) ->
+        AxisRescalerViewModel(session = get { parametersOf(carContext) })
+    } onClose { it?.close() }
     factory { (carContext: CarContext) ->
         KfmiopViewModel(session = get { parametersOf(carContext) })
     }

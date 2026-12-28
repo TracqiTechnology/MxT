@@ -33,6 +33,7 @@ import ui.navigation.currentCarContext
 import ui.screens.pressuresensors.PressureSensorsViewModel
 import ui.screens.enginespeed.IdleViewModel
 import ui.screens.enginespeed.RevLimitViewModel
+import ui.screens.axisrescaler.AxisRescalerViewModel
 import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
@@ -188,6 +189,10 @@ fun rememberFuelTrimViewModel(): FuelTrimViewModel =
 @Composable
 fun rememberRangeViewModel(): RangeViewModel =
     rememberCarScopedViewModel("standalone-range")
+
+@Composable
+fun rememberAxisRescalerViewModel(): AxisRescalerViewModel =
+    rememberCarScopedViewModel("standalone-axisrescaler", closeOnDispose = false)
 
 @Composable
 fun rememberKfmiopViewModel(): KfmiopViewModel =
