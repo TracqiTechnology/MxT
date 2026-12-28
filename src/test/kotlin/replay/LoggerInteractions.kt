@@ -41,8 +41,10 @@ object LoggerInteractions {
     }
 
     /** The cells of the table row tagged [tag]; scrolls the table first, which composes only the rows in view. */
-    fun ComposeUiTest.tableRow(tag: String): List<String> {
-        onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(tag))
+    fun ComposeUiTest.tableRow(tag: String, tableTag: String? = null): List<String> {
+        val indexedList = hasScrollToIndexAction()
+        val table = if (tableTag == null) indexedList else indexedList and hasTestTag(tableTag)
+        onNode(table).performScrollToNode(hasTestTag(tag))
         waitForIdle()
         return textsUnderTag(tag)
     }

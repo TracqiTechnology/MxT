@@ -114,7 +114,7 @@ class A2lToEcuReplayTest : ReplayTestBase() {
     private fun androidx.compose.ui.test.ComposeUiTest.loggerRow(name: String): List<String> {
         onNodeWithTag("logger-variables-filter").performTextReplacement(name)
         waitForIdle()
-        return tableRow("logger-variable-$name").take(5)
+        return tableRow("logger-variable-$name", tableTag = "logger-variable-rows").take(5)
     }
 
     private fun cfgNames(cfg: File): List<String> {

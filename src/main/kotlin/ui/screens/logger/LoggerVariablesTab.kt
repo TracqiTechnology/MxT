@@ -295,7 +295,7 @@ private val CHECK_WIDTH = 48.dp
 private fun <T> androidx.compose.foundation.layout.ColumnScope.ScrollingRows(items: List<T>, key: (T) -> Any, row: @Composable (T) -> Unit) {
     Box(Modifier.weight(1f)) {
         val listState = rememberLazyListState()
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("logger-variable-rows")) {
             items(items, key = key) { item ->
                 row(item)
                 TqTableRowDivider()
