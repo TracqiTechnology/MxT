@@ -1,18 +1,37 @@
 package domain.session
 
+import data.model.EcuPlatform
 import domain.model.optimizer.KfurlSolver
 import domain.model.optimizer.SignalChain
 import domain.port.CalibrationMapSlot.*
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.SIGNAL_CHAIN
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.VE_MODEL
+import java.io.File
 
-internal fun signalChainProbe() = StepProbe(
-    stop = FlowStop(SIGNAL_CHAIN),
-    maps = { inputs -> listOf(KFMIOP, KFMIRL, KFURL, KFPRG, KFPBRK, KFLDRL, KFLDIMX).mapNotNull { inputs.map(it)?.first } },
-    prepare = ::prepareSignalChain,
-)
+internal fun signalChainProbe(): StepProbe {
+    val mapSwitch = LoggedMapSwitch(::readLoggedMapSwitch)
+    return StepProbe(
+        stop = FlowStop(SIGNAL_CHAIN),
+        maps = { inputs -> listOf(KFMIOP, KFMIRL, KFURL, KFPRG, KFPBRK, KFLDRL, KFLDIMX).mapNotNull { inputs.map(it)?.first } },
+        prepare = { inputs -> prepareSignalChain(inputs, mapSwitch) },
+    )
+}
 
-private fun prepareSignalChain(inputs: StepInputs): StepProposal? {
+/** The last answer of [read], kept while the logs stay as they are: a write changes no log, and reading them is slow. */
+class LoggedMapSwitch(private val read: (List<File>, EcuPlatform, Boolean) -> String) {
+    private var last: Pair<List<Any>, String>? = null
+
+    fun of(logs: List<FlowLog>, platform: EcuPlatform, hack5120: Boolean): String {
+        val key = listOf(logs.map(FlowLog::cacheKey), platform, hack5120)
+        last?.let { (known, slot) -> if (known == key) return slot }
+        val files = logs.map(FlowLog::file)
+        return holdingOpen(files) { allOpened ->
+            read(files, platform, hack5120).also { slot -> last = (key to slot).takeIf { allOpened } }
+        }
+    }
+}
+
+private fun prepareSignalChain(inputs: StepInputs, mapSwitch: LoggedMapSwitch): StepProposal? {
     val session = inputs.session
     val module = session.ecuModule
     if (!module.optimizer.supported) return null
@@ -40,6 +59,7 @@ private fun prepareSignalChain(inputs: StepInputs): StepProposal? {
         val analysis = analyzeSignalChain(
             module, inputs.tables, files, settings, hack5120, binaryPlatform, directFlow, profileName, profiles,
             assignments, parsed, inputs::map, session.binWriter,
+            loggedMapSwitch = { _, hack -> mapSwitch.of(logs.logs, module.platform, hack) },
         ) ?: return@StepProposal null
         val duplicateKfurl = !module.physics.usesAdaptiveVeModel &&
             KfurlSolver.selectKfurl(inputs.tables, inputs.map(KFURL)).definedTwice

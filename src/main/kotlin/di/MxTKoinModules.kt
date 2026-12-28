@@ -45,6 +45,7 @@ import domain.session.CarFlowService
 import domain.session.FlowLog
 import domain.session.FlowLogSelection
 import domain.session.FlowLogs
+import domain.session.RememberingLogReader
 import domain.session.CarSession
 import org.koin.core.module.Module
 import org.koin.core.parameter.parametersOf
@@ -418,7 +419,7 @@ fun mxTStoreAppModule(
                         pidOptimizerBlocked = selection?.pidOptimizerBlock != null,
                     )
                 },
-                scanLogs = reader,
+                scanLogs = RememberingLogReader(reader, session.workspace),
             )
             session.scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { reader.close() }
             service
