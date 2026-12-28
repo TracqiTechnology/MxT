@@ -45,6 +45,29 @@ class RevisionLogStoreTest {
     }
 
     @Test
+    fun `a DS1 log already indexed before milliseconds were recognized shows seconds on reopen`() {
+        val project = ProjectStore(File(root, "p"))
+        val car = newCar(project, EcuPlatform.MED17)
+        val directory = project.revisionLogDir(car.id, 0).apply { mkdirs() }
+        val file = File(directory, "old.csv").apply {
+            writeText(buildString {
+                appendLine("DS1 firmware:1.0,V,E,Modified,Last flash:/a.bin")
+                appendLine("Time(s),Engine speed(nmot_w) (1/min)")
+                repeat(600) { appendLine("${it * 10},3000") }
+            })
+        }
+        File(directory, "logs.json").writeText("""
+            {"schemaVersion":1,"entries":[{"fileName":"old.csv","origin":"IMPORTED",
+             "originalName":"before.csv","addedAt":"2026-12-01T14:00:00Z","sha256":"${sha(file)}",
+             "facts":{"kind":"DS1_CSV","durationSeconds":5990.0,"rows":600}}]}
+        """.trimIndent())
+        val reopened = RevisionLogStore(project).list(car.id, 0).single()
+        assertEquals(5.99, checkNotNull(reopened.facts.durationSeconds), 1e-9)
+        assertEquals("before.csv", reopened.originalName)
+        assertEquals("2026-12-01T14:00:00Z", reopened.addedAt)
+    }
+
+    @Test
     fun `an import copies the bytes, leaves the source alone and records the log`() {
         val project = ProjectStore(File(root, "p"))
         val car = newCar(project)

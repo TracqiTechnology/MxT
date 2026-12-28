@@ -76,6 +76,8 @@ class RevisionLogStore(private val project: ProjectStore) {
         val addedAt: String,
         val sha256: String,
         val facts: LogFacts,
+        /** Older DS1 entries stored the raw time span even when the cells held milliseconds. */
+        val normalizedDs1Duration: Boolean = false,
     )
 
     @Serializable
@@ -140,7 +142,9 @@ class RevisionLogStore(private val project: ProjectStore) {
         }
     }
 
-    fun count(carId: String, revision: Int): Int = list(carId, revision).size
+    fun count(carId: String, revision: Int): Int = synchronized(lock) {
+        listLocked(carId, revision, refreshLegacyDurations = false).size
+    }
 
     fun find(carId: String, id: String): StoredLog? {
         val prefix = id.substringBefore('/')
@@ -149,7 +153,12 @@ class RevisionLogStore(private val project: ProjectStore) {
     }
 
     /** With [unread] given, a file that would have to be read is added to it instead of being read. */
-    private fun listLocked(carId: String, revision: Int, unread: MutableList<File>? = null): List<StoredLog> {
+    private fun listLocked(
+        carId: String,
+        revision: Int,
+        unread: MutableList<File>? = null,
+        refreshLegacyDurations: Boolean = true,
+    ): List<StoredLog> {
         val dir = dir(carId, revision)
         val files = dir.listFiles { f ->
             f.isFile &&
@@ -162,19 +171,29 @@ class RevisionLogStore(private val project: ProjectStore) {
         return files.mapNotNull { file ->
             val entry = byName[file.name]
             if (entry != null) {
-                StoredLog(carId, revision, file, entry.origin, entry.originalName, entry.addedAt, entry.sha256, entry.facts)
-            } else {
-                val key = fileKey(file)
-                val known = unindexed[key] ?: if (unread == null) read(file).also { unindexed[key] = it } else null
-                if (known == null) {
-                    unread?.add(file)
-                    return@mapNotNull null
+                val oldDs1Duration = refreshLegacyDurations && !entry.normalizedDs1Duration &&
+                    entry.facts.kind == LogKind.DS1_CSV && entry.facts.durationSeconds != null
+                val facts = if (oldDs1Duration) {
+                    val detected = cachedOrRead(file, unread)?.second ?: return@mapNotNull null
+                    entry.facts.copy(durationSeconds = detected.durationSeconds)
+                } else {
+                    entry.facts
                 }
-                val (sha, facts) = known
+                StoredLog(carId, revision, file, entry.origin, entry.originalName, entry.addedAt, entry.sha256, facts)
+            } else {
+                val (sha, facts) = cachedOrRead(file, unread) ?: return@mapNotNull null
                 if (!facts.recognised) null
                 else StoredLog(carId, revision, file, LogOrigin.UNKNOWN, file.name, null, sha, facts)
             }
         }.sortedWith(compareBy({ it.addedAt ?: "" }, { it.name }))
+    }
+
+    private fun cachedOrRead(file: File, unread: MutableList<File>?): Pair<String, LogFacts>? {
+        val key = fileKey(file)
+        unindexed[key]?.let { return it }
+        if (unread == null) return read(file).also { unindexed[key] = it }
+        unread.add(file)
+        return null
     }
 
     /** Imports each of [sources] into R[revision] of [car]; one result per file, in order. */
@@ -267,6 +286,7 @@ class RevisionLogStore(private val project: ProjectStore) {
             addedAt = addedAt,
             sha256 = sha,
             facts = existing.facts,
+            normalizedDs1Duration = existing.facts.kind == LogKind.DS1_CSV,
         )
         val others = readIndex(destDir).entries.filter { it.fileName != destFile.name && it.fileName !in staleNames }
         try {
@@ -322,7 +342,10 @@ class RevisionLogStore(private val project: ProjectStore) {
         ProjectStore.copyVerified(source, target)
         try {
             val index = readIndex(dir)
-            val entry = IndexEntry(target.name, origin, originalName, Instant.now().toString(), sha, facts)
+            val entry = IndexEntry(
+                target.name, origin, originalName, Instant.now().toString(), sha, facts,
+                normalizedDs1Duration = facts.kind == LogKind.DS1_CSV,
+            )
             writeIndex(dir, Index(entries = index.entries.filter { it.fileName != target.name } + entry))
             copyCompanionEcu(facts, source, dir)
             val log = StoredLog(carId, revision, target, origin, originalName, entry.addedAt, sha, facts)
