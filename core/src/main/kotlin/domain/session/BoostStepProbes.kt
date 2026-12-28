@@ -85,7 +85,7 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
                 }) return@StepProposal null // The band finishes the draft.
             if (draft == null && revision !in logs.availableRevisions) return@StepProposal null // The band imports the run's log.
         }
-        val analysis = inputs.analyzeBoostFlow(drl, imx, logs.logs, openRun, oscRevisions, provenance, options, hack5120)
+        val analysis = inputs.analyzeBoostFlow(drl, imx, logs.logs, openRun, oscillationRevisions, provenance, options, hack5120)
             ?: return@StepProposal null
         val pooled = analysis.pooled
         val proposal = analysis.proposal
