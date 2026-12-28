@@ -223,7 +223,13 @@ class ToolLogsScopeAndDialogTest {
                     val otherEcu = next.copy(facts = next.facts.copy(partNumber = "1K0907115S"))
                     lib.putLogs(unmarked.id, 1, listOf(otherEcu, ds1Log(unmarked.id, 1, "ds1.csv")))
                 }
-                onNodeWithTag("tool-logs-label").assertTextEquals(defaultLabel)
+                if (poolsWithoutMark) {
+                    onNodeWithTag("tool-logs-label").assertTextEquals(defaultLabel)
+                } else {
+                    onNodeWithTag("tool-logs-label").assertTextContains("No logs in Rev. 1", substring = true)
+                    onNodeWithTag("tool-logs-label").assertTextContains("Not read: ds1.csv", substring = true)
+                    assertTrue(resolveToolLogs(car.value, tool, lib).logs.isEmpty())
+                }
 
                 runOnIdle { lib.putLogs(unmarked.id, 1, listOf(next)) }
                 onNodeWithTag("tool-logs-label").assertTextEquals("1 log from Rev. 1")
