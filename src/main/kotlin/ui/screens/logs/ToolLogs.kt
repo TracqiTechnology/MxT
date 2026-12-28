@@ -771,6 +771,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
     val defaultRange = logs.rangeDefaults
     var dateRange by remember(car.id) { mutableStateOf(car.logRange) }
     var invalidDates by remember(car.id) { mutableStateOf(false) }
+    var rangeError by remember(car.id) { mutableStateOf<String?>(null) }
     val dateChanged = defaultRange != null && dateRange != car.logRange
     val preview = if (dateChanged) {
         val tool = LogTool.entries.first { it.key == logs.tool }
@@ -866,9 +867,14 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                     onChange = {
                         dateRange = it
                         invalidDates = false
+                        rangeError = null
                     },
                     onInvalid = { invalidDates = true },
                 )
+            }
+
+            rangeError?.let {
+                Text(it, style = typo.bodySmall, color = colors.warn, modifier = Modifier.testTag("change-logs-range-error"))
             }
 
             if (!logs.single && visibleRevisions.isNotEmpty()) {
@@ -1186,7 +1192,13 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                     text = "Apply",
                     onClick = {
                         // Nothing changed: leave the choice as it was, so a tool keeps pooling on its own.
-                        if (dateChanged) projectRepo.setLogRange(car.id, dateRange)
+                        if (dateChanged) {
+                            val saved = runCatching { projectRepo.setLogRange(car.id, dateRange) }
+                            if (saved.isFailure) {
+                                rangeError = "Could not save log dates"
+                                return@TqPrimaryButton
+                            }
+                        }
                         if (picked != current) {
                             val ownerDefaults = if (logs.tool == logs.choiceKey) preview.defaultPickedIds else {
                                 val owner = LogTool.entries.first { it.key == logs.choiceKey }

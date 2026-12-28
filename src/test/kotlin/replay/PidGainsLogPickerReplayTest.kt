@@ -32,12 +32,14 @@ class PidGainsLogPickerReplayTest : ReplayTestBase() {
             assertEquals(2, car.car.resolvedActiveRevision()?.number)
             assertEquals(1, car.fixture.logLibrary.onTheCar(car.car)?.number)
             for (rev in 0..2) {
-                val file = tempFile("rev-$rev.csv", buildString {
-                    appendLine("; MxT Logger Export")
-                    appendLine("; Log started at: 2026-12-0${rev + 1} 11:00:00")
-                    appendLine("TIME,nmot,wdkba,ldtvm,pvdks_w,pus_w,plsol_w,gangi,tans")
-                    for (i in 0..29) appendLine("$i,${2500 + i % 3 * 500},95,50,1650,1010,1700,3,20")
-                })
+                val file = File(car.fixture.root, "rev-$rev.csv").apply {
+                    writeText(buildString {
+                        appendLine("; MxT Logger Export")
+                        appendLine("; Log started at: 2026-12-0${rev + 1} 11:00:00")
+                        appendLine("TIME,nmot,wdkba,ldtvm,pvdks_w,pus_w,plsol_w,gangi,tans")
+                        for (i in 0..29) appendLine("$i,${2500 + i % 3 * 500},95,50,1650,1010,1700,3,20")
+                    })
+                }
                 assertIs<ImportResult.Imported>(car.fixture.logLibrary.import(car.car, rev, listOf(file)).single())
             }
             val nav = NavigationState()

@@ -74,8 +74,8 @@ data class LoggerForm(
     val udsMethodEdited: Boolean = false,
 )
 
-/** An `.ecu` file a sub-page saved, waiting for the Logger to take it, with the `_basic.cfg` written beside it. */
-data class EcuHandoff(val ecu: File, val basicCfg: File?)
+/** An `.ecu` file a sub-page saved, waiting for the Logger to take it. */
+data class EcuHandoff(val ecu: File)
 
 /** "Make from an A2L". A null header field has not been typed, so the page shows its default. */
 data class A2lMakerState(
@@ -221,11 +221,11 @@ class LoggerDesk(
         _a2l.update { it.copy(saving = true, error = null) }
         scope.launch {
             try {
-                val (basic, _, _) = withContext(session.dispatchers.io) {
+                withContext(session.dispatchers.io) {
                     a2lTools.writeEcuAndDefaultCfgs(current.entries, ecu, partNumber, swNumber, engineId)
                 }
                 _a2l.update { it.copy(saving = false) }
-                _handoff.value = EcuHandoff(ecu, basic)
+                _handoff.value = EcuHandoff(ecu)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -343,11 +343,11 @@ class LoggerDesk(
         _sniffer.update { it.copy(saving = true, error = null) }
         scope.launch {
             try {
-                val (_, basic) = withContext(session.dispatchers.io) {
+                withContext(session.dispatchers.io) {
                     sniffer.exportToEcuAndCfg(kept, database, ecu, partNumber, swNumber, engineId)
                 }
                 _sniffer.update { it.copy(saving = false) }
-                _handoff.value = EcuHandoff(ecu, basic)
+                _handoff.value = EcuHandoff(ecu)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

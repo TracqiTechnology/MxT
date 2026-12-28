@@ -276,6 +276,8 @@ class ToolLogsScopeAndDialogTest {
                 from.assertIsFocused()
                 from.performKeyInput { pressKey(Key.Tab) }
                 to.assertIsFocused()
+                to.performKeyInput { pressKey(Key.Tab) }
+                onNodeWithTag("change-logs-all-check").assertIsFocused()
                 from.performTextReplacement("2026-11-03")
                 to.assertTextContains("2026-11-03")
                 onNodeWithTag("change-logs-count").assertTextEquals("0 of 1 log")

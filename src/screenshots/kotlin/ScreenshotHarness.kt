@@ -866,7 +866,10 @@ private fun captureLoggerTab(
         renderFor(scene, 600) { frame[0]++ }
         scene.clickTag(tag, frame)
     }
-    tags.forEach(::press)
+    for (tag in tags) {
+        if (tag == "logger-ecu-choose" && "logger-ecu-picker" in scene.taggedNodes()) press("logger-ecu-picker")
+        press(tag)
+    }
     renderFor(scene, 1200) { frame[0]++ }
     val image = scene.render(800_000_000L + frame[0] * 16_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename")
@@ -1559,8 +1562,6 @@ private fun captureLogsAndLogger() {
         }
     }
 
-    captureLogRefresh(files + med9Log, revision)
-
     val log = pullsLog(File("example/me7/logs/me7/log_typical_20201016_211141.csv"))
     for ((w, h) in logViewports) {
         val size = "${w}x$h"
@@ -1597,6 +1598,7 @@ private fun captureLogsAndLogger() {
             MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(recorded.id)) })
         }
     }
+    captureLogRefresh(files + med9Log, revision)
 }
 
 private fun captureLogRefresh(ordinaryLogs: List<File>, revision: Int) {
