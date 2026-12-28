@@ -16,7 +16,17 @@ The tools share the same car, draft and logs:
 
 * **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. MxT reads the definition and BIN separately for stock or 5120 pressure scale. The definition picker names a mismatch beside the file, and a definition with both views uses the scale of the BIN. **Attach KP / A2L…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KRKTE to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
-* **Tools read the revision's logs (and pool agreeing revisions).** Logs are filed on the revision that was on the car when they were recorded. Single-revision tools read the active revision; Boost Control, VE Model, Boost Request, Throttle Handoff and Intake Temp pool every revision whose measured WOT boost agrees with the revision on the car (revisions that differ are left out and named on the bar). Boost Control, VE Model and Throttle Handoff pool only revisions logged at the default revision's pressure scale, so a 5120 sensor's halved logs and stock-scale ones are never read together (the picker says *5120 differs*). A tool's logs bar reads for example *3 logs from Rev. 0* or *55 logs · 8 revisions*, alongside inline notices for excluded revisions or logs missing a needed channel (*Rev. 312 left out*, *5 without tans*). Clicking the summary or **Change logs** opens the revision-level picker, **Import logs into Rev. 0…** adds more, and **Open Logger** takes you to the Logger when no logs are selected.
+* **Logs are filed on the revision that was on the car when they were recorded.** VE Model, Closed Loop, Open Loop MAF, Knock and PID gains start with the logs from that revision. Boost Control, Boost Request, Throttle Handoff and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim starts with revisions whose fueling agrees.
+
+Open **Change logs** to edit the pool's **From** and **To** dates. Both dates are inclusive. The default starts on the most recent definition change or, if there is none, the oldest log date, and ends on the newest log date. MxT saves the range with the car and shares it across pooled tools. You can move **From** earlier than the definition change. Individual log selections last for the session.
+
+<img src="/documentation/images/logs/pool_date_picker_1440x900.png" alt="Change logs with From and To dates and one pressure-mismatched log unchecked" width="800">
+
+After a fueling change, logs with learned trim on the first day start unchecked until a run accumulates 60 seconds with each learned trim staying within two percentage points. Flat logs add no time. Once the run qualifies, MxT includes its logs from the start of the run. Logs without learned trim and logs on later days are eligible as usual.
+
+The picker also starts with disagreeing revisions and other-platform logs unchecked. You can tick them in. A pressure warning appears on the log's row, on the affected revision's row, and beside the selected `.ecu` in Logger before recording. **Import logs into Rev. 0…** adds logs to the named revision. **Open Logger** goes to Logger when no logs are selected.
+
+<img src="/documentation/images/logs/platform_revision_1440x900.png" alt="Revisions shows one log of the other pressure platform on Rev. 0" width="800">
 
 Every write asks first and names the map and the revision it will change:
 
@@ -1218,15 +1228,15 @@ the original cells the logs cannot support. Clear the LDR adaptation after the s
 
 **Measured** counts the full-throttle rows by duty and rpm. Pick an rpm to see its boost over duty against the request, in psi over ambient. Under the chart are the measured table (**Non-Linear Boost**, which you can edit) and the **Linear Boost** table derived from it.
 
-**At 20 °C** (under **Options**, on by default) corrects each logged boost to a 20 °C intake with the logged `tans` before the rows are pooled. If no log has `tans`, the rows are used as logged. If only some have it, the rows without it are left out and counted.
+**At 20 °C** (under **Options**, on by default) corrects boost above ambient using the logged `tans` before the rows are pooled. The feed-forward KFLDRL proposal and the agent's LDRPID calculator use the same correction. If no log has `tans`, the rows are used as logged. If only some have it, the rows without it are left out and counted.
 
 The linearized duty cycle is proposed in **KFLDRL**, beside the table in the file. It may not be perfect out of the box — boost control linearization is sensitive to exhaust housing characteristics, wastegate spring rates, and turbo-to-turbo variation. Some manual adjustment is usually needed to get the final result dialed in.
 
 <img src="/documentation/images/ldrpid_kfldrl.png" alt="Boost Control, KFLDRL: the table in the file beside the calculated one" width="800">
 
-For feed-forward pre-control, MxT also proposes a new **KFLDIMX** and x-axis based on estimations from the linearized boost table. This is a ballpark — a starting point for the feed-forward map, not a finished product. Expect to iterate. For a file that defines the axis twice, the axis choice is in the write band.
+For feed-forward pre-control, the proposed **KFLDRL** uses the duty of pulls on target and steps it away from the target. The file's **KFLDIMX** stays in use. For a file that defines the axis twice, the axis choice is in the write band.
 
-**KFLDIMX from steady duty** (in the write band, off by default, for a car that runs the Bosch PID) takes KFLDIMX from the duty your logs held while they were on the boost request, with 8 % over it, and leaves KFLDRL as the file has it. It needs at least ten full-throttle rows within 50 mbar of the request. **Invert through KFLDRL** also starts from that duty, taken back through the file's KFLDRL, so the steady-duty choice is off while it is ticked.
+**KFLDIMX from steady duty** (in the write band, off by default, for a car that runs the Bosch PID) takes KFLDIMX from the duty your logs held while they were on the boost request, with 8 % over it, and leaves KFLDRL as the file has it. It needs at least ten full-throttle rows whose logged boost is within 50 mbar of the request. **Invert through KFLDRL** also starts from that duty, taken back through the file's KFLDRL, so the steady-duty choice is off while it is ticked.
 
 Both maps are written into the draft together from the band: **Write 2 maps to Rev. 1**. Untick a map to leave it as it is.
 
