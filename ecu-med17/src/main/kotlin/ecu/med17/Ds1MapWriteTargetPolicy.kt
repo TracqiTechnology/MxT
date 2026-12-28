@@ -1,6 +1,5 @@
 package ecu.med17
 
-import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.fueltrim.RkwTableMetadata
@@ -80,16 +79,9 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
     ): String? = when {
         binary != CalibrationPlatform.STOCK -> null
         targets.any(::isSwitchDefinition) -> "DS1 switch tables cannot be written to a stock binary"
-        else -> {
-            val (listed, outside) = targets.partition { it in definitions }
-            // A stock map the definition in use does not list is written only along with an axis it shares.
-            if (outside.all { target -> listed.any { shareAnAxis(it, target) } }) null
-            else "Select a native map from the active definitions."
-        }
+        targets.any { it !in definitions } -> "Select a native map from the active definitions."
+        else -> null
     }
-
-    private fun shareAnAxis(one: TableDefinition, other: TableDefinition): Boolean =
-        listOfNotNull(one.xAxis, one.yAxis).any { it.address != 0 && SharedAxisQuery.readsStorage(other, it) }
 
     private fun boschSymbol(title: String): String = title.trim().substringAfterLast(' ').substringAfterLast('.')
 

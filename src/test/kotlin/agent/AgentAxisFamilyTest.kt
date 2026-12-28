@@ -24,8 +24,8 @@ import kotlin.test.assertTrue
 
 /**
  * The families of a MED17 car through the agent's tools. The stock definition lists KFZW at 0x200 and KFZWOP at
- * 0x600, the DS1 definition KFZW and a switch table at 0x400, all 2 rows of 8 little-endian 16-bit cells on the load
- * axis at 0x100.
+ * 0x600, the DS1 definition KFZW, KFZWMN at 0x700 and ten switch tables from 0x400 on, which show that the BIN is a
+ * DS1 one. All are 2 rows of 8 little-endian 16-bit cells on the load axis at 0x100.
  */
 class AgentAxisFamilyTest {
     @TempDir
@@ -37,7 +37,7 @@ class AgentAxisFamilyTest {
     private val between = listOf(1, 3, 5, 7, 9, 11, 13, 15)
     private val betweenAfter = listOf(1, 3, 5, 7, 11, 15, 17, 19)
 
-    private val switchName = "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 1"
+    private val switchTables = List(10) { "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline $it" to 0x400 + 0x20 * it }
 
     private val root by lazy { File(tmp, "store") }
     private lateinit var carId: String
@@ -67,13 +67,15 @@ class AgentAxisFamilyTest {
     }
 
     /** A DS1 car whose Rev. 0 is paired with the stock definition and has the DS1 one in its library. */
-    private fun car(copies: Boolean = false) {
+    private fun car(copies: Boolean = false, erased: List<Int> = emptyList()) {
         val bytes = ByteArray(0x1000) { ((it * 31 + 17) and 0x7F).toByte() }.apply {
             put(0x100, oneToEight)
             put(0x120, listOf(1000, 2000))
             put(0x200, ignition + ignition)
-            put(0x400, between + between)
+            switchTables.forEach { (_, address) -> put(address, between + between) }
             put(0x600, between + between)
+            put(0x700, between + between)
+            erased.forEach { fill(0xFF.toByte(), it, it + 0x20) }
             if (copies) {
                 put(0x220, between + between)
                 put(0x240, ignition + ignition)
@@ -81,7 +83,7 @@ class AgentAxisFamilyTest {
         }
         val bin = File(tmp, "stock.bin").apply { writeBytes(bytes) }
         val stock = xdf("stock.xdf", table("KFZW", 0x200), table("KFZWOP", 0x600))
-        val ds1 = xdf("ds1.xdf", table("KFZW", 0x200), table(switchName, 0x400))
+        val ds1 = xdf("ds1.xdf", table("KFZW", 0x200), table("KFZWMN", 0x700), *Array(switchTables.size) { table(switchTables[it].first, switchTables[it].second) })
         val store = ProjectStore(root)
         carId = store.createCar(
             store.addCustomer("Shop").id, "A3", EcuPlatform.MED17, bin, CarDefinitions(xdf = stock.absolutePath),
@@ -122,8 +124,9 @@ class AgentAxisFamilyTest {
         val written = stretchKfzw()
         assertTrue(written["written"]!!.jsonPrimitive.boolean, "$written")
         assertEquals(stretched, draft.values(0x100, 8))
-        assertEquals(betweenAfter + betweenAfter, draft.values(0x400, 16), "the DS1 switch table")
+        for ((name, address) in switchTables) assertEquals(betweenAfter + betweenAfter, draft.values(address, 16), name)
         assertEquals(betweenAfter + betweenAfter, draft.values(0x600, 16), "the stock definition's KFZWOP")
+        assertEquals(betweenAfter + betweenAfter, draft.values(0x700, 16), "the DS1 definition's KFZWMN")
     }
 
     @Test
@@ -161,10 +164,29 @@ class AgentAxisFamilyTest {
         }
     }
 
+    /** Its tables are on the load axis too, but the BIN is erased where they lie. */
+    @Test
+    fun `a DS1 definition for another DS1 file adds none of its tables to a write`() {
+        val elsewhere = List(10) { 0x800 + 0x20 * it }
+        car(erased = elsewhere)
+        val other = xdf(
+            "other-ds1.xdf", table("KFZW", 0x200),
+            *Array(elsewhere.size) { table(switchTables[it].first, elsewhere[it]) },
+        )
+        ProjectStore(root).addDefinition(carId, CarDefinitions(xdf = other.absolutePath))
+
+        MxTAgentEngine(storeRoot = root).use { engine ->
+            engine.project("open_car")
+            val draft = engine.draftBin()
+            engine.assertEveryDefinitionMoves(draft)
+            for (address in elsewhere) assertEquals(List(16) { -1 }, draft.values(address, 16))
+        }
+    }
+
     @Test
     fun `write_map lists the copies of the map it writes and not the map itself`() {
         car(copies = true)
-        val expected = listOf("KFZW (z 0x220)", "KFZW (z 0x240)", "KFZWOP", switchName).sorted()
+        val expected = (listOf("KFZW (z 0x220)", "KFZW (z 0x240)", "KFZWMN", "KFZWOP") + switchTables.map { it.first }).sorted()
 
         MxTAgentEngine(storeRoot = root).use { engine ->
             engine.project("open_car")

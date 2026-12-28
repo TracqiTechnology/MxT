@@ -34,6 +34,7 @@ class CarAxisFamilies {
     class Library(
         val bytes: ByteArray,
         val others: List<DefinitionTables>,
+        /** The definitions that could not be read, or not in full. */
         val unreadable: List<LeftOutDefinition>,
         val joined: Set<TableDefinition>,
     )
@@ -46,13 +47,15 @@ class CarAxisFamilies {
     /**
      * Decodes every definition of [car] but [loaded], the one the maps in use were read with, from [bytes]. A
      * definition that cannot be read is named, not thrown. [joined] are the maps in use that [loaded] does not list
-     * itself: on a DS1 BIN the switch tables of the library count as in use.
+     * itself: on a DS1 BIN the switch tables of the library count as in use. [foreign] are the library's switch tables
+     * that do not read as DS1 in that BIN. They lie elsewhere in the file they were made for, so they are dropped.
      */
     fun read(
         car: Car,
         bytes: ByteArray,
         loaded: CarDefinitions = car.definitions,
         joined: Set<TableDefinition> = emptySet(),
+        foreign: Set<TableDefinition> = emptySet(),
     ): Library {
         val others = mutableListOf<DefinitionTables>()
         val unreadable = mutableListOf<LeftOutDefinition>()
@@ -66,7 +69,11 @@ class CarAxisFamilies {
                 continue
             }
             parsed.getOrPut(files) { runCatching { definitions(entry.definitions) } }
-                .mapCatching { BinParser.parseToList(ByteArrayInputStream(bytes), it) }
+                .mapCatching { all ->
+                    val own = all.filterNot { it in foreign }
+                    if (own.size < all.size) leaveOut("its DS1 tables do not read as DS1 in this BIN")
+                    BinParser.parseToList(ByteArrayInputStream(bytes), own)
+                }
                 .fold(
                     onSuccess = { tables ->
                         if (tables.isEmpty()) leaveOut("it has no maps")
@@ -100,7 +107,7 @@ class CarAxisFamilies {
             hasUnlistedCopies = workflow.unlistedCopiesOf ?: { false },
             isIgnition = { workflow.range?.kindOf?.invoke(it) == RangeMapKind.IGNITION },
             refusal = { definition ->
-                policy?.platformWriteRefusal(platform.effectiveMed17Binary, active, active + definition)
+                policy?.platformWriteRefusal(platform.effectiveMed17Binary, active + definition, listOf(definition))
             },
         )
     }

@@ -77,6 +77,7 @@ class MxTAgentEngine(
             },
             activeCar = ::activeCar,
             standaloneFamily = { platform },
+            axisFamilies = { axisFamilies },
         )
     }
 

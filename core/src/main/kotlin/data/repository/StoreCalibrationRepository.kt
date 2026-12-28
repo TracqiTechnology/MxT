@@ -430,7 +430,9 @@ class StoreCalibrationRepository(
                             // The tables a library definition adds come after the ones the definition in use lists.
                             val joined = if (platform.effectiveMed17Binary != CalibrationPlatform.MED17_DS1) emptySet()
                                 else tables.drop(defs.merged.distinct().size).mapTo(HashSet()) { it.first }
-                            library = carFamilies.read(car, bytes, joined = joined)
+                            val foreign = if (platform.effectiveMed17Binary != CalibrationPlatform.MED17_DS1) emptySet()
+                                else ProjectPlatforms.foreignSwitchDefinitions(car, binFile)
+                            library = carFamilies.read(car, bytes, joined = joined, foreign = foreign)
                         }
                     } catch (e: Throwable) {
                         if (e is kotlinx.coroutines.CancellationException) throw e

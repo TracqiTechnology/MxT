@@ -646,11 +646,13 @@ internal object AgentProjectService {
     private fun readAxisFamilies(engine: MxTAgentEngine, bytes: ByteArray) {
         val car = engine.activeCar()
         val platform = engine.resolvedPlatform
+        val foreign = if (car == null || platform?.effectiveMed17Binary != CalibrationPlatform.MED17_DS1) emptySet()
+            else ProjectPlatforms.foreignSwitchDefinitions(car, engine.activeBinFile)
         engine.axisFamilies = if (car == null || platform == null) AxisFamilies.NONE
             else engine.carFamilies.families(
                 car, engine.mapList,
                 engine.carFamilies.read(
-                    car, bytes, engine.loadedCarDefinitions ?: car.definitions, engine.joinedDefinitions,
+                    car, bytes, engine.loadedCarDefinitions ?: car.definitions, engine.joinedDefinitions, foreign,
                 ),
                 platform,
             )
