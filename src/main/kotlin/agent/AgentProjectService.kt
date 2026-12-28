@@ -692,12 +692,12 @@ internal object AgentProjectService {
     fun reparseActiveBin(engine: MxTAgentEngine, hack5120: Boolean? = null) {
         val before = engine.hack5120
         if (hack5120 != null) engine.hack5120 = hack5120
-        val bin = engine.activeBinFile ?: return
-        if (engine.tableDefs.isEmpty() || !bin.isFile) return
-        if (engine.platform == EcuPlatform.MED17 && engine.definitionTables.isNotEmpty()) {
-            // Another BIN can be of the other kind, stock or DS1.
+        val bin = engine.activeBinFile?.takeIf { it.isFile } ?: return
+        if (engine.platform == EcuPlatform.MED17 && engine.definitionFile != null) {
+            // Another BIN can be of the other kind, stock or DS1, and a stock one can hide every table of its definition.
             readBin(engine, engine.definitionTables, engine.loadedCarDefinitions, bin, engine.platform, is5120 = false)
         } else {
+            if (engine.tableDefs.isEmpty()) return
             val bytes = bin.readBytes()
             engine.mapList = BinParser.parseToList(bytes.inputStream(), engine.tableDefs)
             if (engine.platform == EcuPlatform.ME7) {

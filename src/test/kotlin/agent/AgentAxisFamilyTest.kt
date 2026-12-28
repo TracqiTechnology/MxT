@@ -18,10 +18,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.EnumSource
-import org.junit.jupiter.params.provider.NullSource
-import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -40,6 +36,7 @@ class AgentAxisFamilyTest {
     private val stretched = listOf(10, 20, 30, 40, 60, 80, 90, 100)
     private val ignition = listOf(0, 2, 4, 6, 8, 10, 12, 14)
     private val between = listOf(1, 3, 5, 7, 9, 11, 13, 15)
+    private val ignitionAfter = listOf(0, 2, 4, 6, 10, 14, 16, 18)
     private val betweenAfter = listOf(1, 3, 5, 7, 11, 15, 17, 19)
 
     /** Where a DS1 definition for another file puts its switch tables, and what this file has there: no table. */
@@ -117,10 +114,12 @@ class AgentAxisFamilyTest {
     private fun MxTAgentEngine.project(action: String, args: JsonObjectBuilder.() -> Unit = {}) =
         call("mxt_project") { put("action", action); put("car_id", carId); args() }
 
-    private fun MxTAgentEngine.stretchKfzw(args: JsonObjectBuilder.() -> Unit = {}) = buildJsonObject {
-        put("map_name", "KFZW")
-        // With the DS1 definition loaded, the name alone finds the switch table.
-        put("address_hex", "0x200")
+    // With the DS1 definition loaded, the name alone finds the switch table.
+    private fun MxTAgentEngine.stretchKfzw(args: JsonObjectBuilder.() -> Unit = {}) = stretch("KFZW", 0x200, args)
+
+    private fun MxTAgentEngine.stretch(name: String, address: Int, args: JsonObjectBuilder.() -> Unit = {}) = buildJsonObject {
+        put("map_name", name)
+        put("address_hex", "0x${address.toString(16)}")
         putJsonArray("x_axis") { stretched.forEach { add(it) } }
         args()
     }.let { callTool("mxt_write_map", it) }
@@ -214,13 +213,16 @@ class AgentAxisFamilyTest {
         }
     }
 
+    @Test
+    fun `a draft on the stock definition keeps its DS1 tables when a DS1 car is switched to the DS1 definition`() =
+        draftKeepsItsDs1Tables(CalibrationStrategy.DS1)
+
+    @Test
+    fun `a draft on the stock definition keeps its DS1 tables when a car without a setting is switched to the DS1 definition`() =
+        draftKeepsItsDs1Tables(strategy = null)
+
     /** The draft is still read with the stock definition, so only the library's DS1 definition tells that the BIN is DS1. */
-    @ParameterizedTest
-    @NullSource
-    @EnumSource(CalibrationStrategy::class, names = ["DS1"])
-    fun `a draft on the stock definition keeps its DS1 tables when the car is switched to the DS1 definition`(
-        strategy: CalibrationStrategy?,
-    ) {
+    private fun draftKeepsItsDs1Tables(strategy: CalibrationStrategy?) {
         draftThenSwitchToDs1(strategy)
 
         MxTAgentEngine(storeRoot = root).use { engine ->
@@ -230,12 +232,15 @@ class AgentAxisFamilyTest {
         }
     }
 
-    @ParameterizedTest
-    @NullSource
-    @EnumSource(CalibrationStrategy::class, names = ["DS1"])
-    fun `a draft takes no table of a DS1 definition for another file that the car is switched to`(
-        strategy: CalibrationStrategy?,
-    ) {
+    @Test
+    fun `a draft takes no table of a DS1 definition for another file that a DS1 car is switched to`() =
+        draftTakesNoForeignTable(CalibrationStrategy.DS1)
+
+    @Test
+    fun `a draft takes no table of a DS1 definition for another file that a car without a setting is switched to`() =
+        draftTakesNoForeignTable(strategy = null)
+
+    private fun draftTakesNoForeignTable(strategy: CalibrationStrategy?) {
         car(strategy = strategy)
         val foreign = addForeignDs1()
         draftThenSwitchTo { foreign }
@@ -249,45 +254,83 @@ class AgentAxisFamilyTest {
 
     /** Rev. 0 is a stock BIN on the stock definition, Rev. 1 a DS1 BIN on the DS1 one or on the stock one too. */
     private fun stockAndDs1Revisions(onDs1: Boolean): Int {
-        car(erased = switchTables.map { it.second }, strategy = null)
+        car(copies = true, erased = switchTables.map { it.second }, strategy = null)
         val store = ProjectStore(root)
         return store.importRevision(carId, bin("ds1.bin"), "DS1", null, onTheCar = false, parent = 0).number
             .also { if (onDs1) store.setRevisionDefinition(carId, it, ds1Id) }
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = [true, false])
-    fun `a draft of a stock revision is written as stock after a DS1 revision was open`(onDs1: Boolean) {
+    @Test
+    fun `a draft of a stock revision is written as stock after a DS1 revision on the DS1 definition was open`() =
+        stockDraftAfterDs1Revision(onDs1 = true)
+
+    @Test
+    fun `a draft of a stock revision is written as stock after a DS1 revision on the stock definition was open`() =
+        stockDraftAfterDs1Revision(onDs1 = false)
+
+    private fun stockDraftAfterDs1Revision(onDs1: Boolean) {
         val ds1 = stockAndDs1Revisions(onDs1)
 
         MxTAgentEngine(storeRoot = root).use { engine ->
             engine.project("open_car") { put("revision", ds1) }
-            assertEquals(CalibrationPlatform.MED17_DS1, engine.resolvedPlatform?.effectiveMed17Binary)
+            assertEquals(CalibrationPlatform.MED17_DS1, engine.binaryPlatform)
             val draft = File(engine.project("create_draft") { put("from_revision", 0) }["draft_bin"]!!.jsonPrimitive.content)
 
-            assertEquals(CalibrationPlatform.STOCK, engine.resolvedPlatform?.effectiveMed17Binary)
+            assertEquals(CalibrationPlatform.STOCK, engine.binaryPlatform)
             assertEquals(listOf("KFZW", "KFZWOP"), engine.names())
             val written = engine.stretchKfzw()
             assertTrue(written["ok"]!!.jsonPrimitive.boolean, "$written")
             assertEquals(stretched, draft.values(0x100, 8))
             assertEquals(betweenAfter + betweenAfter, draft.values(0x600, 16), "KFZWOP")
+            assertEquals(betweenAfter + betweenAfter, draft.values(0x700, 16), "the DS1 definition's KFZWMN")
+            assertEquals(betweenAfter + betweenAfter, draft.values(0x220, 16), "the first found copy of KFZW")
+            assertEquals(ignitionAfter + ignitionAfter, draft.values(0x240, 16), "the second found copy of KFZW")
             for ((name, address) in switchTables) assertEquals(List(16) { 0xFFFF }, draft.values(address, 16), name)
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = [true, false])
-    fun `a draft of a DS1 revision moves the DS1 tables after a stock revision was open`(onDs1: Boolean) {
+    @Test
+    fun `a draft of a DS1 revision on the DS1 definition moves the DS1 tables after a stock revision was open`() =
+        ds1DraftAfterStockRevision(onDs1 = true)
+
+    @Test
+    fun `a draft of a DS1 revision on the stock definition moves the DS1 tables after a stock revision was open`() =
+        ds1DraftAfterStockRevision(onDs1 = false)
+
+    private fun ds1DraftAfterStockRevision(onDs1: Boolean) {
         val ds1 = stockAndDs1Revisions(onDs1)
 
         MxTAgentEngine(storeRoot = root).use { engine ->
             engine.project("open_car") { put("revision", 0) }
-            assertEquals(CalibrationPlatform.STOCK, engine.resolvedPlatform?.effectiveMed17Binary)
+            assertEquals(CalibrationPlatform.STOCK, engine.binaryPlatform)
             val draft = File(engine.project("create_draft") { put("from_revision", ds1) }["draft_bin"]!!.jsonPrimitive.content)
 
-            assertEquals(CalibrationPlatform.MED17_DS1, engine.resolvedPlatform?.effectiveMed17Binary)
+            assertEquals(CalibrationPlatform.MED17_DS1, engine.binaryPlatform)
             assertEquals(if (onDs1) "ds1.xdf" else "stock.xdf", engine.definitionFile?.name)
             engine.assertEveryDefinitionMoves(draft)
+        }
+    }
+
+    /** On a stock BIN a definition with switch tables alone shows no map. */
+    @Test
+    fun `a draft of a DS1 revision has its maps after a stock revision that shows none was open`() {
+        val ds1 = stockAndDs1Revisions(onDs1 = false)
+        val store = ProjectStore(root)
+        val switchOnly = xdf("switch.xdf", *Array(switchTables.size) { table(switchTables[it].first, switchTables[it].second) })
+        val switchOnlyId = store.addDefinition(carId, CarDefinitions(xdf = switchOnly.absolutePath)).id
+        for (revision in listOf(0, ds1)) store.setRevisionDefinition(carId, revision, switchOnlyId)
+
+        MxTAgentEngine(storeRoot = root).use { engine ->
+            engine.project("open_car") { put("revision", 0) }
+            assertEquals(emptyList(), engine.names())
+            val draft = File(engine.project("create_draft") { put("from_revision", ds1) }["draft_bin"]!!.jsonPrimitive.content)
+
+            assertEquals(switchTables.map { it.first }, engine.names())
+            val written = engine.stretch(switchTables[0].first, switchTables[0].second)
+            assertTrue(written["ok"]!!.jsonPrimitive.boolean, "$written")
+            assertEquals(stretched, draft.values(0x100, 8))
+            for ((name, address) in switchTables.drop(1)) assertEquals(betweenAfter + betweenAfter, draft.values(address, 16), name)
+            assertEquals(ignitionAfter + ignitionAfter, draft.values(0x200, 16), "the stock definition's KFZW")
         }
     }
 
