@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
 import data.parser.xdf.TableDefinition
 import domain.model.fueltrim.RkwTableWithData
 import org.junit.jupiter.api.Tag
@@ -27,6 +26,7 @@ import kotlin.math.max
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.runComposeUiTest
 
 /**
  * Bug #6 real-wiring end-to-end tests for the Fuel Trim screen on the 404E

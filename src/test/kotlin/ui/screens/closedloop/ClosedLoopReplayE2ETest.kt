@@ -9,12 +9,12 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.DraftSessions
 import replay.ReplaySession
+import support.runComposeUiTest
 import ui.screens.med17.BinaryDiffHelper
 import java.io.File
 import java.nio.ByteBuffer

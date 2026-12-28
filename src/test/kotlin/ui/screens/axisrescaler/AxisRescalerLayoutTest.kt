@@ -17,7 +17,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
 import data.project.CarContext
@@ -39,6 +38,7 @@ import domain.session.CarSession
 import kotlinx.coroutines.Dispatchers
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import support.runDesktopComposeUiTest
 
 /**
  * Where the two plates stand, next to the app's 248 dp rail: beside each other only while the longest axis row

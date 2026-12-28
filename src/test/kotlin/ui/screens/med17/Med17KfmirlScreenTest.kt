@@ -5,6 +5,7 @@ import domain.port.CalibrationMapSlot
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import support.runComposeUiTest
 
 /**
  * End-to-end Compose UI test for the KFMIRL half of the torque page on MED17.

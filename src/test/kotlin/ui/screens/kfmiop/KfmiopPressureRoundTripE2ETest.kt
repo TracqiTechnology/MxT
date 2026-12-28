@@ -11,13 +11,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import support.runComposeUiTest
+import support.runSkikoComposeUiTest
 import ui.screens.me7.Me7TestBase
 import ui.screens.med17.Med17ScreenTestBase
 

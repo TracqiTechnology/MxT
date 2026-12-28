@@ -7,9 +7,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import support.runComposeUiTest
 
 /** An axis cell shows two decimals: opening one and leaving it must not write those back over the value it holds. */
 @OptIn(ExperimentalTestApi::class)

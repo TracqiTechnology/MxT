@@ -12,7 +12,6 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.parser.xdf.TableDefinition
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
@@ -36,6 +35,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import java.io.IOException

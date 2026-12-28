@@ -40,8 +40,8 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt

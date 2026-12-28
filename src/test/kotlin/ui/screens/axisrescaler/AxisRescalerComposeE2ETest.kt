@@ -7,6 +7,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
 import domain.math.map.Map3d
 import kotlin.test.Test
+import support.runComposeUiTest
 
 @OptIn(ExperimentalTestApi::class)
 class AxisRescalerComposeE2ETest {

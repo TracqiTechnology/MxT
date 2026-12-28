@@ -8,8 +8,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import domain.math.map.Map3d
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt

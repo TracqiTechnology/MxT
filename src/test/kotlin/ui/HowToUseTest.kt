@@ -8,7 +8,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarDefinitions
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -16,6 +15,7 @@ import ecu.registry.EcuModules
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import support.TestCarFixture
+import support.runComposeUiTest
 import ui.navigation.AppScreen
 import ui.navigation.CarSection
 import ui.navigation.NavigationState

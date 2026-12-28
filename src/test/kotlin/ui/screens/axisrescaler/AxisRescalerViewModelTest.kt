@@ -20,7 +20,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
@@ -53,6 +52,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import data.adapter.FileBinWriteGateway
 import org.junit.jupiter.api.Timeout
 import support.TestCarFixture
+import support.runComposeUiTest
 import ui.navigation.LocalCarFlow
 import java.io.File
 import java.io.FileInputStream

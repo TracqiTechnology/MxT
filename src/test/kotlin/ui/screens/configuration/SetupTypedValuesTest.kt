@@ -6,9 +6,9 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import support.TestCarFixture
+import support.runDesktopComposeUiTest
 import ui.navigation.NavigationState
 import ui.theme.MxTTheme
 import java.io.File

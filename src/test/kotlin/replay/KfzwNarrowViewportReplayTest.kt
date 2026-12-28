@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarContext
 import data.repository.CarSharedAxisWorkspace
@@ -15,6 +14,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import org.junit.jupiter.api.Tag
 import org.koin.dsl.module
 import support.TestCarFixture
+import support.runDesktopComposeUiTest
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.theme.MxTTheme

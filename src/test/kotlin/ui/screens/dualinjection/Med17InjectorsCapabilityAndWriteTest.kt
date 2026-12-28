@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.contract.Med17LogFileContract
 import data.logs.LogFacts
 import data.logs.LogKind
@@ -52,6 +51,7 @@ import kotlinx.coroutines.test.TestDispatcher
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import java.io.File
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.nio.file.Path
 import java.time.Instant

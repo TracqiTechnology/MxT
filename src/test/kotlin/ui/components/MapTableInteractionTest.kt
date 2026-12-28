@@ -10,6 +10,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import domain.math.map.Map3d
+import support.runComposeUiTest
 import support.runReplayUiTest
 import ui.screens.axisrescaler.InMemoryClipboard
 import kotlin.test.Test

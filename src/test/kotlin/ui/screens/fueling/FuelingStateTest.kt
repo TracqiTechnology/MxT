@@ -18,6 +18,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.koin.dsl.module
 import support.TestCarFixture
+import support.runComposeUiTest
 import ui.screens.me7.Me7TestBase
 import kotlin.test.*
 
