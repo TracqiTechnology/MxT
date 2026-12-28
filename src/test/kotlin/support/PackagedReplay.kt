@@ -1,7 +1,8 @@
 package support
 
+import domain.model.platform.CalibrationPlatform
 import domain.port.CalibrationMapSlot
-import ecu.api.CalibrationStrategy
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -72,29 +73,36 @@ object PackagedReplay {
 
     fun storeFor(profile: String) = work?.resolve(profile)?.toFile()
 
-    fun checkpoint(profile: String, stock: ByteArray, finished: ByteArray) {
-        val dir = work ?: return
-        Files.write(dir.resolve("$profile.sha256"), listOf(sha256(stock), sha256(finished)), StandardOpenOption.CREATE_NEW)
+    /** The last step of a session that finished Rev. 1. A packaged run opens [store] in a new process, any other run here. */
+    fun checkpoint(profile: String, store: File, stock: ByteArray, finished: ByteArray) {
+        val hashes = listOf(sha256(stock), sha256(finished))
+        val dir = work ?: return assertReopens(profile, store, hashes)
+        Files.write(dir.resolve("$profile.sha256"), hashes, StandardOpenOption.CREATE_NEW)
+    }
+
+    /** The next start opens the DS1 car on Rev. 1, and its first write goes to draft Rev. 2 with the same bytes. */
+    private fun assertReopens(profile: String, store: File, hashes: List<String>) {
+        TestCarFixture(root = store, deleteRootOnClose = false).use { fixture ->
+            fixture.controller.startup()
+            val car = checkNotNull(fixture.openCar)
+            check(profile in car.profileName.orEmpty())
+            val r0 = fixture.store.revisionBin(car.id, 0)
+            val r1 = fixture.store.revisionBin(car.id, 1)
+            val state = fixture.awaitCalibrationState { state ->
+                state.mapSource?.canonicalFile == r1.canonicalFile && state.tables.isNotEmpty()
+            }
+            check(state.platformPair.binary == CalibrationPlatform.MED17_DS1)
+            check(fixture.findMap(CalibrationMapSlot.KFZW) != null)
+            val r2 = fixture.openDraft()
+            check(r2.number == 2 && sha256(r2.binFile.readBytes()) == hashes[1])
+            check(listOf(sha256(r0.readBytes()), sha256(r1.readBytes())) == hashes)
+        }
     }
 
     private fun reopen(dir: Path, log: RunLog) {
         for (profile in listOf("DAZA", "DNWA")) {
             log.line("[REOPEN START] $profile")
-            val hashes = Files.readAllLines(dir.resolve("$profile.sha256"))
-            TestCarFixture(root = dir.resolve(profile).toFile(), deleteRootOnClose = false).use { fixture ->
-                fixture.controller.startup()
-                val car = checkNotNull(fixture.openCar)
-                check(car.setup.calibrationStrategy == CalibrationStrategy.DS1 && profile in car.profileName.orEmpty())
-                val r0 = fixture.store.revisionBin(car.id, 0)
-                val r1 = fixture.store.revisionBin(car.id, 1)
-                fixture.awaitCalibrationState { state ->
-                    state.mapSource?.canonicalFile == r1.canonicalFile && state.tables.isNotEmpty()
-                }
-                check(fixture.findMap(CalibrationMapSlot.KFZW) != null)
-                val r2 = fixture.openDraft()
-                check(r2.number == 2 && sha256(r2.binFile.readBytes()) == hashes[1])
-                check(listOf(sha256(r0.readBytes()), sha256(r1.readBytes())) == hashes)
-            }
+            assertReopens(profile, dir.resolve(profile).toFile(), Files.readAllLines(dir.resolve("$profile.sha256")))
             log.line("[REOPEN PASS] $profile")
         }
         Files.createFile(dir.resolve("reopened"))
