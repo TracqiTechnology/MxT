@@ -1,10 +1,10 @@
 package replay
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -78,13 +78,14 @@ class FuelTrimW3WriteDuringRereadTest {
             // The screen still holds the BIN from before the write: it says so
             // and does not offer to write that back.
             onNodeWithText(WAITING).assertExists()
-            onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+            onNode(fuelTrimWriteButton()).assertDoesNotExist()
             assertWords("first write", open.bytes()) { it.afterOne }
 
-            // The user clicks the write button anyway: nothing is written.
+            // No second write is available while the app holds the old values.
             val applied = open.bytes()
-            onNode(fuelTrimWriteButton()).performClick()
+            val commits = open.fixture.binWriter.commitCount.value
             waitForIdle()
+            assertEquals(commits, open.fixture.binWriter.commitCount.value)
             assertContentEquals(applied, open.bytes(), "a write during the re-read must write nothing")
             onNodeWithText(WAITING).assertExists()
 
@@ -95,7 +96,7 @@ class FuelTrimW3WriteDuringRereadTest {
             assertInputShows(applied)
             // The draft holds every correction now: there is nothing to write until the tuner keeps (5,5) at R0.
             waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-no-cells") == "Nothing to write" }
-            onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+            onNode(fuelTrimWriteButton()).assertDoesNotExist()
             onNodeWithTag("map-switch-all").performClick()
             waitForIdle()
             selectGridCell(5, 5)
@@ -132,6 +133,8 @@ class FuelTrimW3WriteDuringRereadTest {
     fun `a Write rk_w clicked after another write changed the BIN writes nothing`() =
         onStockBin { open, input, _, reread ->
             awaitFuelTrimWrite()
+            val click = checkNotNull(onNode(fuelTrimWriteButton()).fetchSemanticsNode()
+                .config[SemanticsActions.OnClick].action)
 
             reread.hold()
             // (5,5) takes the word the BIN holds at (6,3), 31458.
@@ -143,7 +146,8 @@ class FuelTrimW3WriteDuringRereadTest {
             assertEquals(31458, word(committed, 0x67A2A))
             waitForIdle()
 
-            onNode(fuelTrimWriteButton()).performClick()
+            onNode(fuelTrimWriteButton()).assertDoesNotExist()
+            runOnIdle { click() } // Deliver the action captured before the competing write.
             waitForIdle()
 
             onNodeWithText(WAITING).assertExists()

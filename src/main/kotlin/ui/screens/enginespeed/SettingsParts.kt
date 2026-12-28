@@ -38,6 +38,7 @@ import ui.components.tq.Plate
 import ui.components.tq.TqPillField
 import ui.components.tq.TqShapes
 import ui.components.tq.TqTableRowDivider
+import ui.navigation.LocalCarFlow
 import ui.theme.TqTheme
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
@@ -159,8 +160,9 @@ internal fun <E : Any, V : Any> SettingsPageScaffold(
         modifier = pageModifier,
         band = {
             val changes = state.changes
-            // A finished or failed write is still shown once there is nothing left to write.
-            if (changes.isEmpty() && state.reason == null && status == null) {
+            val idle = changes.isEmpty() && state.reason == null
+            val pending = state.loading || state.busy
+            if (idle && status == null && (pending || LocalCarFlow.current.closing == null)) {
                 RestBand(names.joinToString(" · "), Modifier.testTag("$tag-write-band"))
             } else {
                 WriteBand(
@@ -173,7 +175,9 @@ internal fun <E : Any, V : Any> SettingsPageScaffold(
                     },
                     target = state.target,
                     onWrite = onWrite,
-                    enabled = state.canWrite && !state.busy,
+                    enabled = state.canWrite,
+                    idle = idle,
+                    pending = pending,
                     reason = state.reason,
                     status = status,
                     values = values,

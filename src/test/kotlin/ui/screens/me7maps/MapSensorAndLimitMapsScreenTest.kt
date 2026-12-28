@@ -98,7 +98,7 @@ class MapSensorAndLimitMapsScreenTest {
                 onNodeWithText("DSLGRAD · In Rev. 1").assertExists()
                 onNodeWithText("DSLOFS · In Rev. 1").assertExists()
                 onNodeWithText("Write DSLGRAD + DSLOFS to R1").assertDoesNotExist()
-                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).assertDoesNotExist()
 
                 // Pick 3.0 bar -> (3000 - 200) / (4.65 - 0.40) = 658.82 hPa/V, 200 - 658.8235 * 0.40 = -63.53 hPa
                 onNodeWithTag("map-preset-2").performClick()
@@ -182,14 +182,14 @@ class MapSensorAndLimitMapsScreenTest {
         assertEquals(null, vm.uiState.value.selectedPill)
         onNodeWithText("463.59").assertExists()
         onNodeWithText("5563.59").assertExists()
-        onNode(write).assertIsNotEnabled()
+        onNode(write).assertDoesNotExist()
     }
 
     @Test
     fun `a detected 5120 file halves the new sensor values and offers no write until edited`(@TempDir tmp: File) =
         withSensorPage(tmp, transform = { it }, binName = "8D0907551M-0002 (stock MAP 5120).bin") { vm ->
             assertTrue(vm.uiState.value.hack5120)
-            onNode(write).assertIsNotEnabled()
+            onNode(write).assertDoesNotExist()
             onNodeWithTag("map-wizard-5120").assertDoesNotExist()
             onNodeWithTag("map-preset-2").performClick()
             waitForIdle()

@@ -261,7 +261,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         for (map in listOf("KFZW", "KFZW2")) {
             openStep(CalibrationStepId.TORQUE_TIMING, map)
             waitForIdle()
-            pageWriteButton().assertIsNotEnabled()
+            pageWriteButton().assertDoesNotExist()
             assertCells(map, map.lowercase(), before)
         }
         assertContentEquals(before, draft.readBytes())

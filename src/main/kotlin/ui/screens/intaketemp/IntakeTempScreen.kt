@@ -762,6 +762,9 @@ private fun MapPanelPlate(
             target = writeTarget,
             enabled = state.canWrite(map),
             reason = state.writeBlockedReason(map),
+            idle = state.binLoaded && state.validPeakLoad && state.refusal == null &&
+                map.of(state.result) != null && state.effectiveChangedCells(map) == 0,
+            pending = state.isAnalyzing,
             status = null,
             onWrite = onWrite,
             modifier = Modifier.testTag("iat-band-${map.name}"),

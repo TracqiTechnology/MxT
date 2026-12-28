@@ -88,6 +88,7 @@ fun LimitMapsScreen(viewModel: Me7ProtectionViewModel? = null) {
                 target = writeTarget,
                 onWrite = { vm.requestTableWrite(isFuelingGroup, writeTarget) },
                 enabled = state.binLoaded && changed && group.validScalar,
+                alwaysWrite = activePair != null,
                 reason = refusalReason,
                 modifier = Modifier.testTag("$testTagPrefix-write-band"),
                 options = {

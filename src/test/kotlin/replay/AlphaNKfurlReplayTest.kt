@@ -4,6 +4,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import domain.model.optimizer.KfprgSolver
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -15,6 +16,8 @@ import androidx.compose.ui.test.performClick
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import ui.components.MapCellRingedKey
+import replay.ComposeInteractions.bandWriteButton
 import replay.ComposeInteractions.editCell
 import replay.ComposeInteractions.pasteBlock
 import replay.RevisionLogsInteractions.importOnTool
@@ -114,9 +117,15 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
                 click("vemodel-view-kfurl")
                 editCell("vemodel-kfurl-calculated-cell-0-0", "0.1875")
                 onNodeWithTag("vemodel-kfurl-by-hand").assertTextEquals("1 by hand")
+                val edited = onNodeWithTag("vemodel-kfurl-calculated-cell-0-0")
+                assertEquals(true, edited.fetchSemanticsNode().config.getOrNull(MapCellRingedKey))
                 waitUntil("only KFURL is offered again", timeoutMillis = WAIT_MS) {
                     onAllNodes(button).fetchSemanticsNodes().size == 1
                 }
+                click("vemodel-kfurl-reset")
+                onNode(bandWriteButton("vemodel-write-band")).assertDoesNotExist()
+                assertTrue(edited.fetchSemanticsNode().config.getOrNull(MapCellRingedKey) != true)
+                editCell("vemodel-kfurl-calculated-cell-0-0", "0.1875")
                 onNode(button).performClick()
                 waitUntil("the second KFURL write is asked", timeoutMillis = WAIT_MS) { shows("Yes") }
                 onNode(hasText("Yes") and hasClickAction()).performClick()

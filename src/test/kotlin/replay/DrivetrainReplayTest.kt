@@ -29,13 +29,24 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import data.model.EcuPlatform
+import data.logs.ImportResult
 import data.project.draft.DraftCar
+import di.CarScopeOwner
+import di.FakeLogSessionRepository
+import domain.model.drivetrain.GearRow
+import domain.port.LogSessionRepository
+import domain.port.CarLogLibraryRepository.ToolLogChoice
+import domain.session.CarFlowClosing
+import domain.session.CarFlowHistory
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.jupiter.api.Tag
+import org.koin.dsl.module
 import support.runReplayUiTest
 import ui.components.LocalFileChooser
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
+import ui.screens.logs.LogTool
 import ui.theme.MxTTheme
 import java.io.File
 import javax.imageio.ImageIO
@@ -75,6 +86,10 @@ class DrivetrainReplayTest : ReplayTestBase() {
 
     private fun SkikoComposeUiTest.button(text: String) = hasText(text) and hasClickAction()
 
+    private fun SkikoComposeUiTest.stepStatus(tag: String): String? =
+        onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config
+            .getOrNull(SemanticsProperties.StateDescription)
+
     private fun SkikoComposeUiTest.save(name: String) {
         val folder = File("build/reports/drivetrain").apply { mkdirs() }
         val image = onAllNodes(isRoot()).let { it[it.fetchSemanticsNodes().lastIndex] }.captureToImage()
@@ -103,8 +118,8 @@ class DrivetrainReplayTest : ReplayTestBase() {
                     onAllNodes(button("Write") and hasAnyAncestor(hasTestTag("speed-limit-page-write-band")))
                         .fetchSemanticsNodes().isEmpty(),
                 )
-                assertTrue(onAllNodesWithTag("rail-dot-Drivetrain", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
-                assertTrue(onAllNodesWithTag("step-dot-SPEED_LIMIT", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+                assertTrue(stepStatus("rail-sub-Drivetrain") == null)
+                assertTrue(stepStatus("step-SPEED_LIMIT") == null)
                 assertNull(car.fixture.drafts.draftOf(draftCar))
 
                 // Toggle Speed limiter Off -> Limit field hides -> Write VMAXNB to Rev. 1
@@ -130,10 +145,10 @@ class DrivetrainReplayTest : ReplayTestBase() {
 
                 // Green dots appear on the tab and rail!
                 waitUntil("green dots after Speed Limit write", timeoutMillis = REPARSE_TIMEOUT_MS) {
-                    onAllNodesWithTag("step-dot-SPEED_LIMIT", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
-                        onAllNodesWithTag("rail-dot-Drivetrain", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                    stepStatus("step-SPEED_LIMIT") == "Written" &&
+                        stepStatus("rail-sub-Drivetrain") == "Written"
                 }
-                assertTrue(onAllNodesWithTag("step-dot-TRACTION", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+                assertTrue(stepStatus("step-TRACTION") == null)
 
                 // Switch to Traction: ASR Off is omitted; Ignition only + MSR off + LFB on writes 4 maps.
                 openStep(CalibrationStepId.TRACTION)
@@ -160,7 +175,7 @@ class DrivetrainReplayTest : ReplayTestBase() {
                 assertEquals(0x07, afterTraction[0x11585].toInt() and 0xFF)
 
                 waitUntil("Traction green dot", timeoutMillis = REPARSE_TIMEOUT_MS) {
-                    onAllNodesWithTag("step-dot-TRACTION", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                    stepStatus("step-TRACTION") == "Written"
                 }
                 await("2 changes in draft", "2 changes")
                 onNodeWithTag("draft-changes").performClick()
@@ -172,8 +187,8 @@ class DrivetrainReplayTest : ReplayTestBase() {
                 car.fixture.drafts.discard(draftCar)
                 car.fixture.controller.openRevision(0)
                 waitUntil("green dots cleared on discard", timeoutMillis = REPARSE_TIMEOUT_MS) {
-                    onAllNodesWithTag("rail-dot-Drivetrain", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() &&
-                        onAllNodesWithTag("step-dot-TRACTION", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+                    stepStatus("rail-sub-Drivetrain") == null &&
+                        stepStatus("step-TRACTION") == null
                 }
             }
         }
@@ -213,6 +228,72 @@ class DrivetrainReplayTest : ReplayTestBase() {
                         .fetchSemanticsNodes().isNotEmpty()
                 }
             }
+        }
+    }
+
+    @Test
+    fun `Wheels and Gears offers Finish after writing and holds it while gear logs are read`() {
+        val reading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        try {
+            LogsCar.install(EcuPlatform.ME7, bin, xdf2017).use { car ->
+                val logs = object : LogSessionRepository by FakeLogSessionRepository() {
+                    override suspend fun loadGearRows(file: File): Result<List<GearRow>> {
+                        reading.complete(Unit)
+                        release.await()
+                        return Result.success(emptyList())
+                    }
+                }
+                car.fixture.koin.loadModules(listOf(module {
+                    scope<CarScopeOwner> { scoped<LogSessionRepository> { logs } }
+                }))
+                val history = car.fixture.koin.get<CarFlowHistory>()
+                runReplayUiTest(size = Size(1100f, 1080f), testTimeout = 5.minutes, paint = true) {
+                    showCarApp(FakeFileChooser(), NavigationState())
+                    openStep(CalibrationStepId.WHEELS_GEARS)
+                    await("Wheels card", "File is set for")
+                    type("wheels-file-tyre", "225/45 R17")
+                    type("wheels-fitted-tyre", "245/40 R18")
+                    val band = hasAnyAncestor(hasTestTag("wheels-gears-page-write-band"))
+                    val write = button("Write AIMVM to Rev. 1") and isEnabled() and band
+                    waitUntil("AIMVM can write", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                        onAllNodes(write).fetchSemanticsNodes().size == 1
+                    }
+                    onNode(write).performClick()
+                    await("AIMVM written", "Written successfully")
+                    waitUntil("Wheels & Gears can finish", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                        history.scans.value[car.id]?.closing == CarFlowClosing.Finish(1)
+                    }
+                    openStep(CalibrationStepId.SPEED_LIMIT)
+                    openStep(CalibrationStepId.WHEELS_GEARS)
+                    val finish = button("Finish Rev. 1") and isEnabled() and band
+                    waitUntil("Finish is on the idle Wheels & Gears band", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                        onAllNodes(finish).fetchSemanticsNodes().size == 1
+                    }
+                    onNode(finish).assertIsDisplayed()
+                    save("wheels-gears-finish-1100")
+
+                    val projectCar = requireNotNull(car.fixture.openCar)
+                    val library = car.fixture.logLibrary
+                    val imported = library.import(projectCar, 0, listOf(realLog)).single() as ImportResult.Imported
+                    for (tool in LogTool.entries.filter { it.appliesTo(projectCar.family) }) {
+                        val selected = if (tool == LogTool.GEARS) setOf(imported.log.id) else emptySet()
+                        library.setChoice(car.id, tool.key, ToolLogChoice(0, selected))
+                    }
+                    waitUntil("the selected gear log read is held", timeoutMillis = REPARSE_TIMEOUT_MS) { reading.isCompleted }
+                    waitUntil("the car scan still offers Finish", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                        history.scans.value[car.id]?.closing == CarFlowClosing.Finish(1)
+                    }
+                    await("gear log progress", "Reading gear ratios…")
+                    onNode(finish).assertDoesNotExist()
+                    type("wheels-fitted-tyre", "225/45 R17")
+                    waitUntil("a new tyre change is writable while logs read", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                        onAllNodes(write).fetchSemanticsNodes().size == 1
+                    }
+                }
+            }
+        } finally {
+            release.complete(Unit)
         }
     }
 

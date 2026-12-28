@@ -22,7 +22,7 @@ Every write asks first and names the map and the revision it will change:
 
 <img src="/documentation/images/dialogs/write_confirmation.png" alt="The confirmation MxT shows before it writes KFMIOP to draft Rev. 1" width="800">
 
-When the draft is ready, choose **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to flash. You do not need a second editor to apply a result.
+An amber dot on a rail item, step or view marks a result ready to write. A lime dot marks a map changed in the open draft. When all pending writes are complete, an idle write band offers **Finish Rev. 1**. Then choose **Export Rev. 1…** in its row on **Revisions** to flash. An idle band offers **Import logs into Rev. 1…** once the finished revision is ready for its first log. You do not need a second editor to apply a result.
 
 **New car** takes a BIN, which decides the workflow and finds the definition beside it; a car can also be made without one and given a BIN later with **Import BIN**. If a draft's BIN is deleted or damaged outside MxT, the draft bar offers **Discard draft…**, which removes that draft only; finished revisions stay.
 

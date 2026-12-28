@@ -8,7 +8,6 @@ import domain.derivative.Derivative
 import domain.math.CurveFitter
 import domain.math.map.Map3d
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrection
-import domain.model.closedloopfueling.ClosedLoopFuelingCorrectionManager
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.mlhfm.MlhfmFitter
 import data.project.draft.WriteTarget
@@ -18,6 +17,8 @@ import domain.port.CalibrationState
 import domain.port.ClosedLoopFilterSettings
 import domain.port.ClosedLoopLogOutcome
 import domain.session.CarSession
+import domain.session.calculateClosedLoopMaf
+import domain.session.mafCurveDiffers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -350,16 +351,8 @@ class ClosedLoopViewModel(
         }
         _uiState.update { it.copy(correcting = true) }
         correctionJob = viewModelScope.launch(session.dispatchers.default) {
-            val manager = ClosedLoopFuelingCorrectionManager(
-                settings.minThrottleAngle,
-                settings.minRpm,
-                settings.maxDerivative,
-                mlofsKgH = offset,
-                useRobustEstimator = settings.useRobustEstimator
-            )
-            manager.correct(logsSnapshot, pair.second)
+            val computed = calculateClosedLoopMaf(pair.second, logsSnapshot, settings, offset)
             ensureActive()
-            val computed = manager.closedLoopMlhfmCorrection
             _uiState.update { it.copy(correction = computed, editedMlhfm = null, fitError = null, correcting = false) }
         }
     }
@@ -538,6 +531,9 @@ class ClosedLoopViewModel(
     fun clearSuccessWriteOutcome() {
         _uiState.update { if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it }
     }
+
+    fun hasChangeToWrite(state: ClosedLoopUiState): Boolean =
+        mafCurveDiffers(session.binWriter, state.nativeMlhfm, state.effectiveMlhfm)
 
     fun writeMlhfmToDraft(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome? {
         val state = _uiState.value

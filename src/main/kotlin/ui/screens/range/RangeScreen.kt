@@ -114,6 +114,7 @@ fun RangeScreen(
                         target = writeTarget,
                         onWrite = { vm.requestWrite(writeTarget) },
                         enabled = state.axisCount > 0,
+                        pending = state.reading || state.readingLogs || toolLogs?.readingFiles == true,
                         reason = state.reason,
                         status = state.writeOutcome?.toStatus(),
                         modifier = Modifier.testTag("range-write-band"),

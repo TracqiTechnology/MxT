@@ -1,4 +1,4 @@
-package ui.screens.ldrpid
+package domain.session
 
 import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
@@ -10,13 +10,13 @@ import domain.model.simulator.plant.EcuCalibrationSnapshot
 import ecu.api.EcuMapCatalog
 
 /** One of the three gain maps, as the file stores it, with the largest value its cells can hold. */
-internal data class PidGainMap(val map: Map3d, val maxEncodable: Double?)
+data class PidGainMap(val map: Map3d, val maxEncodable: Double?)
 
 /**
  * [PidGainOptimizer] over the full-throttle pulls of an LDRPID log. The gain maps go in as the file stores them and
  * the suggestions come back the same way round; [kfldrl] and [kfldimx] are RPM on the y axis.
  */
-internal fun optimizePidGains(
+fun optimizePidGains(
     values: Map<Header, List<Double>>,
     q0: PidGainMap?,
     q1: PidGainMap?,
@@ -93,3 +93,9 @@ internal fun optimizePidGains(
         )
     }.getOrNull()
 }
+
+/** Which role a gain map fills in the closed-loop controller. */
+enum class PidGainRole { DYNAMIC_P, DYNAMIC_I, DYNAMIC_D }
+
+/** One dynamic gain map present in the open definition. */
+data class PidGainEntry(val symbol: String, val role: PidGainRole, val table: FlowTable)

@@ -1,0 +1,104 @@
+package domain.session
+
+import domain.model.krkte.KrkteCalculator
+import domain.model.me7.Me7ProtectionMaps
+import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
+import domain.port.CalibrationMapSlot
+import domain.port.CalibrationMapSlot.*
+import ecu.api.EcuWorkflowDescriptor
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.*
+import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
+import java.util.Locale
+
+/** The descriptor controls the existence and order of steps. This catalogue tracks map ownership per write. */
+internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepProbe> = buildList {
+    if (workflow.capabilities.hasDualInjection) {
+        add(injectorProbe("Port Injector", KRKTE_PFI, CalibrationMapFamily.KRKATE_PFI))
+        add(injectorProbe("Direct Injector", KRKTE_GDI, CalibrationMapFamily.KRKATE_GDI))
+        add(injectorDeadTimeProbe())
+        add(pfiShareProbe())
+    } else {
+        if (workflow.capabilities.usesFgat0InsteadOfKrkte) {
+            add(ownership(INJECTORS, workflow.nomenclature.fuelingPrimaryTabLabel, emptyList(), "FGAT0"))
+        } else {
+            add(krkteProbe(workflow.nomenclature.fuelingPrimaryTabLabel))
+        }
+        add(ownership(INJECTORS, "Injector Scaling", emptyList(), "KHFM", "TVUB", "TEMIN"))
+        if (workflow.capabilities.hasFkkvsTab) add(ownership(INJECTORS, "FKKVS", emptyList(), "FKKVS"))
+    }
+    if (workflow.capabilities.hasMlhfmTable) {
+        add(mafProbe(openLoop = false))
+        add(mafProbe(openLoop = true))
+    }
+    add(ownership(OPEN_LOOP, "Lambda Target", emptyList(), "LAMFA", "KFLBTS", "TABGBTS"))
+    add(fuelTrimProbe())
+    add(mapSensorProbe())
+    add(pressureSensorsProbe())
+    add(veModelProbe())
+    add(alphaNProbe())
+    add(ownership(TORQUE_TIMING, "KFMIOP", listOf(KFMIOP), "MDNORM", "KFMDS", "KFMI_UM"))
+    add(ownership(TORQUE_TIMING, "KFMIRL", listOf(KFMIRL)))
+    add(ownership(TORQUE_TIMING, "KFZWOP", listOf(KFZWOP), "KFZWOP2", "KFZW_UM"))
+    add(ownership(TORQUE_TIMING, "KFZW", listOf(KFZW), "KFZW2"))
+    add(knockProbe())
+    add(ownership(TORQUE_TIMING, "Torque Monitor", emptyList(), "KFMI_UM", "KFMIZUFIL", "KFMIZUOF", "KFZW_UM"))
+    add(ownership(TORQUE_TIMING, "Pedal", emptyList(), "KFPED", "KFPEDR", "KFPEDL"))
+    add(signalChainProbe())
+    add(StepProbe(FlowStop(BOOST_REQUEST), { inputs ->
+        listOf(Me7MapSpec.LDRXN, Me7MapSpec.LDRXNZK, Me7MapSpec.KFLDHBN).mapNotNull {
+            Me7ProtectionMaps.resolve(inputs.tables, it, inputs.workspace.openCarHack5120)?.first
+        } + inputs.definitionsNamed("LDRXN", "LDRXNZK", "KFLDHBN", "KLDLMX")
+    }))
+    add(throttleHandoffProbe())
+    add(boostLinearizationProbe())
+    add(ownership(BOOST_CONTROL, "KFLDRL", listOf(KFLDRL)))
+    add(ownership(BOOST_CONTROL, "KFLDIMX", listOf(KFLDIMX)))
+    add(ownership(BOOST_CONTROL, "KFDPVDPU", emptyList(), "KFDPVDPU"))
+    add(ownership(BOOST_CONTROL, "KFLDRL low lift", emptyList(), "KFLDRLAVS"))
+    add(ownership(BOOST_CONTROL, "KFDLULS", emptyList(), "KFDLULS"))
+    add(ownership(BOOST_CONTROL, "Protection", emptyList(), "KLDLUL", "KFTVLDREW"))
+    add(pidGainProbe())
+    add(ownership(BOOST_CONTROL, "Faults", emptyList(), "KFDLULS", "KLDLUL"))
+    add(ownership(INTAKE_TEMP, null, listOf(KFLDRL), "KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA"))
+    workflow.range?.let { add(rangeProbe(it)) }
+    workflow.settingsPages.forEach { page ->
+        add(ownership(page.step, null, emptyList(), *page.names.toTypedArray()))
+    }
+}
+
+private fun krkteProbe(view: String) = StepProbe(
+    stop = FlowStop(INJECTORS, view),
+    maps = { listOfNotNull(it.map(KRKTE)?.first) },
+    prepare = prepare@{ inputs ->
+        val definition = inputs.map(KRKTE)?.first ?: return@prepare null
+        val settings = inputs.session.settings.loadPrimaryFuelingSettings()
+        if (settings.numCylinders <= 0 || listOf(
+                settings.airDensity, settings.displacement, settings.fuelInjectorSize,
+                settings.gasolineGramsPerCubicCentimeter, settings.stoichiometricAfr,
+            ).any { it <= 0.0 }) return@prepare null
+        StepProposal(listOf(settings)) {
+            val value = KrkteCalculator.calculateKrkte(
+                settings.airDensity, settings.displacement / settings.numCylinders,
+                settings.fuelInjectorSize, settings.gasolineGramsPerCubicCentimeter, settings.stoichiometricAfr,
+            )
+            if (!value.isFinite() || value <= 0.0) null else listOf(definition to scalarProposal(value))
+        }
+    },
+)
+
+internal fun ownership(
+    step: CalibrationStepId,
+    view: String?,
+    slots: List<CalibrationMapSlot>,
+    vararg symbols: String,
+) = StepProbe(FlowStop(step, view), { inputs ->
+    slots.mapNotNull { inputs.map(it)?.first } + inputs.definitionsNamed(*symbols)
+})
+
+private fun StepInputs.definitionsNamed(vararg symbols: String) = tables.map { it.first }.filter { def ->
+    val title = def.tableName.trim().uppercase(Locale.ROOT)
+    val description = def.tableDescription.trim().substringBefore(' ').uppercase(Locale.ROOT)
+    symbols.any { symbol -> title == symbol || title.startsWith("[$symbol]") ||
+        title.startsWith("${symbol}_") || title.startsWith("$symbol ") || description == symbol }
+}

@@ -43,12 +43,12 @@ class Med17KfzwopScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun kfzwopWriteButtonDisabledWhenUnedited() = runComposeUiTest {
+    fun kfzwopHasNoWriteButtonWhenUnedited() = runComposeUiTest {
         setFixtureContent {
             ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP)
         }
 
-        onNodeWithText("Write", substring = true).assertIsNotEnabled()
+        onNode(hasText("Write ", substring = true) and hasClickAction()).assertDoesNotExist()
     }
 
     @Test
@@ -59,7 +59,7 @@ class Med17KfzwopScreenTest : Med17ScreenTestBase() {
 
         selectedMap(CalibrationMapSlot.KFZWOP)!!
         waitForIdle()
-        onNodeWithText("Write", substring = true).assertIsNotEnabled()
+        onNode(hasText("Write ", substring = true) and hasClickAction()).assertDoesNotExist()
         assertTrue(
             stockBinCopy.readBytes().contentEquals(tempBinFile.readBytes()),
             "unedited KFZWOP must leave the BIN byte-identical"

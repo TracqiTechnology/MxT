@@ -46,7 +46,7 @@ class ClosedLoopLayoutAndStatesTest {
     }
 
     @Test
-    fun `missing logs disables write button without band reason while fit controls stay visible`(@TempDir dir: File) {
+    fun `missing logs leaves the write slot empty while fit controls stay visible`(@TempDir dir: File) {
         val bin = File(dir, "stock.bin").apply { writeBytes(ByteArray(256)) }
         val mlhfm = mlhfmPair()
         val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(mlhfm), binFile = bin, mapSource = bin))
@@ -71,7 +71,7 @@ class ClosedLoopLayoutAndStatesTest {
                 onNodeWithTag("cl-poly-degree").assertExists()
                 onNodeWithTag("cl-fit-monotone").assertExists()
                 onNodeWithTag("cl-fit-mlhfm").assertIsNotEnabled()
-                onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).assertDoesNotExist()
                 onNodeWithTag("tool-logs-label").assertTextEquals("No logs yet")
             }
         }

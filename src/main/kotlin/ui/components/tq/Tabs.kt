@@ -77,6 +77,7 @@ fun TqTab(
     }
     Row(
         modifier = modifier
+            .stepStatusSemantics(status)
             .heightIn(min = 44.dp)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .selectable(

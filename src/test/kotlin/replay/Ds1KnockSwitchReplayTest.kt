@@ -1,7 +1,6 @@
 package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -70,7 +69,7 @@ class Ds1KnockSwitchReplayTest : ProjectReplayTest() {
             for (tag in pills.map { "torque-timing-pill-$it" }.filter { exists(it) }) {
                 click(tag)
                 waitForIdle()
-                pageWriteButton().assertIsNotEnabled()
+                pageWriteButton().assertDoesNotExist()
             }
             assertContentEquals(before, draft.readBytes())
 

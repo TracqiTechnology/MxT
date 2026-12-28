@@ -103,7 +103,7 @@ class IntakeTempScreenTest {
                 }
                 onNode(hasText("Write KFTARX to Rev. 1") and hasClickAction()).assertIsEnabled()
                 onNode(hasText("Write LDIATA to Rev. 1") and hasClickAction()).assertIsEnabled()
-                onNode(hasText("Write FWFTBRTA to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write FWFTBRTA to Rev. 1") and hasClickAction()).assertDoesNotExist()
                 onNode(hasText("Write KFLDRL to Rev. 1") and hasClickAction()).assertIsNotEnabled()
 
                 val unchanged = vm.uiState.value.writeBlockedReason(IntakeTempMap.FWFTBRTA)!!
