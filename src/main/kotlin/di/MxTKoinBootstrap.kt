@@ -31,6 +31,8 @@ import org.koin.dsl.koinApplication
 import ui.navigation.LocalCarContext
 import ui.navigation.currentCarContext
 import ui.screens.pressuresensors.PressureSensorsViewModel
+import ui.screens.enginespeed.IdleViewModel
+import ui.screens.enginespeed.RevLimitViewModel
 import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
@@ -206,6 +208,14 @@ fun rememberPlsolViewModel(): PlsolViewModel =
 @Composable
 internal fun rememberPressureSensorsViewModel(): PressureSensorsViewModel =
     rememberCarScopedViewModel("standalone-pressure-sensors")
+
+@Composable
+internal fun rememberRevLimitViewModel(): RevLimitViewModel =
+    rememberCarScopedViewModel("standalone-rev-limit")
+
+@Composable
+internal fun rememberIdleViewModel(): IdleViewModel =
+    rememberCarScopedViewModel("standalone-idle")
 
 @Composable
 fun rememberKfvpdksdViewModel(): KfvpdksdViewModel =

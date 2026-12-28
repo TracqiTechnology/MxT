@@ -60,6 +60,8 @@ internal val MapCellDashedKey = SemanticsPropertyKey<Boolean>("MapCellDashed")
 // value row, so a table squeezed between two cards keeps more of its data rows.
 private val HEADER_HEIGHT = 18.dp
 private val HEADER_WIDTH = 54.dp
+private val LABEL_WIDTH = 150.dp
+
 // Preserve the sixteen complete rows the original viewport showed at the old row height.
 private const val MAX_ROWS_IN_VIEW = 16
 private val CellOutlineWidth = 1.5.dp
@@ -141,7 +143,10 @@ fun MapTable(
     typed: ((row: Int, col: Int) -> Boolean)? = null,
     /** Marks cells extended past an original axis. */
     dashed: ((row: Int, col: Int) -> Boolean)? = null,
+    /** Names the rows instead of their y breakpoints, in a wider row header. */
+    rowLabels: List<String>? = null,
 ) {
+    val rowHeaderWidth = if (rowLabels == null) HEADER_WIDTH else LABEL_WIDTH
     val valueFormatter = remember(decimals) { upTo(decimals) }
     val zAxis = map.zAxis
     if (zAxis.isEmpty() || zAxis[0].isEmpty()) return
@@ -413,7 +418,7 @@ fun MapTable(
         // Column headers row
         Row {
             // Top-left corner spacer
-            Box(modifier = Modifier.size(HEADER_WIDTH, HEADER_HEIGHT))
+            Box(modifier = Modifier.size(rowHeaderWidth, HEADER_HEIGHT))
 
             Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
                 for (c in 0 until colCount) {
@@ -439,9 +444,10 @@ fun MapTable(
             // Row headers
             Column(modifier = Modifier.verticalScroll(verticalScroll)) {
                 for (r in 0 until rowCount) {
-                    val headerValue = if (r < map.yAxis.size) formatter.format(map.yAxis[r]) else ""
+                    val headerValue = rowLabels?.getOrNull(r)
+                        ?: if (r < map.yAxis.size) formatter.format(map.yAxis[r]) else ""
                     Box(
-                        modifier = Modifier.size(HEADER_WIDTH, MxtDimens.sizeCellH)
+                        modifier = Modifier.size(rowHeaderWidth, MxtDimens.sizeCellH)
                             .testTag("$testTagPrefix-y-$r")
                             .padding(end = 6.dp),
                         contentAlignment = Alignment.CenterEnd

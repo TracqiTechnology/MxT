@@ -670,6 +670,7 @@ class DraftBannerTest {
             onNodeWithTag("draft-changes").assertTextContains("1 change").performClick()
             onNodeWithText("KRKTE").assertExists()
             onNodeWithTag("draft-discard").performClick()
+            onNodeWithText("1 change is removed. Rev. 0 stays.").assertExists()
             onNodeWithTag("draft-discard-cancel").performClick()
             assertTrue(draft.binFile.isFile)
         }
@@ -692,6 +693,7 @@ class DraftBannerTest {
                 capture("draft-changes-$state")
                 onNodeWithTag("draft-discard").performClick()
                 onNodeWithText("Discard Rev. 1?").assertExists()
+                onNodeWithText("2 changes are removed. Rev. 0 stays.").assertExists()
                 capture("draft-discard-$state")
                 if (width == 1100 && !dark) {
                     onNodeWithTag("draft-discard-confirm").performClick()

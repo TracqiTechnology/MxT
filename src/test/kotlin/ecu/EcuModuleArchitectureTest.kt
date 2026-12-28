@@ -244,6 +244,7 @@ class EcuModuleArchitectureTest {
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.MAP_SENSOR, CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
                 CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL, CalibrationStepId.INTAKE_TEMP)),
+                CalibrationGroup(CalibrationGroupId.ENGINE_SPEED, listOf(CalibrationStepId.REV_LIMIT, CalibrationStepId.IDLE)),
             ),
             EcuModules.forPlatform(EcuPlatform.ME7).workflow.calibrationGroups,
         )
