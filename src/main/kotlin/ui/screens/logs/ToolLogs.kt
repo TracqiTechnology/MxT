@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import data.logs.CorrectionMapGroup
 import data.logs.ImportResult
 import data.logs.LogChannelCheck
 import data.logs.LogRange
@@ -105,9 +106,15 @@ import java.util.Locale
 enum class ExclusionReason {
     BOOST_DIFFERS,
     FUEL_DIFFERS,
+    CORRECTION_FUEL_DIFFERS,
     /** Logged at the other pressure scale: a 5120 sensor's halved signals against full ones. */
     SCALE_DIFFERS,
     LEFT_OUT,
+}
+
+private fun ExclusionReason.correctionLabel(): String? = when (this) {
+    ExclusionReason.CORRECTION_FUEL_DIFFERS -> "Fueling differs"
+    else -> null
 }
 
 data class ExcludedRevision(
@@ -190,6 +197,7 @@ class ToolLogs internal constructor(
     internal val choiceKey: String = tool,
     internal val choiceRevision: Int = defaultRevision ?: RevisionLogStore.UNASSIGNED_REVISION,
     internal val autoImportedIds: Set<String> = emptySet(),
+    internal val correctionExcluded: Set<String> = emptySet(),
 ) {
     fun reload() = onReload()
 
@@ -212,7 +220,9 @@ class ToolLogs internal constructor(
         get() = buildList {
             if (otherPlatform.isNotEmpty()) add("${otherPlatform.size} on the wrong .ecu")
             if (excludedRevisions.size == 1) {
-                add("${revLabel(excludedRevisions.single().number)} left out")
+                val excluded = excludedRevisions.single()
+                val suffix = excluded.reason.correctionLabel()?.let { " · $it" } ?: " left out"
+                add("${revLabel(excluded.number)}$suffix")
             } else if (excludedRevisions.size > 1) {
                 add("${excludedRevisions.size} revisions left out")
             }
@@ -410,7 +420,25 @@ fun resolveToolLogs(
     }
     val outsideDateRange = toolLogs.filterNot { LogRange.inRange(it, range, zone) }.mapTo(HashSet()) { it.id }
 
+    val correctionGroup = when (tool) {
+        LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP -> CorrectionMapGroup.FUELING
+        else -> null
+    }
+    val comparesCorrection = correctionGroup != null && default != null && openRevision != null &&
+        default != openRevision && !sameEcuByRev[default].isNullOrEmpty()
+    val checkingCorrection = comparesCorrection && (!snapshot.ready || snapshot.definitionsPending)
+    val correctionFingerprints = snapshot.correctionFingerprints[correctionGroup].orEmpty()
+    val sourceFingerprint = correctionFingerprints[default]
+    val openFingerprint = correctionFingerprints[openRevision]
+    val correctionReason = if (comparesCorrection && !checkingCorrection &&
+        sourceFingerprint != null && openFingerprint != null && sourceFingerprint != openFingerprint
+    ) ExclusionReason.CORRECTION_FUEL_DIFFERS else null
+    val correctionExcluded = if (checkingCorrection || correctionReason != null) {
+        sameEcuByRev[default].orEmpty().map { it.id }.toSet()
+    } else emptySet()
+
     val autoExclusionReasons = LinkedHashMap<Int, ExclusionReason>()
+    if (default != null && correctionReason != null) autoExclusionReasons[default] = correctionReason
     val defaultRevisions: Set<Int> = when (scope) {
         LogScope.THIS_REVISION, LogScope.ON_THE_CAR -> setOfNotNull(default)
         LogScope.EVERY_REVISION -> sameEcuByRev.keys
@@ -454,7 +482,7 @@ fun resolveToolLogs(
     }
 
     val candidates = sameEcuByRev.toSortedMap().filterKeys { it in defaultRevisions }.values.flatten()
-    val autoExcluded = outsideDateRange + stillAdapting + otherPlatform.keys
+    val autoExcluded = outsideDateRange + stillAdapting + otherPlatform.keys + correctionExcluded
     val defaultEligibleLogs = candidates.filterNot { it.id in autoExcluded }
     // A single-log tool prefers the default revision within the eligible pool.
     val own = defaultEligibleLogs.filter { it.revision == default }
@@ -485,6 +513,8 @@ fun resolveToolLogs(
             }
             .sortedByDescending { it.key }
             .map { (rev, _) -> ExcludedRevision(rev, autoExclusionReasons[rev] ?: ExclusionReason.LEFT_OUT) }
+    } else if (default != null && correctionReason != null && sameEcuByRev[default].orEmpty().none { it.id in selectedIds }) {
+        listOf(ExcludedRevision(default, correctionReason))
     } else {
         emptyList()
     }
@@ -515,7 +545,12 @@ fun resolveToolLogs(
         scope == LogScope.SINCE_FUEL_CHANGE && (!snapshot.ready || snapshot.definitionsPending)
     val withLogs = sameEcuByRev.filter { (rev, list) -> rev != RevisionLogStore.UNASSIGNED_REVISION && list.isNotEmpty() }.keys
     // Nothing to wait for when no other revision has a log to add.
-    val pendingRevisions = if (choice == null && waiting && withLogs.any { it != default }) withLogs.size else 0
+    val pendingRevisions = when {
+        choice != null -> 0
+        checkingCorrection -> 1
+        waiting && withLogs.any { it != default } -> withLogs.size
+        else -> 0
+    }
 
     val screenKinds = LogTool.entries
         .filter { it == tool || (tool.step() != null && it.step() == tool.step()) }
@@ -561,6 +596,7 @@ fun resolveToolLogs(
         choiceKey = tool.choiceKey,
         choiceRevision = choiceRevision,
         autoImportedIds = choice?.autoImportedIds.orEmpty(),
+        correctionExcluded = correctionExcluded,
     )
 }
 
@@ -807,7 +843,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
     var importedHere by remember { mutableStateOf(emptySet<String>()) }
     var ticks by remember { mutableStateOf(emptyMap<String, Boolean>()) }
     val ticked = ticks.filterValues { it }.keys
-    val eligibleImports = importedHere - preview.otherPlatform.keys - preview.stillAdapting - preview.outsideRange
+    val eligibleImports = importedHere - preview.otherPlatform.keys - preview.stillAdapting - preview.outsideRange - preview.correctionExcluded
     val withImports = current + eligibleImports
     // A single-log tool's pick replaces what it would read.
     val picked = if (logs.single && ticks.isNotEmpty()) ticked else withImports.filter { ticks[it] != false }.toSet() + ticked
@@ -1019,6 +1055,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                             val why = when (exclReason) {
                                 ExclusionReason.BOOST_DIFFERS -> "Boost differs"
                                 ExclusionReason.FUEL_DIFFERS -> "Fuel differs"
+                                ExclusionReason.CORRECTION_FUEL_DIFFERS -> exclReason.correctionLabel()
                                 ExclusionReason.SCALE_DIFFERS -> "5120 differs"
                                 ExclusionReason.LEFT_OUT, null -> null
                             }

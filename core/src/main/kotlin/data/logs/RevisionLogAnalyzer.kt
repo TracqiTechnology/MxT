@@ -11,6 +11,8 @@ import java.io.File
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
+enum class CorrectionMapGroup { FUELING }
+
 /**
  * Point-in-time analysis snapshot for a car's logs and revision fueling maps.
  *
@@ -31,6 +33,7 @@ data class CarLogAnalysisSnapshot(
     val fuelChangeRevisions: Set<Int> = emptySet(),
     val pressureScales: Map<String, LogPressureScale> = emptyMap(),
     val companionEcuPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
+    val correctionFingerprints: Map<CorrectionMapGroup, Map<Int, String>> = emptyMap(),
 ) {
     companion object {
         val EMPTY = CarLogAnalysisSnapshot(ready = false)
@@ -87,9 +90,13 @@ class RevisionLogAnalyzer(
         val revisionBins: Map<Int, File>,
         val revisionHack5120: Map<Int, Boolean> =
             car.revisions.associate { it.number to car.hack5120For(it.number) } + (RevisionLogStore.UNASSIGNED_REVISION to car.hack5120),
+        val correctionDefinitions: Map<CorrectionMapGroup, List<TableDefinition>> = emptyMap(),
     ) {
         val headersHash: Int = headerConfig.hashCode()
         val fuelDefsSignature: String = FuelChangeBoundary.definitionsSignature(fuelDefinitions)
+        val correctionSignatures = correctionDefinitions.mapValues { FuelChangeBoundary.definitionsSignature(it.value) }
+        val binDefinitions = (listOf(fuelDefinitions) + correctionDefinitions.values)
+            .associateBy(FuelChangeBoundary::definitionsSignature).filterKeys { it.isNotEmpty() }
     }
 
     private fun logKey(log: StoredLog, req: AnalysisRequest): LogFileKey {
@@ -148,18 +155,17 @@ class RevisionLogAnalyzer(
         val boostDiffers = computeBoostDiffers(req, cells)
 
         var allBinsCached = true
-        val fingerprints = HashMap<Int, String>()
-        if (req.fuelDefinitions.isNotEmpty() && req.fuelDefsSignature.isNotEmpty()) {
-            for ((revNum, binFile) in req.revisionBins) {
-                if (!binFile.isFile) continue
-                val cached = binCache[binKey(binFile, req.fuelDefsSignature)]
-                if (cached != null) {
-                    if (cached.isNotEmpty()) fingerprints[revNum] = cached
-                } else {
-                    allBinsCached = false
+        val bySignature = req.binDefinitions.mapValues { (signature, _) ->
+            buildMap {
+                for ((revNum, binFile) in req.revisionBins) {
+                    if (!binFile.isFile) continue
+                    val cached = binCache[binKey(binFile, signature)]
+                    if (cached == null) allBinsCached = false
+                    else if (cached.isNotEmpty()) put(revNum, cached)
                 }
             }
         }
+        val fingerprints = bySignature[req.fuelDefsSignature].orEmpty()
 
         val fuelAgreeing = if (allBinsCached && req.referenceRevision != null && fingerprints.isNotEmpty()) {
             FuelChangeBoundary.agreeingFuelRevisions(
@@ -192,6 +198,7 @@ class RevisionLogAnalyzer(
             fuelChangeRevisions = fuelChanges,
             pressureScales = pressureScales,
             companionEcuPlatforms = ecuPlatforms,
+            correctionFingerprints = req.correctionSignatures.mapValues { bySignature[it.value].orEmpty() },
         )
     }
 
@@ -227,16 +234,16 @@ class RevisionLogAnalyzer(
             }
         }
 
-        if (req.fuelDefinitions.isNotEmpty() && req.fuelDefsSignature.isNotEmpty()) {
-            for ((_, binFile) in req.revisionBins) {
+        for ((signature, definitions) in req.binDefinitions) {
+            for (binFile in req.revisionBins.values) {
                 if (!binFile.isFile) continue
-                val key = binKey(binFile, req.fuelDefsSignature)
+                val key = binKey(binFile, signature)
                 if (binCache.containsKey(key)) continue
                 val guard = inFlightBinLocks.computeIfAbsent(key) { Any() }
                 try {
                     synchronized(guard) {
                         if (!binCache.containsKey(key)) {
-                            val fp = runCatching { binFingerprinter(binFile, req.fuelDefinitions) }.getOrNull().orEmpty()
+                            val fp = runCatching { binFingerprinter(binFile, definitions) }.getOrNull().orEmpty()
                             binCache[key] = fp
                             updated = true
                         }

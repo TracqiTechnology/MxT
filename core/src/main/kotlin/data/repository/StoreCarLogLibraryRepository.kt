@@ -12,6 +12,9 @@ import data.logs.StoredLog
 import data.project.Car
 import data.project.ProjectPlatforms
 import data.project.Revision
+import data.logs.CorrectionMapGroup
+import domain.model.calibration.MapSlotResolver
+import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.port.CarLogLibraryRepository
 import domain.port.DefaultDispatcherProvider
@@ -207,7 +210,13 @@ class StoreCarLogLibraryRepository(
         } else {
             emptyList()
         }
-        val revBins = if (fuelDefs.isNotEmpty()) {
+        val tables = calState?.tables.orEmpty()
+        val mlhfm = MapSlotResolver.resolve(car.setup.maps[CalibrationMapSlot.MLHFM.storageKey], tables)
+            ?: tables.firstOrNull { it.first.tableName.equals("MLHFM", ignoreCase = true) }
+        val correctionDefinitions = mapOf(
+            CorrectionMapGroup.FUELING to (fuelDefs + listOfNotNull(mlhfm?.first)),
+        )
+        val revBins = if (fuelDefs.isNotEmpty() || correctionDefinitions.values.any { it.isNotEmpty() }) {
             car.revisions.associate { rev -> rev.number to controller.store.revisionBin(car.id, rev.number) }
         } else {
             emptyMap()
@@ -220,6 +229,7 @@ class StoreCarLogLibraryRepository(
             fuelDefinitions = fuelDefs,
             revisionBins = revBins,
             revisionHack5120 = platforms,
+            correctionDefinitions = correctionDefinitions,
         )
     }
 

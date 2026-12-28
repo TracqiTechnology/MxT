@@ -171,6 +171,7 @@ class ToolLogsScopeAndDialogTest {
         val lib = FakeCarLogLibraryRepository().apply {
             putLogs(car.id, 1, listOf(first))
             putLogs(car.id, 2, listOf(second))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
         }
 
         for (tool in listOf(LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP, LogTool.VE_MODEL, LogTool.KFZW)) {
@@ -841,6 +842,67 @@ class ToolLogsScopeAndDialogTest {
 
         fun runAll() {
             while (true) (queue.poll() ?: return).run()
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = LogTool::class, names = ["CLOSED_LOOP", "OPEN_LOOP"])
+    fun `changed correction maps leave on-car logs unchecked`(tool: LogTool, @TempDir dir: File) {
+        assertCorrectionMapExclusion(tool, "MLHFM", "Fueling differs", dir)
+    }
+
+    private fun assertCorrectionMapExclusion(tool: LogTool, mapName: String, reason: String, dir: File) {
+        val bin = File("example/me7/bin/8D0907551M-0002.bin")
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        TestCarFixture(File(dir, "project")).use { fixture ->
+            val original = fixture.openCar(bin = bin, xdf = xdf).car
+            val definition = fixture.tables.first { it.first.tableName == mapName }.first
+            val calibration = MutableStateFlow(fixture.calibration.state.value)
+            val revisedBin = File(dir, "revised.bin").apply {
+                writeBytes(bin.readBytes().also { bytes ->
+                    val address = definition.zAxis.address
+                    bytes[address] = (bytes[address] + 1).toByte()
+                })
+            }
+            fixture.store.setOnTheCar(original.id, 0)
+            fixture.store.importRevision(original.id, bin, "Same maps", null, onTheCar = false, parent = 0)
+            fixture.store.setActiveRevision(original.id, 1)
+            val sameMaps = fixture.store.cars.value.single { it.id == original.id }
+            fixture.store.importRevision(original.id, revisedBin, "Changed correction map", null, onTheCar = false, parent = 1)
+            fixture.store.setActiveRevision(original.id, 2)
+            val changed = fixture.store.cars.value.single { it.id == original.id }
+            val immediate = object : DispatcherProvider {
+                override val main: CoroutineDispatcher = Dispatchers.Unconfined
+                override val io: CoroutineDispatcher = Dispatchers.Unconfined
+                override val default: CoroutineDispatcher = Dispatchers.Unconfined
+            }
+            StoreCarLogLibraryRepository(fixture.controller, immediate, calibrationState = { calibration }).use { lib ->
+                val source = File("example/me7/logs/me7/log_typical_20200825_141742.csv")
+                val log = assertIs<ImportResult.Imported>(lib.import(sameMaps, 0, listOf(source)).single()).log
+                resolveToolLogs(sameMaps, tool, lib)
+                assertEquals(listOf(log.id), resolveToolLogs(sameMaps, tool, lib).logs.map { it.id })
+                val koinApp = koinApplication { modules(fakeMxTModule(immediate, logLibrary = lib)) }
+                try {
+                    runDesktopComposeUiTest(width = 1100, height = 800) {
+                        setContent {
+                            CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                                MxTTheme(darkTheme = false) {
+                                    val changes by lib.changes.collectAsState()
+                                    ToolLogsBar(remember(changes) { resolveToolLogs(changed, tool, lib) })
+                                }
+                            }
+                        }
+                        onNodeWithTag("tool-logs-label").assertTextEquals("No logs selected")
+                        onNodeWithTag("tool-logs-warning-0").assertTextContains("Rev. 0 · $reason")
+                        onNodeWithTag("tool-logs-change").performClick()
+                        onNodeWithTag("change-logs-check-${log.id}").assertIsOff().performClick()
+                        onNodeWithTag("change-logs-apply").performClick()
+                        onNodeWithTag("tool-logs-label").assertTextEquals("1 log from Rev. 0")
+                    }
+                } finally {
+                    koinApp.close()
+                }
+            }
         }
     }
 
