@@ -160,6 +160,10 @@ object LogChannelCheck {
                 anyRpm, channel("rl_w", "rl"),
                 ChannelRequirement("dwkrz", emptyList(), prefixAliases = listOf("dwkrz", "wkrdya")),
             )
+            LogConsumer.GEARS -> listOf(
+                channel(*listOfNotNull(h[Me7LogFileContract.Header.RPM_COLUMN_HEADER]?.trim()?.takeIf { it.isNotEmpty() }, "nmot", "nmot_w").distinct().toTypedArray()),
+                channel("vfzg_w", "vfil_w", "vfzg"),
+            )
             LogConsumer.FUEL_TRIM, LogConsumer.DUAL_INJECTION, LogConsumer.OPEN_LOOP_AFR, LogConsumer.SIMULATOR ->
                 emptyList()
         }
@@ -222,7 +226,7 @@ object LogChannelCheck {
                 ),
             )
             LogConsumer.CLOSED_LOOP, LogConsumer.OPEN_LOOP, LogConsumer.OPEN_LOOP_AFR,
-            LogConsumer.WDKUGDN, LogConsumer.FKKVS, LogConsumer.SIMULATOR -> emptyList()
+            LogConsumer.WDKUGDN, LogConsumer.FKKVS, LogConsumer.GEARS, LogConsumer.SIMULATOR -> emptyList()
         }
     }
 }

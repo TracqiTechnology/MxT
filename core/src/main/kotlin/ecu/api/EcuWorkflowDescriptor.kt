@@ -22,7 +22,8 @@ interface EcuWorkflowDescriptor {
         AIR_MODEL,
         TORQUE_TIMING,
         BOOST,
-        ENGINE_SPEED
+        ENGINE_SPEED,
+        DRIVETRAIN
     }
 
     /** Platform-agnostic identifiers for Calibration steps inside a group. */
@@ -44,7 +45,10 @@ interface EcuWorkflowDescriptor {
         BOOST_CONTROL,
         INTAKE_TEMP,
         REV_LIMIT,
-        IDLE
+        IDLE,
+        SPEED_LIMIT,
+        WHEELS_GEARS,
+        TRACTION
     }
 
     /** One calibration group in the rail and the ordered steps it shows. */

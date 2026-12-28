@@ -7,11 +7,13 @@ import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
 import data.parser.afrlog.AfrLogParser
 import data.parser.me7log.AlphaNLogParser
+import data.parser.me7log.GearLogParser
 import data.parser.me7log.LogLoadProgress
 import data.parser.me7log.Me7LogParser
 import data.parser.me7log.WdkugdnLogParser
 import data.parser.med17log.Med17LogParser
 import domain.math.map.Map3d
+import domain.model.drivetrain.GearRow
 import domain.model.fkkvs.FkkvsAnalysisResult
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.fueltrim.FuelTrimAnalyzer
@@ -362,6 +364,17 @@ class ParserLogSessionRepository(
 
     override suspend fun loadIntakeTempRows(files: List<File>, hack5120: (File) -> Boolean): List<IntakeTempRow> =
         withContext(dispatchers.io) { IntakeTempLogs.load(files, hack5120) }
+
+    override suspend fun loadGearRows(file: File): Result<List<GearRow>> =
+        withContext(dispatchers.io) {
+            try {
+                Result.success(GearLogParser.parse(file, headersProvider().me7))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Result.failure(e)
+            }
+        }
 
     override suspend fun parsePfiSplitFile(file: File): Map<Med17LogFileContract.Header, List<Double>> =
         withContext(dispatchers.io) {

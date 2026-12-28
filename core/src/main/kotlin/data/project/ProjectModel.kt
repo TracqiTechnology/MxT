@@ -5,6 +5,7 @@ import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
 import domain.model.presets.EnginePresets
 import domain.model.CalibrationDefaults
+import domain.model.logplotter.VehicleDynoProfile
 import domain.model.presets.InjectorPresets
 import ecu.api.CalibrationStrategy
 import kotlinx.serialization.Serializable
@@ -94,6 +95,8 @@ data class CarHardware(
     val legacyInjectorConflict: LegacyInjectorConflict? = null,
     /** Physical ME7 MAP sensor range in mbar absolute. */
     val mapSensorRangeMbar: Double? = null,
+    /** Validated tyre size text the file is set for, keyed by stored AIMVM pulses/m (`Double.toString()`). */
+    val fileTyreByAimvm: Map<String, String> = emptyMap(),
 ) {
     /** This hardware with a conflict settled by a chosen size; throws on a value that no part can have. */
     fun validated(): CarHardware {
@@ -106,6 +109,15 @@ data class CarHardware(
         mapSensor?.let {
             require(listOf(it.v1, it.p1Hpa, it.v2, it.p2Hpa).all(Double::isFinite) && it.v2 > it.v1 && it.p1Hpa >= 0.0 && it.p2Hpa > it.p1Hpa) {
                 "A MAP sensor needs V2 above V1 and P2 above P1"
+            }
+        }
+        fileTyreByAimvm.forEach { (key, tyre) ->
+            val pulses = key.toDoubleOrNull()
+            require(pulses != null && pulses.isFinite() && pulses > 0.0) {
+                "An AIMVM key must be a positive finite number, not '$key'"
+            }
+            require(VehicleDynoProfile.parseTireDiameterMm(tyre) != null) {
+                "Invalid tyre size '$tyre'"
             }
         }
         return if (injectorCcMin != null) copy(legacyInjectorConflict = null) else this
