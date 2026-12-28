@@ -13,6 +13,9 @@ import java.nio.charset.Charset
  * data types, and conversion formulas — everything needed to generate
  * ME7Logger .ecu files.
  *
+ * A MEASUREMENT's address is its ECU_ADDRESS. Files from before ASAP2 1.3 (ME7) have instead plain
+ * `IF_DATA DIM_X|MCMESS <address> EXTERN|INTERN` lines; no other IF_DATA is read as an address.
+ *
  * A2L files use latin-1 encoding.
  */
 object A2lParser {
@@ -75,6 +78,10 @@ object A2lParser {
     )
 
     private val ECU_ADDRESS_PATTERN = Regex("""ECU_ADDRESS\s+(0x[0-9A-Fa-f]+)""")
+    // The old line form. Group 1 marks a `/begin IF_DATA` block, whose numbers are a protocol's own.
+    private val IF_DATA_LINE_ADDRESS_PATTERN = Regex(
+        """(/begin\s+)?\bIF_DATA\s+(?:DIM_X|MCMESS)\s+(0x[0-9A-Fa-f]+)\s+(?:EXTERN|INTERN)\b"""
+    )
     private val ARRAY_SIZE_PATTERN = Regex("""ARRAY_SIZE\s+(\d+)""")
 
     // ── CHARACTERISTIC parsing ───────────────────────────────────────────────
@@ -207,11 +214,13 @@ object A2lParser {
         val clean          = stripComments(content)
         val modCommon      = parseModCommon(clean)
         val methods        = parseCompuMethods(clean)
-        val measurements   = parseMeasurements(clean)
+        val (measurements, withoutAddress) = readMeasurements(clean)
         val recordLayouts  = parseRecordLayouts(clean)
         val axisPts        = parseAxisPts(clean)
         val characteristics = parseCharacteristics(clean)
-        return A2lParseResult(methods, measurements, characteristics, axisPts, recordLayouts, modCommon)
+        return A2lParseResult(
+            methods, measurements, characteristics, axisPts, recordLayouts, modCommon, withoutAddress
+        )
     }
 
     private fun parseAddressLong(token: String): Long? {
@@ -389,7 +398,21 @@ object A2lParser {
         return methods
     }
 
-    fun parseMeasurements(content: String): List<A2lMeasurement> {
+    /** ECU_ADDRESS, else the number on the IF_DATA lines; null if there is none or the lines disagree. */
+    private fun measurementAddress(body: String): Long? {
+        ECU_ADDRESS_PATTERN.find(body)?.let { return parseAddressLong(it.groupValues[1]) }
+        return IF_DATA_LINE_ADDRESS_PATTERN.findAll(body)
+            .filter { it.groups[1] == null }
+            .map { parseAddressLong(it.groupValues[2]) }
+            .distinct()
+            .singleOrNull()
+    }
+
+    fun parseMeasurements(content: String): List<A2lMeasurement> = readMeasurements(content).first
+
+    /** The measurements, and how many MEASUREMENT blocks were left out for want of an address. */
+    private fun readMeasurements(content: String): Pair<List<A2lMeasurement>, Int> {
+        var withoutAddress = 0
         val measurements = mutableListOf<A2lMeasurement>()
         val seenNames = mutableSetOf<String>()
 
@@ -404,8 +427,11 @@ object A2lParser {
             val hi = m.groupValues[8].toDoubleOrNull() ?: 0.0
             val rest = m.groupValues[9]
 
-            val addrMatch = ECU_ADDRESS_PATTERN.find(rest) ?: continue
-            val addr = parseAddressLong(addrMatch.groupValues[1]) ?: continue
+            val addr = measurementAddress(rest)
+            if (addr == null) {
+                withoutAddress++
+                continue
+            }
 
             val arrayMatch = ARRAY_SIZE_PATTERN.find(rest)
             val arraySize = arrayMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -452,7 +478,7 @@ object A2lParser {
             }
         }
 
-        return measurements
+        return measurements to withoutAddress
     }
 
     /**
@@ -986,7 +1012,9 @@ data class A2lParseResult(
     val characteristics: List<A2lCharacteristic> = emptyList(),
     val axisPts: Map<String, A2lAxisPts> = emptyMap(),
     val recordLayouts: Map<String, A2lRecordLayout> = emptyMap(),
-    val modCommon: A2lModCommon = A2lModCommon()
+    val modCommon: A2lModCommon = A2lModCommon(),
+    /** MEASUREMENT blocks that gave no address MxT can read, so are not in [measurements]. */
+    val measurementsWithoutAddress: Int = 0
 ) {
     /**
      * Convert all CHARACTERISTICs to TableDefinitions for use in BinParser.

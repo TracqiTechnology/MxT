@@ -295,7 +295,12 @@ superclass) runs via `internalFixtureTest` when a corpus root with
 `mxt-fixtures/med17-corpus-v1.json` is configured (`--internal-fixtures`,
 `ORG_GRADLE_PROJECT_mxtInternalFixtures`, or `../me7-internal`); without one it
 is `INCONCLUSIVE` ("internal-fixture test: no corpus root here"), so declare it
-with `Verify-Inconclusive:`. A test tagged `@Tag("contributed-fixture")` runs via
+with `Verify-Inconclusive:`. A test tagged `@Tag("private-a2l")` (directly or
+through a superclass) runs via `privateA2lTest` when every private A2L file is
+installed under the same root ([Fixtures](#fixtures)); without them it is
+`INCONCLUSIVE` ("private-a2l test: private A2L files not installed here"), which
+is what the pull request gate reports, so declare it with `Verify-Inconclusive:`.
+A test tagged `@Tag("contributed-fixture")` runs via
 `contributedFixtureTest` when the public fixtures are fetched
 (`python3 tools/fixtures/fetch_contributed.py`, or `MXT_CONTRIBUTED_FIXTURES`);
 without them it is `INCONCLUSIVE`. A changed `@Test` declared in an abstract class or interface

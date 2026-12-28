@@ -15,8 +15,10 @@ checks that mechanically, in a throwaway worktree, without touching yours:
      corpus root those are INCONCLUSIVE ("internal-fixture test: no corpus root
      here"). @Tag("contributed-fixture") tests run via `contributedFixtureTest` when
      the public fixtures are fetched (tools/fixtures/fetch_contributed.py; else
-     INCONCLUSIVE). Everything else runs
-     via `./gradlew test --tests ...`; both tasks go in one Gradle call with
+     INCONCLUSIVE). @Tag("private-a2l") tests run via `privateA2lTest` (with
+     -PmxtInternalFixtures) when the private A2L files are installed, else they
+     are INCONCLUSIVE. Everything else runs
+     via `./gradlew test --tests ...`; all tasks go in one Gradle call with
      --continue, so a failing unit test cannot stop the replay tests from running.
      Every changed test must FAIL. A changed test that passes here cannot see the
      bug it claims to cover.
@@ -129,9 +131,11 @@ ABSTRACT_RE = re.compile(r"\b(?:abstract|interface)\b")
 # Matches @Tag("replay") and Tag("replay") inside @Tags(Tag("replay"), ...).
 REPLAY_TAG_RE = re.compile(r'Tag\(\s*"replay"\s*\)')
 # Tags that route a test to its own Gradle task (also inside @Tags(...)).
-ROUTING_TAG_RE = re.compile(r'Tag\(\s*"(replay|internal-fixture|contributed-fixture)"\s*\)')
+ROUTING_TAG_RE = re.compile(r'Tag\(\s*"(replay|internal-fixture|private-a2l|contributed-fixture)"\s*\)')
 CORPUS_MANIFEST = "mxt-fixtures/med17-corpus-v1.json"
 NO_CORPUS_REASON = "internal-fixture test: no corpus root here"
+PRIVATE_DATA_MANIFEST = "tools/private-test-data/med17-test-data-v1.json"
+NO_A2L_REASON = "private-a2l test: private A2L files not installed here"
 CONTRIBUTED_MANIFEST = "tools/fixtures/contributed.json"
 CONTRIBUTED_ENV = "MXT_CONTRIBUTED_FIXTURES"
 NO_CONTRIBUTED_REASON = "contributed-fixture test: public fixtures not fetched here"
@@ -221,6 +225,9 @@ def task_for_tags(tags: set[str]) -> str:
     """The Gradle task that runs a test carrying these routing tags."""
     if "internal-fixture" in tags:
         return "internalFixtureTest"
+    # Before replay: privateA2lTest runs a test whatever other tags it has, and requires the files.
+    if "private-a2l" in tags:
+        return "privateA2lTest"
     if "replay" in tags:
         return "replayTest"
     return "contributedFixtureTest" if "contributed-fixture" in tags else "test"
@@ -270,7 +277,7 @@ def test_functions(source: list[str]) -> tuple[str, list[tuple[int, int, str, st
 class ClassInfo:
     fqn: str                 # package.Outer[$Nested]
     package: str
-    tags: frozenset[str]     # routing tags (@Tag("replay"/"internal-fixture")) on the class itself
+    tags: frozenset[str]     # routing tags (see ROUTING_TAG_RE) on the class itself
     abstract: bool           # abstract class or interface: JUnit never runs it directly
     supertypes: list[str]    # as written in the header: Name or qualified.Name
     imports: dict[str, str]  # simple name -> fqn, from the file's imports
@@ -421,6 +428,9 @@ def collect_tests(path: str, head_source: list[str], base_source: list[str],
                      for c in ("$".join(parts[:i]) for i in range(len(parts), 0, -1))]
         if task != "internalFixtureTest" and any(inherits_tag(c, index, "internal-fixture") for c in enclosing):
             task = "internalFixtureTest"
+        elif task in ("test", "replayTest", "contributedFixtureTest") and any(
+                inherits_tag(c, index, "private-a2l") for c in enclosing):
+            task = "privateA2lTest"
         elif task in ("test", "contributedFixtureTest") and any(
                 inherits_tag(c, index, "replay") for c in enclosing):
             task = "replayTest"
@@ -433,13 +443,34 @@ def collect_tests(path: str, head_source: list[str], base_source: list[str],
     return out
 
 
+def _internal_root(repo: Path, explicit: str | None) -> Path:
+    """Where the private files are looked for: --internal-fixtures, else
+    ORG_GRADLE_PROJECT_mxtInternalFixtures, else ../me7-internal next to the repo."""
+    raw = explicit or os.environ.get("ORG_GRADLE_PROJECT_mxtInternalFixtures")
+    return Path(raw).expanduser() if raw else repo.parent / "me7-internal"
+
+
+def find_a2l_root(repo: Path, explicit: str | None = None) -> Path | None:
+    """The root whose private A2L files privateA2lTest can install. It counts only when
+    every file in the manifest's a2l group is there with its listed size: a Git LFS
+    pointer is a small text file. Gradle checks the hashes when it installs them."""
+    root = _internal_root(repo, explicit)
+    try:
+        group = json.loads((repo / PRIVATE_DATA_MANIFEST).read_text(encoding="utf-8"))["a2l"]
+        source = root / group["source"]
+        files = [(source / item["path"], item["size"]) for item in group["files"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    installed = files and all(path.is_file() and path.stat().st_size == size for path, size in files)
+    return root.resolve() if installed else None
+
+
 def find_corpus_root(repo: Path, explicit: str | None = None) -> Path | None:
     """The private corpus root, as internalFixtureTest resolves it: --internal-fixtures,
     else ORG_GRADLE_PROJECT_mxtInternalFixtures, else ../me7-internal next to the repo.
     Only a root holding the corpus manifest and every file it lists counts: PR CI's
     sparse med17-test-data checkout carries the manifest but none of the BINs."""
-    raw = explicit or os.environ.get("ORG_GRADLE_PROJECT_mxtInternalFixtures")
-    root = Path(raw).expanduser() if raw else repo.parent / "me7-internal"
+    root = _internal_root(repo, explicit)
     manifest = root / CORPUS_MANIFEST
     if not manifest.is_file():
         return None
@@ -477,10 +508,12 @@ def run_env(runnable: list[ChangedTest], contributed_root: Path | None) -> dict[
 
 
 def plan_runs(tests: list[ChangedTest], corpus_root: Path | None,
-              contributed_root: Path | None = None) -> tuple[list[ChangedTest], list[str]]:
+              contributed_root: Path | None = None,
+              a2l_root: Path | None = None) -> tuple[list[ChangedTest], list[str]]:
     """The tests Gradle should run here, and the extra Gradle arguments they need.
     Without a corpus root an internal-fixture test cannot run: it is marked with
-    NO_CORPUS_REASON (INCONCLUSIVE, so a Verify-Inconclusive line covers it)."""
+    NO_CORPUS_REASON (INCONCLUSIVE, so a Verify-Inconclusive line covers it), as is a
+    private-a2l test without an A2L root (NO_A2L_REASON)."""
     runnable: list[ChangedTest] = []
     for t in tests:
         if t.abstract_owner:
@@ -488,13 +521,18 @@ def plan_runs(tests: list[ChangedTest], corpus_root: Path | None,
         if t.task == "internalFixtureTest" and corpus_root is None:
             t.skip_reason = NO_CORPUS_REASON
             continue
+        if t.task == "privateA2lTest" and a2l_root is None:
+            t.skip_reason = NO_A2L_REASON
+            continue
         if t.task == "contributedFixtureTest" and contributed_root is None:
             t.skip_reason = NO_CONTRIBUTED_REASON
             continue
         runnable.append(t)
-    gradle_args = []
-    if corpus_root is not None and any(t.task == "internalFixtureTest" for t in runnable):
-        gradle_args.append(f"-PmxtInternalFixtures={corpus_root}")
+    roots = {"internalFixtureTest": corpus_root, "privateA2lTest": a2l_root}
+    # The throwaway worktree has no ../me7-internal, so Gradle must be told. Both roots
+    # come from the same place, so one argument serves both tasks.
+    gradle_args = list(dict.fromkeys(f"-PmxtInternalFixtures={roots[t.task]}"
+                                     for t in runnable if t.task in roots))
     return runnable, gradle_args
 
 
@@ -843,7 +881,8 @@ def main() -> int:
                         help="read Verify-Guard:/Verify-Inconclusive: lines from this file "
                              "(e.g. the PR body); repeatable")
     parser.add_argument("--internal-fixtures", metavar="PATH",
-                        help="private corpus root for @Tag(\"internal-fixture\") tests (default: "
+                        help="private files root for @Tag(\"internal-fixture\") and "
+                             "@Tag(\"private-a2l\") tests (default: "
                              "$ORG_GRADLE_PROJECT_mxtInternalFixtures, else ../me7-internal)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--keep", action="store_true", help="keep the throwaway worktree")
@@ -877,7 +916,8 @@ def main() -> int:
         tests = [t for t in tests if t.task != "replayTest"]
 
     contributed_root = find_contributed_root(repo)
-    runnable, gradle_args = plan_runs(tests, find_corpus_root(repo, args.internal_fixtures), contributed_root)
+    runnable, gradle_args = plan_runs(tests, find_corpus_root(repo, args.internal_fixtures), contributed_root,
+                                      find_a2l_root(repo, args.internal_fixtures))
     os.environ.update(run_env(runnable, contributed_root))
 
     print(f"base {base[:9]}  head {head[:9]}")
