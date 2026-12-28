@@ -135,6 +135,12 @@ By the groups and steps of the car's rail.
 17. [Rev Limit](#rev-limit)
 18. [Idle](#idle)
 
+**Drivetrain**
+
+19. [Speed Limit](#speed-limit)
+20. [Wheels & Gears](#wheels--gears)
+21. [Traction](#traction)
+
 ---
 
 ## Fueling
@@ -1369,6 +1375,58 @@ every cell you have not typed. The temperature axis is shared with other maps an
 curves (`NLL2M`, `NFS2M`), which the ECU takes under a diagnostic condition, is left as it is.
 
 With a WinOLS CSV and no XDF the temperatures read 48 °C too high, because the export leaves out the sensor's offset.
+
+---
+
+## Drivetrain
+
+The three Drivetrain pages read what the file holds and write only the constants or curves you change, in one batch, to
+the draft. A constant missing from your definition is named on the page and on **Setup** while the rest stays usable.
+Only **Wheels & Gears** reads logs.
+
+### Speed Limit
+
+<img src="/documentation/images/drivetrain/speed-limit.png" alt="Speed Limit: Speed limiter switch and Limit field in km/h with the write band showing VMAXNB" width="800">
+
+`VMAXNB` is the normal road-speed limiter. Switching **Speed limiter** off hides **Limit** and writes the highest
+encodable value (`VMAXNB` at its maximum count); only that maximum count reads **Off**, and any lower value reads
+**On**. Thermal and ride-height speed limits (`VMAXTM`, `VMAXTOL`, `VMAXNIV`, `VMAXPNG`) are left alone.
+
+### Wheels & Gears
+
+<img src="/documentation/images/drivetrain/wheels-gears.png" alt="Wheels & Gears: tyre sizes, rolling circumference, speed pulses per metre and road-speed source beside the six gear-detection threshold bands" width="800">
+
+**Wheels** scales `AIMVM` (speed pulses per metre) by the ratio of the rolling circumference the file was calibrated for
+(**File is set for**) to the tyre **On the car**. Because the file does not record a tyre size, MxT stores the size you
+enter with the car, keyed by the file's stored `AIMVM` value, and promotes the fitted size after a matching `AIMVM`
+write. **Road speed** reads `CWGGVFZG` (read-only): when the ECU takes road speed over CAN from the cluster or ABS, the
+page shows `CAN · AIMVM has no effect`.
+
+**Gear detection** calibrates the twelve manual-gearbox `rpm / (km/h)` thresholds (`NVQUOT1O`/`1U` through
+`NVQUOT6O`/`6U`). Steady-state rows are taken from the car's ME7 logs (`vfzg_w`, `vfil_w`, or `vfzg` against engine
+speed, ignoring `gangi` because it depends on these bands) and scaled on pulse-speed cars when `AIMVM` differs between a
+log's revision and the planned write. When any detected gear sits outside its file band, adjacent logged pairs are set
+around their geometric mean with ±3 % overlap, and the outer edges (`NVQUOT1O`, `NVQUOT6U`) extend only when crossed.
+You can type any threshold directly and use **Reset** to return to the calculated bands. Only the `20170411` M-box XDF
+includes `NVQUOT1O`–`NVQUOT6U`; definitions without them show **Open Setup** on the Gears panel while leaving **Wheels**
+usable.
+
+### Traction
+
+<img src="/documentation/images/drivetrain/traction.png" alt="Traction: Traction control (ASR), Engine drag control (MSR) and Left-foot braking switches with the write band showing CWMSRCAN" width="800">
+
+| Control | Constants | What it does |
+|---|---|---|
+| Traction control (ASR) | `CWMSRCAN` bit 2, `KLDMASRL`, `NASNOTKL` | **Ignition only** sets bit 2 and tops `KLDMASRL` so ASR acts through ignition rather than closing the throttle. **On** clears bit 2 and restores `KLDMASRL` (and `NASNOTKL` if the file was already set to Off) |
+| Engine drag control (MSR) | `CWMSRCAN` bit 0 | Switching **Off** sets bit 0 to disable MSR. Bit 1 and unrelated codeword bits stay as the file has them |
+| Left-foot braking | `NWPMBBR`, `VWPMBBR` | Switching **On** tops the engine-speed and road-speed brake-override thresholds so throttle is not cut while braking (effect depends on the ECU's `SY_PBRPW` configuration) |
+
+**ASR Off is not offered.** Raising `NASNOTKL` to its full-scale count would exceed its documented 2550 rpm ceiling and
+also blocks gearbox shift torque-reduction requests. If an open file already has `NASNOTKL` above 2550 rpm, the page
+detects **Off**, warns about lost gearbox shift torque reduction, and lets you restore back to **On** or **Ignition
+only**. Turning ASR back on or switching left-foot braking off restores topped curves or thresholds from the newest
+compatible earlier revision that still has valid values; if none exists, the band names what is missing and opens fields
+to enter values by hand (with `NASNOTKL` capped at 2550 rpm).
 
 ---
 
