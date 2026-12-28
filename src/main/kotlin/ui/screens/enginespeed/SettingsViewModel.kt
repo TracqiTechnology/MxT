@@ -101,6 +101,11 @@ internal abstract class SettingsViewModel<E : Any, V : Any>(
 
     protected fun edit(change: (E) -> E) {
         _state.update { it.copy(edits = change(it.edits), outcome = null) }
+        replan()
+    }
+
+    /** Makes the plan again after something beside the edits changed; the last write's outcome stays shown. */
+    protected fun replan() {
         active?.let(::prepare)
     }
 

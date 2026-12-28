@@ -265,6 +265,55 @@ class DrivetrainViewModelTest {
     }
 
     @Test
+    fun `a gear threshold write keeps the fitted tyre typed before the file's tyre is known`() = withCar {
+        val page = wheelsGears()
+        page.ready()
+        page.fittedTyre("245/40 R18")
+        page.threshold("NVQUOT1O", 200.0)
+        assertEquals(listOf("NVQUOT1O"), page.state.await { it.changes.isNotEmpty() }.changes)
+        write(page, trigger = page::submitWrite)
+
+        assertEquals("245/40 R18", page.state.value.view!!.plan.fittedTyreText)
+        assertTrue(session.settings.hardware.value.fileTyreByAimvm.isEmpty())
+
+        // The file's tyre completes the pair: 225/45 R17 over 245/40 R18 is 4.131 -> 4.011 (0x0FAB).
+        val before = draft().binFile.readBytes()
+        page.fileTyre("225/45 R17")
+        assertEquals(listOf("AIMVM"), page.state.await { it.changes.isNotEmpty() }.changes)
+        write(page, trigger = page::submitWrite)
+        assertEquals(expect(before, 0x12A56 to "AB 0F"), changes(before, draft().binFile.readBytes()))
+    }
+
+    @Test
+    fun `logs that finish loading after a write leave its outcome shown`() = withCar {
+        val page = wheelsGears()
+        page.ready()
+        val realLog = File("example/me7/logs/me7/log_typical_20180722_131032.csv")
+        assertTrue(realLog.isFile, "Missing example log $realLog")
+        fun loadLogs(signature: String) = run {
+            page.setLogs(
+                signature,
+                listOf(StoredLog(context.carId!!, 0, realLog, LogOrigin.IMPORTED, realLog.name, null, "sha1", LogFacts(LogKind.ME7LOGGER_CSV))),
+            )
+            page.state.await { it.view?.logsLoading == false && it.view!!.plan.detection.endpointCount == 5344 }
+        }
+
+        // Refused: the write was asked for a draft that is not the one open now.
+        page.threshold("NVQUOT1O", 200.0)
+        page.state.await { it.canWrite && !it.busy }
+        page.submitWrite(WriteTarget.Refused("The draft shown before"))
+        val refusal = BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED)
+        assertEquals<BinWriteOutcome?>(refusal, page.state.value.outcome)
+        assertEquals<BinWriteOutcome?>(refusal, loadLogs("after-refusal").outcome)
+        assertNull(fixture.drafts.draftOf(draftCar))
+
+        page.resetThresholds()
+        page.threshold("NVQUOT1O", 200.0)
+        write(page, trigger = page::submitWrite)
+        assertEquals<BinWriteOutcome?>(BinWriteOutcome.Success, loadLogs("after-write").outcome)
+    }
+
+    @Test
     fun `Wheels scales mixed compatible revisions on pulses and counts incompatible or unassigned history`() {
         // Add synthetic CWGGVFZG = 0x00 (pulses) to the 20170411 XDF at 0x1F000 (which is 0x00 or zeroed in BIN copy).
         val bytes = stockBytes.copyOf().apply { this[0x1F000] = 0x00 }
