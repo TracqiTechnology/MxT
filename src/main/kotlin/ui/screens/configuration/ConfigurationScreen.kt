@@ -697,7 +697,7 @@ private fun DefinitionsPlate(
                     )
                 }
             }
-            if (state.csvLoaded) {
+            if (state.csvLoaded && car?.definitions?.copy(winOlsCsv = null)?.normalized()?.hasDefinitionSource == true) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

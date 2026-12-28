@@ -51,7 +51,7 @@ Download the latest release [here](https://github.com/TracqiTechnology/MxT/relea
 
 ## Quick start
 
-You need the car's stock BIN. A definition file for it (XDF, WinOLS KP, WinOLS CSV or A2L) is what lets MxT read and write maps. Keep an XDF, KP or A2L in the same folder as the BIN and MxT finds it; attach a CSV in **Setup**.
+You need the car's stock BIN. A definition file for it (XDF, WinOLS KP, WinOLS CSV or A2L) is what lets MxT read and write maps. Keep an XDF, KP or A2L in the same folder as the BIN and MxT finds it; attach a CSV with **Attach KP / A2L…** in **Setup**.
 
 1. Open MxT and choose **I Accept the Risk** on first launch.
 2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **Rev. 0**, starts draft Rev. 1 and opens **Fueling**. If it needs a definition, add one from **Revisions**. Your own file is never changed.

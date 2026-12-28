@@ -349,7 +349,7 @@ class ProjectStore(val root: File) {
         maps: Map<String, MapAssignment> = emptyMap(),
         kfzwSwitchMaps: List<data.profile.MapDefinitionRef> = emptyList(),
     ): DefinitionEntry = locked {
-        require(definitions.hasDefinitionSource) { "A definition entry needs an XDF, KP or A2L file" }
+        require(definitions.hasDefinitionSource) { "A definition entry needs an XDF, KP, A2L or WinOLS CSV file" }
         val normalized = definitions.normalized()
         var car = ensureLibrarySeeded(requireCar(carId))
         car.definitionLibrary.firstOrNull { it.definitions.normalized() == normalized }?.let { return@locked it }
