@@ -136,6 +136,8 @@ private fun correctionRevision(inputs: StepInputs, logs: FlowLogs): File? {
         is WriteTarget.ToNewDraft -> target.parent
         is WriteTarget.Refused -> return null
     }
+    // Logs ticked by hand are calculated on the open calibration, as their page does.
+    if (logs.customised && logs.logs.isNotEmpty()) return inputs.revisionBin(parent)
     val source = revisions.singleOrNull() ?: return null
     if (source != parent && logs.matchingCorrectionParent != parent) return null
     return inputs.revisionBin(parent)
