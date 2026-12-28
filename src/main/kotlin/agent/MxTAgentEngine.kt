@@ -75,7 +75,7 @@ class MxTAgentEngine(
             knownDefinitionsProvider = {
                 definitionsInBin + excludedDefinitions
             },
-            activeCar = ::activeCar,
+            activeCar = { loadedCar() },
             standaloneFamily = { platform },
             axisFamilies = { axisFamilies },
         )
@@ -90,6 +90,10 @@ class MxTAgentEngine(
 
     internal fun activeCar(): data.project.Car? =
         activeCarId?.let { id -> store.cars.value.firstOrNull { it.id == id } }
+
+    /** The open car with [read], the definition its open BIN was read with, for every question about that BIN. */
+    internal fun loadedCar(read: CarDefinitions? = loadedCarDefinitions): data.project.Car? =
+        activeCar()?.let { car -> read?.let { car.copy(definitions = it) } ?: car }
     internal var activeRevisionNumber: Int? = null
     internal var activeDraft: Draft? = null
     internal var standaloneDraftBin: File? = null
@@ -120,6 +124,8 @@ class MxTAgentEngine(
     internal val ecuModule: ecu.api.EcuModule
         get() = resolvedModule?.takeIf { it.platform == platform } ?: ecu.registry.EcuModules.forPlatform(platform)
 
+    /** The definition in use as it was read, before the open BIN decided which of its tables are shown. */
+    internal var definitionTables: List<TableDefinition> = emptyList()
     internal var tableDefs: List<TableDefinition> = emptyList()
     /** [tableDefs] on the axes [mapList] was read from, as in [domain.port.CalibrationState.definitionsInBin]. */
     internal val definitionsInBin: List<TableDefinition> get() = mapList.map { it.first }.ifEmpty { tableDefs }
@@ -358,6 +364,7 @@ class MxTAgentEngine(
         binaryPlatform = CalibrationPlatform.CANNOT_TELL
         resolvedModule = null
         resolvedPlatform = null
+        definitionTables = emptyList()
         tableDefs = emptyList()
         excludedDefinitions = emptySet()
         loadedCarDefinitions = null
