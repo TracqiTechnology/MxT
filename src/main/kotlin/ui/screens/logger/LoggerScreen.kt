@@ -10,6 +10,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import data.logger.LoggerManager
+import data.logs.LogChannelCheck
 import data.model.EcuPlatform
 import ui.navigation.currentCarContext
 import ui.screens.a2lecu.A2lToEcuPage

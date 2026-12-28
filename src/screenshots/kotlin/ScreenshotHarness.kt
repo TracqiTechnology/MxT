@@ -838,11 +838,27 @@ private fun captureMe7Documentation() {
  * The Logger after pressing [tags] in turn. It goes back to the Logger page afterwards, because the car remembers where
  * the Logger was and the later captures start there.
  */
-private fun captureLoggerTab(filename: String, vararg tags: String) {
+private fun captureLoggerTab(
+    filename: String,
+    vararg tags: String,
+    width: Int = 1480,
+    height: Int = 1080,
+    ecu: File? = null,
+) {
     print("Capturing $filename...")
-    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+    val chooser = object : FileChooser {
+        override fun open(title: String, filter: ((name: String) -> Boolean)?): File? = ecu
+        override fun save(title: String, suggestedName: String?): File? = null
+    }
+    val scene = ImageComposeScene(width, height, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
-            MxTTheme(darkTheme = darkTheme) { MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) }) }
+            MxTTheme(darkTheme = darkTheme) {
+                val content: @Composable () -> Unit = {
+                    MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) })
+                }
+                if (ecu == null) content()
+                else CompositionLocalProvider(LocalFileChooser provides chooser) { content() }
+            }
         }
     }
     val frame = intArrayOf(0)
@@ -1543,6 +1559,8 @@ private fun captureLogsAndLogger() {
         }
     }
 
+    captureLogRefresh(files + med9Log, revision)
+
     val log = pullsLog(File("example/me7/logs/me7/log_typical_20201016_211141.csv"))
     for ((w, h) in logViewports) {
         val size = "${w}x$h"
@@ -1579,6 +1597,48 @@ private fun captureLogsAndLogger() {
             MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(recorded.id)) })
         }
     }
+}
+
+private fun captureLogRefresh(ordinaryLogs: List<File>, revision: Int) {
+    val car = checkNotNull(harnessController.openCar.value)
+    val folder = File(ProjectStore.appDataDir(), "log-refresh").apply { mkdirs() }
+    val wrong = File(folder, "wrong-ecu.csv").apply {
+        writeText(buildString {
+            appendLine("; MxT Logger Export")
+            appendLine("; Log started at: 2020-09-06 09:10:00")
+            appendLine("TIME,nmot,wdkba,ldtvm,pvdks_w,pus_w,gangi,tans")
+            repeat(24) { appendLine("$it,${2500 + 100 * it},95,55,3000,2000,3,22") }
+        })
+    }
+    useLogs(listOf(wrong), replace = false)
+    val imported = harnessLogs.list(car.id, revision).single { it.name == wrong.name }
+    check(waitFor {
+        val current = checkNotNull(harnessController.openCar.value)
+        val result = ui.screens.logs.resolveToolLogs(current, ui.screens.logs.LogTool.LDRPID, harnessLogs)
+        imported.id in result.otherPlatform
+    }) { "The example log's pressure did not produce a platform warning" }
+
+    val ecu = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.ecu")
+    for ((width, height) in listOf(1100 to 800, 1440 to 900, 2000 to 1080)) {
+        val viewport = "${width}x$height"
+        captureScreen("logs/pool_date_picker_$viewport.png", width, height, focusTag = "change-logs-date-from") {
+            MxTApp(carNavState().also { it.openStep(CalibrationStepId.BOOST_REQUEST) })
+            CompositionLocalProvider(ui.navigation.LocalNavigationState provides null) {
+                val current = checkNotNull(harnessController.openCar.value)
+                ui.screens.logs.ChangeLogsDialog(
+                    ui.screens.logs.resolveToolLogs(current, ui.screens.logs.LogTool.PLSOL, harnessLogs),
+                ) {}
+            }
+        }
+        captureScreen("logs/platform_revision_$viewport.png", width, height) {
+            MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) })
+        }
+        captureLoggerTab(
+            "logs/logger_step_channels_$viewport.png", "logger-edit-signals", "logger-ecu-choose",
+            width = width, height = height, ecu = ecu,
+        )
+    }
+    useLogs(ordinaryLogs)
 }
 
 private fun pullsLog(log: File): File {
@@ -1816,6 +1876,7 @@ private fun captureScreen(
     filename: String,
     width: Int = 1480,
     height: Int = 1080,
+    focusTag: String? = null,
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename...")
@@ -1825,7 +1886,11 @@ private fun captureScreen(
         }
     }
     repeat(20) { scene.render(it * 16_000_000L) }
-    val image = scene.render(320_000_000L)
+    val image = if (focusTag == null) scene.render(320_000_000L) else {
+        val frame = intArrayOf(20)
+        scene.clickTag(focusTag, frame)
+        scene.render(frame[0] * 16_000_000L)
+    }
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
     writeImage(filename, data.bytes)

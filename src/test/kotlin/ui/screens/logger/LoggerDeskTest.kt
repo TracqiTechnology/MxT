@@ -34,6 +34,7 @@ import org.koin.dsl.module
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -251,6 +252,40 @@ class LoggerDeskTest {
             assertEquals(listOf("nmot", "wdkba"), rig.sniffer.exported)
             assertEquals(File(dir, "out.ecu"), assertNotNull(desk.handoff.value).ecu)
             assertNull(desk.snifferWork.value.error)
+            scope.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
+
+    @Test
+    fun `a manually unticked Standard UDS bank companion stays off through car updates and reopening`() = runTest {
+        val med17 = car.copy(family = EcuPlatform.MED17)
+        val gateway = FakeLoggerGateway(initialCar = med17)
+        val rig = rig(gateway)
+        try {
+            val scope = rig.openCar()
+            val before = rig.vm(scope)
+            before.bindContext(EcuPlatform.MED17, null)
+            advanceUntilIdle()
+            val initial = before.uiState.value.selectedStandardDidNames
+            assertTrue(setOf("stft_pct", "stft_b2_pct", "ltft_pct", "ltft_b2_pct").all { it in initial })
+            assertFalse("tmot" in initial, "temperature not read by these steps is not added")
+
+            val edited = initial - "stft_b2_pct"
+            before.setSelectedStandardDidNames(edited)
+            gateway.setOpenCar(med17.copy(name = "Renamed"))
+            advanceUntilIdle()
+            assertEquals(edited, before.uiState.value.selectedStandardDidNames)
+            before.close()
+
+            val after = rig.vm(scope)
+            after.bindContext(EcuPlatform.MED17, null)
+            advanceUntilIdle()
+            assertEquals(edited, after.uiState.value.selectedStandardDidNames)
+            after.applyStepVariables()
+            assertEquals(initial, after.uiState.value.selectedStandardDidNames)
+            after.close()
             scope.close()
         } finally {
             rig.koin.close()
