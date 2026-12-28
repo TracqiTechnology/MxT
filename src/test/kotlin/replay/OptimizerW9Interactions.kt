@@ -192,6 +192,17 @@ object OptimizerW9Interactions {
         waitForIdle()
     }
 
+    /** Reads the chosen pressure basis of Boost Control without changing it. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.boostUses20C(): Boolean {
+        val toggle = hasTestTag("ldrpid-at-20c")
+        val opened = onAllNodes(toggle).fetchSemanticsNodes().isEmpty()
+        if (opened) toggleBoostOptions()
+        val checked = onNode(toggle).fetchSemanticsNode().config[SemanticsProperties.ToggleableState] == ToggleableState.On
+        if (opened) toggleBoostOptions()
+        return checked
+    }
+
     /** The text drawn under [tag] (table headers do not merge their text into the tagged node). */
     @OptIn(ExperimentalTestApi::class)
     private fun ComposeUiTest.textUnder(tag: String): String? {
@@ -496,6 +507,7 @@ object OptimizerW9Interactions {
         assertTrue(rows.distinct().size > 1, "$label: KFLDIMX must differ by engine speed for this check")
         // The note that names speeds is on KFLDRL's own view.
         openView("KFLDRL")
+        val at20C = boostUses20C()
         val note = if (onAllNodes(hasTestTag("ldrpid-kfldrl-note")).fetchSemanticsNodes().isNotEmpty()) {
             textUnder("ldrpid-kfldrl-note").orEmpty()
         } else ""
@@ -504,7 +516,7 @@ object OptimizerW9Interactions {
             .map { it.groupValues[1].toDouble() }.toSet()
         writeKfldrl()
         val proof = TuneProof(BinPair(platform, label, definition.path, bin.path), Tune.MORE, xdf)
-        LogOracle(proof, logs, 1.0).feedForward(drl, imx, before, open.bytes(), named)
+        LogOracle(proof, logs, 1.0).feedForward(drl, imx, before, open.bytes(), named, at20C)
     }
 
     /** Writes KFLDRL alone from Boost Control and fails with the page's own reason when the write is refused. */
