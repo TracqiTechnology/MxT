@@ -138,6 +138,30 @@ class MapTableKeyboardTest {
     }
 
     @Test
+    fun `keyboard entry still leaves on Tab after closing an editor with Enter or Escape`() = tables {
+        enter("before")
+        press(Key.Tab)
+        assertEquals("edit-root" to listOf(0), focus() to marked("edit"))
+
+        press(Key.Enter)
+        onNode(editor).performTextReplacement("15")
+        press(Key.Enter)
+        onAllNodes(editor).assertCountEquals(0)
+        press(Key.Tab)
+        assertEquals("read-root", focus())
+
+        shiftTab()
+        assertEquals("edit-root", focus())
+        press(Key.Spacebar)
+        onNode(editor).performTextReplacement("99")
+        press(Key.Escape)
+        onAllNodes(editor).assertCountEquals(0)
+        press(Key.Tab)
+        assertEquals("read-root", focus())
+        assertEquals(listOf(listOf(15.0, 20.0, 30.0)), written)
+    }
+
+    @Test
     fun `Shift+Tab from an open editor writes what was typed and goes back`() = tables {
         enter("before")
         press(Key.Tab)
