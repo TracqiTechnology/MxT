@@ -222,7 +222,12 @@ class ToolLogs internal constructor(
     /** Inline warning badges shown beside the logs summary ("Rev. 312 left out", "5 without tans"). */
     val leftOutBadges: List<String>
         get() = buildList {
-            if (otherPlatform.isNotEmpty()) add("${otherPlatform.size} on the wrong .ecu")
+            val picked = logs.mapTo(HashSet()) { it.id }
+            val scopeLogs = if (scope.pools) available.values.asSequence().flatten()
+                else available[defaultRevision].orEmpty().asSequence()
+            val inScope = scopeLogs.map { it.id }.filterNot(outsideRange::contains).toSet()
+            val wrongPlatformCount = otherPlatform.keys.count { it in inScope || it in picked }
+            if (wrongPlatformCount > 0) add("$wrongPlatformCount on the wrong .ecu")
             if (excludedRevisions.size == 1) {
                 val excluded = excludedRevisions.single()
                 val suffix = excluded.reason.correctionLabel()?.let { " · $it" } ?: " left out"
@@ -230,7 +235,7 @@ class ToolLogs internal constructor(
             } else if (excludedRevisions.size > 1) {
                 add("${excludedRevisions.size} revisions left out")
             }
-            val adaptingCount = (stillAdapting - logs.mapTo(HashSet()) { it.id }).size
+            val adaptingCount = stillAdapting.count { it in inScope && it !in picked }
             if (adaptingCount > 0) add("$adaptingCount still adapting")
             for ((channel, count) in missingChannelCounts.take((2 - size).coerceAtLeast(0))) {
                 add("$count without $channel")
@@ -1275,12 +1280,13 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                         val manuallyPickedImport = ticked.any { it in automaticImports }
                         val changedImports = stillAutomatic != logs.autoImportedIds
                         if (picked != current || manuallyPickedImport || (logs.customised && changedImports)) {
-                            val ownerDefaults = if (logs.tool == logs.choiceKey) preview.defaultPickedIds else {
-                                val owner = LogTool.entries.first { it.key == logs.choiceKey }
-                                val edited = if (dateChanged) car.copy(logRange = dateRange) else car
-                                resolveToolLogs(edited, owner, logLibrary, logs.definitionPlatforms).defaultPickedIds
-                            }
-                            if (picked == ownerDefaults && stillAutomatic.isEmpty() && !manuallyPickedImport) {
+                            // A shared choice can go back to automatic only if every view would keep these ticks.
+                            val matchesDefaults = picked == preview.defaultPickedIds && LogTool.entries
+                                .filter { it.choiceKey == logs.choiceKey && it.key != logs.tool }
+                                .all { tool ->
+                                    resolveToolLogs(preview.car, tool, logLibrary, logs.definitionPlatforms).defaultPickedIds == picked
+                                }
+                            if (matchesDefaults && stillAutomatic.isEmpty() && !manuallyPickedImport) {
                                 logLibrary.resetChoice(car.id, logs.choiceKey)
                             } else {
                                 logLibrary.setChoice(

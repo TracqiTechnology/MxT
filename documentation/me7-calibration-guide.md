@@ -22,6 +22,8 @@ When no revision is marked **On the car**, the correction tools start with the o
 
 Closed Loop, Open Loop MAF, Knock and VE Model start with the source revision’s logs unchecked when the relevant fueling, ignition or VE maps differ from the open revision. Tick a log in **Change logs** to use it.
 
+PID gains uses the logs from the revision on the car even when they fall outside the Boost Control pool’s dates. A selection applied in **Change logs** is shared by both views. Reset the selection in the picker to restore each view’s automatic logs.
+
 Open **Change logs** to edit the pool's **From** and **To** dates. Both dates are inclusive. The default starts on the most recent definition change or, if there is none, the oldest log date, and ends on the newest log date. MxT saves the range with the car and shares it across pooled tools. You can move **From** earlier than the definition change. Individual log selections last for the session.
 
 <img src="/documentation/images/logs/pool_date_picker_1440x900.png" alt="Change logs with From and To dates and one pressure-mismatched log unchecked" width="800">

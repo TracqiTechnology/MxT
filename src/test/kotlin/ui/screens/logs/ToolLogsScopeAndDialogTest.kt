@@ -40,6 +40,7 @@ import data.logs.withoutColumn
 import data.logs.LogFacts
 import data.logs.LogKind
 import data.logs.LogOrigin
+import data.logs.LogPressureScale
 import data.logs.LogScope
 import data.logs.StoredLog
 import data.model.EcuPlatform
@@ -720,6 +721,48 @@ class ToolLogsScopeAndDialogTest {
         }
 
         assertEquals(listOf("Rev. 3 left out", "1 still adapting"), resolveToolLogs(car, LogTool.FUEL_TRIM, lib).leftOutBadges)
+    }
+
+    @Test
+    fun `log badges count warnings in the current scope and for explicit picks`() {
+        val car = twoRevisionCar("scoped-warnings").copy(
+            activeRevision = 2,
+            logRange = data.logs.LogDateRange(from = "2026-11-02"),
+        )
+        fun older(name: String) = me7Log(car.id, 1, name).let {
+            it.copy(facts = it.facts.copy(startedAt = "2026-11-01T11:00:00"))
+        }
+        val wrong = older("wrong.csv")
+        val adapting = older("adapting.csv")
+        val current = me7Log(car.id, 2, "current.csv")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(wrong, adapting))
+            putLogs(car.id, 2, listOf(current))
+            snapshotProvider = {
+                CarLogAnalysisSnapshot(
+                    ready = true,
+                    pressureScales = mapOf(wrong.id to LogPressureScale.DOUBLE),
+                    stillAdapting = setOf(adapting.id),
+                )
+            }
+        }
+
+        for (tool in listOf(LogTool.SIMULATOR, LogTool.PID_GAINS, LogTool.LDRPID)) {
+            val logs = resolveToolLogs(car, tool, lib)
+            assertEquals(listOf(current), logs.logs, tool.label)
+            assertEquals(emptyList(), logs.leftOutBadges, tool.label)
+            assertTrue(wrong.id in logs.otherPlatform, "The picker still flags the older log")
+        }
+
+        val widened = resolveToolLogs(car.copy(logRange = null), LogTool.LDRPID, lib)
+        assertEquals(listOf("1 on the wrong .ecu", "1 still adapting"), widened.leftOutBadges)
+
+        lib.setChoice(car.id, LogTool.LDRPID.key, CarLogLibraryRepository.ToolLogChoice(2, setOf(current.id, wrong.id)))
+        for (tool in listOf(LogTool.PID_GAINS, LogTool.LDRPID)) {
+            val logs = resolveToolLogs(car, tool, lib)
+            assertEquals(listOf(wrong, current), logs.logs, tool.label)
+            assertEquals(listOf("1 on the wrong .ecu"), logs.leftOutBadges, tool.label)
+        }
     }
 
     @Test
