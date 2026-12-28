@@ -104,12 +104,13 @@ private fun assertKeepsValues(map: RawXdf.Table, before: ByteArray, after: ByteA
     }
     val dx = x.oneCount(after)
     val dy = y.oneCount(after)
+    val dz = map.z.oneCount(before)
     for (r in new.indices) for (c in new[r].indices) {
         if (coveredOnly && (xNew[c] !in xOld.first()..xOld.last() || yNew[r] !in yOld.first()..yOld.last())) continue
         val want = at(xNew[c], yNew[r])
         // One count of the value, and what one count of either breakpoint changes.
         val slack = listOf(dx to 0.0, -dx to 0.0, 0.0 to dy, 0.0 to -dy).maxOf { (a, b) -> abs(at(xNew[c] + a, yNew[r] + b) - want) }
-        if (abs(want - new[r][c]) > map.z.oneCount(before) * 1.01 + slack + 1e-9) {
+        if (abs(want - new[r][c]) > dz * 1.01 + slack + 1e-9) {
             fail("${map.name}[$r][$c] is ${new[r][c]} on the new breakpoints; it gave $want there before")
         }
     }

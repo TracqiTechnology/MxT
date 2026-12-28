@@ -136,7 +136,9 @@ runs all of them when it can't tell. See the list with `skyhook affected`.
 - The BIN sweep in `real-files.yml` runs only when the change reaches it.
 - A later push to the same pull request leaves out what already passed and
   nothing has changed for.
-- A test process in which no test starts or ends for 15 minutes (30 outside CI)
+- As a last resort for deadlocks or non-Compose hangs (Compose drawing errors and
+  `waitForIdle` spins now fail the test at once inside `support/ReplayCompose.kt`),
+  a test process in which no test starts or ends for 15 minutes (30 outside CI)
   is ended by `support.HangGuard`. The log then has a line with `HANG:`, the
   test and the stack of every thread. The packaged app has no such output: there
   the last `[START]` line names the case.
