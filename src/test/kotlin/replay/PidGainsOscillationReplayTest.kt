@@ -37,6 +37,7 @@ import ui.screens.ldrpid.BoostMap
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.OscillationBandMode
+import ui.screens.ldrpid.PidGainMethod
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logs.LogTool
 import ui.theme.MxTTheme
@@ -218,6 +219,97 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             assertEquals(4.0, q0sRaw * 0.05, 0.1, "LDRQ0S must be ~4.0 %/100 hPa")
             val q1stRaw = (resultBytes[me7Ldrq1stOffset].toInt() and 0xFF) or ((resultBytes[me7Ldrq1stOffset + 1].toInt() and 0xFF) shl 8)
             assertEquals(0.5, q1stRaw * 0.05, 0.1, "LDRQ1ST must be ~0.5 %/100 hPa")
+        }
+    }
+
+    @Test
+    fun `ME7 PID gains is settled after a write and keeps a KFLDRQ2 typed back to the file`() {
+        val tune = loadTune(
+            platform = EcuPlatform.ME7,
+            xdfSource = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"),
+            binSource = File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002.bin"),
+            profileResource = "/profiles/MBox.mxtprofile.json",
+            xdfReady = { it.any { d -> d.tableName == "UMDYLDR" } },
+            mapsReady = { it.any { (d, _) -> d.tableName == "UMDYLDR" } }
+        )
+        // emax = 2860 - 1450 = 1410 hPa: P = 7.09, stored as 7.05; 0.6 * 7.05 = 4.23, stored as 4.20.
+        val baselineLog = me7PullLog(tune.fixture.root, "baseline.csv", duty = 0.0, actualMbar = 1450.0, requestedMbar = 2860.0)
+        val car = requireNotNull(draftCar)
+        val fixture = tune.fixture
+        val chooser = FakeFileChooser()
+        lateinit var ldrVm: LdrpidViewModel
+        lateinit var pidVm: PidGainsViewModel
+
+        runReplayUiTest(size = Size(1100f, 800f), paint = true) {
+            setFixtureContent {
+                MxTTheme(true) {
+                    CompositionLocalProvider(LocalFileChooser provides chooser) {
+                        val lvm = rememberLdrpidViewModel()
+                        val pvm = rememberPidGainsViewModel()
+                        SideEffect {
+                            ldrVm = lvm
+                            pidVm = pvm
+                        }
+                        Surface(Modifier.fillMaxSize()) { LdrpidScreen(viewModel = lvm, pidGainsViewModel = pvm) }
+                    }
+                }
+            }
+            fun names() = pidVm.uiState.value.writes.map { it.first.tableName }
+            fun suggestedD() = pidVm.uiState.value.suggested("KFLDRQ2")?.zAxis?.get(5)?.get(1)
+            fun settleAt(revision: Int) {
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    ldrVm.uiState.value.fixedDuty?.revision == revision && !ldrVm.uiState.value.showProgress &&
+                        !pidVm.uiState.value.showProgress && suggestedD() != null &&
+                        pidVm.uiState.value.method("KFLDRQ2") == PidGainMethod.FR_SWEEP
+                }
+                waitForIdle()
+            }
+            fun write() {
+                runOnIdle { pidVm.requestWrite(fixture.binWriter.resolveWriteTarget()) }
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { pidVm.uiState.value.pendingWrite != null }
+                runOnIdle { assertEquals(BinWriteOutcome.Success, pidVm.confirmWrite()) }
+            }
+
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.fixedDuty != null && !ldrVm.uiState.value.fixedDutyLoading }
+            runOnIdle { ldrVm.requestRunWrite(fixture.binWriter.resolveWriteTarget(), duty = 0) }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.pendingSweepWrite != null }
+            runOnIdle { assertEquals(BinWriteOutcome.Success, ldrVm.confirmSweepWrite()) }
+            awaitDraft(fixture, car)
+            fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Baseline 0%")
+            selectLogs(fixture, car, revision = 1, files = listOf(baselineLog))
+            runOnIdle { ldrVm.selectView(BoostControlView.PID_GAINS) }
+            settleAt(1)
+            runOnIdle {
+                ldrVm.useTheseLogs()
+                ldrVm.requestFinishingWrite(fixture.binWriter.resolveWriteTarget())
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { ldrVm.uiState.value.pendingSweepWrite != null }
+            runOnIdle { assertEquals(BinWriteOutcome.Success, ldrVm.confirmSweepWrite()) }
+            awaitDraft(fixture, car)
+            fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Closed-loop after baseline")
+            settleAt(2)
+            assertEquals(4.20, assertNotNull(suggestedD()), 1e-9)
+
+            // Type KFLDRQ2 back to the file's values: only LDRQ0DY is written.
+            runOnIdle { pidVm.edit("KFLDRQ2", assertNotNull(pidVm.uiState.value.maps["KFLDRQ2"]).second) }
+            assertEquals(listOf("LDRQ0DY"), names())
+            write()
+            awaitDraft(fixture, car)
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                pidVm.uiState.value.maps["LDRQ0DY"]?.second?.zAxis?.get(0)?.get(10)?.let { it < 7.2 } == true
+            }
+            settleAt(3)
+            assertEquals(emptyList(), names())
+
+            // Reset offers it again, and after that write nothing is left.
+            runOnIdle { pidVm.reset("KFLDRQ2") }
+            assertEquals(listOf("KFLDRQ2"), names())
+            write()
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                pidVm.uiState.value.maps["KFLDRQ2"]?.second?.zAxis?.get(5)?.get(1)?.let { it < 5.0 } == true
+            }
+            settleAt(3)
+            assertEquals(emptyList(), names())
         }
     }
 
