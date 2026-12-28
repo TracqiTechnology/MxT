@@ -1,0 +1,120 @@
+package domain.session
+
+import domain.math.map.Map3d
+import domain.model.ldrpid.BaseBoostMap
+import domain.model.ldrpid.BoostRunMaps
+import domain.model.ldrpid.BoostTracking
+import domain.model.ldrpid.FixedDutyMeasurements
+import domain.model.ldrpid.FixedDutyRun
+import domain.model.ldrpid.FixedDutySweep
+import domain.model.ldrpid.OverboostCut
+import domain.model.me7.Hack5120Mode
+import domain.port.BinWriteGateway
+import java.util.Locale
+import kotlin.math.abs
+
+fun boostRunCutScale(current: BoostRunMaps, hack5120: Boolean): Double {
+    val axis = current.cut?.table?.first?.zAxis
+    return when (axis?.unit?.lowercase(Locale.ROOT)) {
+        "psi" -> 68.9476
+        "bar" -> 1000.0
+        "kpa" -> 10.0
+        else -> if (!hack5120) 1.0 else when (val slope = Hack5120Mode.linearSlope(axis)) {
+            null -> Double.NaN
+            else -> when {
+                abs(slope - 5.0) <= 0.1 -> 2.0
+                abs(slope - 10.0) <= 0.1 -> 1.0
+                else -> Double.NaN
+            }
+        }
+    }
+}
+
+fun boostRunCutAxisScale(current: BoostRunMaps, hack5120: Boolean): Double? {
+    val cut = current.cut?.table?.first
+    val axis = if (cut?.xAxis?.unit.equals("rpm", ignoreCase = true)) cut?.yAxis else cut?.xAxis
+    return when (axis?.unit?.lowercase(Locale.ROOT)) {
+        "psi" -> 68.9476
+        "bar" -> 1000.0
+        "kpa" -> 10.0
+        else -> if (!hack5120) 1.0 else when (val slope = Hack5120Mode.linearSlope(axis)) {
+            null -> null
+            else -> when {
+                abs(slope - 10.0) <= 0.1 -> 2.0
+                abs(slope - 20.0) <= 0.1 -> 1.0
+                else -> null
+            }
+        }
+    }
+}
+
+fun calculateBoostRunCut(
+    duty: Int,
+    current: BoostRunMaps,
+    original: BoostRunMaps?,
+    curve: FixedDutyMeasurements.Curve?,
+    tracking: List<BoostTracking.Row>,
+    sweep: FixedDutySweep.State,
+    pressureHpaPerUnit: Double,
+    cutHpaPerUnit: Double,
+    writer: BinWriteGateway,
+): FixedDutyRun.CutChange? {
+    val cut = current.cut ?: return null
+    val originalCut = original?.cut ?: return null
+    if (curve == null) return null
+    if (!cutHpaPerUnit.isFinite()) error("Refusing to write '${cut.symbol}'. Unknown pressure scale.")
+    val axis = cut.table.first.zAxis
+    return OverboostCut.forRun(
+        duty, curve.measuredOverAmbient(pressureHpaPerUnit, runsOnly = true), curve.counts(runsOnly = true),
+        tracking.map { row -> row.copy(requested = row.requested?.times(pressureHpaPerUnit)) }, sweep,
+        originalCut.table.second, cut.table.second, cutHpaPerUnit,
+    ) { value ->
+        val stored = writer.storedValue(axis, value)
+        if (stored >= value) stored
+        else {
+            val slope = Hack5120Mode.linearSlope(axis) ?: error("Refusing to write '${cut.symbol}'. Unknown pressure scale.")
+            writer.storedValue(axis, value + slope / 2.0 + 1e-8)
+        }
+    }
+}
+
+data class BoostSweepProducts(val baseBoost: Map3d?, val lowLift: Map3d?, val cut: Map3d?)
+
+fun calculateBoostSweepProducts(
+    current: BoostRunMaps,
+    originals: BoostRunMaps,
+    curve: FixedDutyMeasurements.Curve?,
+    pressureHpaPerUnit: Double,
+    cutHpaPerUnit: Double,
+    cutAxisHpaPerUnit: Double?,
+    forceCut: Boolean,
+    baselineEdits: Map<Double, Double>,
+): BoostSweepProducts {
+    val baseline = curve?.rpm?.mapIndexedNotNull { row, rpm ->
+        val cell = curve.baseline(row) ?: return@mapIndexedNotNull null
+        BaselinePressure(rpm, (baselineEdits[rpm] ?: cell.boost) * pressureHpaPerUnit, cell.ambient * pressureHpaPerUnit)
+    }.orEmpty()
+    val base = baseline.associate { it.rpm to it.overAmbient }
+    val baseAbs = baseline.associate { it.rpm to it.overAmbient + it.ambient }
+    val ambient = baseline.minOfOrNull { it.ambient }?.let { it..baseline.maxOf { sample -> sample.ambient } }
+    val cut = originals.cut?.let { cut ->
+        val pressureAxis = if (cut.table.first.xAxis?.unit.equals("rpm", ignoreCase = true)) cut.table.first.yAxis
+        else cut.table.first.xAxis
+        val axisScale = when (pressureAxis?.unit?.lowercase()) {
+            "bar" -> 1000.0
+            "kpa" -> 10.0
+            "psi" -> 68.9476
+            else -> cutAxisHpaPerUnit
+        }
+        val calculated = if (cutHpaPerUnit.isFinite() && axisScale != null && axisScale.isFinite()) {
+            OverboostCut.fromBaseBoost(cut.kind, cut.table.second, baseAbs, axisScale, cutHpaPerUnit)
+        } else null
+        calculated ?: cut.table.second.takeIf { forceCut }
+    }
+    val baseBoost = if (ambient == null) null else current.baseBoost?.let {
+        BaseBoostMap.propose(it.second, current.baseBoostFactor?.second, base, ambient).map
+    }
+    return BoostSweepProducts(baseBoost, originals.kfldrlLowLift?.second.takeIf { base.isNotEmpty() || forceCut }, cut)
+}
+
+private data class BaselinePressure(val rpm: Double, val overAmbient: Double, val ambient: Double)

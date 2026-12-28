@@ -492,7 +492,7 @@ class RangeScreenTest {
         page {
             assertEquals("0 of 4 run past", nodeText("range-run-past"))
             assertTrue(!onAllNodesWithTagExists("range-tick-load-fuel"))
-            writeButton().assertIsNotEnabled()
+            writeButton().assertDoesNotExist()
 
             select("load-fuel")
             onNodeWithTag("range-top-field").performTextReplacement("120")

@@ -12,6 +12,7 @@ import domain.port.CarLogLibraryRepository
 import domain.port.DraftRepository
 import domain.port.RamSnifferGateway
 import domain.port.RecordingCoordinator
+import domain.session.CarFlowService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.isActive
@@ -76,6 +77,12 @@ class KoinArchitectureAndCarScopeTest {
 
                 assertNotSame(me7Session, med17Session)
                 assertNotSame(me7Session.logs, med17Session.logs)
+                val me7Flow = me7Scope.get<CarFlowService>()
+                val med17Flow = med17Scope.get<CarFlowService>()
+                assertNotSame(me7Flow, med17Flow)
+                assertEquals(me7Flow, me7Scope.get<CarFlowService>())
+                assertFalse(me7Flow.state.value.settled)
+                assertFalse(med17Flow.state.value.settled)
                 assertEquals(EcuPlatform.ME7, me7Session.ecuModule.platform)
                 assertEquals(EcuPlatform.MED17, med17Session.ecuModule.platform)
 

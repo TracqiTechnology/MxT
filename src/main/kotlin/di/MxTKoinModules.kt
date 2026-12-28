@@ -40,6 +40,11 @@ import domain.port.RamSnifferGateway
 import domain.port.RecordingCoordinator
 import domain.port.SharedAxisWorkspace
 import domain.port.SimulationGateway
+import domain.session.CarFlowHistory
+import domain.session.CarFlowService
+import domain.session.FlowLog
+import domain.session.FlowLogSelection
+import domain.session.FlowLogs
 import domain.session.CarSession
 import org.koin.core.module.Module
 import org.koin.core.parameter.parametersOf
@@ -60,6 +65,8 @@ import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
+import ui.screens.logs.LogTool
+import ui.screens.logs.resolveToolLogs
 import ui.screens.logger.LoggerConnections
 import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
@@ -307,6 +314,8 @@ fun mxTStoreAppModule(
     } onClose { (it as? StoreLogPlotterRepository)?.close() }
     single<LoggerGateway> { StoreLoggerGateway(project = get(), logLibrary = get()) }
 
+    single { CarFlowHistory() }
+
     scope<CarScopeOwner> {
         scoped<CalibrationRepository> { (carContext: CarContext) ->
             val rootCal = getKoin().get<CalibrationRepository>()
@@ -364,14 +373,7 @@ fun mxTStoreAppModule(
         } onClose { (it as? CarSharedAxisWorkspace)?.close() }
         scoped<LogSessionRepository> { (carContext: CarContext) ->
             val workspace = get<ProjectWorkspaceRepository> { parametersOf(carContext) }
-            ParserLogSessionRepository(
-                dispatchers = get(),
-                headersProvider = {
-                    val ws = workspace.state.value
-                    LogHeaderConfig(me7 = ws.logHeaders, med17 = ws.med17LogHeaders)
-                },
-                revisionHack5120 = workspace::hack5120Of,
-            )
+            carLogReader(get(), workspace)
         } onClose { (it as? ParserLogSessionRepository)?.close() }
         scoped { (carContext: CarContext) ->
             CarSession(
@@ -389,9 +391,44 @@ fun mxTStoreAppModule(
                 dispatchers = get()
             )
         }
+        scoped {
+            val session = get<CarSession>()
+            val library = get<CarLogLibraryRepository>()
+            val reader = carLogReader(session.dispatchers, session.workspace)
+            val service = CarFlowService(
+                session = session,
+                projects = get(),
+                drafts = get(),
+                logLibrary = library,
+                logSelection = FlowLogSelection { car, key ->
+                    val tool = LogTool.entries.firstOrNull { it.key == key }
+                    val selection = tool?.let { resolveToolLogs(car, it, library) }
+                    FlowLogs(
+                        logs = selection?.logs.orEmpty().map { FlowLog(it.id, it.revision, it.file) },
+                        referenceRevision = selection?.referenceRevision,
+                        sameFuelRevisions = selection?.sameFuelRevisions.orEmpty(),
+                        pending = selection != null && (selection.readingFiles || selection.pendingRevisions > 0),
+                        availableRevisions = selection?.available.orEmpty().filterValues { it.isNotEmpty() }.keys,
+                    )
+                },
+                scanLogs = reader,
+            )
+            session.scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { reader.close() }
+            service
+        }
         registerCarViewModels()
     }
 }
+
+private fun carLogReader(dispatchers: DispatcherProvider, workspace: ProjectWorkspaceRepository) =
+    ParserLogSessionRepository(
+        dispatchers = dispatchers,
+        headersProvider = {
+            val ws = workspace.state.value
+            LogHeaderConfig(me7 = ws.logHeaders, med17 = ws.med17LogHeaders)
+        },
+        revisionHack5120 = workspace::hack5120Of,
+    )
 
 /** The app's [UiPreferencesStore] (last-used folders), for screens that remember one. */
 @androidx.compose.runtime.Composable

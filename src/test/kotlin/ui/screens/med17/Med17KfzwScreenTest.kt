@@ -58,9 +58,9 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun kfzwWriteButtonDisabledWhenUnedited() = runComposeUiTest {
+    fun kfzwHasNoWriteButtonWhenUnedited() = runComposeUiTest {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
-        onNodeWithText("Write", substring = true).assertIsNotEnabled()
+        onNode(hasText("Write ", substring = true) and hasClickAction()).assertDoesNotExist()
     }
 
     @Test
@@ -68,7 +68,7 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
         selectedMap(CalibrationMapSlot.KFZW)!!
         waitForIdle()
-        onNodeWithText("Write", substring = true).assertIsNotEnabled()
+        onNode(hasText("Write ", substring = true) and hasClickAction()).assertDoesNotExist()
         assertTrue(
             stockBinCopy.readBytes().contentEquals(tempBinFile.readBytes()),
             "unedited KFZW must leave the BIN byte-identical"

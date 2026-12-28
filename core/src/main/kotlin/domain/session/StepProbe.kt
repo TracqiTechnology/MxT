@@ -1,0 +1,76 @@
+package domain.session
+
+import data.parser.xdf.TableDefinition
+import data.project.Car
+import data.project.draft.Draft
+import data.project.draft.WriteTarget
+import domain.math.map.Map3d
+import domain.port.CalibrationMapSlot
+import domain.port.CalibrationState
+import domain.port.LogSessionRepository
+import domain.port.ProjectWorkspaceState
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import java.io.File
+
+data class FlowStop(val step: CalibrationStepId, val view: String? = null)
+
+enum class StepStatus { NONE, READY, DONE }
+
+typealias FlowTable = Pair<TableDefinition, Map3d>
+
+data class FlowLog(val id: String, val revision: Int, val file: File) {
+    fun cacheKey(): List<Any> = listOf(id, revision, file, file.lastModified(), file.length())
+}
+
+data class FlowLogs(
+    val logs: List<FlowLog>,
+    val referenceRevision: Int? = null,
+    val sameFuelRevisions: Set<Int> = emptySet(),
+    val pending: Boolean = false,
+    val availableRevisions: Set<Int> = emptySet(),
+)
+
+fun interface FlowLogSelection {
+    fun select(car: Car, tool: String): FlowLogs
+}
+
+/** Settings, log identities and additional input maps used by this specific calculation. */
+class StepProposal(
+    val inputs: List<Any?>,
+    val calculate: suspend () -> List<FlowTable>?,
+)
+
+/** A read-only view of one scan. The selection resolver is shared with the pages at wiring time. */
+class StepInputs internal constructor(
+    val car: Car,
+    val calibration: CalibrationState,
+    val workspace: ProjectWorkspaceState,
+    val draft: Draft?,
+    val target: WriteTarget,
+    val logReader: LogSessionRepository,
+    internal val session: CarSession,
+    private val logSelection: FlowLogSelection,
+) {
+    private val selections = mutableMapOf<String, FlowLogs>()
+    internal val boostReaders = mutableMapOf<FlowTable, BoostRevisionReader>()
+    val tables: List<FlowTable> get() = calibration.tables
+    internal val waitingForLogs: Boolean get() = selections.values.any { it.pending }
+
+    fun map(slot: CalibrationMapSlot): FlowTable? =
+        session.calibration.findMapByStorageKey(slot.storageKey, tables)
+
+    fun logs(tool: String): FlowLogs = selections.getOrPut(tool) { logSelection.select(car, tool) }
+
+    fun revisionBin(revision: Int): File? = session.calibration.findRevisionBin(car.id, revision)
+}
+
+/**
+ * One stop's owned maps and its calculation. The preparation reads inputs and constructs the
+ * cache key. The calculation runs only on a cache miss and must not publish shared page state.
+ */
+class StepProbe(
+    val stop: FlowStop,
+    val maps: (StepInputs) -> List<TableDefinition>,
+    val prepare: (StepInputs) -> StepProposal? = { null },
+    val offered: (StepInputs) -> Boolean = { true },
+)

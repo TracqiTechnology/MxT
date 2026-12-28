@@ -540,6 +540,7 @@ private fun TqFkkvsView(
                 target = writeTarget,
                 onWrite = { vm.requestFkkvsWrite(writeTarget) },
                 enabled = state.binLoaded && state.fkkvsPair != null && modifiedCount > 0,
+                alwaysWrite = state.fkkvsPair != null,
                 reason = reason,
                 status = state.fkkvsWriteOutcome.toWriteStatus(),
                 modifier = Modifier.testTag("fkkvs-write-band"),

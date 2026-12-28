@@ -6,7 +6,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -134,23 +133,21 @@ class FuelTrimW3ReplayTest {
                     assertRawCells("first apply", first) { it.afterApply }
                     // Is the app still behind the disk? Taken before anything waits.
                     val behind = behindDisk(open, tables.last(), first)
-                    // ── 3. Press write again at once, while that re-read is still running ──
-                    onNode(fuelTrimWriteButton()).performClick()
-                    waitForIdle()
-                    assertTrue(behind, "the second press must come before the app has shown the first write")
-                    onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+                    // ── 3. While the re-read is still running, no second write is offered ──
+                    assertTrue(behind, "the app must still show the BIN before the first write")
+                    onNode(fuelTrimWriteButton()).assertDoesNotExist()
                     second = open.bytes()
                 } finally {
                     parseMutex.unlock()
                 }
 
                 assertOnlyRkwData("first apply", stock, first, tables)
-                // The write waits for the re-read, so the second press writes nothing.
+                // The band holds the first write while the BIN is being re-read.
                 assertRawCells("second apply", second) { it.afterApply }
                 assertOnlyRkwData("second apply", stock, second, tables)
                 assertTrue(
                     first.contentEquals(second),
-                    "the second press must change no byte beyond the first write's"
+                    "nothing changes beyond the first write"
                 )
 
                 open.awaitShownMatchesDisk(tables)
@@ -160,7 +157,7 @@ class FuelTrimW3ReplayTest {
                 // Ruling: the same logs applied again land on the same words (stock * f), not on f²: after the write
                 // no cell of any of the tables differs, so there is nothing to write until a cell changes.
                 awaitTag("fuel-trim-no-cells", 120_000) { it == "Nothing to write" }
-                onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+                onNode(fuelTrimWriteButton()).assertDoesNotExist()
                 onNodeWithTag("map-switch-all").performClick()
                 waitForIdle()
                 selectGridCell(5, 5)

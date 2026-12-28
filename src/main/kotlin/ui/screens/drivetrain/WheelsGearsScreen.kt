@@ -37,6 +37,7 @@ import ui.components.MapTable
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
 import ui.components.WriteBandValue
+import ui.navigation.LocalCarFlow
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
 import ui.components.tq.StatusDot
@@ -107,7 +108,9 @@ fun WheelsGearsScreen(onOpenSetup: () -> Unit = {}) {
         modifier = pageModifier,
         band = {
             val changes = state.changes
-            if (changes.isEmpty() && state.reason == null && status == null) {
+            val idle = changes.isEmpty() && state.reason == null
+            val pending = state.loading || state.busy || (idle && view.logsLoading)
+            if (idle && status == null && (pending || LocalCarFlow.current.closing == null)) {
                 WheelsRestBand(restNames.joinToString(" · "), bandValues(plan), Modifier.testTag("wheels-gears-page-write-band"))
             } else {
                 WriteBand(
@@ -120,7 +123,9 @@ fun WheelsGearsScreen(onOpenSetup: () -> Unit = {}) {
                     },
                     target = state.target,
                     onWrite = { viewModel.submitWrite(state.target) },
-                    enabled = state.canWrite && !state.busy,
+                    enabled = state.canWrite,
+                    idle = idle,
+                    pending = pending,
                     reason = state.reason,
                     status = status,
                     values = bandValues(plan),

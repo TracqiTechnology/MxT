@@ -12,14 +12,12 @@ import domain.model.airflow.AirflowEstimationManager
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.mlhfm.MlhfmFitter
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrection
-import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import domain.model.openloopfueling.align.LogAligner
 import domain.model.openloopfueling.align.LogAlignment
 import domain.model.openloopfueling.align.LogPairKey
 import domain.model.openloopfueling.align.OpenLoopLogMatcher
 import domain.model.openloopfueling.align.OpenLoopLogMatches
 import domain.model.openloopfueling.align.OpenLoopMe7Log
-import domain.model.openloopfueling.align.OpenLoopPullFilter
 import domain.model.openloopfueling.align.OpenLoopPulls
 import domain.model.openloopfueling.align.OpenLoopWidebandLog
 import domain.port.BinWriteOutcome
@@ -27,6 +25,9 @@ import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.port.OpenLoopFilterSettings
 import domain.session.CarSession
+import domain.session.calculateOpenLoopMaf
+import domain.session.mafCurveDiffers
+import domain.session.mafPullFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -187,9 +188,7 @@ data class OpenLoopAlignmentView(
     val shiftSeconds: Double get() = offsetSeconds - clockOffsetSeconds
 }
 
-internal fun OpenLoopFilterSettings.pullFilter() = OpenLoopPullFilter(
-    minThrottleAngle, minRpm, minMe7Points, minAfrPoints, maxAfr, transportLagMs, widebandMe75Mode,
-)
+internal fun OpenLoopFilterSettings.pullFilter() = mafPullFilter()
 
 /**
  * Pure domain-to-UI mappers for Open Loop fueling and airflow charts.
@@ -478,19 +477,7 @@ class OpenLoopViewModel(
                 return@launch
             }
 
-            val manager = OpenLoopMlhfmCorrectionManager(
-                settings.minThrottleAngle,
-                settings.minRpm,
-                settings.minMe7Points,
-                settings.minAfrPoints,
-                settings.maxAfr,
-                mlofsKgH = offset,
-                stoichAfr = settings.stoichAfr,
-                transportLagMs = settings.transportLagMs,
-                widebandMe75Mode = settings.widebandMe75Mode,
-                cleanBinning = settings.cleanBinning
-            )
-            manager.correct(matches.aligned, pair.second)
+            val computedCorrection = calculateOpenLoopMaf(pair.second, matches.aligned, settings, offset)
 
             val afManager = AirflowEstimationManager(
                 settings.minThrottleAngle,
@@ -508,7 +495,6 @@ class OpenLoopViewModel(
             afManager.estimate(matches.aligned)
 
             ensureActive()
-            val computedCorrection = manager.openLoopCorrection
             val computedAirflow = afManager.airflowEstimation
             val airflowPlot = OpenLoopUiMapper.mapAirflowPlot(computedAirflow)
             _uiState.update {
@@ -734,6 +720,9 @@ class OpenLoopViewModel(
             if (it.correctionWriteOutcome is BinWriteOutcome.Success) it.copy(correctionWriteOutcome = null) else it
         }
     }
+
+    fun hasChangeToWrite(state: OpenLoopUiState): Boolean =
+        mafCurveDiffers(session.binWriter, state.nativeMlhfm, state.effectiveMlhfm)
 
     /** Write MLHFM from the MLHFM tab (`editedMlhfm`, else `fitMlhfm` if non-empty, else `correctedMlhfm`). */
     fun writeFromMlhfmTab(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome {

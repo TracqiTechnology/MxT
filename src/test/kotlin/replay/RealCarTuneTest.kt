@@ -1230,8 +1230,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (speedsWithoutBoost().size == cells("ldrpid-nonlinear").size) {
                 assertEquals("MED9", pair.platform, "$name: LDRPID can use no engine speed of these logs: ${boostNotes()}")
                 val before = bin()
-                with(LdrpidW4Interactions) { pressWrite("KFLDRL") }
-                val refusal = with(LdrpidW4Interactions) { writeStatus() }.orEmpty()
+                val refusal = with(LdrpidW4Interactions) { refusedWrite("KFLDRL") }
                 assertTrue("no RPM row of these logs can be linearized" in refusal, "$name: LDRPID has nothing to write and says '$refusal'")
                 assertContentEquals(before, bin(), "$name: a refused LDRPID write must leave the BIN alone")
                 return

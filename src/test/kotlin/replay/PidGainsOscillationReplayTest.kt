@@ -15,7 +15,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
@@ -32,7 +31,9 @@ import androidx.compose.ui.text.font.FontWeight
 import data.logs.ImportResult
 import data.model.EcuPlatform
 import data.parser.a2l.A2lParser
+import data.project.CarContext
 import data.project.draft.Draft
+import di.MxTKoin
 import di.rememberLdrpidViewModel
 import di.rememberPidGainsViewModel
 import domain.math.map.Map3d
@@ -41,6 +42,10 @@ import domain.model.pidgains.SteadyGainMaps
 import domain.model.pidgains.SteadyGains
 import domain.port.BinWriteOutcome
 import domain.port.CarLogLibraryRepository.ToolLogChoice
+import domain.session.CarFlowService
+import domain.session.FlowStop
+import domain.session.StepStatus
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.BOOST_CONTROL
 import ecu.registry.EcuModules
 import org.junit.jupiter.api.io.TempDir
 import replay.ComposeInteractions.bandWriteButton
@@ -141,6 +146,18 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             }
             assertTrue(pidVm.uiState.value.isFixedDutyBlocked, "Rev. 1 holds a 0 % run")
             assertFalse(pidVm.uiState.value.canOfferSteadyTick, "Held 0 % run must block the oscillation tick (point 5)")
+            val (scope, _) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(requireNotNull(fixture.openCar)))
+            try {
+                val flow = scope.get<CarFlowService>()
+                flow.start()
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { flow.state.value.settled }
+                assertEquals(
+                    StepStatus.READY, flow.state.value.stops[FlowStop(BOOST_CONTROL, "PID gains")],
+                    "The selected 0 % log produces a writable sweep P gain",
+                )
+            } finally {
+                scope.close()
+            }
 
             // Restore closed-loop KFLDRL into Rev. 2 (keeping Rev. 1's baseline log selected).
             runOnIdle {
@@ -354,12 +371,15 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             waitUntil("the first gain write is read back", timeoutMillis = REPARSE_TIMEOUT_MS) {
                 onAllNodes(hasTestTag(readonlyCell) and hasText("10")).fetchSemanticsNodes().size == 1
             }
-            onNode(bandWriteButton(band)).assertIsNotEnabled()
+            onNode(bandWriteButton(band)).assertDoesNotExist()
             val beforeSecondWrite = draft.binFile.readBytes()
             assertContentEquals(byteArrayOf(0xC8.toByte(), 0), beforeSecondWrite.copyOfRange(gainOffset, gainOffset + 2))
 
             editCell(firstCell, "9.5")
             onNode(bandWriteButton(band) and hasText(writeP)).assertIsEnabled()
+            onNodeWithTag("$gain-reset").performScrollTo().performClick()
+            onNode(bandWriteButton(band)).assertDoesNotExist()
+            editCell(firstCell, "9.5")
             clickWriteAndConfirm(writeP, writePQuestion)
             waitUntil("the second gain write is read back", timeoutMillis = REPARSE_TIMEOUT_MS) {
                 onAllNodes(hasTestTag(readonlyCell) and hasText("9.5")).fetchSemanticsNodes().size == 1
@@ -437,6 +457,7 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             fixture.drafts.finish(assertNotNull(fixture.drafts.car.value), "Closed-loop after baseline")
             settleAt(2)
             assertEquals(4.20, assertNotNull(suggestedD()), 1e-9)
+            assertPidScan(fixture, StepStatus.READY)
 
             // Type KFLDRQ2 back to the file's values: only LDRQ0DY is written.
             runOnIdle { pidVm.edit("KFLDRQ2", assertNotNull(pidVm.uiState.value.maps["KFLDRQ2"]).second) }
@@ -458,6 +479,33 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             }
             settleAt(3)
             assertEquals(emptyList(), names())
+            assertPidScan(fixture, StepStatus.DONE, repeatScan = true)
+        }
+    }
+
+    private fun ComposeUiTest.assertPidScan(
+        fixture: TestCarFixture,
+        expected: StepStatus,
+        repeatScan: Boolean = false,
+    ) {
+        val open = assertNotNull(fixture.openCar)
+        val (scope, _) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(open))
+        try {
+            val flow = scope.get<CarFlowService>()
+            flow.start()
+            val stop = FlowStop(BOOST_CONTROL, "PID gains")
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { flow.state.value.settled }
+            assertEquals(expected, flow.state.value.stops[stop])
+            if (repeatScan) {
+                val prior = flow.state.value
+                fixture.logLibrary.bumpReload(open.id, LogTool.LDRPID.key)
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    flow.state.value !== prior && flow.state.value.settled
+                }
+                assertEquals(expected, flow.state.value.stops[stop])
+            }
+        } finally {
+            scope.close()
         }
     }
 

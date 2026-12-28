@@ -1,11 +1,10 @@
 package replay
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import data.model.EcuPlatform
 import domain.model.fueltrim.FuelTrimBulkApply
 import kotlinx.coroutines.runBlocking
@@ -65,7 +64,8 @@ class FuelTrimBinSwitchReplayTest {
                 pickMapSwitch(0) // the offsets below are map switch 0's; the log ran on switch 2
                 waitUntil(timeoutMillis = 120_000) { writeButtonCount() != null && isFuelTrimWriteEnabled() }
                 val cells = writeButtonCount()!!
-                onNode(fuelTrimWriteButton("Write 6 tables to Rev. 1")).assertExists()
+                val write = onNode(fuelTrimWriteButton("Write 6 tables to Rev. 1")).assertExists()
+                val click = checkNotNull(write.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
 
                 // Another BIN is chosen, then the draft again, while the parse is held.
                 runBlocking { parseMutex.lock() }
@@ -76,7 +76,7 @@ class FuelTrimBinSwitchReplayTest {
                 waitForIdle()
 
                 waitUntil(timeoutMillis = 30_000) { !isFuelTrimWriteEnabled() }
-                onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+                onNode(fuelTrimWriteButton()).assertDoesNotExist()
                 // The reason names the BIN that is being read, and does not send the tuner to Configuration.
                 val reason = textOfTag("fuel-trim-bin-reading")
                 assertTrue(
@@ -87,9 +87,11 @@ class FuelTrimBinSwitchReplayTest {
                     onAllNodesWithText("Not configured", substring = true).fetchSemanticsNodes().isEmpty(),
                     "the rk_w map is not unconfigured, its BIN is being read"
                 )
-                // A click on the held button writes nothing.
-                onNode(fuelTrimWriteButton()).performClick()
+                // An action captured before the BIN switch must still be refused if delivered during the read.
+                val commits = open.fixture.binWriter.commitCount.value
+                runOnIdle { click() }
                 waitForIdle()
+                assertEquals(commits, open.fixture.binWriter.commitCount.value)
                 assertContentEquals(before, open.bytes(), "a held Write must write nothing")
 
                 parseMutex.unlock()

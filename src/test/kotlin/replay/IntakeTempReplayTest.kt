@@ -103,7 +103,7 @@ class IntakeTempReplayTest : ProjectReplayTest() {
             assertNull(onNodeWithTag("iat-target-cell-6-1").fetchSemanticsNode().config.getOrNull(MapCellTypedKey))
             click("iat-reset")
             waitUntil("Reset clears the pin", timeoutMillis = WAIT_MS) {
-                !exists("iat-by-hand") && abs(shown("iat-target", 6, 0) - 145.25) < 0.1
+                !exists("iat-by-hand") && abs(shown("iat-target", 6, 0) - 145.25) < 0.1 && offered("KFTARX")
             }
             type(5000, 0, "150")
             waitUntil("150 % is over the limit", timeoutMillis = WAIT_MS) { exists("iat-over-limit") }

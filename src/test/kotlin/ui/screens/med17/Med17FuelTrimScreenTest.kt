@@ -57,8 +57,8 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         onNodeWithTag("fuel-trim-grid").assertExists()
         onNodeWithTag("fuel-trim-inspector-empty").assertExists()
 
-        // Write button present but disabled (no logs loaded yet)
-        onNode(writeButton).assertIsNotEnabled()
+        // With no log there is no proposal in the band.
+        onNode(writeButton).assertDoesNotExist()
     }
 
     @Test
