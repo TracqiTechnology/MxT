@@ -118,6 +118,7 @@ class SettingsSnapshot(
             binFile = file,
             primary = primary,
             currentPrimary = tables.values.first { it.first === primary.first }.second,
+            families = state.axisFamilies,
             checkBatch = gateway::checkBatch,
         ).buildBatch().filter { (definition, _) ->
             changed.none { it.first.zAxis.address == definition.zAxis.address }
