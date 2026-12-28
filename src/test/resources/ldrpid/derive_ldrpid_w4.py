@@ -322,7 +322,10 @@ def pairs():
     me7 = [("551M stock", "8D0907551M-0002.bin"),
            ("551M nyet 5120", "8D0907551M-002_5120-stock_map-nyet.bin"),
            ("551M stock MAP 5120", "8D0907551M-0002 (stock MAP 5120).bin")]
-    me7 = [(label, "ME7", ME7_XDF, "example/me7/bin/" + name, [(12, 8, "31.62")]) for label, name in me7]
+    # The native words of a detected 5120 BIN cover twice the pressure because the ECU had halved the units.
+    me7 = [(label, "ME7", ME7_XDF, "example/me7/bin/" + name, [(12, 8, "31.62")], 0.078126)
+           if "5120" in label else (label, "ME7", ME7_XDF, "example/me7/bin/" + name, [(12, 8, "31.62")])
+           for label, name in me7]
     ots = ["ots-stage-1"] + sorted(
         path.stem for path in (ROOT / "example/med17/404E/ots").glob("ots-stage-*.bin") if path.stem != "ots-stage-1")
     med17 = [("404E stock", "example/med17/404E/MED17_1_62_STOCK.bin")] + [

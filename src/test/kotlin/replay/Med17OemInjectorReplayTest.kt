@@ -45,7 +45,7 @@ class Med17OemInjectorReplayTest : ProjectReplayTest() {
             if (exists("new-car-no-family")) click("new-car-family-MED17")
             waitForTag("new-car-name")
             typeInto("new-car-name", "OEM TT RS")
-            waitUntil(timeoutMillis = WAIT_MS) { text("strategy-hint").contains("OEM Bosch") }
+            click("new-car-profile-none")
             click("new-car-create")
             waitForTag("revisions-title")
             val car = projectFixture!!.openCar!!

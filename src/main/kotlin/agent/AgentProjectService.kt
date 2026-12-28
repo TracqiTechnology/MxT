@@ -21,8 +21,12 @@ import data.project.Car
 import data.project.CarDefinitions
 import data.project.ProjectStore
 import data.project.draft.DraftCar
-import data.project.excludedDefinitions
 import domain.model.sharedaxis.AxisFamilies
+import data.project.ProjectPlatforms
+import data.project.ResolvedProjectPlatform
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.CalibrationPlatformService
+import domain.model.platform.PlatformPair
 import data.project.revLabel
 import domain.math.map.Map3d
 import domain.model.logplotter.VehicleDynoProfile
@@ -60,7 +64,7 @@ internal object AgentProjectService {
                     put("customer", customers[car.customerId]?.name ?: car.customerId)
                     put("family", car.family.name)
                     put("part_number", car.partNumber)
-                    put("hack_5120", car.hack5120)
+                    put("hack_5120", engine.store.platformOfOpenBin(car).hack5120)
                     put("active_revision", car.activeRevision)
                     put("open_draft", draft?.let { "${revLabel(it.number)} (from ${revLabel(it.parent)})" })
                     putJsonArray("revisions") {
@@ -70,7 +74,7 @@ internal object AgentProjectService {
                                 put("name", rev.name)
                                 put("parent", rev.parent)
                                 put("on_the_car", rev.onTheCar)
-                                put("hack_5120", car.hack5120For(rev.number))
+                                put("hack_5120", engine.store.platformOfRevision(car, rev).hack5120)
                                 put("flashed_on", rev.flashedOn?.toString())
                                 put("log_count", engine.logStore.count(car.id, rev.number))
                             }
@@ -106,8 +110,12 @@ internal object AgentProjectService {
                 val existingDraft = engine.draftService.draftOf(dc)
 
                 val openDraftRequested = args.bool("open_draft", default = (explicitRev == null))
-                val carDefs = car.definitionFor(revNum)?.definitions ?: car.definitions
-                val defFile = resolveCarDefinitionFile(car, revNum)
+                val draft = existingDraft?.takeIf { openDraftRequested }
+                val entry = if (draft != null) car.effectiveLibrary().firstOrNull { it.id == draft.definitionId }
+                    else car.definitionFor(revNum)
+                val carDefs = entry?.definitions ?: car.definitions
+                val defFile = listOfNotNull(carDefs.xdf, carDefs.winOlsCsv, carDefs.kp, carDefs.a2l)
+                    .map(::File).firstOrNull { it.isFile }
                 val binToLoad = when {
                     openDraftRequested && existingDraft != null -> existingDraft.binFile
                     revNum != null -> engine.store.revisionBin(car.id, revNum)
@@ -123,7 +131,9 @@ internal object AgentProjectService {
                 engine.activeRevisionNumber = revNum
                 engine.activeDraft = if (binToLoad == existingDraft?.binFile) existingDraft else null
                 engine.platform = car.family
-                val hack5120 = binToLoad?.let { engine.store.hack5120Of(car, it) } ?: car.hack5120
+                val hack5120 = ProjectPlatforms.resolve(
+                    car, binToLoad, car.revisions.firstOrNull { draft == null && it.number == revNum }, entry,
+                ).hack5120
                 engine.hack5120 = hack5120
                 engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
 
@@ -443,7 +453,7 @@ internal object AgentProjectService {
         engine.activeCarId = null
         engine.dynoProfile = VehicleDynoProfile.defaultFor(plat)
 
-        loadDefinitionsAndBin(engine, defFile, binFile, binFile, plat, is5120)
+        val pair = loadDefinitionsAndBin(engine, defFile, binFile, binFile, plat, is5120)
 
         if (args.bool("create_draft", default = false)) {
             val draftPath = args.str("draft_path")?.let { File(it) }
@@ -459,6 +469,14 @@ internal object AgentProjectService {
             Hack5120Mode.detectHintFromBin(engine.mapList)
         } else null
 
+        val warning = if (plat == EcuPlatform.ME7 && "hack_5120" in args) {
+            when {
+                is5120 && pair.binary == CalibrationPlatform.STOCK -> "The stock BIN takes precedence over hack_5120."
+                !is5120 && pair.binary == CalibrationPlatform.ME7_5120 -> "The 5120 BIN takes precedence over hack_5120."
+                else -> null
+            }
+        } else null
+
         return okObj {
             put("bin", binFile.absolutePath)
             put("draft_bin", engine.standaloneDraftBin?.absolutePath)
@@ -467,6 +485,7 @@ internal object AgentProjectService {
             put("platform", engine.platform.name)
             put("hack_5120", engine.hack5120)
             put("hack_5120_detected_hint", hint5120)
+            warning?.let { put("warning", it) }
             put("definitions_count", engine.tableDefs.size)
             put("maps_parsed", engine.mapList.size)
             putJsonArray("key_maps_found") {
@@ -485,7 +504,7 @@ internal object AgentProjectService {
         baseBin: File?,
         plat: EcuPlatform,
         is5120: Boolean,
-    ) {
+    ): PlatformPair {
         val ext = defFile.extension.lowercase(Locale.ROOT)
         val defs: List<TableDefinition> = when (ext) {
             "xdf" -> FileInputStream(defFile).use { XdfParser.parseToList(it).second }
@@ -494,11 +513,9 @@ internal object AgentProjectService {
             "csv" -> WinOlsCsvDefinitionAdapter.toTableDefinitions(WinOlsCsvParser.parseFile(defFile))
             else -> throw IllegalArgumentException("Unsupported definition extension '.$ext' (supported: .xdf, .kp, .a2l, .csv)")
         }
-        val hidden = engine.activeCar()?.excludedDefinitions(defs).orEmpty()
-        applyLoadedDefinitionsAndBin(
+        return applyLoadedDefinitionsAndBin(
             engine = engine,
             defs = defs,
-            hidden = hidden,
             primaryDefFile = defFile,
             defFormat = ext,
             binFile = binFile,
@@ -548,7 +565,7 @@ internal object AgentProjectService {
                 .getOrDefault(emptyList())
         } else emptyList()
 
-        val merged = BinParser.mergeDefinitions(xdfDefs, csvDefs, kpDefs, a2lDefs)
+        val merged = ProjectPlatforms.withPressureViews(BinParser.mergeDefinitions(xdfDefs, csvDefs, kpDefs, a2lDefs), xdfDefs)
         if (merged.isEmpty() && firstErr != null) throw firstErr!!
         val formats = listOfNotNull(
             "xdf".takeIf { xdfFile != null },
@@ -556,11 +573,9 @@ internal object AgentProjectService {
             "kp".takeIf { kpFile != null },
             "a2l".takeIf { a2lFile != null },
         ).joinToString("+").ifEmpty { primaryDefFile.extension.lowercase(Locale.ROOT) }
-        val hidden = engine.activeCar()?.excludedDefinitions(merged).orEmpty()
         applyLoadedDefinitionsAndBin(
             engine = engine,
             defs = merged,
-            hidden = hidden,
             primaryDefFile = primaryDefFile,
             defFormat = formats,
             binFile = binFile,
@@ -574,7 +589,6 @@ internal object AgentProjectService {
     private fun applyLoadedDefinitionsAndBin(
         engine: MxTAgentEngine,
         defs: List<TableDefinition>,
-        hidden: Set<TableDefinition>,
         primaryDefFile: File,
         defFormat: String,
         binFile: File,
@@ -582,45 +596,71 @@ internal object AgentProjectService {
         plat: EcuPlatform,
         is5120: Boolean,
         carDefs: CarDefinitions? = null,
-    ) {
+    ): PlatformPair {
+        val car = engine.activeCar()
+        val med17Car = car?.takeIf { plat == EcuPlatform.MED17 }
+        val library = med17Car?.let { ProjectPlatforms.librarySwitchDefinitions(it, binFile) }.orEmpty()
+        val platforms = PlatformPair(
+            CalibrationPlatformService.definition(plat, defs),
+            CalibrationPlatformService.binary(plat, binFile, defs, med17Car?.let(ProjectPlatforms::ds1LibraryDefinitions).orEmpty()),
+        )
+        val binary = if (plat == EcuPlatform.MED17) {
+            CalibrationPlatformService.effectiveMed17Binary(platforms, car?.setup?.calibrationStrategy)
+        } else platforms.binary
+        val hidden = if (plat == EcuPlatform.MED17 && binary == CalibrationPlatform.STOCK) {
+            defs.filterTo(hashSetOf(), CalibrationPlatformService::isMed17SwitchDefinition)
+        } else emptySet()
+        val visible = when {
+            plat == EcuPlatform.MED17 && binary == CalibrationPlatform.MED17_DS1 -> (defs + library).distinct()
+            hidden.isNotEmpty() -> defs.filterNot { it in hidden }
+            else -> defs
+        }
         val bytes = binFile.readBytes()
-        val visible = if (hidden.isEmpty()) defs else defs.filterNot { it in hidden }
         val parsed = BinParser.parseToList(bytes.inputStream(), visible)
         engine.definitionFile = primaryDefFile
         engine.definitionFormat = defFormat
         engine.baseBinFile = baseBin ?: binFile
         engine.activeBinFile = binFile
         engine.platform = plat
-        engine.hack5120 = is5120 || detects5120(plat, parsed)
+        engine.hack5120 = plat == EcuPlatform.ME7 && CalibrationPlatformService.effectiveHack5120(platforms.binary, car = is5120)
+        engine.binaryPlatform = platforms.binary
+        val resolved = ResolvedProjectPlatform(platforms, engine.hack5120, binary)
+        engine.resolvedPlatform = resolved
+        engine.resolvedModule = resolved.module(plat)
         engine.excludedDefinitions = if (hidden.isEmpty()) emptySet()
             else defs.zip(InlineLayout.resolve(bytes, defs).definitions).filter { (own, _) -> own in hidden }.map { it.second }.toSet()
         engine.tableDefs = InlineLayout.onEcuAxes(bytes, visible)
         engine.mapList = parsed
         engine.loadedCarDefinitions = carDefs
+        // [visible] has the tables of [library] after its own.
+        engine.joinedDefinitions = if (binary != CalibrationPlatform.MED17_DS1) emptySet()
+            else parsed.drop(defs.distinct().size).mapTo(HashSet()) { it.first }
         readAxisFamilies(engine, bytes)
         engine.cachedPlant = null
         engine.cachedPlantKey = null
         engine.pendingProposals.clear()
+        return platforms
     }
 
     /** The maps of each axis over every definition of the open car, from the bytes the open maps were read from. */
     private fun readAxisFamilies(engine: MxTAgentEngine, bytes: ByteArray) {
         val car = engine.activeCar()
-        engine.axisFamilies = if (car == null) AxisFamilies.NONE
+        val platform = engine.resolvedPlatform
+        engine.axisFamilies = if (car == null || platform == null) AxisFamilies.NONE
             else engine.carFamilies.families(
                 car, engine.mapList,
-                engine.carFamilies.read(car, bytes, engine.loadedCarDefinitions ?: car.definitions),
+                engine.carFamilies.read(
+                    car, bytes, engine.loadedCarDefinitions ?: car.definitions, engine.joinedDefinitions,
+                ),
+                platform,
             )
     }
 
     /** The 5120-hack mode set on [bin], a revision or the draft of car [carId], as the store has it now. */
     private fun storedHack5120(engine: MxTAgentEngine, carId: String, bin: File): Boolean {
         val car = engine.store.cars.value.first { it.id == carId }
-        return engine.store.hack5120Of(car, bin) ?: car.hack5120
+        return engine.store.hack5120Of(car, bin) ?: ProjectPlatforms.resolve(car, bin).hack5120
     }
-
-    fun detects5120(plat: EcuPlatform, maps: List<Pair<TableDefinition, Map3d>>): Boolean =
-        ecu.registry.EcuModules.forPlatform(plat).workflow.capabilities.has5120Hack && Hack5120Mode.detectHintFromBin(maps) != null
 
     /** Reads the open BIN again. [hack5120] is the mode set for it when another BIN was opened; null keeps the mode in use. */
     fun reparseActiveBin(engine: MxTAgentEngine, hack5120: Boolean? = null) {
@@ -630,8 +670,11 @@ internal object AgentProjectService {
         if (engine.tableDefs.isEmpty() || !bin.isFile) return
         val bytes = bin.readBytes()
         engine.mapList = BinParser.parseToList(bytes.inputStream(), engine.tableDefs)
+        if (engine.platform == EcuPlatform.ME7) {
+            engine.binaryPlatform = CalibrationPlatformService.binary(engine.platform, bin, engine.tableDefs)
+            engine.hack5120 = CalibrationPlatformService.effectiveHack5120(engine.binaryPlatform, car = hack5120 ?: before)
+        }
         readAxisFamilies(engine, bytes)
-        if (hack5120 != null) engine.hack5120 = hack5120 || detects5120(engine.platform, engine.mapList)
         engine.cachedPlant = null
         engine.cachedPlantKey = null
         // Loaded logs that belong to no revision follow the open BIN.

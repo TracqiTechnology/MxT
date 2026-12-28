@@ -11,6 +11,8 @@ import domain.model.optimizer.SignalChain
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.PlantLogLoader
 import domain.model.simulator.plant.detectDs1MapSwitchLabel
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.CalibrationPlatformService
 import domain.port.CalibrationMapSlot
 import domain.port.OptimizerSettings
 import domain.session.CarSession
@@ -95,6 +97,7 @@ class SignalChainViewModel(
         val logs: SignalChainLogs,
         val settings: OptimizerSettings,
         val hack5120: Boolean,
+        val binaryPlatform: CalibrationPlatform,
         val feedForward: Boolean,
         val directInjectorFlowCcMin: Double,
         val profileName: String?,
@@ -240,6 +243,7 @@ class SignalChainViewModel(
             ) null else Inputs(
                 platform, tables, selected, settings,
                 session.settings.hack5120.value || session.workspace.state.value.openCarHack5120,
+                calibration.platformPair.binary,
                 session.settings.feedForward.value,
                 session.settings.dualInjectionSettings.value.directInjectorFlowRateCcMin,
                 session.workspace.state.value.openCarProfileName,
@@ -317,7 +321,10 @@ class SignalChainViewModel(
     ): OptimizerCalculator.OptimizerResult? {
         val module = EcuModules.forPlatform(inputs.platform)
         val kfurl = KfurlSolver.selectKfurl(inputs.tables, find(CalibrationMapSlot.KFURL)).table
-        val hack5120 = inputs.hack5120 || parsed.normalizedFrom5120
+        val hack5120 = CalibrationPlatformService.effectiveHack5120(
+            inputs.binaryPlatform,
+            car = inputs.hack5120 || parsed.normalizedFrom5120,
+        )
         val normalized = module.mapCatalog.normalizeOptimizerMaps(
             mapList = inputs.tables,
             kfldimxPair = find(CalibrationMapSlot.KFLDIMX),

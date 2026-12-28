@@ -32,6 +32,25 @@ class FixedDutyProductsTest {
         assertEquals(listOf("KFDLULS"), symbols)
     }
 
+    @Test
+    fun `a typed 5120 baseline reaches the cut map in physical pressure exactly once`() {
+        val stock = finishedSweep(fallbackDuty = null)
+        val proposal = stock.proposal!!
+        val curve = proposal.sweepCurve!!
+        val halfCurve = curve.copy(older = curve.older.mapValues { (_, cells) ->
+            cells.map { it?.copy(boost = it.boost / 2.0, ambient = it.ambient / 2.0) }
+        })
+        // The tuner entered 500 physical hPa. The measured edit stores 250 in the ECU's units.
+        val scaled = stock.copy(
+            fixedDuty = stock.fixedDuty!!.copy(pressureHpaPerUnit = 2.0),
+            proposal = proposal.copy(sweepCurve = halfCurve, pressureUnit = 0.5),
+            measuredBaselineEdits = mapOf(2000.0 to 250.0),
+        )
+        val cut = assertNotNull(scaled.sweepProducts()[FixedDutyMap.CUT])
+        // At the later 2000 rpm breakpoint ambient is 950, so base is 1450 and the 1000 hPa cell is base minus 500.
+        assertEquals(950.0, cut.zAxis[0][0])
+    }
+
     private fun finishedSweep(fallbackDuty: Map3d?): LdrpidUiState {
         val rpm = arrayOf(2000.0, 2000.0, 3000.0)
         val duty = arrayOf(0.0, 10.0)

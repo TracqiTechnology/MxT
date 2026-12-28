@@ -1,14 +1,17 @@
 package agent
 
+import data.contract.Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER
 import data.model.EcuPlatform
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.ProjectStore
+import domain.model.boostrequest.LoadRequestFile
 import domain.model.intaketemp.ColdLogs
 import domain.model.logplotter.DerivedChannelIds
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -23,7 +26,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The headless engine on a car whose R0 is stock and whose R1 is a 5120 BIN. */
+/** Per-BIN scaling in the headless engine, including legacy fallback for an ambiguous BIN. */
 class Hack5120PerRevisionAgentTest {
 
     private class Session(val engine: MxTAgentEngine, val carId: String) {
@@ -45,15 +48,23 @@ class Hack5120PerRevisionAgentTest {
         fun boost() = engine.loadedLogTables.associate { t -> t.label to t.channels.single { it.id == DerivedChannelIds.REL_BOOST_MBAR }.values.max() }
     }
 
-    /** R1 is [r1], with the mode turned on for it if [set]. */
-    private fun session(dir: File, r1: String = STOCK, set: Boolean = true, test: Session.() -> Unit) {
+    /** With no [r1], the files disagree between their stock pressure maps and half-scale DSLGRAD. */
+    private fun session(dir: File, r1: String? = null, set: Boolean = true, test: Session.() -> Unit) {
         val root = File(dir, "store")
         val store = ProjectStore(root)
+        val base = File(STOCK).copyTo(File(dir, "stock.bin"))
+        if (r1 == null) {
+            val bytes = base.readBytes()
+            // A 270.5 hPa/V MAP slope conflicts with the otherwise stock KFURL and KFPRG.
+            bytes[0x13DEC] = 0xA0.toByte()
+            bytes[0x13DED] = 0x43
+            base.writeBytes(bytes)
+        }
         val car = store.createCar(
-            store.addCustomer("Shop").id, "S4", EcuPlatform.ME7, File(STOCK).copyTo(File(dir, "stock.bin")),
+            store.addCustomer("Shop").id, "S4", EcuPlatform.ME7, base,
             CarDefinitions(xdf = File(XDF).copyTo(File(dir, "551M.xdf")).absolutePath), Car.NO_PROFILE, null,
         )
-        store.importRevision(car.id, File(r1), "Converted", null, onTheCar = false, parent = 0)
+        store.importRevision(car.id, r1?.let(::File) ?: base.copyTo(File(dir, "comparison.bin")), "Converted", null, onTheCar = false, parent = 0)
         store.updateCar(car.id) { it.copy(workingBin = store.revisionBin(car.id, 1).absolutePath, activeRevision = 1) }
         if (set) store.setHack5120(car.id, true)
         MxTAgentEngine(storeRoot = root).use { Session(it, car.id).test() }
@@ -81,7 +92,7 @@ class Hack5120PerRevisionAgentTest {
         assertFalse(engine.hack5120, "a draft of stock R0")
         store.setHack5120(carId, true)
         project("create_draft")
-        assertTrue(engine.hack5120, "the draft was converted")
+        assertTrue(engine.hack5120, "the ambiguous draft uses its saved mode")
         project("discard_draft")
         assertFalse(engine.hack5120, "back on R0")
 
@@ -152,6 +163,42 @@ class Hack5120PerRevisionAgentTest {
         assertNotEquals(converted["candidate"], stock["candidate"])
     }
 
+    @Test
+    fun `boost request honors the passed scale when DSLGRAD alone indicates conversion`(@TempDir dir: File) =
+        session(dir, set = false) {
+            open(1)
+            val stock = LoadRequestFile.resolve(EcuPlatform.ME7, engine.mapList, emptyMap(), engine.hack5120)
+            store.setHack5120(carId, true)
+            open(1)
+            val converted = LoadRequestFile.resolve(EcuPlatform.ME7, engine.mapList, emptyMap(), engine.hack5120)
+            val ad = 0x1BD2E
+            val bytes = bin(1).readBytes()
+            val raw = (bytes[ad].toInt() and 0xff) or ((bytes[ad + 1].toInt() and 0xff) shl 8)
+            // KFPRG's first RPM word is 2720 at 0.25 rpm/word. Native Z resolution is 1/25.6 hPa.
+            assertEquals(raw / 25.6, stock.kfprg(680.0), 0.1)
+            assertEquals(raw / 12.8, converted.kfprg(680.0), 0.1)
+        }
+
+    @Test
+    fun `intake temperature honors the passed scale when DSLGRAD alone indicates conversion`(@TempDir dir: File) =
+        session(dir, set = false) {
+            val physicalLogs = ColdLogs.density(0.002).mapIndexed { index, pull ->
+                ColdLogs.csv(File(dir, "physical-$index.csv"), pull)
+            }
+            fun referencePressures() = call("mxt_calibrate_me7", "calculator" to "intake_temp")
+                .getValue("cold_requests").jsonArray.map { it.jsonObject.getValue("reference_mbar").jsonPrimitive.double }
+
+            open(1)
+            load(physicalLogs)
+            val stock = referencePressures()
+            store.setHack5120(carId, true)
+            open(1)
+            load(physicalLogs)
+            val converted = referencePressures()
+            assertTrue(stock.isNotEmpty() && converted.isNotEmpty())
+            assertNotEquals(stock, converted, "the same physical logs use each resolved map scale")
+        }
+
     /** R1 is the public BIN patched for 5120, and nobody turned the mode on: only that BIN and its logs are read halved. */
     @Test
     fun `it detects a converted BIN by itself, for that revision only, and saves nothing`(@TempDir dir: File) = session(dir, r1 = PATCHED, set = false) {
@@ -162,6 +209,45 @@ class Hack5120PerRevisionAgentTest {
             assertTrue(engine.hack5120Of(log(1)), "R1's log with R$revision open")
         }
         assertEquals(mapOf<Int, Boolean?>(0 to false, 1 to false), modes())
+    }
+
+    @Test
+    fun `optimizer keeps a stock BIN in stock scale while normalizing a half-scale log`(@TempDir dir: File) {
+        fun log(baro: Double) = File(dir, "pull-$baro.csv").apply {
+            writeText(buildString {
+                appendLine("TIME,nmot,wdkba,ldtvm,pus_w,pvdks_w,gangi,plsol_w,pssol_w,rlsol_w,rl_w")
+                repeat(10) { sample -> appendLine("$sample,3500,95,50,$baro,900,3,950,950,160,150") }
+            })
+        }
+        val original = File(STOCK)
+        val ambiguous = File(dir, "ambiguous.bin").apply {
+            writeBytes(original.readBytes().apply {
+                // A 270.5 hPa/V MAP slope beside the stock pressure-map words.
+                this[0x13DEC] = 0xA0.toByte()
+                this[0x13DED] = 0x43
+            })
+        }
+        val half = log(506.5)
+        MxTAgentEngine(storeRoot = File(dir, "store")).use { engine ->
+            fun read(bin: File, file: File, fallback: Boolean = false): AgentOptimizerRunner.OptimizerLogs {
+                val loaded = engine.loadEcu(buildJsonObject {
+                    put("definition_path", File(XDF).absolutePath)
+                    put("bin_path", bin.absolutePath)
+                    put("hack_5120", fallback)
+                })
+                assertTrue(loaded["ok"]!!.jsonPrimitive.boolean)
+                AgentLogAndDynoService.setLogFiles(engine, listOf(file), replace = true)
+                return AgentOptimizerRunner.readOptimizerLogs(engine, 80.0).also {
+                    assertNull(it.parsed.fatalError)
+                    assertEquals(List(10) { 1800.0 }, it.parsed.me7FormatValues?.get(ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER))
+                }
+            }
+
+            val stock = read(original, half)
+            assertFalse(stock.hack5120)
+            assertTrue(read(ambiguous, half).hack5120, "inconclusive BIN can use log scale")
+            assertTrue(read(ambiguous, log(575.0), fallback = true).hack5120, "inconclusive log uses stored scale")
+        }
     }
 
     private companion object {

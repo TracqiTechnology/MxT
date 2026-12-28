@@ -7,9 +7,9 @@ import data.parser.kp.KpHintParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.project.Car
-import data.project.CarContext
 import data.project.CarDefinitions
 import data.project.DefinitionEntry
+import data.project.ResolvedProjectPlatform
 import domain.math.map.Map3d
 import domain.model.range.RangeMapKind
 import ecu.registry.EcuModules
@@ -30,11 +30,12 @@ class CarAxisFamilies {
     /** A library entry and its files: a change to either reads the maps again. */
     data class EntryStamp(val id: String, val name: String, val files: List<FileStamp>)
 
-    /** The other definitions of a car as they read one BIN. */
+    /** The other definitions of a car as they read one BIN, and which maps in use come from them. */
     class Library(
         val bytes: ByteArray,
         val others: List<DefinitionTables>,
         val unreadable: List<LeftOutDefinition>,
+        val joined: Set<TableDefinition>,
     )
 
     private val parsed = ConcurrentHashMap<List<FileStamp>, Result<List<TableDefinition>>>()
@@ -44,9 +45,15 @@ class CarAxisFamilies {
 
     /**
      * Decodes every definition of [car] but [loaded], the one the maps in use were read with, from [bytes]. A
-     * definition that cannot be read is named, not thrown.
+     * definition that cannot be read is named, not thrown. [joined] are the maps in use that [loaded] does not list
+     * itself: on a DS1 BIN the switch tables of the library count as in use.
      */
-    fun read(car: Car, bytes: ByteArray, loaded: CarDefinitions = car.definitions): Library {
+    fun read(
+        car: Car,
+        bytes: ByteArray,
+        loaded: CarDefinitions = car.definitions,
+        joined: Set<TableDefinition> = emptySet(),
+    ): Library {
         val others = mutableListOf<DefinitionTables>()
         val unreadable = mutableListOf<LeftOutDefinition>()
         for (entry in otherEntries(car, loaded)) {
@@ -68,28 +75,32 @@ class CarAxisFamilies {
                     onFailure = { leaveOut("it could not be read: ${it.message ?: it.javaClass.simpleName}") },
                 )
         }
-        return Library(bytes, others, unreadable)
+        return Library(bytes, others, unreadable, joined)
     }
 
     /**
-     * The families over [inUse], the maps of the definition in use, and [library]. A map from outside [inUse] that
-     * the car's write guard refuses is left out with its reason.
+     * The families over [inUse], the maps the app shows, and [library], for a BIN and definition on [platform]. A map
+     * from outside [inUse] that the write guard refuses for that BIN is left out with its reason.
      */
-    fun families(car: Car, inUse: List<Pair<TableDefinition, Map3d>>, library: Library): AxisFamilies {
-        val workflow = CarContext.forCar(car).module.workflow
+    fun families(
+        car: Car,
+        inUse: List<Pair<TableDefinition, Map3d>>,
+        library: Library,
+        platform: ResolvedProjectPlatform,
+    ): AxisFamilies {
+        val workflow = platform.module(car.family).workflow
         val policy = EcuModules.forPlatform(car.family).calibrationStrategies
-        val strategy = car.setup.calibrationStrategy
         val active = inUse.map { it.first }
         return AxisFamilies(
             inUse = inUse,
             others = library.others,
             unreadable = library.unreadable,
             bytes = library.bytes,
+            joined = library.joined,
             hasUnlistedCopies = workflow.unlistedCopiesOf ?: { false },
             isIgnition = { workflow.range?.kindOf?.invoke(it) == RangeMapKind.IGNITION },
             refusal = { definition ->
-                if (policy == null || strategy == null) null
-                else policy.writeRefusal(strategy, active, listOf(definition))
+                policy?.platformWriteRefusal(platform.effectiveMed17Binary, active, active + definition)
             },
         )
     }

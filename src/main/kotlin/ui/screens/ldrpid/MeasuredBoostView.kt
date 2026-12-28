@@ -43,6 +43,15 @@ internal fun MeasuredBoostView(
     val nonLinear = state.nonLinearMap ?: return
     val counts = state.nonLinearSampleCounts ?: return
     val row = state.rpmRow ?: return
+    val proposal = state.proposal ?: return
+    val pressureUnit = proposal.pressureUnit
+    val shownNonLinear = remember(nonLinear, pressureUnit) {
+        nonLinear.scaleMeasuredBoost(1.0 / pressureUnit)
+    }
+    val linear = state.linearMap
+    val shownLinear = remember(linear, pressureUnit) {
+        linear?.scaleMeasuredBoost(1.0 / pressureUnit)
+    }
     val duty = when (val mode = state.bandMode) {
         is FixedDutyBandMode.Next -> mode.duty
         is FixedDutyBandMode.Written -> mode.duty
@@ -70,18 +79,23 @@ internal fun MeasuredBoostView(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         BoostTable("Non-Linear Boost (psi, editable)", Modifier.weight(1f)) {
             MapTable(
-                map = nonLinear,
+                map = shownNonLinear,
                 editable = true,
-                onMapChanged = onNonLinearChanged,
+                onMapChanged = { onNonLinearChanged(it.scaleMeasuredBoost(pressureUnit)) },
                 testTagPrefix = "ldrpid-nonlinear",
                 cellColorProvider = sampleCountColorProvider(counts, TqTheme.colors)
             )
         }
         BoostTable("Linear Boost (psi)", Modifier.weight(1f)) {
-            state.linearMap?.let { MapTable(map = it, editable = false, testTagPrefix = "ldrpid-linear") }
+            shownLinear?.let { MapTable(map = it, editable = false, testTagPrefix = "ldrpid-linear") }
         }
     }
 }
+
+private fun Map3d.scaleMeasuredBoost(factor: Double): Map3d =
+    if (factor == 1.0) this else Map3d(xAxis, yAxis, Array(zAxis.size) { row ->
+        Array(zAxis[row].size) { col -> zAxis[row][col] * factor }
+    })
 
 @Composable
 private fun BoostTable(title: String, modifier: Modifier, table: @Composable () -> Unit) =
@@ -186,8 +200,12 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, si
     val nonLinear = state.nonLinearMap ?: return
     val linear = state.linearMap ?: return
     val counts = state.nonLinearSampleCounts ?: return
-    val ambients = state.proposal?.measured?.nonLinearAmbient?.get(row) ?: return
-    val tracked = state.tracking.firstOrNull { it.rpm == nonLinear.yAxis[row] }
+    val proposal = state.proposal ?: return
+    val ambients = proposal.measured.nonLinearAmbient.get(row)
+    val pressureUnit = proposal.pressureUnit
+    fun physicalMbar(boost: Double, ambient: Double) = display.fromRelativeMbar(boost / pressureUnit, ambient / pressureUnit)
+    fun physicalPsi(boost: Double, ambient: Double) = display.fromRelativePsi(boost / pressureUnit, ambient / pressureUnit)
+    val tracked = state.tracking.firstOrNull { it.rpm == nonLinear.yAxis[row] }?.physicalPressure()
 
     // The duties the logs hold: the table also fills the ones between and around them, which nothing measured.
     val logged = counts[row].indices.filter { counts[row][it] > 0 }
@@ -195,10 +213,10 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, si
     val series = buildList {
         if (singleRunDuty != null && curve != null) {
             val points = curve.rpm.mapIndexedNotNull { index, rpm ->
-                curve.cell(singleRunDuty, index)?.let { rpm to display.fromRelativeMbar(it.boost, it.ambient) }
+                curve.cell(singleRunDuty, index)?.let { rpm to physicalMbar(it.boost, it.ambient) }
             }
             add(ChartSeries("Measured", points, colors.violet, showPoints = true))
-            val requested = state.tracking.mapNotNull { trackedRow ->
+            val requested = state.tracking.map { it.physicalPressure() }.mapNotNull { trackedRow ->
                 val target = trackedRow.requested ?: return@mapNotNull null
                 val ambient = trackedRow.ambient ?: return@mapNotNull null
                 trackedRow.rpm to display.fromRelativeMbar(target, ambient)
@@ -207,13 +225,13 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, si
             return@buildList
         }
         if (logged.isNotEmpty()) {
-            val measured = logged.map { c -> nonLinear.xAxis[c] to display.fromRelativePsi(nonLinear.zAxis[row][c], ambients[c]) }
+            val measured = logged.map { c -> nonLinear.xAxis[c] to physicalPsi(nonLinear.zAxis[row][c], ambients[c]) }
             add(ChartSeries("Measured", measured, colors.violet, showPoints = true))
             // A row that could not be linearized is all zeros there, which is no line to compare with.
             if (linear.zAxis[row].any { it > 0.0 }) {
                 // The line spans every duty, so it is drawn over the ambient of all the rows pooled at this rpm.
                 val ambient = logged.sumOf { ambients[it] * counts[row][it] } / logged.sumOf { counts[row][it] }
-                val line = linear.xAxis.indices.map { c -> linear.xAxis[c] to display.fromRelativePsi(linear.zAxis[row][c], ambient) }
+                val line = linear.xAxis.indices.map { c -> linear.xAxis[c] to physicalPsi(linear.zAxis[row][c], ambient) }
                 add(ChartSeries("Linear", line, colors.text2, dashed = true))
             }
         }
@@ -222,11 +240,11 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, si
             val reach = state.sweep.reach
             val from = curve.runCell(reach, row)
             val predicted = OverboostCut.predictedByRpm(
-                next.duty, curve.measuredOverAmbient(1.0, runsOnly = true), curve.counts(runsOnly = true), state.sweep
+                next.duty, curve.measuredOverAmbient(1.0 / pressureUnit, runsOnly = true), curve.counts(runsOnly = true), state.sweep
             )[nonLinear.yAxis[row]]
             if (from != null && predicted != null && next.duty > reach) {
-                val start = reach.toDouble() to display.fromRelativeMbar(from.boost, from.ambient)
-                val end = next.duty.toDouble() to display.fromRelativeMbar(predicted, from.ambient)
+                val start = reach.toDouble() to physicalMbar(from.boost, from.ambient)
+                val end = next.duty.toDouble() to display.fromRelativeMbar(predicted, from.ambient / pressureUnit)
                 add(ChartSeries("Next run", listOf(start, end), colors.violet, dashed = true))
             }
         }

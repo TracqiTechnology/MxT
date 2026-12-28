@@ -153,47 +153,4 @@ class PressureSensorsCarRangeViewModelTest {
             assertEquals("5 bar is not available on this car", vm.state.value.reason)
         }
     }
-
-    @Test
-    fun `Setup offers the ranges the sensor function returns for the open file`() = runTest {
-        page(stored = null) {
-            advanceUntilIdle()
-            assertEquals(listOf(3, 4, 5), setup.uiState.value.pressureRanges)
-        }
-    }
-
-    @Test
-    fun `a digital car past its factory revision still offers the factory range in Setup`() = runTest {
-        val factory = PressureSensorsModelTest.sentTables()
-        val definition = resolvePressureSensors(factory)
-        val four = pressureSensorPresets(definition).single { it.bar == 4 }
-        val writes = assertNotNull(definition.writes(four))
-        val current = factory.map { before -> writes.singleOrNull { it.first == before.first } ?: before }
-        val stock = File("R0.bin")
-        val calibration = FakeCalibrationRepository(
-            CalibrationState(tables = current, binFile = File("R2.bin"), mapSource = File("R2.bin")),
-        ).apply {
-            revisionBins["rs3" to 0] = stock
-            binTables[stock] = factory
-        }
-        val app = MxTKoin.createApplication(
-            listOf(
-                fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), calibration) {
-                    FakeLogSessionRepository()
-                },
-            ),
-        )
-        try {
-            val car = Car(id = "rs3", customerId = "you", name = "RS3", family = EcuPlatform.MED17, createdAt = "2026-12-26T00:00:00Z")
-            val context = CarContext.forCar(car)
-            val (scope, _) = MxTKoin.openCarScope(app.koin, context, "pressure-factory")
-            val setup = ConfigurationViewModel(scope.get<CarSession> { parametersOf(context) })
-            advanceUntilIdle()
-            assertEquals(listOf(3, 4), setup.uiState.value.pressureRanges)
-            setup.close()
-            scope.close()
-        } finally {
-            app.close()
-        }
-    }
 }

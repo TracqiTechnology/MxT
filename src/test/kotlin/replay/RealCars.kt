@@ -128,7 +128,7 @@ object RealCars {
 
     fun isBig(pair: BinPair): Boolean = pair.label.endsWith("big XDF")
 
-    /** Setup's rows the tuner fills in by hand: names no profile knows, and a native MED17 definition's, for which MxT has no profile by design. */
+    /** Setup rows checked against the MED17 profile or assigned through the picker. */
     fun picks(pair: BinPair): Map<String, String> = if (pair.platform == "ME7" && !pair.isKp) mapOf("KFLDRQ2" to "KFLDRQ2")
         else if ("first definition" in pair.label) mapOf("KFMIOP" to "Map Optimal Engine Torque (KFMIOP)", "KFZW" to "Ignition Timing 1")
         else if (!isBig(pair)) emptyMap() else mapOf(
@@ -171,6 +171,9 @@ object RealCars {
         // Each injector's constant with its ten gasoline and ten ethanol slots; the big definitions have the constant alone.
         val injectors = (if (isBig(pair)) 1 else 21).let { listOf("KRKATEPFI x $it", "KRKATE x $it") }
         val trims = if (pair.label.startsWith("404H") || pair.label.startsWith("404L")) "rk_w x 3" else "rk_w x 63"
+        val nativeTrims = if (isBig(pair) && tune == Tune.MORE) {
+            listOf(if (pair.label.startsWith("404H")) "rk_w x 8" else "rk_w x 7")
+        } else emptyList()
         return when (pair.platform) {
             // The small S4 files hold a handful of maps, the boost sensor's at best. The KPs' MLHFM is one WinOLS computes the
             // voltages of, which MxT cannot read yet (#138).
@@ -187,7 +190,8 @@ object RealCars {
             "MED17" -> listOf("TVUB", "KFLDRQ") + injectors + switched + trims + optimizer + boost + simulator + fitted +
                 (if (pair.label in setOf("404E stock", "404H stock")) listOf("MED17 pressure sensors") else emptyList()) -
                 (if (!isBig(pair)) emptySet() else setOf("KFZW", "KFLDRQ") + switched + trims + torque +
-                    if ("KFLDRL" in picks(pair)) emptySet() else setOf("KFLDRL", "KFLDRL (Optimizer)", "KFLDIMX", "KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", fitted))
+                    if ("KFLDRL" in picks(pair)) emptySet() else setOf("KFLDRL", "KFLDRL (Optimizer)", "KFLDIMX", "KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", fitted)) +
+                nativeTrims
             "MED9" -> listOf("KRKTE") + boost - setOf("KFLDRL", "KFLDIMX") + simulator - // its logs hold too little boost data for LDRPID
                 (if ("first definition" in pair.label) setOf("KFZWOP") else emptySet())
             "Motronic" -> listOf(if (pair.isKp) "FGAT0 factor (not writable)" else "MLHFM") // each 06A906018CG definition has one of the two

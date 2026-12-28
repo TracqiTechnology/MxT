@@ -1161,11 +1161,16 @@ class LdrpidViewModel(
     ) {
         constructor(state: ProjectWorkspaceState) : this(
             state.openCarId, state.binFile, state.openDraft,
-            state.revisions.map { SweepRevision(it.number, it.file, it.hasOpenDefinition) }
+            state.revisions.map { SweepRevision(it.number, it.file, it.hasOpenDefinition, it.hack5120) }
         )
     }
 
-    private data class SweepRevision(val number: Int, val file: File, val hasOpenDefinition: Boolean)
+    private data class SweepRevision(
+        val number: Int,
+        val file: File,
+        val hasOpenDefinition: Boolean,
+        val hack5120: Boolean
+    )
 
     private data class SweepSource(
         val workspace: SweepWorkspace,
@@ -1204,7 +1209,10 @@ class LdrpidViewModel(
                         if (drl == null || !definitions.all { it in byDefinition }) null
                         else FixedDutyRevision.Snapshot(
                             number, source.parents[number],
-                            BoostRunMaps.resolve(tables, maps.kfldrl.first to drl, source.hack5120, oscillationSpec = oscillationSpec)
+                            BoostRunMaps.resolve(
+                                tables, maps.kfldrl.first to drl, bin?.hack5120 ?: source.hack5120,
+                                oscillationSpec = oscillationSpec
+                            )
                         )
                     }
             }

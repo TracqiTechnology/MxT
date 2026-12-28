@@ -1,8 +1,10 @@
 package ecu.med17
 
+import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.fueltrim.RkwTableMetadata
+import domain.model.platform.CalibrationPlatform
 import ecu.api.CalibrationStrategies
 import ecu.api.CalibrationStrategy
 import ecu.api.EcuModule
@@ -53,7 +55,7 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
         RegexOption.IGNORE_CASE,
     )
 
-    private fun isSwitchDefinition(definition: TableDefinition): Boolean = with(definition) {
+    override fun isSwitchDefinition(definition: TableDefinition): Boolean = with(definition) {
         indexedFuel.containsMatchIn(tableName) || indexedFuel.containsMatchIn(tableDescription) ||
             RkwTableMetadata.parse(tableName, tableDescription)?.isMapSwitch == true
     }
@@ -65,21 +67,44 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
         strategy: CalibrationStrategy,
         definitions: List<TableDefinition>,
         targets: List<TableDefinition>,
+    ): String? = platformWriteRefusal(
+        if (strategy == CalibrationStrategy.OEM) CalibrationPlatform.STOCK else CalibrationPlatform.MED17_DS1,
+        definitions,
+        targets,
+    )
+
+    override fun platformWriteRefusal(
+        binary: CalibrationPlatform,
+        definitions: List<TableDefinition>,
+        targets: List<TableDefinition>,
     ): String? = when {
-        strategy != CalibrationStrategy.OEM -> null
-        definitions.isEmpty() -> "Load native definitions before writing in OEM Bosch."
-        definitions.any(::isSwitchDefinition) || targets.any(::isSwitchDefinition) ->
-            "DS1 switch maps found. OEM Bosch is read-only with these definitions."
-        targets.any { it !in definitions } -> "Select a native map from the active definitions."
-        else -> null
+        binary != CalibrationPlatform.STOCK -> null
+        targets.any(::isSwitchDefinition) -> "DS1 switch tables cannot be written to a stock binary"
+        else -> {
+            val (listed, outside) = targets.partition { it in definitions }
+            // A stock map the definition in use does not list is written only along with an axis it shares.
+            if (outside.all { target -> listed.any { shareAnAxis(it, target) } }) null
+            else "Select a native map from the active definitions."
+        }
     }
+
+    private fun shareAnAxis(one: TableDefinition, other: TableDefinition): Boolean =
+        listOfNotNull(one.xAxis, one.yAxis).any { it.address != 0 && SharedAxisQuery.readsStorage(other, it) }
+
+    private fun boschSymbol(title: String): String = title.trim().substringAfterLast(' ').substringAfterLast('.')
+
+    private fun isBoschSymbol(title: String, symbol: String): Boolean =
+        boschSymbol(title).equals(symbol, ignoreCase = true)
 
     override fun recommend(definitions: List<TableDefinition>): CalibrationStrategy? {
         var native = false
         for (definition in definitions) {
             if (isSwitchDefinition(definition)) return CalibrationStrategy.DS1
             val title = definition.tableName.trim()
-            if (nativeSymbol.containsMatchIn(title) || nativeSymbol.containsMatchIn(definition.tableDescription.trim()) ||
+            if (nativeSymbol.containsMatchIn(title) || nativeSymbol.containsMatchIn(boschSymbol(title)) ||
+                nativeSymbol.containsMatchIn(definition.tableDescription.trim()) ||
+                Med17MapCatalog.agentKeyMapNames.any { isBoschSymbol(title, it) } ||
+                Med17MapCatalog.setupSlots.any { slot -> isBoschSymbol(title, slot.title) } ||
                 title.equals("PFI share normal op HOM warm", ignoreCase = true) ||
                 title.equals("PFI share normal op HOM avg temp", ignoreCase = true)
             ) native = true
@@ -210,11 +235,11 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
             }
             val title = def.tableName.trim()
             val isNativeMatch = if (isGdi) {
-                (title.equals("KRKATE", ignoreCase = true) || def.tableDescription.contains("KRKATE", ignoreCase = true)) &&
+                (isBoschSymbol(title, "KRKATE") || def.tableDescription.contains("KRKATE", ignoreCase = true)) &&
                     !text.contains("Gasoline", ignoreCase = true) &&
                     !text.contains("Ethanol", ignoreCase = true)
             } else {
-                (title.equals("KRKATEPFI", ignoreCase = true) || def.tableDescription.contains("KRKATEPFI", ignoreCase = true)) &&
+                (isBoschSymbol(title, "KRKATEPFI") || def.tableDescription.contains("KRKATEPFI", ignoreCase = true)) &&
                     !text.contains("Gasoline", ignoreCase = true) &&
                     !text.contains("Ethanol", ignoreCase = true)
             }
@@ -251,8 +276,7 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
             if (
                 !avgTemp &&
                 (title.equals("PFI share normal op HOM warm", ignoreCase = true) ||
-                    title.equals("InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true) ||
-                    title.endsWith(".InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true)) &&
+                    isBoschSymbol(title, "InjSys_facPrtnPfiGdiHomNrmWrm_GM")) &&
                 native.isEmpty()
             ) {
                 native.add(def to map)
@@ -261,10 +285,8 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
             if (
                 avgTemp &&
                 (title.equals("PFI share normal op HOM avg temp", ignoreCase = true) ||
-                    title.equals("InjSys_facPrtnPfiGdiHomNrm_GM", ignoreCase = true) ||
-                    title.equals("InjSys_facPrtnPfiGdiHomNrmMid_GM", ignoreCase = true) ||
-                    title.endsWith(".InjSys_facPrtnPfiGdiHomNrm_GM", ignoreCase = true) ||
-                    title.endsWith(".InjSys_facPrtnPfiGdiHomNrmMid_GM", ignoreCase = true)) &&
+                    isBoschSymbol(title, "InjSys_facPrtnPfiGdiHomNrm_GM") ||
+                    isBoschSymbol(title, "InjSys_facPrtnPfiGdiHomNrmMid_GM")) &&
                 native.isEmpty()
             ) {
                 native.add(def to map)
@@ -314,11 +336,11 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
                 val title = def.tableName.trim()
                 val isNativeMain = (
                     title.contains("ex cam control/std valve lift (MAIN)", ignoreCase = true) ||
-                        title.equals("KFZW", ignoreCase = true) ||
-                        title.equals("IgCtl_agGDIout_GM[0]", ignoreCase = true) ||
-                        title.equals("IgCtl_agGDIout_GM_0_", ignoreCase = true) ||
-                        title.equals("IgCtl_agGDIPFIOut_GM[0]", ignoreCase = true) ||
-                        title.equals("IgCtl_agGDIPFIOut_GM_0_", ignoreCase = true)
+                        isBoschSymbol(title, "KFZW") ||
+                        isBoschSymbol(title, "IgCtl_agGDIout_GM[0]") ||
+                        isBoschSymbol(title, "IgCtl_agGDIout_GM_0_") ||
+                        isBoschSymbol(title, "IgCtl_agGDIPFIOut_GM[0]") ||
+                        isBoschSymbol(title, "IgCtl_agGDIPFIOut_GM_0_")
                     ) &&
                     !title.contains("Gasoline", ignoreCase = true) &&
                     !title.contains("Ethanol", ignoreCase = true)

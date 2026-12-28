@@ -12,8 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,9 +40,7 @@ import di.rememberCalibrationRepository
 import di.rememberConfigurationViewModel
 import di.rememberProjectWorkspace
 import di.rememberUiPreferences
-import ecu.api.CalibrationStrategy
 import ecu.registry.EcuModules
-import ui.components.CalibrationStrategyPicker
 import ui.components.InfoTooltip
 import ui.components.LocalFileChooser
 import ui.components.MapPickerDialog
@@ -104,7 +100,6 @@ fun ConfigurationScreen(
     val openCar by projects.openCar.collectAsState()
     val customers by projects.customers.collectAsState()
     val activeFamily = context.family
-    val activeStrategy = context.car?.setup?.calibrationStrategy
     remember(activeFamily) { navState.syncEcuFamily(activeFamily) }
     val platform = navState.ecuPlatform
     if (vm.uiState.value.platform != platform) {
@@ -229,42 +224,6 @@ fun ConfigurationScreen(
                 carPlate(Modifier.fillMaxWidth())
             }
 
-            // MED17 calibration strategy picker (already built from Plate + TqSegmented + TqPrimaryButton)
-            val strategies = context.module.calibrationStrategies
-            val carId = context.carId
-            if (strategies != null && carId != null) {
-                val cal by rememberCalibrationRepository().state.collectAsState()
-                val recommendation = remember(cal.tableDefinitions, cal.excludedDefinitions, strategies) {
-                    strategies.recommend(cal.allTableDefinitions)
-                }
-                var selection by remember(carId, activeStrategy, context.car?.definitions) { mutableStateOf(activeStrategy) }
-                var strategyError by remember(carId, activeStrategy) { mutableStateOf<String?>(null) }
-                CalibrationStrategyPicker(
-                    selection,
-                    recommendation,
-                    onSelect = { selection = it },
-                    active = activeStrategy,
-                    onApply = { strategy ->
-                        try {
-                            projects.setCalibrationStrategy(carId, strategy)
-                        } catch (e: Exception) {
-                            strategyError = "Could not save calibration strategy. " + (e.message ?: e.javaClass.simpleName)
-                        }
-                    },
-                )
-                strategyError?.let { SetupErrorBanner(it) }
-            }
-
-            // ME7 5120 MAP mode plate
-            if (state.showHack5120Card) {
-                Hack5120Plate(
-                    enabled = state.hack5120Enabled,
-                    binLabel = state.hack5120Bin,
-                    detectedHint = state.hack5120Hint,
-                    onToggle = vm::onHack5120Changed,
-                )
-            }
-
             // 3. Definitions plate (registered library + Add definition + ADR-0003 overlay links)
             DefinitionsPlate(
                 car = car,
@@ -283,10 +242,7 @@ fun ConfigurationScreen(
             if (state.filesLoaded) {
                 AutoApplyProfile(navState = navState)
 
-                // 4. Profiles plate (hidden on OEM strategy)
-                if (activeStrategy != CalibrationStrategy.OEM) {
-                    ProfilesPlate(state = state, vm = vm)
-                }
+                ProfilesPlate(state = state, vm = vm)
 
                 // 5. Maps in the definition plate
                 MapsInDefinitionPlate(state = state, vm = vm)
@@ -311,6 +267,7 @@ fun ConfigurationScreen(
             ImportBinDialog(
                 file = file,
                 library = library,
+                definitionPlatforms = state.definitionPlatforms,
                 initialDefinitionId = library.firstOrNull {
                     it.definitions.normalized() == activeCar.definitions.normalized()
                 }?.id,
@@ -657,6 +614,9 @@ private fun DefinitionsPlate(
                             )
                         }
                     }
+                    state.definitionPlatforms[entry.id]?.badgeLabel?.let { label ->
+                        Text(label, style = type.bodySmall, color = colors.text2)
+                    }
                     if (isActive) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -793,7 +753,6 @@ internal fun AutoApplyProfile(navState: NavigationState, onlyWhenRecorded: Boole
     val activeFamily = ui.navigation.currentCarContext().family
     remember(activeFamily) { navState.syncEcuFamily(activeFamily) }
     val platform = navState.ecuPlatform
-    if (ui.navigation.currentCarContext().car?.setup?.calibrationStrategy == CalibrationStrategy.OEM) return
     val profileName = wsState.openCarProfileName
 
     val car = ui.navigation.currentCarContext().car
@@ -1313,71 +1272,5 @@ private fun LogHeaderRow(
             onValueChange = onValueChange,
             modifier = Modifier.weight(1f).testTag("setup-log-header-${header.name}"),
         )
-    }
-}
-
-@Composable
-private fun Hack5120Plate(
-    enabled: Boolean,
-    binLabel: String?,
-    detectedHint: String?,
-    onToggle: (Boolean) -> Unit,
-) {
-    val colors = TqTheme.colors
-    val type = TqTheme.typography
-    Plate(modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("5120 MAP mode", style = type.titleMedium, color = colors.text)
-                    if (binLabel != null) {
-                        Text(
-                            text = "This setting is for $binLabel.",
-                            style = type.bodySmall,
-                            color = colors.text2,
-                            modifier = Modifier.testTag("setup-5120-bin"),
-                        )
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = onToggle,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.onAccent,
-                        checkedTrackColor = colors.amber,
-                        uncheckedThumbColor = colors.text3,
-                        uncheckedTrackColor = colors.quietFill,
-                        uncheckedBorderColor = colors.outlineBorder,
-                    ),
-                    modifier = Modifier.testTag("setup-5120-toggle"),
-                )
-            }
-            if (detectedHint != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = detectedHint,
-                        style = type.bodySmall,
-                        color = colors.primaryText,
-                        modifier = Modifier.weight(1f).testTag("setup-5120-hint"),
-                    )
-                    if (!enabled) {
-                        TqLink(
-                            text = "Enable 5120 Mode",
-                            onClick = { onToggle(true) },
-                            modifier = Modifier.testTag("setup-5120-enable-hint"),
-                        )
-                    }
-                }
-            }
-        }
     }
 }

@@ -1,6 +1,7 @@
 package replay
 
 import androidx.compose.ui.test.assertIsNotEnabled
+import domain.model.platform.CalibrationPlatform
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -24,7 +25,6 @@ import domain.math.map.Map3d
 import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.pfi.PfiShareCalculator
 import domain.port.CalibrationMapSlot
-import ecu.api.CalibrationStrategy
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
@@ -145,7 +145,9 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("DNWA RS3 Tuner")
             val car = createCar(chooser, stockBin, "2020 RS3 DNWA Stage 2X", chooseProfileOption = null)
-            assertEquals(CalibrationStrategy.DS1, car.setup.calibrationStrategy)
+            waitUntil(timeoutMillis = WAIT_MS) {
+                projectFixture!!.calibration.state.value.platformPair.binary == CalibrationPlatform.MED17_DS1
+            }
             assertEquals("Audi RS3 / TTRS 2.5T DNWA (OPF) — MED17.1.62 (DS1)", car.profileName)
             carId = car.id
 

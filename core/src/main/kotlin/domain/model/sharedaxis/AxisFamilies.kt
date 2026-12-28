@@ -14,7 +14,7 @@ sealed interface AxisMapSource {
     /** The definition in use. */
     data object InUse : AxisMapSource
 
-    /** Another definition the car has for the same software. */
+    /** Another definition the car has for the same software, also where the app shows its map with those in use. */
     data class Definition(val id: String, val name: String) : AxisMapSource
 
     /** No definition lists it: it was found in the file as a copy of [of]. */
@@ -58,7 +58,9 @@ internal data class CellStorage(val address: Int, val rows: Int, val columns: In
  *
  * Another definition counts on an axis when it lists at least one map the definition in use has there: nothing in a
  * definition names its software, and definitions for other software place their maps elsewhere. A map is counted once,
- * by its cells; the definition in use wins, then the order of the car's definitions.
+ * by its cells; the definition in use wins, then the order of the car's definitions. The maps the app shows from
+ * another definition ([joined]) always count, and prove nothing about that definition's other maps unless the axis
+ * has no map of the definition in use.
  *
  * Where [hasUnlistedCopies] asks, two map-sized slots no counted definition lists, straight after a listed map, are
  * that map's two copies when the second one is byte-identical to it. A slot pair that fails this is reported and left
@@ -71,6 +73,8 @@ class AxisFamilies(
     private val inUse: List<Pair<TableDefinition, Map3d>> = emptyList(),
     private val others: List<DefinitionTables> = emptyList(),
     private val unreadable: List<LeftOutDefinition> = emptyList(),
+    /** The maps among [inUse] that the definition in use does not list itself. */
+    private val joined: Set<TableDefinition> = emptySet(),
     /** The bytes the maps were decoded from. */
     private val bytes: ByteArray? = null,
     private val hasUnlistedCopies: (TableDefinition) -> Boolean = { false },
@@ -95,15 +99,18 @@ class AxisFamilies(
 
         val maps = LinkedHashMap<CellStorage, AxisFamilyMap>()
         for ((definition, map) in mapsOnAxis(inUse)) {
-            maps.putIfAbsent(CellStorage(definition.zAxis), AxisFamilyMap(definition, map, AxisMapSource.InUse))
+            maps.putIfAbsent(CellStorage(definition.zAxis), AxisFamilyMap(definition, map, sourceOf(definition)))
         }
-        val own = maps.keys.toSet()
+        val own = maps.filterValues { it.source == AxisMapSource.InUse }.keys.ifEmpty { maps.keys }.toSet()
         val leftOut = unreadable.toMutableList()
         val counted = mutableListOf<DefinitionTables>()
         for (other in others) {
             val there = mapsOnAxis(other.tables)
             if (there.none { CellStorage(it.first.zAxis) in own }) {
-                leftOut += LeftOutDefinition(other.id, other.name, "lists no map the definition in use has on this axis")
+                // Nothing of it is left out where every map it has here is joined.
+                if (there.isEmpty() || there.any { CellStorage(it.first.zAxis) !in maps }) {
+                    leftOut += LeftOutDefinition(other.id, other.name, "lists no map the definition in use has on this axis")
+                }
                 continue
             }
             counted += other
@@ -134,6 +141,12 @@ class AxisFamilies(
             leftOut += LeftOutDefinition(null, copy.definition.tableName, reason!!)
         }
         return AxisFamily(key, maps.values + copies.map { it.first }, gaps, leftOut)
+    }
+
+    private fun sourceOf(definition: TableDefinition): AxisMapSource {
+        if (definition !in joined) return AxisMapSource.InUse
+        val from = others.firstOrNull { other -> other.tables.any { it.first == definition } }
+        return from?.let { AxisMapSource.Definition(it.id, it.name) } ?: AxisMapSource.InUse
     }
 
     private fun foundCopies(

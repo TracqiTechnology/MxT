@@ -1,5 +1,8 @@
 package ecu.me7
 
+import domain.model.CalibrationDefaults
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.CalibrationPlatformService
 import data.parser.xdf.TableDefinition
 import data.project.MapAssignment
 import domain.math.map.Map3d
@@ -63,23 +66,28 @@ object Me7MapCatalog : EcuMapCatalog {
             ?: ctx.byProfile("KFLDHBN")
             ?: Me7ProtectionMaps.resolve(ctx.mapList, Me7ProtectionMaps.Me7MapSpec.KFLDHBN, hack5120 = ctx.effectiveHack5120)?.second
 
+        val nativeKfurl = resolveNativeKfurl(ctx.mapList)
+        val stockKfurlInFallback = ctx.effectiveHack5120 && nativeKfurl?.let { (definition, map) ->
+            CalibrationPlatformService.me7View(definition) == CalibrationPlatform.STOCK && !hasHalvedKfurl(map)
+        } == true
         val kfurlPair = ctx.bySlot(CalibrationMapSlot.KFURL)
             ?: ctx.byProfilePair("KFURL")
-            ?: resolveNativeKfurl(ctx.mapList)
+            ?: (if (stockKfurlInFallback) nativeKfurl else {
+                CalibrationPlatformService.preferredMe7View("KFURL", ctx.mapList, ctx.effectiveHack5120) ?: nativeKfurl
+            })
             ?: ctx.nameAnyPair("KFURL")
         val kfurl = kfurlPair?.let { (def, map) -> normalizeKfurl(def, map, ctx.effectiveHack5120) }
 
         val kfprgPair = ctx.bySlot(CalibrationMapSlot.KFPRG)
             ?: ctx.byProfilePair("KFPRG")
+            ?: CalibrationPlatformService.preferredMe7View("KFPRG", ctx.mapList, ctx.effectiveHack5120)
             ?: resolveNativeKfprg(ctx.mapList)
             ?: ctx.nameAnyPair("KFPRG")
         val kfprg = kfprgPair?.let { (def, m) ->
-            val prgSlope = Hack5120Mode.linearSlope(def.zAxis)
-            val isNativeKfprg = prgSlope == null || prgSlope < 0.055
-            val stockSensor = kfurlPair != null && Hack5120Mode.isStockSensorBehind5120View(kfurlPair, ctx.effectiveHack5120)
+            val view = CalibrationPlatformService.me7View(def)
             when {
-                ctx.effectiveHack5120 && isNativeKfprg -> ctx.scaleZ(m, 2.0)
-                stockSensor && Hack5120Mode.is5120ScaledKfprg(def) -> ctx.scaleZ(m, 0.5)
+                ctx.effectiveHack5120 && view != CalibrationPlatform.ME7_5120 -> ctx.scaleZ(m, 2.0)
+                !ctx.effectiveHack5120 && view == CalibrationPlatform.ME7_5120 -> ctx.scaleZ(m, 0.5)
                 else -> m
             }
         }
@@ -190,12 +198,22 @@ object Me7MapCatalog : EcuMapCatalog {
         Array(m.zAxis.size) { r -> m.zAxis[r].copyOf() }
     )
 
+    private fun hasHalvedKfurl(map: Map3d): Boolean =
+        map.zAxis.any { row -> row.any { it.isFinite() && it >= CalibrationDefaults.ME7_KFURL_5120_NATIVE_MAX_RANGE.start } }
+
     private fun normalizeKfurlWithScale(def: TableDefinition?, map: Map3d, hack5120: Boolean): Pair<Map3d, Double> {
-        val urlSlope = def?.let { Hack5120Mode.linearSlope(it.zAxis) }
-        val maxU = map.zAxis.flatMap { it.asList() }.filter { it.isFinite() }.maxOrNull() ?: 0.0
+        val view = def?.let(CalibrationPlatformService::me7View)
+        // A profile can identify KFURL by an arbitrary title. Its equation still tells how it was decoded.
+        val nativeScale = when (view) {
+            CalibrationPlatform.STOCK -> true
+            CalibrationPlatform.ME7_5120 -> false
+            else -> Hack5120Mode.linearSlope(def?.zAxis)?.let {
+                it > CalibrationDefaults.ME7_KFURL_5120_FACTOR_RANGE.endInclusive
+            } ?: true
+        }
         return when {
-            hack5120 && maxU > 0.17 && (urlSlope == null || urlSlope > 3.4e-6) -> scaleMapZ(map, 0.5) to 0.5
-            def != null && Hack5120Mode.isStockSensorBehind5120View(def to map, hack5120) -> scaleMapZ(map, 2.0) to 2.0
+            hack5120 && nativeScale && hasHalvedKfurl(map) -> scaleMapZ(map, 0.5) to 0.5
+            !hack5120 && view == CalibrationPlatform.ME7_5120 -> scaleMapZ(map, 2.0) to 2.0
             else -> map to 1.0
         }
     }

@@ -18,6 +18,8 @@ import di.MxTKoin
 import di.TestDispatcherProvider
 import di.fakeMxTModule
 import domain.math.map.Map3d
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.CalibrationPlatformService
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
@@ -104,6 +106,7 @@ class PidGains5120ScaleTest {
         logsToServe: EcuLogAdapter.ParsedLdrpidLogs? = null,
         q2Override: Pair<TableDefinition, Map3d>? = null,
         extraTables: List<Pair<TableDefinition, Map3d>> = emptyList(),
+        initialPlatformBin: File = sourceBin,
         test: TestScope.(
             vm: PidGainsViewModel,
             bin: File,
@@ -136,7 +139,10 @@ class PidGains5120ScaleTest {
 
         val target = WriteTarget.ToDraft(Draft("s4", 1, 0, bin, Instant.EPOCH))
         val writer = RealBinGateway(bin, defs, target)
-        val settings = FakeCarSettingsRepository(initialHack5120 = hack5120)
+        val platform = CalibrationPlatformService.binary(EcuPlatform.ME7, initialPlatformBin, defs)
+        val settings = FakeCarSettingsRepository(
+            initialHack5120 = CalibrationPlatformService.effectiveHack5120(platform, revision = hack5120)
+        )
         val logs = FakeLogSessionRepository().apply {
             if (logsToServe != null) nextLdrpidLogs = logsToServe
         }
@@ -307,18 +313,21 @@ class PidGains5120ScaleTest {
     }
 
     @Test
-    fun `switching 5120 setting updates view at once and drops typed edits`(@TempDir dir: File) = runTest {
-        openPage(dir, bin5120, hack5120 = false) { vm, _, settings, _, _ ->
+    fun `changing the detected revision scale updates the view and drops typed edits`(@TempDir dir: File) = runTest {
+        // Keep the gain tables fixed so this exercises the settings flow even before maps reload.
+        openPage(dir, bin5120, hack5120 = false, initialPlatformBin = stockBin) { vm, bin, settings, _, defs ->
             val stockEq = vm.uiState.value.maps["KFLDRQ2"]!!.first.zAxis.equation
             val stockVal = vm.uiState.value.maps["KFLDRQ2"]!!.second.zAxis[4][1]
-            assertTrue(stockEq.contains("0.050"), "Expected 0.050 view before toggle, got $stockEq")
+            assertTrue(stockEq.contains("0.050"), "Expected 0.050 view before the revision scale updates, got $stockEq")
             assertEquals(46.0, stockVal, 1e-6)
 
             val edited = Map3d(vm.uiState.value.maps["KFLDRQ2"]!!.second).apply { zAxis[4][1] = 15.0 }
             vm.edit("KFLDRQ2", edited)
             assertTrue(vm.uiState.value.writes.isNotEmpty())
 
-            settings.setHack5120(true)
+            val detected = CalibrationPlatformService.binary(EcuPlatform.ME7, bin, defs)
+            assertEquals(CalibrationPlatform.ME7_5120, detected)
+            settings.setHack5120(CalibrationPlatformService.effectiveHack5120(detected))
             advanceUntilIdle()
 
             val after = vm.uiState.value

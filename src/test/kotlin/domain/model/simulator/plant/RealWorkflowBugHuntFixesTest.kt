@@ -32,6 +32,7 @@ import domain.model.openloopfueling.align.AlignedLogs
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import domain.model.optimizer.MapDelta
 import domain.model.pfi.PfiShareCalculator
+import domain.model.platform.CalibrationPlatform
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.model.simulator.Me7Simulator
 import domain.port.CalibrationMapSlot
@@ -189,7 +190,7 @@ class RealWorkflowBugHuntFixesTest {
 
         // Real 5120 BIN opened with dual 20190711 XDF (hack5120=false auto-detect) must normalize physical values
         val maps5120 = parseBin(bin5120, defs)
-        val snap5120 = EcuCalibrationSnapshot.fromMapList(maps5120, EcuPlatform.ME7, label = "551M-5120-DualXdf", hack5120 = false)
+        val snap5120 = EcuCalibrationSnapshot.fromMapList(maps5120, EcuPlatform.ME7, label = "551M-5120-DualXdf")
         val kfurl5120Max = assertNotNull(snap5120.kfurl).zAxis.maxOf { it.max() }
         assertTrue(abs(kfurl5120Max - kfurlMax) < 0.005, "5120 physical KFURL ($kfurl5120Max) must match stock ($kfurlMax)")
         val kfprg5120First = assertNotNull(snap5120.kfprg).zAxis[0][0]
@@ -329,7 +330,7 @@ class RealWorkflowBugHuntFixesTest {
                 kfurl022AliasDef to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(0.22))),
                 kfurl033NativeDef to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(0.33))),
             ),
-            EcuPlatform.ME7, label = "High5120Kfurl033", profile = null, hack5120 = false
+            EcuPlatform.ME7, label = "High5120Kfurl033", profile = null
         )
         assertEquals(0.165, assertNotNull(snapKfurl033.kfurl).zAxis[0][0], 1e-4, "resolveNativeKfurl must accept native 0.33 (halved to 0.165 in 5120) over 0.22 2x alias (M8j)")
         val transposedQ2Only = TableDefinition(
@@ -1474,7 +1475,7 @@ class RealWorkflowBugHuntFixesTest {
             ) to Map3d(arrayOf(100.0, 350.0), arrayOf(2000.0, 5000.0), arrayOf(arrayOf(25.0, 25.0), arrayOf(25.0, 25.0)))
         )
         val annotated5120Snap = EcuCalibrationSnapshot.fromMapList(
-            annotated5120List, EcuPlatform.ME7, label = "Annotated-5120", profile = null, hack5120 = false
+            annotated5120List, EcuPlatform.ME7, label = "Annotated-5120", profile = null
         )
         assertEquals(0.106, annotated5120Snap.kfurl!!.zAxis[0][0], 1e-4, "[KFURL] must halve to physical 0.106 %/hPa")
         assertEquals(140.0, annotated5120Snap.kfprg!!.zAxis[0][0], 1e-4, "[KFPRG] must double to physical 140 hPa")
@@ -1641,24 +1642,49 @@ class RealWorkflowBugHuntFixesTest {
         assertFalse(rawImxResult["dominant_error"]!!.jsonPrimitive.content.contains("PSSOL", ignoreCase = true))
         assertTrue(rawImxResult["mean_abs_boost_error_mbar"]!!.jsonPrimitive.double < 20.0)
 
-        // Overshooting raw 5120 pull on STOCK BIN with engine.hack5120 = false: log-triggered 5120 (parsedLogs.normalizedFrom5120)
-        // MUST switch dual-view KFLDRQ2 to 0.025*X even when BIN-level detectHintFromBin returns null!
-        MxTAgentEngine(File(dir, "opt-log-triggered-5120")).use { eng ->
-            eng.callTool("mxt_load_ecu", buildJsonObject {
-                put("bin_path", stockBin.absolutePath); put("definition_path", xdf.absolutePath); put("platform", "ME7")
-            })
-            eng.hack5120 = false
-            eng.callTool("mxt_logs", buildJsonObject {
-                put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120OvershootLog.absolutePath)) })
-            })
-            val res = eng.callTool("mxt_optimize", buildJsonObject { put("kfldimx_from_steady_duty", true); put("dry_run", true) })
-            assertTrue(res["ok"]!!.jsonPrimitive.boolean)
-            val q2Prop = assertNotNull(eng.pendingProposals["KFLDRQ2"], "Overshooting 5120 pull must produce a non-null KFLDRQ2 proposal")
-            assertTrue(
-                q2Prop.first.zAxis.equation.contains("0.025"),
-                "Log-triggered 5120 must switch dual-view KFLDRQ2 to 0.025*X, got ${q2Prop.first.zAxis.equation}"
-            )
+        fun assertGainView(bin: File, log: File, binary: CalibrationPlatform, expectedEquation: String) =
+            MxTAgentEngine(File(dir, "opt-${bin.nameWithoutExtension}-${log.nameWithoutExtension}")).use { eng ->
+                eng.callTool("mxt_load_ecu", buildJsonObject {
+                    put("bin_path", bin.absolutePath)
+                    put("definition_path", xdf.absolutePath)
+                    put("platform", "ME7")
+                })
+                assertEquals(binary, eng.binaryPlatform)
+                assertFalse(eng.hack5120, "This case has no saved 5120 override")
+                eng.callTool("mxt_logs", buildJsonObject {
+                    put("action", "load")
+                    put("paths", buildJsonArray { add(JsonPrimitive(log.absolutePath)) })
+                })
+                val res = eng.callTool("mxt_optimize", buildJsonObject {
+                    put("kfldimx_from_steady_duty", true)
+                    put("dry_run", true)
+                })
+                assertTrue(res["ok"]!!.jsonPrimitive.boolean, "$res")
+                val q2Prop = assertNotNull(eng.pendingProposals["KFLDRQ2"], "The overshooting pull must produce a KFLDRQ2 proposal")
+                assertTrue(
+                    q2Prop.first.zAxis.equation.contains(expectedEquation),
+                    "The KFLDRQ2 view must use $expectedEquation * X, got ${q2Prop.first.zAxis.equation}"
+                )
+            }
+
+        // A conclusive stock BIN uses its own gain scale even with a half-pressure log.
+        assertGainView(stockBin, raw5120OvershootLog, CalibrationPlatform.STOCK, "0.05")
+
+        // A halved DSLGRAD on stock pressure maps makes the BIN inconclusive. The same overshoot
+        // then selects between the two gain views based on the log's own barometer.
+        val partialConversion = File(dir, "stock-with-halved-dslgrad.bin")
+        partialConversion.writeBytes(stockBin.readBytes().apply {
+            val offset = 0x13DEC
+            val native = (this[offset].toInt() and 0xff) or ((this[offset + 1].toInt() and 0xff) shl 8)
+            val half = native / 2
+            this[offset] = half.toByte()
+            this[offset + 1] = (half ushr 8).toByte()
+        })
+        val fullPressureOvershoot = File(dir, "physical_overshoot.csv").also {
+            write5120Log(it, 1.0, overshootMbar = 160.0)
         }
+        assertGainView(partialConversion, raw5120OvershootLog, CalibrationPlatform.CANNOT_TELL, "0.025")
+        assertGainView(partialConversion, fullPressureOvershoot, CalibrationPlatform.CANNOT_TELL, "0.05")
 
         // Single-view native 0.05*X KFLDRQ2 on 5120 BIN with overshooting pull:
         // (a) PID analysis halves Z-gain (25.000 max D-gain warning, not 50.000);
@@ -2141,20 +2167,35 @@ class RealWorkflowBugHuntFixesTest {
                 yAxis = arrayOf(2500.0, 5500.0),
                 zAxis = arrayOf(arrayOf(10.0, 10.0, 10.0), arrayOf(10.0, 10.0, 10.0))
             )
-            // Put stock KFLDIMX FIRST, 5120 view SECOND, and start with hack5120=false so log-triggered 5120 triggers resolveKfldimx!
-            optDualEng.hack5120 = false
-            optDualEng.mapList = optDualEng.mapList
-                .filterNot { (d, _) -> d.tableName.equals("KFLDIMX", true) || d.tableName.startsWith("KFLDRQ2", true) } +
-                listOf(stockImx, phys5120ImxDef to phys5120ImxMap, highLdeQ2Def to highLdeQ2Map)
-            // First load tracking raw5120Log -> produces KFLDIMX suggestion (pins resolveKfldimx selecting [KFLDIMX] (5120) on log-triggered 5120!)
-            optDualEng.callTool("mxt_logs", buildJsonObject {
-                put("action", "load"); put("paths", buildJsonArray { add(JsonPrimitive(raw5120Log.absolutePath)) })
+            fun trackWithBothImxViews() {
+                // Keep the stock definition first so file order cannot stand in for platform selection.
+                optDualEng.mapList = optDualEng.mapList
+                    .filterNot { (d, _) -> d.tableName.equals("KFLDIMX", true) || d.tableName.startsWith("KFLDRQ2", true) } +
+                    listOf(stockImx, phys5120ImxDef to phys5120ImxMap, highLdeQ2Def to highLdeQ2Map)
+                optDualEng.callTool("mxt_logs", buildJsonObject {
+                    put("action", "load")
+                    put("paths", buildJsonArray { add(JsonPrimitive(raw5120Log.absolutePath)) })
+                })
+                val result = optDualEng.callTool("mxt_optimize", buildJsonObject {
+                    put("kfldimx_from_steady_duty", true)
+                    put("boost_control_mode", "BOSCH")
+                    put("ldrxn_target", 150.0)
+                })
+                assertTrue(result["ok"]!!.jsonPrimitive.boolean, "Dual-view KFLDIMX optimize must succeed: $result")
+            }
+
+            assertEquals(CalibrationPlatform.STOCK, optDualEng.binaryPlatform)
+            trackWithBothImxViews()
+            assertEquals("KFLDIMX", optDualEng.pendingProposals["KFLDIMX"]?.first?.tableName, "The stock BIN keeps its KFLDIMX view with a half-scale log")
+
+            optDualEng.callTool("mxt_load_ecu", buildJsonObject {
+                put("bin_path", partialConversion.absolutePath)
+                put("definition_path", xdf.absolutePath)
+                put("platform", "ME7")
             })
-            val optDualTrackRes = optDualEng.callTool("mxt_optimize", buildJsonObject {
-                put("kfldimx_from_steady_duty", true)
-                put("boost_control_mode", "BOSCH"); put("ldrxn_target", 150.0)
-            })
-            assertTrue(optDualTrackRes["ok"]!!.jsonPrimitive.boolean, "Dual-view KFLDIMX optimize must succeed: $optDualTrackRes")
+            assertEquals(CalibrationPlatform.CANNOT_TELL, optDualEng.binaryPlatform)
+            assertFalse(optDualEng.hack5120)
+            trackWithBothImxViews()
             assertEquals(
                 "[KFLDIMX] (5120)",
                 optDualEng.pendingProposals["KFLDIMX"]?.first?.tableName,
