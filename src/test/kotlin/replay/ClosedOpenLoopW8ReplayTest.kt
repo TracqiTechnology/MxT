@@ -447,8 +447,8 @@ class ClosedOpenLoopW8ReplayTest {
                     // A Zeitronix export is a log of the car that Closed Loop does not read: nothing to read.
                     importOnTool(chooser, listOf(zeitronix))
                     awaitLabel(
-                        "No logs in Rev. 0 that Closed loop reads. Not read: ${zeitronix.name} (Zeitronix). " +
-                            "Closed loop reads ME7Logger CSV, MxT Logger CSV."
+                        "No logs in Rev. 0 that Closed Loop reads. Not read: ${zeitronix.name} (Zeitronix). " +
+                            "Closed Loop reads ME7Logger CSV, MxT Logger CSV."
                     )
                     onNodeWithTag("cl-tab-1").assertIsNotEnabled()
                     assertTrue(!isBandWriteEnabled("cl-write-band"))

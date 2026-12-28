@@ -87,6 +87,7 @@ import ui.navigation.CarSection
 import ui.navigation.DUAL_INJECTION_VIEW
 import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState
+import ui.navigation.label
 import ui.theme.TqTheme
 import java.io.File
 
@@ -220,7 +221,6 @@ class ToolLogs internal constructor(
 /** The tools that read a car's logs, for the keys of [LogChoices] and the "Used by" list of a log. */
 enum class LogTool(
     val key: String,
-    val label: String,
     val consumer: LogConsumer,
     /** The tool reads one log, not all of a revision's (Dual Injection's PFI log). */
     val single: Boolean = false,
@@ -229,23 +229,37 @@ enum class LogTool(
     /** The tool's reader merges its files and takes one pressure scale for them all, so it pools one scale only. */
     val oneScale: Boolean = false,
 ) {
-    LDRPID("ldrpid", "LDRPID", LogConsumer.LDRPID, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
-    OPTIMIZER("optimizer", "Signal Chain", LogConsumer.OPTIMIZER),
-    VE_MODEL("ve-model", "VE Model", LogConsumer.OPTIMIZER, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
-    FUEL_TRIM("fuel-trim", "Fuel trim", LogConsumer.FUEL_TRIM, scope = LogScope.SINCE_FUEL_CHANGE),
-    PLSOL("plsol", "PLSOL", LogConsumer.PLSOL, scope = LogScope.AGREEING_REVISIONS),
-    CLOSED_LOOP("closed-loop", "Closed loop", LogConsumer.CLOSED_LOOP),
-    OPEN_LOOP("open-loop", "Open loop", LogConsumer.OPEN_LOOP),
+    LDRPID("ldrpid", LogConsumer.LDRPID, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
+    OPTIMIZER("optimizer", LogConsumer.OPTIMIZER),
+    VE_MODEL("ve-model", LogConsumer.OPTIMIZER, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
+    FUEL_TRIM("fuel-trim", LogConsumer.FUEL_TRIM, scope = LogScope.SINCE_FUEL_CHANGE),
+    PLSOL("plsol", LogConsumer.PLSOL, scope = LogScope.AGREEING_REVISIONS),
+    CLOSED_LOOP("closed-loop", LogConsumer.CLOSED_LOOP),
+    OPEN_LOOP("open-loop", LogConsumer.OPEN_LOOP),
     // A wideband log says nothing about the BIN it was recorded on.
-    OPEN_LOOP_AFR("open-loop-afr", "Open loop (Zeitronix)", LogConsumer.OPEN_LOOP_AFR, scope = LogScope.EVERY_REVISION),
-    KFVPDKSD("kfvpdksd", "KFVPDKSD/E", LogConsumer.KFVPDKSD, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
-    WDKUGDN("wdkugdn", "WDKUGDN", LogConsumer.WDKUGDN),
-    DUAL_INJECTION("dual-injection", "Dual injection", LogConsumer.DUAL_INJECTION, single = true, scope = LogScope.SINCE_FUEL_CHANGE),
-    FKKVS("fkkvs", "FKKVS Linearization", LogConsumer.FKKVS),
-    KFZW("kfzw", "KFZW Knock Overlay", LogConsumer.KFZW_KNOCK),
-    INTAKE_TEMP("intake-temp", "Intake temperature", LogConsumer.INTAKE_TEMP, scope = LogScope.AGREEING_REVISIONS),
-    RANGE("range", "Range", LogConsumer.PLSOL, scope = LogScope.EVERY_REVISION),
-    SIMULATOR("simulator", "Simulate", LogConsumer.SIMULATOR);
+    OPEN_LOOP_AFR("open-loop-afr", LogConsumer.OPEN_LOOP_AFR, scope = LogScope.EVERY_REVISION),
+    KFVPDKSD("kfvpdksd", LogConsumer.KFVPDKSD, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
+    WDKUGDN("wdkugdn", LogConsumer.WDKUGDN),
+    DUAL_INJECTION("dual-injection", LogConsumer.DUAL_INJECTION, single = true, scope = LogScope.SINCE_FUEL_CHANGE),
+    FKKVS("fkkvs", LogConsumer.FKKVS),
+    KFZW("kfzw", LogConsumer.KFZW_KNOCK),
+    INTAKE_TEMP("intake-temp", LogConsumer.INTAKE_TEMP, scope = LogScope.AGREEING_REVISIONS),
+    RANGE("range", LogConsumer.PLSOL, scope = LogScope.EVERY_REVISION),
+    SIMULATOR("simulator", LogConsumer.SIMULATOR);
+
+    val label: String
+        get() = when (this) {
+            OPEN_LOOP_AFR -> "${CalibrationStepId.OPEN_LOOP.label} (Zeitronix)"
+            SIMULATOR -> "Simulate"
+            else -> requireNotNull(step()).label
+        }
+
+    fun labelFor(family: EcuPlatform, tables: List<Pair<TableDefinition, Map3d>>): String =
+        if (this == DUAL_INJECTION && !EcuModules.forPlatform(family).workflow.offersStep(CalibrationStepId.PFI_SHARE, tables)) {
+            CalibrationStepId.INJECTORS.label
+        } else {
+            label
+        }
 
     /** The tool reads the logs of every revision unless the user picked some. */
     val everyRevision: Boolean get() = scope == LogScope.EVERY_REVISION

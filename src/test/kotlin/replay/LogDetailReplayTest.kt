@@ -95,11 +95,11 @@ class LogDetailReplayTest : ReplayTestBase() {
             assertDetailOfFirstLog(car)
 
             // Used by: the tools that read all of R0's logs state what the log contributed and how many others they read with it.
-            waitUntil(timeoutMillis = 30_000) { textUnderTag("log-used-by-ldrpid") == "LDRPID0 WOT rows · with 2 other logs →" }
-            assertEquals("LDRPID0 WOT rows · with 2 other logs →", textUnderTag("log-used-by-ldrpid"))
+            waitUntil(timeoutMillis = 30_000) { textUnderTag("log-used-by-ldrpid") == "Boost Control0 WOT rows · with 2 other logs →" }
+            assertEquals("Boost Control0 WOT rows · with 2 other logs →", textUnderTag("log-used-by-ldrpid"))
             // This log has plsol and no pssol_w, which Signal Chain cannot read without; its 60 rows are all Open loop claims.
             assertEquals("Signal ChainNo pssol_w · with 2 other logs →", textUnderTag("log-used-by-optimizer"))
-            assertEquals("Open loop60 rows read · with 2 other logs →", textUnderTag("log-used-by-open-loop"))
+            assertEquals("Open Loop60 rows read · with 2 other logs →", textUnderTag("log-used-by-open-loop"))
             // VE Model reads it through the Alpha-N reader, which needs no requested pressure.
             assertEquals("VE Model60 rows read · with 2 other logs →", textUnderTag("log-used-by-ve-model"))
 
@@ -278,8 +278,8 @@ class LogDetailReplayTest : ReplayTestBase() {
             waitUntil(timeoutMillis = 30_000) { textUnderTag("log-detail-title") == logs[0].name }
             assertEquals("ECU in the log is this car's", textUnderTag("log-linked-car-verdict"))
             assertEquals("lime", markUnderTag("log-linked-car-dot"))
-            waitUntil(timeoutMillis = 30_000) { textUnderTag("log-used-by-ldrpid") == "LDRPID0 WOT rows →" }
-            assertEquals("LDRPID0 WOT rows →", textUnderTag("log-used-by-ldrpid"))
+            waitUntil(timeoutMillis = 30_000) { textUnderTag("log-used-by-ldrpid") == "Boost Control0 WOT rows →" }
+            assertEquals("Boost Control0 WOT rows →", textUnderTag("log-used-by-ldrpid"))
 
             // The default "N logs from R0" leaves the MED9 log out; Change logs lists it, not ticked, with the reason.
             onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }

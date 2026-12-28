@@ -158,6 +158,9 @@ class NavigationContractTest {
                 Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.02))),
         )
 
+        assertEquals("Injectors", LogTool.DUAL_INJECTION.labelFor(EcuPlatform.MED17, emptyList()))
+        assertEquals("PFI Share", LogTool.DUAL_INJECTION.labelFor(EcuPlatform.MED17, portInjection))
+
         val without = open(EcuPlatform.MED17)
         assertTrue(without.openStep(CalibrationStepId.INJECTORS, "Fueling"))
         without.openTool(LogTool.DUAL_INJECTION, emptyList())
@@ -285,9 +288,19 @@ class NavigationContractTest {
             LogTool.RANGE to CalibrationStepId.RANGE,
             LogTool.SIMULATOR to null,
         )
-        assertEquals(16, LogTool.entries.size)
+        assertEquals(
+            listOf("ldrpid", "optimizer", "ve-model", "fuel-trim", "plsol", "closed-loop", "open-loop",
+                "open-loop-afr", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "range", "simulator"),
+            LogTool.entries.map { it.key },
+        )
         for (tool in LogTool.entries) {
             assertEquals(expected[tool], tool.step(), "LogTool.${tool.name}.step()")
+            val label = when (tool) {
+                LogTool.OPEN_LOOP_AFR -> "Open Loop (Zeitronix)"
+                LogTool.SIMULATOR -> "Simulate"
+                else -> expected.getValue(tool)!!.label
+            }
+            assertEquals(label, tool.label, tool.key)
         }
         assertEquals("Knock", LogTool.KFZW.stepView())
         for (tool in LogTool.entries.filter { it != LogTool.KFZW }) {
