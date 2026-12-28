@@ -594,10 +594,11 @@ internal object AgentProjectService {
         is5120: Boolean,
     ): PlatformPair {
         val car = engine.activeCar()
-        val library = if (plat == EcuPlatform.MED17 && car != null) ProjectPlatforms.librarySwitchDefinitions(car) else emptyList()
+        val med17Car = car?.takeIf { plat == EcuPlatform.MED17 }
+        val library = med17Car?.let { ProjectPlatforms.librarySwitchDefinitions(it, binFile) }.orEmpty()
         val platforms = PlatformPair(
             CalibrationPlatformService.definition(plat, defs),
-            CalibrationPlatformService.binary(plat, binFile, defs, listOf(library)),
+            CalibrationPlatformService.binary(plat, binFile, defs, med17Car?.let(ProjectPlatforms::ds1LibraryDefinitions).orEmpty()),
         )
         val binary = if (plat == EcuPlatform.MED17) {
             CalibrationPlatformService.effectiveMed17Binary(platforms, car?.setup?.calibrationStrategy)

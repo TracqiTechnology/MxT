@@ -141,12 +141,16 @@ class FileBinWriteGateway(
             )
             CalibrationPlatformService.effectiveMed17Binary(pair, car?.setup?.calibrationStrategy)
         } else ProjectPlatforms.resolve(car, file).effectiveMed17Binary
+        val ds1Car = car?.takeIf { platform == CalibrationPlatform.MED17_DS1 }
+        val foreign = ds1Car?.let { ProjectPlatforms.foreignSwitchDefinitions(it, file) }.orEmpty()
         val known = when (platform) {
-            CalibrationPlatform.MED17_DS1 -> (definitions + car?.let(ProjectPlatforms::librarySwitchDefinitions).orEmpty()).distinct()
+            CalibrationPlatform.MED17_DS1 ->
+                (definitions - foreign + ds1Car?.let { ProjectPlatforms.librarySwitchDefinitions(it, file) }.orEmpty()).distinct()
             CalibrationPlatform.STOCK -> definitions.filterNot(policy::isSwitchDefinition)
             else -> definitions
         }
         val refusal = policy.platformWriteRefusal(platform, known, writes.map { it.first })
+            ?: "Its definition does not fit this BIN.".takeIf { writes.any { (table, _) -> table in foreign } }
         check(refusal == null) { "Refusing to write '${writes.firstOrNull()?.first?.tableName}'. $refusal" }
         return known
     }

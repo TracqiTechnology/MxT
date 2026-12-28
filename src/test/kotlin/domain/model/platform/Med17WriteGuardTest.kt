@@ -287,6 +287,10 @@ class Med17WriteGuardTest {
                     zAxis[0][1] = 50.0
                     zAxis[1][1] = 52.0
                 }
+                val stale = ready.tables.single { it.first.tableName == "Limit Gasoline 0" }
+                val refusal = assertIs<BinWriteOutcome.Error>(fixture.binWriter.writeBatchToDraft(listOf(kfzw to changed, stale)))
+                assertTrue(refusal.message.contains("does not fit this BIN"), refusal.message)
+                assertContentEquals(replacement, draft.readBytes())
                 assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(kfzw, changed))
                 val expected = replacement.copyOf().apply {
                     this[0x61] = 25

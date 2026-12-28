@@ -399,7 +399,7 @@ class StoreCalibrationRepository(
                         val merged = when (car.family) {
                             EcuPlatform.ME7 -> ProjectPlatforms.withPressureViews(defs.merged, defs.xdfDefs)
                             EcuPlatform.MED17 -> if (platform.effectiveMed17Binary == CalibrationPlatform.MED17_DS1) {
-                                (defs.merged + ProjectPlatforms.librarySwitchDefinitions(car)).distinct()
+                                (defs.merged + ProjectPlatforms.librarySwitchDefinitions(car, binFile)).distinct()
                             } else defs.merged
                             else -> defs.merged
                         }
