@@ -2,6 +2,8 @@ package domain.model.range
 
 import data.parser.xdf.AxisDefinition
 import domain.math.map.Map3d
+import kotlin.math.abs
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -137,6 +139,42 @@ class RangeRowTest {
         assertTrue(proposal.isBaseline)
         assertEquals(row(10.0, 20.0, 30.0, 40.0, 55.0, 70.0, 80.0, 100.0), proposal.row)
     }
+
+    /** The search gives a losing row up before it has seen every map. This one looks at all maps of all rows. */
+    @Test
+    fun `the row and its harm are those of a search that looks at every map`() {
+        val random = Random(17)
+        val x = List(12) { 10.0 * (it + 1) }
+        var stretched = 0
+        repeat(60) {
+            val maps = List(4) { index ->
+                on(RangeMapKind.entries[index % 3], x, List(x.size) { random.nextInt(-8000, 8000) / 1000.0 })
+            }
+            val proposal = RangeRow.propose(x, 180.0, halfSteps, "KFTEST", maps).getOrThrow()
+            val plain = RangeRow.baseline(x, 180.0, halfSteps, "KFTEST").getOrThrow()
+            val plainHarm = harmOf(maps, plain)
+            fun share(row: List<Double>) = harmOf(maps, row).maxOf { (kind, harm) -> harm / plainHarm.getValue(kind) }
+            val best = RangeRow.candidates(x, 180.0, halfSteps).minBy(::share)
+
+            assertEquals(share(best) > 1.0, proposal.isBaseline)
+            assertEquals(if (proposal.isBaseline) plain else best, proposal.row)
+            assertEquals(harmOf(maps, proposal.row), proposal.harm)
+            assertEquals(plainHarm, proposal.baselineHarm)
+            if (!proposal.isBaseline) stretched++
+        }
+        assertTrue(stretched in 10..50, "both outcomes are covered: $stretched of 60")
+    }
+
+    private fun harmOf(maps: List<RangeMapOnAxis>, row: List<Double>): Map<RangeMapKind, Double> =
+        maps.groupBy { it.kind }.mapValues { (kind, ofKind) ->
+            ofKind.maxOf { entry ->
+                val after = RangeResample.onto(entry.z, entry.map, row.toTypedArray(), null)
+                (entry.map.xAxis + row).filter { it <= entry.map.xAxis.last() }.maxOf { x ->
+                    val change = after.lookup(x, 1000.0) - entry.map.lookup(x, 1000.0)
+                    if (kind == RangeMapKind.FUEL_MASS) abs(change) else maxOf(change, 0.0)
+                }
+            }
+        }
 
     @Test
     fun `maps that are not ignition, lambda or fuel mass do not rank rows`() {
