@@ -476,6 +476,7 @@ internal fun BoostRequestBand(
         onWrite = { vm.requestWrite(target) },
         modifier = Modifier.testTag("plsol-write-band"),
         enabled = write.canWrite,
+        pending = write.reading,
         alwaysWrite = write.refusal == null && !write.reading,
         reason = write.refusal ?: "Reading the file".takeIf { write.reading },
         values = bandValues(write),

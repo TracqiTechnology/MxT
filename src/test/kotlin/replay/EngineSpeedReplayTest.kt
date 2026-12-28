@@ -30,6 +30,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import data.model.EcuPlatform
 import data.project.draft.DraftCar
+import domain.session.CarFlowClosing
 import domain.session.CarFlowHistory
 import domain.session.FlowStop
 import domain.session.StepStatus
@@ -143,6 +144,17 @@ class EngineSpeedReplayTest : ReplayTestBase() {
                     SweepOracles.nonChecksumChangedOffsets(original, after),
                 )
                 assertContentEquals(original, car.fixture.store.revisionBin(car.id, 0).readBytes())
+                waitUntil("the settings-only draft can finish", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    history.scans.value[car.id]?.closing == CarFlowClosing.Finish(1)
+                }
+                val finish = button("Finish Rev. 1") and isEnabled()
+                onNode(finish and hasAnyAncestor(hasTestTag("rev-limit-page-write-band"))).assertExists()
+                // Idle has no local write or outcome to put in its band.
+                openStep(CalibrationStepId.IDLE)
+                onNode(finish and hasAnyAncestor(hasTestTag("idle-page-write-band"))).assertIsDisplayed()
+                save("repair-idle-finish")
+                assertContentEquals(after, draft.binFile.readBytes())
+                openStep(CalibrationStepId.REV_LIMIT)
                 await("the draft's one change", "1 change")
                 onNodeWithTag("draft-changes").performClick()
                 await("the page's entry", "Rev limit: NMAX, NMAXOG, NMAXF")

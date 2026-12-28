@@ -212,6 +212,10 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                     what = state.mapLabel,
                     target = writeTarget,
                     enabled = state.canWrite,
+                    idle = state.kfvpdksdConfigured && state.binLoaded && state.problem == null &&
+                        state.kfvpdksdResult == null,
+                    writeRefused = !state.kfvpdksdConfigured,
+                    pending = state.binReading || state.isLoading || toolLogs?.readingFiles == true,
                     reason = bandReason,
                     status = null,
                     onWrite = { vm.requestWrite(writeTarget) },

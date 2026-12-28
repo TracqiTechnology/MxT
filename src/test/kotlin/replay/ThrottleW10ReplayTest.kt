@@ -389,7 +389,7 @@ class ThrottleW10ReplayTest {
                     awaitScreen("the empty tool") { toolLogsLabel() == "No logs yet" }
                     assertEquals("No logs yet", toolLogsLabel(), "a revision without logs")
                     assertTrue(textExists(NEEDS_BASE_RUN), "empty state must show '$NEEDS_BASE_RUN'")
-                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertDoesNotExist()
 
                     // A Zeitronix export is a log of the car that KFVPDKSD does not read: the screen names the file,
                     // what it is and what KFVPDKSD reads, and offers nothing to write.
@@ -399,7 +399,7 @@ class ThrottleW10ReplayTest {
                     awaitScreen("the reason for the Zeitronix log") { toolLogsLabel() == notRead }
                     assertEquals(notRead, toolLogsLabel(), "why the Zeitronix log is not read")
                     assertTrue(textExists(NEEDS_BASE_RUN), "empty state must show '$NEEDS_BASE_RUN'")
-                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertDoesNotExist()
 
                     // Good logs afterwards: a suggestion appears.
                     importOnTool(chooser, good.listFiles()!!.toList())
@@ -625,7 +625,7 @@ class ThrottleW10ReplayTest {
                     assertTrue(textExists(NEEDS_BASE_RUN), "no base-boost run in the boosted log")
                     assertTrue(!exists("kfvpdksd-calculated-cell-11-11"), "nothing is calculated yet")
                     assertTrue(!exists("kfvpdksd-wgdc-warning"), "the warning comes with the calculation")
-                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertDoesNotExist()
 
                     onNodeWithTag("kfvpdksd-use-these-logs").performClick()
                     awaitScreen("the table from the boosted log") { exists("kfvpdksd-calculated-cell-11-11") }

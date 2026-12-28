@@ -1,7 +1,6 @@
 package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -76,7 +75,7 @@ class FuelTrimBinSwitchReplayTest {
                 waitForIdle()
 
                 waitUntil(timeoutMillis = 30_000) { !isFuelTrimWriteEnabled() }
-                onNode(fuelTrimWriteButton()).assertIsNotEnabled()
+                onNode(fuelTrimWriteButton()).assertDoesNotExist()
                 // The reason names the BIN that is being read, and does not send the tuner to Configuration.
                 val reason = textOfTag("fuel-trim-bin-reading")
                 assertTrue(

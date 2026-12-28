@@ -50,7 +50,7 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 target = target,
                 onWrite = { vm.requestRunWrite(target, mode.duty) },
                 modifier = tag,
-                enabled = !state.showProgress && !state.fixedDutyLoading,
+                pending = state.showProgress || state.fixedDutyLoading,
                 values = values,
                 reason = reason,
                 status = status,
@@ -77,6 +77,7 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 status = status,
                 controls = { RunRevision(mode.revision) },
                 enabled = false,
+                pending = state.fixedDutyLoading,
                 closingOverride = CarFlowClosing.Finish(mode.revision),
             )
         }
@@ -85,6 +86,7 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 heldRunLabel(mode.duty), "", target, {}, tag, status = status,
                 controls = { RunRevision(mode.revision) },
                 enabled = false,
+                pending = state.fixedDutyLoading,
                 closingOverride = CarFlowClosing.ImportLogs(mode.revision),
                 closingLogs = toolLogs,
             )
@@ -99,7 +101,8 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 target = target,
                 onWrite = { vm.requestFinishingWrite(target) },
                 modifier = tag,
-                enabled = !state.showProgress && !state.fixedDutyLoading && actualNames.isNotEmpty(),
+                enabled = actualNames.isNotEmpty(),
+                pending = state.showProgress || state.fixedDutyLoading,
                 reason = reason,
                 status = status,
                 controls = { HeldRunNotice(state) },

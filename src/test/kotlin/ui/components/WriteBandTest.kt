@@ -83,6 +83,47 @@ class WriteBandTest {
     }
 
     @Test
+    fun `a pending band shows no Write Finish or Import even with a closing action`() {
+        TestCarFixture().use { fixture ->
+            val bin = File(ME7_BIN).copyTo(File(fixture.root, "pending-source.bin"))
+            val draft = requireNotNull(fixture.openCar(bin = bin, openDraft = true).draft)
+            var waiting by mutableStateOf(true)
+            var closing: CarFlowClosing by mutableStateOf(CarFlowClosing.Finish(draft.number))
+            runDesktopComposeUiTest(width = 1100, height = 200) {
+                setContent {
+                    fixture.ProvideKoin {
+                        MxTTheme {
+                            CompositionLocalProvider(LocalCarFlow provides CarFlow(closing = closing)) {
+                                WriteBand(
+                                    "Fuel Trim", "rk_w", WriteTarget.ToDraft(draft), {},
+                                    enabled = false,
+                                    reason = "Waiting for the BIN to re-read".takeIf { waiting },
+                                    pending = waiting,
+                                )
+                            }
+                        }
+                    }
+                }
+                val write = onNode(hasText("Write rk_w", substring = true) and hasClickAction())
+                val finish = onNode(hasText("Finish Rev. 1") and hasClickAction())
+                val import = onNode(hasText("Import logs into Rev. 1…") and hasClickAction())
+                onNodeWithText("Waiting for the BIN to re-read").assertExists()
+                write.assertDoesNotExist()
+                finish.assertDoesNotExist()
+
+                runOnIdle { closing = CarFlowClosing.ImportLogs(1) }
+                write.assertDoesNotExist()
+                import.assertDoesNotExist()
+
+                runOnIdle { waiting = false }
+                import.assertIsEnabled()
+                runOnIdle { closing = CarFlowClosing.Finish(1) }
+                finish.assertIsEnabled()
+            }
+        }
+    }
+
+    @Test
     fun `own result and always present write take precedence over Finish`() {
         TestCarFixture().use { fixture ->
             val bin = File(ME7_BIN).copyTo(File(fixture.root, "finish-source.bin"))

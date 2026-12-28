@@ -124,7 +124,11 @@ fun SignalChainScreen(viewModel: SignalChainViewModel? = null) {
             if (band.steps.isNotEmpty() || band.outcome != null || band.refusal != null ||
                 ui.navigation.LocalCarFlow.current.closing != null
             ) {
-                ChainWriteBand(band, writeTarget, otherLogs, onTick = vm::tick, onWrite = { vm.requestWrite(writeTarget) })
+                ChainWriteBand(
+                    band, writeTarget, otherLogs,
+                    pending = band.names.isEmpty() && (state.analysing || toolLogs?.readingFiles == true),
+                    onTick = vm::tick, onWrite = { vm.requestWrite(writeTarget) },
+                )
             }
         },
     ) {
@@ -441,6 +445,7 @@ private fun ChainWriteBand(
     band: ChainBandState,
     target: WriteTarget,
     otherLogs: Map<ChainStep, String>,
+    pending: Boolean,
     onTick: (ChainStep, Boolean) -> Unit,
     onWrite: () -> Unit,
 ) {
@@ -457,6 +462,8 @@ private fun ChainWriteBand(
         target = target,
         onWrite = onWrite,
         enabled = names.isNotEmpty(),
+        pending = pending,
+        writeRefused = names.isEmpty() && band.refusal != null,
         status = status,
         modifier = Modifier.testTag("sc-write-band"),
         controls = {

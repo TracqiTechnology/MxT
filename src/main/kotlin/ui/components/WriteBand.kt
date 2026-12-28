@@ -103,7 +103,8 @@ data class WriteBandAction(val label: String, val onClick: () -> Unit, val enabl
  * A displayed [reason] replaces [options]. A refused write stays disabled while left-side
  * [controls] remain usable. Use [writeRefused] when the page displays its refusal separately.
  * [idle] keeps an informational reason when the page has no proposal. A car's closing action can
- * use the empty slot. An [alwaysWrite] action keeps its own button. [closingOverride] is for a held run.
+ * use the empty slot. Use [pending] while inputs are being read or worked out; the primary slot stays empty.
+ * An [alwaysWrite] action keeps its own button at rest. [closingOverride] is for a held run.
  * At narrow viewports (e.g. 1100 px) clusters wrap onto separate rows before the primary write
  * button can be cut or ellipsized.
  */
@@ -124,6 +125,7 @@ fun WriteBand(
     alwaysWrite: Boolean = false,
     idle: Boolean = false,
     writeRefused: Boolean = false,
+    pending: Boolean = false,
     closingOverride: CarFlowClosing? = null,
     closingLogs: ToolLogs? = null,
     options: @Composable RowScope.() -> Unit = {},
@@ -131,16 +133,20 @@ fun WriteBand(
     val colors = TqTheme.colors
     val targetReason = reason?.takeIf { it.isNotBlank() } ?: (target as? WriteTarget.Refused)?.reason
     val (writeClick, copying) = rememberFirstWriteClick(target, onWrite)
-    val canWrite = enabled && !writeRefused && targetReason == null && target.isWritable && !copying
+    val canWrite = !pending && enabled && !writeRefused && targetReason == null && target.isWritable && !copying
     val suggestedClosing = closingOverride ?: LocalCarFlow.current.closing
     val refused = !idle && targetReason != null && closingOverride == null &&
         (reason?.isNotBlank() == true || enabled || suggestedClosing !is CarFlowClosing.ImportLogs)
-    val showWrite = canWrite || copying || alwaysWrite || refused || writeRefused
-    val closing = suggestedClosing.takeIf { action == null && !showWrite }
+    val showWrite = !pending && (canWrite || copying || alwaysWrite || refused || writeRefused)
+    val closing = suggestedClosing.takeIf { !pending && action == null && !showWrite }
     val lifecycle = closing?.let { rememberClosingBandAction(it, closingLogs, closingOverride != null) }
-    val button = action ?: lifecycle?.button ?: if (showWrite) {
-        WriteBandAction(target.writeLabel(what), writeClick, canWrite)
-    } else null
+    val button = when {
+        pending -> null
+        action != null -> action
+        lifecycle != null -> lifecycle.button
+        showWrite -> WriteBandAction(target.writeLabel(what), writeClick, canWrite)
+        else -> null
+    }
     val activeReason = reason?.takeIf { it.isNotBlank() } ?: targetReason.takeIf { action == null && lifecycle == null }
     val shape = TqShapes.Plate
 

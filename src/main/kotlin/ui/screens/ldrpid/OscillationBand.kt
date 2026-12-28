@@ -59,6 +59,7 @@ internal fun OscillationBand(
                     HeldRunNotice(ldrpidState)
                 },
                 enabled = false,
+                pending = gainsState.showProgress,
                 closingOverride = CarFlowClosing.Finish(mode.revision),
             )
         }
@@ -74,6 +75,7 @@ internal fun OscillationBand(
                     RunRevisionLabel(mode.revision)
                 },
                 enabled = false,
+                pending = gainsState.showProgress,
                 closingOverride = CarFlowClosing.ImportLogs(mode.revision),
                 closingLogs = toolLogs,
             )
@@ -85,7 +87,8 @@ internal fun OscillationBand(
                 target = target,
                 onWrite = { viewModel.requestOscillationRunWrite(target) },
                 modifier = tag,
-                enabled = !gainsState.showProgress && gainsState.gainForRunText.isNotBlank(),
+                enabled = gainsState.gainForRunText.isNotBlank(),
+                pending = gainsState.showProgress,
                 reason = gainsState.writeBlockReason,
                 status = status,
                 controls = {
@@ -114,6 +117,7 @@ internal fun OscillationBand(
                 onWrite = { viewModel.requestWrite(target) },
                 modifier = tag,
                 enabled = gainsState.writes.isNotEmpty(),
+                pending = gainsState.showProgress && gainsState.writes.isEmpty(),
                 reason = gainsState.writeBlockReason,
                 status = status,
                 controls = {

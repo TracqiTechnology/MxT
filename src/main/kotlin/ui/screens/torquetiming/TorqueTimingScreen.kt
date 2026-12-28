@@ -268,6 +268,8 @@ fun TorqueTimingScreen(
             TorqueTimingWriteBand(
                 state = state,
                 writeTarget = writeTarget,
+                knockPending = knockLogs?.readingFiles == true || (knockLogs?.files.orEmpty().isNotEmpty() &&
+                    state.kfzwState.activeKnockTarget != null && !state.kfzwState.knockIsRead),
                 onWriteBatch = { vm.requestWrite(writeTarget) },
                 onWriteMonitor = { pendingMonitorWrite = it to writeTarget },
                 onKnockMarginChange = { vm.kfzw?.setKnockMarginFactor(it) },
@@ -827,6 +829,7 @@ private fun TargetFieldRow(
 private fun TorqueTimingWriteBand(
     state: TorqueTimingUiState,
     writeTarget: WriteTarget,
+    knockPending: Boolean,
     onWriteBatch: () -> Unit,
     onWriteMonitor: (MonitorTable) -> Unit,
     onKnockMarginChange: (Double) -> Unit,
@@ -842,6 +845,7 @@ private fun TorqueTimingWriteBand(
                 what = active?.map?.name ?: "Torque Monitor",
                 target = writeTarget,
                 enabled = active != null && active.changedCells > 0,
+                alwaysWrite = active != null,
                 status = status,
                 onWrite = { if (active != null) onWriteMonitor(active) },
                 modifier = Modifier.testTag("torque-timing-write-band"),
@@ -857,6 +861,7 @@ private fun TorqueTimingWriteBand(
                 what = knock.what,
                 target = writeTarget,
                 enabled = knock.canWrite,
+                pending = knockPending,
                 reason = knock.refusal,
                 // No numbers before there is knock to take out.
                 values = if (knock.mapCount == 0) emptyList() else listOf(

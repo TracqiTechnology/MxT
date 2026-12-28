@@ -136,6 +136,8 @@ fun Med17PfiShareScreen(
                     target = writeTarget,
                     onWrite = { vm.writePfiShare(writeTarget) },
                     enabled = state.canWritePfiShare && vm.pfiShareHasChanges(state),
+                    pending = state.binReading || state.rereadPending || split.showProgress ||
+                        toolLogs?.readingFiles == true,
                     writeRefused = split.errorMessage != null,
                     reason = writeReason,
                     status = split.splitWriteOutcome.toWriteStatus(),

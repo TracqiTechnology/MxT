@@ -9,6 +9,8 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -27,10 +29,13 @@ import domain.model.fueltrim.FuelTrimBulkApply
 import domain.port.CalibrationMapSlot
 import domain.port.CarLogLibraryRepository.ToolLogChoice
 import domain.session.CarFlow
+import domain.session.CarFlowClosing
 import domain.session.CarFlowHistory
 import domain.session.FlowStop
 import domain.session.StepStatus
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.ALPHA_N
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.THROTTLE_HANDOFF
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.CLOSED_LOOP
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.FUEL_TRIM
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.INJECTORS
@@ -109,6 +114,100 @@ class GuidedStepsReplayTest {
                 finishAndImport(band, "Guided fueling", log)
                 assertContentEquals(stock, fixture.store.revisionBin(carId, 0).readBytes())
                 capture("me7-card-dark")
+            }
+        }
+
+        @Test
+        fun `Throttle Handoff offers Finish when both calculated maps are stored`() {
+            fixture.settings.updateHardware { it.copy(injectorCcMin = 550.0) }
+            val logs = ThrottleW10.ME7_LOGS.map { addLog(File(it)) }.toSet()
+            selectTools(mapOf(LogTool.KFVPDKSD to logs))
+            val log = File("example/me7/logs/me7/log_typical_20201016_211141.csv")
+            guided(dark = true, logToImport = log) {
+                writeInjector()
+                follow(THROTTLE_HANDOFF)
+                val band = "kfvpdksd-write-band"
+                val stock = stockBinCopy.readBytes()
+                val bytes = write(band, hasTestTag("write-confirm-yes")) { writtenBin ->
+                    val tableAddresses = mapOf("KFVPDKSD" to ThrottleW10.KFVPDKSD_Z, "KFVPDKSE" to ThrottleW10.KFVPDKSE_Z)
+                    for ((name, address) in tableAddresses) {
+                        val end = address + 12 * 12 * Short.SIZE_BYTES
+                        assertTrue((address until end).any { stock[it] != writtenBin[it] }, "$name words must change")
+                    }
+                }
+                dot("step-THROTTLE_HANDOFF", written)
+                assertEquals(CarFlowClosing.Finish(1), awaitScan().closing)
+                onNode(writeButtonMatcher(band)).assertDoesNotExist()
+                finishAndImport(band, "Throttle handoff", log, "repair-throttle-dark")
+                assertContentEquals(bytes, fixture.store.revisionBin(carId, 1).readBytes())
+            }
+        }
+
+        @Test
+        fun `invalid KRKTE text refuses Write and cannot hide behind Finish`() {
+            fixture.settings.updateHardware { it.copy(injectorCcMin = 550.0) }
+            selectTools(emptyMap())
+            val log = File(ThrottleW10.ME7_LOGS.last())
+            guided(dark = false, logToImport = log) {
+                writeInjector()
+                val band = "krkte-write-band"
+                assertEquals(CarFlowClosing.Finish(1), awaitScan().closing)
+                val finish = hasAnyAncestor(hasTestTag(band)) and hasText("Finish Rev. 1")
+                onNode(finish and isEnabled()).assertIsDisplayed()
+                val before = tempBinFile.readBytes()
+                val commits = fixture.binWriter.commitCount.value
+                var prior = "550.0"
+                for (invalid in listOf("0", "-550", "abc", "")) {
+                    InjectionW7.run { fieldHolding(prior) }.performTextReplacement(invalid)
+                    waitForIdle()
+                    onNode(writeButtonMatcher(band)).assertIsNotEnabled()
+                    onNode(hasAnyAncestor(hasTestTag(band)) and
+                        hasText("Enter positive values for the injector calculation.")).assertExists()
+                    onNode(finish).assertDoesNotExist()
+                    assertEquals(commits, fixture.binWriter.commitCount.value)
+                    assertContentEquals(before, tempBinFile.readBytes())
+                    prior = invalid
+                }
+                capture("repair-krkte-refused-light")
+                InjectionW7.run { fieldHolding(prior) }.performTextReplacement("550.0")
+                finishAndImport(band, "Injector", log, "repair-krkte-light")
+            }
+        }
+
+        @Test
+        fun `read-only Alpha-N pills offer Finish without a Write button`() {
+            fixture.settings.updateHardware { it.copy(injectorCcMin = 550.0) }
+            selectTools(emptyMap())
+            val log = File(ThrottleW10.ME7_LOGS.last())
+            guided(dark = true, logToImport = log) {
+                writeInjector()
+                assertEquals(CarFlowClosing.Finish(1), awaitScan().closing)
+                val group = requireNotNull(EcuModules.forPlatform(EcuPlatform.ME7).workflow.groupOf(ALPHA_N))
+                onNodeWithTag("rail-sub-${group.label}").performClick()
+                onNodeWithTag("step-$ALPHA_N").performClick()
+                val band = "alphan-write-band"
+                for (pill in listOf("kfmsnwdk", "kfwdkmsn")) {
+                    onNodeWithTag("alphan-view-$pill").performClick()
+                    onNode(writeButtonMatcher(band)).assertDoesNotExist()
+                    onNode(hasAnyAncestor(hasTestTag(band)) and hasText("Finish Rev. 1") and isEnabled()).assertIsDisplayed()
+                }
+                finishAndImport(band, "Injector", log, "repair-alpha-n-dark") {
+                    val history = fixture.koin.get<CarFlowHistory>()
+                    waitUntil(timeoutMillis = DEFAULT_TIMEOUT_MS) {
+                        history.scans.value[carId]?.closing == CarFlowClosing.ImportLogs(1)
+                    }
+                    // Opening the finished BIN selects the default, writable Alpha-N pill.
+                    onNodeWithTag("alphan-view-kfwdkmsn").performClick()
+                    onNode(writeButtonMatcher(band)).assertDoesNotExist()
+                }
+            }
+        }
+
+        private fun SkikoComposeUiTest.writeInjector() {
+            val (definition, _) = requireNotNull(selectedMap(CalibrationMapSlot.KRKTE))
+            follow(INJECTORS, "KRKTE")
+            write("krkte-write-band", hasText("Yes") and hasClickAction()) {
+                assertEquals(555, u16(it, definition.zAxis.address))
             }
         }
 
@@ -307,13 +406,20 @@ class GuidedStepsReplayTest {
             return history.scans.value.getValue(carId)
         }
 
-        protected fun SkikoComposeUiTest.finishAndImport(band: String, name: String, log: File) {
+        protected fun SkikoComposeUiTest.finishAndImport(
+            band: String,
+            name: String,
+            log: File,
+            capturePrefix: String = family.name.lowercase(),
+            afterFinish: SkikoComposeUiTest.() -> Unit = {},
+        ) {
             val id = carId
             val draftCar = DraftCar(id, fixture.store.carDir(id))
             val before = tempBinFile.readBytes()
             val finish = hasAnyAncestor(hasTestTag(band)) and hasText("Finish Rev. 1") and isEnabled()
             awaitClosing(finish, "Finish")
-            capture("${family.name.lowercase()}-finish")
+            onNode(finish).assertIsDisplayed()
+            capture("$capturePrefix-finish")
             onNode(finish).performClick()
             onNodeWithTag("draft-finish-name").performTextReplacement(name)
             await(hasTestTag("draft-finish-confirm") and isEnabled())
@@ -324,11 +430,13 @@ class GuidedStepsReplayTest {
             // Tool choices are scoped to the default revision. Keep this replay's completed stages
             // scoped to their earlier drives when the new revision becomes the default.
             selectTools(emptyMap())
+            afterFinish()
             val import = hasAnyAncestor(hasTestTag(band)) and hasText("Import logs into Rev. 1…") and isEnabled()
             awaitClosing(import, "Import")
+            onNode(import).assertIsDisplayed()
             assertEquals(null, fixture.drafts.draftOf(draftCar))
             assertContentEquals(before, fixture.store.revisionBin(id, 1).readBytes())
-            capture("${family.name.lowercase()}-import")
+            capture("$capturePrefix-import")
             onNode(import).performClick()
             waitUntil(timeoutMillis = DEFAULT_TIMEOUT_MS) {
                 val car = requireNotNull(fixture.openCar)

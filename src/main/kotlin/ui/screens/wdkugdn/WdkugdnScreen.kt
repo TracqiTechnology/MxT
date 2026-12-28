@@ -153,6 +153,7 @@ private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, onWrite:
             target = writeTarget,
             onWrite = {},
             enabled = false,
+            idle = true,
             reason = "Read-only — no KFMSNWDK / KFWDKMSN calculator",
             modifier = Modifier.testTag("alphan-write-band"),
         )
@@ -161,7 +162,7 @@ private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, onWrite:
     val reason = when {
         !state.binLoaded -> "No BIN loaded"
         state.labelPair == null -> "$label is not in this definition"
-        // The page names the missing maps: the band does not say it twice.
+        // The page names the missing maps; keep the write refused in the band.
         state.missingMaps.isNotEmpty() -> null
         state.wdkugdnPair == null -> "Read-only — no $label calculator"
         state.setup.kfurlNeedsChoice || state.setup.kfprgNeedsChoice -> "Choose KFURL and KFPRG"
@@ -174,6 +175,8 @@ private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, onWrite:
         target = writeTarget,
         onWrite = onWrite,
         enabled = state.canWriteWdkugdn,
+        pending = state.logsLoading,
+        writeRefused = state.missingMaps.isNotEmpty(),
         reason = reason,
         modifier = Modifier.testTag("alphan-write-band"),
         options = {

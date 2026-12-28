@@ -121,9 +121,12 @@ fun FuelTrimScreen(
                     target = writeTarget,
                     onWrite = { vm.executeBulkApply(state.writeTarget) },
                     enabled = state.canWrite && state.hasChangeToWrite && tables > 0,
-                    idle = state.rereadPending,
-                    writeRefused = state.baseProblem != null || (state.binLoaded && state.rkwPair == null),
+                    pending = state.binReading || state.rereadPending || state.bulkApplyRunning ||
+                        state.showProgress || toolLogs?.readingFiles == true,
+                    writeRefused = state.baseProblem != null || (state.binLoaded && state.rkwPair == null) ||
+                        state.logStatus?.startsWith("Error: ") == true,
                     reason = WAITING_FOR_REREAD.takeIf { state.binLoaded && state.rereadPending }
+                        ?: state.settingsError
                         ?: "The selected tables are erased flash".takeIf { tables == 0 && state.selectedTables.isNotEmpty() && state.baseProblem == null && state.trimResult != null },
                     status = state.writeOutcome.toWriteStatus(),
                     modifier = Modifier.testTag("fuel-trim-write-band"),

@@ -67,12 +67,13 @@ fun MxTApp(
         if (openedCar != null && platform != null) CarContext.forCar(openedCar, platform) else null
     }
     val carFlow = appCarContext?.let { scans.currentFlow(openedCar, it) } ?: CarFlow()
+    val visibleFlow = if (calState.isReading || calState.isRereadPending) carFlow.copy(closing = null) else carFlow
 
     CompositionLocalProvider(
         LocalNavigationState provides navState,
         LocalCarContext provides appCarContext,
         LocalQuickStart provides quickStart,
-        LocalCarFlow provides carFlow,
+        LocalCarFlow provides visibleFlow,
     ) {
         ui.screens.logger.RecordingGuardDialog()
         ScreenGround(modifier = Modifier.fillMaxSize().quickStartDropTarget(quickStart)) {
