@@ -406,6 +406,72 @@ class CarFlowServiceTest {
         }
     }
 
+    @Test
+    fun `a partial read where one of two logs is locked does not cache a false NONE for Knock or Boost`() = withCar { fixture ->
+        val car = assertNotNull(fixture.openCar)
+        fixture.settings.setFeedForward(true)
+        fun write(name: String, header: List<String>, samples: Int, row: (Int) -> String) =
+            File(fixture.root, name).apply {
+                writeText(buildString {
+                    header.forEach(::appendLine)
+                    repeat(samples) { appendLine(row(it)) }
+                })
+            }
+        val knockHeaders = listOf(
+            "TimeStamp,nmot,nmot_w,wdkba,rl_w,rlsol_w,pssol_w,pvdks_w,pus_w,ldtvm,ti_b1,fr_w,fra_w,b_lr,lamsbg_w,tmot,dwkrz_0,zwout",
+            "s,rpm,rpm,%,%,%,mbar,mbar,mbar,%,ms,-,-,-,-,C,deg,deg",
+        )
+        val cleanKnock = write("clean-knock.csv", knockHeaders, 20) {
+            "${it * 0.05},4000,4000,100,150,155,2100,2080,1013,65,11.5,1,1,0,0.82,92,0,11"
+        }
+        val activeKnock = write("active-knock.csv", knockHeaders, 20) {
+            "${it * 0.05},4000,4000,100,150,155,2100,2080,1013,65,11.5,1,1,0,0.82,92,3,11"
+        }
+        val boostHeaders = listOf(
+            "; MxT Logger Export", "; Log started at: 2026-12-02 11:00:00",
+            "TIME,nmot,wdkba,ldtvm,pvdks_w,pus_w,plsol_w,gangi,tans",
+        )
+        val partThrottle = write("part-throttle.csv", boostHeaders, 30) {
+            "${it / 10.0},${2500 + it * 40},35,20,1100,1000,1100,3,20"
+        }
+        val overshoot = write("overshoot-locked.csv", boostHeaders, 50) {
+            "${it / 10.0},${2500 + it * 55},95,70,${if (it < 5) 2200 else 2700},1000,2500,3,20"
+        }
+        val byTool = mapOf(
+            "kfzw" to listOf(cleanKnock, activeKnock),
+            "ldrpid" to listOf(partThrottle, overshoot),
+        )
+        val stops = listOf(FlowStop(TORQUE_TIMING, "Knock"), FlowStop(BOOST_CONTROL, "Measured"))
+        val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))
+        val service = CarFlowService(
+            session, fixture.controller, fixture.drafts, fixture.logLibrary,
+            FlowLogSelection { _, tool ->
+                FlowLogs(byTool[tool].orEmpty().map { FlowLog(it.name, 0, it) })
+            },
+            RememberingLogReader(session.logs, session.workspace),
+        )
+        val locked = listOf(activeKnock, overshoot)
+        val written = locked.map { it.lastModified() to it.length() }
+        try {
+            val held = locked.map(UnreadableFile::make)
+            val first = try {
+                assumeTrue(held.none { it.skipped }, "this user reads a file whatever its permissions")
+                service.start()
+                service.state.firstValue { it.settled }
+            } finally {
+                held.forEach { it.close() }
+            }
+            assertEquals(stops.map { StepStatus.NONE }, stops.map { first.stops[it] }, "partial read while second log locked")
+            assertEquals(written, locked.map { it.lastModified() to it.length() })
+
+            fixture.settings.saveKfmiopSettings(fixture.settings.kfmiopSettings.value.copy(maxBoostPressure = 2250.0))
+            val second = service.state.firstValue { it.settled && it !== first }
+            assertEquals(stops.map { StepStatus.READY }, stops.map { second.stops[it] }, "recomputed after unlocking second log")
+        } finally {
+            scope.close()
+        }
+    }
+
     private fun withCar(block: (TestCarFixture) -> Unit) {
         TestCarFixture().use { fixture ->
             val source = File(ME7_BIN)
