@@ -70,7 +70,7 @@ private fun defaultRangeRow(storage: RangeStorage, top: Double, writer: BinWrite
 internal fun rangeProbe(spec: RangeSpec) = StepProbe(
     FlowStop(RANGE),
     maps = { inputs ->
-        RangeAxes.find(spec, inputs.calibration.definitionsInBin, inputs.tables).flatMap { axis ->
+        RangeAxes.find(spec, inputs.calibration.definitionsInBin, inputs.tables, inputs.calibration.axisFamilies).flatMap { axis ->
             axis.storages.flatMap { listOf(it.owner.first) + it.readers.map { reader -> reader.definition } }
         }.distinct()
     },
@@ -79,11 +79,11 @@ internal fun rangeProbe(spec: RangeSpec) = StepProbe(
         if (logs.pending || logs.logs.isEmpty()) return@prepare null
         StepProposal(listOf(
             logs.logs.map(FlowLog::cacheKey), inputs.workspace.med17LogHeaders,
-            inputs.calibration.definitionsInBin,
+            inputs.calibration.definitionsInBin, inputs.calibration.axisFamilies,
         )) {
             val peaks = readRangeLogPeaks(inputs.logReader, inputs.session.ecuModule, logs.logs.map { it.file })
             val writer = inputs.session.binWriter
-            val axes = RangeAxes.find(spec, inputs.calibration.definitionsInBin, inputs.tables)
+            val axes = RangeAxes.find(spec, inputs.calibration.definitionsInBin, inputs.tables, inputs.calibration.axisFamilies)
             val choices = mutableMapOf<String, Map<RangeStorageKey, List<Double>>>()
             for (axis in axes) {
                 val logged = (if (axis.spec.quantity == RangeQuantity.LOAD) peaks.load else peaks.rpm) ?: continue

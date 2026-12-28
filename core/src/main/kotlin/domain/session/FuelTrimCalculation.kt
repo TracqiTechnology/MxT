@@ -8,7 +8,9 @@ import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.fueltrim.FuelTrimCell
 import domain.model.fueltrim.FuelTrimDiagnosticResult
 import domain.model.fueltrim.FuelTrimSettings
+import domain.model.range.RangeQuantity
 import domain.model.range.RangeResample
+import domain.model.sharedaxis.PastTop
 
 /**
  * [base], a table of the logged revision, read at the breakpoints [draft] has it on, with Range's resampling and
@@ -25,6 +27,7 @@ fun carryFuelTrimOntoDraftAxes(definition: TableDefinition, base: Map3d, draft: 
             original = base,
             newX = draft.xAxis.takeUnless { it.contentEquals(base.xAxis) },
             newY = draft.yAxis.takeUnless { it.contentEquals(base.yAxis) },
+            pastTop = PastTop.of(x = RangeQuantity.LOAD, y = RangeQuantity.RPM, ignition = false),
         )
     }.getOrNull()
 }

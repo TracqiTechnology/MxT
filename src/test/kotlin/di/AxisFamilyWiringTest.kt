@@ -195,7 +195,7 @@ class AxisFamilyWiringTest {
             })
         }
         val native = xdf("range-stock.xdf", table(stockName, 0x200))
-        val signedIgnition = table(switchName(0), familyAddress)
+        val signedIgnition = table("Library ignition", familyAddress)
             .replace("<XDFAXIS id=\"z\"><EMBEDDEDDATA mmedtypeflags=\"0x02\"",
                 "<XDFAXIS id=\"z\"><EMBEDDEDDATA mmedtypeflags=\"0x03\"")
             .replace("<units>Grad KW</units><MATH equation=\"X\">",
@@ -205,7 +205,7 @@ class AxisFamilyWiringTest {
         TestCarFixture.unconfined(File(tmp, "range-store")).use { fixture ->
             val opened = fixture.openCar(
                 family = EcuPlatform.MED17, bin = stock, xdf = native, openDraft = true,
-                setup = CarSetup(calibrationStrategy = CalibrationStrategy.DS1),
+                setup = CarSetup(calibrationStrategy = CalibrationStrategy.OEM),
             )
             fixture.controller.addDefinition(opened.car.id, CarDefinitions(xdf = library.absolutePath))
             val snapshot = fixture.awaitCalibrationState { state ->

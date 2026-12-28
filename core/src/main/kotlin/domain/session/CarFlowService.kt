@@ -140,6 +140,10 @@ class CarFlowService(
             finishedVeChanged(inputs, veMaps)
         }
         val byDefinition = inputs.tables.toMap()
+        fun ownedTable(definition: TableDefinition) = byDefinition[definition] ?:
+            listOfNotNull(definition.xAxis, definition.yAxis).firstNotNullOfOrNull { axis ->
+                calibration.axisFamilies.on(axis).maps.firstOrNull { it.definition == definition }?.map
+            }
         val stops = linkedMapOf<FlowStop, StepStatus>()
         for (group in workflow.calibrationGroups) {
             for (step in group.steps) {
@@ -160,7 +164,7 @@ class CarFlowService(
                         (probe.stop.step == CalibrationStepId.ALPHA_N && veChanged)
                     val ready = changedMaps != null && target !is WriteTarget.Refused &&
                         canOffer && isReady(probe, inputs, maps.mapNotNull { def ->
-                            byDefinition[def]?.let { def to it }
+                            ownedTable(def)?.let { def to it }
                         }, byDefinition, bin)
                     stops[probe.stop] = when {
                         ready -> StepStatus.READY
@@ -232,10 +236,12 @@ class CarFlowService(
             val key = ProposalKey(owned, prepared.inputs)
             val cached = cache[probe.stop]
             if (cached?.key == key) cached.ready else {
+                fun currentTable(definition: TableDefinition) = targetTables[definition] ?:
+                    owned.firstOrNull { it.first == definition }?.second
                 val proposal = prepared.calculate().orEmpty()
-                val differs = proposal.isNotEmpty() && proposal.all { it.first in targetTables } &&
+                val differs = proposal.isNotEmpty() && proposal.all { currentTable(it.first) != null } &&
                     proposal.any { (definition, values) ->
-                        changesStoredCells(session.binWriter, definition, targetTables.getValue(definition), values)
+                        changesStoredCells(session.binWriter, definition, checkNotNull(currentTable(definition)), values)
                     }
                 // The codec describes round trips and intentionally falls back to the input on overflow.
                 // A differing number alone does not prove the writer could accept this batch.
