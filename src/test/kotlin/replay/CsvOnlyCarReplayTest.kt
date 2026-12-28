@@ -125,15 +125,18 @@ class CsvOnlyCarReplayTest : ReplayTestBase() {
                     .fetchSemanticsNodes().isNotEmpty()
             }
 
-            // Verify draft BIN bytes on disk: NMAX (0x1630A), NMAXOG (0x16312) = 0x6CC0 (6960 rpm), NMAXF (0x13B52) = 0x7170 (7260 rpm).
+            // The draft on disk: 6960 rpm / 0.25 = 0x6CC0 in NMAX (0x1630A) and in NMAXOG's first word (0x16312), and
+            // 7260 rpm / 0.25 = 0x7170 in NMAXF (0x13B52), low byte first. Nothing else but the checksums changes.
             val draft = assertNotNull(testFixture.drafts.draftOf(draftCar), "Write must create draft Rev. 1")
             assertEquals(1, draft.number)
             val after = draft.binFile.readBytes()
-            assertEquals(
-                listOf(0x13B52, 0x13B53, 0x1630A, 0x1630B, 0x16312, 0x16313)
-                    .filter { originalBytes[it] != after[it] },
-                SweepOracles.nonChecksumChangedOffsets(originalBytes, after),
+            val written = mapOf(
+                0x13B52 to 0x70, 0x13B53 to 0x71,
+                0x1630A to 0xC0, 0x1630B to 0x6C,
+                0x16312 to 0xC0, 0x16313 to 0x6C,
             )
+            assertEquals(written, written.keys.associateWith { after[it].toInt() and 0xFF })
+            assertEquals(written.keys.toList(), SweepOracles.nonChecksumChangedOffsets(originalBytes, after))
             assertContentEquals(originalBytes, testFixture.store.revisionBin(opened.car.id, 0).readBytes())
         }
     }
