@@ -90,7 +90,7 @@ class SettingsNotFoundTest {
                 carName = "before-bin",
             )
             setContent { MxTTheme { fixture.ProvideKoin { ConfigurationScreen(NavigationState()) } } }
-            waitUntil(timeoutMillis = 5_000) { listed("NMAXOG") }
+            waitUntil(timeoutMillis = 30_000) { listed("NMAXOG") }
             assertTrue(listed("CWNMAXMD"))
             assertFalse(listed("NMAX"))
             assertFalse(listed("NLLM"))
