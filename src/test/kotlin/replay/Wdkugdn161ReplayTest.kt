@@ -23,6 +23,7 @@ import replay.AxisRescalerKfzwSession.grid
 import replay.AxisRescalerKfzwSession.openRail
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.clickWriteAndConfirm
+import replay.ComposeInteractions.editCell
 import ui.components.LocalFileChooser
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
@@ -122,6 +123,26 @@ class Wdkugdn161ReplayTest {
                 openWdkugdn()
                 assertOutput("the output over the written BIN", R1)
             }
+        }
+    }
+
+    @Test
+    fun `a hand edit after writing WDKUGDN writes only that cell and reads back`() = session(File(XDF)) { s ->
+        val stock = s.bytes()
+        app(s) {
+            openWdkugdn()
+            val first = write(s, stock)
+            assertContentEquals(R1_WORDS, words(first, WDKUGDN_Z))
+
+            editCell("wdkugdn-calculated-cell-0-0", "50")
+            assertEquals("1 by hand", tagText("wdkugdn-by-hand"))
+            onNodeWithText(WRITE).assertIsEnabled()
+            val second = write(s, first)
+            // WDKUGDN stores an unsigned word at 0x14B56 with scale 100/65536. 50 % = 0x8000.
+            val expected = R1_WORDS.copyOf().also { it[0] = 0x8000 }
+            assertContentEquals(expected, words(second, WDKUGDN_Z))
+            assertChangedOnly(first, second)
+            assertEquals("50", tagText("wdkugdn-original-cell-0-0"))
         }
     }
 

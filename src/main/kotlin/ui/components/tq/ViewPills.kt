@@ -61,7 +61,7 @@ private const val PillDisabledAlpha = 0.45f
  * targets (`Role.Tab` inside `selectableGroup()`). Active pill uses violet 16 % fill and `text` label;
  * inactive uses `text2` lifting to `text` on hover. Pass [dividerBefore] to draw a 1 dp × 18 dp vertical
  * divider between view groups, [status] for an optional 6 dp decorative status dot, and [trailing] for
- * an optional badge (e.g. BETA tag).
+ * an optional badge.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

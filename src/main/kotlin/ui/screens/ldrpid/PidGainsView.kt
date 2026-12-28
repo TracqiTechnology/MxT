@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import domain.math.CellEdits
 import domain.math.map.Map3d
 import domain.model.pidgains.OscillationDetector
 import domain.model.pidgains.SteadyGains
@@ -138,7 +139,10 @@ internal fun PidGainsView(
                     null
                 }
             },
-            ringed = { row, column -> !fileOnly && state.changed(symbol, row, column) }
+            ringed = { row, column -> !fileOnly && state.changed(symbol, row, column) },
+            edits = if (fileOnly) null else state.edited[symbol]?.let { typed ->
+                state.suggested(symbol)?.let { CellEdits.between(it, typed) }
+            }
         )
     }
 

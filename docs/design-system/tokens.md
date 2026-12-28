@@ -1,8 +1,8 @@
 # Design system: tokens
 
 Source: `src/main/kotlin/ui/theme/TqTokens.kt` (`TqColors`, `TqDarkColors`, `TqLightColors`,
-`TqFonts`, `TqTypography`), `src/main/kotlin/ui/theme/ChartColors.kt` and
-`src/main/kotlin/ui/theme/MxTTheme.kt`. Values below are copied from those files.
+`TqFonts`, `TqTypography`), `src/main/kotlin/ui/theme/ChartColors.kt`,
+`src/main/kotlin/ui/theme/MxtDimens.kt` and `src/main/kotlin/ui/theme/MxTTheme.kt`. Values below are copied from those files.
 
 Access: `TqTheme.colors.<property>` and `TqTheme.typography.<style>` (`ui.theme.TqTheme`).
 
@@ -31,9 +31,9 @@ Property names are those of `TqColors`. Translucent values show the colour and i
 | `glow` | `tq-glow` | `#5B12C9` at 20% | `#5B12C9` at 7% | Violet glow at the top-right of the screen ground |
 | `ok` | `tq-ok` | `#B8F516` | `#237A00` | Success chip text |
 | `okFill` | `tq-ok-fill` | `#B8F516` at 12% | `#3DAA00` at 13% | Success chip fill |
-| `warn` | `tq-warn` | `#F9B925` | `#7A5000` | Warning chip text (BETA), draft banner |
+| `warn` | `tq-warn` | `#F9B925` | `#7A5000` | Warning chip text, draft banner |
 | `warnFill` | `tq-warn-fill` | `#F9B925` at 13% | `#E8A80E` at 20% | Warning chip fill |
-| `bad` | `tq-bad` | `#EF6157` | `#A92A1F` | Error chip text (ALPHA) |
+| `bad` | `tq-bad` | `#EF6157` | `#A92A1F` | Error chip text |
 | `badFill` | `tq-bad-fill` | `#EF6157` at 13% | `#C9372C` at 11% | Error chip fill |
 | `info` | `tq-info` | `#52A8FF` | `#0F4E9C` | Info chip text |
 | `infoFill` | `tq-info-fill` | `#52A8FF` at 13% | `#1565C8` at 10% | Info chip fill |
@@ -60,6 +60,24 @@ Property names are those of `TqColors`. Translucent values show the colour and i
 | `bandEdge` | `mxt-band-edge` | `#FFFFFF` at 13% | `#15121D` at 16% | `WriteBand` 1 dp border and `TqPicker` menu border |
 | `bandShadow` | `shadow-band` | `#09090B` at 78% | `#15121D` at 12% | Upward fade above a pinned `PageWithWriteBand` |
 | `cellChanged` | `mxt-cell-changed` | `#F9B925` | `#C98A00` | `MapTable` 1.5 dp inset ring on cells a write would change |
+| `textFaint` | `mxt-text-faint` | `#6B6580` | `#6B6580` | Placeholder glyphs |
+| `hover` | `mxt-hover` | `#FFFFFF` at 3.1% | `#15121D` at 5% | Row hover |
+| `chipFill` | `mxt-chip-fill` | `#FFFFFF` at 7.1% | `#15121D` at 8% | Neutral chip fill |
+| `badEdge` | `mxt-bad-edge` | `#EF6157` at 40% | `#A92A1F` at 75% | Error outline |
+| `signalTint` | `mxt-signal-tint` | `#A98BFF` at 10.2% | `#5B30B5` at 10% | Subtle signal tint |
+| `signalEdge` | `mxt-signal-edge` | `#A98BFF` at 60% | `#5B30B5` at 72% | Signal outline and light switch thumb |
+| `hitFill` | `mxt-hit-fill` | `#A98BFF` at 27.8% | `#5B30B5` at 20% | Plotter channel search match |
+| `draftFill` | `mxt-draft-fill` | `#F9B925` at 5.1% | `#E8A80E` at 12% | Draft revision row |
+| `scrim` | `mxt-scrim` | `#05040A` at 72.2% | `#15121D` at 55% | Dialog backdrop |
+| `dropEdge` | `mxt-drop-edge` | `#A98BFF` at 45.1% | `#5B30B5` at 68% | Drop target outline |
+| `dropFill` | `mxt-drop-fill` | `#A98BFF` at 5.1% | `#5B30B5` at 7% | Drop target fill |
+| `mapLo` | `mxt-map-lo` | `#A98BFF` at 5.1% | `#A98BFF` at 5% | Low map value tint over `plate2` |
+| `mapHi` | `mxt-map-hi` | `#A98BFF` at 54.9% | `#A98BFF` at 39% | High map value tint over `plate2` |
+| `deltaUpMin` | `mxt-delta-up-min` | `#F9B925` at 14.1% | `#C98A00` at 14% | Small positive map change |
+| `deltaUp` | `mxt-delta-up` | `#F9B925` at 50.2% | `#C98A00` at 50% | Large positive map change |
+| `deltaDownMin` | `mxt-delta-down-min` | `#52A8FF` at 14.1% | `#1565C8` at 14% | Small negative map change |
+| `deltaDown` | `mxt-delta-down` | `#52A8FF` at 50.2% | `#1565C8` at 40% | Large negative map change |
+| `chartCurrent` | `mxt-chart-current` | `#F7F3FF` at 60% | `#15121D` at 62% | Current revision series under a proposed line |
 
 `TqColors` also carries `isDark: Boolean` and `chart: List<Color>`.
 
@@ -116,15 +134,23 @@ ships its OFL text.
 |---|---|---|---|---|
 | `displaySmall` | Display | 700 | 34 / 35.7 | |
 | `headlineLarge` | Display | 700 | 28 / 30.8 | |
-| `titleLarge` | Display | 700 | 21 / 25.2 | |
-| `titleMedium` | Display | 600 | 17.5 / 21.9 | |
+| `titleLarge` | Display | 700 | 22 / 26.4 | |
+| `titleMedium` | Display | 600 | 18 / 22.5 | |
 | `bodyLarge` | Body | 400 | 15 / 22.5 | |
 | `bodyMedium` | Body | 400 | 14 / 20.3 | |
-| `bodySmall` | Body | 400 | 12.5 / 17.5 | |
+| `bodySmall` | Body | 400 | 13 / 18.2 | |
 | `labelLarge` | Mono | 700 | 12.5 / 12.5 | 1.4 sp |
 | `labelMedium` | Mono | 600 | 12 / 18 | |
 | `labelSmall` | Mono | 700 | 10.5 / 12.6 | 2 sp |
 | `monoNumbers` | Mono | 500 | 13 / 18, tabular figures (`tnum`) | |
+| `value` | Display | 700 | 28 / 28, tabular figures | |
+| `titleCard` | Display | 700 | 20 / 24 | |
+| `rowTitle` | Body | 600 | 15 / 20.2 | |
+| `chip` | Mono | 700 | 10.5 / 10.5 | 1.2 sp |
+| `dataSmall` | Mono | 500 | 11.5 / 15, tabular figures | |
+| `dataLarge` | Mono | 600 | 18 / 19.8, tabular figures | |
+| `readout` | Mono | 600 | 26 / 28.6, tabular figures | |
+| `file` | Mono | 700 | 24 / 28.8 | |
 
 `labelLarge` (buttons), `labelSmall` (kickers) and chip text are drawn in upper case by
 `UppercaseLabel`; Compose has no text transform.
@@ -147,10 +173,25 @@ ships its OFL text.
 | Tab | at least 44 dp high, 16 dp side padding, 2 dp violet underline when selected, optional 6 dp status dot | `Tabs.kt` |
 | Write band (`WriteBand`, `PageWithWriteBand`) | `TqShapes.Plate` with 24 x 14 dp padding, 38 dp primary CTA, 18 dp upward shadow fade (`WriteBandShadowHeight`) paired with 18 dp scroll bottom clearance | `WriteBand.kt` |
 | Map table changed-cell ring | 1.5 dp inset `cellChanged` stroke inside the 1 dp cell separator | `MapTable.kt` |
-| Nav rail | width 232 dp (`TqNavDefaults.Width`), item at least 40 dp (`TqNavDefaults.ItemMinHeight`) | `NavRail.kt` |
+| Map data cell | 26 dp high and at least 44 dp wide. Every column grows to its widest displayed value or column heading, with 4 dp on each side. | `MxtDimens`, `MapTable.kt` |
+| Switch | 44 × 24 dp track, 18 dp thumb and 44 dp target | `TqSwitch.kt` |
+| Nav rail | width 248 dp (`TqNavDefaults.Width`), item at least 40 dp (`TqNavDefaults.ItemMinHeight`) | `NavRail.kt` |
 | Plate content padding | 20 dp default | `Plate.kt` |
 | Table cell padding | 15 dp horizontal, 11 dp vertical (`TqTableDefaults.CellPadding`) | `Table.kt` |
 | Screen grid | 32 px lines (`GridPx`); glow ellipse 900 x 520 px at the top-right, fading out at 62 % | `ScreenGround.kt` |
+
+The shared `MxtDimens` values are in dp.
+
+| Group | Values |
+|---|---|
+| Spacing | `space1` through `space9` are 4, 8, 12, 16, 20, 24, 28, 40, and 48. |
+| Chamfers | `chamferPlate` 14, `chamferDrop` 12, `chamferChip` 5. |
+| Navigation | `sizeRail` 248, `sizeNavRow` 40, `sizeBar` 32, `sizeTab` 44. |
+| Rows | `sizeRow` 52, `sizeRowMd` 44, `sizeRowSm` 38, `sizeRowTall` 72. |
+| Controls | `sizeButton` 48, `sizeButtonSm` 38, `sizeButtonXs` 28, `sizeInputSm` 40, `sizeChip` 24, `sizeCheck` 18. |
+| Data | `sizeCellH` 26, `sizeCellW` 44, `sizeCellNarrow` 25, `sizePaneAxis` 56, `sizePaneHead` 30. |
+| Indicators | `sizeAvatar` 34, `sizeDot` 8, `sizeStateDot` 6. |
+| Content widths | `sizeContentTool` 1100, `sizeContentList` 960, `sizeContentForm` 600, `sizeDialog` 560. |
 
 ## Material 3 role mapping
 
