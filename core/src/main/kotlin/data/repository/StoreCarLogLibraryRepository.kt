@@ -3,6 +3,7 @@ package data.repository
 import data.logger.LogSession
 import data.logs.CarLogAnalysisSnapshot
 import data.logs.CarLogListing
+import data.logs.CorrectionMapGroup
 import data.logs.FuelChangeBoundary
 import data.logs.ImportResult
 import data.logs.LogChannelCheck
@@ -10,15 +11,17 @@ import data.logs.RevisionLogAnalyzer
 import data.logs.RevisionLogStore
 import data.logs.StoredLog
 import data.project.Car
+import data.project.MapAssignment
 import data.project.ProjectPlatforms
 import data.project.Revision
-import data.logs.CorrectionMapGroup
 import domain.model.calibration.MapSlotResolver
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.port.CarLogLibraryRepository
 import domain.port.DefaultDispatcherProvider
 import domain.port.DispatcherProvider
+import ecu.api.MapWriteTargetPolicy
+import ecu.registry.EcuModules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -211,10 +214,22 @@ class StoreCarLogLibraryRepository(
             emptyList()
         }
         val tables = calState?.tables.orEmpty()
-        val mlhfm = MapSlotResolver.resolve(car.setup.maps[CalibrationMapSlot.MLHFM.storageKey], tables)
-            ?: tables.firstOrNull { it.first.tableName.equals("MLHFM", ignoreCase = true) }
+        fun named(name: String) = tables.firstOrNull { it.first.tableName.equals(name, ignoreCase = true) }
+            ?.let { MapSlotResolver.liveVariant(it, tables) }
+        fun assigned(slot: CalibrationMapSlot) = MapSlotResolver.resolve(car.setup.maps[slot.storageKey], tables)
+        val mlhfm = assigned(CalibrationMapSlot.MLHFM) ?: named("MLHFM")
+        val ignitionPolicy = EcuModules.forPlatform(car.family).writeTargetPolicy
+        val discoveredIgnition = if (ignitionPolicy.supportsMapSwitching) {
+            val catalog = ignitionPolicy.discoverTargets(MapWriteTargetPolicy.CalibrationMapFamily.KFZW_MAIN, tables)
+            (catalog.gasolineSlots + catalog.ethanolSlots).map { it.definition }
+        } else emptyList()
+        val configuredSwitches = if (calState?.hasMed17Switches == true) car.setup.kfzwSwitchMaps.mapNotNull { ref ->
+            MapSlotResolver.resolve(MapAssignment(ref.tableName, ref.tableDescription, ref.unit), tables)?.first
+        } else emptyList()
+        val nativeIgnition = listOfNotNull((assigned(CalibrationMapSlot.KFZW) ?: named("KFZW"))?.first, named("KFZW2")?.first)
         val correctionDefinitions = mapOf(
             CorrectionMapGroup.FUELING to (fuelDefs + listOfNotNull(mlhfm?.first)),
+            CorrectionMapGroup.IGNITION to (nativeIgnition + configuredSwitches + discoveredIgnition),
         )
         val revBins = if (fuelDefs.isNotEmpty() || correctionDefinitions.values.any { it.isNotEmpty() }) {
             car.revisions.associate { rev -> rev.number to controller.store.revisionBin(car.id, rev.number) }

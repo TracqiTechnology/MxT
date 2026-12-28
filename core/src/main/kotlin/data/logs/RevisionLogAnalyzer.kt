@@ -11,7 +11,7 @@ import java.io.File
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
-enum class CorrectionMapGroup { FUELING }
+enum class CorrectionMapGroup { FUELING, IGNITION }
 
 /**
  * Point-in-time analysis snapshot for a car's logs and revision fueling maps.

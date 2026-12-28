@@ -851,12 +851,18 @@ class ToolLogsScopeAndDialogTest {
         assertCorrectionMapExclusion(tool, "MLHFM", "Fueling differs", dir)
     }
 
+    @Test
+    fun `changed ignition maps leave on-car Knock logs unchecked`(@TempDir dir: File) {
+        assertCorrectionMapExclusion(LogTool.KFZW, "KFZW", "Ignition differs", dir)
+    }
+
     private fun assertCorrectionMapExclusion(tool: LogTool, mapName: String, reason: String, dir: File) {
         val bin = File("example/me7/bin/8D0907551M-0002.bin")
         val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
         TestCarFixture(File(dir, "project")).use { fixture ->
             val original = fixture.openCar(bin = bin, xdf = xdf).car
-            val definition = fixture.tables.first { it.first.tableName == mapName }.first
+            val named = fixture.tables.first { it.first.tableName == mapName }
+            val definition = domain.model.calibration.MapSlotResolver.liveVariant(named, fixture.tables).first
             val calibration = MutableStateFlow(fixture.calibration.state.value)
             val revisedBin = File(dir, "revised.bin").apply {
                 writeBytes(bin.readBytes().also { bytes ->
