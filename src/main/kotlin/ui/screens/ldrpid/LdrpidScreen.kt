@@ -100,9 +100,9 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
                 gains.onRunContext(state.fixedDuty, state.loggedRevisions)
             }
             val pidLogs = rememberToolLogs(LogTool.PID_GAINS)
-            LaunchedEffect(gains, pidLogs?.selection) {
+            LaunchedEffect(gains, pidLogs?.signature) {
                 gains.onToolLogsChanged(
-                    pidLogs?.selection, pidLogs?.files.orEmpty(), pidLogs?.label,
+                    pidLogs?.signature, pidLogs?.files.orEmpty(), pidLogs?.label,
                     pidLogs != null && pidLogs.logs.isNotEmpty(),
                     logsByRevision = pidLogs?.logs.orEmpty().associate { it.file to it.revision }
                 )
@@ -117,7 +117,8 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
                 modifier = Modifier.fillMaxSize().padding(16.dp),
                 band = { OscillationBand(gainsState, state, writeTarget, gains, toolLogs) }
             ) {
-                views()
+                BoostHeader(state, pidLogs, vm)
+                Spacer(Modifier.height(12.dp))
                 EmptyLogs(state, toolLogs)
                 PidGainsView(
                     gainsState, display, gains, openSetup,
@@ -184,8 +185,9 @@ private fun BoostHeader(state: LdrpidUiState, toolLogs: ToolLogs?, vm: LdrpidVie
             optionTag = { "ldrpid-view-${it.ordinal}" },
             modifier = Modifier.testTag("ldrpid-views")
         )
-        toolLogs?.let { ToolLogsBar(it, Modifier.widthIn(max = 640.dp), facts = state.ldrpidFacts) }
-        if (state.rowsWithoutTans > 0) {
+        val pidView = state.view == BoostControlView.PID_GAINS
+        toolLogs?.let { ToolLogsBar(it, Modifier.widthIn(max = 640.dp), facts = state.ldrpidFacts.takeUnless { pidView }) }
+        if (!pidView && state.rowsWithoutTans > 0) {
             Warning("${state.rowsWithoutTans} without tans", Modifier.testTag("ldrpid-without-tans"))
         }
         TqOutlineButton(

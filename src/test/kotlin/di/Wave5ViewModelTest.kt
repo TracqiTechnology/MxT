@@ -389,7 +389,7 @@ class Wave5ViewModelTest {
                 vm.selectCanAdapterType(CanAdapterType.SLCAN)
                 assertNull(vm.uiState.value.probeResult, "Switching adapter clears stale probe result")
 
-                // Switch platform to ME7 and test ECU/CFG parsing + presets + saveAsCfg
+                // Switch platform to ME7 and test ECU/CFG parsing and saveAsCfg
                 vm.bindContext(EcuPlatform.ME7, injectedLogger = null)
                 advanceUntilIdle()
                 assertEquals(LoggerMode.ME7LOGGER_EXE, vm.uiState.value.loggerMode)
@@ -402,7 +402,7 @@ class Wave5ViewModelTest {
                 advanceUntilIdle()
                 assertEquals(setOf("nmot", "pvdks_w"), vm.uiState.value.selectedVariableNames)
 
-                vm.applyLdrpidPreset()
+                vm.setSelectedVariableNames(setOf("nmot", "pvdks_w", "ldtvm"))
                 assertEquals(setOf("nmot", "pvdks_w", "ldtvm"), vm.uiState.value.selectedVariableNames)
 
                 val cfgOut = File("fake", "out_custom.cfg").absoluteFile

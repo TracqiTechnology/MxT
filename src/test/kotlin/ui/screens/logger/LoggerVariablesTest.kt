@@ -104,27 +104,32 @@ class LoggerVariablesTest : ReplayTestBase() {
     }
 
     @Test
-    fun `the presets add their channels to what is ticked`() {
-        val chooser = FakeFileChooser(openAnswers = listOf(ecu.absoluteFile))
-        variables(chooser = chooser) {
-            press("logger-ecu-choose")
-            awaitTag("logger-variables-count", "70 variables · 0 logged")
-            typeInto("Filter variables", "rl_w")
-            onNodeWithTag("logger-variable-rl_w").assertIsOff()
-            press("logger-preset-basic")
-            onNodeWithTag("logger-variable-rl_w").assertIsOn()
-            val afterBasic = textUnderTag("logger-variables-count")!!
-            press("logger-preset-ldrpid")
-            onNodeWithTag("logger-variable-rl_w").assertIsOn()
-            press("logger-clear-all")
-            press("logger-preset-ldrpid")
-            assertTrue(!textUnderTag("logger-variables-count")!!.endsWith(" 0 logged"), "LDRPID ticks channels of its own")
-            press("logger-clear-all")
-            press("logger-preset-basic")
-            val logged = { text: String -> text.substringAfter("· ").substringBefore(" ").toInt() }
-            assertTrue(logged(afterBasic) > 1, afterBasic)
-            assertTrue(logged(textUnderTag("logger-variables-count")!!) >= logged(afterBasic), "presets never untick")
-        }
+    fun `ME7 step selection takes channel aliases and names the missing ones on their tabs`() {
+        val car = data.project.Car("me7", "owner", "S4", EcuPlatform.ME7, createdAt = "2026-12-01T00:00:00Z")
+        val available = listOf("nmot", "pvdks_w", "pus_w", "wdkba", "dwkrz_0", "dwkrz_1", "tmot")
+        val steps = LoggerStepVariables.forCar(car, available, domain.port.CalibrationState())
+        assertEquals(available.toSet() - "tmot", steps.selected)
+        assertTrue("Boost Control" to "ldtvm" in steps.missing)
+        assertTrue(steps.missing.none { it.second == "dwkrz" })
+    }
+
+    @Test
+    fun `stock MED17 step selection reports the four channels Standard UDS lacks and adds registered bank companions`() {
+        val car = data.project.Car("med17", "owner", "MED17", EcuPlatform.MED17, createdAt = "2026-12-01T00:00:00Z")
+        val calibration = domain.port.CalibrationState(platformPair = domain.model.platform.PlatformPair(
+            domain.model.platform.CalibrationPlatform.STOCK, domain.model.platform.CalibrationPlatform.STOCK,
+        ))
+        val factors = listOf("fwnwe", "fwnwa", "flb_w", "Ign_bVlvLExNxtIAs")
+        val uds = listOf("nmot_w", "psrg_w", "psr2_w", "stft_pct", "stft_b2_pct", "ltft_pct", "ltft_b2_pct", "tmot")
+        val standard = LoggerStepVariables.forCar(car, uds, calibration, standardUds = true)
+        assertEquals(uds.toSet() - "tmot", standard.selected)
+        assertTrue(standard.needsStockRowChannels)
+        assertEquals(4, standard.missing.count { it.first == "Torque & Timing" && it.second in factors })
+        assertTrue(standard.missing.none { it.second in listOf("mapswitch", "ethanolpercent", "blendfuel", "blendload", "blendignition", "stft_b2_pct") })
+
+        val ecu = LoggerStepVariables.forCar(car, factors + listOf("nmot_w", "rl_w", "frm_w", "fra_w", "longft1_w"), calibration)
+        assertTrue(ecu.selected.containsAll(factors + listOf("frm_w", "fra_w")))
+        assertTrue(ecu.missing.none { it.second in factors })
     }
 
     @Test

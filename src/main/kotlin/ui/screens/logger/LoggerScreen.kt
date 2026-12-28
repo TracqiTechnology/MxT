@@ -32,8 +32,20 @@ fun LoggerScreen(
     val vm = rememberLoggerViewModel()
     vm.bindContext(ecuPlatform, injectedLogger)
     val state by vm.uiState.collectAsState()
+    val calibration by vm.calibrationState.collectAsState()
+    val stepVariables = remember(state.openCar, state.parsedEcuFile, state.usesStandardDids(), calibration, state.ecuLoading) {
+        if (state.usesStandardDids() || state.parsedEcuFile != null && !state.ecuLoading) state.stepVariables(calibration)
+        else LoggerStepVariables()
+    }
 
     val car = state.openCar
+    val loggerEcu = remember(car, state.parsedEcuFile) {
+        val ecu = state.parsedEcuFile
+        if (car == null || ecu == null) ecu else {
+            val ds1Only = LogChannelCheck.ds1OnlyNames(car)
+            ecu.copy(entries = ecu.entries.filterValues { it.name.lowercase(java.util.Locale.ROOT) !in ds1Only })
+        }
+    }
     val modeLogger = state.modeLogger
     val loggerStatus = state.loggerStatus
     val statusMessage = state.statusMessage
@@ -165,16 +177,18 @@ fun LoggerScreen(
                     state.usesStandardDids() -> StandardUdsVariablesTab(
                         selectedNames = state.selectedStandardDidNames,
                         onSelectionChange = vm::setSelectedStandardDidNames,
+                        stepVariables = stepVariables,
+                        onApplySteps = vm::applyStepVariables,
                     )
                     else -> VariablesTab(
                         ecuFilePath = state.ecuFile,
-                        ecuFile = state.parsedEcuFile,
+                        ecuFile = loggerEcu,
                         ecuLoading = state.ecuLoading,
                         sources = currentCarContext().module.workflow.ecuFileSources,
                         selectedNames = state.selectedVariableNames,
                         onSelectionChange = vm::setSelectedVariableNames,
-                        onApplyBasicPreset = vm::applyBasicPreset,
-                        onApplyLdrpidPreset = vm::applyLdrpidPreset,
+                        stepVariables = stepVariables,
+                        onApplySteps = vm::applyStepVariables,
                         onSaveAsCfg = vm::saveAsCfg,
                         onChooseEcu = vm::setEcuFile,
                         onOpenPage = vm::showVariablesPage,

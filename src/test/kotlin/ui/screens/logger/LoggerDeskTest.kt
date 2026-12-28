@@ -258,7 +258,7 @@ class LoggerDeskTest {
     }
 
     @Test
-    fun `a saved ecu reaches the next view model, with the basic cfg only when the Logger had nothing chosen`() = runTest {
+    fun `a saved ecu reaches the next view model and selects step channels when the Logger had nothing chosen`() = runTest {
         val entry = EcuEntry("nmot", "EngineSpeed", 0x380000, 1, 0, "rpm", 0, 0, 40.0, 0.0, "")
         val a2l = object : A2lToolsGateway {
             override fun parseA2lForEcu(file: File) = A2lToolsGateway.A2lEcuBuildResult(1, 1, listOf(entry))
@@ -267,7 +267,9 @@ class LoggerDeskTest {
             override fun generateXdf(tableDefinitions: List<data.parser.xdf.TableDefinition>, title: String) = ""
         }
         val gateway = FakeLoggerGateway(initialCar = car).apply {
-            cfgVariables["made_basic.cfg"] = setOf("nmot")
+            ecuFiles["made.ecu"] = EcuFile("1.0", "SLOW-0x01", "HM0", 56000, "", "0002", "8D0907551M", "", "2.7T",
+                mapOf("nmot" to entry))
+            cfgVariables["made_basic.cfg"] = setOf("unused_preset_channel")
         }
         val rig = rig(gateway, a2l)
         try {
@@ -287,14 +289,14 @@ class LoggerDeskTest {
             val after = rig.vm(scope)
             advanceUntilIdle()
             assertEquals(File(dir, "made.ecu").absolutePath, after.uiState.value.ecuFile)
-            assertEquals(File(dir, "made_basic.cfg").absolutePath, after.uiState.value.cfgFile)
+            assertEquals("", after.uiState.value.cfgFile)
             assertEquals(setOf("nmot"), after.uiState.value.selectedVariableNames)
             assertEquals(VariablesPage.TABLE, after.uiState.value.variablesPage)
             assertNull(desk.handoff.value)
 
             after.setSelectedVariableNames(setOf("rl_w"))
             after.setCfgFile("")
-            after.adoptEcu(File(dir, "second.ecu"), File(dir, "made_basic.cfg"))
+            after.adoptEcu(File(dir, "second.ecu"))
             advanceUntilIdle()
             assertEquals(File(dir, "second.ecu").absolutePath, after.uiState.value.ecuFile)
             assertEquals("", after.uiState.value.cfgFile, "a selection the user made is not replaced")
@@ -304,7 +306,7 @@ class LoggerDeskTest {
             after.setCfgFile(File(dir, "mine.cfg").absolutePath)
             advanceUntilIdle()
             after.setSelectedVariableNames(emptySet())
-            after.adoptEcu(File(dir, "third.ecu"), File(dir, "made_basic.cfg"))
+            after.adoptEcu(File(dir, "third.ecu"))
             advanceUntilIdle()
             assertEquals(File(dir, "mine.cfg").absolutePath, after.uiState.value.cfgFile, "a .cfg the user chose stays")
             after.close()

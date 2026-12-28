@@ -13,5 +13,7 @@ enum class LogScope {
     /** Revisions contiguous with the reference revision whose BIN fueling tables have not changed. */
     SINCE_FUEL_CHANGE,
     /** Every revision unconditionally (wideband logs with no ECU BIN coupling). */
-    EVERY_REVISION,
+    EVERY_REVISION;
+
+    val pools: Boolean get() = this != THIS_REVISION && this != ON_THE_CAR
 }

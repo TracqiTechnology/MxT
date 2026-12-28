@@ -69,6 +69,9 @@ data class LoggerForm(
     val showFrame: Boolean,
     val selectedTab: Int,
     val variablesPage: VariablesPage,
+    val ecuSelectionEdited: Boolean = false,
+    val standardSelectionEdited: Boolean = false,
+    val udsMethodEdited: Boolean = false,
 )
 
 /** An `.ecu` file a sub-page saved, waiting for the Logger to take it, with the `_basic.cfg` written beside it. */

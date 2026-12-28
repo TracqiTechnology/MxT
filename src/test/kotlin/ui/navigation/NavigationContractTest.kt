@@ -315,7 +315,7 @@ class NavigationContractTest {
             .groupBy { it.step() }
             .filterValues { it.size > 1 }
         assertEquals(
-            mapOf(
+            mapOf<CalibrationStepId?, List<LogTool>>(
                 CalibrationStepId.OPEN_LOOP to listOf(LogTool.OPEN_LOOP, LogTool.OPEN_LOOP_AFR),
                 CalibrationStepId.BOOST_CONTROL to listOf(LogTool.LDRPID, LogTool.PID_GAINS),
             ),

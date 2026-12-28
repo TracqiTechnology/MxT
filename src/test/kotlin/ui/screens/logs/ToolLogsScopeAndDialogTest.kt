@@ -10,11 +10,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
@@ -25,6 +27,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import data.logs.CarLogAnalysisSnapshot
@@ -44,6 +49,7 @@ import data.project.ProjectStore
 import data.project.Revision
 import data.repository.AppProjectController
 import data.repository.StoreCarLogLibraryRepository
+import di.FakeAppProjectRepository
 import di.FakeCarLogLibraryRepository
 import di.LocalMxTKoin
 import di.fakeMxTModule
@@ -157,7 +163,7 @@ class ToolLogsScopeAndDialogTest {
             putLogs(car.id, 2, listOf(second))
         }
 
-        for (tool in listOf(LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP, LogTool.VE_MODEL, LogTool.KFZW, LogTool.PID_GAINS)) {
+        for (tool in listOf(LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP, LogTool.VE_MODEL, LogTool.KFZW)) {
             assertEquals(listOf(first), resolveToolLogs(car, tool, lib).logs, tool.label)
             lib.setChoice(car.id, tool.key, CarLogLibraryRepository.ToolLogChoice(1, setOf(second.id)))
             assertEquals(listOf(second), resolveToolLogs(car.copy(activeRevision = 1), tool, lib).logs, tool.label)
@@ -182,13 +188,104 @@ class ToolLogsScopeAndDialogTest {
         val before = selection()
         assertEquals("${second.id}:${second.sha256}", before)
 
-        lib.setChoice(car.id, LogTool.LDRPID.key, CarLogLibraryRepository.ToolLogChoice(2, setOf(first.id)))
-        lib.bumpReload(car.id, LogTool.LDRPID.key)
+        lib.setChoice(car.id, LogTool.FKKVS.key, CarLogLibraryRepository.ToolLogChoice(2, setOf(first.id)))
+        lib.bumpReload(car.id, LogTool.FKKVS.key)
         lib.putLogs(car.id, 1, listOf(first.copy(sha256 = "edited-earlier")))
         assertEquals(before, selection())
 
         lib.putLogs(car.id, 2, listOf(second.copy(sha256 = "edited-selected")))
         assertEquals("${second.id}:edited-selected", selection())
+    }
+
+    @Test
+    fun `PID Gains shares Boost Control's pick but reads only on-car logs on reset`() {
+        val car = twoRevisionCar("shared-pid-pick").let { it.copy(revisions = it.revisions + rev(3, "next"), activeRevision = 3) }
+        val onCar = me7Log(car.id, 2, "on-car.csv")
+        val opened = me7Log(car.id, 3, "open.csv")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 2, listOf(onCar))
+            putLogs(car.id, 3, listOf(opened))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+        }
+        fun pid() = resolveToolLogs(car, LogTool.PID_GAINS, lib)
+        fun boost() = resolveToolLogs(car, LogTool.LDRPID, lib)
+
+        assertEquals(listOf(onCar), pid().logs)
+        assertEquals(listOf(onCar, opened), boost().logs)
+        lib.setChoice(car.id, LogTool.LDRPID.key, CarLogLibraryRepository.ToolLogChoice(3, setOf(opened.id)))
+        assertEquals(listOf(opened), pid().logs)
+        assertEquals(listOf(opened), boost().logs)
+        assertTrue(pid().customised)
+
+        val signature = pid().signature
+        lib.bumpReload(car.id, LogTool.LDRPID.key)
+        assertFalse(signature == pid().signature)
+        assertEquals(listOf(opened), pid().logs)
+
+        lib.resetChoice(car.id, LogTool.LDRPID.key)
+        assertEquals(listOf(onCar), pid().logs)
+        assertEquals(listOf(onCar, opened), boost().logs)
+    }
+
+    @Test
+    fun `date limits a pool and a deliberate pick can still include the older log`() {
+        val initial = twoRevisionCar("pool-dates")
+        val car = initial.copy(logRange = data.logs.LogDateRange(from = "2026-11-02", to = "2026-11-02"))
+        val old = me7Log(car.id, 2, "old.csv").let { it.copy(facts = it.facts.copy(startedAt = "2026-11-01T11:00:00")) }
+        val current = me7Log(car.id, 2, "current.csv")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 2, listOf(old, current))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+        }
+        val pooled = resolveToolLogs(car, LogTool.LDRPID, lib)
+        assertEquals(listOf(current), pooled.logs)
+        assertEquals(1, pooled.outsideRangeCount)
+        assertEquals(setOf(old.id), pooled.outsideRange)
+        assertEquals(listOf(old, current), resolveToolLogs(car, LogTool.CLOSED_LOOP, lib).logs)
+
+        lib.setChoice(car.id, LogTool.LDRPID.key, CarLogLibraryRepository.ToolLogChoice(2, setOf(old.id, current.id)))
+        assertEquals(listOf(old, current), resolveToolLogs(car, LogTool.LDRPID, lib).logs)
+    }
+
+    @Test
+    fun `the range fields take keyboard focus and moving From past To moves both ends`() {
+        val car = twoRevisionCar("range-dialog")
+        val projects = FakeAppProjectRepository(car)
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 2, listOf(me7Log(car.id, 2, "Nov2.csv")))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+        }
+        val koin = koinApplication {
+            modules(fakeMxTModule(DefaultDispatcherProvider, projects = projects, logLibrary = lib))
+        }
+        try {
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    CompositionLocalProvider(LocalMxTKoin provides koin.koin) {
+                        MxTTheme(darkTheme = false) {
+                            val open by projects.openCar.collectAsState()
+                            val current = checkNotNull(open)
+                            ToolLogsBar(resolveToolLogs(current, LogTool.LDRPID, lib))
+                        }
+                    }
+                }
+                onNodeWithTag("tool-logs-change").performClick()
+                val from = onNodeWithTag("change-logs-date-from")
+                val to = onNodeWithTag("change-logs-date-to")
+                from.performClick()
+                from.assertIsFocused()
+                from.performKeyInput { pressKey(Key.Tab) }
+                to.assertIsFocused()
+                from.performTextReplacement("2026-11-03")
+                to.assertTextContains("2026-11-03")
+                onNodeWithTag("change-logs-count").assertTextEquals("0 of 1 log")
+                onNodeWithTag("change-logs-apply").performClick()
+                assertEquals(data.logs.LogDateRange("2026-11-03", "2026-11-03"), projects.openCar.value?.logRange)
+                assertEquals(emptyList(), resolveToolLogs(checkNotNull(projects.openCar.value), LogTool.INTAKE_TEMP, lib).logs)
+            }
+        } finally {
+            koin.close()
+        }
     }
 
     @Test
@@ -746,12 +843,13 @@ class ToolLogsScopeAndDialogTest {
     }
 
     @Test
-    fun `tools that merge their logs before picking a pressure scale pool one scale only`(@TempDir dir: File) {
+    fun `a wrong platform log is flagged separately and stays flagged if selected`(@TempDir dir: File) {
         val store = ProjectStore(File(dir, "store"))
         val customer = store.addCustomer("You")
         val bin = File("example/me7/bin/8D0907551M-0002.bin")
         val car0 = store.createCar(customer.id, "S4", EcuPlatform.ME7, bin, CarDefinitions(), null, null)
-        store.importRevision(car0.id, bin, "5120", null, onTheCar = true)
+        val scaledBin = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.bin")
+        store.importRevision(car0.id, scaledBin, "5120", null, onTheCar = true)
         store.updateCar(car0.id) { car ->
             car.copy(activeRevision = 1, revisions = car.revisions.map { it.copy(hack5120 = it.number == 1) })
         }
@@ -775,14 +873,13 @@ class ToolLogsScopeAndDialogTest {
         }
         val koinApp = koinApplication { modules(fakeMxTModule(dispatchers = immediate, projects = controller, logLibrary = lib)) }
         try {
-            for (tool in listOf(LogTool.LDRPID, LogTool.KFVPDKSD)) {
-                assertEquals(listOf("R1/halved.csv"), ids(tool), "${tool.label} reads the default revision's scale only")
-                assertEquals(listOf("Rev. 0 left out"), resolveToolLogs(car, tool, lib).leftOutBadges, tool.label)
+            for (tool in listOf(LogTool.LDRPID, LogTool.KFVPDKSD, LogTool.VE_MODEL)) {
+                assertEquals(emptyList(), ids(tool), "${tool.label} leaves the wrong .ecu log out")
+                assertTrue("1 on the wrong .ecu" in resolveToolLogs(car, tool, lib).leftOutBadges)
             }
-            assertEquals(listOf("R1/halved.csv"), ids(LogTool.VE_MODEL))
-            // These two take the scale file by file.
+            // These two can combine scales, but still require a deliberate pick for a platform mismatch.
             for (tool in listOf(LogTool.PLSOL, LogTool.INTAKE_TEMP)) {
-                assertEquals(listOf("R0/${pull.name}", "R1/halved.csv"), ids(tool), tool.label)
+                assertEquals(listOf("R0/${pull.name}"), ids(tool), tool.label)
             }
             runDesktopComposeUiTest(width = 1100, height = 800) {
                 setContent {
@@ -799,8 +896,16 @@ class ToolLogsScopeAndDialogTest {
                 waitForIdle()
                 onNode(hasText("5120 differs") and hasAnyAncestor(hasTestTag("change-logs-rev-0"))).assertExists()
                 onNodeWithTag("change-logs-rev-check-0").assertIsOff()
-                onNodeWithTag("change-logs-rev-check-1").assertIsOn()
-                onNodeWithTag("change-logs-count").assertTextEquals("1 of 2 logs")
+                val flag = onNodeWithTag("change-logs-1-stock_ecu-check")
+                flag.assertIsOff()
+                onNode(hasText("Stock .ecu · Pressures half") and hasAnyAncestor(hasTestTag("change-logs-1-stock_ecu"))).assertExists()
+                onNodeWithTag("change-logs-count").assertTextEquals("0 of 2 logs")
+                flag.performClick()
+                onNodeWithTag("change-logs-apply").performClick()
+                val selected = resolveToolLogs(car, LogTool.LDRPID, lib)
+                assertEquals(listOf("R1/halved.csv"), selected.logs.map { it.id })
+                assertTrue("1 on the wrong .ecu" in selected.leftOutBadges)
+                assertEquals(halved.readBytes().toList(), selected.logs.single().file.readBytes().toList())
             }
         } finally {
             koinApp.close()

@@ -54,6 +54,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import data.logs.ImportResult
 import data.logs.LogChannelCheck
+import data.logs.LogRange
+import data.logs.LogPlatformWarning
+import data.logs.platformWarnings
 import data.logs.LogKind
 import data.logs.LogScope
 import data.logs.LogVerdicts
@@ -64,10 +67,13 @@ import data.logs.summary
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.project.Car
+import data.project.Revision
 import data.project.revLabel
 import di.rememberAppProjectRepository
+import di.rememberCalibrationRepository
 import di.rememberCarLogLibrary
 import domain.math.map.Map3d
+import domain.model.platform.CalibrationPlatform
 import domain.port.CarLogLibraryRepository
 import ecu.api.EcuLogAdapter.LogConsumer
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -90,6 +96,10 @@ import ui.navigation.NavigationState
 import ui.navigation.label
 import ui.theme.TqTheme
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** Why a revision with eligible logs is excluded from a multi-revision tool's selection. */
 enum class ExclusionReason {
@@ -106,6 +116,19 @@ data class ExcludedRevision(
 )
 
 private const val READING_LOGS = "Reading logs…"
+private val RANGE_DATE_FORMAT = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
+private val RANGE_YEAR_FORMAT = DateTimeFormatter.ofPattern("MMM d, uuuu", Locale.ENGLISH)
+
+private fun ClosedRange<LocalDate>.shortLabel(): String {
+    val startText = start.format(if (start.year == endInclusive.year) RANGE_DATE_FORMAT else RANGE_YEAR_FORMAT)
+    val endText = when {
+        start == endInclusive -> return startText
+        start.year != endInclusive.year -> endInclusive.format(RANGE_YEAR_FORMAT)
+        start.month == endInclusive.month -> endInclusive.dayOfMonth.toString()
+        else -> endInclusive.format(RANGE_DATE_FORMAT)
+    }
+    return "$startText – $endText"
+}
 
 /** The logs a tool reads right now: "3 logs from Rev. 326" or "55 logs · 8 revisions". */
 class ToolLogs internal constructor(
@@ -156,6 +179,16 @@ class ToolLogs internal constructor(
     val readingFiles: Boolean = false,
     /** How many logs a single-log tool could take of the default revision; 0 when that revision is not pooled. */
     private val ownEligibleCount: Int = 0,
+    internal val rangeDefaults: ClosedRange<LocalDate>? = null,
+    val range: ClosedRange<LocalDate>? = null,
+    val narrowed: Boolean = false,
+    val outsideRangeCount: Int = 0,
+    internal val otherPlatform: Map<String, LogPlatformWarning> = emptyMap(),
+    internal val stillAdapting: Set<String> = emptySet(),
+    internal val outsideRange: Set<String> = emptySet(),
+    internal val definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
+    internal val choiceKey: String = tool,
+    internal val choiceRevision: Int = defaultRevision ?: RevisionLogStore.UNASSIGNED_REVISION,
 ) {
     fun reload() = onReload()
 
@@ -176,6 +209,9 @@ class ToolLogs internal constructor(
     /** Inline warning badges shown beside the logs summary ("Rev. 312 left out", "5 without tans"). */
     val leftOutBadges: List<String>
         get() = buildList {
+            if (otherPlatform.isNotEmpty()) add("${otherPlatform.size} on the wrong .ecu")
+            val adaptingCount = stillAdapting.count { id -> logs.none { it.id == id } }
+            if (adaptingCount > 0) add("$adaptingCount still adapting")
             if (excludedRevisions.size == 1) {
                 add("${revLabel(excludedRevisions.single().number)} left out")
             } else if (excludedRevisions.size > 1) {
@@ -212,6 +248,7 @@ class ToolLogs internal constructor(
                 revisions.isEmpty() && defaultRevision == null -> "No revision to read logs from"
                 revisions.isEmpty() && everyRevision -> "No ${kinds.joinToString(" or ") { it.label }} logs yet"
                 revisions.isEmpty() -> "No logs yet"
+                narrowed && range != null && !range.isEmpty() -> "$n $noun · ${range.shortLabel()}"
                 revisions.size == 1 -> "$n $noun from ${revLabel(revisions.single())}"
                 else -> "$n $noun · ${revisions.size} revisions"
             }
@@ -247,6 +284,8 @@ enum class LogTool(
     RANGE("range", LogConsumer.PLSOL, scope = LogScope.EVERY_REVISION),
     SIMULATOR("simulator", LogConsumer.SIMULATOR),
     PID_GAINS("pid-gains", LogConsumer.LDRPID, scope = LogScope.ON_THE_CAR, oneScale = true);
+
+    val choiceKey: String get() = if (this == PID_GAINS) LDRPID.key else key
 
     val label: String
         get() = when (this) {
@@ -332,6 +371,7 @@ fun resolveToolLogs(
     car: Car,
     tool: LogTool,
     logLibrary: CarLogLibraryRepository,
+    definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
 ): ToolLogs {
     val scope = tool.scope(car.family)
 
@@ -339,12 +379,27 @@ fun resolveToolLogs(
     val openRevision = logLibrary.defaultRevision(car)?.number
     val reference = logLibrary.onTheCar(car)?.number ?: openRevision
     val default = if (scope == LogScope.ON_THE_CAR) reference else openRevision
-    val choice = logLibrary.getChoice(car.id, tool.key)?.takeIf { it.defaultRevision == default }
+    val choiceRevision = (if (tool == LogTool.PID_GAINS) openRevision else default)
+        ?: RevisionLogStore.UNASSIGNED_REVISION
+    val choice = logLibrary.getChoice(car.id, tool.choiceKey)?.takeIf { it.defaultRevision == choiceRevision }
     val listing = logLibrary.listCarCached(car)
     val all = listing.byRevision.mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
     val sameEcuByRev = all.mapValues { (_, list) -> list.filterNot { LogVerdicts.otherEcu(car, it.facts) } }
 
+    val zone = ZoneId.systemDefault()
+    val rangeDefaults = if (scope.pools) LogRange.defaults(car, listing.byRevision.values.flatten(), zone) else null
+    val range = rangeDefaults?.let { LogRange.resolve(car.logRange, it) }
     val snapshot = logLibrary.analysisSnapshot(car)
+    val revision5120 = logLibrary.resolvedRevisionHack5120(car)
+    val otherPlatform = snapshot.platformWarnings(car.family, all, revision5120)
+    val stillAdapting = if (scope != LogScope.THIS_REVISION) {
+        all.values.flatten().mapNotNullTo(HashSet()) { it.id.takeIf(snapshot.stillAdapting::contains) }
+    } else {
+        emptySet()
+    }
+    val outsideDateRange = all.values.flatten().mapNotNullTo(HashSet()) {
+        it.id.takeUnless { _ -> LogRange.inRange(it, range, zone) }
+    }
 
     val autoExclusionReasons = LinkedHashMap<Int, ExclusionReason>()
     val defaultRevisions: Set<Int> = when (scope) {
@@ -361,7 +416,12 @@ fun resolveToolLogs(
                     }
                 }
                 val otherScale =
-                    if (tool.oneScale) otherScaleRevisions(logLibrary.resolvedRevisionHack5120(car), default, sameEcuByRev, snapshot.halfScale) else emptySet()
+                    if (tool.oneScale) {
+                        val comparable = sameEcuByRev.mapValues { (_, files) ->
+                            files.filterNot { it.id in otherPlatform }.ifEmpty { files }
+                        }
+                        otherScaleRevisions(revision5120, default, comparable, snapshot.halfScale)
+                    } else emptySet()
                 for (rev in otherScale) autoExclusionReasons.putIfAbsent(rev, ExclusionReason.SCALE_DIFFERS)
                 // Logs filed before the car had a BIN belong to no revision: nothing says they agree.
                 sameEcuByRev.keys
@@ -384,13 +444,12 @@ fun resolveToolLogs(
         }
     }
 
-    val defaultEligibleLogs = all.toSortedMap()
-        .filterKeys { it in defaultRevisions }
-        .values
-        .flatten()
-        .filterNot { LogVerdicts.otherEcu(car, it.facts) }
-    // A single-log tool reads the default revision's only log, else the only log of its pool; never one outside it.
-    val own = default?.takeIf { it in defaultRevisions }?.let { sameEcuByRev[it] }.orEmpty()
+    val candidates = sameEcuByRev.toSortedMap().filterKeys { it in defaultRevisions }.values.flatten()
+    val defaultEligibleLogs = candidates.filterNot {
+        it.id in outsideDateRange || it.id in stillAdapting || it.id in otherPlatform
+    }
+    // A single-log tool prefers the default revision within the eligible pool.
+    val own = defaultEligibleLogs.filter { it.revision == default }
     val defaultLogs = if (!tool.single) {
         defaultEligibleLogs
     } else {
@@ -405,7 +464,10 @@ fun resolveToolLogs(
     val pooled = scope == LogScope.AGREEING_REVISIONS || scope == LogScope.SINCE_FUEL_CHANGE
     val excludedRevisions: List<ExcludedRevision> = if (pooled && !tool.single && (choice != null || snapshot.ready)) {
         sameEcuByRev.entries
-            .filter { (rev, list) -> rev != RevisionLogStore.UNASSIGNED_REVISION && list.isNotEmpty() && list.none { it.id in selectedIds } }
+            .filter { (rev, list) ->
+                rev != RevisionLogStore.UNASSIGNED_REVISION && list.any { it.id !in outsideDateRange && it.id !in stillAdapting && it.id !in otherPlatform } &&
+                    list.none { it.id in selectedIds }
+            }
             .sortedByDescending { it.key }
             .map { (rev, _) -> ExcludedRevision(rev, autoExclusionReasons[rev] ?: ExclusionReason.LEFT_OUT) }
     } else {
@@ -418,7 +480,8 @@ fun resolveToolLogs(
             val missing = if (tool == LogTool.VE_MODEL) {
                 LogChannelCheck.missingVeModelChannels(car, log)
             } else {
-                LogChannelCheck.missingChannels(car, tool.consumer, log)
+                val platform = car.definitionFor(log.revision)?.id?.let(definitionPlatforms::get)
+                LogChannelCheck.missingChannels(car, tool.consumer, log, platform)
             }
             if (missing.isNotEmpty()) missingByLogId[log.id] = missing
         }
@@ -455,7 +518,7 @@ fun resolveToolLogs(
         customised = choice != null,
         single = tool.single,
         everyRevision = tool.everyRevision,
-        reloads = logLibrary.reloadCount(car.id, tool.key),
+        reloads = logLibrary.reloadCount(car.id, tool.choiceKey),
         toolLabel = tool.label,
         unread = unread,
         otherEcu = otherEcu,
@@ -466,12 +529,22 @@ fun resolveToolLogs(
         missingChannelsByLogId = missingByLogId,
         defaultPickedIds = defaultPickedIds,
         defaultEligibleCount = defaultEligibleLogs.size,
-        onReload = { logLibrary.bumpReload(car.id, tool.key) },
+        onReload = { logLibrary.bumpReload(car.id, tool.choiceKey) },
         referenceRevision = reference,
         sameFuelRevisions = snapshot.fuelAgreeingRevisions.orEmpty() + listOfNotNull(reference),
         pendingRevisions = pendingRevisions,
         readingFiles = listing.unread.isNotEmpty(),
         ownEligibleCount = own.size,
+        rangeDefaults = rangeDefaults,
+        range = range,
+        narrowed = rangeDefaults != null && car.logRange != null && range != rangeDefaults,
+        outsideRangeCount = candidates.count { it.id in outsideDateRange },
+        otherPlatform = otherPlatform,
+        stillAdapting = stillAdapting,
+        outsideRange = outsideDateRange,
+        definitionPlatforms = definitionPlatforms,
+        choiceKey = tool.choiceKey,
+        choiceRevision = choiceRevision,
     )
 }
 
@@ -502,11 +575,13 @@ fun rememberToolLogs(tool: LogTool): ToolLogs? {
     val car by projectRepo.openCar.collectAsState()
     val current = car ?: return null
     val changes by logLibrary.changes.collectAsState()
-    val choice = logLibrary.getChoice(current.id, tool.key)
+    val calibration by rememberCalibrationRepository().state.collectAsState()
+    val definitionPlatforms = calibration.definitionPlatforms
+    val choice = logLibrary.getChoice(current.id, tool.choiceKey)
     val default = logLibrary.defaultRevision(current)?.number
-    val reloads = logLibrary.reloadCount(current.id, tool.key)
-    return remember(current, changes, choice, default, tool, reloads, logLibrary) {
-        resolveToolLogs(current, tool, logLibrary)
+    val reloads = logLibrary.reloadCount(current.id, tool.choiceKey)
+    return remember(current, changes, choice, default, tool, reloads, logLibrary, definitionPlatforms) {
+        resolveToolLogs(current, tool, logLibrary, definitionPlatforms)
     }
 }
 
@@ -586,7 +661,7 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
                 )
             }
 
-            logs.leftOutBadges.forEachIndexed { idx, badge ->
+            logs.leftOutBadges.take(2).forEachIndexed { idx, badge ->
                 val warnInteraction = remember { MutableInteractionSource() }
                 val warnHovered by warnInteraction.collectIsHoveredAsState()
                 val warnFocused by warnInteraction.collectIsFocusedAsState()
@@ -674,12 +749,12 @@ internal fun importInto(
     logLibrary: CarLogLibraryRepository,
 ): List<ImportResult> {
     val results = logLibrary.import(logs.car, revision, files)
-    val choice = logLibrary.getChoice(logs.car.id, logs.tool)
+    val choice = logLibrary.getChoice(logs.car.id, logs.choiceKey)?.takeIf { it.defaultRevision == logs.choiceRevision }
     if (choice != null && !logs.single) {
         val added = results.filterIsInstance<ImportResult.Imported>()
             .filterNot { LogVerdicts.otherEcu(logs.car, it.log.facts) }
             .map { it.log.id }
-        logLibrary.setChoice(logs.car.id, logs.tool, choice.copy(ids = choice.ids + added))
+        logLibrary.setChoice(logs.car.id, logs.choiceKey, choice.copy(ids = choice.ids + added))
     }
     return results
 }
@@ -691,8 +766,20 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
     val nav = LocalNavigationState.current
     val chooser = LocalFileChooser.current
     val logLibrary = rememberCarLogLibrary()
+    val projectRepo = rememberAppProjectRepository()
+    val car = logs.car
+    val defaultRange = logs.rangeDefaults
+    var dateRange by remember(car.id) { mutableStateOf(car.logRange) }
+    var invalidDates by remember(car.id) { mutableStateOf(false) }
+    val dateChanged = defaultRange != null && dateRange != car.logRange
+    val preview = if (dateChanged) {
+        val tool = LogTool.entries.first { it.key == logs.tool }
+        remember(logs, dateRange, logLibrary) { resolveToolLogs(car.copy(logRange = dateRange), tool, logLibrary, logs.definitionPlatforms) }
+    } else {
+        logs
+    }
     // What the tool reads now, which grows while revisions are still being read, with the user's own ticks over it.
-    val current = logs.logs.map { it.id }.toSet()
+    val current = preview.logs.map { it.id }.toSet()
     var ticks by remember { mutableStateOf(emptyMap<String, Boolean>()) }
     val ticked = ticks.filterValues { it }.keys
     // A single-log tool's pick replaces what it would read.
@@ -702,14 +789,19 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
     }
     var messages by remember { mutableStateOf<List<String>>(emptyList()) }
     val changes by logLibrary.changes.collectAsState()
-    val car = logs.car
 
     // Re-read after an import made inside the dialog.
     val listing = remember(changes, car, logs.kinds) {
         logLibrary.listCarCached(car).byRevision.mapValues { (_, v) -> v.filter { it.facts.kind in logs.kinds } }
     }
 
-    val allRevsDesc = remember(car.revisions) { car.revisions.sortedByDescending { it.number } }
+    val unassignedNumber = RevisionLogStore.UNASSIGNED_REVISION
+    val allRevsDesc = remember(car.revisions, listing[unassignedNumber]) {
+        val unassigned = if (listing[unassignedNumber].orEmpty().isNotEmpty()) {
+            listOf(Revision(unassignedNumber, "", binFileName = "", sourceFileName = "", createdAt = ""))
+        } else emptyList()
+        car.revisions.sortedByDescending { it.number } + unassigned
+    }
     val visibleRevisions = remember(allRevsDesc, listing, logs.defaultRevision) {
         val withLogs = allRevsDesc.filter { listing[it.number].orEmpty().isNotEmpty() }
         if (withLogs.isNotEmpty()) withLogs
@@ -738,10 +830,10 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
     val visibleLogs = visibleRevisions.flatMap { listing[it.number].orEmpty() }
     val totalCount = visibleLogs.size
     val pickedCount = visibleLogs.count { it.id in picked }
-    val selectableAllIds = remember(visibleLogs, car) {
-        val sameEcu = visibleLogs.filterNot { LogVerdicts.otherEcu(car, it.facts) }.map { it.id }.toSet()
-        sameEcu.ifEmpty { visibleLogs.map { it.id }.toSet() }
-    }
+    val selectableAllIds = visibleLogs
+        .filterNot { it.id in logs.otherPlatform || it.id in logs.stillAdapting }
+        .let { regular -> regular.filterNot { LogVerdicts.otherEcu(car, it.facts) }.ifEmpty { regular } }
+        .mapTo(HashSet()) { it.id }
     val allState = when {
         totalCount == 0 || pickedCount == 0 -> ToggleableState.Off
         selectableAllIds.isNotEmpty() && selectableAllIds.all { it in picked } && pickedCount >= selectableAllIds.size -> ToggleableState.On
@@ -766,6 +858,18 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                 color = colors.text,
                 modifier = Modifier.padding(bottom = 12.dp),
             )
+
+            if (defaultRange != null) {
+                LogDateFields(
+                    defaults = defaultRange,
+                    savedRange = car.logRange,
+                    onChange = {
+                        dateRange = it
+                        invalidDates = false
+                    },
+                    onInvalid = { invalidDates = true },
+                )
+            }
 
             if (!logs.single && visibleRevisions.isNotEmpty()) {
                 Row(
@@ -809,7 +913,10 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 visibleRevisions.forEach { rev ->
-                    val revLogs = listing[rev.number].orEmpty()
+                    val revisionLabel = RevisionLogStore.revisionLabel(rev.number)
+                    val files = listing[rev.number].orEmpty()
+                    val special = files.filter { it.id in logs.otherPlatform || it.id in logs.stillAdapting }
+                    val revLogs = files - special.toSet()
                     val tickedCount = revLogs.count { it.id in picked }
                     val revState = when {
                         revLogs.isEmpty() || tickedCount == 0 -> ToggleableState.Off
@@ -844,7 +951,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                     pick(if (picked.containsAll(tickable)) picked - allIds else picked + tickable)
                                 }
                             },
-                            contentDescription = "${revLabel(rev.number)}, ${revLogs.size} ${if (revLogs.size == 1) "log" else "logs"}",
+                            contentDescription = "$revisionLabel, ${revLogs.size} ${if (revLogs.size == 1) "log" else "logs"}",
                             modifier = Modifier.testTag("change-logs-rev-check-${rev.number}"),
                         )
 
@@ -855,7 +962,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                             itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = revLabel(rev.number),
+                                text = revisionLabel,
                                 style = typo.monoNumbers.copy(fontWeight = FontWeight.Bold),
                                 color = colors.text,
                             )
@@ -902,11 +1009,25 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
 
                         ExpandChevronButton(
                             expanded = isExpanded,
-                            contentDescription = if (isExpanded) "Hide ${revLabel(rev.number)}'s logs" else "Show ${revLabel(rev.number)}'s logs",
+                            contentDescription = if (isExpanded) "Hide $revisionLabel logs" else "Show $revisionLabel logs",
                             onClick = {
                                 expandedRevs = if (isExpanded) expandedRevs - rev.number else expandedRevs + rev.number
                             },
                             modifier = Modifier.testTag("change-logs-expand-${rev.number}"),
+                        )
+                    }
+
+                    val flagged = special.groupBy { logs.otherPlatform[it.id] }
+                    for ((platform, group) in flagged) {
+                        val name = if (platform == null) "$revisionLabel · first drive" else revisionLabel
+                        LogExclusionRow(
+                            label = name,
+                            warning = platform?.label ?: "Still adapting",
+                            files = group,
+                            picked = picked,
+                            single = logs.single,
+                            testTag = "change-logs-${rev.number}-${platform?.name?.lowercase() ?: "still-adapting"}",
+                            onPick = ::pick,
                         )
                     }
 
@@ -967,6 +1088,9 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                             }
                                         }
                                     }
+                                    if (log.id in preview.outsideRange) {
+                                        Text("Outside date range", style = typo.bodySmall, color = colors.text2)
+                                    }
                                     if (LogVerdicts.otherEcu(car, log.facts)) {
                                         Text(
                                             text = LogVerdicts.OTHER_ECU,
@@ -991,9 +1115,9 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                         }
 
                         TqLink(
-                            text = "Import logs into ${revLabel(rev.number)}…",
+                            text = "Import logs into $revisionLabel…",
                             onClick = {
-                                val files = chooser.openMultiple("Import logs into ${revLabel(rev.number)}")
+                                val files = chooser.openMultiple("Import logs into $revisionLabel")
                                 if (files.isNotEmpty()) {
                                     val results = logLibrary.import(car, rev.number, files)
                                     messages = results.map { it.summary(rev.number) }
@@ -1044,7 +1168,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                             LogScope.AGREEING_REVISIONS, LogScope.SINCE_FUEL_CHANGE -> "Use the default logs"
                         },
                         onClick = {
-                            logLibrary.resetChoice(car.id, logs.tool)
+                            logLibrary.resetChoice(car.id, logs.choiceKey)
                             onDismiss()
                         },
                         underline = true,
@@ -1061,25 +1185,95 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                 TqPrimaryButton(
                     text = "Apply",
                     onClick = {
-                        val default = logs.defaultRevision
                         // Nothing changed: leave the choice as it was, so a tool keeps pooling on its own.
-                        if (default != null && picked != current) {
-                            if (picked == logs.defaultPickedIds) {
-                                logLibrary.resetChoice(car.id, logs.tool)
+                        if (dateChanged) projectRepo.setLogRange(car.id, dateRange)
+                        if (picked != current) {
+                            val ownerDefaults = if (logs.tool == logs.choiceKey) preview.defaultPickedIds else {
+                                val owner = LogTool.entries.first { it.key == logs.choiceKey }
+                                val edited = if (dateChanged) car.copy(logRange = dateRange) else car
+                                resolveToolLogs(edited, owner, logLibrary, logs.definitionPlatforms).defaultPickedIds
+                            }
+                            if (picked == ownerDefaults) {
+                                logLibrary.resetChoice(car.id, logs.choiceKey)
                             } else {
                                 logLibrary.setChoice(
                                     car.id,
-                                    logs.tool,
-                                    CarLogLibraryRepository.ToolLogChoice(default, picked),
+                                    logs.choiceKey,
+                                    CarLogLibraryRepository.ToolLogChoice(logs.choiceRevision, picked),
                                 )
                             }
                         }
                         onDismiss()
                     },
                     size = TqButtonSize.LARGE,
-                    enabled = picked.isNotEmpty(),
+                    enabled = !invalidDates && (picked.isNotEmpty() || dateChanged),
                     modifier = Modifier.testTag("change-logs-apply"),
                 )
+            }
+        }
+    }
+}
+
+/** A deliberately selectable group of logs which automatic selection leaves out. */
+@Composable
+private fun LogExclusionRow(
+    label: String,
+    warning: String,
+    files: List<StoredLog>,
+    picked: Set<String>,
+    single: Boolean,
+    testTag: String,
+    onPick: (Set<String>) -> Unit,
+) {
+    val colors = TqTheme.colors
+    val typo = TqTheme.typography
+    val ids = files.mapTo(HashSet()) { it.id }
+    val state = when {
+        picked.containsAll(ids) -> ToggleableState.On
+        picked.none { it in ids } -> ToggleableState.Off
+        else -> ToggleableState.Indeterminate
+    }
+    var expanded by remember { mutableStateOf(single && files.size > 1) }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 26.dp).heightIn(min = 44.dp).testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        RevisionCheckbox(state, onClick = {
+            when {
+                state == ToggleableState.On -> onPick(picked - ids)
+                single && files.size == 1 -> onPick(ids)
+                single -> expanded = !expanded
+                else -> onPick(picked + ids)
+            }
+        }, contentDescription = "$label, $warning", modifier = Modifier.testTag("$testTag-check"))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = typo.labelMedium, color = colors.text)
+            Text(warning, style = typo.bodySmall, color = colors.warn)
+        }
+        Text("${files.size} ${if (files.size == 1) "log" else "logs"}", style = typo.labelMedium, color = colors.text2)
+        ExpandChevronButton(expanded, if (expanded) "Hide $warning logs" else "Show $warning logs", { expanded = !expanded })
+    }
+    if (expanded) {
+        for (log in files) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 52.dp).heightIn(min = 44.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RevisionCheckbox(
+                    state = if (log.id in picked) ToggleableState.On else ToggleableState.Off,
+                    onClick = {
+                        onPick(when {
+                            log.id in picked -> picked - log.id
+                            single -> setOf(log.id)
+                            else -> picked + log.id
+                        })
+                    },
+                    contentDescription = log.name,
+                    modifier = Modifier.testTag("change-logs-check-${log.id}"),
+                )
+                Text(log.name, style = typo.labelMedium, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }

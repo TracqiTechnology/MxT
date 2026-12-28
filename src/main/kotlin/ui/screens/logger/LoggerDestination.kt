@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.logger.LoggerMode
 import data.logger.LoggerStatus
+import data.logs.LogPlatformWarning
 import data.logs.LogVerdicts
 import data.logs.RevisionLogStore
 import data.logs.Tone
@@ -35,7 +36,12 @@ import ui.screens.logs.verdictColor
 import ui.theme.TqTheme
 
 /** Where recordings of [car] go: a revision, or the car's own log folder while it has no BIN. */
-internal data class LogDestination(val revision: Revision?, val count: Int, val unassigned: Boolean) {
+internal data class LogDestination(
+    val revision: Revision?,
+    val count: Int,
+    val unassigned: Boolean,
+    val revision5120: Boolean? = null,
+) {
     fun countText(): String = "${LoggerChannels.grouped(count)} ${if (count == 1) "log" else "logs"}"
 }
 
@@ -59,7 +65,11 @@ internal fun rememberLogDestination(car: Car, recordingTarget: Int?): LogDestina
             else -> 0
         }
     }
-    return LogDestination(revision, count, unassigned)
+    val revision5120 = remember(car, revision, unassigned, changes) {
+        val number = if (unassigned) RevisionLogStore.UNASSIGNED_REVISION else revision?.number
+        number?.let { logLibrary.resolvedRevisionHack5120(car)[it] }
+    }
+    return LogDestination(revision, count, unassigned, revision5120)
 }
 
 /**
@@ -68,7 +78,7 @@ internal fun rememberLogDestination(car: Car, recordingTarget: Int?): LogDestina
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun EcuLine(car: Car, ecu: EcuFile?, modifier: Modifier = Modifier) {
+internal fun EcuLine(car: Car, ecu: EcuFile?, modifier: Modifier = Modifier, revision5120: Boolean? = null) {
     val udsOnly = EcuModules.forPlatform(car.family).logger.supportedModes == listOf(LoggerMode.NATIVE_UDS)
     val line: Pair<Tone, String>? = when {
         udsOnly -> Tone.WARN to "MxT can't read the ECU id over UDS yet"
@@ -99,6 +109,14 @@ internal fun EcuLine(car: Car, ecu: EcuFile?, modifier: Modifier = Modifier) {
         }
         if (!udsOnly) {
             Text("software version: not checked", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text3, modifier = Modifier.testTag("logger-ecu-sw"))
+        }
+        val warning = LogPlatformWarning.forEcu(revision5120, LogPlatformWarning.ecuPlatform(car.family, ecu))
+        if (warning != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatusDot(StatusKind.Warn)
+                Text(warning.label, style = TqTheme.typography.bodySmall, color = TqTheme.colors.warn,
+                    modifier = Modifier.testTag("logger-ecu-platform"))
+            }
         }
     }
 }

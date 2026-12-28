@@ -164,9 +164,9 @@ class A2lToEcuReplayTest : ReplayTestBase() {
         runReplayUiTest(testTimeout = 5.minutes) {
             openA2lPage(chooser)
             loadA2l()
-            // Save writes the files and goes back to Variables, which lists the new .ecu with its _basic.cfg ticked.
+            // Save writes the files and goes back to Variables, which lists the new .ecu. With no car open the Logger has no steps to select.
             press("a2l-ecu-save")
-            awaitTag("logger-variables-count", "14,971 variables · 18 logged", timeoutMs = 120_000)
+            awaitTag("logger-variables-count", "14,971 variables · 0 logged", timeoutMs = 120_000)
             assertEquals(listOf("nmot_w", "EngineSpeed", "0x7FD82C", "2", "1/min"), loggerRow("nmot_w"))
         }
 
@@ -223,7 +223,6 @@ class A2lToEcuReplayTest : ReplayTestBase() {
             val stem = "MED9_" + File(c.file).nameWithoutExtension
             val outDir = tempDir()
             val ecuOut = File(outDir, "$stem.ecu")
-            var logged = -1
             runReplayUiTest(testTimeout = 5.minutes) {
                 openA2lPage(FakeFileChooser(openAnswers = listOf(a2l), saveAnswers = listOf(ecuOut)))
                 loadA2l("%,d".format(Locale.US, c.compu), "%,d".format(Locale.US, c.meas))
@@ -234,11 +233,7 @@ class A2lToEcuReplayTest : ReplayTestBase() {
                 assertEquals(listOf(c.ub, "1", "V"), signalRow("ub").slice(2..4), "${c.file} ub")
 
                 press("a2l-ecu-save")
-                waitUntil(timeoutMillis = 120_000) {
-                    val count = textUnderTag("logger-variables-count")
-                    count != null && count.startsWith("$entries variables") && !count.endsWith("· 0 logged")
-                }
-                logged = textUnderTag("logger-variables-count")!!.substringAfter("· ").substringBefore(" ").toInt()
+                awaitTag("logger-variables-count", "$entries variables · 0 logged", timeoutMs = 120_000)
                 assertEquals(listOf("nmot_w", "EngineSpeed", c.nmot, "2", "1/min"), loggerRow("nmot_w"), "${c.file} Variables row")
             }
 
@@ -250,10 +245,10 @@ class A2lToEcuReplayTest : ReplayTestBase() {
             assertEquals(listOf(c.nmot.removePrefix("0x"), "2", "1/min", "0", "0", "0.25", "0"), fields("nmot_w"), "${c.file} nmot_w on disk")
             assertEquals(listOf(c.tmot.removePrefix("0x"), "1", "Grad C", "0", "0", "0.75", "48"), fields("tmot"), "${c.file} tmot on disk")
 
-            // The _basic.cfg is read as text: its [LogVariables] names are what the Logger ticks.
+            // The .ecu maker still writes a separate basic configuration for manual use.
             val names = cfgNames(File(outDir, "${stem}_basic.cfg"))
             assertTrue("nmot_w" in names, "${c.file} basic.cfg names: $names")
-            assertEquals(names.size, logged, "${c.file}: the Logger ticks what the _basic.cfg names")
+            assertTrue(names.all { it in lines }, "${c.file}: every configured channel has an entry in the .ecu")
         }
     }
 

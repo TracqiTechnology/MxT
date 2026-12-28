@@ -5,6 +5,8 @@ import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.parser.med17log.Med17LogParser
 import data.project.Car
+import domain.model.med17.rows.Med17RowChannels
+import domain.model.platform.CalibrationPlatform
 import ecu.api.EcuLogAdapter.LogConsumer
 import ecu.registry.EcuModules
 import java.util.Locale
@@ -18,7 +20,7 @@ import java.util.Locale
  */
 object LogChannelCheck {
 
-    private data class ChannelRequirement(
+    data class StepChannel(
         val displayName: String,
         val aliases: List<String>,
         val prefixAliases: List<String> = emptyList(),
@@ -58,11 +60,95 @@ object LogChannelCheck {
     /**
      * Returns the display names of channels that [consumer] uses but [log] lacks (empty when complete).
      */
-    fun missingChannels(car: Car, consumer: LogConsumer, log: StoredLog): List<String> = missingChannels(
-        headerConfigFor(car), consumer, log.facts.kind, log.facts.signals,
-        // A family that reads DS1 logs reads its MxT Logger recordings with the same column names.
-        ds1Reader = LogKind.DS1_CSV in EcuModules.forPlatform(car.family).logs.acceptedLogKinds,
-    )
+    fun missingChannels(
+        car: Car,
+        consumer: LogConsumer,
+        log: StoredLog,
+        platform: CalibrationPlatform? = null,
+    ): List<String> {
+        val missing = missingChannels(
+            headerConfigFor(car), consumer, log.facts.kind, log.facts.signals, ds1Reader(car),
+        )
+        val rowChannels = when (platform) {
+            CalibrationPlatform.STOCK -> if (ds1Reader(car)) stockRowChannels(headerConfigFor(car).med17, consumer) else emptyList()
+            CalibrationPlatform.MED17_DS1 -> ds1RowChannels(headerConfigFor(car).med17, consumer)
+            else -> emptyList()
+        }
+        val signals = normalizedSignals(log.facts.signals)
+        return missing + rowChannels.filterNot { it.presentIn(signals) }.map { it.displayName }
+    }
+
+    fun ds1Reader(car: Car): Boolean = LogKind.DS1_CSV in EcuModules.forPlatform(car.family).logs.acceptedLogKinds
+
+    /** The channels Logger can select from the current source, including both kinds of fuel trim. */
+    fun stepChannels(
+        car: Car,
+        consumer: LogConsumer,
+        ds1Reader: Boolean,
+        stockDefinition: Boolean = false,
+    ): List<StepChannel> {
+        val config = headerConfigFor(car)
+        if (!ds1Reader) return me7Requirements(config.me7, consumer)
+        val required = ds1Requirements(config.med17, consumer)
+        val recordingChannels = if (consumer == LogConsumer.FUEL_TRIM) {
+            required.dropLast(1) + trimChannels(config.med17)
+        } else {
+            required
+        }
+        return recordingChannels + if (stockDefinition) stockRowChannels(config.med17, consumer) else emptyList()
+    }
+
+    private fun stockRowChannels(
+        headers: Map<Med17LogFileContract.Header, String>,
+        consumer: LogConsumer,
+    ): List<StepChannel> = if (consumer == LogConsumer.KFZW_KNOCK) {
+        Med17RowChannels.STOCK_LOGGER.map { name ->
+            val header = Med17LogFileContract.Header.entries.first { it.defaultHeader == name }
+            StepChannel(name, listOf(headers[header] ?: name, name))
+        }
+    } else {
+        emptyList()
+    }
+
+    /** These channels describe a Dyno Spectrum log, not a signal offered by the Logger. */
+    fun ds1OnlyNames(car: Car): Set<String> {
+        if (!ds1Reader(car)) return emptySet()
+        val names = headerConfigFor(car).med17
+        return listOf(
+            Med17LogFileContract.Header.MAP_SWITCH_HEADER,
+            Med17LogFileContract.Header.ETHANOL_CONTENT_HEADER,
+            Med17LogFileContract.Header.FUEL_BLEND_HEADER,
+            Med17LogFileContract.Header.IGNITION_BLEND_HEADER,
+            Med17LogFileContract.Header.LOAD_BLEND_HEADER,
+        ).flatMap { listOfNotNull(it.defaultHeader, names[it]) }
+            .mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+    }
+
+    private fun ds1RowChannels(
+        headers: Map<Med17LogFileContract.Header, String>,
+        consumer: LogConsumer,
+    ): List<StepChannel> {
+        val blend = when (consumer) {
+            LogConsumer.KFZW_KNOCK -> Med17LogFileContract.Header.IGNITION_BLEND_HEADER
+            LogConsumer.FUEL_TRIM, LogConsumer.DUAL_INJECTION -> Med17LogFileContract.Header.FUEL_BLEND_HEADER
+            LogConsumer.PLSOL -> Med17LogFileContract.Header.LOAD_BLEND_HEADER
+            else -> return emptyList()
+        }
+        return listOf(Med17LogFileContract.Header.MAP_SWITCH_HEADER, Med17LogFileContract.Header.ETHANOL_CONTENT_HEADER, blend).map {
+            StepChannel("${it.title.lowercase()} of a DS1 log", listOf(headers[it] ?: it.defaultHeader, it.defaultHeader))
+        }
+    }
+
+    private fun trimChannels(headers: Map<Med17LogFileContract.Header, String>): List<StepChannel> {
+        fun trim(vararg names: Med17LogFileContract.Header) =
+            channel(*names.map { headers[it] ?: it.defaultHeader }.toTypedArray())
+        return listOf(
+            trim(Med17LogFileContract.Header.STFT_MIXED_COLUMN_HEADER,
+                Med17LogFileContract.Header.STFT_COLUMN_HEADER, Med17LogFileContract.Header.STFT_PERCENT_HEADER),
+            trim(Med17LogFileContract.Header.LTFT_COLUMN_HEADER,
+                Med17LogFileContract.Header.LONG_TERM_FT_HEADER, Med17LogFileContract.Header.LTFT_PERCENT_HEADER),
+        )
+    }
 
     fun missingChannels(
         config: LogHeaderConfig,
@@ -104,7 +190,7 @@ object LogChannelCheck {
     }
 
     /** A column under one of [names]; the first is what the screen calls it. */
-    private fun channel(vararg names: String) = ChannelRequirement(names.first(), names.toList())
+    private fun channel(vararg names: String) = StepChannel(names.first(), names.toList())
 
     /**
      * The columns each tool's reader takes no file without, in the reader's own names: the profile's where
@@ -115,7 +201,7 @@ object LogChannelCheck {
     private fun me7Requirements(
         h: Map<Me7LogFileContract.Header, String>,
         consumer: LogConsumer,
-    ): List<ChannelRequirement> {
+    ): List<StepChannel> {
         fun col(header: Me7LogFileContract.Header) = channel(h[header] ?: header.defaultHeader)
         val rpm = col(Me7LogFileContract.Header.RPM_COLUMN_HEADER)
         val tps = col(Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER)
@@ -158,7 +244,7 @@ object LogChannelCheck {
             LogConsumer.FKKVS -> listOf(anyRpm, channel("ti_b1", "te_w", "ti_b2"), channel("fr_w", "frm_w"))
             LogConsumer.KFZW_KNOCK -> listOf(
                 anyRpm, channel("rl_w", "rl"),
-                ChannelRequirement("dwkrz", emptyList(), prefixAliases = listOf("dwkrz", "wkrdya")),
+                StepChannel("dwkrz", emptyList(), prefixAliases = listOf("dwkrz", "wkrdya")),
             )
             LogConsumer.FUEL_TRIM, LogConsumer.DUAL_INJECTION, LogConsumer.OPEN_LOOP_AFR, LogConsumer.SIMULATOR ->
                 emptyList()
@@ -169,7 +255,7 @@ object LogChannelCheck {
     private fun ds1Requirements(
         h: Map<Med17LogFileContract.Header, String>,
         consumer: LogConsumer,
-    ): List<ChannelRequirement> {
+    ): List<StepChannel> {
         fun name(header: Med17LogFileContract.Header) = h[header] ?: header.defaultHeader
         fun col(vararg headers: Med17LogFileContract.Header) = channel(*headers.map(::name).toTypedArray())
         val rpm = col(Med17LogFileContract.Header.RPM_COLUMN_HEADER)
@@ -200,14 +286,7 @@ object LogChannelCheck {
             LogConsumer.INTAKE_TEMP -> listOf(rpm, tps, tans)
             LogConsumer.FUEL_TRIM -> listOf(
                 rpm, load,
-                col(
-                    Med17LogFileContract.Header.STFT_MIXED_COLUMN_HEADER,
-                    Med17LogFileContract.Header.STFT_COLUMN_HEADER,
-                    Med17LogFileContract.Header.LTFT_COLUMN_HEADER,
-                    Med17LogFileContract.Header.LONG_TERM_FT_HEADER,
-                    Med17LogFileContract.Header.STFT_PERCENT_HEADER,
-                    Med17LogFileContract.Header.LTFT_PERCENT_HEADER,
-                ),
+                channel(*trimChannels(h).flatMap { it.aliases }.toTypedArray()),
             )
             LogConsumer.DUAL_INJECTION -> listOf(
                 rpm,
@@ -218,7 +297,7 @@ object LogChannelCheck {
             )
             LogConsumer.KFZW_KNOCK -> listOf(
                 channel("nmot_w", "nmot"), channel("rl_w", "rl"),
-                ChannelRequirement(
+                StepChannel(
                     "dwkrz", emptyList(),
                     prefixAliases = listOf("dwkrz", "wkrv", "wkrmav", "wkrdya", "igctl_agknkcor"),
                 ),

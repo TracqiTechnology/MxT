@@ -2,6 +2,7 @@ package ui.screens.projects
 
 import di.rememberCalibrationRepository
 import domain.model.platform.CalibrationPlatform
+import ui.theme.TqTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import data.logs.RevisionLogStore
+import data.logs.platformWarnings
 import data.project.CarDefinitions
 import data.project.DefinitionEntry
 import data.project.Revision
@@ -118,6 +120,11 @@ fun RevisionsScreen(navState: NavigationState) {
     val logChanges by logLibrary.changes.collectAsState()
     val logCounts = remember(car, logChanges) { car.revisions.associate { it.number to logLibrary.count(car.id, it.number) } }
     val unassignedLogCount = remember(car, logChanges) { logLibrary.count(car.id, RevisionLogStore.UNASSIGNED_REVISION) }
+    val otherPlatformCounts = remember(car, logChanges) {
+        val listing = logLibrary.listCarCached(car).byRevision
+        val warnings = logLibrary.analysisSnapshot(car).platformWarnings(car.family, listing, logLibrary.resolvedRevisionHack5120(car))
+        listing.mapValues { (_, files) -> files.count { it.id in warnings } }
+    }
 
     val library = remember(car) { car.effectiveLibrary() }
     val activeRevNumber = remember(car, openBin) {
@@ -278,6 +285,7 @@ fun RevisionsScreen(navState: NavigationState) {
                                 definitionName = pairedDef?.displayName ?: "None",
                                 isActive = isActive,
                                 logCount = logCounts[revision.number] ?: 0,
+                                otherPlatformCount = otherPlatformCounts[revision.number] ?: 0,
                                 onPickDefinition = { pickingDefForRev = revision },
                                 onLogs = { navState.openCarSection(CarSection.RevisionLogs(revision.number)) },
                                 onExport = { export.export(car.id, car.name, revision.number) },
@@ -370,6 +378,7 @@ internal fun RevisionRow(
     onExport: () -> Unit,
     onOpen: () -> Unit,
     onMark: () -> Unit,
+    otherPlatformCount: Int = 0,
 ) {
     val c = projectColors()
     Row(
@@ -398,6 +407,11 @@ internal fun RevisionRow(
                 revisionDetail(revision), style = ProjectType.small(), color = c.text2,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("revision-detail-${revision.number}"),
             )
+            if (otherPlatformCount > 0) {
+                val noun = if (otherPlatformCount == 1) "log" else "logs"
+                Text("$otherPlatformCount $noun of the other platform", style = ProjectType.small(),
+                    color = TqTheme.colors.warn, modifier = Modifier.testTag("revision-log-platform-${revision.number}"))
+            }
         }
         Box(Modifier.width(COL_DEFINITION), contentAlignment = Alignment.CenterStart) {
             TqLink(

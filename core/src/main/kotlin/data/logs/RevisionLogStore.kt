@@ -351,16 +351,6 @@ class RevisionLogStore(private val project: ProjectStore) {
         runCatching { ProjectStore.copyVerified(found, destEcu) }
     }
 
-    private fun extractSafeEcuFileName(headerLines: List<String>): String? {
-        val raw = headerLines.firstNotNullOfOrNull { line ->
-            val idx = line.indexOf("Used EcuDefinition file:", ignoreCase = true)
-            if (idx < 0) null else line.substring(idx + "Used EcuDefinition file:".length).trim().ifEmpty { null }
-        } ?: return null
-        val base = raw.replace('\\', '/').substringAfterLast('/').trim()
-        if (base.isEmpty() || !base.endsWith(".ecu", ignoreCase = true)) return null
-        if (".." in base || '/' in base || '\\' in base) return null
-        return base
-    }
 
     /**
      * `name.csv`, else `name (2).csv`, `name (3).csv`: an existing file is never replaced, and a name the store
@@ -381,6 +371,17 @@ class RevisionLogStore(private val project: ProjectStore) {
     }
 
     companion object {
+        internal fun extractSafeEcuFileName(headerLines: List<String>): String? {
+            val raw = headerLines.firstNotNullOfOrNull { line ->
+                val idx = line.indexOf("Used EcuDefinition file:", ignoreCase = true)
+                if (idx < 0) null else line.substring(idx + "Used EcuDefinition file:".length).trim().ifEmpty { null }
+            } ?: return null
+            val base = raw.replace('\\', '/').substringAfterLast('/').trim()
+            if (base.isEmpty() || !base.endsWith(".ecu", ignoreCase = true)) return null
+            if (".." in base || '/' in base || '\\' in base) return null
+            return base
+        }
+
         const val INDEX = "logs.json"
 
         /** Sentinel revision number for logs recorded/imported on a car that has no BIN revision yet. */
