@@ -202,6 +202,7 @@ class NavigationContractTest {
                 "Torque & Timing",
                 "Boost",
                 "Engine Speed",
+                "Drivetrain",
                 "Simulate",
                 "Tools",
                 "Setup",
@@ -283,10 +284,11 @@ class NavigationContractTest {
             LogTool.FKKVS to CalibrationStepId.INJECTORS,
             LogTool.KFZW to CalibrationStepId.TORQUE_TIMING,
             LogTool.INTAKE_TEMP to CalibrationStepId.INTAKE_TEMP,
+            LogTool.GEARS to CalibrationStepId.WHEELS_GEARS,
             LogTool.RANGE to CalibrationStepId.RANGE,
             LogTool.SIMULATOR to null,
         )
-        assertEquals(16, LogTool.entries.size)
+        assertEquals(17, LogTool.entries.size)
         for (tool in LogTool.entries) {
             assertEquals(expected[tool], tool.step(), "LogTool.${tool.name}.step()")
         }
@@ -364,6 +366,7 @@ class NavigationContractTest {
                 "rail-sub-Torque & Timing",
                 "rail-sub-Boost",
                 "rail-sub-Engine Speed",
+                "rail-sub-Drivetrain",
                 "rail-sub-Simulate",
                 "rail-sub-Tools",
                 "rail-sub-Setup",

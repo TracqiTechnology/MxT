@@ -31,6 +31,7 @@ interface EcuLogAdapter {
         FKKVS,
         KFZW_KNOCK,
         INTAKE_TEMP,
+        GEARS,
         SIMULATOR
     }
 

@@ -49,26 +49,29 @@ class SettingsNotFoundTest {
 
     @Test
     fun `the list follows the open car's definition`() = runDesktopComposeUiTest(width = 1200, height = 1600, testTimeout = 5.minutes) {
-        // The WinOLS export lacks CWNMAXMD and holds every other constant of the two pages.
+        // The WinOLS export lacks CWNMAXMD, CWGGVFZG, and NVQUOT1O..6U, and holds every other settings constant.
         open("export", csv = File("example/me7/kp/8D0907551M-20190711.csv"))
         setContent { MxTTheme { fixture.ProvideKoin { ConfigurationScreen(NavigationState()) } } }
-        waitUntil(timeoutMillis = 30_000) { listed("CWNMAXMD") }
+        waitUntil(timeoutMillis = 30_000) { listed("CWNMAXMD") && listed("NVQUOT1O") && listed("CWGGVFZG") }
         assertFalse(listed("NMAXOG"))
         assertFalse(listed("NLLM"))
+        assertFalse(listed("VMAXNB"))
 
         // The KP alone lacks NMAXOG too.
         open("kp-only", xdf = null, csv = null)
         fixture.workspace.selectKpFile(File("example/me7/kp/8D0907551M-20190711.kp"))
         waitUntil(timeoutMillis = 30_000) { listed("NMAXOG") }
         assertTrue(listed("CWNMAXMD"))
+        assertTrue(listed("NVQUOT1O"))
 
         // A definition that holds them all lists nothing.
-        // The bundled definitions lack CWNMAXMD, so this one is given it.
+        // The bundled 20170411 XDF holds NVQUOT1O..6U; add CWNMAXMD and CWGGVFZG.
         val complete = File(fixture.root, "complete.xdf")
         complete.writeText(
-            File("example/me7/xdf/8D0907551M-20190711.xdf").readText(Charsets.ISO_8859_1).replaceFirst(
+            File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf").readText(Charsets.ISO_8859_1).replaceFirst(
                 "<XDFCONSTANT",
-                """<XDFCONSTANT uniqueid="0x0"><title>CWNMAXMD</title><EMBEDDEDDATA mmedaddress="0xF0000" mmedelementsizebits="8" /><MATH equation="X"><VAR id="X" /></MATH></XDFCONSTANT><XDFCONSTANT""",
+                """<XDFCONSTANT uniqueid="0x0"><title>CWNMAXMD</title><EMBEDDEDDATA mmedaddress="0xF0000" mmedelementsizebits="8" /><MATH equation="X"><VAR id="X" /></MATH></XDFCONSTANT>""" +
+                    """<XDFCONSTANT uniqueid="0x1"><title>CWGGVFZG</title><EMBEDDEDDATA mmedaddress="0xF0001" mmedelementsizebits="8" /><MATH equation="X"><VAR id="X" /></MATH></XDFCONSTANT><XDFCONSTANT""",
             ),
             Charsets.ISO_8859_1,
         )

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -18,7 +17,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import di.rememberCalibrationRepository
 import domain.session.CarFlow
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
@@ -28,6 +26,9 @@ import ui.components.tq.TqTab
 import ui.components.tq.TqTabStrip
 import ui.theme.TqTheme
 import ui.screens.closedloop.ClosedLoopScreen
+import ui.screens.drivetrain.SpeedLimitScreen
+import ui.screens.drivetrain.TractionScreen
+import ui.screens.drivetrain.WheelsGearsScreen
 import ui.screens.dualinjection.Med17InjectorsScreen
 import ui.screens.dualinjection.Med17InjectorsView
 import ui.screens.dualinjection.Med17PfiShareScreen
@@ -137,6 +138,11 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         CalibrationStepId.INTAKE_TEMP -> IntakeTempScreen()
                         CalibrationStepId.REV_LIMIT -> RevLimitScreen()
                         CalibrationStepId.IDLE -> IdleScreen()
+                        CalibrationStepId.SPEED_LIMIT -> SpeedLimitScreen()
+                        CalibrationStepId.WHEELS_GEARS -> WheelsGearsScreen(
+                            onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                        )
+                        CalibrationStepId.TRACTION -> TractionScreen()
                         CalibrationStepId.RANGE -> RangeScreen(
                             onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                         )

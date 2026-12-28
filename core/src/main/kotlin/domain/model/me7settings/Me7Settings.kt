@@ -118,6 +118,7 @@ class SettingsSnapshot(
             binFile = file,
             primary = primary,
             currentPrimary = tables.values.first { it.first === primary.first }.second,
+            families = state.axisFamilies,
             checkBatch = gateway::checkBatch,
         ).buildBatch().filter { (definition, _) ->
             changed.none { it.first.zAxis.address == definition.zAxis.address }
@@ -137,7 +138,7 @@ object Me7Settings {
     private const val TWO_WORD = "NMAXOG"
     private const val DWELL = "KFTSRL"
     /** Curves over an axis that other maps read, which no settings page writes. */
-    val CURVES = setOf("NLLM", "NFSM")
+    val CURVES = setOf("NLLM", "NFSM", "KLDMASRL", "NASNOTKL")
 
     fun read(state: CalibrationState, page: SettingsPage): SettingsSnapshot {
         val tables = LinkedHashMap<String, SettingsTable>()
