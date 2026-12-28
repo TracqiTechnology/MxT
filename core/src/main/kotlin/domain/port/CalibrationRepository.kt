@@ -2,6 +2,7 @@ package domain.port
 
 import data.model.EcuPlatform
 import data.parser.csv.WinOlsCsvMapDefinition
+import data.parser.csv.WithheldCsvMap
 import data.parser.kp.KpMapDefinition
 import data.parser.kp.KpMapHint
 import data.parser.xdf.TableDefinition
@@ -114,6 +115,7 @@ data class CalibrationState(
     val hasMed17Switches: Boolean = true,
     val platformAnswer: CalibrationPlatformAnswer? = null,
     val revisionHack5120: Map<Int, Boolean> = emptyMap(),
+    val withheldDefinitions: List<WithheldCsvMap> = emptyList(),
 ) {
     val allTableDefinitions: List<TableDefinition> get() =
         if (excludedDefinitions.isEmpty()) tableDefinitions else tableDefinitions + excludedDefinitions

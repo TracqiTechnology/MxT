@@ -17,6 +17,7 @@ import di.LocalMxTKoin
 import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import di.rememberProjectWorkspace
+import domain.port.isSetUp
 import domain.session.CarFlowHistory
 import domain.session.CarFlowService
 import ui.components.DraftBanner
@@ -56,9 +57,8 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
     val hasBin = wsState.binFile.isFile ||
         DraftCar(car.id, projects.carDir(car.id)).isDraftBin(wsState.binFile) &&
         projects.cars.value.firstOrNull { it.id == car.id }?.workingBin?.let(::File)?.isFile == true
-    // Calibration groups and Simulate need a BIN and at least one definition source (XDF, A2L or WinOLS KP)
-    val isConfigured = hasBin &&
-        (wsState.xdfFile.isFile || calState.a2lDefinitions.isNotEmpty() || calState.kpDefinitions.isNotEmpty())
+    // Calibration groups and Simulate need a BIN and at least one definition source (XDF, A2L, WinOLS KP or WinOLS CSV)
+    val isConfigured = wsState.isSetUp(calState, hasBin)
 
     when (section) {
         CarSection.Revisions -> WithDraftBanner(nav) { RevisionsScreen(nav) }

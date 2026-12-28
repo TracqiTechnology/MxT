@@ -904,10 +904,13 @@ private fun SettingsNotFoundPlate(constants: List<Pair<String, String>>) {
 
     Plate(modifier = Modifier.fillMaxWidth().testTag("config-settings-not-found")) {
         Text("Not found", style = type.titleMedium, color = colors.text, modifier = Modifier.padding(bottom = 8.dp))
-        constants.forEach { (name, page) ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        constants.forEach { (name, detail) ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 2.dp).testTag("config-not-found-row-$name"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Text(name, style = type.monoNumbers, color = colors.text2)
-                Text(page, style = type.monoNumbers, color = colors.text3)
+                Text(detail, style = type.monoNumbers, color = colors.text3)
             }
         }
     }

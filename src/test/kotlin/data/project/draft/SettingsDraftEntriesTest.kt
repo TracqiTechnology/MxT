@@ -28,17 +28,18 @@ class SettingsDraftEntriesTest {
         )
     }
 
-    private fun car(fixture: TestCarFixture) = fixture.openCar(
+    private fun car(fixture: TestCarFixture, useKp: Boolean = false) = fixture.openCar(
         family = EcuPlatform.ME7,
         bin = File("binaries/me7/8D0907551M-0002.bin").copyTo(File(fixture.root, "stock.bin")),
-        winOlsCsv = File("example/me7/kp/8D0907551M-20190711.csv").copyTo(File(fixture.root, "defs.csv")),
+        kp = if (useKp) File("example/me7/kp/8D0907551M-20190711.kp").copyTo(File(fixture.root, "defs.kp")) else null,
+        winOlsCsv = if (useKp) null else File("example/me7/kp/8D0907551M-20190711.csv").copyTo(File(fixture.root, "defs.csv")),
         openDraft = true,
     )
 
     @Test
     fun `each page's constants are one entry and a reverted one leaves it`() {
         TestCarFixture().use { fixture ->
-            car(fixture)
+            car(fixture, useKp = true)
             fixture.write("NMAX", 6960.0)
             fixture.write("NLLM", 1200.0)
             fixture.write("KRKTE", 0.0666)

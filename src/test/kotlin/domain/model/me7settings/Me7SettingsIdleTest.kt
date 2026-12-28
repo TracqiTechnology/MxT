@@ -34,9 +34,10 @@ class Me7SettingsIdleTest {
     }
 
     @Test
-    fun `the WinOLS export has no offset on the temperatures, so they read 48 degrees high`() {
-        val temperatures = Idle.curves(snapshot(Me7SettingsFixture.csv))[0].temperatures
-        assertEquals(listOf(18.0, 48.0, 68.25, 81.75, 108.0, 138.0), temperatures)
+    fun `the WinOLS export alone withholds both idle curves because their temperature axis has no offset`() {
+        val snapshot = snapshot(Me7SettingsFixture.csv)
+        assertTrue(Idle.curves(snapshot).isEmpty())
+        assertEquals(listOf("NLLM", "NFSM"), snapshot.missing)
     }
 
     @Test

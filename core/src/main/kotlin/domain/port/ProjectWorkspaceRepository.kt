@@ -77,8 +77,21 @@ data class ProjectWorkspaceState(
     val a2lLoaded: Boolean get() = a2lFile.exists() && a2lFile.isFile
     val kpLoaded: Boolean get() = kpFile.exists() && kpFile.isFile
     val csvLoaded: Boolean get() = csvFile.exists() && csvFile.isFile
-    val filesLoaded: Boolean get() = binLoaded && (xdfLoaded || a2lLoaded || kpLoaded)
+    val filesLoaded: Boolean get() = isSetUp()
 }
+
+/** ADR 0003: a BIN and any one definition source, on disk or already read. Setup's plates, the rail and the pages ask this. */
+fun ProjectWorkspaceState.isSetUp(
+    calibration: CalibrationState? = null,
+    hasBin: Boolean = binLoaded,
+): Boolean = hasBin && (
+    xdfLoaded || a2lLoaded || kpLoaded || csvLoaded ||
+        (calibration != null && (
+            calibration.a2lDefinitions.isNotEmpty() ||
+                calibration.kpDefinitions.isNotEmpty() ||
+                calibration.csvDefinitions.isNotEmpty()
+            ))
+    )
 
 /**
  * Domain port for open-car workspace state: definition/BIN files, car metadata, configuration

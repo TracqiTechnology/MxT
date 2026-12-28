@@ -131,6 +131,21 @@ object KpV2Parser {
                 entries += Entry(hint, null)
                 return@repeat
             }
+            // Some KP exports (e.g. ME7 551M NMAXOG) store a 1x1 scalar alongside the adjacent word
+            // (NMXDKPU) as cols=2, rows=1, stored counts 1x1, with both axes source=0. Offer only the
+            // first word so generic table writers can never touch the second word.
+            val firstWordScalar = rows == 1 && cols == 2 && storedCols == 1 && storedRows == 1 &&
+                x.source == 0 && y.source == 0 && end.toLong() - address == 2L * width
+            if (firstWordScalar) {
+                val z = definition("z", value, address, type, width, signed, 1, 1)
+                entries += Entry(hint, KpMapDefinition(
+                    name, description, address, 1, 1, width * 8, value.factor, value.unit, address,
+                    -1, -1, x.value.factor, y.value.factor, x.value.unit, y.value.unit,
+                    TableDefinition(name, description, null, null, z),
+                    addressNote = false
+                ))
+                return@repeat
+            }
             // Type 5, "2D inverse", swaps only the stored counts. The ECU still holds the cells row by
             // row (`cols` contiguous): the 551M KP's KFZW reads as DAMOS and its XDF read it only so.
             val inverse = organization == 5

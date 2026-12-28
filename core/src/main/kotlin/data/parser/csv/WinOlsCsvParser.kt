@@ -85,6 +85,8 @@ object WinOlsCsvParser {
         val yScaleStr  = cols.getOrElse(13) { "1.0" }.trim('"').trim()
         val valMinStr  = cols.getOrElse(14) { "0.0" }.trim('"').trim()
         val valMaxStr  = cols.getOrElse(15) { "0.0" }.trim('"').trim()
+        val rawMinStr  = cols.getOrElse(16) { "" }.trim('"').trim()
+        val rawMaxStr  = cols.getOrElse(17) { "" }.trim('"').trim()
 
         // Parse map ID — strip address annotations to get the clean name
         val id = rawId.replace(AR_ADDR_RE, "").replace(VARIANT_ADDR_RE, "").trim()
@@ -114,6 +116,8 @@ object WinOlsCsvParser {
         val yScale = parseLocaleDouble(yScaleStr, 1.0)
         val valueMin = parseLocaleDouble(valMinStr, 0.0)
         val valueMax = parseLocaleDouble(valMaxStr, 0.0)
+        val rawMin = parseHexLong(rawMinStr)
+        val rawMax = parseHexLong(rawMaxStr)
 
         // Cross-reference values for other KP variants
         val crossRefs: Map<String, String> = if (crossRefHeaders.isNotEmpty()) {
@@ -142,7 +146,9 @@ object WinOlsCsvParser {
             yScale = yScale,
             valueMin = valueMin,
             valueMax = valueMax,
-            crossRefs = crossRefs
+            crossRefs = crossRefs,
+            rawMin = rawMin,
+            rawMax = rawMax,
         )
     }
 
@@ -243,6 +249,12 @@ object WinOlsCsvParser {
             val clean = s.trim().lowercase(java.util.Locale.ROOT).removePrefix("0x")
             clean.toInt(16)
         }.getOrElse { -1 }
+    }
+
+    private fun parseHexLong(s: String): Long? {
+        if (s.isBlank() || s == "-" || s == "?") return null
+        val clean = s.trim().lowercase(java.util.Locale.ROOT).removePrefix("0x")
+        return clean.toLongOrNull(16)
     }
 
     private fun parseDimensions(s: String): Pair<Int, Int> {

@@ -274,8 +274,8 @@ internal object ConfigurationW6 {
         ids("KFLAMKRL|RAMPASR|LDHIA")
         // Rows of values for which the export gives no X and no Y address.
         ids("SLD04LDUB|SPU08LDUB|SDLDSUA|SNM16OPUW|SPL08LDUW|SPS08LDUW|KIFZGHG|NLDIAPU axis|STLDIA|FRLFSDP axis|ALNLS")
-        // 16-bit words whose KP record does not agree with the 1x1 (NMAXOG: 2x1) size the export lists.
-        ids("DFRBAF|DFRBAM|DFRVAF|DFRVAM|RKUKKUKA|TMNUUKA|TNSUUKA|TDTMMA|TDTMNP|TVCAMSR|VMINAMSR|TFMIZU|TNSC|NMAXOG")
+        // 16-bit words whose KP record does not agree with the 1x1 size the export lists.
+        ids("DFRBAF|DFRBAM|DFRVAF|DFRVAM|RKUKKUKA|TMNUUKA|TNSUUKA|TDTMMA|TDTMNP|TVCAMSR|VMINAMSR|TFMIZU|TNSC")
         // IDs noted with a bare address. (The ones noted "(RS4 ...)" are offered since #309.)
         ids("MLWDSLMN (1B57A)")
         // "(AR ...)" IDs that MxT reads no layout for.
