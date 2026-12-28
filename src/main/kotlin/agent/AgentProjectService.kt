@@ -20,7 +20,9 @@ import data.parser.xdf.XdfParser
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.ProjectStore
+import data.project.draft.Draft
 import data.project.draft.DraftCar
+import data.project.draft.DraftService
 import domain.model.sharedaxis.AxisFamilies
 import data.project.ProjectPlatforms
 import data.project.ResolvedProjectPlatform
@@ -94,7 +96,7 @@ internal object AgentProjectService {
                 engine.store.reload()
                 val carId = args.str("car_id")
                 val carName = args.str("car_name")
-                val car = when {
+                var car = when {
                     carId != null -> engine.store.cars.value.firstOrNull { it.id == carId }
                     carName != null -> engine.store.cars.value.firstOrNull { it.name.equals(carName, ignoreCase = true) }
                         ?: engine.store.cars.value.firstOrNull { it.name.contains(carName, ignoreCase = true) }
@@ -111,8 +113,9 @@ internal object AgentProjectService {
 
                 val openDraftRequested = args.bool("open_draft", default = (explicitRev == null))
                 val draft = existingDraft?.takeIf { openDraftRequested }
-                val entry = if (draft != null) car.effectiveLibrary().firstOrNull { it.id == draft.definitionId }
-                    else car.definitionFor(revNum)
+                if (draft != null) car = openDraft(engine, car, dc, draft)
+                // An open draft is read with the definition in use, the one finish_draft records.
+                val entry = if (draft != null) null else car.definitionFor(revNum)
                 val carDefs = entry?.definitions ?: car.definitions
                 val defFile = primaryFile(carDefs)
                 val binToLoad = when {
@@ -164,7 +167,7 @@ internal object AgentProjectService {
             "create_draft" -> {
                 val carId = args.str("car_id") ?: engine.activeCarId
                 if (carId != null) {
-                    val car = engine.store.cars.value.firstOrNull { it.id == carId }
+                    var car = engine.store.cars.value.firstOrNull { it.id == carId }
                         ?: throw IllegalArgumentException("Car not found: $carId")
                     val switchingCar = car.id != engine.activeCarId
                     val fromParent = args.int("from_revision")
@@ -176,7 +179,9 @@ internal object AgentProjectService {
                             engine.activeRevisionNumber
                         }
                     val dc = DraftCar(car.id, engine.store.carDir(car.id))
-                    val draft = engine.draftService.draftOf(dc) ?: engine.draftService.create(dc, fromParent = fromParent)
+                    val existing = engine.draftService.draftOf(dc)
+                    if (existing != null) car = openDraft(engine, car, dc, existing)
+                    val draft = existing ?: engine.draftService.create(dc, fromParent = fromParent)
                     val hack5120 = storedHack5120(engine, car.id, draft.binFile)
                     if (switchingCar) {
                         engine.resetSessionState()
@@ -187,8 +192,10 @@ internal object AgentProjectService {
                     }
                     engine.activeRevisionNumber = draft.parent
                     engine.standaloneDraftBin = null
-                    val entry = car.effectiveLibrary().firstOrNull { it.id == draft.definitionId }
-                        ?: car.definitionFor(draft.parent)
+                    // A draft just made reads with its own entry: [car] is from before it put that one in use.
+                    val entry = if (existing != null) null
+                        else car.effectiveLibrary().firstOrNull { it.id == draft.definitionId }
+                            ?: car.definitionFor(draft.parent)
                     openCarBin(
                         engine, car, entry?.definitions ?: car.definitions,
                         draft.binFile, engine.store.revisionBin(car.id, draft.parent), hack5120,
@@ -294,6 +301,17 @@ internal object AgentProjectService {
                 "Unknown project action '$action'. Use: list_cars, open_car, create_draft, diff_draft, finish_draft, discard_draft"
             )
         }
+    }
+
+    /**
+     * Opens the draft a car already has as the app does, with its own definition and that one's map assignments in
+     * use, so [DraftService.finish] records it. A draft from before definitions were recorded that is the working BIN
+     * keeps the one in use. Returns the car as the store then has it.
+     */
+    private fun openDraft(engine: MxTAgentEngine, car: Car, dc: DraftCar, draft: Draft): Car {
+        val isWorkingBin = car.workingBin?.let { dc.isDraftBin(File(it)) } == true
+        if (draft.definitionId != null || !isWorkingBin) engine.draftService.open(dc)
+        return engine.store.cars.value.first { it.id == car.id }
     }
 
     fun diffDraft(engine: MxTAgentEngine): JsonObject {
