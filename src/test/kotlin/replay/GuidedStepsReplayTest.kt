@@ -37,9 +37,11 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.INJECTORS
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.MAP_SENSOR
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.PFI_SHARE
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.RANGE
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
 import ecu.registry.EcuModules
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
+import replay.ComposeInteractions.editCell
 import replay.FuelingBandTestHelpers.writeButtonMatcher
 import support.PrivateTestData
 import support.RealWiringTestBase
@@ -94,6 +96,7 @@ class GuidedStepsReplayTest {
                     assertTrue((start until end).any { stock[it] != bytes[it] }, "Closed Loop must change the MLHFM bytes")
                 }
                 dot("step-CLOSED_LOOP", written)
+                writeManualTorqueTarget()
                 follow(MAP_SENSOR)
                 write("map-sensor-write-band", hasTestTag("write-confirm-yes")) { bytes ->
                     val slope = 2800.0 / 4.25
@@ -107,6 +110,25 @@ class GuidedStepsReplayTest {
                 assertContentEquals(stock, fixture.store.revisionBin(carId, 0).readBytes())
                 capture("me7-card-dark")
             }
+        }
+
+        private fun SkikoComposeUiTest.writeManualTorqueTarget() {
+            // KFMIOP's torque target is supplied by the tuner, so this stop is opened directly.
+            val group = requireNotNull(EcuModules.forPlatform(EcuPlatform.ME7).workflow.groupOf(TORQUE_TIMING))
+            val rail = "rail-sub-${group.label}"
+            val step = "step-$TORQUE_TIMING"
+            val noStatus = SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)
+            awaitScan()
+            onNodeWithTag(rail).assert(noStatus).performClick()
+            onNodeWithTag(step).assert(noStatus).performClick()
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
+            editCell("kfmiop-output-y_cell_0_15", "7000")
+            write("torque-timing-write-band", hasTestTag("write-confirm-yes")) { bytes ->
+                assertEquals(28000, u16(bytes, Me7SessionW5.IOP.y.at + 30), "KFMIOP's last RPM point")
+            }
+            dot(step, written)
+            dot(rail, written)
         }
 
         private fun u16(bytes: ByteArray, address: Int): Int =
