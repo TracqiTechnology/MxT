@@ -15,7 +15,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
@@ -372,12 +371,15 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             waitUntil("the first gain write is read back", timeoutMillis = REPARSE_TIMEOUT_MS) {
                 onAllNodes(hasTestTag(readonlyCell) and hasText("10")).fetchSemanticsNodes().size == 1
             }
-            onNode(bandWriteButton(band)).assertIsNotEnabled()
+            onNode(bandWriteButton(band)).assertDoesNotExist()
             val beforeSecondWrite = draft.binFile.readBytes()
             assertContentEquals(byteArrayOf(0xC8.toByte(), 0), beforeSecondWrite.copyOfRange(gainOffset, gainOffset + 2))
 
             editCell(firstCell, "9.5")
             onNode(bandWriteButton(band) and hasText(writeP)).assertIsEnabled()
+            onNodeWithTag("$gain-reset").performScrollTo().performClick()
+            onNode(bandWriteButton(band)).assertDoesNotExist()
+            editCell(firstCell, "9.5")
             clickWriteAndConfirm(writeP, writePQuestion)
             waitUntil("the second gain write is read back", timeoutMillis = REPARSE_TIMEOUT_MS) {
                 onAllNodes(hasTestTag(readonlyCell) and hasText("9.5")).fetchSemanticsNodes().size == 1

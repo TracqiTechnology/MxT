@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
@@ -137,6 +138,9 @@ class Wdkugdn161ReplayTest {
             editCell("wdkugdn-calculated-cell-0-0", "50")
             assertEquals("1 by hand", tagText("wdkugdn-by-hand"))
             onNodeWithText(WRITE).assertIsEnabled()
+            onNodeWithTag("wdkugdn-reset").performScrollTo().performClick()
+            onNodeWithText(WRITE).assertDoesNotExist()
+            editCell("wdkugdn-calculated-cell-0-0", "50")
             val second = write(s, first)
             // WDKUGDN stores an unsigned word at 0x14B56 with scale 100/65536. 50 % = 0x8000.
             val expected = R1_WORDS.copyOf().also { it[0] = 0x8000 }

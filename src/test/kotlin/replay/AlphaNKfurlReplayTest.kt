@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import replay.ComposeInteractions.bandWriteButton
 import replay.ComposeInteractions.editCell
 import replay.ComposeInteractions.pasteBlock
 import replay.RevisionLogsInteractions.importOnTool
@@ -117,6 +118,9 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
                 waitUntil("only KFURL is offered again", timeoutMillis = WAIT_MS) {
                     onAllNodes(button).fetchSemanticsNodes().size == 1
                 }
+                click("vemodel-kfurl-reset")
+                onNode(bandWriteButton("vemodel-write-band")).assertDoesNotExist()
+                editCell("vemodel-kfurl-calculated-cell-0-0", "0.1875")
                 onNode(button).performClick()
                 waitUntil("the second KFURL write is asked", timeoutMillis = WAIT_MS) { shows("Yes") }
                 onNode(hasText("Yes") and hasClickAction()).performClick()

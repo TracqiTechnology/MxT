@@ -1,6 +1,5 @@
 package ui.screens.me7.replay
 
-import androidx.compose.ui.test.assertIsNotEnabled
 import replay.pageWriteButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -263,7 +262,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("24")
             onNodeWithTag("kfzwop-calculated-cell-0-2").assertTextEquals("18.75")
             onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("23.25")
-            pageWriteButton().assertIsNotEnabled()
+            pageWriteButton().assertDoesNotExist()
         }
         assertContentEquals(after, workspace.tempBin.readBytes(), "after the re-read there is nothing to write")
     }
@@ -306,7 +305,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             setContent { ProvideSharedCar { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFZWOP) } }
             onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("24")
             onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("23.25")
-            pageWriteButton().assertIsNotEnabled()
+            pageWriteButton().assertDoesNotExist()
         }
         assertContentEquals(after, workspace.tempBin.readBytes(), "after the re-read there is nothing to write")
     }
