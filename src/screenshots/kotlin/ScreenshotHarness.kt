@@ -524,7 +524,8 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
         interact = { scene, frame ->
             scene.clickTag("axis-car-map", frame)
             renderFor(scene, 400) { frame[0]++ }
-            scene.clickTag("map-picker-item-KFLDRL", frame)
+            // The list is lazy: filtering brings the map up and selects it.
+            scene.setEditableFieldByLabel("Filter", "KFLDRL", frame)
             renderFor(scene, 200) { frame[0]++ }
             scene.clickTag("map-picker-set", frame)
             renderFor(scene, 600) { frame[0]++ }
