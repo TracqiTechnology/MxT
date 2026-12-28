@@ -19,6 +19,21 @@ A push to `develop` runs all of them at full scope: `pull-request.yml` (`test` o
 the whole `replayTest`), `real-files.yml` (`binSweepTest`, `realTuneTest` with the corpus cars, the long sessions),
 `pre-release.yml` (`internalFixtureTest` and the Windows suites) and `bug-zoo.yml`. Pull requests run one BIN per platform.
 
+### A branch at full scope
+
+To know before the merge that every car still tunes and every replay passes, let GitHub run it. It takes about 40
+minutes:
+
+```sh
+git push origin HEAD:<branch>        # the commit you mean to merge, with develop merged in
+gh workflow run real-files.yml --ref <branch> -f scope=full
+```
+
+It runs what a push to `develop` runs of `realTuneTest` and `binSweepTest`, and the whole `replayTest`. Don't run these
+at `-PsweepScope=full` on your own machine: a sweep keeps it busy for 30 to 70 minutes, and other work waits. There, run
+the cars the change touches (`-PtuneOnly="404E stock"`), the replay classes it reaches, or the default scope, which has
+one BIN per platform.
+
 All test JVMs run single-forked with
 `java.util.prefs.PreferencesFactory=support.InMemoryPreferencesFactory`, so tests
 never read or modify your real desktop preferences.

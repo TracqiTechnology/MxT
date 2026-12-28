@@ -257,6 +257,42 @@ jobs:
             build/reports/tests/replayTest/
             build/test-results/replayTest/
 
+  replay:
+    # A push to develop replays everything in pull-request.yml. This is for a branch
+    # before its merge: TESTING.md, "A branch at full scope".
+    name: Every replay test (shard ${{ matrix.shard }}, ${{ inputs.scope }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+      - name: Fetch hash-pinned public contributor fixtures
+        run: python3 tools/fixtures/fetch_contributed.py
+      - name: Run this shard's replay tests
+        env:
+          MXT_REPLAY_STRICT: "true"
+        run: xvfb-run -a ./gradlew replayTest --continue -PreplayShard=${{ matrix.shard }} "-PsweepScope=$SWEEP_SCOPE" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: every-replay-shard${{ matrix.shard }}-${{ github.run_attempt }}
+          path: |
+            build/reports/tests/replayTest/
+            build/test-results/replayTest/
+
   closed-open-loop:
     # One BIN per platform, so quick and full run the same sessions.
     name: Closed loop and open loop sessions on MED9 and Motronic (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
