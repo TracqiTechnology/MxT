@@ -248,6 +248,9 @@ fun ConfigurationScreen(
                 MapsInDefinitionPlate(state = state, vm = vm)
             }
 
+            // Also for a WinOLS export alone, which the plates above do not count as loaded.
+            if (state.settingsNotFound.isNotEmpty()) SettingsNotFoundPlate(state.settingsNotFound)
+
             // 6. Signal Chain Parameters plate (3 moved settings live here; reactive with Signal Chain)
             if (EcuModules.forPlatform(state.platform).optimizer.supported) {
                 OptimizerParametersPlate(state = state, vm = vm)
@@ -891,6 +894,22 @@ private fun ProfileRow(profile: ConfigurationProfile, onApply: () -> Unit) {
             onClick = onApply,
             size = TqButtonSize.MEDIUM,
         )
+    }
+}
+
+@Composable
+private fun SettingsNotFoundPlate(constants: List<Pair<String, String>>) {
+    val colors = TqTheme.colors
+    val type = TqTheme.typography
+
+    Plate(modifier = Modifier.fillMaxWidth().testTag("config-settings-not-found")) {
+        Text("Not found", style = type.titleMedium, color = colors.text, modifier = Modifier.padding(bottom = 8.dp))
+        constants.forEach { (name, page) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(name, style = type.monoNumbers, color = colors.text2)
+                Text(page, style = type.monoNumbers, color = colors.text3)
+            }
+        }
     }
 }
 

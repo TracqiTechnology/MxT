@@ -31,6 +31,8 @@ import ui.screens.closedloop.ClosedLoopScreen
 import ui.screens.dualinjection.Med17InjectorsScreen
 import ui.screens.dualinjection.Med17InjectorsView
 import ui.screens.dualinjection.Med17PfiShareScreen
+import ui.screens.enginespeed.IdleScreen
+import ui.screens.enginespeed.RevLimitScreen
 import ui.screens.fueling.FuelingScreen
 import ui.screens.fueltrim.FuelTrimScreen
 import ui.screens.intaketemp.IntakeTempScreen
@@ -133,6 +135,8 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()
                         CalibrationStepId.BOOST_CONTROL -> LdrpidScreen()
                         CalibrationStepId.INTAKE_TEMP -> IntakeTempScreen()
+                        CalibrationStepId.REV_LIMIT -> RevLimitScreen()
+                        CalibrationStepId.IDLE -> IdleScreen()
                         CalibrationStepId.RANGE -> RangeScreen(
                             onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                         )

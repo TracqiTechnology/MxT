@@ -47,6 +47,7 @@ internal val MapCellRingedKey = SemanticsPropertyKey<Boolean>("MapCellRinged")
 // value row, so a table squeezed between two cards keeps more of its data rows.
 private val HEADER_HEIGHT = 18.dp
 private val HEADER_WIDTH = 54.dp
+private val LABEL_WIDTH = 150.dp
 private fun upTo(decimals: Int) = DecimalFormat("#." + "#".repeat(decimals), DecimalFormatSymbols(Locale.ROOT))
 private val formatter = upTo(2)
 
@@ -104,7 +105,10 @@ fun MapTable(
      * cannot tell from an untouched cell. A cell opened and closed without typing is not named.
      */
     onCellsCommitted: ((List<MapCellCommit>) -> Unit)? = null,
+    /** Names the rows instead of their y breakpoints, in a wider row header. */
+    rowLabels: List<String>? = null,
 ) {
+    val rowHeaderWidth = if (rowLabels == null) HEADER_WIDTH else LABEL_WIDTH
     val valueFormatter = remember(decimals) { upTo(decimals) }
     val zAxis = map.zAxis
     if (zAxis.isEmpty() || zAxis[0].isEmpty()) return
@@ -292,7 +296,7 @@ fun MapTable(
         // Column headers row
         Row {
             // Top-left corner spacer
-            Box(modifier = Modifier.size(HEADER_WIDTH, HEADER_HEIGHT))
+            Box(modifier = Modifier.size(rowHeaderWidth, HEADER_HEIGHT))
 
             Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
                 for (c in 0 until colCount) {
@@ -319,9 +323,10 @@ fun MapTable(
             // Row headers
             Column(modifier = Modifier.verticalScroll(verticalScroll)) {
                 for (r in 0 until rowCount) {
-                    val headerValue = if (r < map.yAxis.size) formatter.format(map.yAxis[r]) else ""
+                    val headerValue = rowLabels?.getOrNull(r)
+                        ?: if (r < map.yAxis.size) formatter.format(map.yAxis[r]) else ""
                     Box(
-                        modifier = Modifier.size(HEADER_WIDTH, CELL_HEIGHT)
+                        modifier = Modifier.size(rowHeaderWidth, CELL_HEIGHT)
                             .testTag("$testTagPrefix-y-$r")
                             .padding(end = 6.dp),
                         contentAlignment = Alignment.CenterEnd
