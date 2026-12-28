@@ -130,7 +130,6 @@ class AxisRescalerBug20E2ETest {
     }
 
     private fun ComposeUiTest.rescale() {
-        onNodeWithTag("axis-rescale").performScrollTo().performClick()
         waitForIdle()
     }
 
@@ -233,7 +232,7 @@ class AxisRescalerBug20E2ETest {
         val targetY = map.yAxis.copyOf().also { it[19] = 9000.0 }
         setUpRescale(clipboard, map, targetX, targetY)
 
-        onNodeWithTag("axis-extrapolate-switch").performScrollTo().performClick()
+        onNodeWithTag("axis-past-slope").performScrollTo().performClick()
         rescale()
 
         onNode(edgeChip("Extrapolated", 35)).assertExists()
@@ -299,7 +298,7 @@ class AxisRescalerBug20E2ETest {
         onNodeWithTag("axis-output-map-cell-0-11").assertTextEquals("-10.5")
         onNodeWithTag("axis-output-map-cell-0-0").assertTextEquals("25.5")
 
-        onNodeWithTag("axis-extrapolate-switch").performScrollTo().performClick()
+        onNodeWithTag("axis-past-slope").performScrollTo().performClick()
         rescale()
 
         onNode(edgeChip("Extrapolated", 27)).assertExists()

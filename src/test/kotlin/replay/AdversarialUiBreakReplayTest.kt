@@ -120,7 +120,6 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
                         AxisRescalerScreen(preloadedMap = map)
                     }
                 }
-                onNodeWithTag("axis-rescale").performScrollTo().performClick()
                 waitForIdle()
                 onNodeWithTag("axis-copy-output").performScrollTo().performClick()
                 waitForIdle()

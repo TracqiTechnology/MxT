@@ -187,8 +187,6 @@ class NavigationState(
     var dualInjectionKrktePfi: String? = null
     var dualInjectionKrkteGdi: String? = null
 
-    var axisRescalerPreloadMap: domain.math.map.Map3d? = null
-
     private fun currentWorkflow(): EcuWorkflowDescriptor =
         EcuModules.forPlatform(ecuPlatform).workflow
 

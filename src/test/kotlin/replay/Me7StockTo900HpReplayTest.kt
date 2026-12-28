@@ -654,10 +654,9 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     val v = 10.0 + r * 4.0 + c * 5.0
                     editCell("axis-input-map-cell-$r-$c", String.format(java.util.Locale.ROOT, "%.1f", v))
                 }
-                click("axis-extrapolate-switch")
+                click("axis-past-slope")
                 // Uncheck cap if checked so extrapolated cells step cleanly past input range
                 click("axis-extrapolate-cap-checkbox")
-                click("axis-rescale")
                 val rescaledGrid = grid("axis-output-map", 4, 4)
                 val topRow = rescaledGrid[3].map { it.toDouble() }
                 assertTrue(

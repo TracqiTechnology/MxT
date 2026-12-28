@@ -699,7 +699,6 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             pasteAndConfigureRescaler(clipboard, zwMap, targetX, zwMap.yAxis.copyOf())
 
             // 1. Default CLAMP: all 3 columns beyond 259.99 hold the exact edge value (honestly labeled "Clamped")
-            onNodeWithTag("axis-rescale").performScrollTo().performClick()
             waitForIdle()
             onNodeWithTag("axis-output-map-cell-10-13").assertTextEquals("4.5")
             onNodeWithTag("axis-output-map-cell-10-14").assertTextEquals("4.5")
@@ -708,9 +707,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             // 2. Toggle "Extrapolate linearly" ON (Cap to source min/max = checked -> LINEAR_BOUNDED):
             //    Row 10 & Row 19 MUST step smoothly across all 3 columns (NOT flat 4.5 / 10.5!),
             //    while Row 0 caps safely at source min (-7.5°).
-            onNodeWithTag("axis-extrapolate-switch").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithTag("axis-rescale").performScrollTo().performClick()
+            onNodeWithTag("axis-past-slope").performScrollTo().performClick()
             waitForIdle()
             onNodeWithTag("axis-output-map-cell-10-13").assertTextEquals("2.25")
             onNodeWithTag("axis-output-map-cell-10-14").assertTextEquals("-0.75")
@@ -724,8 +721,6 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             // 3. Uncheck "Cap to source min/max" (LINEAR_UNBOUNDED):
             //    Even Row 0 (whose edge IS sourceMin = -7.5°) now steps continuously across all 3 columns!
             onNodeWithTag("axis-extrapolate-cap-checkbox").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithTag("axis-rescale").performScrollTo().performClick()
             waitForIdle()
             onNodeWithTag("axis-output-map-cell-0-13").assertTextEquals("-9.75")
             onNodeWithTag("axis-output-map-cell-0-14").assertTextEquals("-12.75")
@@ -749,7 +744,6 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             // With LINEAR_UNBOUNDED still active, every column MUST step up cleanly (NEVER repeating 240 on all squares!):
             //   row 0 (slope = 1.0): 200 -> 250 -> 300 -> 350
             //   row 1 (slope = 1.2): 240 -> 300 -> 360 -> 420
-            onNodeWithTag("axis-rescale").performScrollTo().performClick()
             waitForIdle()
             onNodeWithTag("axis-output-map-cell-0-2").assertTextEquals("200")
             onNodeWithTag("axis-output-map-cell-0-3").assertTextEquals("250")
