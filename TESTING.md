@@ -7,10 +7,11 @@ especially a bug-fix test — must satisfy.
 
 | Command | What runs | Notes |
 |---|---|---|
-| `./gradlew test` | Fast regression suite | Excludes tags `internal-fixture`, `contributed-fixture`, `replay`. On pull requests, the 3-OS matrix and the fork-view job run the part of it that reaches the change (see [What CI runs](#what-ci-runs)). |
+| `./gradlew test` | Fast regression suite | Excludes tags `internal-fixture`, `private-a2l`, `contributed-fixture`, `replay`. On pull requests, the 3-OS matrix and the fork-view job run the part of it that reaches the change (see [What CI runs](#what-ci-runs)). |
 | `./gradlew replayTest` | Real-wiring end-to-end tests (`src/test/kotlin/replay/`, tag `replay`) | Own JVM with the app's `--add-opens` flags. On Linux needs a display: `xvfb-run -a ./gradlew replayTest`. |
 | `./gradlew realTuneTest` | Whole tuning sessions through the real UI, one per BIN, definition and direction (`src/test/kotlin/replay/RealCarTuneTest.kt`, tag `real-tune`) | `-PsweepScope=full` for every car (default `quick`: one per platform), `-PtuneCars=corpus` for the private corpus definitions, `-PtestForks=3` for three processes, `-PtuneShard=2/4`, `-PtuneOnly="404E stock"`. See [Tuning every car](#tuning-every-car). |
 | `./gradlew internalFixtureTest` | Private, hash-pinned MED17 corpus: tuned BINs, DTC and big XDFs | Maintainers only; needs the private files (see [Fixtures](#fixtures)). |
+| `./gradlew privateA2lTest` | A2L parsing, ECU file generation and UDS requests (tag `private-a2l`) | Requires the private Git LFS A2L files to exercise the tests (see [Fixtures](#fixtures)). |
 | `./gradlew releaseCheck` | Pre-release self-check (`test` + `contributedFixtureTest` + full-scope `replayTest` + `internalFixtureTest`) | Auto-fetches contributed fixtures, defaults to `-PsweepScope=full -PrequirePrivateTestData=true`, prints suite totals and UI screenshot path. |
 | `./gradlew contributedFixtureTest` | Hash-pinned public contributor fixtures | Fetch first: `python3 tools/fixtures/fetch_contributed.py`. |
 | `./gradlew pitest -Ppitest.classes=... -Ppitest.tests=...` | PIT mutation testing of the fast suite, scoped to named classes | On demand only; see [Mutation testing](#mutation-testing). |
@@ -18,6 +19,7 @@ especially a bug-fix test — must satisfy.
 A push to `develop` runs all of them at full scope: `pull-request.yml` (`test` on three systems, `contributedFixtureTest`,
 the whole `replayTest`), `real-files.yml` (`binSweepTest`, `realTuneTest` with the corpus cars, the long sessions),
 `pre-release.yml` (`internalFixtureTest` and the Windows suites) and `bug-zoo.yml`. Pull requests run one BIN per platform.
+`real-files.yml` also runs `privateA2lTest` on same-repository pull requests, merge groups and pushes to `develop` and `master`.
 
 ### A branch at full scope
 
@@ -134,7 +136,9 @@ runs all of them when it can't tell. See the list with `skyhook affected`.
 - The BIN sweep in `real-files.yml` runs only when the change reaches it.
 - A later push to the same pull request leaves out what already passed and
   nothing has changed for.
-- A test process in which no test starts or ends for 15 minutes (30 outside CI)
+- As a last resort for deadlocks or non-Compose hangs (Compose drawing errors and
+  `waitForIdle` spins now fail the test at once inside `support/ReplayCompose.kt`),
+  a test process in which no test starts or ends for 15 minutes (30 outside CI)
   is ended by `support.HangGuard`. The log then has a line with `HANG:`, the
   test and the stack of every thread. The packaged app has no such output: there
   the last `[START]` line names the case.
@@ -390,6 +394,12 @@ folder of one computer can't run on another. Tests that need the data are annota
 - **With access** (maintainers, same-repo CI): `-PrequirePrivateTestData=true`
   turns a missing file into a failure, so the private-data tests cannot be
   skipped by accident.
+
+The MED9 DAMOS A2L comes with the regular private data and its tests run in `test`.
+For `privateA2lTest`, fetch the `vag/a2l/**` files with Git LFS in me7-internal.
+The installer hash-checks them and copies them into `technical/vag/a2l/`. Missing
+A2L files skip the tests locally and fail `privateA2lTest` under
+`-PrequirePrivateTestData=true`. Same-repository CI fetches these LFS files for this tier.
 
 Rules:
 

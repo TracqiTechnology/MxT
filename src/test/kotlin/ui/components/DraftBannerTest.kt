@@ -420,7 +420,7 @@ class DraftBannerTest {
     }
 
     /** The text of every label under [tag] is drawn in full: nothing clipped or ellipsized. */
-    private fun ComposeUiTest.assertDrawnWhole(tag: String, state: String) {
+    private fun ComposeUiTest.assertDrawnWhole(tag: String, state: String, expectedLineCount: Int? = null) {
         val layouts = mutableListOf<TextLayoutResult>()
         fun walk(n: SemanticsNode) {
             n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
@@ -440,11 +440,23 @@ class DraftBannerTest {
                 "$state: $tag cuts off \"${layout.layoutInput.text}\" (needs ${paragraph.maxIntrinsicWidth} px, " +
                     "has ${layout.size.width})",
             )
+            expectedLineCount?.let { assertEquals(it, layout.lineCount, "$state: $tag line count") }
         }
     }
 
-    private fun ComposeUiTest.widthOf(tag: String): Float =
-        onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
+    private fun ComposeUiTest.capture(name: String) {
+        val folder = System.getenv("MXT_SCREENSHOT_DIR")?.let(::File) ?: return
+        folder.mkdirs()
+        onAllNodes(isRoot()).fetchSemanticsNodes().indices.forEach { index ->
+            val image = onAllNodes(isRoot())[index].captureToImage().toAwtImage()
+            javax.imageio.ImageIO.write(image, "png", File(folder, "$name-$index.png"))
+        }
+    }
+
+    private fun ComposeUiTest.boundsOf(tag: String) =
+        onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+    private fun ComposeUiTest.widthOf(tag: String): Float = boundsOf(tag).width
 
     /** Every one of [tags] that is shown is inside the bar, apart from the others and drawn in full. */
     private fun ComposeUiTest.assertBarFits(
@@ -490,8 +502,8 @@ class DraftBannerTest {
         val longXdf = File(root, "8D0907551M-20170411-16bit-kfzw-extra-long-definition-name.xdf").apply {
             File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(this, overwrite = true)
         }
-        fun variant(name: String, change: (ByteArray) -> Unit) = File(root, "$name.bin").apply {
-            writeBytes(stockMe7.readBytes().also(change))
+        val variant: (String, (ByteArray) -> Unit) -> File = { name, change ->
+            File(root, "$name.bin").apply { writeBytes(stockMe7.readBytes().also(change)) }
         }
         val variants = listOf(
             "checksums OK" to variant("ok") {},
@@ -522,7 +534,7 @@ class DraftBannerTest {
                     }
                     awaitTag("draft-checksum-status")
                     assertTrue(onAllNodesWithTagExists("draft-discard"))
-                    fun check(step: String) {
+                    val check = { step: String ->
                         val state = "$kind, $step, dark=$dark"
                         assertBarFits(state, 867, definitionAtLeast = 120f, openBarTags)
                         val definition = onNodeWithTag("draft-context-def").fetchSemanticsNode().boundsInRoot
@@ -530,6 +542,8 @@ class DraftBannerTest {
                         assertEquals(finish.center.y, definition.center.y, 1f, "$state: the picker fits on the controls' line")
                         assertEquals(exportWidth, widthOf("draft-export"), "$state: Export…")
                         assertEquals(finishWidth, widthOf("draft-finish"), "$state: Finish")
+                        val checksum = boundsOf("draft-checksum-status")
+                        assertTrue(checksum.bottom > finish.top && checksum.top < finish.bottom, "$state: checksum on the controls' line")
                     }
                     check("no message")
 
@@ -547,6 +561,66 @@ class DraftBannerTest {
     }
 
     @Test
+    fun `manual checksum sentence moves below full width actions at 150 percent`() {
+        val bin = File(root, "signed.bin").apply {
+            writeBytes(File("example/me7/bin/8D0907551M-0002.bin").readBytes().also { bytes ->
+                for (i in 0x1F800 until 0x1F880) bytes[i] = ((i * 37) and 0x7F).toByte()
+            })
+        }
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+            .copyTo(File(root, "8D0907551M-20170411-16bit-kfzw-extra-long-definition-name.xdf"))
+        fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, openDraft = true)
+        val warning = "Checksums not updated · run ME7Sum before flashing"
+        for (dark in listOf(true, false)) {
+            fun ComposeUiTest.showBar(scale: Float) {
+                setContent {
+                    CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = scale)) {
+                        MxTTheme(darkTheme = dark) { fixture.ProvideKoin { DraftBanner(onViewRevision = {}) } }
+                    }
+                }
+                awaitText("draft-checksum-status", warning)
+            }
+
+            var exportWidth = 0f
+            var finishWidth = 0f
+            runDesktopComposeUiTest(width = 1600, height = 160) {
+                showBar(1.5f)
+                assertDrawnWhole("draft-export", "wide")
+                assertDrawnWhole("draft-finish", "wide")
+                val wideChecksum = boundsOf("draft-checksum-status")
+                val wideFinish = boundsOf("draft-finish")
+                assertTrue(wideChecksum.bottom > wideFinish.top && wideChecksum.top < wideFinish.bottom)
+                exportWidth = widthOf("draft-export")
+                finishWidth = widthOf("draft-finish")
+            }
+
+            runDesktopComposeUiTest(width = 867, height = 180) {
+                showBar(1.5f)
+                val state = "manual checksum, 150% text, dark=$dark"
+                assertDrawnWhole("draft-checksum-status", state, expectedLineCount = 1)
+                assertDrawnWhole("draft-finish", state)
+                onNodeWithText("Finish Rev. 1").assertExists()
+                assertBarFits(state, 867, 180f, openBarTags)
+                val discard = boundsOf("draft-discard")
+                val export = boundsOf("draft-export")
+                val finish = boundsOf("draft-finish")
+                assertEquals(exportWidth, export.width, "$state: Export…")
+                assertEquals(finishWidth, finish.width, "$state: Finish")
+                assertTrue(discard.right < export.left && export.right < finish.left, "$state: action order")
+                assertEquals(finish.center.y, export.center.y, 1f, "$state: Export on the controls' line")
+                assertEquals(finish.center.y, discard.center.y, 1f, "$state: Discard on the controls' line")
+                assertTrue(boundsOf("draft-checksum-status").top >= finish.bottom, "$state: warning below the controls")
+                capture("draft-manual-checksum-1100-150-${if (dark) "dark" else "light"}")
+            }
+
+            runDesktopComposeUiTest(width = 867, height = 160) {
+                showBar(1f)
+                capture("draft-manual-checksum-1100-100-${if (dark) "dark" else "light"}")
+            }
+        }
+    }
+
+    @Test
     fun `definition prefix stays visible at text size 150 percent beside the rail`() {
         val name = "8D0907551M-20170411-16bit-kfzw-extra-long-definition-name.xdf"
         val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(root, name))
@@ -559,7 +633,7 @@ class DraftBannerTest {
             },
         )
 
-        fun check(state: String, required: List<String>, textFitExceptions: Set<String> = emptySet()) {
+        val check = { state: String, required: List<String>, textFitExceptions: Set<String> ->
             for (dark in listOf(true, false)) {
                 runDesktopComposeUiTest(width = 867, height = 180) {
                     setContent {
@@ -572,6 +646,12 @@ class DraftBannerTest {
                     required.forEach { awaitTag(it) }
                     assertBarFits("$state, 150% text, dark=$dark", 867, 120f, required, textFitExceptions)
                     assertDefinitionPrefix(name)
+                    if ("draft-checksum-fix" in required) {
+                        val status = boundsOf("draft-checksum-status")
+                        val fix = boundsOf("draft-checksum-fix")
+                        assertEquals(status.center.y, fix.center.y, 1f, "Fix shares the checksum sentence's line")
+                        assertTrue(fix.left > status.right, "Fix follows the checksum sentence")
+                    }
                     if ("draft-finish" in required) {
                         onNodeWithTag("draft-finish").performClick()
                         awaitTag("draft-finish-name")
@@ -591,21 +671,15 @@ class DraftBannerTest {
             check(
                 kind,
                 if (kind == "bad-checksums") draftControls + "draft-checksum-fix" else draftControls,
-                textFitExceptions = when (kind) {
-                    // #481 tracks the existing Finish clipping when Fix is shown.
-                    "bad-checksums" -> setOf("draft-finish")
-                    // #480 tracks the RSA checksum sentence. #481 tracks the clipped Finish label.
-                    "signed" -> setOf("draft-checksum-status", "draft-finish")
-                    else -> emptySet()
-                },
+                emptySet(),
             )
             if (kind == "signed") {
                 fixture.drafts.finish(DraftCar(opened.car.id, fixture.store.carDir(opened.car.id)), "First tune")
                 check(
                     "finished",
                     listOf("draft-bar-state", "draft-context-bin", "draft-context-def", "draft-mark-flashed", "draft-create"),
-                    // #481 also tracks the existing clip of the revision name and Create draft.
-                    textFitExceptions = setOf("draft-context-bin", "draft-create"),
+                    // The finished revision bar still clips its name and Create draft at 150%.
+                    setOf("draft-context-bin", "draft-create"),
                 )
             }
         }
@@ -657,14 +731,6 @@ class DraftBannerTest {
             assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(
                 definition, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(value)))
             ))
-        }
-        fun ComposeUiTest.capture(name: String) {
-            val folder = System.getenv("MXT_SCREENSHOT_DIR")?.let(::File) ?: return
-            folder.mkdirs()
-            onAllNodes(isRoot()).fetchSemanticsNodes().indices.forEach { index ->
-                val image = onAllNodes(isRoot())[index].captureToImage().toAwtImage()
-                javax.imageio.ImageIO.write(image, "png", File(folder, "$name-$index.png"))
-            }
         }
 
         runDesktopComposeUiTest(width = 1207, height = 280) {

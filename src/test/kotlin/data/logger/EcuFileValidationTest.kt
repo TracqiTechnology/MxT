@@ -4,7 +4,7 @@ import data.parser.a2l.A2lParser
 import data.writer.EcuWriter
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.condition.EnabledIf
+import support.PrivateTestData
 import java.io.File
 
 /**
@@ -166,16 +166,12 @@ class EcuFileValidationTest {
     // ── Cross-reference: A2L parser → ECU writer ───────────────────────
 
     companion object {
-        private val DAMOS_A2L = File("/tmp/med9_damos/Golf V 2.0 GTI TFSI 0261S02469 387445 Damos.A2L")
-
-        @JvmStatic
-        fun damosAvailable(): Boolean = DAMOS_A2L.exists()
+        private const val DAMOS_A2L = "example/med9/a2l/D915A_N43J050.A2L"
     }
 
     @Test
-    @EnabledIf("damosAvailable")
     fun `A2L parse then ECU write produces valid file`() {
-        val result = A2lParser.parse(DAMOS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(DAMOS_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
 
         val tmpFile = File.createTempFile("full_ecu_", ".ecu")
@@ -199,9 +195,8 @@ class EcuFileValidationTest {
     }
 
     @Test
-    @EnabledIf("damosAvailable")
     fun `A2L entries and ECU output have matching addresses`() {
-        val result = A2lParser.parse(DAMOS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(DAMOS_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
 
         val tmpFile = File.createTempFile("addr_check_", ".ecu")
@@ -223,9 +218,8 @@ class EcuFileValidationTest {
     }
 
     @Test
-    @EnabledIf("damosAvailable")
     fun `A2L-derived ECU has correct conversion for nmot_w`() {
-        val result = A2lParser.parse(DAMOS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(DAMOS_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
 
         val nmot = entries.first { it.name == "nmot_w" }
@@ -237,9 +231,8 @@ class EcuFileValidationTest {
     }
 
     @Test
-    @EnabledIf("damosAvailable")
     fun `A2L-derived ECU CFG basic preset signals exist in ECU entries`() {
-        val result = A2lParser.parse(DAMOS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(DAMOS_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
         val entryNames = entries.map { it.name }.toSet()
 
@@ -250,9 +243,8 @@ class EcuFileValidationTest {
     }
 
     @Test
-    @EnabledIf("damosAvailable")
     fun `A2L-derived ECU CFG LDRPID preset signals exist in ECU entries`() {
-        val result = A2lParser.parse(DAMOS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(DAMOS_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
         val entryNames = entries.map { it.name }.toSet()
 
@@ -263,9 +255,8 @@ class EcuFileValidationTest {
     }
 
     @Test
-    @EnabledIf("damosAvailable")
     fun `A2L-derived ECU has no duplicate addresses for same-name entries`() {
-        val result = A2lParser.parse(DAMOS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(DAMOS_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
 
         // Group by name — each name should appear at most once
@@ -275,9 +266,8 @@ class EcuFileValidationTest {
     }
 
     @Test
-    @EnabledIf("damosAvailable")
     fun `generated ECU entry count matches A2L parser output`() {
-        val result = A2lParser.parse(DAMOS_A2L)
+        val result = A2lParser.parse(PrivateTestData.file(DAMOS_A2L))
         val entries = A2lParser.buildEcuEntries(result.measurements, result.compuMethods)
 
         // Should be 14000+ entries (filtered to 1-2 byte vars)

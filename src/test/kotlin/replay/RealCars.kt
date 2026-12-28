@@ -53,6 +53,8 @@ object RealCars {
         "404M_DTC.xdf" to "no 404M BIN", "404M_big.xdf" to "no 404M BIN", "8J0907404M.xdf" to "no 404M BIN",
         "Audi_RS3vlmspec_Gv004.xdf" to "a gearbox definition",
         "06A906018R.kp" to "no 06A906018R BIN",
+        "pcmflash_4G0906014C__0006.bin" to "4G0906014C, MED17.1.1 4.0T: no definition",
+        "pcmflash_4G0906014C__0009.bin" to "4G0906014C, MED17.1.1 4.0T: no definition",
         "AM29F200BB@SOP44.BIN" to "06A906018ED, Motronic 5.9.2: no definition",
         "Audi A3 1.8T AGU 150HP 06A906018AQ 0261204678 350010.ori" to "06A906018AQ: no definition",
         "8D0907551M-0002-wdkugdn-klaf.xdf" to "two maps for a unit test, not a car's definition",

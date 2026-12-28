@@ -132,6 +132,28 @@ jobs:
             build/reports/tests/realTuneTest/
             build/test-results/realTuneTest/
 
+  private-a2l:
+    name: Private A2L parser, writer and logging tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+          include-a2l: "true"
+      # Private fixtures and their reports stay on this runner.
+      - name: Run the private A2L tier
+        run: >-
+          ./gradlew --no-build-cache "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
+          test --tests data.parser.a2l.A2lParserTest --tests data.logger.EcuFileValidationTest
+          privateA2lTest
+
   tune-corpus:
     name: Tune the private corpus definitions through the real UI (${{ matrix.shard }})
     # The definitions a tuner gets from us, on their stock BINs. They are private and large (Git LFS), so this job alone
@@ -159,13 +181,14 @@ jobs:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
           persist-credentials: false
           lfs: true
-          # Only these folders' LFS files are downloaded (about 140 MB of the repository's gigabytes).
+          # Only these folders' LFS files are downloaded (about 160 MB of the repository's gigabytes).
           sparse-checkout: |
             mxt-fixtures/med17-test-data
             med17/DTC XDF
             med17/Big XDF
             med17/OTS tunes
             med17/Normal XDF
+            med17/4.0T-S6-4G0906014C
             med9
             m_3_5
           path: me7-internal

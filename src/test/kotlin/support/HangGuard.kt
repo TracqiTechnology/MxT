@@ -12,9 +12,10 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
- * Ends a test process that hangs, and says in which test: a Compose drawing error can leave a test waiting for ever,
- * where neither an interrupt nor `runTest`'s limit reaches it (issue #444). JUnit finds this class through
- * `META-INF/services` in every test process.
+ * Last-resort guard that ends a test process if it hangs anyway, and says in which test: `ReplayComposeUiTest`
+ * already fails a test on a Compose drawing error or a `waitForIdle` spin (#444), so this catches deadlocks,
+ * blocked I/O, or non-Compose hangs where neither an interrupt nor `runTest`'s limit reaches it. JUnit finds
+ * this class through `META-INF/services` in every test process.
  *
  * A hang is [limitMs] without a test that starts or ends. The longest test takes about 8 minutes on CI.
  */

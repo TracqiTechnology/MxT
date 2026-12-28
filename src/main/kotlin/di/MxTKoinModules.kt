@@ -417,6 +417,7 @@ fun mxTStoreAppModule(
                         availableRevisions = selection?.available.orEmpty().filterValues { it.isNotEmpty() }.keys,
                         matchingCorrectionParent = selection?.matchingCorrectionParent,
                         pidOptimizerBlocked = selection?.pidOptimizerBlock != null,
+                        customised = selection?.customised == true,
                     )
                 },
                 scanLogs = RememberingLogReader(reader, session.workspace),
