@@ -10,11 +10,17 @@ import di.TestDispatcherProvider
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import support.UnreadableFile
 import java.io.File
+import java.io.RandomAccessFile
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** How often a log that could not be read is tried (#535), with the tries counted and the test scheduler's time. */
 class LockedLogRetryTest {
@@ -65,6 +71,17 @@ class LockedLogRetryTest {
         if (held.skipped) held.close()
         assumeFalse(held.skipped, "this user reads a file whatever its permissions")
         return held
+    }
+
+    private fun CarLogListing.names() = byRevision[0].orEmpty().map { it.name }
+
+    /** Waits until [other] has ended or stands at a lock. */
+    private fun awaitBlockedOrDone(other: Thread) {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (other.isAlive && other.state != Thread.State.BLOCKED) {
+            check(System.nanoTime() < end) { "neither ended nor blocked: ${other.state}" }
+            Thread.sleep(5)
+        }
     }
 
     /** Lists once, which starts the first read, and runs it. */
@@ -233,6 +250,141 @@ class LockedLogRetryTest {
             held?.close()
         }
 
+        assertEquals(listOf(file.name), store.list(car.id, 0).map { it.name })
+    }
+
+    @Test
+    fun `a locked file that changes while it is being tried is still tried`() = bench {
+        val file = dropLog()
+        var held = lock(file)
+        try {
+            listAndRead()
+            val told = library.changes.value
+            var appended = false
+            controller.logStore.onRead = {
+                reads += it.name
+                // A logger writes on between the try's look at the file and its read, and still holds it.
+                if (!appended) {
+                    appended = true
+                    held.close()
+                    file.appendText("\n")
+                    held = lock(file)
+                }
+            }
+            at(2_000)
+            held.close()
+            at(4_000)
+
+            assertEquals(listOf(file.name), library.listCarCached(car).names())
+            assertEquals(told + 1, library.changes.value)
+            assertEquals(3, reads.size)
+        } finally {
+            held.close()
+        }
+    }
+
+    @Test
+    fun `a listing that reads in place during a try shares its read, and the pages are told once`() = bench {
+        val file = dropLog()
+        lock(file).use { listAndRead() }
+        val told = library.changes.value
+        reads.clear()
+        var asked = false
+        var plotter: Thread? = null
+        var plotted = emptyList<String>()
+        var composed = false
+        controller.logStore.onRead = {
+            reads += it.name
+            if (!asked) {
+                asked = true
+                // The try is reading: the Log Plotter asks for the same file, and a page is composed.
+                val inPlace = thread { plotted = library.listCar(car)[0].orEmpty().map { log -> log.name } }
+                plotter = inPlace
+                awaitBlockedOrDone(inPlace)
+                val page = thread { library.listCarCached(car) }
+                page.join(10_000)
+                composed = !page.isAlive
+            }
+        }
+
+        at(2_000)
+        checkNotNull(plotter).join(10_000)
+
+        assertEquals(listOf(file.name), plotted)
+        assertTrue(composed, "a page waits for no read")
+        assertEquals(listOf(file.name), reads)
+        assertEquals(told + 1, library.changes.value)
+    }
+
+    @Test
+    fun `a try that comes while a listing reads the same file waits for it, and the pages are told once`() = bench {
+        val file = dropLog()
+        lock(file).use { listAndRead() }
+        val told = library.changes.value
+        reads.clear()
+        val reading = CountDownLatch(1)
+        val mayEnd = CountDownLatch(1)
+        controller.logStore.onRead = {
+            reads += it.name
+            if (reads.size == 1) {
+                reading.countDown()
+                mayEnd.await(30, TimeUnit.SECONDS)
+            }
+        }
+        var plotted = emptyList<String>()
+        val plotter = thread { plotted = library.listCar(car)[0].orEmpty().map { it.name } }
+        assertTrue(reading.await(10, TimeUnit.SECONDS))
+        val due = thread { at(2_000) }
+        awaitBlockedOrDone(due)
+        mayEnd.countDown()
+        plotter.join(10_000)
+        due.join(10_000)
+
+        assertEquals(listOf(file.name), plotted)
+        assertEquals(listOf(file.name), reads)
+        assertEquals(told + 1, library.changes.value)
+    }
+
+    @Test
+    fun `a log whose read failed under the detector is tried again, though it reads again at once`() {
+        val project = ProjectStore(File(root, "p"))
+        val car = newCar(project)
+        val file = source.copyTo(File(project.revisionLogDir(car.id, 0).apply { mkdirs() }, "from the car.csv"))
+        var asks = 0
+        // The detector's words for a read that failed, with the file free again before anyone looks.
+        val store = RevisionLogStore(project) { asked ->
+            if (++asks == 1) LogFacts(kind = LogKind.UNKNOWN, reason = "could not be read: locked")
+            else LogDetector.inspect(asked)
+        }
+
+        assertEquals(true, store.detect(store.listCarNow(car).unread))
+        assertEquals(listOf(file), store.listCarNow(car).unreadable)
+        assertEquals(listOf(file.name), store.list(car.id, 0).map { it.name })
+    }
+
+    @Test
+    fun `a range lock that fails only the detector's read leaves no answer behind`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"), "only Windows keeps readers from a part of a file")
+        val project = ProjectStore(File(root, "p"))
+        val car = newCar(project)
+        val file = source.copyTo(File(project.revisionLogDir(car.id, 0).apply { mkdirs() }, "from the car.csv"))
+        // The first 4096 bytes are what the detector reads before the rest.
+        assertTrue(file.length() > 4096)
+        var underLock: LogFacts? = null
+        val store = RevisionLogStore(project) { asked ->
+            if (underLock != null) return@RevisionLogStore LogDetector.inspect(asked)
+            RandomAccessFile(asked, "rw").use { other ->
+                val range = other.channel.lock(4096, Long.MAX_VALUE - 4096, false)
+                try {
+                    LogDetector.inspect(asked).also { underLock = it }
+                } finally {
+                    range.release()
+                }
+            }
+        }
+
+        assertEquals(emptyList(), store.list(car.id, 0).map { it.name })
+        assertEquals(LogKind.UNKNOWN, underLock?.kind, "the lock did not fail the detector: ${underLock?.reason}")
         assertEquals(listOf(file.name), store.list(car.id, 0).map { it.name })
     }
 }

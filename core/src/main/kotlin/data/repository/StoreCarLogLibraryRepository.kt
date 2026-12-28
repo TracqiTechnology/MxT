@@ -133,7 +133,7 @@ class StoreCarLogLibraryRepository(
         }
     }
 
-    /** Tries [file] again, after ever longer pauses, while [carId] stays open and the file stays unreadable. */
+    /** Tries [file] again, after ever longer pauses, while [carId] stays open and the file has no answer. */
     private suspend fun retry(carId: String, file: File) {
         var pause = FIRST_RETRY_MILLIS
         while (true) {
@@ -150,7 +150,9 @@ class StoreCarLogLibraryRepository(
                 }
                 if (forgotten) pause = FIRST_RETRY_MILLIS
                 if (logStore.detect(listOf(file))) bump()
-                if (!logStore.isUnreadable(file)) return
+                if (logStore.isRead(file)) return
+                // It changed while it was being tried: what is there now has not been tried.
+                if (!logStore.isUnreadable(file)) pause = FIRST_RETRY_MILLIS
             } finally {
                 discovering.remove(file)
             }
