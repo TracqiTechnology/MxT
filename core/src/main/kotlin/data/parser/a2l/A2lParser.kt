@@ -51,6 +51,8 @@ object A2lParser {
     // MOD_PAR block for CPU_TYPE, MEMORY_SEGMENT (FLASH vs RAM), and IF_DATA ADDRESS_MAPPING
     private val MOD_PAR_PATTERN = Regex("""/begin MOD_PAR\b(.*?)/end MOD_PAR""", RegexOption.DOT_MATCHES_ALL)
     private val CPU_TYPE_PATTERN = Regex("""CPU_TYPE\s+"((?:[^"]|"")*+)"""")
+    // ME7's C16x (its Bosch files say "S80166") and MED17's TriCore.
+    private val LOW_BYTE_FIRST_CPU = Regex("""80C?16[67]|C16\d|ST10|TriCore|TC1\d{3}""", RegexOption.IGNORE_CASE)
     private val MEMORY_SEGMENT_PATTERN = Regex(
         """/begin MEMORY_SEGMENT\s+\S+\s+"(?:[^"]|"")*+"\s+\S+\s+(\S+)\s+\S+\s+(0x[0-9A-Fa-f]+|\d+)\s+(0x[0-9A-Fa-f]+|\d+)(.*?)/end MEMORY_SEGMENT""",
         RegexOption.DOT_MATCHES_ALL
@@ -235,11 +237,17 @@ object A2lParser {
     fun parseModCommon(content: String): A2lModCommon {
         val m = MOD_COMMON_PATTERN.find(content)
         val body = m?.groupValues?.get(1).orEmpty()
-        val byteOrder = BYTE_ORDER_PATTERN.find(body)?.groupValues?.get(1)
-        val lsbFirst = byteOrder.equals("MSB_LAST", ignoreCase = true)
+        val byteOrder = BYTE_ORDER_PATTERN.find(body)?.groupValues?.get(1)?.uppercase().orEmpty()
 
         val modParBody = MOD_PAR_PATTERN.find(content)?.groupValues?.get(1).orEmpty()
         val cpuType = CPU_TYPE_PATTERN.find(modParBody)?.groupValues?.get(1)?.trim().orEmpty()
+        val lsbFirst = when {
+            // Also MSB_LAST_MSW_FIRST and MSB_FIRST_MSW_LAST, which differ in the order of a long's words only.
+            byteOrder.startsWith("MSB_LAST") -> true
+            byteOrder.startsWith("MSB_FIRST") -> false
+            // ASAP2 pairs BIG_ENDIAN with MSB_LAST, against everyday use, and tools write it either way.
+            else -> LOW_BYTE_FIRST_CPU.containsMatchIn(cpuType)
+        }
         val flashMappings = mutableListOf<A2lAddressMapping>()
         val ramSegments = mutableListOf<A2lMemoryRange>()
 
