@@ -1020,30 +1020,25 @@ private fun captureMe7TestSuite() {
     )) autoSelectMap(slot, kw)
 
     val stockXdf = harnessWorkspace.state.value.xdfFile
-    fun awaitKfurlTables(count: Int) = runBlocking {
-        harnessCalibration.state.first { s -> s.tables.count { it.first.tableName == "KFURL" } == count }
+    fun switchDefinition(xdf: File?) {
+        harnessController.switchDefinitionFile(xdf = xdf, clearMapsOnNew = false)
+        runBlocking {
+            withTimeout(15_000) {
+                harnessCalibration.state.first { it.xdfSource?.absoluteFile == xdf?.absoluteFile && it.tables.isNotEmpty() }
+            }
+        }
     }
-    harnessController.switchDefinitionFile(xdf = File("example/me7/8D0907551M-20190711/8D0907551M-20190711.xdf"), clearMapsOnNew = false)
-    awaitKfurlTables(2)
+    // This definition has KFURL twice, once for each pressure scale. The BIN decides which one the pages use.
+    switchDefinition(File("example/me7/8D0907551M-20190711/8D0907551M-20190711.xdf"))
+    check(harnessCalibration.state.value.tables.count { it.first.tableName == "KFURL" } == 1) { "KFURL is not shown once" }
     val optimizerLogs = { useLogs(logFiles("example/me7/logs/me7")) }
     captureScreenWithLogData("optimizer_me7_kfurl_twice.png", height = 1400, loadData = optimizerLogs) {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
-    }
-    harnessCalibration.selectMap(
-        CalibrationMapSlot.KFURL,
-        harnessCalibration.state.value.tables.map { it.first }.first { it.tableName == "KFURL" && "2x value" !in it.tableDescription }
-    )
-    captureScreenWithLogData("optimizer_me7_kfurl_assigned.png", height = 1400, loadData = optimizerLogs) {
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
     }
     captureScreenWithLogData("narrow/optimizer_me7_1100x1400.png", width = 1100, height = 1400, loadData = optimizerLogs) {
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
     }
-    harnessController.openCar.value?.let { open ->
-        harnessController.updateCarSetup(open.id) { it.copy(maps = it.maps - CalibrationMapSlot.KFURL.storageKey) }
-    }
-    harnessController.switchDefinitionFile(xdf = stockXdf, clearMapsOnNew = false)
-    awaitKfurlTables(1)
+    switchDefinition(stockXdf)
 
     captureScreen("dialogs/eula.png") { EulaDialog(onAccept = {}, onDecline = {}) }
     captureTestDialogs()
