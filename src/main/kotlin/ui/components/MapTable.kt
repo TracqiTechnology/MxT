@@ -147,6 +147,13 @@ fun MapTable(
     rowLabels: List<String>? = null,
     /** Names the columns instead of their x breakpoints. */
     columnLabels: List<String>? = null,
+    /**
+     * Follows the open cell, at each change of its text: what is typed and not entered, with the map as
+     * [onMapChanged] would get it while the text is a number. Null when the text says what the cell holds, and when
+     * the cell closes, however it closes. Nothing is edited by it, and with it text that says what the cell holds is
+     * not entered either.
+     */
+    onTyping: ((UnenteredText<Map3d>?) -> Unit)? = null,
 ) {
     val rowHeaderWidth = if (rowLabels == null) HEADER_WIDTH else LABEL_WIDTH
     val valueFormatter = remember(decimals) { upTo(decimals) }
@@ -244,11 +251,22 @@ fun MapTable(
         }
     }
 
+    /** [text] in the cell at [row], [col] as [onTyping] gets it. */
+    fun unentered(text: String, row: Int, col: Int): UnenteredText<Map3d>? {
+        val number = text.parseDecimalOrNull()?.takeIf { it.isFinite() }
+        if (text == valueFormatter.shown(zAxis[row][col]) || number == zAxis[row][col]) return null
+        return UnenteredText(number?.let {
+            val typed = Array(rowCount) { r -> zAxis[r].copyOf() }
+            typed[row][col] = number
+            Map3d(map.xAxis, map.yAxis, typed)
+        })
+    }
+
     fun commitEdit() {
         val committedRow = editingRow
         val committedCol = editingCol
         if (committedRow < 0 || committedCol < 0) return
-        if (didType) {
+        if (didType && (onTyping == null || unentered(editText, committedRow, committedCol) != null)) {
             val newVal = editText.parseDecimalOrNull()
             if (newVal != null) {
                 val newZAxis = Array(rowCount) { r -> Array(colCount) { c -> zAxis[r][c] } }
@@ -544,9 +562,15 @@ fun MapTable(
                                     if (isEditing && editable) {
                                         val focusRequester = remember { FocusRequester() }
                                         var hadFocus by remember { mutableStateOf(false) }
+                                        val typing by rememberUpdatedState(onTyping)
+                                        DisposableEffect(Unit) { onDispose { typing?.invoke(null) } }
                                         BasicTextField(
                                             value = editText,
-                                            onValueChange = { editText = it; didType = true },
+                                            onValueChange = {
+                                                editText = it
+                                                didType = true
+                                                typing?.invoke(unentered(it, r, c))
+                                            },
                                             singleLine = true,
                                             textStyle = dataStyle.copy(textAlign = TextAlign.Center, color = colors.text),
                                             cursorBrush = SolidColor(colors.text),

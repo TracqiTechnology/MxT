@@ -12,6 +12,7 @@ import domain.model.platform.CalibrationPlatform.CANNOT_TELL
 import domain.model.platform.CalibrationPlatform.MED17_DS1
 import domain.model.platform.CalibrationPlatform.STOCK
 import domain.model.platform.CalibrationPlatformService
+import domain.model.platform.Ds1Fit
 import domain.model.platform.PlatformPair
 import ecu.api.CalibrationStrategy
 import ecu.api.EcuModule
@@ -185,6 +186,18 @@ object ProjectPlatforms {
     /** The library's other switch tables. The reader can still list them when the file's bytes have just changed. */
     fun foreignSwitchDefinitions(car: Car, bin: File?): Set<TableDefinition> =
         librarySwitches(car, bin).second - parsed(sources(car.definitions)).toSet()
+
+    /**
+     * The switch tables of the library's DS1 definitions that [bytes] can neither confirm nor refute. They are among
+     * the [foreignSwitchDefinitions], so nothing writes them.
+     */
+    fun unjudgedSwitchDefinitions(car: Car, bytes: ByteArray): Set<TableDefinition> {
+        val byFit = librarySources(car)
+            .map { parsed(it).filter(CalibrationPlatformService::isMed17SwitchDefinition) }
+            .groupBy { CalibrationPlatformService.ds1Fit(bytes, it) }
+        fun tables(fit: Ds1Fit) = byFit[fit].orEmpty().flatten().toSet()
+        return tables(Ds1Fit.CANNOT_JUDGE) - tables(Ds1Fit.FITS) - parsed(sources(car.definitions)).toSet()
+    }
 
     private fun librarySwitches(car: Car, bin: File?): Pair<Set<TableDefinition>, Set<TableDefinition>> {
         val binStamp = stamp(bin)
