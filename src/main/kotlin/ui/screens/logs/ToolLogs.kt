@@ -419,7 +419,8 @@ fun resolveToolLogs(
     val default = if (scope == LogScope.ON_THE_CAR) {
         markedRevision ?: fallback ?: openRevision
     } else openRevision
-    val choiceRevision = (if (tool == LogTool.PID_GAINS) openRevision else default)
+    // Not the fallback: it is known only once the revisions are compared, and a pick made before that must stay.
+    val choiceRevision = (if (scope == LogScope.ON_THE_CAR && tool != LogTool.PID_GAINS) reference else openRevision)
         ?: RevisionLogStore.UNASSIGNED_REVISION
     val choice = logLibrary.getChoice(car.id, tool.choiceKey)?.takeIf { it.defaultRevision == choiceRevision }
 

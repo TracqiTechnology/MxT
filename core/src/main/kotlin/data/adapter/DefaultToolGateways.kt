@@ -29,6 +29,7 @@ class DefaultA2lToolsGateway : A2lToolsGateway {
             compuMethodCount = parseResult.compuMethods.size,
             measurementCount = parseResult.measurements.size,
             entries = entries,
+            measurementsWithoutAddress = parseResult.measurementsWithoutAddress,
         )
     }
 
