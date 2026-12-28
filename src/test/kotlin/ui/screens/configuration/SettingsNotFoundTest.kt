@@ -5,10 +5,10 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import support.TestCarFixture
 import support.onAllNodesWithTagExists
+import support.runDesktopComposeUiTest
 import ui.navigation.NavigationState
 import ui.theme.MxTTheme
 import java.io.File

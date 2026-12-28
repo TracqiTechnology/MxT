@@ -25,7 +25,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import kotlinx.coroutines.runBlocking
@@ -41,6 +40,7 @@ import replay.ReplayTestBase
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.nodeText
+import support.runDesktopComposeUiTest
 import ui.screens.med17.BinaryDiffHelper
 import java.io.File
 import kotlin.math.abs

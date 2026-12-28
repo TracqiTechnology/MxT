@@ -7,10 +7,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarDefinitions
 import support.TestCarFixture
+import support.runSkikoComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test

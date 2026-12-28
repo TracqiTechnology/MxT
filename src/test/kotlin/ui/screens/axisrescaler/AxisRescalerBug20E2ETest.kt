@@ -18,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import support.PrivateTestData
 import support.RequiresPrivateTestData
+import support.runSkikoComposeUiTest
 
 /**
  * Bug #20 reproduction: the Axis Rescaler fills cells beyond the source axis

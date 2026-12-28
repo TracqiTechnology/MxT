@@ -12,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.runComposeUiTest
 
 /**
  * End-to-end Compose UI test for the FuelTrim screen on MED17.

@@ -9,7 +9,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
+import support.runDesktopComposeUiTest
 import ui.components.MapSwitchPicker
 import ui.theme.MxTTheme
 import kotlin.test.Test

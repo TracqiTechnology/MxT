@@ -6,9 +6,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
+import support.runDesktopComposeUiTest
 import support.typeKfmiopTargetBoost
 import kotlin.test.Test
 import kotlin.test.assertEquals

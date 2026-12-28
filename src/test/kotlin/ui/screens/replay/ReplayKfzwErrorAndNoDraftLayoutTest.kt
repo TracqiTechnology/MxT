@@ -22,13 +22,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.project.draft.DraftCar
 import domain.port.CalibrationMapSlot
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
 import support.nodeText
+import support.runDesktopComposeUiTest
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.torquetiming.TorqueTimingScreen

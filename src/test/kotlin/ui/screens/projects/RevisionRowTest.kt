@@ -10,10 +10,10 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import data.project.Revision
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals

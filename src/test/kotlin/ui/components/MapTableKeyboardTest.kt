@@ -25,11 +25,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import domain.math.map.Map3d
+import support.runComposeUiTest
 import ui.theme.MxTTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals

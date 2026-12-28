@@ -9,12 +9,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import data.model.EcuPlatform
 import org.junit.jupiter.api.io.TempDir
 import support.TestCarFixture
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import ui.theme.TqTheme
 import java.io.File

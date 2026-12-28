@@ -4,7 +4,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.contract.Med17LogFileContract.Header
 import data.model.EcuPlatform
 import data.project.CarContext
@@ -22,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import org.koin.core.parameter.parametersOf
 import support.nodeText
 import support.onAllNodesWithTagExists
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test

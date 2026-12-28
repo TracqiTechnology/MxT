@@ -27,10 +27,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
+import support.runDesktopComposeUiTest
 import ui.components.MapSwitchPicker
 import ui.components.WriteBand
 import ui.components.WriteBandValue

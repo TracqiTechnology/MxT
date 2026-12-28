@@ -3,7 +3,6 @@ package ui.screens.configuration
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarHardware
 import di.FakeCalibrationRepository
@@ -17,6 +16,7 @@ import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import kotlinx.coroutines.test.StandardTestDispatcher
 import support.TestCarFixture
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals

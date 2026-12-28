@@ -13,10 +13,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import domain.math.map.Map3d
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import kotlin.math.abs
 import kotlin.test.Test

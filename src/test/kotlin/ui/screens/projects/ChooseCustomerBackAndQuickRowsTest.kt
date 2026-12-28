@@ -7,12 +7,12 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.project.Car
 import data.project.CarDefinitions
 import support.TestCarFixture
 import support.onAllNodesWithTagExists
+import support.runComposeUiTest
 import ui.components.FileChooser
 import ui.components.LocalFileChooser
 import ui.navigation.AppScreen

@@ -8,7 +8,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarContext
 import data.project.draft.DraftCar
@@ -25,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import support.TestCarFixture
 import support.onAllNodesWithTagExists
+import support.runComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList

@@ -14,11 +14,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runComposeUiTest
 import domain.math.CellEdits
 import domain.math.map.Map3d
 import replay.ComposeInteractions.editCell
 import replay.ComposeInteractions.pasteBlock
+import support.runComposeUiTest
 import ui.screens.axisrescaler.InMemoryClipboard
 import ui.theme.MxTTheme
 import kotlin.test.Test

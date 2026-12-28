@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import support.runComposeUiTest
 
 /** #187: axis values keep their zero integer part (0.00, 0.50), the pattern used to drop it (.00, .50). */
 @OptIn(ExperimentalTestApi::class)

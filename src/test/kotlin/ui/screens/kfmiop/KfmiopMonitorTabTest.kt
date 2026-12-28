@@ -9,12 +9,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import domain.math.map.Map3d
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import data.project.CarDefinitions
+import support.runSkikoComposeUiTest
 import ui.screens.me7.Me7TestBase
 import java.io.File
 import kotlin.test.Test

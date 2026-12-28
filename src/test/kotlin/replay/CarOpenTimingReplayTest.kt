@@ -8,13 +8,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.jupiter.api.Tag
 import support.RealWiringTestBase.Companion.ME7_BIN
 import support.RealWiringTestBase.Companion.ME7_PROFILE
 import support.RealWiringTestBase.Companion.ME7_XDF
 import support.TestCarFixture
+import support.runComposeUiTest
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.theme.MxTTheme

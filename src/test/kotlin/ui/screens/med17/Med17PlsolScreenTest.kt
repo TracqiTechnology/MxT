@@ -5,6 +5,7 @@ import data.model.EcuPlatform
 import support.TestCarFixture
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import support.runComposeUiTest
 
 /**
  * Compose UI test for the PLSOL screen with real MED17 data.

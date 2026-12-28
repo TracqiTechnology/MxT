@@ -2,6 +2,7 @@ package support
 
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.InternalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -45,6 +46,33 @@ fun runReplayUiTest(
     paint: Boolean = false,
     block: suspend SkikoComposeUiTest.() -> Unit,
 ): TestResult = ReplayComposeUiTest(size, density, testTimeout).apply { if (!paint) paintNothing() }.runTest(block)
+
+/**
+ * Compose's own starters by name, but queued like [runReplayUiTest] and painted. A page test imports these. With
+ * Compose's own, a worker that publishes a view model's state runs the page's effects itself: it holds the view
+ * model's lock and waits for Compose's, while the test's thread holds Compose's and waits for the view model's (#513).
+ */
+@OptIn(ExperimentalTestApi::class)
+fun runComposeUiTest(testTimeout: Duration = 1.minutes, block: suspend ComposeUiTest.() -> Unit): TestResult =
+    runReplayUiTest(testTimeout = testTimeout, paint = true) { block() }
+
+/** See [runComposeUiTest]. */
+@OptIn(ExperimentalTestApi::class)
+fun runDesktopComposeUiTest(
+    width: Int = 1024,
+    height: Int = 768,
+    testTimeout: Duration = Duration.INFINITE,
+    block: suspend SkikoComposeUiTest.() -> Unit,
+): TestResult = runReplayUiTest(Size(width.toFloat(), height.toFloat()), testTimeout = testTimeout, paint = true, block = block)
+
+/** See [runComposeUiTest]. */
+@OptIn(ExperimentalTestApi::class)
+fun runSkikoComposeUiTest(
+    size: Size = Size(1024f, 768f),
+    density: Density = Density(1f),
+    testTimeout: Duration = Duration.INFINITE,
+    block: suspend SkikoComposeUiTest.() -> Unit,
+): TestResult = runReplayUiTest(size, density, testTimeout, paint = true, block = block)
 
 @OptIn(ExperimentalTestApi::class, InternalTestApi::class, InternalComposeUiApi::class)
 private class ReplayComposeUiTest(size: Size, density: Density, testTimeout: Duration) : SkikoComposeUiTest(

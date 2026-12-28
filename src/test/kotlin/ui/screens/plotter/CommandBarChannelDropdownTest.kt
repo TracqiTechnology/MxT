@@ -37,13 +37,13 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.dp
 import domain.model.logplotter.ChannelTargetAxis
 import domain.model.logplotter.LogChannelCatalog
 import domain.model.logplotter.LogChannelCategory
 import domain.model.logplotter.PlotPaneConfig
 import domain.model.logplotter.PlotParameterDescriptor
+import support.runSkikoComposeUiTest
 import ui.theme.MxTTheme
 import javax.swing.SwingUtilities
 import kotlin.test.Test

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import support.runComposeUiTest
 
 /**
  * #159: a row of 16 cells (16 x 58 dp) in a 400 dp box overflows. Tab onto a cell past the edge must scroll it

@@ -9,7 +9,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.project.CarContext
 import data.project.draft.Draft
@@ -37,6 +36,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
 import support.TestCarFixture
+import support.runDesktopComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 import java.time.Instant

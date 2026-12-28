@@ -3,7 +3,6 @@ package ui.screens.a2ltoxdf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.runComposeUiTest
 import di.FakeCalibrationRepository
 import di.LocalMxTKoin
 import di.MxTKoin
@@ -14,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import support.runComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
 

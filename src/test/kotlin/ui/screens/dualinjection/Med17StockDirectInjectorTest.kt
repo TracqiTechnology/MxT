@@ -8,7 +8,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import di.rememberDualInjectionViewModel
 import domain.model.presets.InjectorPreset
@@ -21,6 +20,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import support.runDesktopComposeUiTest
 
 /**
  * The direct-injector constant against the stock BINs: the stock injector's flow is its flow at the 100 bar the
