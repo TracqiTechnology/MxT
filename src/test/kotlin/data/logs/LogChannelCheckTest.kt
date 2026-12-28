@@ -54,6 +54,27 @@ class LogChannelCheckTest {
     }
 
     @Test
+    fun `MED17 pages name the row channels for their definition`() {
+        val med17 = car(EcuPlatform.MED17)
+        val signals = listOf("Time(s)", "nmot_w", "rl_w", "dwkrz_0")
+        val recording = stored(LogKind.MXT_LOGGER_CSV, signals)
+
+        assertEquals(
+            listOf("fwnwe", "fwnwa", "flb_w", "Ign_bVlvLExNxtIAs"),
+            LogChannelCheck.missingChannels(med17, LogConsumer.KFZW_KNOCK, recording, domain.model.platform.CalibrationPlatform.STOCK),
+        )
+        assertEquals(
+            listOf("map switch of a DS1 log", "ethanol content of a DS1 log", "ignition blend of a DS1 log"),
+            LogChannelCheck.missingChannels(med17, LogConsumer.KFZW_KNOCK, recording, domain.model.platform.CalibrationPlatform.MED17_DS1),
+        )
+        val ds1 = stored(LogKind.DS1_CSV, signals + listOf("mapswitch", "ethanolpercent", "blendignition"))
+        assertEquals(
+            emptyList(),
+            LogChannelCheck.missingChannels(med17, LogConsumer.KFZW_KNOCK, ds1, domain.model.platform.CalibrationPlatform.MED17_DS1),
+        )
+    }
+
+    @Test
     fun `every column an ME7 page's parser cannot do without is flagged, and no other`() {
         val source = File("example/me7/logs/me7/log_typical_20200825_141742.csv")
         val dir = File.createTempFile("channels", "").apply { delete(); mkdirs() }

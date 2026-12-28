@@ -210,7 +210,7 @@ class ToolLogs internal constructor(
     val leftOutBadges: List<String>
         get() = buildList {
             if (otherPlatform.isNotEmpty()) add("${otherPlatform.size} on the wrong .ecu")
-            val adaptingCount = stillAdapting.count { id -> logs.none { it.id == id } }
+            val adaptingCount = (stillAdapting - logs.mapTo(HashSet()) { it.id }).size
             if (adaptingCount > 0) add("$adaptingCount still adapting")
             if (excludedRevisions.size == 1) {
                 add("${revLabel(excludedRevisions.single().number)} left out")
@@ -384,6 +384,7 @@ fun resolveToolLogs(
     val choice = logLibrary.getChoice(car.id, tool.choiceKey)?.takeIf { it.defaultRevision == choiceRevision }
     val listing = logLibrary.listCarCached(car)
     val all = listing.byRevision.mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
+    val toolLogs = all.toSortedMap().values.flatten()
     val sameEcuByRev = all.mapValues { (_, list) -> list.filterNot { LogVerdicts.otherEcu(car, it.facts) } }
 
     val zone = ZoneId.systemDefault()
@@ -393,13 +394,11 @@ fun resolveToolLogs(
     val revision5120 = logLibrary.resolvedRevisionHack5120(car)
     val otherPlatform = snapshot.platformWarnings(car.family, all, revision5120)
     val stillAdapting = if (scope != LogScope.THIS_REVISION) {
-        all.values.flatten().mapNotNullTo(HashSet()) { it.id.takeIf(snapshot.stillAdapting::contains) }
+        toolLogs.mapNotNullTo(HashSet()) { it.id.takeIf(snapshot.stillAdapting::contains) }
     } else {
         emptySet()
     }
-    val outsideDateRange = all.values.flatten().mapNotNullTo(HashSet()) {
-        it.id.takeUnless { _ -> LogRange.inRange(it, range, zone) }
-    }
+    val outsideDateRange = toolLogs.filterNot { LogRange.inRange(it, range, zone) }.mapTo(HashSet()) { it.id }
 
     val autoExclusionReasons = LinkedHashMap<Int, ExclusionReason>()
     val defaultRevisions: Set<Int> = when (scope) {
@@ -457,7 +456,7 @@ fun resolveToolLogs(
     }
     val defaultPickedIds = defaultLogs.map { it.id }.toSet()
 
-    val selected = if (choice != null) all.toSortedMap().values.flatten().filter { it.id in choice.ids } else defaultLogs
+    val selected = if (choice != null) toolLogs.filter { it.id in choice.ids } else defaultLogs
     val selectedIds = selected.mapTo(HashSet()) { it.id }
 
     // A single-log tool reads one log whatever the scope, and before the analysis is in nothing is left out yet.

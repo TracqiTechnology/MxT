@@ -74,6 +74,7 @@ object LogChannelCheck {
             CalibrationPlatform.MED17_DS1 -> ds1RowChannels(headerConfigFor(car).med17, consumer)
             else -> emptyList()
         }
+        if (rowChannels.isEmpty()) return missing
         val signals = normalizedSignals(log.facts.signals)
         return missing + rowChannels.filterNot { it.presentIn(signals) }.map { it.displayName }
     }

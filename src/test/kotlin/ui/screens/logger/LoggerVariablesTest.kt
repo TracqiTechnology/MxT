@@ -25,6 +25,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
@@ -130,6 +131,22 @@ class LoggerVariablesTest : ReplayTestBase() {
         val ecu = LoggerStepVariables.forCar(car, factors + listOf("nmot_w", "rl_w", "frm_w", "fra_w", "longft1_w"), calibration)
         assertTrue(ecu.selected.containsAll(factors + listOf("frm_w", "fra_w")))
         assertTrue(ecu.missing.none { it.second in factors })
+    }
+
+    @Test
+    fun `Standard UDS keeps registered alternative DIDs while an ecu picks the reader's first alias`() {
+        val car = data.project.Car("med17", "owner", "MED17", EcuPlatform.MED17, createdAt = "2026-12-01T00:00:00Z")
+        val calibration = domain.port.CalibrationState()
+        val registered = data.logger.uds.StandardUdsDids.ALL.map { it.name }
+        val standard = LoggerStepVariables.forCar(car, registered, calibration, standardUds = true)
+        assertTrue(standard.selected.containsAll(listOf(
+            "frm_w", "stft_pct", "stft_b2_pct", "fra_w", "ltft_pct", "ltft_b2_pct",
+            "pu_w", "pus_w", "tans", "tanslin",
+        )))
+        assertFalse("tmot" in standard.selected)
+
+        val ecu = LoggerStepVariables.forCar(car, listOf("frm_w", "stft_pct", "fra_w", "ltft_pct", "pu_w", "pus_w"), calibration)
+        assertEquals(setOf("frm_w", "fra_w", "pu_w"), ecu.selected)
     }
 
     @Test

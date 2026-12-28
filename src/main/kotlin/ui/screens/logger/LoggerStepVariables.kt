@@ -39,10 +39,12 @@ data class LoggerStepVariables(
                 val label = tool.labelFor(car.family, calibration.tables)
                 for (channel in LogChannelCheck.stepChannels(car, tool.consumer, ds1Reader, stock)) {
                     if (stock && channel.displayName in Med17RowChannels.STOCK_LOGGER) needsStockRows = true
-                    val exact = channel.aliases.firstNotNullOfOrNull { byName[it.lowercase(Locale.ROOT)] }
-                    val matches = if (channel.prefixAliases.isEmpty()) listOfNotNull(exact) else {
+                    val exact = channel.aliases.mapNotNull { byName[it.lowercase(Locale.ROOT)] }
+                    val aliases = if (standardUds) exact else exact.take(1)
+                    val prefixed = if (channel.prefixAliases.isEmpty()) emptyList() else {
                         supported.filter { name -> channel.prefixAliases.any { name.startsWith(it, ignoreCase = true) } }
                     }
+                    val matches = aliases + prefixed
                     if (matches.isEmpty()) missing.add(label to channel.displayName)
                     selected += matches
                 }
