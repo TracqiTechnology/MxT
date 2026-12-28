@@ -172,6 +172,14 @@ object Traction {
         )
     }
 
+    /**
+     * The ASR states the page offers. Ignition only needs [KLDMASRL] at its top, so a definition without that curve
+     * leaves it out; the state the file is in is always listed.
+     */
+    fun offeredAsr(file: AsrMode, present: Set<String>): List<AsrMode> = AsrMode.entries.filter { mode ->
+        mode == file || mode == AsrMode.ON || mode == AsrMode.IGNITION_ONLY && KLDMASRL in present
+    }
+
     fun plan(
         snapshot: SettingsSnapshot,
         edits: TractionEdits,

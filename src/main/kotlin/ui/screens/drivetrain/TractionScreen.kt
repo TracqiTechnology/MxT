@@ -70,14 +70,9 @@ fun TractionScreen() {
             first = { modifier ->
                 SettingsPlate("Traction", modifier) {
                     if (hasTraction) {
-                        val asrOptions = if (plan.file.asr == AsrMode.OFF) {
-                            listOf(AsrMode.ON, AsrMode.IGNITION_ONLY, AsrMode.OFF)
-                        } else {
-                            listOf(AsrMode.ON, AsrMode.IGNITION_ONLY)
-                        }
                         SettingsRow("Traction control (ASR)") {
                             TqSegmented(
-                                options = asrOptions,
+                                options = Traction.offeredAsr(plan.file.asr, view.present),
                                 selected = plan.asr,
                                 onSelect = viewModel::asr,
                                 label = { mode ->

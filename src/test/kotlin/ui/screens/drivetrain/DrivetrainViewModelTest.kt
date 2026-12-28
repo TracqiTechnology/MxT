@@ -13,8 +13,11 @@ import di.MxTKoin
 import domain.model.drivetrain.AsrMode
 import domain.port.BinWriteOutcome
 import domain.session.CarSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.io.TempDir
@@ -265,6 +268,80 @@ class DrivetrainViewModelTest {
     }
 
     @Test
+    fun `a gear threshold write keeps the fitted tyre typed before the file's tyre is known`() = withCar {
+        val page = wheelsGears()
+        page.ready()
+        page.fittedTyre("245/40 R18")
+        page.threshold("NVQUOT1O", 200.0)
+        assertEquals(listOf("NVQUOT1O"), page.state.await { it.changes.isNotEmpty() }.changes)
+        write(page, trigger = page::submitWrite)
+
+        assertEquals("245/40 R18", page.state.value.view!!.plan.fittedTyreText)
+        assertTrue(session.settings.hardware.value.fileTyreByAimvm.isEmpty())
+
+        // The file's tyre completes the pair: 225/45 R17 over 245/40 R18 is 4.131 -> 4.011 (0x0FAB).
+        val before = draft().binFile.readBytes()
+        page.fileTyre("225/45 R17")
+        assertEquals(listOf("AIMVM"), page.state.await { it.changes.isNotEmpty() }.changes)
+        write(page, trigger = page::submitWrite)
+        assertEquals(expect(before, 0x12A56 to "AB 0F"), changes(before, draft().binFile.readBytes()))
+    }
+
+    @Test
+    fun `logs that finish loading after a write leave its outcome shown`() = withCar {
+        val page = wheelsGears()
+        page.ready()
+        val realLog = File("example/me7/logs/me7/log_typical_20180722_131032.csv")
+        assertTrue(realLog.isFile, "Missing example log $realLog")
+        fun loadLogs(signature: String) = run {
+            page.setLogs(
+                signature,
+                listOf(StoredLog(context.carId!!, 0, realLog, LogOrigin.IMPORTED, realLog.name, null, "sha1", LogFacts(LogKind.ME7LOGGER_CSV))),
+            )
+            page.state.await { it.view?.logsLoading == false && it.view!!.plan.detection.endpointCount == 5344 }
+        }
+
+        // Refused: the write was asked for a draft that is not the one open now.
+        page.threshold("NVQUOT1O", 200.0)
+        page.state.await { it.canWrite && !it.busy }
+        page.submitWrite(WriteTarget.Refused("The draft shown before"))
+        val refusal = BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED)
+        assertEquals<BinWriteOutcome?>(refusal, page.state.value.outcome)
+        assertEquals<BinWriteOutcome?>(refusal, loadLogs("after-refusal").outcome)
+        assertNull(fixture.drafts.draftOf(draftCar))
+
+        page.resetThresholds()
+        page.threshold("NVQUOT1O", 200.0)
+        write(page, trigger = page::submitWrite)
+        assertEquals<BinWriteOutcome?>(BinWriteOutcome.Success, loadLogs("after-write").outcome)
+    }
+
+    @Test
+    fun `logs that move the gear bands after a write take its success off the band`() = withCar {
+        val page = wheelsGears()
+        page.ready()
+        page.threshold("NVQUOT1O", 200.0)
+        write(page, trigger = page::submitWrite)
+        assertEquals<BinWriteOutcome?>(BinWriteOutcome.Success, page.state.value.outcome)
+
+        // Six steady quotients. The third, 54, lies above the 50 at which the file's third gear band ends.
+        val log = File(root, "third-gear-outside.csv").apply {
+            var time = 0
+            val rows = listOf(130, 72, 54, 36, 29, 24).flatMap { quotient ->
+                List(25) { "${time++ / 20.0},${quotient * 60},60" } + "${time++ / 20.0},800,0"
+            }
+            writeText("TimeStamp,nmot,vfzg_w\n" + rows.joinToString("\n") + "\n")
+        }
+        page.setLogs(
+            "imported-after-the-write",
+            listOf(StoredLog(context.carId!!, 0, log, LogOrigin.IMPORTED, log.name, null, "sha1", LogFacts(LogKind.ME7LOGGER_CSV))),
+        )
+        val proposed = page.state.await { it.canWrite && it.view?.logsLoading == false }
+        assertTrue(proposed.changes.any { it.startsWith("NVQUOT") }, proposed.changes.toString())
+        assertNull(proposed.outcome, "The new thresholds are not written yet")
+    }
+
+    @Test
     fun `Wheels scales mixed compatible revisions on pulses and counts incompatible or unassigned history`() {
         // Add synthetic CWGGVFZG = 0x00 (pulses) to the 20170411 XDF at 0x1F000 (which is 0x00 or zeroed in BIN copy).
         val bytes = stockBytes.copyOf().apply { this[0x1F000] = 0x00 }
@@ -395,6 +472,38 @@ class DrivetrainViewModelTest {
                 expect(offStock, 0x11585 to "02", 0x1158E to "00 00 00 00 00", 0x19C14 to "3F 1A 18 17"),
                 changes(offStock, draft().binFile.readBytes()),
             )
+        }
+    }
+
+    @Test
+    fun `ASR Off picked while the write that turns ASR on is running leaves the page on what was written`() {
+        val offStock = stockBytes.copyOf().apply {
+            this[0x11585] = 0x06.toByte()
+            fill(0xFF.toByte(), 0x1158E, 0x11593)
+            fill(0xFF.toByte(), 0x19C14, 0x19C18)
+        }
+        withCar(bytes = offStock) {
+            val page = traction()
+            page.ready()
+            page.asr(AsrMode.ON)
+            page.kldmasrl((0..4).associateWith { 0.0 })
+            page.nasnotkl(mapOf(0 to 2520.0, 1 to 1040.0, 2 to 960.0, 3 to 920.0))
+            page.state.await { it.canWrite }
+
+            var picked = false
+            val clicker = CoroutineScope(Dispatchers.Unconfined).launch {
+                page.state.first { it.busy }
+                picked = true
+                page.asr(AsrMode.OFF)
+            }
+            write(page)
+            clicker.cancel()
+
+            assertTrue(picked, "Off was never picked during the write")
+            val after = page.state.value
+            assertEquals(AsrMode.ON, after.view!!.plan.file.asr)
+            assertEquals(AsrMode.ON, after.view!!.plan.asr)
+            assertNull(after.reason)
         }
     }
 }

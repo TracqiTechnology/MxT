@@ -75,6 +75,12 @@ internal class TractionViewModel(
         vwpmbbr = vwpmbbr.takeIf { it != written.vwpmbbr },
     )
 
+    /** Off picked while a write turns ASR on is no longer offered once the file is read again. */
+    override fun TractionEdits.reread(before: SettingsSnapshot, after: SettingsSnapshot): TractionEdits {
+        val offered = Traction.offeredAsr(Traction.state(after, gateway).asr, after.tables.keys)
+        return copy(asr = asr?.takeIf { it in offered })
+    }
+
     override suspend fun load(calibration: CalibrationState, snapshot: SettingsSnapshot) {
         restore = TractionRestore()
         unreadable = emptyList()
