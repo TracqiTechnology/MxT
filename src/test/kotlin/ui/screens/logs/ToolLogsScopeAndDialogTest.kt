@@ -123,24 +123,72 @@ class ToolLogsScopeAndDialogTest {
     fun `every LogTool resolves the required LogScope across all four ECU families`() {
         for (family in EcuPlatform.entries) {
             assertEquals(LogScope.AGREEING_REVISIONS, LogTool.LDRPID.scope(family))
-            assertEquals(LogScope.AGREEING_REVISIONS, LogTool.VE_MODEL.scope(family))
+            assertEquals(LogScope.ON_THE_CAR, LogTool.PID_GAINS.scope(family))
+            assertEquals(LogScope.ON_THE_CAR, LogTool.VE_MODEL.scope(family))
             assertEquals(LogScope.AGREEING_REVISIONS, LogTool.KFVPDKSD.scope(family))
             assertEquals(LogScope.AGREEING_REVISIONS, LogTool.INTAKE_TEMP.scope(family))
             assertEquals(LogScope.THIS_REVISION, LogTool.OPTIMIZER.scope(family))
             assertEquals(LogScope.SINCE_FUEL_CHANGE, LogTool.FUEL_TRIM.scope(family))
             assertEquals(LogScope.SINCE_FUEL_CHANGE, LogTool.DUAL_INJECTION.scope(family))
             assertEquals(LogScope.EVERY_REVISION, LogTool.OPEN_LOOP_AFR.scope(family))
-            assertEquals(LogScope.THIS_REVISION, LogTool.CLOSED_LOOP.scope(family))
-            assertEquals(LogScope.THIS_REVISION, LogTool.OPEN_LOOP.scope(family))
+            assertEquals(LogScope.ON_THE_CAR, LogTool.CLOSED_LOOP.scope(family))
+            assertEquals(LogScope.ON_THE_CAR, LogTool.OPEN_LOOP.scope(family))
             assertEquals(LogScope.THIS_REVISION, LogTool.WDKUGDN.scope(family))
             assertEquals(LogScope.THIS_REVISION, LogTool.FKKVS.scope(family))
-            assertEquals(LogScope.THIS_REVISION, LogTool.KFZW.scope(family))
+            assertEquals(LogScope.ON_THE_CAR, LogTool.KFZW.scope(family))
             assertEquals(LogScope.THIS_REVISION, LogTool.SIMULATOR.scope(family))
         }
         assertEquals(LogScope.AGREEING_REVISIONS, LogTool.PLSOL.scope(EcuPlatform.ME7))
         assertEquals(LogScope.AGREEING_REVISIONS, LogTool.PLSOL.scope(EcuPlatform.MED9))
         assertEquals(LogScope.AGREEING_REVISIONS, LogTool.PLSOL.scope(EcuPlatform.MOTRONIC))
         assertEquals(LogScope.SINCE_FUEL_CHANGE, LogTool.PLSOL.scope(EcuPlatform.MED17))
+    }
+
+    @Test
+    fun `correction pages follow the revision on the car and preserve a pick only while it stays there`() {
+        val car = twoRevisionCar("corrections").copy(
+            revisions = listOf(rev(1, "stock", onTheCar = true), rev(2, "next")),
+            activeRevision = 2,
+        )
+        val first = me7Log(car.id, 1, "first.csv")
+        val second = me7Log(car.id, 2, "second.csv")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(first))
+            putLogs(car.id, 2, listOf(second))
+        }
+
+        for (tool in listOf(LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP, LogTool.VE_MODEL, LogTool.KFZW, LogTool.PID_GAINS)) {
+            assertEquals(listOf(first), resolveToolLogs(car, tool, lib).logs, tool.label)
+            lib.setChoice(car.id, tool.key, CarLogLibraryRepository.ToolLogChoice(1, setOf(second.id)))
+            assertEquals(listOf(second), resolveToolLogs(car.copy(activeRevision = 1), tool, lib).logs, tool.label)
+            val moved = car.copy(revisions = listOf(rev(1, "stock"), rev(2, "next", onTheCar = true)))
+            val resolved = resolveToolLogs(moved, tool, lib)
+            assertEquals(listOf(second), resolved.logs, tool.label)
+            assertFalse(resolved.customised, tool.label)
+        }
+        assertEquals(listOf(second), resolveToolLogs(car, LogTool.FKKVS, lib).logs)
+    }
+
+    @Test
+    fun `PID Gains selection changes only with the selected logs and their bytes`() {
+        val car = twoRevisionCar("pid-selection")
+        val first = me7Log(car.id, 1, "earlier.csv")
+        val second = me7Log(car.id, 2, "on-car.csv")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(first))
+            putLogs(car.id, 2, listOf(second))
+        }
+        fun selection() = resolveToolLogs(car, LogTool.PID_GAINS, lib).selection
+        val before = selection()
+        assertEquals("${second.id}:${second.sha256}", before)
+
+        lib.setChoice(car.id, LogTool.LDRPID.key, CarLogLibraryRepository.ToolLogChoice(2, setOf(first.id)))
+        lib.bumpReload(car.id, LogTool.LDRPID.key)
+        lib.putLogs(car.id, 1, listOf(first.copy(sha256 = "edited-earlier")))
+        assertEquals(before, selection())
+
+        lib.putLogs(car.id, 2, listOf(second.copy(sha256 = "edited-selected")))
+        assertEquals("${second.id}:edited-selected", selection())
     }
 
     @Test
@@ -727,10 +775,11 @@ class ToolLogsScopeAndDialogTest {
         }
         val koinApp = koinApplication { modules(fakeMxTModule(dispatchers = immediate, projects = controller, logLibrary = lib)) }
         try {
-            for (tool in listOf(LogTool.LDRPID, LogTool.VE_MODEL, LogTool.KFVPDKSD)) {
+            for (tool in listOf(LogTool.LDRPID, LogTool.KFVPDKSD)) {
                 assertEquals(listOf("R1/halved.csv"), ids(tool), "${tool.label} reads the default revision's scale only")
                 assertEquals(listOf("Rev. 0 left out"), resolveToolLogs(car, tool, lib).leftOutBadges, tool.label)
             }
+            assertEquals(listOf("R1/halved.csv"), ids(LogTool.VE_MODEL))
             // These two take the scale file by file.
             for (tool in listOf(LogTool.PLSOL, LogTool.INTAKE_TEMP)) {
                 assertEquals(listOf("R0/${pull.name}", "R1/halved.csv"), ids(tool), tool.label)

@@ -231,26 +231,28 @@ enum class LogTool(
 ) {
     LDRPID("ldrpid", LogConsumer.LDRPID, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
     OPTIMIZER("optimizer", LogConsumer.OPTIMIZER),
-    VE_MODEL("ve-model", LogConsumer.OPTIMIZER, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
+    VE_MODEL("ve-model", LogConsumer.OPTIMIZER, scope = LogScope.ON_THE_CAR, oneScale = true),
     FUEL_TRIM("fuel-trim", LogConsumer.FUEL_TRIM, scope = LogScope.SINCE_FUEL_CHANGE),
     PLSOL("plsol", LogConsumer.PLSOL, scope = LogScope.AGREEING_REVISIONS),
-    CLOSED_LOOP("closed-loop", LogConsumer.CLOSED_LOOP),
-    OPEN_LOOP("open-loop", LogConsumer.OPEN_LOOP),
+    CLOSED_LOOP("closed-loop", LogConsumer.CLOSED_LOOP, scope = LogScope.ON_THE_CAR),
+    OPEN_LOOP("open-loop", LogConsumer.OPEN_LOOP, scope = LogScope.ON_THE_CAR),
     // A wideband log says nothing about the BIN it was recorded on.
     OPEN_LOOP_AFR("open-loop-afr", LogConsumer.OPEN_LOOP_AFR, scope = LogScope.EVERY_REVISION),
     KFVPDKSD("kfvpdksd", LogConsumer.KFVPDKSD, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
     WDKUGDN("wdkugdn", LogConsumer.WDKUGDN),
     DUAL_INJECTION("dual-injection", LogConsumer.DUAL_INJECTION, single = true, scope = LogScope.SINCE_FUEL_CHANGE),
     FKKVS("fkkvs", LogConsumer.FKKVS),
-    KFZW("kfzw", LogConsumer.KFZW_KNOCK),
+    KFZW("kfzw", LogConsumer.KFZW_KNOCK, scope = LogScope.ON_THE_CAR),
     INTAKE_TEMP("intake-temp", LogConsumer.INTAKE_TEMP, scope = LogScope.AGREEING_REVISIONS),
     RANGE("range", LogConsumer.PLSOL, scope = LogScope.EVERY_REVISION),
-    SIMULATOR("simulator", LogConsumer.SIMULATOR);
+    SIMULATOR("simulator", LogConsumer.SIMULATOR),
+    PID_GAINS("pid-gains", LogConsumer.LDRPID, scope = LogScope.ON_THE_CAR, oneScale = true);
 
     val label: String
         get() = when (this) {
             OPEN_LOOP_AFR -> "${CalibrationStepId.OPEN_LOOP.label} (Zeitronix)"
             SIMULATOR -> "Simulate"
+            PID_GAINS -> "PID gains"
             else -> requireNotNull(step()).label
         }
 
@@ -286,7 +288,7 @@ enum class LogTool(
 
     /** The calibration step where this tool lives, or null when it lives in Simulate. */
     fun step(): CalibrationStepId? = when (this) {
-        LDRPID -> CalibrationStepId.BOOST_CONTROL
+        LDRPID, PID_GAINS -> CalibrationStepId.BOOST_CONTROL
         OPTIMIZER -> CalibrationStepId.SIGNAL_CHAIN
         VE_MODEL -> CalibrationStepId.VE_MODEL
         FUEL_TRIM -> CalibrationStepId.FUEL_TRIM
@@ -306,6 +308,7 @@ enum class LogTool(
     /** The view inside [step] that this tool opens on, when the step holds more than one. */
     fun stepView(): String? = when (this) {
         KFZW -> "Knock"
+        PID_GAINS -> label
         else -> null
     }
 }
@@ -333,7 +336,9 @@ fun resolveToolLogs(
     val scope = tool.scope(car.family)
 
     val kinds = tool.kinds(car.family)
-    val default = logLibrary.defaultRevision(car)?.number
+    val openRevision = logLibrary.defaultRevision(car)?.number
+    val reference = logLibrary.onTheCar(car)?.number ?: openRevision
+    val default = if (scope == LogScope.ON_THE_CAR) reference else openRevision
     val choice = logLibrary.getChoice(car.id, tool.key)?.takeIf { it.defaultRevision == default }
     val listing = logLibrary.listCarCached(car)
     val all = listing.byRevision.mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
@@ -343,7 +348,7 @@ fun resolveToolLogs(
 
     val autoExclusionReasons = LinkedHashMap<Int, ExclusionReason>()
     val defaultRevisions: Set<Int> = when (scope) {
-        LogScope.THIS_REVISION -> setOfNotNull(default)
+        LogScope.THIS_REVISION, LogScope.ON_THE_CAR -> setOfNotNull(default)
         LogScope.EVERY_REVISION -> sameEcuByRev.keys
         LogScope.AGREEING_REVISIONS -> {
             if (!snapshot.ready) {
@@ -428,7 +433,6 @@ fun resolveToolLogs(
     val missingChannelCounts = missingCountMap.entries.map { it.key to it.value }
 
     val otherEcu = default?.let { all[it] }.orEmpty().filter { LogVerdicts.otherEcu(car, it.facts) }
-    val reference = logLibrary.onTheCar(car)?.number ?: default
     val waiting = scope == LogScope.AGREEING_REVISIONS && !snapshot.ready ||
         scope == LogScope.SINCE_FUEL_CHANGE && (!snapshot.ready || snapshot.definitionsPending)
     val withLogs = sameEcuByRev.filter { (rev, list) -> rev != RevisionLogStore.UNASSIGNED_REVISION && list.isNotEmpty() }.keys
@@ -1035,7 +1039,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                 if (logs.customised) {
                     TqQuietLink(
                         text = when (logs.scope) {
-                            LogScope.THIS_REVISION -> "Use ${logs.defaultRevision?.let(::revLabel) ?: "this car"}'s logs"
+                            LogScope.THIS_REVISION, LogScope.ON_THE_CAR -> "Use ${logs.defaultRevision?.let(::revLabel) ?: "this car"}'s logs"
                             LogScope.EVERY_REVISION -> "Use every log"
                             LogScope.AGREEING_REVISIONS, LogScope.SINCE_FUEL_CHANGE -> "Use the default logs"
                         },

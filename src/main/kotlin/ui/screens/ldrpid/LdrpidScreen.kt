@@ -99,11 +99,12 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
             LaunchedEffect(gains, state.fixedDuty, state.loggedRevisions) {
                 gains.onRunContext(state.fixedDuty, state.loggedRevisions)
             }
-            LaunchedEffect(gains, toolLogs?.signature, toolLogs?.logs) {
+            val pidLogs = rememberToolLogs(LogTool.PID_GAINS)
+            LaunchedEffect(gains, pidLogs?.selection) {
                 gains.onToolLogsChanged(
-                    toolLogs?.signature, toolLogs?.files.orEmpty(), toolLogs?.label,
-                    toolLogs != null && toolLogs.logs.isNotEmpty(),
-                    logsByRevision = toolLogs?.logs.orEmpty().associate { it.file to it.revision }
+                    pidLogs?.selection, pidLogs?.files.orEmpty(), pidLogs?.label,
+                    pidLogs != null && pidLogs.logs.isNotEmpty(),
+                    logsByRevision = pidLogs?.logs.orEmpty().associate { it.file to it.revision }
                 )
             }
             LaunchedEffect(gainsState.writeOutcome) {
