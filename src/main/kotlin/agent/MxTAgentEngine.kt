@@ -62,7 +62,7 @@ class MxTAgentEngine(
     internal val store: ProjectStore by lazy { ProjectStore(storeRoot) }
     internal val activeCarIdFlow = MutableStateFlow<String?>(null)
     internal val openBinFlow = MutableStateFlow(File(""))
-    private val draftProjectsLazy = lazy { StoreBackedDraftProjects(store, activeCarIdFlow) }
+    private val draftProjectsLazy = lazy { StoreBackedDraftProjects(store, activeCarIdFlow, ::useDefinition) }
     internal val draftProjects: StoreBackedDraftProjects by draftProjectsLazy
     private val draftServiceLazy = lazy { DraftService(draftProjects, openBinFlow) }
     internal val draftService: DraftService by draftServiceLazy
@@ -158,6 +158,19 @@ class MxTAgentEngine(
     /** Cached calibrated 50 Hz plant model (invalidated when base BIN, switch, or logs change). */
     internal var cachedPlant: EnginePlantModel? = null
     internal var cachedPlantKey: String? = null
+
+    /** As the app does for a draft: puts [definitionId] in use on car [carId], with its map assignments. */
+    private fun useDefinition(carId: String, definitionId: String?) {
+        store.updateCar(carId) { car ->
+            val entry = car.effectiveLibrary().firstOrNull { it.id == definitionId }
+                ?.takeIf { it.definitions.normalized() != car.definitions.normalized() }
+                ?: return@updateCar car
+            car.copy(
+                definitions = entry.definitions,
+                setup = car.setup.copy(maps = entry.maps, kfzwSwitchMaps = entry.kfzwSwitchMaps),
+            )
+        }
+    }
 
     // ── Public Tool Entrypoint (Dispatched by both MCP & CLI) ─────────────
 
