@@ -3,7 +3,6 @@ package ui.components
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,13 +34,7 @@ internal fun OriginalAndCalculated(
 ) = TwoTables(
     "$name (Original)", original, "$tag-original", "$name (Calculated, Editable)", calculated, modifier,
     action = {
-        if (edits != null) {
-            TypedCellActions(edits.count, tag, onReset)
-        } else if (onReset != null) {
-            TextButton(onReset, Modifier.fillMaxHeight().testTag("$tag-reset"), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text("Reset")
-            }
-        }
+        if (edits != null || onReset != null) TypedCellActions(edits?.count ?: 0, tag, onReset)
     }
 ) {
     MapTable(
