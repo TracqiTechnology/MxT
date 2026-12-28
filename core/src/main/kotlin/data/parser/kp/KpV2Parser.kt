@@ -5,6 +5,7 @@ import data.parser.winols.WinOlsScale
 import data.parser.xdf.TableDefinition
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.Charset
 import kotlin.math.abs
 
 /** Counted v2 `intern` stream (outer format 0x124/0x149).
@@ -13,6 +14,8 @@ import kotlin.math.abs
  * This reader is independent of xdfkit and does not use its implementation.
  */
 object KpV2Parser {
+    private val KP_CHARSET: Charset = Charset.forName("ISO-8859-15")
+
     private data class Value(val description: String, val unit: String, val factor: Double, val offset: Double) {
         /** With the factor Bosch gave [map] (an axis when none is named), not WinOLS's first six decimals of it. */
         fun exact(map: String = ""): Value = copy(factor = WinOlsScale.exact(map, factor))
@@ -36,7 +39,7 @@ object KpV2Parser {
             val count = int()
             require(count in 0..65536) { "Invalid KP string length" }
             if (count == 0) return ""
-            val text = take(count).toString(Charsets.ISO_8859_1)
+            val text = take(count).toString(KP_CHARSET)
             require(take(1)[0] == 0.toByte()) { "Unterminated KP string" }
             return text
         }
@@ -45,14 +48,15 @@ object KpV2Parser {
             val value = value()
             val source = int(); val address = int(); val type = int(); val width = int()
             int() // display base
-            val mirror = int(); require(mirror in 0..1)
-            take(9)
-            val reciprocal = flag(); int() // precision
+            val mirrored = flag(); val reciprocal = flag(); take(2) // 292/329 4-byte flag word: Backwards, Reciprocal, FlagPad
+            take(9) // BackwardsPad
+            flag() // ReciprocalPad (0)
+            int() // precision
             val signed = flag()
             val length = int(); require(length in 0..400000 && length % 4 == 0)
             take(length) // free-editable values; not promoted to writable axes
             int(); int() // header length before the data address, signature byte
-            return Axis(value, source, address, type, width, mirror == 1, reciprocal, signed)
+            return Axis(value, source, address, type, width, mirrored, reciprocal, signed)
         }
     }
 
@@ -107,10 +111,11 @@ object KpV2Parser {
             r.take(9 + 48) // ID state and raw display ranges
             val reciprocal = r.flag(); val signed = r.flag(); r.flag(); r.flag()
             val cols = r.int(); val rows = r.int()
-            require(cols in 1..8192 && rows in 1..8192)
+            require(cols in 0..8192 && rows in 0..8192)
             r.take(12) // cursor and precision
             val value = r.value().exact(name)
             val address = r.int(); val end = r.int(); val imageSize = r.int()
+            require((cols > 0 && rows > 0) || end == address) { "Zero-dimension KP stub has nonzero byte span" }
             r.take(28) // image padding, secondary address and image metadata
             val x = r.axis().let { it.copy(value = it.value.exact()) }; val y = r.axis().let { it.copy(value = it.value.exact()) }
             r.take(6)
