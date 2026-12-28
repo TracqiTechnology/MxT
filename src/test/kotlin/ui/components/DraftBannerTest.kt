@@ -444,7 +444,7 @@ class DraftBannerTest {
         }
     }
 
-    fun ComposeUiTest.capture(name: String) {
+    private fun ComposeUiTest.capture(name: String) {
         val folder = System.getenv("MXT_SCREENSHOT_DIR")?.let(::File) ?: return
         folder.mkdirs()
         onAllNodes(isRoot()).fetchSemanticsNodes().indices.forEach { index ->
@@ -502,8 +502,8 @@ class DraftBannerTest {
         val longXdf = File(root, "8D0907551M-20170411-16bit-kfzw-extra-long-definition-name.xdf").apply {
             File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(this, overwrite = true)
         }
-        fun variant(name: String, change: (ByteArray) -> Unit) = File(root, "$name.bin").apply {
-            writeBytes(stockMe7.readBytes().also(change))
+        val variant: (String, (ByteArray) -> Unit) -> File = { name, change ->
+            File(root, "$name.bin").apply { writeBytes(stockMe7.readBytes().also(change)) }
         }
         val variants = listOf(
             "checksums OK" to variant("ok") {},
@@ -534,7 +534,7 @@ class DraftBannerTest {
                     }
                     awaitTag("draft-checksum-status")
                     assertTrue(onAllNodesWithTagExists("draft-discard"))
-                    fun check(step: String) {
+                    val check = { step: String ->
                         val state = "$kind, $step, dark=$dark"
                         assertBarFits(state, 867, definitionAtLeast = 120f, openBarTags)
                         val definition = onNodeWithTag("draft-context-def").fetchSemanticsNode().boundsInRoot
@@ -633,7 +633,7 @@ class DraftBannerTest {
             },
         )
 
-        fun check(state: String, required: List<String>, textFitExceptions: Set<String> = emptySet()) {
+        val check = { state: String, required: List<String>, textFitExceptions: Set<String> ->
             for (dark in listOf(true, false)) {
                 runDesktopComposeUiTest(width = 867, height = 180) {
                     setContent {
@@ -671,6 +671,7 @@ class DraftBannerTest {
             check(
                 kind,
                 if (kind == "bad-checksums") draftControls + "draft-checksum-fix" else draftControls,
+                emptySet(),
             )
             if (kind == "signed") {
                 fixture.drafts.finish(DraftCar(opened.car.id, fixture.store.carDir(opened.car.id)), "First tune")
@@ -678,7 +679,7 @@ class DraftBannerTest {
                     "finished",
                     listOf("draft-bar-state", "draft-context-bin", "draft-context-def", "draft-mark-flashed", "draft-create"),
                     // The finished revision bar still clips its name and Create draft at 150%.
-                    textFitExceptions = setOf("draft-context-bin", "draft-create"),
+                    setOf("draft-context-bin", "draft-create"),
                 )
             }
         }
