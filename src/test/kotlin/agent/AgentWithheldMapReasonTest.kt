@@ -261,4 +261,15 @@ class AgentWithheldMapReasonTest {
             assertEquals("Error [IllegalArgumentException]: $NLLM_WITHHELD", cli("map", "NLLM"))
         }
     }
+
+    @Test
+    fun `a withheld map is not answered with a map whose description names it in parentheses`(@TempDir dir: File) {
+        MxTAgentEngine(storeRoot = File(dir, "store")).use { engine ->
+            engine.load(nllmCsv(dir, "IDLEOFS" to "Offset added to desired idle speed (NLLM)"))
+
+            assertRefused(NLLM_WITHHELD, engine.inspect("get", "NLLM"))
+            assertRefused(NLLM_WITHHELD, engine.write("NLLM"))
+            assertRefused(NLLM_WITHHELD, engine.exportCsv(dir, "NLLM"))
+        }
+    }
 }
