@@ -25,6 +25,7 @@ import domain.port.BinWriteOutcome
 import domain.port.DualInjectionSettings
 import domain.port.PrimaryFuelingSettings
 import domain.session.CarSession
+import domain.session.changesStoredCells
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -265,6 +266,33 @@ class DualInjectionViewModel(
     /** A tick counts as a pick: a log read later does not move the switch under it. */
     fun setAllPortMapSwitches(all: Boolean) {
         _uiState.update { it.copy(port = it.port.copy(allSwitches = all, userPickedSwitch = true)) }
+    }
+
+    /** Use the proposed batch's stored values so a successful readback clears an unchanged action. */
+    fun portInjectorHasChanges(state: DualInjectionUiState): Boolean {
+        val port = state.port
+        val result = port.result ?: return false
+        return changesStoredTables(DualInjectionHelpers.resolveInjectorWriteBatch(
+            port.catalog, port.pfiMap, port.selectedSwitch, port.allSwitches, result,
+        ))
+    }
+
+    fun directInjectorHasChanges(state: DualInjectionUiState): Boolean {
+        val direct = state.direct
+        val result = direct.result ?: return false
+        return changesStoredTables(DualInjectionHelpers.resolveInjectorWriteBatch(
+            direct.catalog, direct.gdiMap, direct.selectedSwitch, direct.allSwitches, result,
+        ))
+    }
+
+    fun pfiShareHasChanges(state: DualInjectionUiState): Boolean =
+        changesStoredTables(DualInjectionHelpers.resolvePfiShareWriteBatch(state.split))
+
+    private fun changesStoredTables(writes: List<Pair<TableDefinition, Map3d>>): Boolean {
+        val current = session.calibration.state.value.tables.toMap()
+        return writes.any { (def, proposed) ->
+            current[def]?.let { changesStoredCells(session.binWriter, def, it, proposed) } == true
+        }
     }
 
     fun writePortInjector(asked: WriteTarget = session.binWriter.resolveWriteTarget()): BinWriteOutcome {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,6 +31,11 @@ import androidx.compose.ui.unit.dp
 import data.project.draft.Draft
 import data.model.EcuPlatform
 import di.ProvideCarScope
+import domain.session.CarFlow
+import domain.session.CarFlowClosing
+import replay.FakeFileChooser
+import ui.navigation.LocalCarFlow
+import support.RealWiringTestBase.Companion.ME7_BIN
 import data.project.CarContext
 import support.GatedDispatchers
 import support.TestCarFixture
@@ -62,6 +68,137 @@ class WriteBandTest {
             createdAt = Instant.EPOCH,
         ),
     )
+
+    @Test
+    fun `an idle band keeps its reason and has no write button`() = runDesktopComposeUiTest(width = 1100, height = 200) {
+        setContent {
+            MxTTheme {
+                WriteBand(
+                    "MLHFM", "MLHFM", draftTarget(), {},
+                    enabled = false, reason = "No logs yet", idle = true,
+                )
+            }
+        }
+        onNodeWithText("No logs yet").assertExists()
+        onNode(hasText("Write MLHFM to Rev. 327") and hasClickAction()).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a pending band shows no Write Finish or Import even with a closing action`() {
+        TestCarFixture().use { fixture ->
+            val bin = File(ME7_BIN).copyTo(File(fixture.root, "pending-source.bin"))
+            val draft = requireNotNull(fixture.openCar(bin = bin, openDraft = true).draft)
+            var waiting by mutableStateOf(true)
+            var closing: CarFlowClosing by mutableStateOf(CarFlowClosing.Finish(draft.number))
+            runDesktopComposeUiTest(width = 1100, height = 200) {
+                setContent {
+                    fixture.ProvideKoin {
+                        MxTTheme {
+                            CompositionLocalProvider(LocalCarFlow provides CarFlow(closing = closing)) {
+                                WriteBand(
+                                    "Fuel Trim", "rk_w", WriteTarget.ToDraft(draft), {},
+                                    enabled = false,
+                                    reason = "Waiting for the BIN to re-read".takeIf { waiting },
+                                    pending = waiting,
+                                )
+                            }
+                        }
+                    }
+                }
+                val write = onNode(hasText("Write rk_w", substring = true) and hasClickAction())
+                val finish = onNode(hasText("Finish Rev. 1") and hasClickAction())
+                val import = onNode(hasText("Import logs into Rev. 1…") and hasClickAction())
+                onNodeWithText("Waiting for the BIN to re-read").assertExists()
+                write.assertDoesNotExist()
+                finish.assertDoesNotExist()
+
+                runOnIdle { closing = CarFlowClosing.ImportLogs(1) }
+                write.assertDoesNotExist()
+                import.assertDoesNotExist()
+
+                runOnIdle { waiting = false }
+                import.assertIsEnabled()
+                runOnIdle { closing = CarFlowClosing.Finish(1) }
+                finish.assertIsEnabled()
+            }
+        }
+    }
+
+    @Test
+    fun `own result and always present write take precedence over Finish`() {
+        TestCarFixture().use { fixture ->
+            val bin = File(ME7_BIN).copyTo(File(fixture.root, "finish-source.bin"))
+            val car = fixture.openCar(bin = bin, openDraft = true)
+            val draft = requireNotNull(car.draft)
+            var enabled by mutableStateOf(true)
+            var alwaysWrite by mutableStateOf(false)
+            var writes = 0
+            runDesktopComposeUiTest(width = 1100, height = 680) {
+                setContent {
+                    fixture.ProvideKoin {
+                        MxTTheme {
+                            CompositionLocalProvider(LocalCarFlow provides CarFlow(
+                                closing = CarFlowClosing.Finish(draft.number),
+                            )) {
+                                WriteBand("Fueling", "KRKTE", WriteTarget.ToDraft(draft), { writes++ },
+                                    enabled = enabled, alwaysWrite = alwaysWrite)
+                            }
+                        }
+                    }
+                }
+
+                val write = onNode(hasText("Write KRKTE to Rev. 1") and hasClickAction())
+                val finish = onNode(hasText("Finish Rev. 1") and hasClickAction())
+                write.assertIsEnabled().performClick()
+                assertEquals(1, writes)
+                finish.assertDoesNotExist()
+
+                runOnIdle {
+                    enabled = false
+                    alwaysWrite = true
+                }
+                write.assertIsNotEnabled()
+                finish.assertDoesNotExist()
+
+                runOnIdle { alwaysWrite = false }
+                write.assertDoesNotExist()
+                finish.assertIsEnabled().performClick()
+                onNodeWithTag("draft-finish-name").assertExists()
+                assertEquals(1, writes)
+            }
+        }
+    }
+
+    @Test
+    fun `closing Import files logs on the finished revision from a read only band`() {
+        TestCarFixture().use { fixture ->
+            val bin = File(ME7_BIN).copyTo(File(fixture.root, "import-source.bin"))
+            val opened = fixture.openCar(bin = bin)
+            val log = File("example/me7/logs/me7/log_typical_20201016_211141.csv")
+                .copyTo(File(fixture.root, "drive.csv"))
+            val picker = FakeFileChooser().apply { queueOpenMultiple(listOf(log)) }
+            runDesktopComposeUiTest(width = 1100, height = 200) {
+                setContent {
+                    fixture.ProvideKoin {
+                        MxTTheme {
+                            CompositionLocalProvider(
+                                LocalCarFlow provides CarFlow(closing = CarFlowClosing.ImportLogs(0)),
+                                LocalFileChooser provides picker,
+                            ) {
+                                WriteBand("Fueling", "KRKTE", WriteTarget.Refused("No draft"),
+                                    { error("The calibration write must not run") }, enabled = false)
+                            }
+                        }
+                    }
+                }
+
+                onNode(hasText("Write KRKTE") and hasClickAction()).assertDoesNotExist()
+                onNode(hasText("Import logs into Rev. 0…") and hasClickAction()).assertIsEnabled().performClick()
+                waitUntil(timeoutMillis = 10_000) { fixture.logLibrary.count(opened.car.id, 0) == 1 }
+                assertEquals(listOf("Import logs into Rev. 0"), picker.openTitles)
+            }
+        }
+    }
 
     @Test
     fun `finished revision offers import while the BIN is read only`() = runDesktopComposeUiTest(width = 1100, height = 200) {

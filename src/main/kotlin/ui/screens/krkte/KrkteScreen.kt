@@ -122,6 +122,7 @@ private fun TqKrkteScreen(
         state.usesFgat0 -> "Motronic uses FGAT0; scale injector flow on Injector Scaling."
         !state.binLoaded -> "Load a BIN file to write."
         !state.krkteMapConfigured -> "${state.activeLabel} is not in this definition"
+        !state.canWrite -> "Enter positive values for the injector calculation."
         else -> null
     }
 
@@ -132,7 +133,8 @@ private fun TqKrkteScreen(
                 what = state.activeLabel,
                 target = writeTarget,
                 onWrite = { vm.requestSingleWrite(writeTarget) },
-                enabled = state.canWrite,
+                enabled = vm.hasChangeToWrite(state),
+                writeRefused = !state.usesFgat0 && !state.canWrite,
                 values = bandValues,
                 reason = bandReason,
                 status = writeStatus,

@@ -209,6 +209,20 @@ class VeModelViewModelTest {
         assertTrue(offered.zAxis[0].contentEquals(state().kfurlCalculated!!.zAxis[0]))
     }
 
+    @Test
+    fun `KFURL seven tenths of a count above the file has nothing to write`(@TempDir tmp: File) =
+        model(tmp, encodeWrites = true) {
+            vm.editKfurl(kfurlWithCountOffset(0.7))
+            assertFalse(state().writeBatch.any { it.first == "KFURL" })
+        }
+
+    @Test
+    fun `KFURL three tenths of a count below the file offers the lower stored count`(@TempDir tmp: File) =
+        model(tmp, encodeWrites = true) {
+            vm.editKfurl(kfurlWithCountOffset(-0.3))
+            assertTrue(state().writeBatch.any { it.first == "KFURL" })
+        }
+
     /** The fake's file does not change on a write, as the logs do not: offering the same maps again would repeat it. */
     @Test
     fun `maps written from these logs are not offered again`(@TempDir tmp: File) = model(tmp) {
@@ -370,6 +384,14 @@ class VeModelViewModelTest {
             return vm.uiState.value
         }
 
+        /** The 551M KFURL counts store 0.3/65536 %/hPa, truncated by the writer. */
+        fun kfurlWithCountOffset(counts: Double): Map3d {
+            val kfurl = tables.single { it.first.tableName == "KFURL" }.second
+            val z = Array(kfurl.zAxis.size) { kfurl.zAxis[it].copyOf() }
+            z[0][4] += counts * (0.3 / 65536)
+            return Map3d(kfurl.xAxis, kfurl.yAxis, z)
+        }
+
         /** Opens [file] holding [newTables], with the car's setup naming the same maps in them. */
         fun open(newTables: List<Table>, file: File) {
             calibration.state.value.binFile!!.copyTo(file)
@@ -398,6 +420,7 @@ class VeModelViewModelTest {
         engineKfprg: Double = 70.0,
         bothKfurl: Boolean = false,
         pull: Map<Header, List<Double>> = pull({ engineKfprg }),
+        encodeWrites: Boolean = false,
         test: Model.() -> Unit
     ) {
         val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(tmp, "A.bin"))
@@ -420,11 +443,14 @@ class VeModelViewModelTest {
             }
         }
         val dispatcher = StandardTestDispatcher()
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("s4", 1, 0, bin, Instant.EPOCH))).apply {
+            if (encodeWrites) storedValueResolver = BinWriter::storedValue
+        }
         val koinApp = MxTKoin.createApplication(
             listOf(
                 fakeMxTModule(
                     TestDispatcherProvider(dispatcher), calibration,
-                    FakeBinWriteGateway(WriteTarget.ToDraft(Draft("s4", 1, 0, bin, Instant.EPOCH))),
+                    writer,
                     FakeCarSettingsRepository(),
                     logsFactory = { logs }
                 )

@@ -14,14 +14,15 @@ import domain.model.fueltrim.FuelTrimResult
 import domain.model.fueltrim.FuelTrimSettings
 import domain.model.fueltrim.RkwTableMetadata
 import domain.model.fueltrim.RkwTableWithData
-import domain.model.range.RangeQuantity
-import domain.model.range.RangeResample
-import domain.model.sharedaxis.PastTop
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.port.FuelTrimLogOutcome
 import domain.session.CarSession
+import domain.session.FuelTrimBase
+import domain.session.analyzeFuelTrimData
+import domain.session.correctedFuelTrimZ
+import domain.session.carryFuelTrimOntoDraftAxes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -112,10 +113,6 @@ data class FuelTrimUiState(
  * Pure domain-to-UI mapper functions for [FuelTrimViewModel].
  */
 object FuelTrimUiMapper {
-
-    fun sameShape(a: Map3d, b: Map3d): Boolean =
-        a.xAxis.contentEquals(b.xAxis) && a.yAxis.contentEquals(b.yAxis) &&
-            a.zAxis.size == b.zAxis.size && a.zAxis.indices.all { a.zAxis[it].size == b.zAxis[it].size }
 
     fun mapSwitchWarning(
         mapList: List<Pair<TableDefinition, Map3d>>,
@@ -354,7 +351,7 @@ class FuelTrimViewModel(
                 when (val outcome = session.logs.loadFuelTrimFiles(files)) {
                     is FuelTrimLogOutcome.Loaded -> {
                         val diagResult = withContext(session.dispatchers.default) {
-                            analyzeLoadedData(outcome.mergedData, settingsSnapshot)
+                            analyzeFuelTrimData(outcome.mergedData, settingsSnapshot, _uiState.value.inputRkw)
                         }
                         ensureActive()
                         val analyzed = diagResult.toFuelTrimResult()
@@ -526,7 +523,7 @@ class FuelTrimViewModel(
             rebuildDerivedState()
             return
         }
-        val diagResult = analyzeLoadedData(data, updated)
+        val diagResult = analyzeFuelTrimData(data, updated, _uiState.value.inputRkw)
         val wotExcluded = FuelTrimUiMapper.wotExcludedCount(diagResult)
         lastWotExcludedCount = wotExcluded
         _uiState.update { state ->
@@ -636,9 +633,9 @@ class FuelTrimViewModel(
                             skipped.add(table.label)
                             continue
                         }
-                        val carried = onDraftAxes(table.definition, baseMap, drafted[table.definition])
+                        val carried = carryFuelTrimOntoDraftAxes(table.definition, baseMap, drafted[table.definition])
                             ?: error(cannotBeCarried(sourceLabel))
-                        val z = correctedZ(carried, diag, kept)
+                        val z = correctedFuelTrimZ(carried, diag, kept)
                         prepared.add(table to Map3d(emptyArray(), emptyArray(), z))
                     } catch (e: Exception) {
                         failures.add("${table.label}: ${e.message ?: e.javaClass.simpleName}")
@@ -725,26 +722,6 @@ class FuelTrimViewModel(
             .map { RkwTarget(it.tableDefinition, it.metadata.displayLabel) }
     }
 
-    /**
-     * [base], a table of the logged revision, read at the breakpoints [draft] has it on, with Range's resampling and
-     * rounding. Null when the two cannot be matched: another number of breakpoints, or axes that cannot be read.
-     */
-    private fun onDraftAxes(definition: TableDefinition, base: Map3d, draft: Map3d?): Map3d? {
-        if (draft == null || FuelTrimUiMapper.sameShape(base, draft)) return base
-        val sameCounts = base.xAxis.size == draft.xAxis.size && base.yAxis.size == draft.yAxis.size &&
-            base.zAxis.map { it.size } == draft.zAxis.map { it.size }
-        if (!sameCounts) return null
-        return runCatching {
-            RangeResample.onto(
-                z = definition.zAxis,
-                original = base,
-                newX = draft.xAxis.takeUnless { it.contentEquals(base.xAxis) },
-                newY = draft.yAxis.takeUnless { it.contentEquals(base.yAxis) },
-                pastTop = PastTop.of(x = RangeQuantity.LOAD, y = RangeQuantity.RPM, ignition = false),
-            )
-        }.getOrNull()
-    }
-
     private fun cannotBeCarried(baseLabel: String?) =
         "The draft's rk_w axes differ from $baseLabel's, so a correction cannot be carried across."
 
@@ -758,7 +735,7 @@ class FuelTrimViewModel(
         ) {
             return state
         }
-        val again = analyzeLoadedData(data, state.settings, rkw)
+        val again = analyzeFuelTrimData(data, state.settings, rkw)
         lastWotExcludedCount = FuelTrimUiMapper.wotExcludedCount(again)
         return state.copy(
             diagnosticResult = again,
@@ -768,37 +745,6 @@ class FuelTrimViewModel(
             selectedCell = null,
             analysisVersion = state.analysisVersion + 1,
             logStatus = FuelTrimUiMapper.analysisStatus("Reanalyzed on the new rk_w axes", again, state.settings),
-        )
-    }
-
-    /** [base] with the correction, kept cells left as they were: what is shown and what is written. */
-    private fun correctedZ(
-        base: Map3d,
-        diag: FuelTrimDiagnosticResult?,
-        kept: Set<FuelTrimCell>
-    ): Array<Array<Double>> {
-        val corrected = if (diag == null) base else {
-            FuelTrimBulkApply.applyCorrections(base, diag.corrections, diag.rpmBins, diag.loadBins)
-        }
-        return Array(base.zAxis.size) { r ->
-            Array(base.zAxis[r].size) { c -> if ((r to c) in kept) base.zAxis[r][c] else corrected.zAxis[r][c] }
-        }
-    }
-
-    private fun analyzeLoadedData(
-        logData: Map<Med17LogFileContract.Header, List<Double>>,
-        settings: FuelTrimSettings,
-        inputRkw: Map3d? = _uiState.value.inputRkw
-    ): FuelTrimDiagnosticResult {
-        val rpmBins = inputRkw?.yAxis?.map { it }?.toDoubleArray()
-            ?: FuelTrimAnalyzer.DEFAULT_RPM_BINS
-        val loadBins = inputRkw?.xAxis?.map { it }?.toDoubleArray()
-            ?: FuelTrimAnalyzer.DEFAULT_LOAD_BINS
-        return FuelTrimAnalyzer.analyzeMed17TrimsWithDiagnostics(
-            logData = logData,
-            rpmBins = rpmBins,
-            loadBins = loadBins,
-            settings = settings
         )
     }
 
@@ -922,7 +868,7 @@ class FuelTrimViewModel(
             // Each table of the logged revision on the axes the draft has it on: what the correction applies to.
             val drafted = cal.tables.toMap()
             val carried = definitions.mapNotNull { def ->
-                onBase[def]?.let { onDraftAxes(def, it, drafted[def]) }?.let { def to it }
+                onBase[def]?.let { carryFuelTrimOntoDraftAxes(def, it, drafted[def]) }?.let { def to it }
             }.toMap()
             val unmatched = (listOfNotNull(shownDef) + writable).any { it in onBase && it !in carried }
             val baseProblem = when {
@@ -933,7 +879,7 @@ class FuelTrimViewModel(
                 else -> null
             }
             val gridParent = if (baseProblem == null) shownDef?.let { carried[it] } else null
-            val proposedZ = gridParent?.let { correctedZ(it, state.diagnosticResult, state.keptCells) }
+            val proposedZ = gridParent?.let { correctedFuelTrimZ(it, state.diagnosticResult, state.keptCells) }
             val gridData = if (gridParent == null || proposedZ == null) null else {
                 FuelTrimGridData(
                     rpm = gridParent.yAxis,
@@ -1010,7 +956,7 @@ class FuelTrimViewModel(
         cachedDraftDiffKey = key
         cachedDraftDiff = definitions.any { def ->
             val base = onBase[def] ?: return@any true
-            val z = correctedZ(base, state.diagnosticResult, state.keptCells)
+            val z = correctedFuelTrimZ(base, state.diagnosticResult, state.keptCells)
             session.binWriter.changedCellCount(draftBin, def, Map3d(emptyArray(), emptyArray(), z))
                 .getOrNull() != 0
         }

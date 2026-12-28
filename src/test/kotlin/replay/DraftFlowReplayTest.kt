@@ -533,8 +533,8 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             },
             assertViewOnly = {
                 waitUntil(timeoutMillis = WAIT_MS) { hasTextOnScreen("Create draft from Rev. 1") }
-                // no logs are loaded after the restart, so the write button is disabled
-                onNode(writeButtonMatcher("cl-write-band")).assertIsNotEnabled()
+                // No logs are loaded after restart, so there is no write proposal.
+                onNode(writeButtonMatcher("cl-write-band")).assertDoesNotExist()
             },
         )
     }

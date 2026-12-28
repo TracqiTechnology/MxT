@@ -207,7 +207,9 @@ object LdrpidW4Interactions {
             .fetchSemanticsNodes()
             .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
             .map { it.text }
-        return if ("Written successfully" in text) "Written" else text.firstOrNull { it.startsWith("Write failed") }
+        return if ("Written successfully" in text) "Written" else text.firstOrNull {
+            it.startsWith("Write failed") || it == LdrpidW4.NOTHING_TO_WRITE
+        }
     }
 
     /**
@@ -228,9 +230,10 @@ object LdrpidW4Interactions {
         }
     }
 
-    /** Presses the write button when no row can be written: the reason shows and nothing asks to confirm. */
+    /** With no writable row the reason is visible without a Write button or confirmation. */
     fun ComposeUiTest.refusedWrite(map: String): String {
-        pressWrite(map)
+        tickOnly(map)
+        onNode(writeButton).assertDoesNotExist()
         assertTrue(
             onAllNodes(hasText("Are you sure you want to write", substring = true)).fetchSemanticsNodes().isEmpty(),
             "Write $map asks to confirm although no row of these logs can be linearized"

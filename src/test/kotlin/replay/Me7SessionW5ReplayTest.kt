@@ -1,6 +1,5 @@
 package replay
 
-import androidx.compose.ui.test.assertIsNotEnabled
 import java.io.File
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
@@ -459,7 +458,7 @@ class Me7SessionW5ReplayTest {
     /** The 16-bit KFZW went into the file with KFMIOP: the page shows it, and nothing is left to do. */
     private fun ComposeUiTest.kfzw16Step(pair: BinPair, s: ReplaySession, written: ByteArray) {
         openKfzw(pair, true, written, "$pair after the write")
-        pageWriteButton().assertIsNotEnabled()
+        pageWriteButton().assertDoesNotExist()
         if (Me7SessionW5.hasHexView(pair)) {
             s.awaitShownMatchesDisk(listOf(s.shown(Me7SessionW5.HEX_VIEW).first))
             assertHexView("$pair after the write", s)

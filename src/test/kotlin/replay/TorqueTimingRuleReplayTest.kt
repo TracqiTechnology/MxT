@@ -2,7 +2,6 @@ package replay
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -116,7 +115,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             waitForIdle()
 
             // Nothing pending after visiting every pill
-            onNodeWithText("Write", substring = true).assertIsNotEnabled()
+            onNodeWithText("Write", substring = true).assertDoesNotExist()
 
             // Edit only KFZWOP cell (0,0) by -1.5 deg
             val cell = onNodeWithTag("kfzwop-calculated-cell-0-0")
@@ -185,7 +184,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
         runReplayUiTest {
             setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            onNodeWithText("Write", substring = true).assertIsNotEnabled()
+            onNodeWithText("Write", substring = true).assertDoesNotExist()
         }
     }
 

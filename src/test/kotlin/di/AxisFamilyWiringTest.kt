@@ -6,16 +6,30 @@ import data.project.CarDefinitions
 import data.project.CarSetup
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.kfmiop.Kfmiop
 import ecu.api.CalibrationStrategy
 import domain.model.range.RangeAxes
 import domain.model.range.RangeWritePlanner
+import domain.model.sharedaxis.AxisFamilies
 import domain.model.sharedaxis.AxisFamily
 import domain.model.sharedaxis.AxisMapSource
+import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
+import domain.session.CarFlowService
+import domain.session.CarSession
+import domain.session.FlowLog
+import domain.session.FlowLogSelection
+import domain.session.FlowLogs
+import domain.session.StepStatus
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.RANGE
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import support.TestCarFixture
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -169,6 +183,85 @@ class AxisFamilyWiringTest {
         assertEquals(betweenAfter + betweenAfter, written.after.values(0x400, 16))
         assertEquals(ignitionAfter + ignitionAfter, written.after.values(0x200, 16))
         written.assertOnlyChanged(0x200, 0x400)
+    }
+
+    @Test
+    fun `Range flow revisits an axis family change and proposes the ignition floor for its other definition`() {
+        val familyAddress = switchTables.first()
+        val stock = File(tmp, "range-stock.bin").apply {
+            writeBytes(bin(copies = false).apply {
+                val degrees = listOf(0, -2, -4, -6, -8, -10, -20, -24)
+                put(familyAddress, degrees + degrees) // half a degree per count; last two are -10° and -12°
+            })
+        }
+        val native = xdf("range-stock.xdf", table(stockName, 0x200))
+        val signedIgnition = table("Library ignition", familyAddress)
+            .replace("<XDFAXIS id=\"z\"><EMBEDDEDDATA mmedtypeflags=\"0x02\"",
+                "<XDFAXIS id=\"z\"><EMBEDDEDDATA mmedtypeflags=\"0x03\"")
+            .replace("<units>Grad KW</units><MATH equation=\"X\">",
+                "<units>Grad KW</units><MATH equation=\"0.5 * X\">")
+        val library = xdf("range-library.xdf", table(stockName, 0x200), signedIgnition)
+
+        TestCarFixture.unconfined(File(tmp, "range-store")).use { fixture ->
+            val opened = fixture.openCar(
+                family = EcuPlatform.MED17, bin = stock, xdf = native, openDraft = true,
+                setup = CarSetup(calibrationStrategy = CalibrationStrategy.OEM),
+            )
+            fixture.controller.addDefinition(opened.car.id, CarDefinitions(xdf = library.absolutePath))
+            val snapshot = fixture.awaitCalibrationState { state ->
+                state.tables.firstOrNull { it.first.tableName == stockName }?.first?.xAxis?.let { axis ->
+                    state.axisFamilies.on(axis).maps.any { it.definition.zAxis.address == familyAddress }
+                } == true
+            }
+            val calibration = FakeCalibrationRepository(snapshot.copy(axisFamilies = AxisFamilies.NONE))
+            val car = requireNotNull(fixture.openCar)
+            val (scope, live) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))
+            try {
+                val draftBin = requireNotNull(opened.draft).binFile
+                val before = draftBin.readBytes()
+                val prepared = AtomicReference<Map3d?>()
+                val writer = object : BinWriteGateway by live.binWriter {
+                    override fun checkBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
+                        live.binWriter.checkBatch(file, writes)
+                        writes.firstOrNull { it.first.zAxis.address == familyAddress }?.second?.let(prepared::set)
+                    }
+                }
+                val logs = FakeLogSessionRepository().apply {
+                    nextKfmiopEnvelope = Kfmiop.LoggedEnvelopeSummary(
+                        1, 100.0, 100.0, 2000.0, 0.0, null, null, null, null, false, false,
+                    )
+                }
+                CarSession(
+                    live.context, calibration, writer, live.settings, logs, live.sharedAxes, live.workspace,
+                    live.simulator, live.plotter, live.loggerGateway, live.exporter, live.dispatchers,
+                ).use { session ->
+                    val service = CarFlowService(
+                        session, fixture.controller, fixture.drafts, fixture.logLibrary,
+                        FlowLogSelection { _, tool ->
+                            FlowLogs(listOf(FlowLog("range-drive", 0, stock)).filter { tool == "range" })
+                        }, logs,
+                    )
+                    runBlocking {
+                        withTimeout(30_000) {
+                            service.start()
+                            val original = service.state.first { it.settled }
+                            val reads = logs.envelopeCalls
+                            calibration.updateState { it.copy(axisFamilies = snapshot.axisFamilies) }
+                            val rescanned = service.state.first { it.settled && it !== original }
+                            assertEquals(StepStatus.READY, rescanned.status(RANGE))
+                            assertTrue(logs.envelopeCalls > reads, "The family change must recompute the cached Range result")
+                        }
+                    }
+                    val proposed = assertNotNull(prepared.get(), "The batch must include the map in the library definition")
+                    assertEquals(100.0, proposed.xAxis.last())
+                    // Continuing -10° at 70% and -12° at 80% would give -16° at 100%; ignition stops at -13.5°.
+                    assertEquals(-13.5, proposed.zAxis.first().last())
+                    assertContentEquals(before, draftBin.readBytes())
+                }
+            } finally {
+                scope.close()
+            }
+        }
     }
 
     /** The DS1 tables come from the car's DS1 definition, whether the pages show them or not, and count once. */

@@ -5,7 +5,6 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -108,7 +107,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             writeInjectorBand("KRKATE_PFI")
             val afterPfiWrite = r1.readBytes()
             assertFalse(afterPfiWrite.contentEquals(stockBin.readBytes()), "PFI write must modify BIN")
-            writeInjectorBand("KRKATE_PFI")
+            onNodeWithText("Write KRKATE_PFI to Rev. 1").assertDoesNotExist()
             assertContentEquals(afterPfiWrite, r1.readBytes(), "A second port write must not scale the written value again")
 
             // Direct injector: the same
@@ -118,7 +117,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             writeInjectorBand("KRKATE_GDI")
             val afterGdiWrite = r1.readBytes()
             assertFalse(afterGdiWrite.contentEquals(afterPfiWrite), "DI write must modify BIN")
-            writeInjectorBand("KRKATE_GDI")
+            onNodeWithText("Write KRKATE_GDI to Rev. 1").assertDoesNotExist()
             assertContentEquals(afterGdiWrite, r1.readBytes(), "A second direct write must not scale the written value again")
         }
     }
@@ -268,10 +267,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             onNodeWithText("Yes").performClick()
             waitForIdle()
             val afterKrkte1 = r1.readBytes()
-            onNodeWithText("Write KRKTE to Rev. 1").performClick() // pinned band, nothing to scroll
-            waitForIdle()
-            onNodeWithText("Yes").performClick()
-            waitForIdle()
+            onNodeWithText("Write KRKTE to Rev. 1").assertDoesNotExist()
             assertContentEquals(afterKrkte1, r1.readBytes(), "Second identical KRKTE write must produce identical BIN bytes")
 
             // KFMIOP + KFMIRL write -> wait for re-parse -> the same write again, and KFMIRL alone -> identical bytes
@@ -292,9 +288,9 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
 
             // Read back, neither KFMIOP with KFMIRL nor KFMIRL alone holds anything to write: the file stays as it is.
             waitForIdle()
-            pageWriteButton().assertIsNotEnabled()
+            pageWriteButton().assertDoesNotExist()
             click("kfmiop-keep")
-            pageWriteButton().assertIsNotEnabled()
+            pageWriteButton().assertDoesNotExist()
             assertContentEquals(afterIrl1, r1.readBytes(), "nothing to write after the re-read")
 
             // The same target entered again asks for what the file already holds.
@@ -303,7 +299,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             waitForIdle()
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
-            pageWriteButton().assertIsNotEnabled()
+            pageWriteButton().assertDoesNotExist()
             assertContentEquals(afterIrl1, r1.readBytes(), "the same target again leaves the file as it is")
         }
     }
