@@ -98,7 +98,7 @@ class MapSensorAndLimitMapsScreenTest {
                 onNodeWithText("DSLGRAD · In Rev. 1").assertExists()
                 onNodeWithText("DSLOFS · In Rev. 1").assertExists()
                 onNodeWithText("Write DSLGRAD + DSLOFS to R1").assertDoesNotExist()
-                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).assertDoesNotExist()
 
                 // Pick 3.0 bar -> (3000 - 200) / (4.65 - 0.40) = 658.82 hPa/V, 200 - 658.8235 * 0.40 = -63.53 hPa
                 onNodeWithTag("map-preset-2").performClick()
@@ -186,17 +186,17 @@ class MapSensorAndLimitMapsScreenTest {
         assertEquals(null, vm.uiState.value.selectedPill)
         onNodeWithText("463.59").assertExists()
         onNodeWithText("5563.59").assertExists()
-        onNode(write).assertIsNotEnabled()
+        onNode(write).assertDoesNotExist()
     }
 
     /** A 5120 file opened with the setting off: turning it on changes how the file reads, not what is in it. */
     @Test
     fun `turning 5120 on over the file's own sensor offers nothing to write`(@TempDir tmp: File) =
         withSensorPage(tmp, transform = { it }, binName = "8D0907551M-0002 (stock MAP 5120).bin") {
-            onNode(write).assertIsNotEnabled()
+            onNode(write).assertDoesNotExist()
             onNodeWithTag("map-wizard-5120").performClick()
             waitForIdle()
-            onNode(write).assertIsNotEnabled()
+            onNode(write).assertDoesNotExist()
         }
 
     /** The V1/P1 and V2/P2 dots are read from the fields: a comma is the same number, so the same chart. */

@@ -272,6 +272,33 @@ class CarFlowServiceTest {
         }
     }
 
+    @Test
+    fun `the FKKVS view stays quiet with a stored change available and is done after the write`() = withCar { fixture ->
+        val car = assertNotNull(fixture.openCar)
+        val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))
+        try {
+            val (definition, file) = session.calibration.state.value.tables.first { it.first.tableName == "FKKVS" }
+            val values = Map3d(emptyArray(), emptyArray(), Array(file.zAxis.size) { row ->
+                Array(file.zAxis[row].size) { col -> file.zAxis[row][col] * 0.95 }
+            })
+            assertTrue(changesStoredCells(session.binWriter, definition, file, values))
+            val stop = FlowStop(INJECTORS, "FKKVS")
+            val probe = StepProbe(stop, { listOf(definition) }, prepare = {
+                StepProposal(emptyList()) { listOf(definition to values) }
+            })
+            val service = CarFlowService(
+                session, fixture.controller, fixture.drafts, fixture.logLibrary,
+                FlowLogSelection { _, _ -> FlowLogs(emptyList()) }, session.logs, listOf(probe),
+            )
+            service.start()
+            assertEquals(StepStatus.NONE, service.state.firstValue { it.settled }.stops[stop])
+            assertEquals(BinWriteOutcome.Success, session.binWriter.writeToDraft(definition, values))
+            assertEquals(StepStatus.DONE, service.state.firstValue { it.settled && it.stops[stop] == StepStatus.DONE }.stops[stop])
+        } finally {
+            scope.close()
+        }
+    }
+
     private fun withCar(block: (TestCarFixture) -> Unit) {
         TestCarFixture().use { fixture ->
             val source = File(ME7_BIN)

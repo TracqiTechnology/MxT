@@ -83,7 +83,8 @@ class CarFlowService(
     fun start() {
         val id = session.context.carId ?: return
         if (!started.compareAndSet(false, true)) return
-        session.scope.launch(session.dispatchers.default.limitedParallelism(1)) {
+        // collectLatest cancels and joins the previous scan before starting the next one.
+        session.scope.launch(session.dispatchers.default) {
             combine(scanTriggers(id)) { Unit }.collectLatest {
                 _state.value = CarFlow()
                 val car = projects.openCar.value?.takeIf { it.id == id } ?: return@collectLatest

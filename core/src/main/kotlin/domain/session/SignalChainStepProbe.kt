@@ -45,12 +45,8 @@ private fun prepareSignalChain(inputs: StepInputs): StepProposal? {
         if (SignalChain.build(analysis, module.platform, kfurlDefinedTwice = duplicateKfurl) !is SignalChain.Outcome.Ready) {
             return@StepProposal null
         }
-        val torque = inputs.map(KFMIOP)
-        val suggested = analysis.suggestedMaps.kfmiop?.suggested
-        // A simultaneous torque handoff needs the complete Torque & Timing follower batch.
-        if (torque != null && suggested != null && suggested != module.physics.normalizeKfmiop(torque.second, torque.first)) {
-            return@StepProposal null
-        }
+        // The KFMIOP handoff has its own follower batch in Torque & Timing. Only the VE and
+        // boost batches can supply a Signal Chain proposal here, even when a handoff is offered too.
         val current = inputs.tables.toMap()
         val proposals = ve?.calculate().orEmpty().filter { (definition, map) ->
             current[definition]?.let { changesStoredCells(session.binWriter, definition, it, map) } == true
