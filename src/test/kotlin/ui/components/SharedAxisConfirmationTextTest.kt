@@ -174,4 +174,17 @@ class SharedAxisConfirmationTextTest {
             assertTrue("does not resample the listed maps" in no, no)
         }
     }
+
+    @Test
+    fun `tables left as they are show also when no listed map shares the axis`() = runComposeUiTest {
+        setContent {
+            SharedAxisConfirmationText(
+                "Write KFZW?", emptyList(), listedMapsResampled = false,
+                leftAsIs = listOf("DS1: 4 tables left as they are"),
+            )
+        }
+        waitForIdle()
+
+        assertEquals("DS1: 4 tables left as they are", nodeText("shared-axis-left-as-is"))
+    }
 }

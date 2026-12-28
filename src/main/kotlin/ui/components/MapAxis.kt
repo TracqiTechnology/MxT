@@ -52,7 +52,14 @@ fun MapAxis(
     onDataChanged: ((Array<Array<Double>>) -> Unit)? = null,
     testTagPrefix: String = "axis",
     /** Breakpoints in these columns are ringed, as [MapTable] rings a cell. */
-    ringed: ((col: Int) -> Boolean)? = null
+    ringed: ((col: Int) -> Boolean)? = null,
+    /**
+     * Follows the open cell, at each change of its text: what is typed and not entered, with the data as
+     * [onDataChanged] would get it while the text makes a rising axis. Null when the text says what the cell holds,
+     * and when the cell closes, however it closes. Nothing is edited by it, and with it text that says what the cell
+     * holds is not entered either.
+     */
+    onTyping: ((UnenteredText<Array<Array<Double>>>?) -> Unit)? = null,
 ) {
     if (data.isEmpty() || data[0].isEmpty()) return
 
@@ -82,6 +89,7 @@ fun MapAxis(
     var editingRow by remember { mutableStateOf(-1) }
     var editingCol by remember { mutableStateOf(-1) }
     var editText by remember { mutableStateOf("") }
+    var didType by remember { mutableStateOf(false) }
     var editSelectsAll by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
     val axisFocusRequester = remember { FocusRequester() }
@@ -127,18 +135,29 @@ fun MapAxis(
         }
     }
 
+    /** [text] in the cell at [row], [col] as [onTyping] gets it. */
+    fun unentered(text: String, row: Int, col: Int): UnenteredText<Array<Array<Double>>>? {
+        val value = text.parseDecimalOrNull()
+        if (text == axisFormatter.format(data[row][col]) || value == data[row][col]) return null
+        val typed = value?.let { Array(rowCount) { r -> data[r].copyOf() }.apply { this[row][col] = value } }
+        return UnenteredText(typed?.takeIf { validateAxis(it) == null })
+    }
+
     fun commitEdit(advanceSelection: Boolean = false) {
         val committedRow = editingRow
         val committedCol = editingCol
         if (editingRow >= 0 && editingCol >= 0) {
-            val newVal = editText.parseDecimalOrNull()
-            if (newVal == null) {
-                validationError = "Axis values must be finite numbers"
-            } else {
-                val newData = Array(rowCount) { r -> Array(colCount) { c -> data[r][c] } }
-                newData[editingRow][editingCol] = newVal
-                validationError = validateAxis(newData)
-                if (validationError == null) notifyChanged(newData)
+            // The editor holds the value rounded to what the cell shows: left as it is, it is no edit.
+            if (didType && (onTyping == null || unentered(editText, editingRow, editingCol) != null)) {
+                val newVal = editText.parseDecimalOrNull()
+                if (newVal == null) {
+                    validationError = "Axis values must be finite numbers"
+                } else {
+                    val newData = Array(rowCount) { r -> Array(colCount) { c -> data[r][c] } }
+                    newData[editingRow][editingCol] = newVal
+                    validationError = validateAxis(newData)
+                    if (validationError == null) notifyChanged(newData)
+                }
             }
             editingRow = -1
             editingCol = -1
@@ -186,6 +205,7 @@ fun MapAxis(
         editingRow = row
         editingCol = col
         editText = axisFormatter.format(data[row][col])
+        didType = false
         editSelectsAll = selectAll
     }
 
@@ -336,11 +356,19 @@ fun MapAxis(
                             val selection = if (editSelectsAll) TextRange(0, editText.length) else TextRange.Zero
                             mutableStateOf(TextFieldValue(editText, selection))
                         }
+                        val typing by rememberUpdatedState(onTyping)
+                        DisposableEffect(Unit) { onDispose { typing?.invoke(null) } }
                         BasicTextField(
                             value = field,
                             onValueChange = {
+                                // Moving the cursor changes the field too, and types nothing.
+                                val changed = it.text != field.text
                                 field = it
                                 editText = it.text
+                                if (changed) {
+                                    didType = true
+                                    typing?.invoke(unentered(it.text, r, c))
+                                }
                             },
                             singleLine = true,
                             textStyle = TqTheme.typography.monoNumbers.copy(

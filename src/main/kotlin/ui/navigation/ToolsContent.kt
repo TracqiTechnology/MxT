@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import ui.theme.TqTheme
 import ui.screens.a2ltoxdf.A2lToXdfScreen
-import ui.screens.axisrescaler.AxisRescalerScreen
+import ui.screens.axisrescaler.AxisRescalerPage
 import ui.screens.me7maps.LimitMapsScreen
 
 @Composable
@@ -61,7 +61,7 @@ fun ToolsContent(navState: NavigationState) {
         Box(modifier = Modifier.fillMaxSize().weight(1f)) {
             when (selectedTab) {
                 ToolsTab.XDF_GENERATOR -> A2lToXdfScreen()
-                ToolsTab.AXIS_RESCALER -> AxisRescalerScreen(preloadedMap = navState.axisRescalerPreloadMap)
+                ToolsTab.AXIS_RESCALER -> AxisRescalerPage(navState)
                 ToolsTab.LIMIT_MAPS -> LimitMapsScreen()
             }
         }

@@ -141,6 +141,7 @@ class AppProjectController(
         _openCustomer.value = null
         _openBinFlow.value = File("")
         _migrationError.value = null
+        store.cars.value.forEach { draftService.removeUnconfirmedWrite(DraftCar(it.id, store.carDir(it.id))) }
 
         store.loadUserProfiles().forEach(profileCatalog::addUserProfile)
         val hadCars = store.cars.value.isNotEmpty()
@@ -298,20 +299,23 @@ class AppProjectController(
         }
         if (car.customerId == ProjectStore.UNFILED_CUSTOMER_ID) store.ensureUnfiledCustomer()
         _openCustomer.value = store.customers.value.firstOrNull { it.id == car.customerId }
+        val left = _openCar.value?.id?.takeIf { it != car.id }
         _openCar.value = car
         _activeCarId.value = car.id
         _openEcuFamily.value = car.family
         syncOpenBinFromCar(car)
+        left?.let { draftService.removeUnconfirmedWrite(DraftCar(it, store.carDir(it))) }
         store.lastCustomerId = car.customerId
         store.lastCarId = car.id
     }
 
     override fun closeCar() {
-        if (_openCar.value == null) return
+        val left = _openCar.value?.id ?: return
         _openCar.value = null
         _activeCarId.value = null
         _openEcuFamily.value = null
         _openBinFlow.value = File("")
+        draftService.removeUnconfirmedWrite(DraftCar(left, store.carDir(left)))
         store.lastCarId = null
     }
 

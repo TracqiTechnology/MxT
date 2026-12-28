@@ -51,7 +51,7 @@ class DraftDefinitionContextTest {
                         }
                     }
                     val sizes = listOf(
-                        "draft-banner-summary", "draft-context-bin", "draft-context-def",
+                        "draft-banner-summary", "draft-discard", "draft-context-def",
                         "draft-checksum-status", "draft-export", "draft-finish", "definition-platform",
                     ).map { tag -> tag to onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
                     for ((i, tagged) in sizes.withIndex()) {

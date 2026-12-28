@@ -51,7 +51,7 @@ class FileBinWriteGateway(
     private val activeCar: () -> Car? = { null },
     private val onCommitted: (File) -> Unit = {},
     private val prepareDraft: (WriteTarget.ToNewDraft) -> Unit = {},
-    private val writeNewDraft: ((WriteTarget.ToNewDraft, (File) -> Unit) -> Unit)? = null,
+    private val writeNewDraft: ((WriteTarget.ToNewDraft, (File) -> Unit) -> Draft)? = null,
     private val withDraftLock: (() -> BinWriteOutcome) -> BinWriteOutcome = { it() },
     private val firstDraftWrite: () -> FirstDraftWrite? = { null },
     private val isReadingFirstDraft: (Draft) -> Boolean = { false },
@@ -119,8 +119,10 @@ class FileBinWriteGateway(
                     val publish = writeNewDraft
                         ?: return BinWriteOutcome.Error("Create a draft from ${revLabel(target.parent)} to write")
                     var committed: CommittedWrite? = null
-                    publish(target) { file -> committed = commitBatch(file, writes) }
-                    announceCommit(checkNotNull(committed))
+                    val draft = publish(target) { file -> committed = commitBatch(file, writes) }
+                    val write = checkNotNull(committed)
+                    // Written before the BIN had the draft's name.
+                    announceCommit(write.copy(stamp = write.stamp.copy(file = draft.binFile.absoluteFile)))
                 }
             }
             BinWriteOutcome.Success

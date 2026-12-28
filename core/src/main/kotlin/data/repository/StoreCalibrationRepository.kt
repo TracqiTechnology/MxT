@@ -432,7 +432,9 @@ class StoreCalibrationRepository(
                                 else tables.drop(defs.merged.distinct().size).mapTo(HashSet()) { it.first }
                             val foreign = if (platform.effectiveMed17Binary != CalibrationPlatform.MED17_DS1) emptySet()
                                 else ProjectPlatforms.foreignSwitchDefinitions(car, binFile)
-                            library = carFamilies.read(car, bytes, joined = joined, foreign = foreign)
+                            val unjudged = if (platform.effectiveMed17Binary != CalibrationPlatform.MED17_DS1) emptySet()
+                                else ProjectPlatforms.unjudgedSwitchDefinitions(car, bytes)
+                            library = carFamilies.read(car, bytes, joined = joined, foreign = foreign, unjudged = unjudged)
                         }
                     } catch (e: Throwable) {
                         if (e is kotlinx.coroutines.CancellationException) throw e

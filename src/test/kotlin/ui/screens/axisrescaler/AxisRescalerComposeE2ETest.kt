@@ -34,9 +34,7 @@ class AxisRescalerComposeE2ETest {
         val activeEditor = onNode(hasSetTextAction() and isFocused())
         activeEditor.performTextReplacement("15")
         activeEditor.performKeyInput { pressKey(Key.Enter) }
-        waitForIdle()
-
-        onNodeWithTag("axis-rescale").performScrollTo().performClick()
+        mainClock.advanceTimeBy(200) // MapAxis commits after a 100 ms debounce
         waitForIdle()
 
         onNodeWithTag("axis-output-map-cell-0-1").assertTextEquals("1.5")
@@ -66,9 +64,7 @@ class AxisRescalerComposeE2ETest {
         val activeEditor = onNode(hasSetTextAction() and isFocused())
         activeEditor.performTextReplacement("1500")
         activeEditor.performKeyInput { pressKey(Key.Enter) }
-        waitForIdle()
-
-        onNodeWithTag("axis-rescale").performScrollTo().performClick()
+        mainClock.advanceTimeBy(200) // MapAxis commits after a 100 ms debounce
         waitForIdle()
 
         onNodeWithTag("axis-output-map-cell-1-0").assertTextEquals("2.5")
@@ -116,9 +112,12 @@ class AxisRescalerComposeE2ETest {
         onNodeWithTag("axis-input-y_cell_0_0").assertTextEquals("500.00")
         onNodeWithTag("axis-input-y_cell_0_1").assertTextEquals("900.00")
         onNodeWithTag("axis-output-x_cell_0_0").assertTextEquals("50.00")
-        onNodeWithTag("axis-output-x_cell_0_2").assertTextEquals("200.00")
+        // The new axes of a pasted map are its own, at its own size.
+        onNodeWithTag("axis-output-x_cell_0_2").assertTextEquals("150.00")
+        onNodeWithTag("axis-output-x_cell_0_3").assertTextEquals("200.00")
         onNodeWithTag("axis-output-y_cell_0_0").assertTextEquals("500.00")
-        onNodeWithTag("axis-output-y_cell_0_2").assertTextEquals("900.00")
+        onNodeWithTag("axis-output-y_cell_0_1").assertTextEquals("900.00")
+        onNodeWithTag("axis-output-y_cell_0_2").assertDoesNotExist()
         onNodeWithTag("axis-input-map-cell-0-0").assertTextEquals("10")
         onNodeWithTag("axis-input-map-cell-1-3").assertTextEquals("26")
     }

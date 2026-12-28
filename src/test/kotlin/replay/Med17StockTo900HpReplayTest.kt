@@ -810,9 +810,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     val v = 20.0 + r * 5.0 + c * 8.0
                     editCell("axis-input-map-cell-$r-$c", String.format(java.util.Locale.ROOT, "%.1f", v))
                 }
-                click("axis-extrapolate-switch")
+                click("axis-past-slope")
                 click("axis-extrapolate-cap-checkbox") // Uncheck cap -> LINEAR_UNBOUNDED
-                click("axis-rescale")
                 waitForTag("axis-extrapolate-message")
                 val rescaledGrid = grid("axis-output-map", 4, 4)
                 val topRow = rescaledGrid[3].map { it.toDouble() }

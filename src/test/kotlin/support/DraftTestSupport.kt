@@ -9,6 +9,9 @@ import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
 
+/** Where the first write's copy of the open revision lies in [carDir] until the write is confirmed. */
+fun firstWriteCopy(carDir: File): File = File(File(carDir, "draft"), "first-write.bin")
+
 /**
  * Puts a car with an open draft under a test, through the app's own store-backed [TestCarFixture]:
  * R0 is a copy of [bin] as it is now (the store's own R0, read-only), the draft is created from

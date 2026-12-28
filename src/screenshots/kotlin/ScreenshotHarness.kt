@@ -524,14 +524,20 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
     captureLoggerTab("tools/logger_connection.png", "logger-open-connection")
     captureLoggerTab("tools/a2l_generator.png", "logger-edit-signals", "logger-ecu-from-a2l")
     captureLoggerTab("tools/ram_sniffer.png", "logger-edit-signals", "logger-ecu-from-bin")
-    val rescalerMap = harnessCalibration.state.value.tables.firstOrNull {
-        it.first.tableName.equals("KFLDRL", ignoreCase = true)
-    }?.second
-    captureScreen("tools/axis_rescaler.png") {
-        val navState = NavigationState()
-        navState.axisRescalerPreloadMap = rescalerMap
-        navState.navigateToTools(ToolsTab.AXIS_RESCALER)
-        MxTApp(navState)
+    captureInteractive(
+        filename = "tools/axis_rescaler.png",
+        waitMs = 600,
+        interact = { scene, frame ->
+            scene.clickTag("axis-car-map", frame)
+            renderFor(scene, 400) { frame[0]++ }
+            // The list is lazy: filtering brings the map up and selects it.
+            scene.setEditableFieldByLabel("Filter", "KFLDRL", frame)
+            renderFor(scene, 200) { frame[0]++ }
+            scene.clickTag("map-picker-set", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.AXIS_RESCALER) })
     }
 
     // --- Open draft R1: every Calibration capture shows R1 DRAFT and Write ... to R1 ---

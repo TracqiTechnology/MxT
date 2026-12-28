@@ -10,17 +10,14 @@ import kotlin.test.Test
 import support.runSkikoComposeUiTest
 
 /**
- * Bug #20 near-miss guard: the result labeling must derive from the mode the
- * displayed grid was actually computed with (result.edgeMode), never from the
- * live switch state. Toggling "Extrapolate linearly" WITHOUT clicking Rescale
- * again must not relabel a grid computed under CLAMP — relabeling clamped
- * cells "Extrapolated" is the exact dishonesty this bug is about.
+ * Bug #20 near-miss guard: the labels name the mode the displayed cells were computed with. The result follows the
+ * choice at once, so label and cells change together.
  */
 @OptIn(ExperimentalTestApi::class)
 class AxisRescalerEdgeLabelStalenessTest {
 
     @Test
-    fun togglingSwitchWithoutRescaleDoesNotRelabelClampedResult() = runSkikoComposeUiTest(
+    fun choosingTheSlopeChangesLabelAndCellsTogether() = runSkikoComposeUiTest(
         size = Size(1600f, 3000f)
     ) {
         val clipboard = InMemoryClipboard()
@@ -35,10 +32,6 @@ class AxisRescalerEdgeLabelStalenessTest {
         waitForIdle()
         onNodeWithTag("axis-rescaler-status").assertTextEquals("Pasted 3×3 source map")
 
-        onNodeWithTag("axis-output-rows").performTextReplacement("3")
-        onNodeWithTag("axis-output-cols").performTextReplacement("3")
-        waitForIdle()
-
         // Target X extends beyond the source range (30 → 40): 3 clamped cells.
         runOnIdle { clipboard.setText(AnnotatedString("10\t20\t40")) }
         onNodeWithTag("axis-output-x_cell_0_0").performScrollTo().performClick()
@@ -50,22 +43,21 @@ class AxisRescalerEdgeLabelStalenessTest {
         mainClock.advanceTimeBy(200) // MapAxis paste debounce is 100 ms
         waitForIdle()
 
-        // Rescale with the switch OFF: the grid is computed under CLAMP.
-        onNodeWithTag("axis-rescale").performScrollTo().performClick()
-        waitForIdle()
         onNodeWithTag("axis-rescaler-status").assert(hasText("3 clamped", substring = true))
-        val clampedChip = hasTestTag("axis-edge-chip")
-            .and(hasAnyDescendant(hasText("Clamped:")))
-        onNode(clampedChip).assertExists()
+        val chip = { label: String -> hasTestTag("axis-edge-chip").and(hasAnyDescendant(hasText(label))) }
+        onNode(chip("Clamped:")).assertExists()
         onNodeWithTag("axis-clamp-message").assertExists()
+        onNodeWithTag("axis-output-map-cell-0-2").assertTextEquals("3")
 
-        // Toggle the switch WITHOUT clicking Rescale: the displayed grid is
-        // still the CLAMP result and must stay labeled "Clamped".
-        onNodeWithTag("axis-extrapolate-switch").performScrollTo().performClick()
+        // Row 0 steps 1 per 10 of load, so 40 holds 4 once the slope is followed.
+        onNodeWithTag("axis-past-slope").performScrollTo().performClick()
         waitForIdle()
 
-        onNode(clampedChip).assertExists()
-        onNodeWithTag("axis-clamp-message").assertExists()
-        onNodeWithTag("axis-extrapolate-message").assertDoesNotExist()
+        onNodeWithTag("axis-rescaler-status").assert(hasText("3 extrapolated", substring = true))
+        onNode(chip("Extrapolated:")).assertExists()
+        onNode(chip("Clamped:")).assertDoesNotExist()
+        onNodeWithTag("axis-clamp-message").assertDoesNotExist()
+        onNodeWithTag("axis-extrapolate-message").assertExists()
+        onNodeWithTag("axis-output-map-cell-0-2").assertTextEquals("4")
     }
 }

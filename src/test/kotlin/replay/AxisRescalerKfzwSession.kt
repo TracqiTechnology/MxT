@@ -199,8 +199,8 @@ object AxisRescalerKfzwSession {
 
     /**
      * On the Axis Rescaler tab: paste [source] (the stock KFZW as TunerPro copies it), size the output like
-     * [targetY] x [targetX], paste both target axes, optionally switch on linear extrapolation, press Rescale
-     * and Copy. Returns the clipboard text the Copy button wrote.
+     * [targetY] x [targetX], paste both target axes, optionally choose to follow the slope
+     * and press Copy. Returns the clipboard text the Copy button wrote.
      */
     fun ComposeUiTest.rescaleAndCopy(
         clipboard: ClipboardManager,
@@ -225,8 +225,7 @@ object AxisRescalerKfzwSession {
             onNodeWithTag("${prefix}_cell_0_0").performScrollTo().performClick()
             paste("${prefix}_root", clipboard, values.joinToString("\t"))
         }
-        if (extrapolate) onNodeWithTag("axis-extrapolate-switch").performScrollTo().performClick()
-        onNodeWithTag("axis-rescale").performScrollTo().performClick()
+        if (extrapolate) onNodeWithTag("axis-past-slope").performScrollTo().performClick()
         waitForIdle()
         statusPart?.let {
             val status = tagText("axis-rescaler-status")

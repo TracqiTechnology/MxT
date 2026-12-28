@@ -40,6 +40,7 @@ import data.project.CarContext
 import support.GatedDispatchers
 import support.TestCarFixture
 import support.WorkGate
+import support.firstWriteCopy
 import data.project.draft.WriteTarget
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
@@ -228,7 +229,7 @@ class WriteBandTest {
             fixture.controller.openRevision(0)
             val target = fixture.binWriter.resolveWriteTarget()
             assertTrue(target !is WriteTarget.Refused)
-            val stage = File(File(fixture.store.carDir(opened.car.id), "draft"), "R1.bin")
+            val stage = firstWriteCopy(fixture.store.carDir(opened.car.id))
             var clicks = 0
             try {
                 runDesktopComposeUiTest(width = 1100, height = 200) {

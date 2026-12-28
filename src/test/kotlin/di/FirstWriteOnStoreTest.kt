@@ -1,5 +1,7 @@
 package di
 
+import data.adapter.FileBinWriteGateway
+import data.adapter.WriteCommitObservable
 import data.logger.MockLoggerProcess
 import data.model.EcuPlatform
 import data.project.CarContext
@@ -25,6 +27,7 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.screens.fueltrim.FuelTrimViewModel
 import support.TestCarFixture
+import support.firstWriteCopy
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -209,6 +212,144 @@ class FirstWriteOnStoreTest {
         assertEquals(hashes, listOf(ProjectStore.sha256(r0), ProjectStore.sha256(r1)))
     }
 
+    /** The BIN a first write copied and nobody confirmed. */
+    private fun stageOf(fixture: TestCarFixture, carId: String) =
+        firstWriteCopy(fixture.store.carDir(carId))
+
+    private fun TestCarFixture.askAndSayNo() {
+        binWriter.prepareNewDraft(assertIs<WriteTarget.ToNewDraft>(binWriter.resolveWriteTarget()))
+        assertEquals(DraftState.None, drafts.state.value)
+    }
+
+    @Test
+    fun `a No leaves a copy of its own name that closing the car removes`() = withStock { fixture, opened ->
+        val stage = stageOf(fixture, opened.car.id)
+        fixture.askAndSayNo()
+        assertContentEquals(requireNotNull(opened.r0Bin).readBytes(), stage.readBytes())
+        assertEquals(listOf(stage.name), stage.parentFile.list()?.toList())
+
+        fixture.controller.closeCar()
+        assertFalse(stage.parentFile.exists())
+    }
+
+    @Test
+    fun `switching the car removes the copy a No left in the first one`() = withStock { fixture, opened ->
+        fixture.askAndSayNo()
+        val stage = stageOf(fixture, opened.car.id)
+        assertTrue(stage.isFile)
+
+        fixture.openCar(family = EcuPlatform.ME7, bin = requireNotNull(opened.r0Bin), carName = "Second car")
+        assertFalse(stage.parentFile.exists())
+    }
+
+    @Test
+    fun `the next start removes the copy a No left in any car`() {
+        val root = File(tmp, "store")
+        val stages = mutableListOf<File>()
+        TestCarFixture.unconfined(root, deleteRootOnClose = false).use { fixture ->
+            val bin = File("example/me7/bin/8D0907551M-0002.bin")
+            for (name in listOf("First car", "Second car")) {
+                val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, carName = name)
+                fixture.controller.openRevision(0)
+                fixture.askAndSayNo()
+                stages += stageOf(fixture, opened.car.id)
+            }
+            // As a session leaves it that ended with the first car open and the question unanswered.
+            stages.last().copyTo(stages.first())
+        }
+        assertTrue(stages.all { it.isFile })
+
+        TestCarFixture.unconfined(root, deleteRootOnClose = false).use { restarted ->
+            restarted.controller.startup()
+            assertEquals(listOf(false, false), stages.map { it.parentFile.exists() })
+        }
+    }
+
+    @Test
+    fun `a copy left from another parent is not written into`() = withStock { fixture, opened ->
+        val car = requireNotNull(fixture.drafts.car.value)
+        val stage = stageOf(fixture, opened.car.id)
+        val stock = requireNotNull(opened.r0Bin)
+        fixture.askAndSayNo()
+        // Rev. 1 is written, finished and open: the next question is about Rev. 2 from Rev. 1.
+        val definition = requireNotNull(fixture.findMap(CalibrationMapSlot.KRKTE)).first
+        assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(definition, krkte(0.0666)))
+        fixture.drafts.finish(car, "Injectors")
+        stage.parentFile.mkdirs()
+        stock.copyTo(stage)
+        val parent = fixture.store.revisionBin(car.id, 1).readBytes()
+
+        fixture.askAndSayNo()
+        assertContentEquals(parent, stage.readBytes())
+        fixture.controller.closeCar()
+        assertFalse(stage.parentFile.exists())
+        assertContentEquals(parent, fixture.store.revisionBin(car.id, 1).readBytes())
+    }
+
+    @Test
+    fun `a draft that lost its json stays through a No, a close and the next start`() {
+        val root = File(tmp, "store")
+        val lostBytes = byteArrayOf(9, 8, 7)
+        lateinit var lost: File
+        TestCarFixture.unconfined(root, deleteRootOnClose = false).use { fixture ->
+            val bin = File("example/me7/bin/8D0907551M-0002.bin")
+            val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin)
+            fixture.controller.openRevision(0)
+            val stage = stageOf(fixture, opened.car.id)
+            lost = File(stage.parentFile, "R1.bin").apply { parentFile.mkdirs(); writeBytes(lostBytes) }
+
+            fixture.askAndSayNo()
+            assertTrue(stage.isFile)
+            assertContentEquals(lostBytes, lost.readBytes(), "asking replaces nothing")
+            fixture.controller.closeCar()
+            assertFalse(stage.exists())
+            assertContentEquals(lostBytes, lost.readBytes())
+        }
+        TestCarFixture.unconfined(root, deleteRootOnClose = false).use { restarted ->
+            restarted.controller.startup()
+            assertContentEquals(lostBytes, lost.readBytes())
+        }
+    }
+
+    /** As a crash leaves it: the revision is registered and marked finished, and the draft's folder was not removed. */
+    @Test
+    fun `what a finished draft left behind does not refuse the next first write`() = withStock { fixture, _ ->
+        val car = requireNotNull(fixture.drafts.car.value)
+        val folder = File(car.dir, "draft")
+        val draft = fixture.openDraft()
+        draft.binFile.writeBytes(draft.binFile.readBytes().also { it[100] = (it[100] + 1).toByte() })
+        val left = listOf("draft.json", "R1.bin").associateWith { File(folder, it).readBytes() }
+        fixture.drafts.finish(car, "First")
+        folder.mkdirs()
+        left.forEach { (name, bytes) -> File(folder, name).writeBytes(bytes) }
+        File(folder, "finished").writeText("1")
+        fixture.awaitCalibrationState { it.mapSource == fixture.store.revisionBin(car.id, 1) && it.tables.isNotEmpty() }
+
+        val definition = requireNotNull(fixture.findMap(CalibrationMapSlot.KRKTE)).first
+        fixture.askAndSayNo()
+        assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(definition, krkte(0.0666)))
+        assertEquals(2, assertIs<WriteTarget.ToDraft>(fixture.binWriter.resolveWriteTarget()).draft.number)
+    }
+
+    @Test
+    fun `a write that is confirmed is announced for the draft's own file`() = withStock { fixture, _ ->
+        val announced = mutableListOf<File>()
+        val listen: (FileBinWriteGateway.WriteCommitStamp) -> Unit = { announced += it.file }
+        val writer = fixture.binWriter
+        (writer as WriteCommitObservable).addWriteCommitListener(listen)
+        try {
+            val definition = requireNotNull(fixture.findMap(CalibrationMapSlot.KRKTE)).first
+            fixture.askAndSayNo()
+            assertEquals(BinWriteOutcome.Success, writer.writeToDraft(definition, krkte(0.0666)))
+        } finally {
+            writer.removeWriteCommitListener(listen)
+        }
+        val draft = assertIs<WriteTarget.ToDraft>(writer.resolveWriteTarget()).draft
+        assertEquals("R1.bin", draft.binFile.name)
+        assertEquals(listOf(draft.binFile.absoluteFile), announced)
+        assertEquals(setOf("R1.bin", "draft.json"), draft.binFile.parentFile.list()?.toSet())
+    }
+
     @Test
     fun `a crash before confirmation cannot make an orphan BIN the parent of the next write`() =
         withStock { fixture, opened ->
@@ -217,9 +358,10 @@ class FirstWriteOnStoreTest {
             val car = requireNotNull(fixture.drafts.car.value)
             val asked = assertIs<WriteTarget.ToNewDraft>(fixture.binWriter.resolveWriteTarget())
             fixture.binWriter.prepareNewDraft(asked)
-            val orphan = File(File(car.dir, "draft"), "R1.bin")
-            assertContentEquals(parent, orphan.readBytes())
-            orphan.writeBytes(ByteArray(parent.size))
+            val copy = stageOf(fixture, car.id)
+            assertContentEquals(parent, copy.readBytes())
+            copy.writeBytes(ByteArray(parent.size))
+            val orphan = File(copy.parentFile, "R1.bin").apply { writeBytes(ByteArray(parent.size)) }
             assertFalse(File(orphan.parentFile, "draft.json").isFile)
 
             val projects = StoreBackedDraftProjects(fixture.store, MutableStateFlow(opened.car.id))
@@ -257,23 +399,23 @@ class FirstWriteOnStoreTest {
                     val asked = assertIs<WriteTarget.ToNewDraft>(drafts.resolveWriteTarget())
                     drafts.prepareNewDraft(asked)
                     val error = assertFailsWith<data.project.draft.DraftRefused> {
-                        drafts.writeIntoNewDraft<Unit>(asked) { error("Copy failure must prevent the write") }
+                        drafts.writeIntoNewDraft(asked) { error("Copy failure must prevent the write") }
                     }
                     assertTrue(error.reason.contains("Copy interrupted"))
                     assertEquals(1, copies)
                     assertFalse(File(car.dir, "draft").exists())
 
                     drafts.prepareNewDraft(asked)
-                    val draftBin = File(File(car.dir, "draft"), "R1.bin")
-                    assertContentEquals(parent, draftBin.readBytes())
+                    val copy = stageOf(fixture, car.id)
+                    assertContentEquals(parent, copy.readBytes())
                     assertFailsWith<IllegalStateException> {
-                        drafts.writeIntoNewDraft<Unit>(asked) { staged ->
+                        drafts.writeIntoNewDraft(asked) { staged ->
                             staged.writeBytes(byteArrayOf(0x01, 0x02, 0x03))
                             error("Write interrupted")
                         }
                     }
                     assertEquals(2, copies, "The writer uses the copy made at the click")
-                    assertFalse(draftBin.exists())
+                    assertFalse(copy.parentFile.exists())
                     assertNull(drafts.draftOf(car))
                     assertEquals(stock, bin.value)
                     assertEquals(asked, drafts.resolveWriteTarget())

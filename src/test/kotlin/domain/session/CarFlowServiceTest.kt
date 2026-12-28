@@ -24,6 +24,7 @@ import support.RealWiringTestBase.Companion.ME7_PROFILE
 import support.RealWiringTestBase.Companion.ME7_XDF
 import support.TestCarFixture
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -236,14 +237,14 @@ class CarFlowServiceTest {
         val car = assertNotNull(fixture.openCar)
         val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))
         val changed = CompletableDeferred<Unit>()
-        val firstCount = AtomicInteger()
+        val flows = CopyOnWriteArrayList<Double>()
         val secondCount = AtomicInteger()
         val slot: (StepInputs) -> List<data.parser.xdf.TableDefinition> = { listOfNotNull(it.map(KRKTE)?.first) }
         val probes = listOf(
             StepProbe(FlowStop(INJECTORS, "KRKTE"), slot, prepare = {
                 val cc = session.settings.hardware.value.injectorCcMin
                 StepProposal(listOf(cc)) {
-                    firstCount.incrementAndGet()
+                    flows += cc
                     if (cc == 540.0) changed.complete(Unit)
                     null
                 }
@@ -262,11 +263,16 @@ class CarFlowServiceTest {
         try {
             service.start()
             service.state.firstValue { it.settled }
+            val before = flows.toList()
+            val secondBefore = secondCount.get()
             fixture.settings.updateHardware { it.copy(injectorCcMin = 540.0) }
             runBlocking { withTimeout(30_000) { changed.await() } }
             service.state.firstValue { it.settled }
-            assertEquals(2, firstCount.get())
-            assertEquals(1, secondCount.get())
+            // A scan that the next trigger cancels has calculated already and is not kept, so a stop can calculate twice.
+            assertTrue(before.isNotEmpty() && 540.0 !in before)
+            assertEquals(setOf(540.0), flows.drop(before.size).toSet())
+            assertTrue(secondBefore > 0)
+            assertEquals(secondBefore, secondCount.get())
         } finally {
             scope.close()
         }
