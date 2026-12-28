@@ -656,7 +656,6 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             rkwSnapshotAfterStep3, kflmirlWrittenBytes, kfldrlWrittenBytes, kfldimxAfterOptBytes
         )
 
-        if (daza) PackagedReplay.checkpoint("DAZA", stockBytes, finalR1Bytes)
         app(FakeFileChooser(), window = E2E_WINDOW) {
             awaitMapParsed { list -> list.any { it.first.zAxis.address == InjectionW7.KRKTE_PFI } }
             openStep(CalibrationStepId.INJECTORS)
@@ -672,6 +671,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             assertEquals("505.17", axisTexts("kfzw-input-x", 16)[15], "$pairLabel: KFZW load[15] survives restart")
             assertEquals("9000.00", axisTexts("kfzw-output-y", 20)[19], "$pairLabel: KFZW rpm[19] survives restart")
         }
+        if (daza) PackagedReplay.checkpoint("DAZA", storeRoot, stockBytes, finalR1Bytes)
     }
 
     private fun assertAll10Med17StepsIntact(
