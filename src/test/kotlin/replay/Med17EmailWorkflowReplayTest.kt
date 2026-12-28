@@ -306,7 +306,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
 
         val restarted = restart(storeRoot)
         assertContentEquals(finishedBytes, restarted.revisionBin(carId, 1).readBytes(), "Finished DNWA R1 must persist across restart")
-        PackagedReplay.checkpoint("DNWA", stockBytes, finishedBytes)
+        PackagedReplay.checkpoint("DNWA", storeRoot, stockBytes, finishedBytes)
     }
 
     @Test
