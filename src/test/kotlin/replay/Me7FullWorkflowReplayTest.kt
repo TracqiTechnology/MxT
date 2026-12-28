@@ -64,6 +64,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import support.OpenLoopPair
+import support.firstWriteCopy
 
 /**
  * Full chained end-to-end ME7 workflow through the real app shell ([ui.navigation.MxTApp]),
@@ -258,12 +259,12 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 onNodeWithText("Write KRKTE to Rev. 1").performClick()
                 waitForIdle()
                 onNodeWithText("Are you sure you want to write KRKTE to the binary?").assertExists()
-                assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
-                val beforeKrkte = r1.readBytes()
+                val beforeKrkte = firstWriteCopy(store.carDir(carId)).readBytes()
                 assertContentEquals(stockBytes, beforeKrkte, "R1 starts as a copy of R0")
                 onNodeWithText("Yes").performClick()
                 waitForIdle()
                 waitForTag("draft-banner")
+                assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
                 assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 assertTrue(bandHasText("krkte-write-band", "Written successfully"), "Step 1 KRKTE status")
                 val afterKrkte = r1.readBytes()
