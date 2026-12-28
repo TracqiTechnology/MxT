@@ -318,10 +318,25 @@ class MxTAgentEngine(
             hack5120 = hack5120
         )?.let { return it }
 
-        return pickPreferred(primary.filter { it.first.tableName == name })
-            ?: pickPreferred(primary.filter { it.first.tableName.equals(name, ignoreCase = true) })
-            ?: pickPreferred(primary.filter { it.first.tableDescription.trim().equals(name, ignoreCase = true) })
-            ?: pickPreferred(primary.filter {
+        pickPreferred(primary.filter { it.first.tableName == name })
+            ?.let { return it }
+        pickPreferred(primary.filter { it.first.tableName.equals(name, ignoreCase = true) })
+            ?.let { return it }
+        pickPreferred(primary.filter { it.first.tableDescription.trim().equals(name, ignoreCase = true) })
+            ?.let { return it }
+
+        // A name left out of a CSV is answered only by a map that carries it, never by one that merely contains it.
+        withheldMap(name)?.let { withheld ->
+            val symbol = Regex.escape(withheld.name)
+            val label = Regex("""^\s*$symbol\s*($|[(\[:]|-\s)""", RegexOption.IGNORE_CASE)
+            val inParentheses = Regex("""\(\s*$symbol\s*\)""", RegexOption.IGNORE_CASE)
+            return pickPreferred(primary.filter { (d, _) ->
+                label.containsMatchIn(d.tableName) || inParentheses.containsMatchIn(d.tableName) ||
+                    label.containsMatchIn(d.tableDescription)
+            })
+        }
+
+        return pickPreferred(primary.filter {
                 val desc = it.first.tableDescription.trimStart()
                 desc.startsWith(name, ignoreCase = true) &&
                     (desc.length == name.length || (!desc[name.length].isLetterOrDigit() && desc[name.length] != '_'))
@@ -332,9 +347,14 @@ class MxTAgentEngine(
             ?: pickPreferred(mapList.filter { it.first.tableName.equals(name, ignoreCase = true) })
     }
 
+    /** Maps were read, or all of them were left out and a lookup can still say why. */
+    internal val hasDefinitionsLoaded get() = mapList.isNotEmpty() || withheldMaps.isNotEmpty()
+
+    private fun withheldMap(name: String) = withheldMaps.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+
     /** The answer for a map [findMap] does not find, with the reason if it was left out of a CSV. */
     internal fun mapNotFound(name: String): IllegalArgumentException {
-        val withheld = withheldMaps.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+        val withheld = withheldMap(name)
         val what = withheld?.let { "${it.name} (${it.reason})" } ?: name
         return IllegalArgumentException("Map not found: $what")
     }

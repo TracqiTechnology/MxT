@@ -48,7 +48,7 @@ internal object AgentMapWriteService {
     internal data class CellDeltaSummary(val changedCells: Int, val minDelta: Double, val maxDelta: Double)
 
     fun inspectMap(engine: MxTAgentEngine, args: JsonObject): JsonObject {
-        require(engine.mapList.isNotEmpty()) { "No ECU maps loaded. Call mxt_load_ecu or mxt_project(action='open_car') first." }
+        require(engine.hasDefinitionsLoaded) { "No ECU maps loaded. Call mxt_load_ecu or mxt_project(action='open_car') first." }
         val action = args.str("action")?.lowercase(Locale.ROOT) ?: "get"
         return when (action) {
             "list" -> {
@@ -173,7 +173,7 @@ internal object AgentMapWriteService {
     }
 
     fun writeMap(engine: MxTAgentEngine, args: JsonObject): JsonObject {
-        require(engine.mapList.isNotEmpty()) { "No ECU maps loaded." }
+        require(engine.hasDefinitionsLoaded) { "No ECU maps loaded." }
         val mapName = args.reqStr("map_name")
         val addressHex = args.str("address_hex")
         val dryRun = args.bool("dry_run", default = false)
