@@ -36,6 +36,7 @@ import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.uncheckExport
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
+import replay.RevisionLogsInteractions.pickFirstDrive
 import replay.RevisionLogsInteractions.toolLogsLabel
 import replay.TunerSession404e.allTexts
 import replay.TunerSession404e.analyzedPressures
@@ -456,6 +457,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 writeBytes(all6[4].readBytes() + "\n".toByteArray())
             }
             importOnTool(chooser, listOf(pass2Log), revision = 1)
+            pickFirstDrive(1)
             waitUntil(timeoutMillis = 120_000L) {
                 toolLogsLabel("tool-logs") == "1 log from Rev. 1" &&
                     exists("fuel-trim-status") && tagText("fuel-trim-status").startsWith("✓ Loaded 1 file(s)")
