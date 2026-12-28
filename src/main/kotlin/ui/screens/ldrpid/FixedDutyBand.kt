@@ -16,6 +16,7 @@ import data.project.draft.WriteTarget
 import data.project.revLabel
 import domain.session.CarFlowClosing
 import domain.model.ldrpid.FixedDutySweep
+import ui.components.BinWriteStatus
 import ui.components.LabelledCheckbox
 import ui.components.SharedAxisConfirmationText
 import ui.components.WriteBand
@@ -95,6 +96,10 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
             val actualNames = vm.finishingNames(state)
             val names = actualNames.ifEmpty { listOf("KFLDRL", "KFLDIMX") }
             val products = remember(state) { state.sweepProducts() + state.sweepEdits }
+            val pending = state.showProgress || state.fixedDutyLoading
+            val notice = if (status == BinWriteStatus.Idle && !pending && state.nothingToWrite) {
+                BinWriteStatus.Blocked(state.nothingToWriteReason)
+            } else status
             WriteBand(
                 title = names.joinToString(" · "),
                 what = if (names.size > 1) "${names.size} maps" else names.single(),
@@ -102,9 +107,9 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 onWrite = { vm.requestFinishingWrite(target) },
                 modifier = tag,
                 enabled = actualNames.isNotEmpty(),
-                pending = state.showProgress || state.fixedDutyLoading,
+                pending = pending,
                 reason = reason,
-                status = status,
+                status = notice,
                 controls = { HeldRunNotice(state) },
                 options = {
                     if (state.proposes(BoostMap.KFLDRL) && state.fixedDuty?.activeDuty == null) {

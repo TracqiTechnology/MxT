@@ -901,9 +901,9 @@ private fun TorqueTimingWriteBand(
             val status = state.writeOutcome.toWriteStatus()
             // A refused target adds its reason beside the button, so the last write's outcome goes under the band.
             val below = status.takeIf { writeTarget is WriteTarget.Refused && it != BinWriteStatus.Idle }
-            val missingSelectedMap = when (state.activePill) {
+            val selectedMapRefused = when (state.activePill) {
                 TorqueTimingPill.KFMIOP -> state.kfmiopState.kfmiopPair == null
-                TorqueTimingPill.KFMIRL -> state.kfmiopState.kfmirl.pair == null
+                TorqueTimingPill.KFMIRL -> state.kfmiopState.kfmirl.run { pair == null || leftOut != null }
                 TorqueTimingPill.KFZWOP, TorqueTimingPill.KFZWOP2 -> state.kfzwopState.kfzwopPair == null
                 TorqueTimingPill.KFZW, TorqueTimingPill.KFZW2 -> !state.kfzwState.useMultiSwitchMode && state.kfzwState.kfzwPair == null
                 else -> false
@@ -914,7 +914,7 @@ private fun TorqueTimingWriteBand(
                     what = batch.what,
                     target = writeTarget,
                     enabled = batch.canWrite,
-                    writeRefused = !batch.canWrite && missingSelectedMap,
+                    writeRefused = !batch.canWrite && selectedMapRefused,
                     reason = batch.refusal,
                     status = status.takeIf { below == null },
                     onWrite = onWriteBatch,

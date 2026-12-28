@@ -8,6 +8,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -35,6 +36,7 @@ import kotlin.math.abs
 import replay.FuelingBandTestHelpers.bandHasText
 import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -380,13 +382,16 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             }
 
             // 3) KFZWOP -> switch across MED17 4-mode variant chips without error
+            val beforeVariants = r1.readBytes()
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             for (variantTag in listOf("kfzwop-variant-native", "kfzwop-variant-gdi", "kfzwop-variant-pfi", "kfzwop-variant-gdi-pfi")) {
                 if (onAllNodesWithTag(variantTag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) {
                     safeClick(variantTag)
+                    onNodeWithTag(variantTag, useUnmergedTree = true).assertIsSelected()
                 }
             }
-            pageWriteButton().assertExists()
+            pageWriteButton().assertDoesNotExist()
+            assertContentEquals(beforeVariants, r1.readBytes())
         }
     }
 }
