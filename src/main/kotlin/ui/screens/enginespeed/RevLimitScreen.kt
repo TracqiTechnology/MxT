@@ -90,6 +90,7 @@ fun RevLimitScreen() {
                             checked = plan.launchOn,
                             onCheckedChange = viewModel::launch,
                             modifier = Modifier.testTag("launch-switch"),
+                            changed = plan.launchOn != plan.file.launch,
                         )
                     }
                     if (plan.launchOn) {
