@@ -17,8 +17,6 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.DISPLACEMENT
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.BOOST_REQUEST
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.INJECTORS
 import org.junit.jupiter.api.Tag
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
 import replay.RevisionLogsInteractions.importOnTool
 import support.runReplayUiTest
 import ui.navigation.NavigationState
@@ -36,9 +34,15 @@ class DisplacementReplayTest : ReplayTestBase() {
     private val bandButton = hasClickAction() and hasAnyAncestor(hasTestTag("displacement-write-band"))
     private val anyWrite = bandButton and hasText("Write", substring = true)
 
-    @ParameterizedTest
-    @ValueSource(doubles = [2.6976, 2.7])
-    fun `scales each file constant once and settles after readback`(oldLitres: Double) {
+    @Test
+    fun `scales each file constant once from stock displacement and settles after readback`() =
+        assertScalingAndReadback(2.6976)
+
+    @Test
+    fun `scales each file constant once from stored displacement and settles after readback`() =
+        assertScalingAndReadback(2.7)
+
+    private fun assertScalingAndReadback(oldLitres: Double) {
         LogsCar.install(EcuPlatform.ME7, bin, xdf).use { car ->
             val fixture = car.fixture
             fixture.settings.savePrimaryFuelingSettings(fixture.settings.loadPrimaryFuelingSettings().copy(displacement = oldLitres))
