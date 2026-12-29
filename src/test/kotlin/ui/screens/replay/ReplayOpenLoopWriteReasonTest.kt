@@ -1,5 +1,8 @@
 package ui.screens.replay
 
+import replay.FuelingBandTestHelpers.writeButtonMatcher
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
@@ -62,11 +65,14 @@ class ReplayOpenLoopWriteReasonTest : Me7RealWiringTestBase() {
     }
 
     @Test
-    fun refusedMlhfmTabWriteShowsTheWritersReason() = assertWriteShowsReason("MLHFM") {}
+    fun refusedMlhfmViewWriteShowsTheWritersReason() = assertWriteShowsReason("MLHFM") {}
 
+    /** The same band from the Correction view, with a fitted curve. */
     @Test
-    fun refusedCorrectionTabWriteShowsTheWritersReason() = assertWriteShowsReason("Correction") {
-        onNode(hasText("Fit MLHFM") and hasClickAction()).performClick()
+    fun refusedWriteOfAFittedCurveShowsTheWritersReason() = assertWriteShowsReason("MLHFM") {
+        onNode(hasText("Fit MLHFM") and hasClickAction()).performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithTag("maf-tab-1").performClick()
         waitForIdle()
     }
 
@@ -74,7 +80,7 @@ class ReplayOpenLoopWriteReasonTest : Me7RealWiringTestBase() {
         var truncated = ""
         runDesktopComposeUiTest(width = 1600, height = 1200) {
             replay.CarLogs.open(listOf(me7Log, afrLog), fixture = fixture)
-            setFixtureContent { ui.screens.openloop.OpenLoopScreen() }
+            setFixtureContent { ui.screens.maf.MafScreen() }
             // The top tab; the Correction tab's own "MLHFM" sub-tab appears only
             // after selecting it.
             val tabMatcher = hasText(tab) and hasClickAction()
@@ -82,7 +88,7 @@ class ReplayOpenLoopWriteReasonTest : Me7RealWiringTestBase() {
                 onAllNodes(tabMatcher and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
             onNode(tabMatcher).performClick()
-            val write = hasText("Write MLHFM to Rev. 1") and hasClickAction()
+            val write = writeButtonMatcher("maf-write-band")
             // The band is on screen from the start; its button enables once there is a correction to write.
             waitUntil(timeoutMillis = 300_000) { onAllNodes(write and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             prepare()
@@ -97,9 +103,11 @@ class ReplayOpenLoopWriteReasonTest : Me7RealWiringTestBase() {
                 onNode(write).performClick()
                 waitForIdle()
             }
-            val shown = onAllNodes(hasText("Refusing to write 'MLHFM'", substring = true), useUnmergedTree = true)
+            // One write carries every changed map; the writer refuses it whole and names KFMLDMX, whose x-axis at
+            // 0x1BA76 lies past the truncated end (0x142B8).
+            val shown = onAllNodes(hasText("Refusing to write 'KFMLDMX'", substring = true), useUnmergedTree = true)
                 .fetchSemanticsNodes()
-            assertEquals(1, shown.size, "the screen must show the writer's reason \"Refusing to write 'MLHFM'\"")
+            assertEquals(1, shown.size, "the screen must show the writer's reason \"Refusing to write 'KFMLDMX'\"")
             assertTrue(
                 onAllNodes(hasText("outside the 82616-byte BIN", substring = true), useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty(),

@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -50,17 +51,36 @@ data class ChartSeries(
     val showGaps: Boolean = false
 )
 
+data class ChartBandPoint(val x: Double, val lower: Double, val upper: Double)
+
+/** A shaded interval around a series. A null point separates disconnected sections. */
+data class ChartBand(
+    val label: String,
+    val color: Color,
+    val points: List<ChartBandPoint?>,
+    val seriesName: String? = null,
+)
+
+/** A shaded interval of the X axis across all Y values. */
+data class ChartRegion(val label: String, val color: Color, val startX: Double, val endX: Double)
+
+val ChartBandsKey = SemanticsPropertyKey<List<ChartBand>>("ChartBands")
+val ChartRegionsKey = SemanticsPropertyKey<List<ChartRegion>>("ChartRegions")
+
 /** The series a [LineChart] draws, published as semantics so the plotted points can be read. */
 val ChartSeriesKey = SemanticsPropertyKey<List<ChartSeries>>("ChartSeries")
 private var SemanticsPropertyReceiver.chartSeries by ChartSeriesKey
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LineChart(
     series: List<ChartSeries>,
     title: String = "",
     xAxisLabel: String = "",
     yAxisLabel: String = "",
-    modifier: Modifier = Modifier.fillMaxSize()
+    modifier: Modifier = Modifier.fillMaxSize(),
+    bands: List<ChartBand> = emptyList(),
+    regions: List<ChartRegion> = emptyList()
 ) {
     if (series.isEmpty() || series.all { it.points.isEmpty() }) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -79,12 +99,14 @@ fun LineChart(
     }
 
     val gapXs = series.filter { it.showGaps }.flatMap { it.points }.map { it.first }.filter { it.isFinite() }
-    val bounds = remember(allPoints, gapXs) {
+    val bounds = remember(allPoints, gapXs, bands) {
         val xs = allPoints.map { it.first } + gapXs
         val xMin = xs.min()
         val xMax = xs.max()
-        val yMin = allPoints.minOf { it.second }
-        val yMax = allPoints.maxOf { it.second }
+        val intervals = bands.flatMap { it.points }.filterNotNull()
+            .filter { it.x.isFinite() && it.lower.isFinite() && it.upper.isFinite() }
+        val yMin = minOf(allPoints.minOf { it.second }, intervals.minOfOrNull { it.lower } ?: Double.POSITIVE_INFINITY)
+        val yMax = maxOf(allPoints.maxOf { it.second }, intervals.maxOfOrNull { it.upper } ?: Double.NEGATIVE_INFINITY)
         val xPad = if (xMax - xMin == 0.0) 1.0 else (xMax - xMin) * 0.05
         val yPad = if (yMax - yMin == 0.0) 1.0 else (yMax - yMin) * 0.05
         ChartBounds(xMin - xPad, xMax + xPad, yMin - yPad, yMax + yPad)
@@ -99,7 +121,11 @@ fun LineChart(
     val topMarginPx = with(density) { 8.dp.toPx() }
     val textMeasurer = rememberTextMeasurer()
 
-    Column(modifier = modifier.semantics { chartSeries = series }) {
+    Column(modifier = modifier.semantics {
+        chartSeries = series
+        if (bands.isNotEmpty()) this[ChartBandsKey] = bands
+        if (regions.isNotEmpty()) this[ChartRegionsKey] = regions
+    }) {
         if (title.isNotEmpty()) {
             Text(
                 text = title,
@@ -111,32 +137,28 @@ fun LineChart(
 
         // Legend: one entry for the series that share a name and a look (every pull of a log).
         val legend = remember(series) { series.distinctBy { it.copy(points = emptyList()) } }
-        if (legend.size > 1) {
+        if (bands.isNotEmpty() || regions.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                legend.forEach { entry -> SeriesLegend(entry, bands.firstOrNull { it.seriesName == entry.name }) }
+                val standalone = bands.filter { band -> legend.none { it.name == band.seriesName } }
+                (standalone.map { it.label to it.color } + regions.map { it.label to it.color }).distinct().forEach { (label, color) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(18.dp).height(10.dp).background(color))
+                        Spacer(Modifier.width(5.dp))
+                        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onBackground)
+                    }
+                }
+            }
+        } else if (legend.size > 1) {
             Row(
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                legend.forEach { s ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Canvas(modifier = Modifier.width(18.dp).height(10.dp)) {
-                            val cy = size.height / 2f
-                            if (s.showLine) {
-                                val dash = if (s.dashed) PathEffect.dashPathEffect(floatArrayOf(6f, 4f)) else null
-                                drawLine(
-                                    color = s.color,
-                                    start = Offset(0f, cy),
-                                    end = Offset(size.width, cy),
-                                    strokeWidth = s.strokeWidth.coerceIn(2f, 3.2f),
-                                    pathEffect = dash
-                                )
-                            } else {
-                                drawCircle(s.color, radius = 4f, center = Offset(size.width / 2f, cy))
-                            }
-                        }
-                        Spacer(Modifier.width(5.dp))
-                        Text(s.name, fontSize = 11.sp, color = MaterialTheme.colorScheme.onBackground)
-                    }
-                }
+                legend.forEach { SeriesLegend(it) }
             }
         }
 
@@ -175,7 +197,7 @@ fun LineChart(
             }
 
             Canvas(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                drawChartArea(bounds, series, leftMarginPx, topMarginPx, rightMarginPx, bottomMarginPx, textMeasurer, tq)
+                drawChartArea(bounds, series, leftMarginPx, topMarginPx, rightMarginPx, bottomMarginPx, textMeasurer, tq, bands, regions)
             }
         }
 
@@ -204,6 +226,31 @@ fun LineChart(
     }
 }
 
+@Composable
+private fun SeriesLegend(series: ChartSeries, band: ChartBand? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Canvas(modifier = Modifier.width(18.dp).height(10.dp)) {
+            val cy = size.height / 2f
+            band?.let { drawRect(it.color) }
+            if (series.showLine) {
+                val dash = if (series.dashed) PathEffect.dashPathEffect(floatArrayOf(6f, 4f)) else null
+                drawLine(
+                    color = series.color,
+                    start = Offset(0f, cy),
+                    end = Offset(size.width, cy),
+                    strokeWidth = series.strokeWidth.coerceIn(2f, 3.2f),
+                    pathEffect = dash
+                )
+            } else {
+                drawCircle(series.color, radius = 4f, center = Offset(size.width / 2f, cy))
+            }
+        }
+        Spacer(Modifier.width(5.dp))
+        val label = if (band == null) series.name else "${series.name} ${band.label}"
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onBackground)
+    }
+}
+
 private data class ChartBounds(val xMin: Double, val xMax: Double, val yMin: Double, val yMax: Double)
 
 private fun DrawScope.drawChartArea(
@@ -215,6 +262,8 @@ private fun DrawScope.drawChartArea(
     bottomMargin: Float,
     textMeasurer: TextMeasurer,
     tq: TqColors,
+    bands: List<ChartBand>,
+    regions: List<ChartRegion>,
 ) {
     val chartW = size.width - leftMargin - rightMargin
     val chartH = size.height - topMargin - bottomMargin
@@ -227,6 +276,44 @@ private fun DrawScope.drawChartArea(
 
     fun mapX(x: Double) = (leftMargin + (x - bounds.xMin) / xRange * chartW).toFloat()
     fun mapY(y: Double) = (topMargin + chartH - (y - bounds.yMin) / yRange * chartH).toFloat()
+
+    if (bands.isNotEmpty() || regions.isNotEmpty()) {
+        clipRect(leftMargin, topMargin, leftMargin + chartW, topMargin + chartH) {
+            for (region in regions) {
+                if (!region.startX.isFinite() || !region.endX.isFinite() || region.startX > region.endX) continue
+                val left = mapX(region.startX.coerceIn(bounds.xMin, bounds.xMax))
+                val right = mapX(region.endX.coerceIn(bounds.xMin, bounds.xMax))
+                if (left == right && region.startX in bounds.xMin..bounds.xMax) {
+                    drawLine(region.color, Offset(left, topMargin), Offset(left, topMargin + chartH), strokeWidth = 1.dp.toPx())
+                } else {
+                    drawRect(region.color, Offset(left, topMargin), androidx.compose.ui.geometry.Size(right - left, chartH))
+                }
+            }
+            for (band in bands) {
+                val section = mutableListOf<ChartBandPoint>()
+                fun drawSection() {
+                    if (section.size < 2) return
+                    val first = section.first()
+                    val path = Path().apply {
+                        moveTo(mapX(first.x), mapY(first.upper))
+                        for (point in section) lineTo(mapX(point.x), mapY(point.upper))
+                        for (point in section.asReversed()) lineTo(mapX(point.x), mapY(point.lower))
+                        close()
+                    }
+                    drawPath(path, band.color)
+                }
+                for (point in band.points) {
+                    if (point == null || !point.x.isFinite() || !point.lower.isFinite() || !point.upper.isFinite()) {
+                        drawSection()
+                        section.clear()
+                    } else {
+                        section += point
+                    }
+                }
+                drawSection()
+            }
+        }
+    }
 
     // Grid lines
     val xTicks = niceTickValues(bounds.xMin, bounds.xMax, 8)

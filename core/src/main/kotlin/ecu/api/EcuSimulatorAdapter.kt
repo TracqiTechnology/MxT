@@ -25,7 +25,9 @@ interface EcuSimulatorAdapter {
     /** ECU measured relative load (`rl_w`, %) and MAF scaling ratio for timing lookup. */
     data class MeasuredLoadResult(
         val rlEcu: Double,
-        val mlhfmRatio: Double = 1.0
+        val mlhfmRatio: Double = 1.0,
+        /** The load (%) the ECU meters fuel for: [rlEcu] where it measures load from pressure. */
+        val meteredLoadPct: Double = rlEcu
     )
 
     /** Target pre-throttle (`plsol`) and manifold (`pssol`) absolute pressures (hPa). */

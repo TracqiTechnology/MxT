@@ -24,7 +24,7 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
         kfzwopLabel = "KFZWOP",
         kfvpdksdLabel = "KFVPDKLD",
         wdkugdnLabel = "WDKUGDN",
-        fuelingTooltip = "KRKATE Calculator & Injector Scaling",
+        fuelingTooltip = "KRKATE and injector tables",
         kfzwLoadAxisLabel = "Load (%)",
         plsolSubtitle = "Requested Boost"
     )
@@ -59,7 +59,7 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
     override val calibrationGroups: List<CalibrationGroup> = listOf(
         CalibrationGroup(
             CalibrationGroupId.FUELING,
-            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)
+            listOf(CalibrationStepId.INJECTORS)
         ),
         CalibrationGroup(
             CalibrationGroupId.AIR_MODEL,
@@ -85,7 +85,6 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.ALPHA_N to emptySet(),
         CalibrationStepId.TORQUE_TIMING to setOf("Pedal"),
         CalibrationStepId.BOOST_CONTROL to setOf("Faults"),
-        CalibrationStepId.OPEN_LOOP to setOf("Lambda Target"),
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
@@ -105,9 +104,7 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "technical/med9/med9-tuning-workflow.md" + when (step) {
-        CalibrationStepId.INJECTORS -> "#fueling-krkate-and-injector-scaling"
-        CalibrationStepId.CLOSED_LOOP -> "#closed-loop-and-open-loop-not-available"
-        CalibrationStepId.OPEN_LOOP -> "#closed-loop-and-open-loop-not-available"
+        CalibrationStepId.INJECTORS -> "#injectors-krkate"
         CalibrationStepId.VE_MODEL, CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
         CalibrationStepId.ALPHA_N -> "#wdkugdn-throttle-angle-without-restriction"
         CalibrationStepId.TORQUE_TIMING ->

@@ -105,7 +105,7 @@ class Wave3BViewModelTest {
             me7Vm.requestSingleWrite()
             assertIs<KrktePendingWrite.Single>(me7Vm.uiState.value.pendingWrite)
             assertIs<BinWriteOutcome.Success>(me7Vm.confirmWrite())
-            assertEquals(1, binWriter.writtenSingles.size)
+            assertEquals(listOf("KRKTE"), binWriter.writtenBatches.single().second.map { it.first.tableName })
 
             me7Vm.close()
             me7Scope.close()
@@ -125,7 +125,7 @@ class Wave3BViewModelTest {
     }
 
     @Test
-    fun `FuelingViewModel calculates scaling, writes resampled TVUB and TEMIN with TEMINVA, and runs async FKKVS analysis`(
+    fun `FuelingViewModel fills and writes TVUB and TEMIN with TEMINVA, and runs async FKKVS analysis`(
         @TempDir tempDir: Path
     ) = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -205,15 +205,8 @@ class Wave3BViewModelTest {
             assertTrue(vm.uiState.value.hasFkkvsTab)
             assertEquals("0.850", vm.uiState.value.targetTeminText)
 
-            // Injector scaling + TVUB resample & write
-            vm.updateOldFlowRate("349")
-            vm.updateNewFlowRate("750")
-            vm.updateNewDeadTime("0.92")
-            vm.calculateScaling()
-
-            assertNull(vm.uiState.value.errorMessage)
-            assertNotNull(vm.uiState.value.scalingResult)
-            assertNotNull(vm.uiState.value.resampledTvub)
+            vm.updateTvubAt14V("0.92")
+            assertEquals(1.61, assertNotNull(vm.uiState.value.tvubCurve?.proposed).zAxis[0][0], 1e-12)
             assertNotNull(vm.uiState.value.teminRecommendation)
 
             vm.requestTvubWrite()

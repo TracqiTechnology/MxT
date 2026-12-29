@@ -72,7 +72,7 @@ internal object FuelingBandTestHelpers {
             bandBefore("krkte-write-band")?.toDoubleOrNull()
         }
 
-    /** Motronic's table holds FGAT0, a factor without a unit: what Injector Scaling shows for it, or null. */
+    /** Motronic's table holds FGAT0, a factor without a unit: the read-only value on the primary injector view. */
     fun ComposeUiTest.fgat0Shown(): Double? =
         if (onAllNodes(hasTestTag("fgat0-bin-value"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) null
         else onNode(hasTestTag("fgat0-bin-value"), useUnmergedTree = true)

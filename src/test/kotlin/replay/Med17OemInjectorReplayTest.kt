@@ -60,11 +60,17 @@ class Med17OemInjectorReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
 
             openStep(CalibrationStepId.INJECTORS)
+            // Direct Injector opens first on MED17.
+            waitUntil("the page reads the direct injector's map", timeoutMillis = 5_000) {
+                writeBandBefore("med17-direct-write-band").firstOrNull() == "0.032156"
+            }
+            onAllNodesWithTag("map-switch-picker").assertCountEquals(0)
+            assertEquals(1, writeBandAfter("med17-direct-write-band").size, "E0 and E100 values belong to the DS1 map switch")
+
+            showInjectorsView("port")
             waitUntil("the page reads the port injector's map", timeoutMillis = 5_000) {
                 writeBandBefore("med17-port-write-band").firstOrNull() == "0.238396"
             }
-            onAllNodesWithTag("map-switch-picker").assertCountEquals(0)
-            assertEquals(1, writeBandAfter("med17-port-write-band").size, "E0 and E100 values belong to the DS1 map switch")
             // No profile fits an OEM car, so the fields start on other values: the tuner enters the 2.5's engine, fuel and injector.
             typeInjectorField("med17-displacement", "2.48")
             typeInjectorField("med17-cylinders", "5")
@@ -77,7 +83,7 @@ class Med17OemInjectorReplayTest : ProjectReplayTest() {
             showInjectorsView("direct")
             waitUntil(timeoutMillis = 5_000) { writeBandBefore("med17-direct-write-band").firstOrNull() == "0.032156" }
             typeInjectorField("med17-injector-flow", "440")
-            writeInjectorBand("KRKATE_GDI")
+            writeInjectorBand("KRKATE")
             assertEquals(InjectionW7.PFI_440, InjectionW7.bytes(draft.readBytes(), InjectionW7.KRKTE_PFI, 2), "the port injector's constant")
             assertEquals(InjectionW7.PFI_440, InjectionW7.bytes(draft.readBytes(), InjectionW7.KRKTE_GDI, 2), "the direct injector's constant")
         }

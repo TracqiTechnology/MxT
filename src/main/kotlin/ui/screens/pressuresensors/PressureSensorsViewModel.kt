@@ -3,10 +3,11 @@ package ui.screens.pressuresensors
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.model.med17.PressureSensorConstant
 import domain.model.med17.PressureSensorDefinition
 import domain.model.med17.PressureSensorInterface
-import domain.model.med17.PressureSensorPreset
-import domain.model.med17.pressureSensorPresets
+import domain.model.med17.PressureSensorKey
+import domain.model.med17.PressureSensorPosition
 import domain.model.med17.pressureSensorStorageRefusal
 import domain.model.med17.resolvePressureSensors
 import domain.port.BinWriteOutcome
@@ -21,29 +22,50 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import ui.screens.configuration.saveHardware
+import ui.components.parseDecimalOrNull
 import java.io.Closeable
 import java.io.File
+import java.util.Locale
 
 internal data class PressureSensorsUiState(
     val loading: Boolean = true,
     val target: WriteTarget = WriteTarget.Refused("No draft is open"),
     val definition: PressureSensorDefinition? = null,
-    val presets: List<PressureSensorPreset> = emptyList(),
-    val matched: PressureSensorPreset? = null,
-    val selected: PressureSensorPreset? = null,
+    /** What is typed over the file's values, as typed. */
+    val typed: Map<PressureSensorKey, String> = emptyMap(),
+    /** The typed values that read as numbers. */
+    val values: Map<PressureSensorKey, Double> = emptyMap(),
+    /** The constants a write would change. */
+    val changes: List<PressureSensorKey> = emptyList(),
+    val changeCount: Int = 0,
+    /** Why what is typed cannot be written. */
     val reason: String? = null,
     val openSetup: Boolean = false,
     val busy: Boolean = false,
     val canWrite: Boolean = false,
     val confirmation: WriteTarget? = null,
     val outcome: BinWriteOutcome? = null,
+    /** Write was pressed with no value changed. */
+    val nothingToWrite: Boolean = false,
 )
+
+/** The file's value as its field shows it, with [atLeast] that many decimals unless it is a whole number. */
+internal fun sensorFieldText(
+    value: Double,
+    constant: PressureSensorConstant,
+    type: PressureSensorInterface?,
+    atLeast: Int = 0,
+): String {
+    val decimals = when (constant) {
+        PressureSensorConstant.SensorType -> 0
+        PressureSensorConstant.Factor -> maxOf(atLeast, if (type == PressureSensorInterface.Sent) 4 else 2)
+        else -> maxOf(atLeast, 2)
+    }
+    return String.format(Locale.ROOT, "%.${decimals}f", value)
+}
 
 internal class PressureSensorsViewModel(private val session: CarSession) : Closeable {
     private val repo = session.calibration
@@ -58,22 +80,16 @@ internal class PressureSensorsViewModel(private val session: CarSession) : Close
         val target: WriteTarget,
         val commit: Long,
         val definition: PressureSensorDefinition,
-        val presets: List<PressureSensorPreset>,
     )
 
     private data class Write(
         val snapshot: Snapshot,
         val target: WriteTarget,
-        val preset: PressureSensorPreset,
+        val values: Map<PressureSensorKey, Double>,
         val batch: List<Pair<TableDefinition, Map3d>>,
     )
 
-    private data class Source(
-        val bin: File?,
-        val definitionFile: File?,
-        val definition: PressureSensorDefinition,
-        val presets: List<PressureSensorPreset>,
-    )
+    private data class Source(val bin: File?, val definitionFile: File?, val definition: PressureSensorDefinition)
 
     private var active: Snapshot? = null
     private var previousSource: Source? = null
@@ -87,36 +103,6 @@ internal class PressureSensorsViewModel(private val session: CarSession) : Close
             combine(repo.state, gateway.writeTargetFlow, gateway.commitCount, ::Triple).collectLatest { (cal, target, commit) ->
                 refresh(cal, target, commit)
             }
-        }
-        // The range saved with the car is the pick: a change made in Setup reaches the open page.
-        scope.launch {
-            session.settings.hardware.map { it.pressureSensorsBar }.distinctUntilChanged().collect {
-                active?.let(::show)
-            }
-        }
-    }
-
-    /** The car's saved range, else the file's; none when the car's is one this file cannot hold. */
-    private fun carRange(presets: List<PressureSensorPreset>, matched: PressureSensorPreset?): PressureSensorPreset? {
-        val saved = session.settings.hardware.value.pressureSensorsBar ?: return matched
-        return presets.singleOrNull { it.bar == saved }
-    }
-
-    private fun show(snapshot: Snapshot) {
-        validation?.cancel()
-        write = null
-        pendingWrite = null
-        val ui = _state.value
-        _state.value = ui.copy(selected = carRange(snapshot.presets, ui.matched), outcome = null, confirmation = null, canWrite = false)
-        prepare(snapshot)
-        noteUnavailable()
-    }
-
-    private fun noteUnavailable() {
-        val saved = session.settings.hardware.value.pressureSensorsBar ?: return
-        val ui = _state.value
-        if (ui.selected == null && ui.definition?.issue == null) {
-            _state.value = ui.copy(reason = "$saved bar is not available on this car")
         }
     }
 
@@ -145,83 +131,103 @@ internal class PressureSensorsViewModel(private val session: CarSession) : Close
         }
         _state.value = previous.copy(loading = true, target = target, canWrite = false)
         val definition = withContext(session.dispatchers.default) {
-            resolvePressureSensors(cal.tables, cal.allTableDefinitions)
+            resolvePressureSensors(cal.tables, cal.allTableDefinitions, cal.withheldDefinitions)
         }
-        val original = if (definition.interfaceType == PressureSensorInterface.Sent && definition.issue == null) {
-            withContext(session.dispatchers.io) {
-                session.context.carId?.let { repo.findRevisionBin(it, 0) }?.let { stock ->
-                    repo.readTablesFromBin(stock, definition.definitions).getOrNull()?.let { resolvePressureSensors(it) }
-                }
-            }
-        } else null
-        val presets = pressureSensorPresets(definition, original)
-        val matched = definition.matchedPreset(presets)
-        val source = Source(cal.binFile, cal.xdfSource, definition, presets)
+        val source = Source(cal.binFile, cal.xdfSource, definition)
         val sameSource = source == previousSource
+        // Typed values stay while the file's own values do.
+        val sameValues = definition == previousSource?.definition
         val firstWrite = cal.firstDraftWrite?.moves(previousSource?.bin, source.bin) == true
         previousSource = source
-        val snapshot = Snapshot(cal, target, commit, definition, presets)
+        val snapshot = Snapshot(cal, target, commit, definition)
         active = snapshot
+        val latest = _state.value
         _state.value = PressureSensorsUiState(
-            loading = false, target = target, definition = definition, presets = presets, matched = matched,
-            selected = carRange(presets, matched),
+            loading = false, target = target, definition = definition,
+            typed = if (sameValues) latest.typed else emptyMap(),
             reason = definition.issue, openSetup = definition.issue != null,
             confirmation = pendingWrite?.target,
-            outcome = _state.value.outcome.takeIf {
+            outcome = latest.outcome.takeIf {
                 sameSource || firstWrite ||
                     (previous.target == target && (it == BinWriteOutcome.Success || it == changedDraft)) ||
                     (it == changedDraft && it != previous.outcome)
             },
         )
         prepare(snapshot)
-        noteUnavailable()
     }
 
-    /** Saves the range with the car; the BIN changes only from the write band. */
-    fun select(bar: Int) {
+    /** Types [text] over the file's value of [key]. The file's own value typed back is no longer a typed one. */
+    fun type(key: PressureSensorKey, text: String) {
         val snapshot = active ?: return
-        if (snapshot.presets.none { it.bar == bar }) return
-        val error = session.settings.saveHardware { it.copy(pressureSensorsBar = bar) }
-        if (error != null) {
-            _state.value = _state.value.copy(reason = error)
-            return
-        }
-        // The same range picked again changes nothing the collector sees, so the band is prepared here.
-        show(snapshot)
+        val field = snapshot.definition.fields(key.position).firstOrNull { it.key == key } ?: return
+        val file = sensorFieldText(field.value, key.constant, snapshot.definition.interfaceType)
+        edit(snapshot) { if (text == file && !field.differs) it - key else it + (key to text) }
+    }
+
+    /** Takes back everything typed on one sensor's card. */
+    fun reset(position: PressureSensorPosition) {
+        val snapshot = active ?: return
+        edit(snapshot) { typed -> typed.filterKeys { it.position != position } }
+    }
+
+    private fun edit(snapshot: Snapshot, change: (Map<PressureSensorKey, String>) -> Map<PressureSensorKey, String>) {
+        if (_state.value.confirmation != null) return
+        validation?.cancel()
+        write = null
+        _state.update { it.copy(typed = change(it.typed), outcome = null, nothingToWrite = false) }
+        prepare(snapshot)
     }
 
     private fun prepare(snapshot: Snapshot) {
         val ui = _state.value
-        val selected = ui.selected
+        val definition = snapshot.definition
+        val values = ui.typed.mapNotNull { (key, text) ->
+            text.parseDecimalOrNull()?.takeIf(Double::isFinite)?.let { key to it }
+        }.toMap()
+        val unread = ui.typed.keys.firstOrNull { it !in values }
+            ?.let { "${it.position.title} ${it.constant.label.lowercase()} is not a number" }
+        val refusal = definition.issue ?: unread ?: definition.refusal(values)
+        val batch = if (refusal == null) definition.writes(values).orEmpty() else emptyList()
+        val written = batch.map { it.first }.toSet()
+        val changes = values.keys.filter { key ->
+            definition.fields(key.position).firstOrNull { it.key == key }?.symbols
+                ?.any { definition.definitionOf(it) in written } == true
+        }.sortedWith(compareBy({ it.position }, { it.constant }))
+        val prepared = ui.copy(values = values, changes = changes, changeCount = batch.size, busy = false)
+        if (batch.isEmpty()) {
+            _state.value = prepared.copy(reason = refusal, canWrite = refusal == null)
+            return
+        }
         val target = snapshot.target
         val bin = writeSource(snapshot)
-        val batch = selected?.let(snapshot.definition::writes)
-        if (selected == null || selected == ui.matched || bin == null || batch == null) {
-            _state.value = ui.copy(reason = snapshot.definition.issue, busy = false)
-            return
-        }
-        if (bin.absoluteFile != snapshot.calibration.mapSource?.absoluteFile) {
+        if (bin == null || bin.absoluteFile != snapshot.calibration.mapSource?.absoluteFile) {
             val reason = if (target is WriteTarget.ToDraft) "Open ${target.label} before writing"
+                else if (target is WriteTarget.Refused) null
                 else "The open BIN changed before this write ran. Nothing was written."
-            _state.value = ui.copy(reason = reason, busy = false)
+            _state.value = prepared.copy(reason = reason, canWrite = false)
             return
         }
-        _state.value = ui.copy(reason = null, busy = true)
+        _state.value = prepared.copy(reason = null, canWrite = false)
         validation = scope.launch {
-            val refusal = withContext(session.dispatchers.io) {
+            val refused = withContext(session.dispatchers.io) {
                 val cal = snapshot.calibration
                 val known = (cal.definitionsInBin + cal.allTableDefinitions + cal.xdfDefinitions + cal.a2lDefinitions).distinct()
                 pressureSensorStorageRefusal(batch.map { it.first }, known)
                     ?: runCatching { validateDraft(snapshot, batch) }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
             }
-            if (active !== snapshot || _state.value.selected != selected || !isCurrent(snapshot)) return@launch
-            if (refusal == null) write = Write(snapshot, target, selected, batch)
-            _state.value = _state.value.copy(reason = refusal, canWrite = refusal == null, busy = false)
+            if (active !== snapshot || _state.value.values != values || !isCurrent(snapshot)) return@launch
+            if (refused == null) write = Write(snapshot, target, values, batch)
+            _state.update { it.copy(reason = refused, canWrite = refused == null) }
         }
     }
 
     fun requestWrite(asked: WriteTarget) {
         if (refuseChangedTarget(asked)) return
+        if (_state.value.changeCount == 0) {
+            // With nothing changed a write changes nothing: no draft is opened for it.
+            _state.update { it.copy(nothingToWrite = true, outcome = null) }
+            return
+        }
         val candidate = write ?: return
         if (candidate.target == asked && isCurrent(candidate.snapshot)) {
             pendingWrite = candidate
@@ -246,7 +252,7 @@ internal class PressureSensorsViewModel(private val session: CarSession) : Close
             }
             ensureActive()
             if (refuseChangedTarget(candidate.target)) return@launch
-            if (!isCurrent(candidate.snapshot) || active !== candidate.snapshot || _state.value.selected != candidate.preset) {
+            if (!isCurrent(candidate.snapshot) || active !== candidate.snapshot || _state.value.values != candidate.values) {
                 _state.update { it.copy(busy = false) }
                 return@launch
             }
@@ -254,7 +260,12 @@ internal class PressureSensorsViewModel(private val session: CarSession) : Close
                 onSuccess = { gateway.writeBatchToDraft(candidate.batch, asked = candidate.target) },
                 onFailure = { BinWriteOutcome.Error(it.message ?: "Could not validate the pressure sensor write") },
             )
-            _state.update { it.copy(outcome = result, busy = false) }
+            _state.update {
+                if (result == BinWriteOutcome.Success) {
+                    it.copy(outcome = result, busy = false, typed = emptyMap(), values = emptyMap(),
+                        changes = emptyList(), changeCount = 0)
+                } else it.copy(outcome = result, busy = false)
+            }
             when (result) {
                 BinWriteOutcome.Success -> waitingForCommit = gateway.commitCount.value
                 is BinWriteOutcome.Error -> if (active === candidate.snapshot && isCurrent(candidate.snapshot)) {

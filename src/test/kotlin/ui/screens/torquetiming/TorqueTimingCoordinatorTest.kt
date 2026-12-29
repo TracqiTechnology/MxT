@@ -234,6 +234,44 @@ class TorqueTimingCoordinatorTest {
             assertNotEquals(205.0, zw.uiState.value.outputKfzw!!.xAxis.last(), "a new target is followed again")
         }
 
+    /**
+     * After a write the file is read again on a worker while the click still works out the page. What the click took
+     * before the new map arrived must not end up on the page last.
+     */
+    @Test
+    fun `a map read again while the page is being worked out stays on the page`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, writer, cal, _ ->
+            val (definition, old) = assertNotNull(cal.findMap(CalibrationMapSlot.KFZW))
+            val reread = definition to Map3d(old.xAxis.copyOf().also { it[it.lastIndex] = 170.0 }, old.yAxis, old.zAxis)
+            val worker = Thread {
+                cal.slotMaps[CalibrationMapSlot.KFZW] = reread
+                cal.updateState { state ->
+                    state.copy(tables = state.tables.map { if (it.first == definition) reread else it }, readCommit = state.readCommit + 1)
+                }
+            }
+            val click = Thread.currentThread()
+            writer.storedValueResolver = { _, value ->
+                // The first value the click compares: it has taken the maps by then.
+                if (Thread.currentThread() === click && worker.state == Thread.State.NEW) {
+                    worker.start()
+                    // Until the worker has published the map, or waits for the click to be done.
+                    val deadline = System.nanoTime() + 30_000_000_000
+                    while (worker.state != Thread.State.TERMINATED && worker.state != Thread.State.BLOCKED) {
+                        check(System.nanoTime() < deadline) { "the worker is ${worker.state}" }
+                        Thread.sleep(1)
+                    }
+                }
+                value
+            }
+
+            ttVm.selectPill(TorqueTimingPill.KFZW)
+            worker.join(30_000)
+
+            assertEquals(Thread.State.TERMINATED, worker.state)
+            assertEquals(170.0, ttVm.kfzw!!.uiState.value.originalKfzw?.xAxis?.last(), "the map as KFZW has it")
+            assertEquals(170.0, ttVm.uiState.value.kfzwState.originalKfzw?.xAxis?.last(), "the map as the page shows it")
+        }
+
     /** Knock of 3 degrees in the last load column of [map]'s third row. */
     private fun knockOn(map: Map3d) = KfzwKnockOverlayResult(
         rpmOnXAxis = false, xAxis = map.xAxis.toDoubleArray(), yAxis = map.yAxis.toDoubleArray(),

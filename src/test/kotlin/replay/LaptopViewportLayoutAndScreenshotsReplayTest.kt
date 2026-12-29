@@ -1,5 +1,7 @@
 package replay
 
+import replay.AxisRescalerKfzwSession.tagText
+import replay.ClosedOpenLoopW8.hasMafCorrection
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.runtime.CompositionLocalProvider
@@ -203,31 +205,26 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
 
             openStep(CalibrationStepId.INJECTORS)
             captureAndAudit("me7_04_fueling_krkte")
-            click("fueling-tab-injector-scaling")
-            captureAndAudit("me7_04b_fueling_injector_scaling")
+            click("fueling-tab-tvub")
+            captureAndAudit("me7_04b_fueling_tvub")
+            click("fueling-tab-temin")
+            captureAndAudit("me7_04d_fueling_temin")
             click("fueling-tab-fkkvs")
             captureAndAudit("me7_04c_fueling_fkkvs")
 
-            openStep(CalibrationStepId.CLOSED_LOOP)
+            openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(clLog), revision = 0)
-            waitUntil(timeoutMillis = WAIT_MS) {
-                exists("cl-tab-1") && runCatching {
-                    assertEnabled("cl-tab-1", true); true
-                }.getOrDefault(false)
-            }
+            waitUntil(timeoutMillis = WAIT_MS) { hasMafCorrection() }
             captureAndAudit("me7_05_closed_loop_logs")
-            click("cl-tab-1")
+            click("maf-tab-1")
             captureAndAudit("me7_06_closed_loop_correction")
 
-            openStep(CalibrationStepId.OPEN_LOOP)
+            openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(olMe7Log), revision = 0)
             importOnTool(chooser, listOf(olAfrLog), revision = 0, prefix = "tool-logs-afr")
-            waitUntil(timeoutMillis = WAIT_MS) {
-                exists("ol-tab-1") && runCatching {
-                    assertEnabled("ol-tab-1", true); true
-                }.getOrDefault(false)
-            }
-            click("ol-tab-2")
+            click("maf-tab-0")
+            waitUntil(timeoutMillis = WAIT_MS) { hasMafCorrection() && tagText("maf-open-percent").endsWith("%") }
+            click("maf-tab-2")
             captureAndAudit("me7_07_open_loop_logs")
             click("ol-log-tab-2")
             waitUntil(timeoutMillis = WAIT_MS) { exists("ol-align-status") }
@@ -428,12 +425,10 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             }
             captureAndAudit("light_1440_me7_setup")
 
-            openStep(CalibrationStepId.CLOSED_LOOP)
+            openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(clLog, ldrLog), revision = 0)
-            waitUntil(timeoutMillis = WAIT_MS) {
-                exists("cl-tab-1") && runCatching { assertEnabled("cl-tab-1", true); true }.getOrDefault(false)
-            }
-            click("cl-tab-1")
+            waitUntil(timeoutMillis = WAIT_MS) { hasMafCorrection() }
+            click("maf-tab-1")
             captureAndAudit("light_1440_me7_closed_loop")
 
             openStep(CalibrationStepId.MAP_SENSOR)

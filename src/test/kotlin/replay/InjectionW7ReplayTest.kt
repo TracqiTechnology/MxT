@@ -231,7 +231,8 @@ class InjectionW7ReplayTest {
         var written = stock
         app {
             openStep(CalibrationStepId.INJECTORS)
-            tickAllMapSwitches()
+            showInjectorsView("port")
+            typeInjectorField("med17-e0-density", "0.755")
             typeInjectorField("med17-e100-density", "0.785")
             // The anchor: what map switch 0 holds in the BIN, hand-decoded (OTS Stage 1 differs from the native word).
             awaitBandBefore("med17-port-write-band", switch0Shown(stock, Med17Injectors.PORT))
@@ -240,25 +241,25 @@ class InjectionW7ReplayTest {
             assertKrkate("145 cc/min", "0.2391", InjectionW7.FR_KRKATE_145)
 
             val first = writeKrkate(s, stock, Med17Injectors.PORT, e0 = 22952, e100 = 36056)
-            assertEquals(InjectionW7.PFI_145, bytes(first, PFI, 2), "native KRKATE_PFI for 145 cc/min")
             awaitBandBefore("med17-port-write-band", "0.239083")
 
             typeInjectorField("med17-injector-flow", "440")
             assertKrkate("440 cc/min", "0.0788", InjectionW7.FR_KRKATE_440)
             written = writeKrkate(s, first, Med17Injectors.PORT, e0 = 7563, e100 = 11882)
-            assertEquals(InjectionW7.PFI_440, bytes(written, PFI, 2), "native KRKATE_PFI for 440 cc/min")
             awaitBandBefore("med17-port-write-band", "0.078781")
 
             // Hand off by navigation: the page works from the value just written.
             openStep(CalibrationStepId.PFI_SHARE)
             openStep(CalibrationStepId.INJECTORS)
+            showInjectorsView("port")
             awaitBandBefore("med17-port-write-band", "0.078781")
         }
         reopen(pair, s) { fresh ->
             assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
-            assertEquals(InjectionW7.PFI_440, bytes(fresh.bytes(), PFI, 2), "KRKATE_PFI after reopening")
+            assertEquals(InjectionW7.PFI_440, bytes(fresh.bytes(), Med17Injectors.PORT.gasoline(0), 2), "KRKATE_PFI switch 0 after reopening")
             app {
                 openStep(CalibrationStepId.INJECTORS)
+                showInjectorsView("port")
                 awaitBandBefore("med17-port-write-band", "0.078781")
             }
         }
@@ -277,7 +278,7 @@ class InjectionW7ReplayTest {
     private fun SkikoComposeUiTest.writeKrkate(
         s: ReplaySession, before: ByteArray, slots: Med17Injectors.Slots, e0: Int, e100: Int
     ): ByteArray {
-        writeInjectorBand(if (slots === Med17Injectors.PORT) "KRKATE_PFI" else "KRKATE_GDI")
+        writeInjectorBand(if (slots === Med17Injectors.PORT) "KRKATE_PFI × 20" else "KRKATE × 20")
         val after = s.bytes()
         Med17Injectors.assertAllSwitchesWritten(before, after, slots, e0, e100)
         s.awaitShownMatchesDisk()
@@ -292,7 +293,8 @@ class InjectionW7ReplayTest {
         var written = stock
         app {
             openStep(CalibrationStepId.INJECTORS)
-            tickAllMapSwitches()
+            showInjectorsView("port")
+            typeInjectorField("med17-e0-density", "0.755")
             typeInjectorField("med17-e100-density", "0.785")
             awaitBandBefore("med17-port-write-band", switch0Shown(stock, Med17Injectors.PORT))
             // The profile's stock DAZA port injector: 145 cc/min.
@@ -312,7 +314,6 @@ class InjectionW7ReplayTest {
 
             // ── 4. Direct injectors 1077 -> 1615.5 cc/min ──
             showInjectorsView("direct")
-            tickAllMapSwitches()
             awaitBandBefore("med17-direct-write-band", switch0Shown(stock, Med17Injectors.DIRECT))
             onNodeWithTag("med17-injector-flow").assertTextContains("1077.0")
             typeInjectorField("med17-injector-flow", "1615.5")
@@ -323,9 +324,9 @@ class InjectionW7ReplayTest {
             assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
             app {
                 openStep(CalibrationStepId.INJECTORS)
-                awaitBandBefore("med17-port-write-band", "0.119542")
-                showInjectorsView("direct")
                 awaitBandBefore("med17-direct-write-band", "0.021458")
+                showInjectorsView("port")
+                awaitBandBefore("med17-port-write-band", "0.119542")
             }
             assertContentEquals(written, fresh.bytes(), "looking changes nothing")
         }
