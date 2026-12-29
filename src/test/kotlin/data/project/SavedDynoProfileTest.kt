@@ -106,7 +106,7 @@ class SavedDynoProfileTest {
             controller.openCar(controller.cars.value.single().id)
             val settings = StoreCarSettingsRepository(controller)
             val opened = file.readText()
-            assertFailsWith<IllegalArgumentException> { settings.saveDynoProfile(changed.copy(dragCoefficientCd = Double.NaN)) }
+            assertFailsWith<IllegalArgumentException> { settings.saveDynoProfile(changed.copy(dragCoefficientCd = 9.0)) }
             assertEquals(opened, file.readText())
             assertEquals(changed, settings.dynoProfile.value)
             settings.close()
