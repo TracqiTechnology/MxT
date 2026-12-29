@@ -6,6 +6,7 @@ import data.model.EcuPlatform
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.pfi.PfiShareCalculator
 import domain.model.rlsol.Rlsol
+import domain.model.simulator.fuel.PortInjection
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -361,12 +362,10 @@ data class FuelingPlantModel(
         // 3) MLHFM curve ratio (MAF-based ECUs: same physical airflow hits the same MAF voltage V)
         ratio *= mlhfmAirflowRatio(base, candidate, trueAirflowKgH)
 
-        // 3b) Single-injection ME7 FKKVS (RPM × injection-time ms) and KFKHFM (RPM × load %) multiplicative fueling maps
+        // 3b) Single-injection ME7 FKKVS (RPM × effective injection time ms) and KFKHFM (RPM × load %) multiplicative fueling maps
         if (!hasMed17Dual) {
-            val tiBaseMs = teBaseMs?.let { it + (tvubBase ?: SimulatorDefaults.TVUB_MS) }
-            val tiCandMs = teCandMs?.let { it + (tvubCand ?: tvubBase ?: SimulatorDefaults.TVUB_MS) }
-            val fkkvsBase = tiBaseMs?.let { base.fkkvsAt(rpm, it) }
-            val fkkvsCand = tiCandMs?.let { candidate.fkkvsAt(rpm, it) }
+            val fkkvsBase = teBaseMs?.let { PortInjection.fkkvsAt(base, rpm, it) }
+            val fkkvsCand = teCandMs?.let { PortInjection.fkkvsAt(candidate, rpm, it) }
             if (fkkvsBase != null && fkkvsCand != null && fkkvsBase > 0.1 && fkkvsCand > 0.1) {
                 ratio *= (fkkvsCand / fkkvsBase)
             }
