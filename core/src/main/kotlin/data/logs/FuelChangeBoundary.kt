@@ -7,6 +7,7 @@ import data.project.MapAssignment
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
 import domain.model.injector.InjectorTables
+import domain.model.maf.MafMaps
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationRepository
 import domain.port.ProjectWorkspaceState
@@ -76,6 +77,8 @@ object FuelChangeBoundary {
                 for (symbols in listOf(arrayOf("FKKVS"), arrayOf("TVUB", "TVUBAT"), arrayOf("KFKHFM"))) {
                     InjectorTables.find(tables, *symbols)?.let { record(MapSlotResolver.liveVariant(it, tables).first) }
                 }
+                // The KFKHFM the MAF page writes counts however the definition names it.
+                MafMaps.kfkhfm(tables)?.let { record(it.first) }
             }
         }
 
