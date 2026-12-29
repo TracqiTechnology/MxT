@@ -16,6 +16,7 @@ import domain.model.me7.MonitorMap
 import domain.model.me7.MonitorTable
 import domain.model.me7.TorqueMonitor
 import domain.model.me7.TorqueReference
+import domain.model.me7.shownMapSensorRange
 import domain.model.range.RangeAxes
 import domain.model.sharedaxis.SharedAxisWritePlan
 import domain.model.sharedaxis.SharedAxisWritePlanner
@@ -260,6 +261,7 @@ class TorqueTimingViewModel(
     private var splitAxisNote: String? = null
     /** The files the open question was worked out from. */
     private var pendingTables: Any? = null
+    private var pendingAskedRange: Double? = null
     private var writeOutcome: BinWriteOutcome? = null
     private var monitorOutcomes: Map<MonitorMap, BinWriteOutcome> = emptyMap()
 
@@ -728,6 +730,7 @@ class TorqueTimingViewModel(
         val pending = buildPendingWrite(assembled, writeTarget, isKnock = false)
         lastPending = pending
         pendingTables = session.calibration.state.value.tables
+        pendingAskedRange = askedSensorRange()
         _uiState.update { it.copy(pendingWrite = pending) }
     }
 
@@ -786,6 +789,7 @@ class TorqueTimingViewModel(
         )
         lastPending = pending
         pendingTables = session.calibration.state.value.tables
+        pendingAskedRange = askedSensorRange()
         _uiState.update { it.copy(pendingWrite = pending) }
     }
 
@@ -1582,14 +1586,21 @@ class TorqueTimingViewModel(
         )
     }.filter { it.second.totalSamples > 0 }
 
-    /** A question worked out from a file that has changed since is taken back. */
+    /**
+     * The sensor range the car asks for, where Air Model sets it. Not the range on the KFMIOP state: that one can come
+     * from the file, and is missing until KfmiopViewModel has read the file's maps again.
+     */
+    private fun askedSensorRange(): Double? =
+        shownMapSensorRange(session.settings.hardware.value).takeIf { Me7TorqueSensorBaseline.appliesTo(workflow) }
+
+    /** A question worked out from a file or a sensor range that has changed since is taken back. */
     private fun dropStaleQuestion() {
         if (lastPending == null && _uiState.value.pendingWrite == null) return
         val now = session.calibration.state.value
         // No maps and no error is a file still being read (Finish rereads the same bytes): judge it once read.
         if (now.tables.isEmpty() && now.binParseError == null) return
         val pending = lastPending ?: _uiState.value.pendingWrite
-        val sameSensor = pending?.isKnock == true || pending?.mapSensorRangeMbar == kfmiop?.uiState?.value?.mapSensorRangeMbar
+        val sameSensor = pending?.isKnock == true || pendingAskedRange == askedSensorRange()
         if (now.tables == pendingTables && sameSensor) return
         lastPending = null
         _uiState.update { it.copy(pendingWrite = null) }

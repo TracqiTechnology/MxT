@@ -9,6 +9,9 @@ import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.CarContext
+import data.project.CarHardware
+import domain.model.kfmiop.Me7TorqueSensorBaseline
+import domain.model.me7.withMapSensorRange
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
 import di.FakeBinWriteGateway
@@ -155,6 +158,50 @@ class TorqueTimingCoordinatorTest {
         updateState { state -> state.copy(tables = state.tables.map { written[it.first.zAxis.address] ?: it }) }
         CalibrationMapSlot.entries.forEach { slot ->
             findMap(slot)?.let { pair -> written[pair.first.zAxis.address]?.let { assignSlot(slot, it) } }
+        }
+    }
+
+    /** A car with no range in Air Model: the page knows the 2500 mbar this KFMIOP stands for from the car file's pin. */
+    private fun pinnedRangeSettings(): FakeCarSettingsRepository {
+        val (definition, map) = me7Kfmiop()
+        val pin = mapOf(Me7TorqueSensorBaseline.fingerprint(definition, map) to 2500.0)
+        return FakeCarSettingsRepository(initialHardware = CarHardware(fileMapSensorRangeByKfmiop = pin))
+    }
+
+    @Test
+    fun `a question stays while the same file's maps go away and come back`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp, settings = pinnedRangeSettings()) { ttVm, _, cal, _ ->
+            ttVm.kfmiop!!.commitKfmiopCells(listOf(MapCellCommit(1, 2, 48.0)))
+            ttVm.requestWrite()
+            assertEquals(2500.0, assertNotNull(ttVm.uiState.value.pendingWrite).mapSensorRangeMbar)
+
+            // Finish reads the same bytes again: first no maps are there.
+            val open = cal.state.value
+            val slots = cal.slotMaps.toMap()
+            cal.slotMaps.clear()
+            cal.updateState { it.copy(tables = emptyList()) }
+            advanceUntilIdle()
+
+            // The maps are back for every reader, and the page rebuilds before KfmiopViewModel has heard of them.
+            cal.slotMaps.putAll(slots)
+            cal.pendingDelivery = open
+            ttVm.selectPill(TorqueTimingPill.KFMIOP)
+
+            assertNotNull(ttVm.uiState.value.pendingWrite, "nothing the question was worked out from has changed")
+        }
+
+    @Test
+    fun `a new range in Air Model takes an open question back`(@TempDir tmp: File) {
+        val settings = pinnedRangeSettings()
+        me7Setup(tmp = tmp, settings = settings) { ttVm, _, _, _ ->
+            ttVm.kfmiop!!.commitKfmiopCells(listOf(MapCellCommit(1, 2, 48.0)))
+            ttVm.requestWrite()
+            assertNotNull(ttVm.uiState.value.pendingWrite)
+
+            settings.updateHardware { it.withMapSensorRange(3000.0) }
+            advanceUntilIdle()
+
+            assertNull(ttVm.uiState.value.pendingWrite, "the question was worked out for another sensor")
         }
     }
 
