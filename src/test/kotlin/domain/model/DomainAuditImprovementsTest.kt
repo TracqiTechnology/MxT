@@ -10,6 +10,7 @@ import domain.model.alphan.AlphaNDiagnostic
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.fkkvs.FkkvsSample
 import domain.model.fueltrim.FuelTrimAnalyzer
+import domain.model.fueltrim.FuelTrimRowWeights
 import domain.model.fueltrim.FuelTrimSettings
 import domain.model.injector.InjectorScalingSolver
 import domain.model.injector.InjectorSpec
@@ -318,7 +319,7 @@ class DomainAuditImprovementsTest {
     }
 
     @Test
-    fun `FuelTrimAnalyzer supports WOT wideband residuals, DS1 map-switch filter, PFI share, and leaner bank-imbalance wording`() {
+    fun `FuelTrimAnalyzer supports WOT wideband residuals, DS1 row selection, PFI share, and leaner bank-imbalance wording`() {
         val n = 20
         val logData = mutableMapOf<Med17LogFileContract.Header, List<Double>>(
             Med17LogFileContract.Header.RPM_COLUMN_HEADER to List(n) { 4500.0 },
@@ -332,19 +333,21 @@ class DomainAuditImprovementsTest {
             Med17LogFileContract.Header.MAP_SWITCH_HEADER to List(n) { if (it < 10) 1.0 else 2.0 }
         )
 
+        val rows = FuelTrimRowWeights.from(logData, null)
+        val switches = setOf(1)
         val res = FuelTrimAnalyzer.analyzeMed17TrimsWithDiagnostics(
             logData = logData,
             settings = FuelTrimSettings(
                 minimumSamples = 5,
                 trimThresholdPercent = 2.0,
                 includeWotWideband = true,
-                targetMapSwitch = 1
-            )
+            ),
+            rowWeight = { if (rows[it].onSwitches(switches)) 1.0 else 0.0 },
         )
         assertEquals(listOf(1, 2), res.detectedMapSwitches)
         val cell = res.diagnostics.flatMap { it.asList() }.firstOrNull { it.sampleCount > 0 }
         assertNotNull(cell, "WOT wideband cell must be populated when includeWotWideband=true")
-        assertEquals(10, cell.sampleCount, "targetMapSwitch=1 must retain only the 10 switch-1 rows")
+        assertEquals(10, cell.sampleCount, "the selection must retain only the 10 switch-1 rows")
         assertTrue(cell.meanTrimPercent in 9.0..11.0, "0.88/0.80 wideband residual should yield ~+10% trim, got ${cell.meanTrimPercent}")
         assertEquals(35.0, cell.avgPfiSharePercent ?: 0.0, 0.5, "Per-cell PFI share must be tracked")
 

@@ -39,6 +39,18 @@ class FuelTrimBaseTest {
     }
 
     @Test
+    fun `incompatible logs with no open draft name the next draft's starting revision`() {
+        val base = FuelTrimBase.resolve(
+            setOf(0), draftNumber = null, draftParent = null,
+            sameFuelRevisions = setOf(1), referenceRevision = 1,
+        )
+
+        assertIs<FuelTrimBase.Refused>(base)
+        assertTrue("were taken on Rev. 0" in base.reason, base.reason)
+        assertTrue("would start from Rev. 1" in base.reason, base.reason)
+    }
+
+    @Test
     fun `logs of several revisions with the same fueling maps correct the draft's parent`() {
         assertEquals(
             FuelTrimBase.OfRevision(2),

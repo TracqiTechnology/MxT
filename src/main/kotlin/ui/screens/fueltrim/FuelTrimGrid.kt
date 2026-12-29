@@ -20,18 +20,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import domain.model.fueltrim.CellReason
 import domain.model.fueltrim.FuelTrimCellDiagnostic
+import domain.model.fueltrim.FuelTrimCell
 import domain.model.fueltrim.FuelTrimProposal
+import ui.components.MapCellDashedKey
+import ui.components.drawCellOutline
 import ui.theme.TqColors
 import ui.theme.TqTheme
 import java.text.DecimalFormat
@@ -86,6 +91,9 @@ class FuelTrimGridData(
     val current: Array<Array<Double>> = parent,
     /** The analysis of each cell, once logs are read. */
     val samples: Array<Array<FuelTrimCellDiagnostic>>? = null,
+    val storedRpmTop: Double? = null,
+    val storedLoadTop: Double? = null,
+    val kept: Set<FuelTrimCell> = emptySet(),
 ) {
     fun sampleCount(r: Int, c: Int): Int = samples?.getOrNull(r)?.getOrNull(c)?.sampleCount ?: 0
     fun category(r: Int, c: Int): SampleCategory? = samples?.getOrNull(r)?.getOrNull(c)?.let(SampleCategory::of)
@@ -94,6 +102,11 @@ class FuelTrimGridData(
 
     fun change(r: Int, c: Int): Double? = FuelTrimProposal.changePercent(parent[r][c], proposed[r][c])
     fun changed(r: Int, c: Int): Boolean = proposed[r][c] != parent[r][c]
+
+    fun uncorrectedExtension(r: Int, c: Int): Boolean {
+        val beyond = storedRpmTop?.let { rpm[r] > it } == true || storedLoadTop?.let { load[c] > it } == true
+        return beyond && (category(r, c) != SampleCategory.CORRECTED || (r to c) in kept)
+    }
 
     private val values: Map<FuelTrimView, List<Double>> = mapOf(
         FuelTrimView.CURRENT to current.flatMap { it.toList() },
@@ -209,8 +222,11 @@ fun FuelTrimGrid(
                     Spacer(Modifier.width(8.dp))
                     data.load.indices.forEach { c ->
                         val isSelected = selected == (r to c)
+                        val isDashed = (view == FuelTrimView.PROPOSED || view == FuelTrimView.CHANGE) &&
+                            data.uncorrectedExtension(r, c)
                         val ring = when {
                             isSelected -> Modifier.border(2.dp, selectedRing)
+                            isDashed -> Modifier
                             view == FuelTrimView.PROPOSED && data.changed(r, c) -> Modifier.border(1.5.dp, colors.amber)
                             view == FuelTrimView.SAMPLES && data.category(r, c) != SampleCategory.CORRECTED &&
                                 data.category(r, c) != SampleCategory.WITHIN -> Modifier.border(
@@ -230,7 +246,11 @@ fun FuelTrimGrid(
                                 .height(cellHeight)
                                 .background(cellFill(data, view, r, c, colors))
                                 .then(ring)
+                                .drawBehind {
+                                    if (isDashed) drawCellOutline(colors.cellChanged, if (isSelected) 2.dp else 1.dp, dashed = true)
+                                }
                                 .clickable(role = Role.Button) { onSelect(r, c) }
+                                .semantics { if (isDashed) set(MapCellDashedKey, true) }
                                 .testTag("fuel-trim-grid-cell-$r-$c"),
                             contentAlignment = Alignment.Center,
                         ) {

@@ -172,9 +172,9 @@ object RealCars {
         val switched = listOf("KFZW load axis x 20", "KFZW x 20")
         // Each injector's constant with its ten gasoline and ten ethanol slots; the big definitions have the constant alone.
         val injectors = (if (isBig(pair)) 1 else 20).let { listOf("KRKATEPFI x $it", "KRKATE x $it") }
-        val trims = if (pair.label.startsWith("404H") || pair.label.startsWith("404L")) "rk_w x 3" else "rk_w x 63"
+        val trims = "rk_w homogeneous"
         val nativeTrims = if (isBig(pair) && tune == Tune.MORE) {
-            listOf(if (pair.label.startsWith("404H")) "rk_w x 8" else "rk_w x 7")
+            listOf(trims)
         } else emptyList()
         return when (pair.platform) {
             // The small S4 files hold a handful of maps, the boost sensor's at best. The KPs' MLHFM is one WinOLS computes the

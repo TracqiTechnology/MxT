@@ -34,6 +34,7 @@ sealed interface FuelTrimBase {
             draftParent: Int?,
             sameFuelRevisions: Set<Int> = emptySet(),
             referenceRevision: Int? = null,
+            draftIsOpen: Boolean = draftNumber != null,
         ): FuelTrimBase {
             val base = draftParent ?: referenceRevision
             if (base != null && base in sameFuelRevisions &&
@@ -52,11 +53,16 @@ sealed interface FuelTrimBase {
             if (logRevision == null) {
                 return draftParent?.let { OfRevision(it) } ?: Unknown
             }
-            if (draftNumber != null && draftParent != null && draftParent != logRevision) {
+            if (base != null && base != logRevision) {
+                val comparison = if (draftIsOpen && draftNumber != null) {
+                    "the draft ${revLabel(draftNumber)} starts from ${revLabel(base)}"
+                } else {
+                    "the next draft would start from ${revLabel(base)}"
+                }
                 return Refused(
-                    "These logs were taken on ${revLabel(logRevision)}, but the draft ${revLabel(draftNumber)} starts from ${revLabel(draftParent)}. " +
+                    "These logs were taken on ${revLabel(logRevision)}, but $comparison. " +
                         "A correction fits only the map the car ran when the logs were taken: Change logs and pick " +
-                        "${revLabel(draftParent)}'s logs, or start a draft from ${revLabel(logRevision)}."
+                        "${revLabel(base)}'s logs, or start a draft from ${revLabel(logRevision)}."
                 )
             }
             return OfRevision(logRevision)

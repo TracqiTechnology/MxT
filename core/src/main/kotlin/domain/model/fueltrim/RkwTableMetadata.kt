@@ -73,11 +73,20 @@ data class RkwTableMetadata(
                 tableDescription.equals("y axis", ignoreCase = true)
             ) return false
 
-            return tableName.contains("RelMCor", ignoreCase = true) ||
-                tableName.contains("Rel fuel mass fac inj type corr", ignoreCase = true) ||
-                tableDescription.contains("= rk_w", ignoreCase = true) ||
-                tableDescription.contains("RelMCor", ignoreCase = true)
+            // Funktionsrahmen MED17.1.62 text export, lines 1362729–1362764.
+            // The full definitions also list split injection (404E_big.xdf:156951–157149)
+            // and port injection (404H_big.xdf:176973) under the same RelMCor prefix.
+            val symbols = CORRECTION_SYMBOL.findAll("$tableName $tableDescription").toList()
+            if (symbols.isNotEmpty()) {
+                return symbols.all { it.groupValues[1].lowercase() in HOMOGENEOUS_MODES }
+            }
+            return (tableName.contains("Rel fuel mass fac inj type corr", ignoreCase = true) &&
+                HO_VARIANT_PATTERN.find(tableName)?.groupValues?.get(1) in setOf("1", "2", "3")) ||
+                tableDescription.contains("= rk_w", ignoreCase = true)
         }
+
+        private val CORRECTION_SYMBOL = Regex("""RelMCor([a-z0-9]+)""", RegexOption.IGNORE_CASE)
+        private val HOMOGENEOUS_MODES = setOf("hom1", "hom2", "hom3")
 
         private fun parseFuelType(name: String, desc: String): FuelType {
             val combined = "$name $desc"

@@ -22,7 +22,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import support.PrivateTestData
 import support.RequiresPrivateTestData
-import ui.screens.fueltrim.FuelTrimScreen
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -69,7 +68,7 @@ class FuelTrimW3WriteDuringRereadTest {
     @Test
     fun `write rk_w waits for the app to re-read the BIN after a write of every table`() =
         onStockBin { open, input, tables, reread ->
-            onNodeWithTag("map-switch-all").performClick()
+            tickAllFuelTrimTables()
             waitForIdle()
             awaitFuelTrimWrite()
 
@@ -97,7 +96,7 @@ class FuelTrimW3WriteDuringRereadTest {
             // The draft holds every correction now: there is nothing to write until the tuner keeps (5,5) at R0.
             waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-no-cells") == "Nothing to write" }
             onNode(fuelTrimWriteButton()).assertDoesNotExist()
-            onNodeWithTag("map-switch-all").performClick()
+            pickMapSwitch(0)
             waitForIdle()
             selectGridCell(5, 5)
             onNodeWithTag("fuel-trim-keep").performScrollTo().performClick()
@@ -185,15 +184,15 @@ class FuelTrimW3WriteDuringRereadTest {
             val input = tables.single { it.tableName == "Rel fuel mass fac inj type corr HO1 Gasoline 0" }
             assertEquals(0x67980, input.zAxis.address)
             for (cell in cells) assertEquals(cell.stock, word(open.bytes(), cell.offset))
-            val logs = listOf(file(LOG))
+            val logs = listOf(FuelTrimW3.fixedGridLog(LOG))
             val held = HeldReread().also { reread = it }
             CarLogs.open(logs)
             runReplayUiTest(testTimeout = 5.minutes) {
-                setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
+                setContent { open.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
                 waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded") == true }
                 assertEquals("✓ Loaded 1 file(s)", textOf("fuel-trim-status")?.substringBefore(" —"), "the log R0 holds")
                 assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() }, "the logs the screen reads")
-                pickMapSwitch(0) // the offsets below are map switch 0's; the log ran on switch 2
+                pickMapSwitch(0) // the offsets below are map switch 0's
                 steps(open, input, tables, held)
                 // Nothing may be left waiting on the lock when the screen goes away.
                 held.release()
