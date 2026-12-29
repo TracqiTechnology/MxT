@@ -8,7 +8,7 @@ import domain.math.map.Map3d
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 
-/** KFKHFM counts as fueling only where the family has an MLHFM workflow to write it from. */
+/** KFKHFM counts as fueling where the family corrects its metered air: it has MLHFM or FKKVS to correct. */
 class KfkhfmFuelBoundaryTest {
 
     private fun axis(address: Int, rows: Int, columns: Int) =
@@ -24,14 +24,14 @@ class KfkhfmFuelBoundaryTest {
         FuelChangeBoundary.selectFuelDefinitions(platform, listOf(kfkhfm to map), emptyMap()).map { it.tableName }
 
     @Test
-    fun `ME7 and Motronic compare KFKHFM`() {
+    fun `ME7, Motronic and MED9 compare KFKHFM`() {
         assertEquals(listOf("KFKHFM"), fuelingMaps(EcuPlatform.ME7))
+        assertEquals(listOf("KFKHFM"), fuelingMaps(EcuPlatform.MED9))
         assertEquals(listOf("KFKHFM"), fuelingMaps(EcuPlatform.MOTRONIC))
     }
 
     @Test
-    fun `MED9 and MED17 do not`() {
-        assertEquals(emptyList(), fuelingMaps(EcuPlatform.MED9))
+    fun `MED17 does not`() {
         assertEquals(emptyList(), fuelingMaps(EcuPlatform.MED17))
     }
 }
