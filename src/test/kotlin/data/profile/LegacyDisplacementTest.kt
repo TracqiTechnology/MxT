@@ -156,7 +156,10 @@ class LegacyDisplacementTest {
             val plsol = fixture.settings.loadPlsolSettings()
             val wdkDisp = fixture.openCar!!.setup.settings!!.wdkugdn.displacement
             if (pf.displacement != disp) failures += "$disp x $cyl became ${pf.displacement}"
-            if (plsol.displacement != 2.5) failures += "PLSOL displacement became ${plsol.displacement}"
+            val storedPlsol = ProjectStore(root).cars.value.single().setup.settings!!.plsol.displacement
+            if (plsol.displacement != disp || storedPlsol != disp) {
+                failures += "Expected shared PLSOL displacement $disp, read ${plsol.displacement}, stored $storedPlsol"
+            }
             if (wdkDisp != 2.5) failures += "WDKUGDN displacement became $wdkDisp"
         }
         // Already migrated: a second start must not multiply again.

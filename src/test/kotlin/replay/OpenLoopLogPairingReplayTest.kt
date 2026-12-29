@@ -67,7 +67,7 @@ class OpenLoopLogPairingReplayTest : ReplayTestBase() {
             val nav = NavigationState()
             runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                 showCarApp(FakeFileChooser(), nav, fixture = car.fixture)
-                runOnUiThread { nav.openStep(CalibrationStepId.OPEN_LOOP) }
+                runOnUiThread { nav.openStep(CalibrationStepId.MAF) }
                 waitUntil(timeoutMillis = 60_000) { car.fixture.findMap(CalibrationMapSlot.MLHFM) != null }
                 session()
             }
@@ -84,15 +84,15 @@ class OpenLoopLogPairingReplayTest : ReplayTestBase() {
         return text
     }
 
+    /** Whether open loop corrects anything, as the MLHFM view's card states it; comes back to the Logs view. */
     private fun SkikoComposeUiTest.awaitCorrection(enabled: Boolean) {
-        runCatching {
-            waitUntil(timeoutMillis = 60_000) {
-                runCatching {
-                    onNodeWithTag("ol-tab-1").run { if (enabled) assertIsEnabled() else assertIsNotEnabled() }
-                }.isSuccess
-            }
-        }
-        onNodeWithTag("ol-tab-1").run { if (enabled) assertIsEnabled() else assertIsNotEnabled() }
+        onNodeWithTag("maf-tab-0").performClick()
+        waitForIdle()
+        fun corrected() = textUnderTag("maf-open-percent")?.endsWith("%") == true
+        runCatching { waitUntil(timeoutMillis = 60_000) { corrected() == enabled } }
+        assertEquals(enabled, corrected(), "an open-loop correction: ${textUnderTag("maf-open-percent")}")
+        onNodeWithTag("maf-tab-2").performClick()
+        waitForIdle()
     }
 
     /**
@@ -115,7 +115,7 @@ class OpenLoopLogPairingReplayTest : ReplayTestBase() {
     @Test
     fun `an ME7 log is paired with the Zeitronix log another revision holds`() {
         openLoop(mapOf(0 to listOf(OpenLoopPair.WIDEBAND_LOG), 1 to listOf(OpenLoopPair.ME7_LOG)), onTheCar = 1) {
-            onNodeWithTag("ol-tab-2").performClick()
+            onNodeWithTag("maf-tab-2").performClick()
             awaitText("ol-match-0", "the pair") {
                 it == "${OpenLoopPair.ME7_LOG.name}: 5 of 5 open-loop pulls measured by ${OpenLoopPair.WIDEBAND_LOG.name}"
             }
@@ -140,7 +140,7 @@ class OpenLoopLogPairingReplayTest : ReplayTestBase() {
     @Test
     fun `a Zeitronix log of another drive is refused with the reason and corrects nothing`() {
         openLoop(mapOf(0 to listOf(otherDrive, OpenLoopPair.WIDEBAND_LOG))) {
-            onNodeWithTag("ol-tab-2").performClick()
+            onNodeWithTag("maf-tab-2").performClick()
             awaitText("ol-match-0", "the refusal") {
                 Regex(
                     Regex.escape(otherDrive.name) + ": \\d+ open-loop pulls?, no matching Zeitronix log. " +
@@ -162,7 +162,7 @@ class OpenLoopLogPairingReplayTest : ReplayTestBase() {
     fun `a pair whose clocks disagree is aligned by hand and given back to the automatic match`() {
         val fast = shortLogOnAFastClock()
         openLoop(mapOf(0 to listOf(fast, OpenLoopPair.WIDEBAND_LOG))) {
-            onNodeWithTag("ol-tab-2").performClick()
+            onNodeWithTag("maf-tab-2").performClick()
             awaitText("ol-match-0", "the refusal") {
                 it.startsWith("clock_fast.csv: 1 open-loop pull, no matching Zeitronix log. ${OpenLoopPair.WIDEBAND_LOG.name}: ")
             }
@@ -204,7 +204,7 @@ class OpenLoopLogPairingReplayTest : ReplayTestBase() {
         val cut = tempFile("zeitronix_cut.csv", (lines.take(first) + lines.drop(first + 600)).joinToString("\r\n"))
 
         openLoop(mapOf(0 to listOf(shortLogOnAFastClock(), OpenLoopPair.WIDEBAND_LOG, cut))) {
-            onNodeWithTag("ol-tab-2").performClick()
+            onNodeWithTag("maf-tab-2").performClick()
             awaitText("ol-match-0", "both are refused") { "no matching Zeitronix log" in it }
             onNodeWithTag("ol-log-tab-2").performClick()
             awaitText("ol-align-status", "the refusal") { it.startsWith("Refused: ") }
@@ -229,7 +229,7 @@ class OpenLoopLogPairingReplayTest : ReplayTestBase() {
             library.import(car.car, 1, listOf(cut, OpenLoopPair.ME7_LOG))
             fun read(tool: LogTool) = resolveToolLogs(car.car, tool, library).logs.map { it.name }
 
-            assertEquals(listOf(OpenLoopPair.ME7_LOG.name), read(LogTool.OPEN_LOOP), "ME7 logs are those of the revision on the car")
+            assertEquals(listOf(OpenLoopPair.ME7_LOG.name), read(LogTool.MAF), "ME7 logs are those of the revision on the car")
             assertEquals(listOf(OpenLoopPair.WIDEBAND_LOG.name, cut.name), read(LogTool.OPEN_LOOP_AFR))
 
             val pick = library.list(car.id, 0).single { it.name == OpenLoopPair.WIDEBAND_LOG.name }.id

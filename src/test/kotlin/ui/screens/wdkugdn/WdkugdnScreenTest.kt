@@ -3,6 +3,7 @@ package ui.screens.wdkugdn
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -22,7 +23,6 @@ import di.LocalMxTKoin
 import di.MxTKoin
 import di.TestDispatcherProvider
 import di.fakeMxTModule
-import domain.math.map.Map3d
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import kotlinx.coroutines.CompletableDeferred
@@ -78,31 +78,25 @@ class WdkugdnScreenTest {
         }
 
     @Test
-    fun `a cell typed over the calculated map is the value written`(@TempDir tmp: File) = screen(tmp) { vm, writer ->
-        val calculated = vm.uiState.value.outputMap!!
-        val typed = Array(calculated.zAxis.size) { calculated.zAxis[it].copyOf() }
-        typed[0][3] = 12.5
-
-        vm.editWdkugdn(Map3d(calculated.xAxis, calculated.yAxis, typed))
-        waitForIdle()
+    fun `Alpha-N submits only WDKUGDN as one batch`(@TempDir tmp: File) = screen(tmp) { _, writer ->
         onNode(hasText("Write WDKUGDN to Rev. 1") and hasClickAction()).performClick()
         waitForIdle()
         onNodeWithTag("write-confirm-yes").performClick()
         waitForIdle()
 
-        val (definition, written) = writer.writtenSingles.single()
+        assertTrue(writer.writtenSingles.isEmpty())
+        val definition = writer.writtenBatches.single().second.single().first
         assertEquals("WDKUGDN", definition.tableName)
-        assertEquals(12.5, written.zAxis[0][3])
-        assertEquals(calculated.zAxis[0][4], written.zAxis[0][4])
     }
 
     @Test
-    fun `a WDKUGDN equal to the file's offers nothing to write`(@TempDir tmp: File) = screen(tmp) { vm, _ ->
-        val file = vm.uiState.value.wdkugdnPair!!.second
-        vm.editWdkugdn(Map3d(file.xAxis, file.yAxis, file.zAxis))
-        waitForIdle()
-        onNode(hasText("Write WDKUGDN to Rev. 1") and hasClickAction()).assertDoesNotExist()
-    }
+    fun `a definition without the inverse shows the file curve and a warning`(@TempDir tmp: File) =
+        screen(tmp, without = setOf("KFWDKMSN")) { _, _ ->
+            onNodeWithTag("wdkugdn-original-root").assertExists()
+            onNodeWithTag("wdkugdn-inputs-missing").assertExists()
+            onNodeWithTag("wdkugdn-calculated-root").assertDoesNotExist()
+            onNode(hasText("Write WDKUGDN to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+        }
 
     /** #312: until the logs are in, the cam angles are not the car's. */
     @Test

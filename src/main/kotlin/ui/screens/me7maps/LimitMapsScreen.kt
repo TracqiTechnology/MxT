@@ -30,7 +30,7 @@ import kotlin.math.abs
 /**
  * `Tools -> Limit Maps` raw editor for the ME7 boost protection and WOT fueling tables
  * that do not yet have dedicated calculators (`KFDLULS`, `LDRQ0DY`, `LDRQ1DY`, `LDRQ1ST`,
- * `LDRQ0S`, `KFLDRQ2`, `LAMFA`, `KFLBTS`, `TABGBTS`).
+ * `LDRQ0S`, `KFLDRQ2`, `KFLBTS`, `TABGBTS`).
  *
  * `LDRXN`/`LDRXNZK`/`KFLDHBN` are written on `Boost -> Boost Request`, `DSLGRAD`/`DSLOFS` live on
  * `Air Model -> MAP Sensor`, `KFTARX` on `Boost -> Intake Temp`, and `KFMIZUFIL` on `Torque & Timing`.

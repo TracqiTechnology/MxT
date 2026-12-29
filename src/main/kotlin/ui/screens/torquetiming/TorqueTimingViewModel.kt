@@ -224,6 +224,12 @@ class TorqueTimingViewModel(
         SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default
     )
 
+    /**
+     * The lock KFZWOP and KFZW rebuild under. A click and a BIN read again on a worker both work out the page: without
+     * it, the one that took the older maps can publish last, and the page keeps showing them.
+     */
+    private val pageLock: Any = session.sharedAxes
+
     private val workflow = session.ecuModule.workflow
     private val caps = workflow.capabilities
     private val physics = session.ecuModule.physics
@@ -479,12 +485,18 @@ class TorqueTimingViewModel(
     }
 
     private fun revertPropagatedTargetLoad() {
-        forgetPropagatedTarget()
-        kfzwop?.applyTargetLoad(null)
-        kfzw?.applyTargetLoad(null)
+        synchronized(pageLock) {
+            forgetPropagatedTarget()
+            kfzwop?.applyTargetLoad(null)
+            kfzw?.applyTargetLoad(null)
+        }
     }
 
     private fun propagateTargetLoadFromKfmiop() {
+        synchronized(pageLock) { propagateTargetLoadLocked() }
+    }
+
+    private fun propagateTargetLoadLocked() {
         val st = kfmiop?.uiState?.value ?: return
         val passes = !st.keepKfmiop && st.actedOnKfmiop && st.kfmiopPair?.first?.kpAddressNote != true && st.platformWriteBlockedReason == null
         // The timing maps follow the breakpoints as the file will hold them, so that one write leaves what writing
@@ -1495,6 +1507,10 @@ class TorqueTimingViewModel(
     }
 
     private fun rebuild() {
+        synchronized(pageLock) { rebuildLocked() }
+    }
+
+    private fun rebuildLocked() {
         dropStaleQuestion()
         val cal = session.calibration.state.value
         val iopSt = kfmiop?.uiState?.value ?: KfmiopUiState()

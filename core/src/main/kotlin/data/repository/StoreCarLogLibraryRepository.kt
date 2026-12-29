@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,6 +68,9 @@ class StoreCarLogLibraryRepository(
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val pendingRequests = ConcurrentHashMap<String, RevisionLogAnalyzer.AnalysisRequest>()
     private val discovering = ConcurrentHashMap.newKeySet<File>()
+
+    /** The waiting for another try at a file that could not be read, one per file, for the car that is open. */
+    private val retries = ConcurrentHashMap<File, Pair<String, Job>>()
     private val resolvingPlatforms = ConcurrentHashMap.newKeySet<String>()
 
     override val changes: StateFlow<Long> = _changes.asStateFlow()
@@ -85,6 +89,11 @@ class StoreCarLogLibraryRepository(
                 _changes.value = storeTick + choiceTick.get()
             }
         }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            controller.openCar.map { it?.id }.distinctUntilChanged().collect { open ->
+                retries.values.removeIf { (carId, job) -> (carId != open).also { left -> if (left) job.cancel() } }
+            }
+        }
     }
 
     private fun key(carId: String, toolKey: String) = "$carId/$toolKey"
@@ -96,11 +105,12 @@ class StoreCarLogLibraryRepository(
     override fun listCar(car: Car): Map<Int, List<StoredLog>> = logStore.listCar(car)
     override fun listCarCached(car: Car): CarLogListing {
         val listing = logStore.listCarNow(car)
-        if (listing.unread.isNotEmpty()) scheduleDiscovery(listing.unread)
+        if (listing.unread.isNotEmpty()) scheduleDiscovery(car.id, listing.unread)
+        listing.unreadable.forEach { retryWhileOpen(car.id, it) }
         return listing
     }
 
-    private fun scheduleDiscovery(files: List<File>) {
+    private fun scheduleDiscovery(carId: String, files: List<File>) {
         val fresh = files.filter { discovering.add(it) }
         if (fresh.isEmpty()) return
         analysisScope.launch {
@@ -109,7 +119,43 @@ class StoreCarLogLibraryRepository(
             } finally {
                 discovering.removeAll(fresh.toSet())
             }
+            fresh.filter(logStore::isUnreadable).forEach { retryWhileOpen(carId, it) }
+            // Whatever the reads found, a listing called these files unread.
             bump()
+        }
+    }
+
+    private fun retryWhileOpen(carId: String, file: File) {
+        if (controller.openCar.value?.id != carId) return
+        retries.compute(file) { _, running ->
+            running?.takeIf { it.first == carId && it.second.isActive }
+                ?: (carId to analysisScope.launch { retry(carId, file) })
+        }
+    }
+
+    /** Tries [file] again, after ever longer pauses, while [carId] stays open and the file has no answer. */
+    private suspend fun retry(carId: String, file: File) {
+        var pause = FIRST_RETRY_MILLIS
+        while (true) {
+            delay(pause)
+            if (controller.openCar.value?.id != carId) return
+            pause = (pause * 2).coerceAtMost(LONGEST_RETRY_MILLIS)
+            // A file that changed is unread again and may be in discovery's hands.
+            if (!discovering.add(file)) continue
+            try {
+                val forgotten = logStore.forgetFailures(file)
+                if (!file.isFile) {
+                    if (forgotten) bump()
+                    return
+                }
+                if (forgotten) pause = FIRST_RETRY_MILLIS
+                if (logStore.detect(listOf(file))) bump()
+                if (logStore.isRead(file)) return
+                // It changed while it was being tried: what is there now has not been tried.
+                if (!logStore.isUnreadable(file)) pause = FIRST_RETRY_MILLIS
+            } finally {
+                discovering.remove(file)
+            }
         }
     }
 
@@ -323,5 +369,10 @@ class StoreCarLogLibraryRepository(
     override fun close() {
         analysisScope.cancel()
         scope.cancel()
+    }
+
+    private companion object {
+        const val FIRST_RETRY_MILLIS = 2_000L
+        const val LONGEST_RETRY_MILLIS = 60_000L
     }
 }

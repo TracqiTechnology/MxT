@@ -3,8 +3,10 @@ package ecu.med17
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.lambdatarget.LambdaTargetResolver
 import domain.model.pidgains.OscillationSpec
 import domain.model.range.RangeSpec
+import domain.port.CalibrationState
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
@@ -70,7 +72,12 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         ),
         CalibrationGroup(
             CalibrationGroupId.FUELING,
-            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM)
+            listOf(
+                CalibrationStepId.INJECTORS,
+                CalibrationStepId.PFI_SHARE,
+                CalibrationStepId.FUEL_TRIM,
+                CalibrationStepId.LAMBDA_TARGET,
+            )
         ),
         CalibrationGroup(
             CalibrationGroupId.AIR_MODEL,
@@ -87,10 +94,10 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override val quietStops: Map<CalibrationStepId, Set<String>> = mapOf(
+        CalibrationStepId.LAMBDA_TARGET to emptySet(),
         CalibrationStepId.TORQUE_TIMING to setOf("Pedal"),
         CalibrationStepId.BOOST_CONTROL to setOf("Faults"),
         CalibrationStepId.INTAKE_TEMP to emptySet(),
-        CalibrationStepId.OPEN_LOOP to setOf("Lambda Target"),
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
@@ -100,12 +107,15 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val ecuFileSources: List<EcuFileSource> = listOf(EcuFileSource.A2L)
 
-    override fun offersStep(step: CalibrationStepId, tables: List<Pair<TableDefinition, Map3d>>): Boolean {
-        if (step != CalibrationStepId.PFI_SHARE) return true
-        return PFI_FAMILIES.any { family ->
+    override val lambdaTarget: LambdaTargetResolver = Med17LambdaTargetResolver(allowSwitches = true)
+
+    override fun offersStep(step: CalibrationStepId, tables: List<Pair<TableDefinition, Map3d>>): Boolean = when (step) {
+        CalibrationStepId.PFI_SHARE -> PFI_FAMILIES.any { family ->
             val catalog = Ds1MapWriteTargetPolicy.discoverTargets(family, tables)
             catalog.nativeTables.isNotEmpty() || catalog.hasSwitchSlots
         }
+        CalibrationStepId.LAMBDA_TARGET -> lambdaTarget.resolve(CalibrationState(tables = tables), false).hasAnyWritable
+        else -> true
     }
 
     override val range: RangeSpec get() = Med17Range.spec
@@ -131,6 +141,7 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
             else "#fueling-krkate--injector-scaling"
         CalibrationStepId.PFI_SHARE -> "#dual-injection-krkate_pfi--krkate_gdi"
         CalibrationStepId.FUEL_TRIM -> "#fuel-trim-rk_w-correction"
+        CalibrationStepId.LAMBDA_TARGET -> "#lambda-target"
         CalibrationStepId.PRESSURE_SENSORS -> "#pressure-sensors"
         CalibrationStepId.TORQUE_TIMING ->
             if (isTimingView(view)) "#kfzwop-optimal-ignition-timing" else "#kflmiop-loadfill-to-torque"

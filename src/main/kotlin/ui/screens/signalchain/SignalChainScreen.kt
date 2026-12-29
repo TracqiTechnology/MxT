@@ -367,14 +367,14 @@ private fun RowsPlate(link: SignalChain.Link) {
 /** Where a limit is dealt with, the first of these the car offers. */
 private fun stepsFor(kind: SignalChain.LimitKind): List<CalibrationStepId> = when (kind) {
     SignalChain.LimitKind.MAF, SignalChain.LimitKind.MAF_VOLTAGE ->
-        listOf(CalibrationStepId.OPEN_LOOP, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.FUEL_TRIM)
+        listOf(CalibrationStepId.MAF, CalibrationStepId.FUEL_TRIM)
     SignalChain.LimitKind.INJECTORS -> listOf(CalibrationStepId.INJECTORS)
     SignalChain.LimitKind.DIRECT_INJECTORS -> listOf(CalibrationStepId.PFI_SHARE, CalibrationStepId.INJECTORS)
     SignalChain.LimitKind.TURBO -> listOf(CalibrationStepId.BOOST_CONTROL)
     SignalChain.LimitKind.MAP_SENSOR -> listOf(CalibrationStepId.MAP_SENSOR)
     SignalChain.LimitKind.THROTTLE -> listOf(CalibrationStepId.THROTTLE_HANDOFF)
     SignalChain.LimitKind.BOOST_CEILING -> listOf(CalibrationStepId.BOOST_REQUEST)
-    SignalChain.LimitKind.LEAN -> listOf(CalibrationStepId.OPEN_LOOP, CalibrationStepId.FUEL_TRIM)
+    SignalChain.LimitKind.LEAN -> listOf(CalibrationStepId.MAF, CalibrationStepId.FUEL_TRIM)
 }
 
 @Composable

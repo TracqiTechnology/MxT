@@ -317,8 +317,9 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
 
             // Bug 3 on MED17: KRKATE zero / negative / blank inputs must disable Write and NEVER write 0x0000!
             openStep(CalibrationStepId.INJECTORS)
-            waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").firstOrNull() == "0.238396" }
-            val krkWriteBtn = hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()
+            showInjectorsView("port")
+            waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").firstOrNull() == switch0Shown(stockBytes, Med17Injectors.PORT) }
+            val krkWriteBtn = hasText("Write KRKATE_PFI", substring = true) and hasClickAction()
 
             typeInjectorField("med17-injector-flow", "0")
             assertTrue(writeBandAfter("med17-port-write-band").none { "∞" in it || "NaN" in it }, "MED17 KRKATE must not show ∞/NaN")
@@ -392,7 +393,8 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
             openStep(CalibrationStepId.INJECTORS)
-            val portWrite = hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()
+            val portWrite = hasText("Write KRKATE_PFI", substring = true) and hasClickAction()
+            showInjectorsView("port")
             waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").isNotEmpty() }
 
             // A. Port Injector zero flow -> calculation refused, Write disabled
@@ -415,7 +417,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             // C. Direct Injector negative flow -> calculation refused, Write disabled
             showInjectorsView("direct")
             typeInjectorField("med17-injector-flow", "-100")
-            onNode(hasText("Write KRKATE_GDI to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KRKATE × 20 to Rev. 1") and hasClickAction()).assertIsNotEnabled()
 
             // D. On-time calculator invalid inputs:
             openStep(CalibrationStepId.PFI_SHARE)

@@ -260,10 +260,10 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 val direct = "med17-direct-write-band"
                 fun awaitBefore(band: String, shown: String) =
                     waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore(band).firstOrNull() == shown }
+                showInjectorsView("port")
                 awaitBefore(port, switch0Shown(stockBytes, Med17Injectors.PORT))
                 assertEquals("0.496", text("med17-cylinder-displacement"), "2.48L / 5 cyl = 0.496 dm^3")
-                tickAllMapSwitches()
-                // At 0.789 the ethanol words sit on a rounding edge, so the ethanol density is typed.
+                typeInjectorField("med17-e0-density", "0.755")
                 typeInjectorField("med17-e100-density", "0.785")
                 typeInjectorField("med17-injector-flow", "440")
                 val shownKrkate = writeBandAfter(port).first()
@@ -272,7 +272,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                     "KRKATE $shownKrkate must match MED17 FR Formel 158 ${InjectionW7.FR_KRKATE_440}"
                 )
                 val beforeStep1 = store.revisionBin(carId, 0).readBytes()
-                writeInjectorBand("KRKATE_PFI")
+                writeInjectorBand("KRKATE_PFI × 20")
                 waitForTag("draft-banner")
                 assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
@@ -280,7 +280,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 // KRKATE = 1.2929 x 0.496 / (100 x 1.6667e-5 x AFR x cc/min x density) x 96000, whole part stored,
                 // as InjectionW7 derives the words: gasoline 440 = 7563.86 -> 7563, ethanol (9.0 / 0.785) 11882.
                 val afterStep1 = r1.readBytes()
-                assertEquals(PFI_440_BYTES, InjectionW7.bytes(afterStep1, InjectionW7.KRKTE_PFI, 2), "Step 1 KRKTE_PFI bytes")
+                assertEquals(PFI_440_BYTES, InjectionW7.bytes(afterStep1, Med17Injectors.PORT.gasoline(0), 2), "Step 1 KRKTE_PFI switch 0 bytes")
                 Med17Injectors.assertAllSwitchesWritten(beforeStep1, afterStep1, Med17Injectors.PORT, 7563, 11882)
                 awaitBefore(port, "0.078781")
 
@@ -289,21 +289,20 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 typeInjectorField("med17-injector-flow", "880")
                 assertEquals(0.039395, writeBandAfter(port).first().toDouble(), 2e-6, "Step 2a port KRKATE")
                 val beforeStep2a = r1.readBytes()
-                writeInjectorBand("KRKATE_PFI")
+                writeInjectorBand("KRKATE_PFI × 20")
                 val afterStep2a = r1.readBytes()
-                assertEquals(PFI_880_BYTES, InjectionW7.bytes(afterStep2a, InjectionW7.KRKTE_PFI, 2), "Step 2a KRKATE_PFI 880cc bytes")
+                assertEquals(PFI_880_BYTES, InjectionW7.bytes(afterStep2a, Med17Injectors.PORT.gasoline(0), 2), "Step 2a KRKATE_PFI 880cc switch 0 bytes")
                 Med17Injectors.assertAllSwitchesWritten(beforeStep2a, afterStep2a, Med17Injectors.PORT, 3781, 5941)
                 awaitBefore(port, "0.039385")
 
                 // Step 2b: 1615.5 cc/min direct injectors at 100 bar: gasoline 2060.05 -> 2060, ethanol 3236.
                 showInjectorsView("direct")
                 awaitBefore(direct, switch0Shown(stockBytes, Med17Injectors.DIRECT))
-                tickAllMapSwitches()
                 typeInjectorField("med17-injector-flow", "1615.5")
                 val beforeStep2b = r1.readBytes()
-                writeInjectorBand("KRKATE_GDI")
+                writeInjectorBand("KRKATE × 20")
                 val afterStep2b = r1.readBytes()
-                assertEquals(GDI_1615_BYTES, InjectionW7.bytes(afterStep2b, InjectionW7.KRKTE_GDI, 2), "Step 2b KRKATE_GDI 1.5x flow bytes")
+                assertEquals(GDI_1615_BYTES, InjectionW7.bytes(afterStep2b, Med17Injectors.DIRECT.gasoline(0), 2), "Step 2b KRKATE 1.5x flow switch 0 bytes")
                 Med17Injectors.assertAllSwitchesWritten(beforeStep2b, afterStep2b, Med17Injectors.DIRECT, 2060, 3236)
                 awaitBefore(direct, "0.021458")
 
@@ -337,10 +336,10 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 val calcText = tagText("pfi-calculation-result")
                 for (expectedLine in listOf(
                     "Available window: 24.00 ms",
-                    "Effective KRKATE: PFI 0.04982, GDI 0.02144",
+                    "Effective KRKATE: PFI 0.04982, GDI 0.01384",
                     "Port (PFI) on-time:   3.7364 ms",
-                    "Direct (GDI) on-time: 1.6078 ms",
-                    "Total on-time:        5.3442 ms"
+                    "Direct (GDI) on-time: 1.0378 ms",
+                    "Total on-time:        4.7742 ms"
                 )) {
                     assertTrue(expectedLine in calcText, "Step 2c FRLFSDP on-time check missing '$expectedLine' in:\n$calcText")
                 }
@@ -355,7 +354,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 onNodeWithTag("pfi-calculate").performScrollTo().performClick()
                 waitForIdle()
                 val absolute = tagText("pfi-calculation-result")
-                assertTrue("Effective KRKATE: PFI 0.04824, GDI 0.02144" in absolute, absolute)
+                assertTrue("Effective KRKATE: PFI 0.04824, GDI 0.01384" in absolute, absolute)
                 assertTrue("Port (PFI) on-time:   3.6177 ms" in absolute, absolute)
                 onNodeWithTag("pfi-pressure-mode-gauge").performScrollTo().performClick()
                 waitForIdle()
@@ -659,18 +658,18 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         app(FakeFileChooser(), window = E2E_WINDOW) {
             awaitMapParsed { list -> list.any { it.first.zAxis.address == InjectionW7.KRKTE_PFI } }
             openStep(CalibrationStepId.INJECTORS)
+            waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-direct-write-band").firstOrNull() == "0.021458" }
+            val writeGdi = onNode(hasText("Write KRKATE × 20 to Rev. 2") and hasClickAction())
+            typeInjectorField("med17-injector-flow", "1700")
+            writeGdi.assertIsEnabled()
+            typeInjectorField("med17-injector-flow", "1615.5")
+            showInjectorsView("port")
             waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").firstOrNull() == "0.039385" }
-            val writePfi = onNode(hasText("Write KRKATE_PFI to Rev. 2") and hasClickAction())
+            val writePfi = onNode(hasText("Write KRKATE_PFI × 20 to Rev. 2") and hasClickAction())
             typeInjectorField("med17-injector-flow", "900")
             writePfi.assertIsEnabled()
             typeInjectorField("med17-injector-flow", "880")
             assertTrue("E0 IN REV. 1" in writeBandTexts("med17-port-write-band"), "the values shown are Rev. 1's, without a draft too")
-            showInjectorsView("direct")
-            waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-direct-write-band").firstOrNull() == "0.021458" }
-            val writeGdi = onNode(hasText("Write KRKATE_GDI to Rev. 2") and hasClickAction())
-            typeInjectorField("med17-injector-flow", "1700")
-            writeGdi.assertIsEnabled()
-            typeInjectorField("med17-injector-flow", "1615.5")
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             assertEquals(listOf("5200", "5200"), analyzedPressures(), "$pairLabel: KFLMIOP analyzed pressures survive restart")
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
@@ -690,8 +689,8 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         expectedDrlZ: ByteArray,
         expectedImxZ: ByteArray,
     ) {
-        assertEquals(PFI_880_BYTES, InjectionW7.bytes(r1, InjectionW7.KRKTE_PFI, 2), "$label global: Step 1+2a KRKTE_PFI intact")
-        assertEquals(GDI_1615_BYTES, InjectionW7.bytes(r1, InjectionW7.KRKTE_GDI, 2), "$label global: Step 2b KRKTE_GDI intact")
+        assertEquals(PFI_880_BYTES, InjectionW7.bytes(r1, Med17Injectors.PORT.gasoline(0), 2), "$label global: Step 1+2a KRKATE_PFI switch 0 intact")
+        assertEquals(GDI_1615_BYTES, InjectionW7.bytes(r1, Med17Injectors.DIRECT.gasoline(0), 2), "$label global: Step 2b KRKATE switch 0 intact")
         for ((z, bytes) in rkwSnapshot) {
             assertContentEquals(bytes, r1.copyOfRange(z, z + 512), "$label global: Step 3 rk_w @ 0x${z.toString(16)} intact")
         }

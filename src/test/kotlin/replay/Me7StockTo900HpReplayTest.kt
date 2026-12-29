@@ -30,6 +30,7 @@ import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.grid
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ClosedOpenLoopW8.openMlhfmTab
+import replay.ClosedOpenLoopW8.hasMafCorrection
 import replay.ComposeInteractions.clickWriteAndConfirm
 import replay.ComposeInteractions.editCell
 import replay.LdrpidW4Interactions.awaitCleared
@@ -186,7 +187,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     createCar(chooser, stockBin, "Race S4")
                     openSection("Setup")
                     awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null && projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null }
-                    openStep(CalibrationStepId.CLOSED_LOOP)
+                    openStep(CalibrationStepId.MAF)
 
                     // The four logs are imported for real; the parse the import starts is held until the click.
                     gate.hold()
@@ -217,7 +218,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     click("cl-filter-apply")
                     waitUntil(timeoutMillis = WAIT_MS) { !exists("cl-filter-tps") }
                     waitUntil(timeoutMillis = 60_000L) {
-                        onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                        hasMafCorrection()
                     }
                 }
             }
@@ -319,22 +320,8 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 val diskKrkteR1 = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KRKTE, "KRKTE R1").zAxis[0][0]
                 assertEquals(r1KrkteFr, diskKrkteR1, 0.0002, "R1 KRKTE round-trip on disk")
 
-                // ── R1 Step 1b: Fueling -> Injector Scaling sub-tab (TVUB + Pressure) ─
-                openView("Injector Scaling")
-                InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("349")
-                InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("850")
-                InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.performScrollTo().performTextReplacement("4.0")
-                InjectionW7.run { field("Dead Time @ 14V (ms)", 1) }.performScrollTo().performTextReplacement("0.85")
-                InjectionW7.run { field("TVUB Voltage Table (optional)", 0) }.performScrollTo()
-                    .performTextReplacement("6.0:2.8, 8.0:1.9, 10.0:1.3, 12.0:1.0, 14.0:0.85, 16.0:0.7")
-                safeClickText("Calculate")
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    runCatching { onNodeWithText("KRKTE Scaling Result").assertExists() }.isSuccess
-                }
-                openView("KRKTE")
-
                 // ── R1 Step 2: Closed Loop MLHFM across 4 real ME7 logs + filter + poly fit ─
-                openStep(CalibrationStepId.CLOSED_LOOP)
+                openStep(CalibrationStepId.MAF)
                 importOnTool(chooser, listOf(logMe7, logWot1, logWot2, logWot3))
                 waitUntil(timeoutMillis = 60_000L) { toolLogsLabel() == "4 logs from Rev. 0" }
 
@@ -346,16 +333,15 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // Wait for 4-log background parse to finish, fit degree 6 from WriteBand, and write!
                 waitUntil(timeoutMillis = 60_000L) {
-                    onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                    hasMafCorrection()
                 }
-                waitForTag("cl-poly-degree")
-                typeInto("cl-poly-degree", "6")
-                click("cl-fit-mlhfm")
+                waitForTag("maf-poly-degree")
+                typeInto("maf-poly-degree", "6")
+                click("maf-fit-mlhfm")
                 val mlhfmBeforeCl = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.MLHFM, "MLHFM before CL")
-                clickFuelingBandWrite("cl-write-band")
-                click("cl-write-confirm-yes")
+                clickFuelingBandWrite("maf-write-band")
                 waitUntil(timeoutMillis = WAIT_MS) {
-                    bandHasText("cl-write-band", "Written successfully")
+                    bandHasText("maf-write-band", "Written successfully")
                 }
                 val mlhfmAfterCl = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.MLHFM, "MLHFM after CL")
                 assertTrue(
@@ -367,8 +353,8 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     "Closed Loop MLHFM on disk must remain finite & non-negative"
                 )
 
-                // ── R1 Step 3: Open Loop MLHFM + Zeitronix wideband chained ON TOP of Closed Loop ─
-                openStep(CalibrationStepId.OPEN_LOOP)
+                // ── R1 Step 3: the open-loop logs and their Zeitronix wideband join the closed-loop ones in one MLHFM ─
+                openStep(CalibrationStepId.MAF)
                 // The pair arrives next to the four Closed Loop logs, none of which was recorded with the Zeitronix export.
                 importOnTool(chooser, listOf(logOl, logAfr), prefix = "tool-logs-afr")
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "5 logs from Rev. 0" }
@@ -380,15 +366,15 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 typeInto("ol-filter-rpm", "2000")
                 click("ol-filter-apply")
 
-                openMlhfmTab("ol-tab-0")
-                clickFuelingBandWrite("ol-write-band")
+                openMlhfmTab("open")
+                clickFuelingBandWrite("maf-write-band")
                 waitUntil(timeoutMillis = WAIT_MS) {
-                    bandHasText("ol-write-band", "Written successfully")
+                    bandHasText("maf-write-band", "Written successfully")
                 }
                 val mlhfmAfterOl = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.MLHFM, "MLHFM after OL")
                 assertTrue(
                     mlhfmAfterOl.zAxis.indices.any { abs(mlhfmAfterOl.zAxis[it][0] - mlhfmAfterCl.zAxis[it][0]) > 0.1 },
-                    "Open Loop + Zeitronix MLHFM write must update high-voltage MAF curve on top of Closed Loop"
+                    "The open-loop logs must move the high-voltage MAF curve beyond the closed-loop-only write"
                 )
                 r2MlhfmWritten = mlhfmAfterOl
 
@@ -453,18 +439,6 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 assertTrue(bandHasText("krkte-write-band", "Written successfully"), "R2 KRKTE write status")
                 val diskKrkteR2 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE, "KRKTE R2").zAxis[0][0]
                 assertEquals(expectedKrkte900Hp, diskKrkteR2, 0.0002, "R2 900HP E85 KRKTE round-trip on disk")
-
-                // ── R2 Step 6b: Injector Scaling 900 HP check (349 -> 1700cc @ 4.5 bar) ─
-                openView("Injector Scaling")
-                InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("349")
-                InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("1700")
-                InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.performScrollTo().performTextReplacement("4.5")
-                InjectionW7.run { field("Dead Time @ 14V (ms)", 1) }.performScrollTo().performTextReplacement("1.15")
-                safeClickText("Calculate")
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    runCatching { onNodeWithText("KRKTE Scaling Result").assertExists() }.isSuccess
-                }
-                openView("KRKTE")
 
                 // ── R2 Step 7: PLSOL multi-log auto-fill + extreme 900 HP sweep ──
                 openStep(CalibrationStepId.BOOST_REQUEST)
@@ -742,7 +716,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
             awaitMapParsed { it.any { (d, _) -> d.tableName == "KRKTE" } }
             openStep(CalibrationStepId.INJECTORS)
             val write = onNode(hasText("Write KRKTE to Rev. 3") and hasClickAction())
-            write.assertDoesNotExist()
+            write.assertIsEnabled()
             InjectionW7.run { fieldHolding("1700.0") }.performScrollTo().performTextReplacement("1750")
             write.assertIsEnabled()
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")

@@ -1,9 +1,19 @@
 package ui.screens.me7maps
 
+import javax.imageio.ImageIO
+import ui.components.tq.ScreenGround
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -19,6 +29,7 @@ import data.parser.xdf.XdfParser
 import data.project.CarContext
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
+import data.writer.BinWriter
 import di.FakeBinWriteGateway
 import di.FakeCalibrationRepository
 import di.FakeCarSettingsRepository
@@ -64,13 +75,14 @@ class MapSensorAndLimitMapsScreenTest {
     }
 
     @Test
-    fun `MAP Sensor initializes on Stock with zero diff, computes 3_0 bar, and writes atomically`(
+    fun `MAP Sensor opens on the file with nothing to write, takes a range, and writes atomically`(
         @TempDir tmp: File
     ) {
         val (cal, binCopy) = load551MStock(tmp)
         val writer = FakeBinWriteGateway(
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
         )
+        writer.encodableRangeResolver = { BinWriter.encodableRange(it) }
         val settings = FakeCarSettingsRepository(initialHack5120 = false)
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher()), cal, writer, settings))
@@ -90,25 +102,26 @@ class MapSensorAndLimitMapsScreenTest {
                 }
                 waitForIdle()
 
-                // Stock 551M BIN: 541.00 hPa/V, -16.41 hPa -> matches Stock pill, Write disabled (unchanged)
-                onNodeWithTag("map-preset-0").assertIsDisplayed()
-                onNodeWithTag("map-preset-1").assertIsDisplayed()
-                onNodeWithTag("map-preset-2").assertIsDisplayed()
-                onNodeWithTag("map-preset-3").assertIsDisplayed()
+                // Stock 551M BIN: 541.00 hPa/V, -16.41 hPa. The button is there, and with nothing changed writes nothing.
+                onNodeWithTag("map-wizard-range").assertIsDisplayed()
+                onNodeWithTag("map-wizard-reset").assertDoesNotExist()
                 onNodeWithText("DSLGRAD · In Rev. 1").assertExists()
                 onNodeWithText("DSLOFS · In Rev. 1").assertExists()
-                onNodeWithText("Write DSLGRAD + DSLOFS to R1").assertDoesNotExist()
-                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).assertDoesNotExist()
-
-                // Pick 3.0 bar -> (3000 - 200) / (4.65 - 0.40) = 658.82 hPa/V, 200 - 658.8235 * 0.40 = -63.53 hPa
-                onNodeWithTag("map-preset-2").performClick()
+                onNode(write).assertIsEnabled().performClick()
                 waitForIdle()
-                onNodeWithText("658.82").assertExists()
-                onNodeWithText("-63.53").assertExists()
-                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).assertIsEnabled()
+                onNodeWithTag("write-confirm-yes").assertDoesNotExist()
+                onNodeWithText("Nothing changed").assertExists()
+                assertEquals(0, writer.writtenBatches.size)
+
+                // 3000 mbar: (3000 - 200) / (4.65 - 0.40) = 658.82 hPa/V, 200 - 658.8235 * 0.40 = -63.53 hPa
+                onNodeWithTag("map-wizard-range").performTextReplacement("3000")
+                waitForIdle()
+                onNodeWithTag("map-wizard-dslgrad").assertTextEquals("658.82")
+                onNodeWithTag("map-wizard-dslofs").assertTextEquals("-63.53")
+                onNode(write).assertIsEnabled()
 
                 // Confirm atomic write of DSLGRAD + DSLOFS
-                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).performClick()
+                onNode(write).performClick()
                 waitForIdle()
                 onNodeWithTag("write-confirm-yes").performClick()
                 waitForIdle()
@@ -120,7 +133,16 @@ class MapSensorAndLimitMapsScreenTest {
                 onNodeWithTag("map-wizard-v2").performTextReplacement("0.20")
                 waitForIdle()
                 onNodeWithTag("write-target-reason").assertExists()
-                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write", substring = true) and hasClickAction()).assertIsNotEnabled()
+
+                // Reset shows only while a constant is typed.
+                onNodeWithTag("map-wizard-v2").performTextReplacement("4.65")
+                onNodeWithTag("map-wizard-dslgrad").performTextReplacement("700")
+                waitForIdle()
+                onNodeWithTag("map-wizard-reset").performClick()
+                waitForIdle()
+                onNodeWithTag("map-wizard-dslgrad").assertTextEquals("658.82")
+                onNodeWithTag("map-wizard-reset").assertDoesNotExist()
             }
         } finally {
             vm.close()
@@ -134,6 +156,9 @@ class MapSensorAndLimitMapsScreenTest {
         tmp: File,
         transform: (CalibrationState) -> CalibrationState,
         binName: String = "8D0907551M-0002.bin",
+        width: Int = 1100,
+        height: Int = 760,
+        dark: Boolean = true,
         test: androidx.compose.ui.test.ComposeUiTest.(Me7ProtectionViewModel) -> Unit
     ) {
         val (cal, binCopy) = load551MStock(tmp, binName)
@@ -141,6 +166,8 @@ class MapSensorAndLimitMapsScreenTest {
         val writer = FakeBinWriteGateway(
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
         )
+        writer.encodableRangeResolver = { BinWriter.encodableRange(it) }
+        writer.storedValueResolver = BinWriter::storedValue
         val platform = domain.model.platform.CalibrationPlatformService.binary(EcuPlatform.ME7, binCopy, cal.state.value.tableDefinitions)
         val settings = FakeCarSettingsRepository(initialHack5120 = platform == domain.model.platform.CalibrationPlatform.ME7_5120)
         val koinApp = MxTKoin.createApplication(
@@ -150,10 +177,10 @@ class MapSensorAndLimitMapsScreenTest {
         val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "map-sensor-ui")
         val vm = scope.get<Me7ProtectionViewModel> { parametersOf(ctx) }
         try {
-            runDesktopComposeUiTest(width = 1100, height = 760) {
+            runDesktopComposeUiTest(width = width, height = height) {
                 setContent {
                     androidx.compose.runtime.CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
-                        MxTTheme(darkTheme = true) { Me7ProtectionScreen(viewModel = vm) }
+                        MxTTheme(darkTheme = dark) { ScreenGround { Me7ProtectionScreen(viewModel = vm) } }
                     }
                 }
                 waitForIdle()
@@ -168,9 +195,73 @@ class MapSensorAndLimitMapsScreenTest {
 
     private val write = hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()
 
-    /** 1200 hPa/V with the stock -16.41 hPa: 463.59 hPa at 0.40 V and 5563.59 hPa at 4.65 V, no preset. */
     @Test
-    fun `a sensor of no preset is shown from the file, not as Stock`(@TempDir tmp: File) = withSensorPage(
+    fun `MAP Sensor fits 1100, 1440 and 2000 in light, and Tab goes down the levels`(@TempDir tmp: File) {
+        for ((width, height) in listOf(1100 to 800, 1440 to 940, 2000 to 1100)) {
+            withSensorPage(File(tmp, "$width").apply { mkdirs() }, { it }, width = width, height = height, dark = false) { _ ->
+                onNodeWithTag("map-wizard-range").performTextReplacement("3000")
+                waitForIdle()
+                onNodeWithTag("map-sensor-points").assertIsDisplayed()
+                onNodeWithTag("map-sensor-constants").assertIsDisplayed()
+                onNode(write).assertIsDisplayed().assertIsEnabled()
+                val folder = File("build/reports/map-sensor").apply { mkdirs() }
+                ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(folder, "${width}x$height-light.png"))
+
+                onNodeWithTag("map-wizard-range").requestFocus()
+                for (next in listOf("v1", "p1", "v2", "p2", "dslgrad", "dslofs")) {
+                    onRoot().performKeyInput { pressKey(Key.Tab) }
+                    waitForIdle()
+                    onNodeWithTag("map-wizard-$next").assertIsFocused()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `with only DSLGRAD defined the band shows the value the write takes`(@TempDir tmp: File) = withSensorPage(
+        tmp,
+        transform = { state -> state.copy(tables = state.tables.filterNot { it.first.tableName == "DSLOFS" }) },
+    ) { _ ->
+        onNodeWithTag("map-wizard-dslgrad").performTextReplacement("700")
+        waitForIdle()
+        onNodeWithText("700.00").assertExists()
+        onNode(hasText("Write DSLGRAD to Rev. 1") and hasClickAction()).assertIsEnabled()
+    }
+
+    @Test
+    fun `the band shows what the file will hold, not what is typed`(@TempDir tmp: File) =
+        withSensorPage(tmp, transform = { it }) { _ ->
+            // A third of a count past 700 = 44800 / 64: the file holds 700.
+            onNodeWithTag("map-wizard-dslgrad").performTextReplacement("700.0052")
+            waitForIdle()
+            val inBand = hasAnyAncestor(hasTestTag("map-sensor-write-band"))
+            onNode(hasText("700.00") and inBand).assertExists()
+            onNode(hasText("700.01") and inBand).assertDoesNotExist()
+        }
+
+    @Test
+    fun `with no BIN the button is there, greyed, with its reason`(@TempDir tmp: File) = withSensorPage(
+        tmp,
+        transform = { CalibrationState() },
+    ) { _ ->
+        onNode(hasText("Write", substring = true) and hasClickAction()).assertIsDisplayed().assertIsNotEnabled()
+        onNodeWithTag("write-target-reason").assertTextEquals("No BIN loaded")
+    }
+
+    @Test
+    fun `with neither constant defined the button is there, greyed, with its reason`(@TempDir tmp: File) = withSensorPage(
+        tmp,
+        transform = { state ->
+            state.copy(tables = state.tables.filterNot { it.first.tableName in setOf("DSLGRAD", "DSLOFS") })
+        },
+    ) { _ ->
+        onNode(hasText("Write", substring = true) and hasClickAction()).assertIsDisplayed().assertIsNotEnabled()
+        onNodeWithTag("write-target-reason").assertTextEquals("DSLGRAD and DSLOFS are not in this definition")
+    }
+
+    /** 1200 hPa/V with the stock -16.41 hPa: 463.59 hPa at 0.40 V and 5563.59 hPa at 4.65 V, no known sensor. */
+    @Test
+    fun `a sensor MxT does not know is shown from the file, with no range`(@TempDir tmp: File) = withSensorPage(
         tmp,
         transform = { state ->
             state.copy(tables = state.tables.map { (def, map) ->
@@ -179,22 +270,23 @@ class MapSensorAndLimitMapsScreenTest {
             })
         }
     ) { vm ->
-        assertEquals(null, vm.uiState.value.selectedPill)
-        onNodeWithText("463.59").assertExists()
-        onNodeWithText("5563.59").assertExists()
-        onNode(write).assertDoesNotExist()
+        assertEquals("", vm.uiState.value.rangeText)
+        assertEquals("1200.00", vm.uiState.value.dslgradText)
+        assertEquals(463.59, vm.uiState.value.p1Text.toDouble(), 0.01)
+        assertEquals(5563.59, vm.uiState.value.p2Text.toDouble(), 0.01)
+        assertTrue(vm.uiState.value.changedConstants.isEmpty())
     }
 
     @Test
-    fun `a detected 5120 file halves the new sensor values and offers no write until edited`(@TempDir tmp: File) =
+    fun `a detected 5120 file halves the new sensor values and proposes nothing until edited`(@TempDir tmp: File) =
         withSensorPage(tmp, transform = { it }, binName = "8D0907551M-0002 (stock MAP 5120).bin") { vm ->
             assertTrue(vm.uiState.value.hack5120)
-            onNode(write).assertDoesNotExist()
+            assertTrue(vm.uiState.value.changedConstants.isEmpty())
             onNodeWithTag("map-wizard-5120").assertDoesNotExist()
-            onNodeWithTag("map-preset-2").performClick()
+            onNodeWithTag("map-wizard-range").performTextReplacement("3000")
             waitForIdle()
-            onNodeWithText("329.41").assertExists()
-            onNodeWithText("-31.76").assertExists()
+            onNodeWithTag("map-wizard-dslgrad").assertTextEquals("329.41")
+            onNodeWithTag("map-wizard-dslofs").assertTextEquals("-31.76")
         }
 
     /** The V1/P1 and V2/P2 dots are read from the fields: a comma is the same number, so the same chart. */
@@ -220,6 +312,7 @@ class MapSensorAndLimitMapsScreenTest {
         val writer = FakeBinWriteGateway(
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
         )
+        writer.encodableRangeResolver = { BinWriter.encodableRange(it) }
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher()), cal, writer))
         )
@@ -262,6 +355,7 @@ class MapSensorAndLimitMapsScreenTest {
         val writer = FakeBinWriteGateway(
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
         )
+        writer.encodableRangeResolver = { BinWriter.encodableRange(it) }
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher()), cal, writer))
         )
@@ -289,10 +383,11 @@ class MapSensorAndLimitMapsScreenTest {
                     onNodeWithTag("me7-spec-$excluded").assertDoesNotExist()
                 }
 
-                // Switch to WOT Fueling: 3 specs present
+                // Switch to WOT Fueling: KFLBTS & TABGBTS remain; LAMFA moved to Fueling -> Lambda Target
                 onNodeWithTag("me7-maps-tab-fueling").performClick()
                 waitForIdle()
-                for (key in listOf("lamfa", "kflbts", "tabgbts")) {
+                onNodeWithTag("me7-spec-lamfa").assertDoesNotExist()
+                for (key in listOf("kflbts", "tabgbts")) {
                     onNodeWithTag("me7-spec-$key").assertExists()
                 }
             }

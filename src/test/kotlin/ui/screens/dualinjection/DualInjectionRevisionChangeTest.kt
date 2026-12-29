@@ -63,7 +63,6 @@ class DualInjectionRevisionChangeTest {
                 { assertEquals(outcome, state.port.writeOutcome, "KRKATE_PFI outcome $at") },
                 { assertEquals(edited, state.port.tvubEdited, "TVUB edit $at") },
                 { assertEquals(if (edited) TYPED else STOCK, state.port.tvubCalculatedMap?.zAxis?.first()?.first(), "TVUB $at") },
-                { assertEquals(edited, state.split.averageTables, "average-temperature tick $at") },
             )
         }
     }
@@ -103,7 +102,6 @@ class DualInjectionRevisionChangeTest {
                 assertEquals(BinWriteOutcome.Success, vm.writePortInjector())
                 vm.editTvubMap(Map3d(volts, emptyArray(), arrayOf(Array(4) { TYPED })))
                 vm.setAllPfiMapSwitches(true)
-                vm.setPfiAverageTables(true)
                 Page(vm, calibration, rev0, rev1).run {
                     assertPage("after the write", BinWriteOutcome.Success, edited = true)
                     block()
