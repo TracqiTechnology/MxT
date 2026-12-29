@@ -275,7 +275,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             )
             editCell("kfmiop-output-y_cell_0_15", "6000.1")
             clickPageWrite()
-            confirm("Write anyway")
+            confirm("Yes")
             val nonMonoStatus = pageStatus()
             assertTrue(
                 "strictly increasing" in nonMonoStatus,

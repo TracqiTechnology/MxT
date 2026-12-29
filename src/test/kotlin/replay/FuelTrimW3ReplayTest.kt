@@ -19,7 +19,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import support.RequiresPrivateTestData
 import ui.components.LocalFileChooser
-import ui.screens.fueltrim.FuelTrimScreen
 import java.io.File
 import java.nio.file.Files
 import kotlin.math.abs
@@ -53,7 +52,7 @@ class FuelTrimW3ReplayTest {
     // matches results by method name.
     @Test
     @Tag("replay-windows") // also runs on windows-latest: the second apply races the BIN re-read (#146)
-    fun `fuel trim session - load, apply to all, apply again during the re-read, write, reopen`() {
+    fun `fuel trim session - load, write all switches, apply again during the re-read, write, reopen`() {
         val failures = FuelTrimW3.bins.mapNotNull { path ->
             runCatching { session(path) }.exceptionOrNull()?.let { path.substringAfterLast('/') to it }
         }
@@ -85,13 +84,13 @@ class FuelTrimW3ReplayTest {
 
             val activeFixture = mutableStateOf(open.fixture)
             val generation = mutableStateOf(0)
-            val logs = listOf(FuelTrimW3.COLD_LOG, FuelTrimW3.WARM_LOG, FuelTrimW3.REGRESSION_LOG).map(FuelTrimW3::file)
+            val logs = listOf(FuelTrimW3.COLD_LOG, FuelTrimW3.WARM_LOG, FuelTrimW3.REGRESSION_LOG).map(FuelTrimW3::fixedGridLog)
             CarLogs.open(logs)
             // Several whole-BIN re-reads and three reopens: more than the default minute on CI.
             runReplayUiTest(testTimeout = 10.minutes) {
                 setContent {
                     key(generation.value) {
-                        activeFixture.value.ProvideKoin { FuelTrimScreen() }
+                        activeFixture.value.ProvideKoin { FuelTrimOnFileAxesScreen() }
                     }
                 }
                 // The three logs are R0's: the screen reads them together before one is picked at a time. Nothing
@@ -99,10 +98,10 @@ class FuelTrimW3ReplayTest {
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 3 file(s)") || it.startsWith("Error") }
                 assertEquals("3 logs from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() }, "Rev. 0's logs")
                 assertInputShows(stockRaws())
-                pickMapSwitch(0) // ASSERTED_Z are map switch 0's tables; the regression log ran on switch 2
+                pickMapSwitch(0) // ASSERTED_Z are map switch 0's tables
 
                 // ── 1. Load logs; the shown corrections against the hand oracle ──
-                loadLog(FuelTrimW3.file(FuelTrimW3.COLD_LOG))
+                loadLog(FuelTrimW3.fixedGridLog(FuelTrimW3.COLD_LOG))
                 assertOutputCells("cold log", FuelTrimW3.COLD_CELLS)
                 // rka_w is logged: the rows before the first tmot sample are not learned,
                 // so no cell may claim the additive adaptation is missing.
@@ -110,15 +109,15 @@ class FuelTrimW3ReplayTest {
                 onNodeWithTag("fuel-trim-filter-stats").assertExists()
                 onNodeWithTag("fuel-trim-ora-marks").assertDoesNotExist()
                 showView("draft")
-                loadLog(FuelTrimW3.file(FuelTrimW3.WARM_LOG))
+                loadLog(FuelTrimW3.fixedGridLog(FuelTrimW3.WARM_LOG))
                 assertOutputCells("2024-05-19", FuelTrimW3.WARM_CELLS)
-                loadLog(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG))
+                loadLog(FuelTrimW3.fixedGridLog(FuelTrimW3.REGRESSION_LOG))
                 assertOutputCells("2024-10-25", FuelTrimW3.REGRESSION_CELLS)
 
                 // ── 2. Write all tables, then press write again while the first re-read is still pending ──
                 // Hold BinParser's parse lock (like FuelTrimW3WriteDuringRereadTest) so "still
                 // re-reading" does not depend on parser speed.
-                onNodeWithTag("map-switch-all").performClick()
+                tickAllFuelTrimTables()
                 waitForIdle()
                 awaitFuelTrimWrite()
                 onNode(fuelTrimWriteButton("Write ${FuelTrimW3.RKW_TABLES} tables to Rev. 1")).assertExists()
@@ -158,7 +157,7 @@ class FuelTrimW3ReplayTest {
                 // no cell of any of the tables differs, so there is nothing to write until a cell changes.
                 awaitTag("fuel-trim-no-cells", 120_000) { it == "Nothing to write" }
                 onNode(fuelTrimWriteButton()).assertDoesNotExist()
-                onNodeWithTag("map-switch-all").performClick()
+                pickMapSwitch(0)
                 waitForIdle()
                 selectGridCell(5, 5)
                 onNodeWithTag("fuel-trim-keep").performScrollTo().assertTextEquals("Keep Rev. 0")
@@ -191,7 +190,7 @@ class FuelTrimW3ReplayTest {
                 activeFixture.value = open.fixture
                 generation.value++
                 waitForIdle()
-                pickMapSwitch(0) // a new session offers the log's switch again
+                pickMapSwitch(0)
                 assertInputShows(inputRaws(third))
                 assertTrue(third.contentEquals(open.bytes()), "reopening the car must not change its draft")
 
@@ -225,8 +224,10 @@ class FuelTrimW3ReplayTest {
 
     private fun ComposeUiTest.awaitBulkDone() {
         awaitTag("fuel-trim-bulk-status", 300_000) { it.startsWith("✓") || it.startsWith("⚠") }
-        // The exact text: any refused or skipped table changes it and names its reason.
-        onNodeWithTag("fuel-trim-bulk-status").assertTextEquals(FuelTrimW3.BULK_DONE)
+        assertTrue(
+            textOfTag("fuel-trim-bulk-status") == FuelTrimW3.BULK_DONE,
+            "Fuel Trim must report that every selected table was written",
+        )
     }
 
     /** True while the map the screens hold for [def] differs from the words in [disk]. */

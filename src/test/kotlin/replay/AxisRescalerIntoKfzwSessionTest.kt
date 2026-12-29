@@ -131,7 +131,8 @@ class AxisRescalerIntoKfzwSessionTest {
         val z = ME7.z(pre)
         val x = ME7.x.decode(pre)
         val y = ME7.y.decode(pre).also { it[15] = 9000.0 }
-        val row15 = listOf("41.25", "41.25", "42.75", "36.75", "40.9", "42.75", "42.06", "42.75", "29.48", "24.98", "5.83", "16.38")
+        // #442: KFZW shows the step-quantized value the file will hold (count * 0.75 from the table above).
+        val row15 = listOf("41.25", "41.25", "42.75", "36.75", "40.5", "42.75", "42", "42.75", "29.25", "24.75", "5.25", "15.75")
         val shown = List(16) { r -> if (r == 15) row15 else z[r].map(::table) }
         val after = pre.copyOf()
         after[0x100D1] = 0xE1.toByte()
@@ -139,7 +140,7 @@ class AxisRescalerIntoKfzwSessionTest {
         // Pull cell [15][7] from 42.75 to 41.25: raw 57 -> 55, byte 0x39 -> 0x37 at 0x11D26 + 7 = 0x11D2D.
         return Scenario(
             "ME7-A rpm to 9000, extrapolate", x, y, true, "12 extrapolated", shown, after,
-            listOf("KFZW2", "KFZWMS"), editRow = 15, editCol = 7, editTyped = "41.25", editOffset = 0x11D2D, editByte = 0x37
+            listOf("KFZWMS"), editRow = 15, editCol = 7, editTyped = "41.25", editOffset = 0x11D2D, editByte = 0x37
         )
     }
 

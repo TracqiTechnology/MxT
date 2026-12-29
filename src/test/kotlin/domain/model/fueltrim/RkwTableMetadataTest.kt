@@ -277,6 +277,20 @@ class RkwTableMetadataTest {
     }
 
     @Test
+    fun `only the three direct homogeneous modes are trim targets among Bosch correction symbols`() {
+        val symbols = listOf(
+            "RelMCorHom1", "RelMCorHom2", "RelMCorHom3",
+            "RelMCorHSp2Ign", "RelMCorHSp2", "RelMCorHSp3Ign", "RelMCorHSp3", "RelMCorPfiHom1",
+        )
+
+        val accepted = symbols.indices.filter { index ->
+            RkwTableMetadata.isRkwTable("Fuel mass correction", "InjSys_${symbols[index]}_MAP")
+        }
+
+        assertEquals(listOf(0, 1, 2), accepted)
+    }
+
+    @Test
     fun `isRkwTable detects via tableDescription map-variable rk_w`() {
         // Only the map-variable position ("= rk_w") counts — a bare "rk_w" mention
         // matched maps that merely have rk_w as an AXIS (e.g. KFLBKAPP

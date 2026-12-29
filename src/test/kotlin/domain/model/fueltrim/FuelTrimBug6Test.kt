@@ -523,6 +523,26 @@ class FuelTrimBug6Test {
         assertEquals(0.99, merged[H.LTFT_COLUMN_HEADER]!![2], 1e-12)
     }
 
+    @Test
+    fun `mergeAlignedLogs retains blend data and preserves the second file's unweighted row`() {
+        val withBlend = buildLogData(
+            rpm = listOf(2000.0, 2050.0), load = listOf(50.0, 51.0),
+            extras = mapOf(
+                H.ETHANOL_CONTENT_HEADER to listOf(25.0, 35.0),
+                H.ROW_FUEL_BLEND_HEADER to listOf(30.0, 40.0),
+                H.ROW_INTAKE_CAM_FACTOR_HEADER to listOf(0.0, 0.5),
+            ),
+        )
+        val withoutBlend = buildLogData(rpm = listOf(2100.0), load = listOf(52.0))
+
+        val merged = FuelTrimAnalyzer.mergeAlignedLogs(listOf(withBlend, withoutBlend))
+
+        assertEquals(listOf(2000.0, 2050.0, 2100.0), merged[H.RPM_COLUMN_HEADER])
+        assertEquals(listOf(25.0, 35.0, Double.NaN), merged[H.ETHANOL_CONTENT_HEADER])
+        assertEquals(listOf(30.0, 40.0, Double.NaN), merged[H.ROW_FUEL_BLEND_HEADER])
+        assertEquals(listOf(0.0, 0.5, Double.NaN), merged[H.ROW_INTAKE_CAM_FACTOR_HEADER])
+    }
+
     // ── 13. settings migration ───────────────────────────────────────
 
     @Test

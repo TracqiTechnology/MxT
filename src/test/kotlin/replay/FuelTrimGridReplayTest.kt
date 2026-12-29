@@ -19,7 +19,6 @@ import domain.model.fueltrim.FuelTrimSettings
 import org.junit.jupiter.api.Tag
 import replay.RevisionLogsInteractions.pickFirstDrive
 import support.RequiresPrivateTestData
-import ui.screens.fueltrim.FuelTrimScreen
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -67,17 +66,17 @@ class FuelTrimGridReplayTest {
             val stock = open.bytes()
             assertEquals(31945, FuelTrimW3.u16(stock, at(5, 5)), "stock (5,5)")
             assertEquals(31458, FuelTrimW3.u16(stock, at(6, 3)), "stock (6,3)")
-            CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
+            CarLogs.open(listOf(FuelTrimW3.fixedGridLog(FuelTrimW3.REGRESSION_LOG)))
 
             val activeFixture = mutableStateOf(open.fixture)
             runReplayUiTest(testTimeout = 10.minutes) {
                 setContent {
                     val f = activeFixture.value
-                    key(f) { f.ProvideKoin { FuelTrimScreen() } }
+                    key(f) { f.ProvideKoin { FuelTrimOnFileAxesScreen() } }
                 }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
                 assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() })
-                pickMapSwitch(0) // the offsets below are map switch 0's; the log ran on switch 2
+                pickMapSwitch(0) // the offsets below are map switch 0's
 
                 // ── R0 | Draft | Change ──
                 for (view in listOf("parent", "draft", "change")) onNodeWithTag("fuel-trim-view-$view").assertExists()
@@ -202,7 +201,7 @@ class FuelTrimGridReplayTest {
                 FuelTrimW3.applyProfile()
                 activeFixture.value = open.fixture
                 waitForIdle()
-                pickMapSwitch(0) // a new session offers the log's switch again
+                pickMapSwitch(0)
                 assertInputShows(mapOf((5 to 5) to FuelTrimW3.u16(again, at(5, 5)), (6 to 3) to FuelTrimW3.u16(again, at(6, 3))))
                 assertTrue(again.contentEquals(open.bytes()), "reopening must not change the draft")
             }
@@ -219,7 +218,7 @@ class FuelTrimGridReplayTest {
                 FuelTrimW3.file(FuelTrimW3.XDF), FuelTrimW3.file(FuelTrimW3.bins.first()), family = EcuPlatform.MED17
             ).also { session = it }
             val stock = open.bytes()
-            CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
+            CarLogs.open(listOf(FuelTrimW3.fixedGridLog(FuelTrimW3.REGRESSION_LOG)))
 
             for ((settings, reason) in listOf(
                 // (5,5) trims -15.7 %: a 25 % threshold leaves it alone.
@@ -232,7 +231,7 @@ class FuelTrimGridReplayTest {
                 FuelTrimW3.applyProfile()
                 open.fixture.settings.saveFuelTrimSettings(settings)
                 runReplayUiTest(testTimeout = 10.minutes) {
-                    setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
+                    setContent { open.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
                     awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") || it.startsWith("Reanalyzed") }
                     selectGridCell(5, 5)
                     val shown = textOfTag("fuel-trim-inspector-reason").orEmpty()
@@ -268,19 +267,19 @@ class FuelTrimGridReplayTest {
             origin.store.importRevision(origin.car.id, other, "Other tune", null, false, parent = 0)
             other.delete()
             val car = open.fixture.openCar ?: error("no open car")
-            open.fixture.logLibrary.import(car, 1, listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG))).forEach {
+            open.fixture.logLibrary.import(car, 1, listOf(FuelTrimW3.fixedGridLog(FuelTrimW3.REGRESSION_LOG))).forEach {
                 check(it is data.logs.ImportResult.Imported) { "import: $it" }
             }
             open.fixture.drafts.open(origin.car)
 
             runReplayUiTest(testTimeout = 10.minutes) {
-                setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
+                setContent { open.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
                 pickFirstDrive(1)
                 awaitTag("fuel-trim-base-refused", 120_000) { it.isNotEmpty() }
                 val said = textOfTag("fuel-trim-base-refused").orEmpty()
                 assertTrue(
                     said.startsWith("These logs were taken on Rev. 1, but the draft Rev. 2 starts from Rev. 0."),
-                    "the screen says: $said"
+                    "Fuel Trim must explain the mismatch between the log revision and the draft base",
                 )
                 onNode(fuelTrimWriteButton()).assertIsNotEnabled()
             }
@@ -305,12 +304,12 @@ class FuelTrimGridReplayTest {
             ).also { session = it }
             FuelTrimW3.applyProfile()
             val stock = open.bytes()
-            CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
+            CarLogs.open(listOf(FuelTrimW3.fixedGridLog(FuelTrimW3.REGRESSION_LOG)))
 
             // First pass, default threshold: (5,5) and (6,3) are corrected and written.
             var written = 0
             runReplayUiTest(testTimeout = 10.minutes) {
-                setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
+                setContent { open.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
                 pickMapSwitch(0)
                 written = writeButtonCount() ?: error("no write count: ${textOfTag("fuel-trim-changed-cells")}")
@@ -325,7 +324,7 @@ class FuelTrimGridReplayTest {
             // pass's, so the grid says "No change" against R0 and the write puts R0's words back.
             open.fixture.settings.saveFuelTrimSettings(FuelTrimSettings(trimThresholdPercent = 25.0))
             runReplayUiTest(testTimeout = 10.minutes) {
-                setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
+                setContent { open.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") || it.startsWith("Reanalyzed") }
                 pickMapSwitch(0)
                 showView("draft")
@@ -359,15 +358,18 @@ class FuelTrimGridReplayTest {
             ).also { session = it }
             FuelTrimW3.applyProfile()
             val stock = open.bytes()
-            CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
+            CarLogs.open(listOf(FuelTrimW3.fixedGridLog(FuelTrimW3.REGRESSION_LOG)))
 
             fun applyToAll() = runReplayUiTest(testTimeout = 10.minutes) {
-                setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
+                setContent { open.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") || it.startsWith("Reanalyzed") }
-                onNodeWithTag("map-switch-all").performClick()
+                tickAllFuelTrimTables()
                 waitForIdle()
                 writeFuelTrim(FuelTrimW3.RKW_TABLES)
-                assertEquals(FuelTrimW3.BULK_DONE, textOfTag("fuel-trim-bulk-status"))
+                assertTrue(
+                    textOfTag("fuel-trim-bulk-status") == FuelTrimW3.BULK_DONE,
+                    "Fuel Trim must report that every selected table was written",
+                )
                 open.awaitShownMatchesDisk()
             }
             applyToAll()
@@ -397,7 +399,7 @@ class FuelTrimGridReplayTest {
             val origin = DraftSessions.originOf(open)
             val stock = open.bytes()
             // R0 holds the regression log (CarLogs puts it in the revision on the car), R1 the warm log.
-            CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
+            CarLogs.open(listOf(FuelTrimW3.fixedGridLog(FuelTrimW3.REGRESSION_LOG)))
             val other = File.createTempFile("mxt-other-tune", ".bin").also { f ->
                 f.deleteOnExit()
                 f.writeBytes(otherFuel(stock))
@@ -405,13 +407,13 @@ class FuelTrimGridReplayTest {
             origin.store.importRevision(origin.car.id, other, "Other tune", null, false, parent = 0)
             other.delete()
             val car = open.fixture.openCar ?: error("no open car")
-            open.fixture.logLibrary.import(car, 1, listOf(FuelTrimW3.file(FuelTrimW3.WARM_LOG))).forEach {
+            open.fixture.logLibrary.import(car, 1, listOf(FuelTrimW3.fixedGridLog(FuelTrimW3.WARM_LOG))).forEach {
                 check(it is data.logs.ImportResult.Imported) { "import: $it" }
             }
             open.fixture.drafts.open(origin.car)
 
             runReplayUiTest(testTimeout = 10.minutes) {
-                setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
+                setContent { open.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
                 pickFirstDrive(1)
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
                 // Use only the regression log of the revision the draft starts from.
@@ -425,16 +427,17 @@ class FuelTrimGridReplayTest {
                 pickFirstDrive(1, true, regressionLog)
                 awaitTag("fuel-trim-base-refused", 120_000) { it.isNotEmpty() }
                 assertEquals("2 logs · 2 revisions", with(RevisionLogsInteractions) { toolLogsLabel() })
-                assertEquals(
-                    "These logs come from Rev. 0, Rev. 1. A correction is computed against one revision's map; " +
-                        "Change logs and pick logs from one revision.",
-                    textOfTag("fuel-trim-base-refused")
+                val expectedRefusal = "These logs come from Rev. 0, Rev. 1. A correction is computed against one revision's map; " +
+                    "Change logs and pick logs from one revision."
+                assertTrue(
+                    textOfTag("fuel-trim-base-refused") == expectedRefusal,
+                    "Fuel Trim must explain why logs from different revisions cannot be used together",
                 )
                 // Both logs are read (the numbers exist), and still no write is offered.
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 2 file(s)") || it.startsWith("Error") }
                 onNode(fuelTrimWriteButton()).assertIsNotEnabled()
                 // Every table, not only the switch's, is refused too.
-                onNodeWithTag("map-switch-all").performClick()
+                tickAllFuelTrimTables()
                 waitForIdle()
                 onNode(fuelTrimWriteButton()).assertIsNotEnabled()
 
@@ -465,7 +468,7 @@ class FuelTrimGridReplayTest {
             FuelTrimW3.applyProfile()
             val origin = DraftSessions.originOf(open)
             val stock = open.bytes()
-            CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
+            CarLogs.open(listOf(FuelTrimW3.fixedGridLog(FuelTrimW3.REGRESSION_LOG)))
             fun addRevision(name: String, bytes: ByteArray, parent: Int, onTheCar: Boolean) {
                 val bin = File.createTempFile("mxt-revision", ".bin").also { it.deleteOnExit() }
                 bin.writeBytes(bytes)
@@ -483,7 +486,7 @@ class FuelTrimGridReplayTest {
             open.fixture.drafts.open(origin.car)
 
             runReplayUiTest(testTimeout = 10.minutes) {
-                setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
+                setContent { open.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
                 waitUntil("the logs of Rev. 0 and Rev. 1 are read", 120_000) {
                     with(RevisionLogsInteractions) { toolLogsLabel() } == "2 logs · 2 revisions"
                 }

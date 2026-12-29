@@ -2,6 +2,9 @@ package ui.screens.replay
 
 import replay.awaitFuelTrimWrite
 import replay.fuelTrimWriteButton
+import replay.FuelTrimOnFileAxesScreen
+import replay.FuelTrimW3
+import replay.pickMapSwitch
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.performClick
 import domain.model.fueltrim.FuelTrimBulkApply
@@ -34,13 +37,14 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
     @Test
     fun bulkApplyListsEveryFailedTableWithItsReason() {
         val rkwTables = FuelTrimBulkApply.enumerateRkwTables(fixture.tables)
-        // The log ran on map switch 2: the picker opens on it, and a write covers its tables.
+        // The log ran on map switch 2. Pick it to cover its six tables.
         val selected = rkwTables.filter { it.metadata.mapSwitchIndex == 2 }
         assertEquals(6, selected.size, "404E map switch 2 rk_w tables")
 
-        replay.CarLogs.open(listOf(logFile), fixture = fixture)
+        replay.CarLogs.open(listOf(FuelTrimW3.fixedGridLog(logFile, keepSwitch = true)), fixture = fixture)
         runReplayUiTest {
-            setFixtureContent { ui.screens.fueltrim.FuelTrimScreen() }
+            setFixtureContent { FuelTrimOnFileAxesScreen() }
+            pickMapSwitch(2)
             // Log parsing + diagnostics run on Dispatchers.IO.
             awaitFuelTrimWrite()
 
@@ -56,17 +60,17 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
             val status = nodeText("fuel-trim-bulk-status")
             selected.forEach { table ->
                 assertTrue(
-                    status.contains(table.metadata.displayLabel),
-                    "bulk status must name failed table '${table.metadata.displayLabel}'; got: $status"
+                    status.contains(table.tableDefinition.tableName),
+                    "bulk status must identify the failed table at 0x${table.tableDefinition.zAxis.address.toString(16)}"
                 )
             }
             assertTrue(
                 status.contains("outside the 4096-byte BIN"),
-                "bulk status must carry the writer's reason; got: $status"
+                "bulk status must carry the writer's reason"
             )
             assertTrue(
                 !status.contains("more)"),
-                "bulk status must not truncate the failure list; got: $status"
+                "bulk status must not truncate the failure list"
             )
         }
     }
@@ -75,9 +79,10 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
     fun bulkApplySuccessControlStillReportsAllSuccessAndChangesDisk() {
         val preHash = sha256(tempBinFile)
 
-        replay.CarLogs.open(listOf(logFile), fixture = fixture)
+        replay.CarLogs.open(listOf(FuelTrimW3.fixedGridLog(logFile, keepSwitch = true)), fixture = fixture)
         runReplayUiTest {
-            setFixtureContent { ui.screens.fueltrim.FuelTrimScreen() }
+            setFixtureContent { FuelTrimOnFileAxesScreen() }
+            pickMapSwitch(2)
             awaitFuelTrimWrite()
             onNode(fuelTrimWriteButton("Write 6 tables to Rev. 1")).performClick()
             waitUntil(timeoutMillis = 45_000) {

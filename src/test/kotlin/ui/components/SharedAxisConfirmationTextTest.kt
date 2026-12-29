@@ -187,4 +187,20 @@ class SharedAxisConfirmationTextTest {
 
         assertEquals("DS1: 4 tables left as they are", nodeText("shared-axis-left-as-is"))
     }
+
+    @Test
+    fun `two moved x-axes say the x-axis once instead of repeating the x-axis and the x-axis`() = runComposeUiTest {
+        val impacts = listOf(
+            data.parser.xdf.SharedAxisQuery.SharedAxisImpact("x", 0x162E8, listOf("KFMDS")),
+            data.parser.xdf.SharedAxisQuery.SharedAxisImpact("x", 0x12345, listOf("KFZWMS")),
+        )
+        setContent {
+            SharedAxisConfirmationText("Write KFMIOP and KFZW?", impacts, listedMapsResampled = true)
+        }
+        waitForIdle()
+
+        val warning = nodeText("shared-axis-warning")
+        assertTrue("changes the x-axis stored at an address shared by 2 other map(s)" in warning, warning)
+        assertFalse("the x-axis and the x-axis" in warning, warning)
+    }
 }
