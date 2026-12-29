@@ -2,7 +2,6 @@ package ui.screens
 
 import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
-import data.profile.KfvpdksdConfig
 import data.project.CarContext
 import di.MxTKoin
 import domain.port.CalibrationMapSlot
@@ -187,15 +186,11 @@ class TypedSettingsRestartPersistenceTest {
             try {
                 vm.updateManualPspvdkug("0.88")
 
-                val refusal = fixture.workspace.applyProfileToCar(
-                    ConfigurationProfile(
-                        name = "Stage 1",
-                        ecuPlatform = EcuPlatform.ME7.name,
-                        kfvpdksd = KfvpdksdConfig(manualPspvdkug = "0.92"),
-                    )
-                )
+                val file = File(tempDir, "Stage 1.mxtprofile.json")
+                file.writeText("""{"name":"Stage 1","ecuPlatform":"ME7","kfvpdksd":{"manualPspvdkug":"0.92"}}""")
+                val profile = fixture.workspace.loadProfileFromFile(file).getOrThrow()
 
-                assertNull(refusal)
+                assertNull(fixture.workspace.applyProfileToCar(profile))
                 assertEquals("0.92", vm.uiState.value.manualPspvdkugText)
             } finally {
                 vm.close()
