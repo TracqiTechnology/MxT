@@ -129,7 +129,8 @@ By the groups and steps of the car's rail.
 4. MAP Sensor: [Limits & MAP](#limits--map)
 5. [VE Model](#ve-model)
 6. Alpha-N: [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
-7. [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
+   - [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
+7. [Displacement](#displacement)
 
 **Torque & Timing**
 
@@ -502,8 +503,11 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 - KFPRG keeps the file's offsets between cam rows. Where that would put a cell below 0 hPa, KFPRG is not offered. Nothing is clamped: a cell the table cannot hold is refused at the write
 - KFURL is always the open file's. Without one there is no fit and no line on the chart
 - VE Model keeps its own choice of logs, apart from Signal Chain's
+- A selection can mix setpoint logs and Alpha-N-only logs. MxT reads and normalizes each file independently
 - KFPRG is fitted to what is left after KFURL's shape over engine speed, and KFPBRK to what is left after the KFURL and KFPRG the write holds, so one write does not correct the same error twice. When boost tracks `pssol_w` within 30 mbar, only the matching samples correct KFPBRK and each map row within 2% of the file stays as it is. With no matching samples or no `pssol_w`, every sample is used and the whole map stays as it is if all corrections are within 2%
 - Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. Hand edits appear in amber, the table counts them, and **Reset** restores the calculation. Editing a written map makes it available for another write
+- Pasting a map's file values over the suggestion leaves it out of the write. After readback it stays out while its suggestion still encodes the same values. Choosing other logs or resetting that map restores its suggestion
+- A VE Model write makes Alpha-N ready when the recalculated WDKUGDN differs from the draft
 - A fit needs 20 usable samples
 - MxT normalizes each log using its barometric pressure and uses the revision's scale when the samples are inconclusive.
 - When KFURL has stock and 5120 views at the same address, MxT uses the BIN's corresponding view. For different KFURL maps, choose the map in Setup.
@@ -516,9 +520,7 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 
 WDKUGDN is a 1D Kennlinie (`RPM → throttle angle °`) that defines the **choked flow point** of the throttle body at each RPM. It tells the ECU at what throttle angle airflow transitions from **throttled** (restricted by the plate) to **unthrottled** (the throttle body is no longer the bottleneck — airflow is limited only by the turbo and engine).
 
-This is a physical property of the throttle body. Not a tuning parameter. Not an alpha-n adjustment. Not something you change because a forum post told you to.
-
-> **Warning: WDKUGDN is NOT an alpha-n calibration map.** It defines a physical property of the throttle body — the angle at which the throttle body stops restricting airflow. Adjusting WDKUGDN to "fix alpha-n" is a common misconception. **Only change WDKUGDN if you physically change the throttle body diameter or engine displacement.** See the [Alpha-N Calibration](#alpha-n-calibration--diagnostic-tool) section below for the correct maps to modify.
+The choke point follows the throttle body's flow characteristic and the engine's load model. Recalculate WDKUGDN after changing the flow maps, writing a new VE fit or scaling the intake constants for a displacement change. Use the [Alpha-N diagnostic](#alpha-n-calibration--diagnostic-tool) to investigate errors between measured and modeled airflow.
 
 #### What WDKUGDN Controls
 
@@ -542,7 +544,7 @@ WDKUGDN defines *when* the throttle chokes — it does **not** define *how much 
 | Problem | Correct Solution | **Wrong** Solution |
 |---------|------------------|--------------------|
 | msdk_w ≠ mshfm_w (alpha-n inaccuracy) | Calibrate BGSRM VE model (KFURL/KFPBRK/KFPRG), KFMSNWDK | Adjusting WDKUGDN |
-| Throttle body physically changed | Recalculate WDKUGDN for new bore diameter | Adjusting KFMSNWDK |
+| Throttle body physically changed | Use its matching flow maps and recalculate WDKUGDN | Reusing the old choke angle |
 
 When you change WDKUGDN to "fix" an msdk_w vs mshfm_w discrepancy, here is exactly what goes wrong:
 
@@ -560,7 +562,7 @@ The correct fix is always to calibrate the maps that actually model airflow — 
 
 #### Algorithm
 
-MxT calculates WDKUGDN the way the Funktionsrahmen defines it (#161): `wdkugd` is the throttle angle at the pressure ratio `pspvdk = PSPVDKUG = 0.95` ("Oberhalb des Druckverhältnisses pspvdk=0.95 ... wdkugd (Drosselklappenwinkel bei pspvdk=0.95)", me7-raw.txt l.52965, l.130412-130418). At that ratio the engine takes a known mass flow (the load model KFURL/KFPRG/KUMSRL), the throttle passes `KLAF(0.95)` of its choked flow, and KFWDKMSN turns the resulting normalised mass flow into an angle. For each WDKUGDN rpm breakpoint `n`, at the FR's reference state (pvdk 1013 hPa, 0 °C, so the pressure and temperature factors are 1):
+MxT calculates WDKUGDN the way the Funktionsrahmen defines it (#161): `wdkugd` is the throttle angle at the pressure ratio `pspvdk = PSPVDKUG = 0.95` (me7-raw.txt l.52965, l.130412-130418). At that ratio the engine takes a known mass flow (the load model KFURL/KFPRG/KUMSRL), the throttle passes `KLAF(0.95)` of its choked flow, and KFWDKMSN turns the resulting normalised mass flow into an angle. For each WDKUGDN rpm breakpoint `n`, at the FR's reference state (pvdk 1013 hPa, 0 °C, so the pressure and temperature factors are 1):
 
 ```
 rl     = KFURL(cam, n) × (0.95 × 1013 − KFPRG(cam, n))     [%]        FR l.52943: rl = ms / (KUMSRL × nmot)
@@ -591,10 +593,12 @@ The stock 0002 holds 50.2 % at 6000 rpm: that map was tuned empirically, and MxT
 * Open **Air Model → Alpha-N** with the car's logs imported (full-throttle pulls that carry `nmot`, `wdkba` and the cam angle column set in Setup → Log Headers, `wnwsrm_w` by default)
 * If the definitions hold KFURL or KFPRG twice, choose the one this car uses
 * Where the definition has no KFURL, KFPRG, KUMSRL or KFWDKMSN, the file's WDKUGDN is shown read-only and nothing is calculated
-* The file's WDKUGDN stands beside the calculated one. Ringed cells differ from the file. Typing or pasting over the calculation marks the edited cells in amber and adds them to the **by hand** count. **Reset** puts the calculation back
+* The file and calculated WDKUGDN are both read-only. Ringed cells differ from the file
 * Read the sources the page names (KLAF, KUMSRL, cam angles), then **Write WDKUGDN to Rev. 1**
 
-**KFMSNWDK and KFWDKMSN.** The same page shows the throttle flow map and its inverse, each only when the definition has it. Both are read-only: MxT has no calculator for the pair, and writing one without recomputing the other would leave the throttle model and the throttle command disagreeing.
+**KFMSNWDK and KFWDKMSN stay as the file has them.** The Funktionsrahmen derives normalized throttle flow from measured mass flow divided by `(pvdk / 1013) × sqrt(273 / (tans + 273)) × KLAF(ps / pvdk)` (me7-raw.txt l.52995-53010). To place a steady, throttled sample in KFMSNWDK you need RPM, throttle angle, measured airflow, upstream pressure and temperature, and the outflow factor at the pressure ratio. Below a ratio of 0.528, KLAF is 1 and downstream pressure does not affect the estimate.
+
+The 12 public ME7 logs contain 105,461 rows, including 32,122 steady, throttled rows. They supply at least ten samples for only 21 of the 551M's 96 cells, all at 1,000–4,000 rpm and at or below 27% throttle. Estimates for the 12% throttle cell at 2,000 rpm vary from 32 to 65 kg/h. The table describes the throttle body's own flow characteristic (me7-raw.txt l.53016-53025). MxT shows both flow maps when defined and writes only the calculated WDKUGDN.
 
 On Motronic the first view is named after KFTLWS. A definition that names the map only KFTLWS is shown read-only.
 
@@ -717,6 +721,16 @@ Log these channels simultaneously across various RPM and load conditions (idle, 
 - **Error type:** additive, multiplicative, RPM-dependent or mixed (table above)
 - **Per-RPM table:** the error in each RPM bin
 - **Estimated corrections:** the multiplicative factor or additive offset
+
+---
+
+### Displacement
+
+On ME7, open **Air Model → Displacement** and enter the engine's total swept volume in litres. The same setting drives **Injectors → KRKTE**. MxT scales the open file's KUMSRL and KISRM by the new displacement divided by the file displacement. It uses the KUMSRL load-conversion constant once, even when a definition also shows it in litres. MxT remembers the file displacement against the stored intake constants so reopening an older revision uses its own baseline.
+
+The scaling for KISRM assumes the intake manifold volume and cylinder count are unchanged (me7-raw.txt l.54370-54388). Type a different constant in **Intake model** to override the calculated value, or use **Reset** to restore the calculation. The write band lists the constants whose stored values change and writes them together to the draft. Alpha-N and KRKTE become ready when their new proposals differ from the draft.
+
+<img src="/documentation/images/displacement.png" alt="Displacement showing engine litres, the scaled KUMSRL and KISRM, and their shared draft write" width="800">
 
 ---
 
