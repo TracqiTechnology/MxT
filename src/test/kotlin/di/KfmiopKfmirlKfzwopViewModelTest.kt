@@ -699,4 +699,105 @@ class KfmiopKfmirlKfzwopViewModelTest {
             koinApp.close()
         }
     }
+
+    /** #447 (1): pasting a map into one MED17 KFZWOP mode must survive switching to another mode and back. */
+    @Test
+    fun `KFZWOP on MED17 keeps a pasted map across mode switches and in med17ModeOutputs`() = runTest {
+        val native = syntheticKfzwop("Opt model ref ignition", "TrqMod_agOpt_GM", xLoad = arrayOf(20.0, 60.0, 100.0, 140.0), zAddr = 0x5000)
+        val gdi = syntheticKfzwop("Opt model ref ignition BDE op", "TrqMod_agOptGDI_GM", xLoad = arrayOf(20.0, 60.0, 100.0, 140.0), zAddr = 0x5200)
+        val pfi = syntheticKfzwop("Opt model ref ignition SRE op", "TrqMod_agOptPFI_GM", xLoad = arrayOf(20.0, 60.0, 100.0, 140.0), zAddr = 0x5400)
+        val gdiPfi = syntheticKfzwop("Opt model ref ignition BDE must be able to SRE", "TrqMod_agOptGDIPFI_GM", xLoad = arrayOf(20.0, 60.0, 100.0, 140.0), zAddr = 0x5600)
+
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = listOf(native, gdi, pfi, gdiPfi),
+                tableDefinitions = listOf(native.first, gdi.first, pfi.first, gdiPfi.first)
+            )
+        )
+        cal.assignSlot(CalibrationMapSlot.KFZWOP, native)
+
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal))
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "zwop-med17-paste")
+            val vm = scope.get<KfzwopViewModel> { parametersOf(ctx) }
+
+            val pasted = Map3d(
+                native.second.xAxis.copyOf(),
+                native.second.yAxis.copyOf(),
+                Array(native.second.zAxis.size) { Array(native.second.xAxis.size) { 21.75 } }
+            )
+            assertNull(vm.pasteMap(pasted), "paste into Native mode should succeed")
+            assertEquals(21.75, vm.uiState.value.outputKfzwop!!.zAxis[0][0], 1e-9, "premise: pasted cell shown")
+
+            // Switch to PFI (SRE) mode: Native's pasted map must remain in med17ModeOutputs.
+            vm.selectKfzwopMap(pfi.first)
+            advanceUntilIdle()
+            val nativeWhileOnPfi = assertNotNull(vm.uiState.value.med17ModeOutputs["Native"]?.second)
+            assertEquals(21.75, nativeWhileOnPfi.zAxis[0][0], 1e-9, "Native pasted map lost while viewing PFI mode")
+
+            // Switch back to Native mode: pasted map must still be shown.
+            vm.selectKfzwopMap(native.first)
+            advanceUntilIdle()
+            assertEquals(21.75, vm.uiState.value.outputKfzwop!!.zAxis[0][0], 1e-9, "pasted map lost after mode round-trip")
+
+            // Reset clears the pasted map and does not come back after switching away and back.
+            vm.resetShown()
+            assertEquals(native.second.zAxis[0][0], vm.uiState.value.outputKfzwop!!.zAxis[0][0], 1e-9)
+            vm.selectKfzwopMap(pfi.first)
+            advanceUntilIdle()
+            vm.selectKfzwopMap(native.first)
+            advanceUntilIdle()
+            assertEquals(native.second.zAxis[0][0], vm.uiState.value.outputKfzwop!!.zAxis[0][0], 1e-9, "reset must clear persisted mode paste")
+
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    /** #447 (2): a typed KFMIOP RPM axis must come back when Keep KFMIOP is ticked on and then off. */
+    @Test
+    fun `KFMIOP keeps a typed RPM axis when Keep KFMIOP is ticked on and off`() = runTest {
+        val kfmiop = syntheticKfmiop()
+        val kfmirl = syntheticKfmirl()
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = listOf(kfmiop, kfmirl),
+                tableDefinitions = listOf(kfmiop.first, kfmirl.first)
+            )
+        )
+        cal.assignSlot(CalibrationMapSlot.KFMIOP, kfmiop)
+        cal.assignSlot(CalibrationMapSlot.KFMIRL, kfmirl)
+
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal))
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "iop-keep-y")
+            val vm = scope.get<KfmiopViewModel> { parametersOf(ctx) }
+
+            val stockRpm = kfmiop.second.yAxis.copyOf()
+            val typedRpm = arrayOf(1000.0, 2750.0, 4750.0, 7000.0)
+            vm.updateEditedYAxis(arrayOf(typedRpm.copyOf()))
+            assertContentEquals(typedRpm, vm.uiState.value.editedYAxis[0], "premise: typed RPM axis held")
+            assertContentEquals(typedRpm, vm.uiState.value.finalOutputKfmiop!!.yAxis, "premise: output rescaled to typed RPM")
+
+            vm.setKeepKfmiop(true)
+            assertContentEquals(stockRpm, vm.uiState.value.finalOutputKfmiop!!.yAxis, "while Keep is on, output uses file RPM axis")
+
+            vm.setKeepKfmiop(false)
+            assertContentEquals(typedRpm, vm.uiState.value.editedYAxis[0], "typed RPM axis must come back after Keep is unticked")
+            assertContentEquals(typedRpm, vm.uiState.value.finalOutputKfmiop!!.yAxis, "output must rescale back to typed RPM axis")
+
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
 }

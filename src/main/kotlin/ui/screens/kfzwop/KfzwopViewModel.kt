@@ -226,6 +226,8 @@ class KfzwopViewModel(
     private var rpmAxisFromKfmiop: Boolean = false
     private var activeMed17Mode: String = "Native"
     private var med17ModeEdits: Map<String, CellEdits> = emptyMap()
+    /** Pasted maps kept per MED17 injection mode across mode switches (#447). */
+    private var med17ModeSources: Map<String, Map3d> = emptyMap()
     /** Each mode's map as the file held it when it was last read: what was typed belongs to that one. */
     private var med17ModeFileMaps: Map<String, Pair<TableDefinition, Map3d>> = emptyMap()
 
@@ -392,10 +394,13 @@ class KfzwopViewModel(
 
     /** Takes back what was typed or pasted into the table that is shown; the axes stay. */
     fun resetShown() {
-        if (_uiState.value.hasDualInjectionVariants && !_uiState.value.showSwitched) {
-            med17ModeEdits = med17ModeEdits - _uiState.value.activeMed17Mode
+        rebuildState { state ->
+            if (state.hasDualInjectionVariants && !state.showSwitched) {
+                med17ModeEdits = med17ModeEdits - state.activeMed17Mode
+                med17ModeSources = med17ModeSources - state.activeMed17Mode
+            }
+            state.shownOriginal?.let { state.withShown(Map3d(it)).copy(writeOutcome = null) } ?: state
         }
-        rebuildState { state -> state.shownOriginal?.let { state.withShown(Map3d(it)).copy(writeOutcome = null) } ?: state }
     }
 
     /** Shows KFZWOP2, the map for the switched cam, in the place of KFZWOP. */
@@ -444,6 +449,10 @@ class KfzwopViewModel(
                 loadAxisTyped = true
                 rpmAxisFromKfmiop = false
                 rebuildState {
+                    if (it.hasDualInjectionVariants && !it.showSwitched) {
+                        med17ModeSources = med17ModeSources + (it.activeMed17Mode to snapped)
+                        med17ModeEdits = med17ModeEdits - it.activeMed17Mode
+                    }
                     it.withShown(snapped).copy(
                         editedXAxis = arrayOf(snapped.xAxis.copyOf()),
                         editedYAxis = arrayOf(snapped.yAxis.copyOf()),
@@ -492,6 +501,7 @@ class KfzwopViewModel(
         val prevFile = lastKfzwopPair?.first?.zAxis?.address
         if (inputChanged && prevFile != null && !hasDualInjectionVariants) {
             med17ModeEdits = emptyMap()
+            med17ModeSources = emptyMap()
         }
         lastKfzwopPair = kfzwopPair
         // A map read anew is on its own axes until KFMIOP's are passed to it again.
@@ -522,11 +532,13 @@ class KfzwopViewModel(
             }
         } else emptyMap()
         // A file that is still being read has no maps yet, and takes nothing away.
-        med17ModeEdits = med17ModeEdits.filterKeys { mode ->
+        fun modeUnchanged(mode: String): Boolean {
             val now = med17ModeOriginals[mode]
             val typedFor = med17ModeFileMaps[mode]
-            now == null || typedFor == null || now == typedFor
+            return now == null || typedFor == null || now == typedFor
         }
+        med17ModeEdits = med17ModeEdits.filterKeys(::modeUnchanged)
+        med17ModeSources = med17ModeSources.filterKeys(::modeUnchanged)
         med17ModeFileMaps = med17ModeFileMaps + med17ModeOriginals
 
         val sourceAxesUnusable = inputKfzwop != null && !KfzwopUiMapper.canResampleFrom(inputKfzwop)
@@ -537,16 +549,21 @@ class KfzwopViewModel(
         _uiState.update { prev ->
             val state = mutate(prev)
 
+            val source = if (inputChanged) {
+                if (hasDualInjectionVariants) {
+                    (med17ModeSources[resolvedModeLabel] ?: inputKfzwop)?.let { Map3d(it) }
+                } else inputKfzwop?.let { Map3d(it) }
+            } else state.source
+
             val editedXAxis = if (inputChanged) {
-                if (inputKfzwop != null) arrayOf(inputKfzwop.xAxis.copyOf()) else arrayOf(emptyArray())
+                if (source != null) arrayOf(source.xAxis.copyOf()) else arrayOf(emptyArray())
             } else state.editedXAxis
 
             val editedYAxis = if (inputChanged) {
-                if (inputKfzwop != null && inputKfzwop.yAxis.isNotEmpty()) arrayOf(inputKfzwop.yAxis.copyOf())
+                if (source != null && source.yAxis.isNotEmpty()) arrayOf(source.yAxis.copyOf())
                 else arrayOf(emptyArray())
             } else state.editedYAxis
 
-            val source = if (inputChanged) inputKfzwop?.let { Map3d(it) } else state.source
             val edits = if (inputChanged) (if (hasDualInjectionVariants) med17ModeEdits[resolvedModeLabel] else null) else state.edits
 
             // A map on axis storage it shares is filled as the write fills every sharer (#136): linear inside the old
@@ -575,31 +592,33 @@ class KfzwopViewModel(
                 val activeY = editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() }
                 med17ModeOriginals.mapValues { (modeLabel, pair) ->
                     val (modeDef, modeOrig) = pair
+                    val modeSource = med17ModeSources[modeLabel] ?: modeOrig
                     val resampled = if (modeLabel == resolvedModeLabel && outputKfzwop != null) {
                         outputKfzwop
-                    } else if (!KfzwopUiMapper.canResampleFrom(modeOrig)) {
-                        modeOrig
+                    } else if (!KfzwopUiMapper.canResampleFrom(modeSource)) {
+                        modeSource
                     } else {
                         val targetX = when {
-                            activeX != null && activeX.size == modeOrig.xAxis.size -> activeX
-                            coordinatorTargetMaxLoad != null && modeOrig.xAxis.size >= 2 &&
-                                modeOrig.xAxis.last() > modeOrig.xAxis.first() &&
-                                coordinatorTargetMaxLoad!! > modeOrig.xAxis.first() ->
-                                RescaleAxis.rescaleAxis(modeOrig.xAxis, coordinatorTargetMaxLoad!!)
-                            activeX != null && modeOrig.xAxis.size >= 2 &&
-                                modeOrig.xAxis.last() > modeOrig.xAxis.first() &&
-                                activeX.last().isFinite() && activeX.last() > modeOrig.xAxis.first() ->
-                                RescaleAxis.rescaleAxis(modeOrig.xAxis, activeX.last())
-                            else -> modeOrig.xAxis
+                            activeX != null && activeX.size == modeSource.xAxis.size && modeLabel !in med17ModeSources -> activeX
+                            coordinatorTargetMaxLoad != null && modeSource.xAxis.size >= 2 &&
+                                modeSource.xAxis.last() > modeSource.xAxis.first() &&
+                                coordinatorTargetMaxLoad!! > modeSource.xAxis.first() ->
+                                RescaleAxis.rescaleAxis(modeSource.xAxis, coordinatorTargetMaxLoad!!)
+                            activeX != null && modeLabel !in med17ModeSources && modeSource.xAxis.size >= 2 &&
+                                modeSource.xAxis.last() > modeSource.xAxis.first() &&
+                                activeX.last().isFinite() && activeX.last() > modeSource.xAxis.first() ->
+                                RescaleAxis.rescaleAxis(modeSource.xAxis, activeX.last())
+                            else -> modeSource.xAxis
                         }
-                        val targetY = activeY?.takeIf { it.size == modeOrig.yAxis.size } ?: modeOrig.yAxis.takeIf { it.isNotEmpty() }
-                        val sameX = targetX.contentEquals(modeOrig.xAxis)
-                        val sameY = targetY == null || targetY.contentEquals(modeOrig.yAxis)
+                        val targetY = activeY?.takeIf { modeLabel !in med17ModeSources && it.size == modeSource.yAxis.size }
+                            ?: modeSource.yAxis.takeIf { it.isNotEmpty() }
+                        val sameX = targetX.contentEquals(modeSource.xAxis)
+                        val sameY = targetY == null || targetY.contentEquals(modeSource.yAxis)
                         val base = if (sameX && sameY) {
-                            modeOrig
+                            modeSource
                         } else {
                             val held = loadStorage != null && modeDef.xAxis?.address == loadStorage
-                            runCatching { resample(modeOrig, targetX, targetY, held).rescaledMap }.getOrDefault(modeOrig)
+                            runCatching { resample(modeSource, targetX, targetY, held).rescaledMap }.getOrDefault(modeSource)
                         }
                         base.with(med17ModeEdits[modeLabel])
                     }
