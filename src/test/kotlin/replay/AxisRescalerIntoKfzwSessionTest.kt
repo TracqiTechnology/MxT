@@ -139,7 +139,7 @@ class AxisRescalerIntoKfzwSessionTest {
         // Pull cell [15][7] from 42.75 to 41.25: raw 57 -> 55, byte 0x39 -> 0x37 at 0x11D26 + 7 = 0x11D2D.
         return Scenario(
             "ME7-A rpm to 9000, extrapolate", x, y, true, "12 extrapolated", shown, after,
-            listOf("KFZW2", "KFZWMS"), editRow = 15, editCol = 7, editTyped = "41.25", editOffset = 0x11D2D, editByte = 0x37
+            listOf("KFZWMS"), editRow = 15, editCol = 7, editTyped = "41.25", editOffset = 0x11D2D, editByte = 0x37
         )
     }
 

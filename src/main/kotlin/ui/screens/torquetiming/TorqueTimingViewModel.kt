@@ -678,20 +678,6 @@ class TorqueTimingViewModel(
         }
     }
 
-    /**
-     * The KFZWOP2 / KFZW2 of [writes] that stand on the two axis storages of another map in them: calculated beside it,
-     * they are listed with the sharers of the axes it moves, as maps that share them.
-     */
-    private fun calculatedBeside(
-        writes: List<Pair<TableDefinition, Map3d>>,
-        vararg switched: Pair<TableDefinition, Map3d>?
-    ): Set<Pair<String, Int>> = switched.filterNotNull().filter { (def, _) ->
-        writes.any { (other, _) ->
-            other.zAxis.address != def.zAxis.address &&
-                other.xAxis?.address == def.xAxis?.address && other.yAxis?.address == def.yAxis?.address
-        }
-    }.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
-
     private fun sameMap(a: Map3d, b: Map3d): Boolean {
         fun same(p: Array<Double>, q: Array<Double>) = p.size == q.size && p.indices.all { abs(p[it] - q[it]) <= 1e-9 }
         return same(a.xAxis, b.xAxis) && same(a.yAxis, b.yAxis) && a.zAxis.size == b.zAxis.size && a.zAxis.indices.all { same(a.zAxis[it], b.zAxis[it]) }
@@ -1233,7 +1219,6 @@ class TorqueTimingViewModel(
                     tables = cal.tables,
                     binFile = cal.binFile,
                     writes = explicitWrites,
-                    listedToo = calculatedBeside(explicitWrites, switchedKfzwopWrite, switchedKfzwWrite),
                     checkBatch = checkBatch,
                 )
             } catch (e: Exception) {
@@ -1383,7 +1368,6 @@ class TorqueTimingViewModel(
                     tables = cal.tables,
                     binFile = cal.binFile,
                     writes = assembled.explicitWrites,
-                    listedToo = calculatedBeside(assembled.explicitWrites, assembled.switchedKfzwopWrite, assembled.switchedKfzwWrite),
                     checkBatch = checkBatch,
                 )
             }
@@ -1396,7 +1380,36 @@ class TorqueTimingViewModel(
             } ?: withSwitchedOp
         }
 
+        // Maps already calculated and named in baseText (e.g. KFMDS, KFZWOP, KFZWOP2, KFZW2 on ME7) stay in
+        // finalPlan.buildBatch but are excluded from the "other map(s)" shared-axis warning (#446).
+        val namedInQuestion = buildSet {
+            assembled.explicitWrites.forEach { add(it.first.tableName to it.first.zAxis.address) }
+            assembled.torqueReference?.definitions?.forEach { add(it.tableName to it.zAxis.address) }
+            if (kfzwop?.uiState?.value?.hasDualInjectionVariants != true) {
+                assembled.followingKfzwopWrites.forEach { add(it.first.tableName to it.first.zAxis.address) }
+            }
+            if (assembled.switchedKfzwopChanged) {
+                assembled.switchedKfzwopWrite?.let { add(it.first.tableName to it.first.zAxis.address) }
+            }
+            if (assembled.switchedKfzwChanged) {
+                assembled.switchedKfzwWrite?.let { add(it.first.tableName to it.first.zAxis.address) }
+            }
+        }
+        val shownImpacts = withSwitchedZw.impacts.mapNotNull { impact ->
+            val remaining = impact.affectedTables.filter { title ->
+                val matching = cal.tables.filter { (def, _) ->
+                    def.tableName == title && (def.xAxis?.address == impact.address || def.yAxis?.address == impact.address)
+                }
+                if (matching.isEmpty()) namedInQuestion.none { it.first == title }
+                else matching.any { (def, _) -> (def.tableName to def.zAxis.address) !in namedInQuestion }
+            }
+            if (remaining.isEmpty()) null else impact.copy(affectedTables = remaining)
+        }
+        val shownEntries = SharedAxisWritePlanner.listEntries(shownImpacts, cal.tables, written = namedInQuestion)
+
         val finalPlan = withSwitchedZw.copy(
+            impacts = shownImpacts,
+            listEntries = shownEntries,
             buildBatch = {
                 val planned = withSwitchedZw.buildBatch()
                 val withRef = assembled.torqueReference?.addTo(planned) ?: planned

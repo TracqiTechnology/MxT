@@ -227,9 +227,12 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             assertEquals(z[7][2], text("$page-original-cell-7-2").toDouble(), 0.006, "$map: the file's own cell")
 
             type(page, 9, 2, z[9][2] - 4.5)
-            // The moved load breakpoints are other maps' too: the question lists them, and warns.
+            // The moved load breakpoints are other maps' too: the question lists maps not already named in it (#446).
             val axis = table(map).otherAxis(before).address
-            val others = xdf.tables.filter { (it.x?.address == axis || it.y?.address == axis) && it.name != map }.distinctBy { it.z.address }
+            val twin = if (map == "KFZWOP") "KFZWOP2" else "KFZW2"
+            val others = xdf.tables.filter {
+                (it.x?.address == axis || it.y?.address == axis) && it.name != map && it.name != twin
+            }.distinctBy { it.z.address }
             writePage(answer = if (others.isEmpty()) "Yes" else "Write anyway") {
                 if (others.isNotEmpty()) {
                     val listed = with(TunerSession404e) { listedSharers() }.map { it.substringBefore(" (z 0x") }
