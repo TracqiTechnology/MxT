@@ -272,11 +272,18 @@ class StoreCarSettingsRepository(
 
     override fun loadPlsolModelSettings(): PlsolModelSettings = readPlsolModel(currentProfile())
     override fun savePlsolModelSettings(settings: PlsolModelSettings) {
-        mutateSettings { p ->
-            p.copy(plsol = p.plsol.copy(kfurl = settings.kfurl, pbrints = settings.pbrints))
+        val saved = mutateSettings { p ->
+            val keepTyped = p.plsol.pbrintsTyped && p.plsol.pbrints == settings.pbrints
+            p.copy(plsol = p.plsol.copy(kfurl = settings.kfurl, pbrints = settings.pbrints, pbrintsTyped = keepTyped))
         }
         _plsolModelSettings.value = settings
-        _plsolSettings.value = _plsolSettings.value.copy(kfurl = settings.kfurl, pbrints = settings.pbrints)
+        val typed = saved?.let { profileOf(it).plsol.pbrintsTyped }
+            ?: (_plsolSettings.value.pbrintsTyped && _plsolSettings.value.pbrints == settings.pbrints)
+        _plsolSettings.value = _plsolSettings.value.copy(
+            kfurl = settings.kfurl,
+            pbrints = settings.pbrints,
+            pbrintsTyped = typed,
+        )
     }
 
     override fun loadPlsolSettings(): PlsolSettings = readPlsol(currentProfile())
@@ -288,6 +295,7 @@ class StoreCarSettingsRepository(
                     intakeAirTemperature = settings.intakeAirTemperature,
                     kfurl = settings.kfurl,
                     pbrints = settings.pbrints,
+                    pbrintsTyped = settings.pbrintsTyped,
                     displacement = settings.displacement,
                     rpm = settings.rpm,
                 )
@@ -295,6 +303,13 @@ class StoreCarSettingsRepository(
         }
         _plsolSettings.value = settings
         _plsolModelSettings.value = PlsolModelSettings(kfurl = settings.kfurl, pbrints = settings.pbrints)
+    }
+
+    override fun loadManualPspvdkug(): String = currentProfile().kfvpdksd.manualPspvdkug
+    override fun saveManualPspvdkug(value: String) {
+        mutateSettings { p ->
+            p.copy(kfvpdksd = p.kfvpdksd.copy(manualPspvdkug = value))
+        }
     }
 
     override fun loadPrimaryFuelingSettings(): PrimaryFuelingSettings = readPrimaryFueling(currentProfile())
@@ -437,6 +452,7 @@ class StoreCarSettingsRepository(
                 intakeAirTemperature = it.intakeAirTemperature,
                 kfurl = it.kfurl,
                 pbrints = it.pbrints,
+                pbrintsTyped = it.pbrintsTyped,
                 displacement = it.displacement,
                 rpm = it.rpm,
             )

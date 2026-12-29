@@ -51,6 +51,7 @@ data class PlsolConfig(
     val intakeAirTemperature: Double = 20.0,
     val kfurl: Double = 0.1037,
     val pbrints: Double = 0.0,
+    val pbrintsTyped: Boolean = false,
     val displacement: Double = 2.7,
     val rpm: Int = 6000
 )
@@ -63,7 +64,8 @@ data class KfmiopConfig(
 
 @Serializable
 data class KfvpdksdConfig(
-    val maxWastegateCrackingPressure: Double = 200.0
+    val maxWastegateCrackingPressure: Double = 200.0,
+    val manualPspvdkug: String = ""
 )
 
 @Serializable

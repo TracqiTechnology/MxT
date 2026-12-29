@@ -143,6 +143,9 @@ class KfvpdksdViewModel(
     val uiState: StateFlow<KfvpdksdUiState> = _uiState.asStateFlow()
 
     init {
+        if (sessionState.manualPspvdkugText.isEmpty()) {
+            sessionState.manualPspvdkugText = session.settings.loadManualPspvdkug()
+        }
         rebuildState()
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect {
@@ -189,6 +192,7 @@ class KfvpdksdViewModel(
 
     fun updateManualPspvdkug(text: String) {
         sessionState.manualPspvdkugText = text
+        session.settings.saveManualPspvdkug(text)
         editedOutputMap = null
         rebuildState()
     }
