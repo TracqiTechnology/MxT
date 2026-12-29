@@ -108,15 +108,9 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
             onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
 
-            // The shared-axis prompt lists the other maps on 0x162E8/0x12B04.
-            onNodeWithTag("shared-axis-warning").assertExists()
-            val list = nodeText("shared-axis-affected-list")
-            assertTrue(
-                list.contains("KFZWOP") && list.contains("KFZWOP2"),
-                "ME7 KFMIOP write must list KFZWOP and KFZWOP2, got: $list"
-            )
-
-            onNodeWithText("Write anyway").performClick()
+            // #446: KFMDS, KFZWOP and KFZWOP2 are already named in the question itself, not repeated as other maps.
+            onNodeWithTag("shared-axis-warning").assertDoesNotExist()
+            onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
             onNodeWithText("Written successfully").assertExists()
         }

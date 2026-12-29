@@ -90,7 +90,7 @@ class RangeFirstWriteTest {
             try {
                 val car = Car(fixture, range, r0)
                 range.syncLogs(logCopy.name, listOf(logCopy))
-                car.await("the log runs past four axes") { it.rows.count { row -> row.ticked } == 4 && it.reason == null }
+                car.await("the log runs past the two remaining Range axes") { it.rows.count { row -> row.ticked } == 2 && it.reason == null }
                 car.test()
             } finally {
                 range.close()
@@ -131,29 +131,23 @@ class RangeFirstWriteTest {
 
     @Test
     fun `what was chosen for an axis that did not move survives Range's own first write`() = onCar {
-        listOf("ignition-load", "lambda-target-load", "fuel-mass-rpm").forEach { range.setTicked(it, false) }
+        range.setTicked("lambda-target-load", false)
+        val lambda = typeRow("lambda-target-load")
+        range.setTop("ignition-load", "420")
+        await("the lower top is taken") { state -> state.rows.first { it.id == "ignition-load" }.newTop == 420.0 }
         val ignition = typeRow("ignition-load")
-        range.setTop("lambda-target-load", "300")
-        // Below what the log reaches, so once it is written there is something to propose again.
-        range.setTop("fuel-mass-load", "420")
-        await("the lower top is taken") { state -> state.rows.first { it.id == "fuel-mass-load" }.newTop == 420.0 }
-        val mass = typeRow("fuel-mass-load")
-        val oldTop = row("fuel-mass-load").fileTop!!
+        val oldTop = row("ignition-load").fileTop!!
 
         ask()
         assertEquals(BinWriteOutcome.Success, answerYes())
-        await("the draft is read") { state -> state.rows.first { it.id == "fuel-mass-load" }.fileTop!! > oldTop }
+        await("the draft is read") { state -> state.rows.first { it.id == "ignition-load" }.fileTop!! > oldTop }
 
-        assertFalse(row("ignition-load").ticked, "ignition stays unticked")
         assertFalse(row("lambda-target-load").ticked, "lambda target stays unticked")
-        assertFalse(row("fuel-mass-rpm").ticked, "rpm stays unticked")
-        assertEquals(300.0, row("lambda-target-load").newTop)
-        assertEquals(ignition, select("ignition-load").breakpoints.first().new)
-        // The axis that was written holds what was typed, and what was typed for it is gone: the log is proposed for.
-        val written = select("fuel-mass-load").breakpoints.first()
-        assertEquals(mass, written.old)
+        assertEquals(lambda, select("lambda-target-load").breakpoints.first().new)
+        val written = select("ignition-load").breakpoints.first()
+        assertEquals(ignition, written.old)
         assertTrue(written.new.last() > 420.0, "proposed: ${written.new}")
-        assertTrue(row("fuel-mass-load").ticked)
+        assertTrue(row("ignition-load").ticked)
     }
 
     @Test

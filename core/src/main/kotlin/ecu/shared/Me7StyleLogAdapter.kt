@@ -75,7 +75,7 @@ open class Me7StyleLogAdapter(
             logSummaries = summaries,
             boostChannel = null,
             diagnostics = null,
-            warning = null,
+            warning = if (problem == null) Me7LogParser.skippedFilesNote(parser.filesWithoutColumns, headers.me7) else null,
             fatalError = problem,
             normalizedFrom5120 = normalizedFrom5120,
         )
@@ -122,7 +122,7 @@ open class Me7StyleLogAdapter(
             me7FormatValues = values,
             consistencyWarning = null,
             setpointLine = SetpointSource.describe(sources) { folders[it.file] },
-            skippedNote = null,
+            skippedNote = Me7LogParser.skippedFilesNote(parser.filesWithoutColumns, headers.me7),
         )
     }
 
@@ -145,14 +145,16 @@ open class Me7StyleLogAdapter(
         val values = merge(parser, Me7LogParser.LogType.PLSOL, files, onProgress) { file, columns ->
             scalePressures(columns, if (isHalfScale(file, columns, hack5120)) 2.0 else 1.0)
         }
+        val problem = if (values[Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
+            Me7LogParser.noUsableDataReason(label, parser.filesWithoutColumns, headers.me7)
+        } else null
         return EcuLogAdapter.ParsedPlsolLogs(
             loadValues = values[Header.ENGINE_LOAD_HEADER].orEmpty(),
             pressureValues = values[Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER].orEmpty(),
             baroValues = values[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty(),
             throttleValues = values[Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty(),
-            problem = if (values[Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
-                Me7LogParser.noUsableDataReason(label, parser.filesWithoutColumns, headers.me7)
-            } else null,
+            problem = problem,
+            skippedNote = if (problem == null) Me7LogParser.skippedFilesNote(parser.filesWithoutColumns, headers.me7) else null,
         )
     }
 

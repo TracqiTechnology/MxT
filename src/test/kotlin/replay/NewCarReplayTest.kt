@@ -144,7 +144,7 @@ class NewCarReplayTest : ProjectReplayTest() {
             val asked = with(TunerSession404e) { allTexts() }
             assertTrue(question in asked, "the question: ${asked.filter { "to the binary" in it }}")
             assertEquals(
-                listOf("KFDZK", "KFMDS", "KFSWKFZK", "KFZW2", "KFZWMS", "KFZWOP", "KFZWOP2"),
+                listOf("KFDZK", "KFSWKFZK", "KFZWMS"),
                 with(TunerSession404e) { listedSharers() }.map { it.substringBefore(" (z 0x") }.sorted(),
                 "the maps the question lists as resampled"
             )

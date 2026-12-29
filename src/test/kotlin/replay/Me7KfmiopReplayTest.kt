@@ -101,8 +101,12 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
             onNodeWithTag("shared-axis-warning").assertExists()
             val affected = nodeText("shared-axis-affected-list")
             assertTrue(
-                affected.contains("KFZWOP") && affected.contains("KFZWOP2"),
-                "KFMIOP RPM-axis write must list KFZWOP and KFZWOP2, got: $affected"
+                affected.contains("KFZWMS") && affected.contains("KFDZK") && affected.contains("KFSWKFZK"),
+                "KFMIOP+KFZW write must list other KFZW sharers, got: $affected"
+            )
+            assertTrue(
+                !affected.contains("KFZWOP") && !affected.contains("KFZWOP2") && !affected.contains("KFMDS") && !affected.contains("KFZW2"),
+                "Maps already named in the question must not be listed again, got: $affected"
             )
             onNodeWithText("Write anyway").performClick()
             waitForIdle()

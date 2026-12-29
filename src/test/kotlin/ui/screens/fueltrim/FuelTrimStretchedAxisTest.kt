@@ -15,8 +15,9 @@ import org.koin.core.parameter.parametersOf
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
-import ui.screens.range.RangeViewModel
+import domain.model.range.RangeQuantity
 import java.io.File
+import replay.FuelTrimW3
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -28,7 +29,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Fuel Trim after Range has stretched the draft's rk_w axes, with the logs of the revision before: the correction is
+ * Fuel Trim after a draft has stretched the draft's rk_w axes, with the logs of the revision before: the correction is
  * carried onto the new axes. What the file holds is checked through raw bytes read here.
  */
 @RequiresPrivateTestData
@@ -44,12 +45,12 @@ class FuelTrimStretchedAxisTest {
         val log: File,
         var target: WriteTarget,
         val carId: String,
-        val range: RangeViewModel,
     ) {
         var logRevisions = setOf(0)
+        var correctionLog = log
 
         fun sync() = viewModel.syncToolContext(
-            carId = carId, logSignature = log.name, logFiles = listOf(log), logRevisions = logRevisions,
+            carId = carId, logSignature = correctionLog.name, logFiles = listOf(correctionLog), logRevisions = logRevisions,
             hasLogs = true, writeTarget = target,
         )
 
@@ -58,7 +59,10 @@ class FuelTrimStretchedAxisTest {
                 withTimeout(120_000) { viewModel.uiState.first(condition) }
             } catch (e: Exception) {
                 val state = viewModel.uiState.value
-                throw AssertionError("$what: ${state.baseProblem} ${state.logStatus} ${state.bulkApplyProgress}", e)
+                throw AssertionError(
+                    "$what: refused=${state.baseProblem != null}, analyzed=${state.trimResult != null}, outcome=${state.writeOutcome?.javaClass?.simpleName}",
+                    e,
+                )
             }
         }
     }
@@ -75,12 +79,10 @@ class FuelTrimStretchedAxisTest {
             val context = CarContext.forPlatform(EcuPlatform.MED17)
             val (scope, _) = MxTKoin.openCarScope(fixture.koin, context, "stretched-$folder")
             val viewModel = scope.get<FuelTrimViewModel> { parametersOf(context) }
-            val range = scope.get<RangeViewModel> { parametersOf(context) }
             try {
-                Car(fixture, viewModel, bin.readBytes(), draft.binFile, logCopy, WriteTarget.ToDraft(draft), opened.car.id, range)
+                Car(fixture, viewModel, bin.readBytes(), draft.binFile, logCopy, WriteTarget.ToDraft(draft), opened.car.id)
                     .test()
             } finally {
-                range.close()
                 viewModel.close()
                 scope.close()
             }
@@ -122,53 +124,36 @@ class FuelTrimStretchedAxisTest {
 
     // ── The write under test ─────────────────────────────────────────────
 
-    /** Writes what the Range page proposes for these logs: every axis they run past. */
+    /** Writes the proposed axes alone, then leaves the same log to exercise carrying from its revision. */
     private fun Car.stretch() {
         fixture.awaitCalibrationState { !it.isRereadPending && !it.isReading }
-        range.syncLogs(log.name, listOf(log))
-        runBlocking {
-            withTimeout(120_000) { range.uiState.first { it.rows.count { row -> row.ticked } == 4 && it.reason == null } }
+        val shown = await("the logged axes are proposed") {
+            it.trimResult != null && it.axisRows.any { row -> row.values != row.key.original }
         }
-        moveLoadBreakpoints()
-        range.requestWrite()
-        // The question and the Yes are worked out in the background.
-        runBlocking { withTimeout(120_000) { range.uiState.first { it.pending != null } } }
+        viewModel.clearLogs()
+        shown.axisRows.forEach { row ->
+            val moved = row.proposed.toMutableList()
+            if (row.key.quantity == RangeQuantity.LOAD) {
+                val step = 3.0 / 128 // One count of the stored load breakpoint.
+                listOf(7, 8).forEach { moved[it] = floor((moved[it] + moved[it + 1]) / 2 / step) * step }
+            }
+            viewModel.setAxisBreakpoints(row.key, moved)
+        }
         val before = draft.readBytes()
-        range.confirmWrite()
-        runBlocking { withTimeout(120_000) { range.uiState.first { it.writeOutcome != null } } }
+        await("the typed axes are writable") { it.canWrite && it.trimResult == null }
+        viewModel.executeBulkApply()
+        await("the axes were written") { it.writeOutcome is BinWriteOutcome.Success }
         fixture.awaitCalibrationState { !it.isRereadPending && !it.isReading }
-        assertEquals(BinWriteOutcome.Success, range.uiState.value.writeOutcome)
         assertTrue(!before.contentEquals(draft.readBytes()))
     }
 
-    /**
-     * Moves two of the proposed fuel mass load breakpoints halfway to the next, so that cells the closed-loop logs
-     * reach sit on new load breakpoints too.
-     */
-    private fun Car.moveLoadBreakpoints() {
-        range.select("fuel-mass-load")
-        val rows = runBlocking {
-            withTimeout(120_000) { range.uiState.first { it.selected?.id == "fuel-mass-load" } }
-        }.selected!!.breakpoints
-        rows.forEach { row ->
-            val step = 3.0 / 128 // what one count of the axis is, per its equation
-            val moved = row.new.toMutableList()
-            listOf(7, 8).forEach { moved[it] = floor((row.new[it] + row.new[it + 1]) / 2 / step) * step }
-            range.setBreakpoints("fuel-mass-load", row.keys, moved)
-            runBlocking {
-                withTimeout(120_000) {
-                    range.uiState.first { state ->
-                        state.selected?.breakpoints.orEmpty().any { it.keys == row.keys && it.new == moved }
-                    }
-                }
-            }
-        }
-    }
-
     private fun Car.applyToEveryTable(): String {
-        viewModel.setSelectActiveSwitchOnly(false)
+        viewModel.setAllMapSwitches(true)
         sync()
-        await("ready to write") { it.canWrite && it.selectedTables.size == it.availableRkwTables.size }
+        await("the correction log has a changed batch") {
+            it.canWrite && it.hasChangeToWrite && it.trimResult != null &&
+                it.selectedTables.size == it.availableRkwTables.size
+        }
         viewModel.executeBulkApply()
         val done = await("written") { !it.bulkApplyRunning && it.bulkApplyProgress != null }.bulkApplyProgress!!
         fixture.awaitCalibrationState { !it.isRereadPending && !it.isReading }
@@ -224,6 +209,30 @@ class FuelTrimStretchedAxisTest {
 
     // ── Cells by hand ────────────────────────────────────────────────────
 
+    /** The fraction of a synthetic sample reaching [index] on the file's axis. */
+    private fun weightAt(axis: List<Double>, sample: Double, index: Int): Double {
+        val (start, fraction) = place(axis, sample)
+        return when (index) {
+            start -> 1.0 - fraction
+            start + 1 -> fraction
+            else -> 0.0
+        }
+    }
+
+    private fun correctionLog(directory: File, samples: List<Pair<Double, Double>>): File =
+        directory.resolve("stretched-correction.csv").apply {
+            writeText(buildString {
+                appendLine("DS1 firmware:test,MED17")
+                appendLine("Time(s),Engine speed(nmot_w) (1/min),Load(rl_w) (%),STFT(frm_w) (-),LTFT(fra_w) (-)")
+                for ((batch, point) in samples.withIndex()) {
+                    // 200 steady rows at each point, separated enough for the RPM-rate filter.
+                    repeat(200) { row ->
+                        appendLine("${batch * 100 + row / 10.0},${point.first},${point.second},1.10,1.0")
+                    }
+                }
+            })
+        }
+
     /**
      * The trim of the cell at [row], [column] on the new axes, from the log's columns: the mean of fr_w × fra_w over
      * the samples around it, each weighted by how near it is. Holds only for a cell all of whose samples are closed
@@ -237,14 +246,6 @@ class FuelTrimStretchedAxisTest {
         val (nmot, rl) = column("nmot_w") to column("rl_w")
         val (fr, fra, lambda) = Triple(column("frm_w"), column("fra_w"), column("lamsbg_w"))
         val time = header.indexOf("Time(s)")
-        fun weight(axis: List<Double>, value: Double, index: Int): Double {
-            val (at, t) = place(axis, value)
-            return when (index) {
-                at -> 1 - t
-                at + 1 -> t
-                else -> 0.0
-            }
-        }
         val rows = lines.drop(2).map { it.split(",") }.filter { it.size > maxOf(time, nmot, rl, fr, fra, lambda) }
         val samples = rows.indices.mapNotNull { i ->
             val values = rows[i]
@@ -253,7 +254,7 @@ class FuelTrimStretchedAxisTest {
                 val moved = abs(values[nmot].toDouble() - rows[i - 1][nmot].toDouble())
                 if (seconds > 0 && moved / seconds > 1000) return@mapNotNull null
             }
-            val w = weight(rpm, values[nmot].toDouble(), row) * weight(load, values[rl].toDouble(), column)
+            val w = weightAt(rpm, values[nmot].toDouble(), row) * weightAt(load, values[rl].toDouble(), column)
             if (w <= 1e-9) return@mapNotNull null
             assertTrue(abs(values[lambda].toDouble() - 1.0) < 0.02, "a sample of the cell is not at stoichiometry")
             w to (values[fr].toDouble() * values[fra].toDouble() - 1) * 100
@@ -286,16 +287,23 @@ class FuelTrimStretchedAxisTest {
             stretchAfterReadingTheLogs()
             val finished = if (finishFirst) finishDraft() else null
             val ranged = draft.readBytes()
+            val input = viewModel.uiState.value.rkwPair!!.first
+            val inputLoad = axis(ranged, input.xAxis!!)
+            val inputRpm = axis(ranged, input.yAxis!!)
+            val points = listOf(7 to 7, 10 to 8).map { (row, col) ->
+                assertTrue(inputLoad[col] !in axis(stock, input.xAxis!!), "the log reaches a new breakpoint")
+                inputRpm[row] to inputLoad[col]
+            }
+            correctionLog = correctionLog(log.parentFile, points)
 
             val done = applyToEveryTable()
-            assertTrue(done.startsWith("✓ Applied corrections to "), done)
+            assertTrue(done.startsWith("✓ Applied corrections to "), "the trim batch must write successfully")
             val corrected = draft.readBytes()
             finished?.let {
                 assertTrue(draft != it, "the correction opened a new draft")
                 assertContentEquals(ranged, it.readBytes(), "the finished revision keeps its bytes")
             }
 
-            val analysis = viewModel.uiState.value.diagnosticResult!!
             val tables = rkwTables()
             var changed = 0
             tables.forEach { table ->
@@ -306,34 +314,28 @@ class FuelTrimStretchedAxisTest {
                 before.indices.forEach { i ->
                     val row = i / table.zAxis.columnCount
                     val column = i % table.zAxis.columnCount
-                    // Which analysis cell a table's cell takes its correction from: the nearest breakpoints.
-                    val r = analysis.rpmBins.indices.minByOrNull { abs(analysis.rpmBins[it] - rpm[row]) }!!
-                    val c = analysis.loadBins.indices.minByOrNull { abs(analysis.loadBins[it] - load[column]) }!!
-                    if (analysis.corrections[r][c] == 0.0) {
-                        assertEquals(before[i], after[i], "${table.tableName} ($row,$column) keeps Range's bytes")
-                        assertEquals(carried(table, corrected, row, column), after[i], "${table.tableName} ($row,$column)")
-                    } else if (before[i] != after[i]) {
-                        changed++
+                    val samples = 200 * points.sumOf { (speed, demand) ->
+                        weightAt(rpm, speed, row) * weightAt(load, demand, column)
+                    }
+                    if (samples < 3.0) {
+                        assertEquals(before[i], after[i], "an uncorrected cell keeps the resampled bytes")
+                    } else {
+                        val base = if (finishFirst) before[i] else carried(table, corrected, row, column)
+                        assertTrue(
+                            abs(after[i] - base * 1.10) <= 1.0,
+                            "Table at 0x${table.zAxis.address.toString(16)}, ($row,$column) uses the logged revision's 10% correction",
+                        )
+                        if (before[i] != after[i]) changed++
                     }
                 }
             }
             assertTrue(changed > 0, "some cells are corrected")
 
-            // Two cells of the configured map on new load breakpoints, against the trim worked out here.
-            val table = viewModel.uiState.value.rkwPair!!.first
-            val load = axis(corrected, table.xAxis!!)
-            val rpm = axis(corrected, table.yAxis!!)
-            listOf(7 to 7, 10 to 8).forEach { (row, column) ->
-                assertTrue(load[column] !in axis(stock, table.xAxis!!), "($row,$column) is on a new load breakpoint")
-                val trim = trimAt(log, rpm, load, row, column)
-                val expected = carried(table, corrected, row, column) * (1 + trim / 100)
-                val written = raw(corrected, table.zAxis, row * table.zAxis.columnCount + column)
-                assertTrue(abs(written - expected) <= 1.0, "($row,$column): $written, expected $expected")
-            }
-
             // The same logs again change nothing.
-            val again = applyToEveryTable()
-            assertTrue(again.startsWith("✓ Applied corrections to "), again)
+            val commits = fixture.binWriter.commitCount.value
+            assertTrue(!viewModel.uiState.value.hasChangeToWrite)
+            viewModel.executeBulkApply()
+            assertEquals(commits, fixture.binWriter.commitCount.value)
             assertContentEquals(corrected, draft.readBytes(), "the second write")
         }
 
@@ -356,12 +358,38 @@ class FuelTrimStretchedAxisTest {
     )
 
     @Test
+    fun `a real log gives different corrections on two stretched load breakpoints`() = onCar(
+        "404E", "MED17_1_62_STOCK.bin", "404E_normal.xdf", "/profiles/MED17_162_RS3_TTRS_2_5T_DAZA.mxtprofile.json",
+    ) {
+        correctionLog = FuelTrimW3.fixedGridLog(log)
+        stretchAfterReadingTheLogs()
+        val stretched = draft.readBytes()
+        val table = viewModel.uiState.value.rkwPair!!.first
+        val load = axis(stretched, table.xAxis!!)
+        val rpm = axis(stretched, table.yAxis!!)
+        val cells = listOf(7 to 7, 10 to 8)
+        val trim = cells.map { (row, column) ->
+            assertTrue(load[column] !in axis(stock, table.xAxis!!), "the cell uses a moved breakpoint")
+            trimAt(correctionLog, rpm, load, row, column)
+        }
+        assertTrue(abs(trim[0] - trim[1]) > 0.5, "the two cells receive different corrections")
+        assertTrue(applyToEveryTable().startsWith("✓ Applied corrections to "))
+        val corrected = draft.readBytes()
+        for ((index, cell) in cells.withIndex()) {
+            val (row, column) = cell
+            val expected = carried(table, corrected, row, column) * (1 + trim[index] / 100)
+            val actual = raw(corrected, table.zAxis, row * table.zAxis.columnCount + column)
+            assertEquals(expected, actual.toDouble(), 1.0, "corrected stored word at ($row, $column)")
+        }
+    }
+
+    @Test
     fun `a sample between the old and the new top reaches a column past the old top`() = onCar(
         "404E", "MED17_1_62_STOCK.bin", "404E_normal.xdf", "/profiles/MED17_162_RS3_TTRS_2_5T_DAZA.mxtprofile.json",
     ) {
         sync()
-        val before = await("the logs are analyzed") { it.trimResult != null && it.gridData != null }
-        val oldTop = before.gridData!!.load.last()
+        await("the logs are analyzed") { it.trimResult != null && it.gridData != null }
+        val oldTop = newTop()
         stretch()
         sync()
         val after = awaitNewAxes()

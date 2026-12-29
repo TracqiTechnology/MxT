@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.components.parseDecimalOrNull
+import ui.screens.kfzw.withStoredZ
 import ui.components.MapCellCommit
 import ui.components.valueAboveMaximumText
 import ui.screens.kfmirl.KfmirlInputs
@@ -897,7 +898,7 @@ class KfmiopViewModel(
                     state.mapLabel.takeIf { !isScalar && kfmiopPair?.first?.kpAddressNote == true },
                     workflow.nomenclature.kfmirlLabel.takeIf { kfmirlPair?.first?.kpAddressNote == true }
                 ),
-                storeCells = { def, map -> Kfmiop.asStored(map, def, session.binWriter::storedValue, storeAxes = false) },
+                storeCells = { def, map -> map.withStoredZ(def.zAxis, session.binWriter::storedValue) },
             )
             kfmirlInputs = inverseInputs
             val inverse = KfmirlUiMapper.next(
@@ -914,7 +915,7 @@ class KfmiopViewModel(
             val followedIop = if (storedBase != null && kfmirl.goesAlong && kfmirl.edits != null && kfmirl.output != null && kfmirl.pair != null) {
                 val storedIrl = inverseInputs.storeCells(kfmirl.pair.first, kfmirl.output)
                 val followed = KfmiopFromKfmirl.kfmiopFollowing(storedBase, iopEdits, storedIrl, kfmirl.edits)
-                val stored = Kfmiop.asStored(followed, kfmiopPair!!.first, session.binWriter::storedValue, storeAxes = false)
+                val stored = followed.withStoredZ(kfmiopPair!!.first.zAxis, session.binWriter::storedValue)
                 KfmiopFromKfmirl.retainTyped(stored, followed, iopEdits)
             } else typedIop
             // Storage previews fall back to the raw value on overflow. The same refusal applies to

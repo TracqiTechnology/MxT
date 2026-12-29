@@ -280,7 +280,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
             clickPageWrite()
-            confirm("Write anyway")
+            confirm("Yes")
             assertTrue(pageStatus().contains("Written successfully"))
             awaitMapParsed {
                 val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
@@ -346,7 +346,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
                 assertTrue(shownX.all { "," !in it && it.toDoubleOrNull() != null }, "KFMIOP axis cells must use dot decimals in sv_SE: $shownX")
 
                 clickPageWrite()
-                confirm("Write anyway")
+                confirm("Yes")
                 assertTrue(pageStatus().contains("Written successfully"), "KFMIOP write must succeed in sv_SE")
                 assertFalse(r1.readBytes().contentEquals(stockBin.readBytes()), "KFMIOP write in sv_SE must modify BIN")
             }

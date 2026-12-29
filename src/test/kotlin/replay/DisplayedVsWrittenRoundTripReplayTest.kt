@@ -29,6 +29,7 @@ import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import domain.math.map.Map3d
+import domain.model.fueltrim.FuelTrimBulkApply
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import androidx.compose.ui.test.isEnabled
@@ -503,11 +504,12 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
 
             // ── D. MED17 Fuel Trim: load DS1 log, write rk_w (map switch 0), verify no NaN and exact round-trip ──
             openStep(CalibrationStepId.FUEL_TRIM)
-            importOnTool(chooser, listOf(ftLog), revision = 0)
+            importOnTool(chooser, listOf(FuelTrimW3.fixedGridLog(ftLog)), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) {
                 exists("fuel-trim-status") && text("fuel-trim-status").contains("Loaded", ignoreCase = true)
             }
             val rkwDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.RKW)).first
+            keepFuelTrimFileAxes(FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables))
             pickMapSwitch(0) // the configured rk_w table is map switch 0's
             val rkwBeforeDisk = parseMapFromDisk(r1Bin, xdf, rkwDef)
             writeFuelTrim(6)

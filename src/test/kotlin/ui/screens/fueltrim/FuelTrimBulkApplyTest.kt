@@ -78,16 +78,6 @@ class FuelTrimBulkApplyTest {
         assertFalse(recommended(markedNative.first))
     }
 
-    @Test
-    fun nativeMapWarningCountsOnlyActualSwitchSlots() {
-        val slot = sampleRkwTables.first()
-        val mixed = listOf(markedNative, slot)
-        assertNull(FuelTrimUiMapper.mapSwitchWarning(listOf(markedNative), null))
-        assertNull(FuelTrimUiMapper.mapSwitchWarning(mixed, slot))
-        assertContains(assertNotNull(FuelTrimUiMapper.mapSwitchWarning(mixed, markedNative)), "1 available")
-        assertContains(assertNotNull(FuelTrimUiMapper.mapSwitchWarning(mixed, null)), "1 map-switch variant")
-    }
-
     private val sampleRkwTables = listOf(
         makeRkwTablePair(
             "Rel fuel mass fac inj type corr HO1 Gasoline 0",

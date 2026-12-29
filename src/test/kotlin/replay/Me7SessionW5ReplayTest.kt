@@ -318,13 +318,18 @@ class Me7SessionW5ReplayTest {
         val reference = if (Me7SessionW5.titlesOf(pair).damosOnlyMaps) "Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.738, MDNORM 600 → 810 Nm."
             else "Written with it: KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.738, MDNORM 600 → 810 Nm. Not in this definition: KFMDS × 0.738."
         val question = allTexts().single { it.startsWith("Are you sure you want to write ") }
-        // A 16-bit KFZW adds the maps that share its axes.
+        // A 16-bit KFZW adds the other maps that share its axes; KFMIOP's own followers are already named in the question (#446).
         val sharers = Me7SessionW5.titlesOf(pair).kfmiopSharers +
             if (sixteenBit) Me7SessionW5.titlesOf(pair).kfzwSharers else emptyList()
-        assertEquals(sharers.distinct().sorted(), listedSharers().sorted(), "$pair: maps that share the moved axes")
-        val warning = textUnder("shared-axis-warning")
-        assertTrue("resampled onto the new breakpoints" in warning, "$pair: the dialog says what it does: $warning")
-        confirm("Write anyway")
+        if (sharers.isEmpty()) {
+            onNodeWithTag("shared-axis-affected-list").assertDoesNotExist()
+            confirm("Yes")
+        } else {
+            assertEquals(sharers.distinct().sorted(), listedSharers().sorted(), "$pair: maps that share the moved axes")
+            val warning = textUnder("shared-axis-warning")
+            assertTrue("resampled onto the new breakpoints" in warning, "$pair: the dialog says what it does: $warning")
+            confirm("Write anyway")
+        }
         assertWritten(pair)
 
         val after = s.bytes()

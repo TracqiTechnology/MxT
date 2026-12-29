@@ -401,8 +401,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_15", "7000")
                 clickPageWrite()
-                assertEquals(listOf("KFMDS", "KFZWOP", "KFZWOP2"), listedSharers().sorted(), "KFMIOP shared-axis siblings")
-                confirm("Write anyway")
+                assertTrue(!exists("shared-axis-affected-list"), "KFMDS, KFZWOP and KFZWOP2 are already named in the question (#446)")
+                confirm("Yes")
                 assertEquals("Written successfully", pageStatus(), "Step 5 KFMIOP status")
                 val afterIop = r1.readBytes()
                 assertImage(
@@ -443,7 +443,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 onNodeWithTag("kfzw-sync-y-apply").performClick()
                 waitForIdle()
                 clickPageWrite()
-                assertEquals(listOf("KFDZK", "KFSWKFZK", "KFZW2", "KFZWMS"), listedSharers().sorted(), "KFZW sharers")
+                assertEquals(listOf("KFDZK", "KFSWKFZK", "KFZWMS"), listedSharers().sorted(), "KFZW sharers")
                 confirm("Write anyway")
                 val refusedStatus = pageStatus()
                 assertTrue(
@@ -702,7 +702,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfzw-sync-y-apply").performClick()
             waitForIdle()
             clickPageWrite()
-            assertEquals(listOf("KFDZK", "KFMDS", "KFSWKFZK", "KFZW2 (16-bit load)", "KFZWMS", "KFZWOP", "KFZWOP2"), listedSharers().sorted())
+            assertEquals(listOf("KFDZK", "KFSWKFZK", "KFZWMS"), listedSharers().sorted())
             confirm("Write anyway")
             assertEquals("Written successfully", pageStatus())
             val afterIop = r1.readBytes()

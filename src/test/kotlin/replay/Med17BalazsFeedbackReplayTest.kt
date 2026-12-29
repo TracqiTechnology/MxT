@@ -260,6 +260,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             awaitTag("fuel-trim-status", 60_000L) { it.startsWith("✓ Loaded 1 file(s)") }
             waitForIdle()
             assertTrue(original.contentEquals(draft.readBytes()), "Initial draft differs from input")
+            keepFuelTrimFileAxes(tables)
             checkDraft(draft, tables)
             assertTrue(original.contentEquals(store.revisionBin(car.id, 0).readBytes()), "R0 must stay immutable")
         }
@@ -270,9 +271,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
         val before = draft.readBytes()
         // Map switch 0 to 9 in turn: the sixty switched tables, never a native one.
         for (switch in 0..9) {
-            onNodeWithTag("map-switch-picker").performClick()
-            onNodeWithTag("map-switch-option-$switch").performClick()
-            waitForIdle()
+            pickMapSwitch(switch)
             writeFuelTrim(6)
         }
         val after = draft.readBytes()
@@ -282,7 +281,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
         // Restore only the expected Z blocks in memory. Every other byte must still match.
         for (table in selected) {
             val start = table.tableDefinition.zAxis.address
-            assertTrue((start until start + 512).any { after[it] != before[it] }, table.tableDefinition.tableName)
+            assertTrue((start until start + 512).any { after[it] != before[it] }, "No correction at 0x${start.toString(16)}")
             before.copyInto(after, start, start, start + 512)
         }
         assertTrue(before.contentEquals(after), "A native table or unrelated byte changed")
@@ -302,14 +301,11 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
     @Test
     fun rejectedBulkApplyLeavesAllSixtyThreeTablesUntouched() = withBulkDraft(seedOverflow = true) { draft, tables ->
         val before = draft.readBytes()
-        onNodeWithTag("map-switch-all").performClick()
-        waitForIdle()
-        awaitFuelTrimWrite()
-        onNode(fuelTrimWriteButton("Write 63 tables to Rev. 1")).performClick()
-        awaitTag("fuel-trim-bulk-status", 120_000L) { it.startsWith("✓") || it.startsWith("⚠") }
-        val status = tagText("fuel-trim-bulk-status")
-        assertTrue(status.startsWith("⚠ 0 succeeded, 1 failed"), status)
-        assertTrue(tables.last().metadata.displayLabel in status, status)
+        tickAllFuelTrimTables()
+        awaitTag("fuel-trim-base-refused", 120_000L) { it.contains("outside 16-bit unsigned range") }
+        val status = textOfTag("fuel-trim-base-refused").orEmpty()
+        assertTrue(tables.last().tableDefinition.tableName in status, "The refusal must identify the overflowing table")
+        assertTrue(!isFuelTrimWriteEnabled(), "Fuel Trim must refuse the entire batch when a table would overflow")
         assertTrue(before.contentEquals(draft.readBytes()), "Diagnosing one bad target must not write the other 62")
     }
 
@@ -386,8 +382,8 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             assertEquals(63, rkwTables.size, "404E Stage 2 must enumerate all 63 rk_w tables")
 
             click("fuel-trim-filter-dialog-done")
-            onNodeWithTag("map-switch-all").performClick()
-            waitForIdle()
+            keepFuelTrimFileAxes(rkwTables)
+            tickAllFuelTrimTables()
             // "✓ Applied corrections to 63 table(s)": ALL 63 rk_w tables must succeed with ZERO round-trip failures!
             writeFuelTrim(63)
 

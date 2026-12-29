@@ -225,12 +225,11 @@ data class Kfmiop(
             map: Map3d,
             definition: TableDefinition,
             storedValue: (AxisDefinition, Double) -> Double,
-            storeAxes: Boolean = true,
         ): Map3d {
             fun Array<Double>.stored(axis: AxisDefinition?) = if (axis == null) copyOf() else Array(size) { storedValue(axis, this[it]) }
             return Map3d(
-                if (storeAxes) map.xAxis.stored(definition.xAxis) else map.xAxis,
-                if (storeAxes) map.yAxis.stored(definition.yAxis) else map.yAxis,
+                map.xAxis.stored(definition.xAxis),
+                map.yAxis.stored(definition.yAxis),
                 Array(map.zAxis.size) { map.zAxis[it].stored(definition.zAxis) },
             )
         }

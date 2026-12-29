@@ -97,7 +97,7 @@ internal fun blendColors(base: Color, overlay: Color): Color {
     )
 }
 
-private fun DrawScope.drawCellOutline(color: Color, insetBeyondBorder: Dp, dashed: Boolean = false) {
+internal fun DrawScope.drawCellOutline(color: Color, insetBeyondBorder: Dp, dashed: Boolean = false) {
     val stroke = CellOutlineWidth.toPx()
     val inset = insetBeyondBorder.toPx() + stroke / 2f
     if (size.width <= inset * 2 || size.height <= inset * 2) return

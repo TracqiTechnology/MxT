@@ -216,12 +216,10 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         var taken: TimingTaken? = null
         writeThroughScreen {
             if (kfmiopAxesShared) {
-                val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-                // #184: KFMDS is on the same axes in the bundled XDF
-                assertEquals(setOf("KFMDS", "KFZWOP", "KFZWOP2"), listed, "sharers listed by the KFMIOP write dialog")
-                val warning = nodeText("shared-axis-warning")
-                assertTrue("shared by 3 other map(s)" in warning && "resampled onto the new breakpoints" in warning, warning)
-                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                // #446: on 551M KFMDS, KFZWOP and KFZWOP2 are all calculated and named in the question itself,
+                // so they are not repeated as "other map(s)" in the shared-axis warning.
+                onNodeWithTag("shared-axis-warning").assertDoesNotExist()
+                onNodeWithTag("write-confirm-yes").performClick()
                 waitForIdle()
             } else {
                 taken = confirmTorqueWrite(xdfFixture, { session.fixture.findMap(it)?.first }) { tempBinFile.readBytes() }
