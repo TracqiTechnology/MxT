@@ -1,6 +1,6 @@
 # WinOLS KP Format Support
 
-> **Status:** Counted v2 binary parsing (`KpV2Parser`) + legacy heuristic fallback (`KpHintParser`) implemented.
+> **Status:** Full multi-series KP container parsing (`1xx` V1 inline, `245`-class V2 hybrid, `2xx`/`3xx` V2, and `5xx`/`8xx` WinOLS 5) + legacy heuristic fallback (`KpHintParser`) implemented.
 > **References:** `example/me7/kp/8D0907551M-20190711.kp`, `example/me7/kp/8D0907551M-20190711.csv`, and the public format notes at https://github.com/nyetlabs/xdfkit/blob/master/docs/kp-format.md (MxT's Kotlin parser is an independent Apache-2.0 implementation).
 
 ---
@@ -13,11 +13,11 @@ At offset `0x10`, a `uint32_le` header ID selects the container layout by hundre
 
 | Header ID (`0x10`) | Series | WinOLS Version | Map Stream | MxT Support |
 |---|---|---|---|---|
-| `113`, `116` | `1xx` | Legacy | Inline (no ZIP) | Planned (#552) |
-| `245` | `2xx` hybrid | V1 header + V2 zip | ZIP entry `intern` | Planned (#552) |
-| `292` (`0x124`), `329` (`0x149`) | `2xx`/`3xx` (v2) | `292` = WinOLS 2.24 | ZIP entry `intern` | **Full (`KpV2Parser`)** |
-| `503`, `597` | `5xx` (OLS5) | WinOLS 5.x | ZIP entry `intern` | Planned (#552) |
-| `839`, `855`, `859` | `8xx` (OLS5) | WinOLS 5.92–5.94 | ZIP entry `intern` | Planned (#552) |
+| `113`, `116` | `1xx` (V1) | Legacy | Inline (no ZIP) | **Full (`KpHintParser` + `KpV2Parser.entriesV1`)** |
+| `245` (`headerLen == 0`) | `2xx`/`3xx` hybrid | V1 header + V2 zip | ZIP entry `intern` | **Full (`KpV2Parser.entriesHybrid`)** |
+| `292` (`0x124`), `329` (`0x149`), other `2xx`/`3xx` | `2xx`/`3xx` (v2) | `292` = WinOLS 2.24 | ZIP entry `intern` | **Full (`KpV2Parser`)** |
+| `503`, `597` | `5xx` (OLS5) | WinOLS 5.x | ZIP entry `intern` | **Full (`KpOls5Parser`)** |
+| `839`, `855`, `859` | `8xx` (OLS5) | WinOLS 5.92–5.94 | ZIP entry `intern` | **Full (`KpOls5Parser`)** |
 
 For supported v2 packs (`0x124` / `0x149`), the file consists of:
 
@@ -82,7 +82,8 @@ For supported v2 packs (`0x124` / `0x149`), the file consists of:
 
 ## Special Cases Handled by `KpV2Parser`
 
-- **Records without axes / unsupported axis encodings:** Scalars (`cols == 1, rows == 1`) emit no X/Y `AxisDefinition`. Multi-cell maps whose axis has `DataSrc != 1` (ordinal, add, subtract, free-editable, backwards — tracked in #553), `Backwards == true`, or `Reciprocal == true` are kept as **hints only** (`KpMapHint`), never fabricated into writable tables.
+- **Records without axes / unsupported axis encodings:** Scalars (`cols == 1, rows == 1`) emit no X/Y `AxisDefinition`. Multi-cell maps with `DataSrc == 4` (free-editable inline values) and non-empty packed `Values` bytes (`4 * count` total, `count` consecutive elements of `width` bytes) emit a **virtual/read-only** `AxisDefinition` (`address = 0`, `majorStrideBits = -32`, `axisValues`) so `BinParser` displays exact breakpoints while `BinWriter` only writes Z bytes. Maps whose axis has `DataSrc` in `{0, 2, 3, 5}` (ordinal, add, subtract, backwards), empty `DataSrc == 4`, `Backwards == true`, or `Reciprocal == true` remain **hints only** (`KpMapHint`), never fabricated into writable tables.
+- **Framing-skew guards:** Every record requires `Term2[0..1] == {1, 1}`, `width in 1..8`, `cols/rows in 0..4096`, `precision in -1..16`, `abs(factor) <= 1e9`, and cross-map `ImageSize` agreement across the stream.
 - **Zero-dimension stub records:** A stub record with `cols == 0` or `rows == 0` and `end == address` is skipped as a hint without aborting sibling maps in the file; a zero-dimension record with `end != address` fails validation.
 - **2D inverse (`Type = 5`):** Only `StoredCols`/`StoredRows` are swapped (`StoredCols == rows`, `StoredRows == cols`). Cell bytes in the ECU image remain row-major (`cols` contiguous, verified on the ME7 551M `KFZW` and MED9 `KFMIOP` fixtures).
 - **Mismatched stored counts (`NMAXOG` scalar pattern):** Some KP exports (e.g. ME7 551M `NMAXOG`) pack a 1×1 scalar next to an adjacent word as `cols = 2, rows = 1`, `StoredCols = 1, StoredRows = 1`, with both axes `DataSrc = 0` and `end - address == 2 * width`. `KpV2Parser` exposes only the first word as a 1×1 scalar so generic writers never modify the adjacent calibration word.
@@ -115,5 +116,5 @@ WinOLS can also export its map list as text (**File → Export → Map data as C
 ## References
 
 - Public KP format notes: https://github.com/nyetlabs/xdfkit/blob/master/docs/kp-format.md
-- Parser implementation: `core/src/main/kotlin/data/parser/kp/KpV2Parser.kt`, `KpHintParser.kt`, `KpDefinitionAdapter.kt`
+- Parser implementation: `core/src/main/kotlin/data/parser/kp/KpV2Parser.kt`, `KpOls5Parser.kt`, `KpHintParser.kt`, `KpDefinitionAdapter.kt`
 - Fixtures: `example/me7/kp/8D0907551M-20190711.kp`, `example/me7/kp/8D0907551M-20190711.csv`

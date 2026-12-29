@@ -59,11 +59,27 @@ object KpHintParser {
 
     fun parseFileDefinitions(file: File): List<KpMapDefinition> = parseFileFull(file).second
 
-    fun parseFileFull(file: File): Pair<List<KpMapHint>, List<KpMapDefinition>> {
-        val raw = file.readBytes()
+    fun parseFileFull(file: File): Pair<List<KpMapHint>, List<KpMapDefinition>> = parseBytesFull(file.readBytes())
+
+    internal fun parseBytesFull(raw: ByteArray): Pair<List<KpMapHint>, List<KpMapDefinition>> {
+        val header = parseContainerHeader(raw)
+        if (header != null && header.series == 1) {
+            val mapOffset = locateV1MapListOffset(raw) ?: return emptyList<KpMapHint>() to emptyList()
+            val entries = runCatching { KpV2Parser.entriesV1(raw, mapOffset) }.getOrNull()
+                ?: return emptyList<KpMapHint>() to emptyList()
+            return KpV2Parser.summarize(entries)
+        }
         val internBytes = extractInternBlob(raw) ?: return emptyList<KpMapHint>() to emptyList()
+        if (header != null && (header.series == 5 || header.series == 8)) {
+            val entries = runCatching { KpOls5Parser.entries(internBytes, header.headerId) }.getOrNull()
+            if (entries != null) return KpV2Parser.summarize(entries)
+        }
+        if (header != null && header.series in 2..3 && header.headerLen == 0) {
+            val entries = runCatching { KpV2Parser.entriesHybrid(internBytes) }.getOrNull()
+            if (entries != null) return KpV2Parser.summarize(entries)
+        }
         val legacy = parseInternBlob(internBytes)
-        val isV2 = raw.size >= 24 && readU32(raw, 16) in setOf(0x124, 0x149)
+        val isV2 = header != null && header.series in 2..3 && header.headerLen != 0
         if (legacy.first.isNotEmpty()) {
             if (!isV2) return legacy
             val entries = runCatching { KpV2Parser.entries(internBytes) }.getOrNull() ?: return legacy
@@ -74,6 +90,62 @@ object KpHintParser {
         }
         if (isV2) return KpV2Parser.parse(internBytes)
         return legacy
+    }
+
+    private data class ContainerHeader(val headerId: Int, val headerLen: Int) {
+        val series: Int get() = headerId / 100
+    }
+
+    private val WINOLS_SIGNATURE = "WinOLS File\u0000".toByteArray(Charsets.ISO_8859_1)
+
+    private fun parseContainerHeader(raw: ByteArray): ContainerHeader? {
+        if (raw.size < 24) return null
+        if (readU32(raw, 0) != 11) return null
+        for (i in WINOLS_SIGNATURE.indices) {
+            if (raw[4 + i] != WINOLS_SIGNATURE[i]) return null
+        }
+        return ContainerHeader(headerId = readU32(raw, 16), headerLen = readU32(raw, 20))
+    }
+
+    /**
+     * Walks the V1 (`1xx`) outer header past `0x5c` to the inline counted map list (`count`, records).
+     * Layout: Filename, Version, 30B, -1, 163B, -1, 29B, 144B, -1, 4B, EndOffset(4), EndTag(12),
+     * Project.Name, NameTag(16), Project.Version, VersionTag(16), Build(4).
+     */
+    private fun locateV1MapListOffset(raw: ByteArray): Int? {
+        if (raw.size < 0x5c) return null
+        var pos = 0x5c
+        fun take(n: Int): Boolean {
+            if (n < 0 || pos + n > raw.size) return false
+            pos += n
+            return true
+        }
+        fun readI32(): Int? {
+            if (pos + 4 > raw.size) return null
+            val v = readU32(raw, pos)
+            pos += 4
+            return v
+        }
+        fun skipStr(): Boolean {
+            val n = readI32() ?: return false
+            if (n == 0) return true
+            if (n < 0 || n > 65536 || pos + n + 1 > raw.size) return false
+            if (raw[pos + n] != 0.toByte()) return false
+            pos += n + 1
+            return true
+        }
+        fun expectTerm(): Boolean = readI32() == -1
+
+        if (!skipStr() || !skipStr()) return null // Filename, Version
+        if (!take(30) || !expectTerm()) return null
+        if (!take(163) || !expectTerm()) return null
+        if (!take(29) || !take(144) || !expectTerm()) return null
+        if (!take(4)) return null
+        if (!take(4 + 12)) return null // EndOffset + EndTag
+        if (!skipStr() || !take(16)) return null // Project.Name + NameTag
+        if (!skipStr() || !take(16)) return null // Project.Version + VersionTag
+        if (!take(4)) return null // Build
+        return pos
     }
 
     private fun firstCountedByPrefix(
