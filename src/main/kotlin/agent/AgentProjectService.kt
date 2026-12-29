@@ -138,7 +138,6 @@ internal object AgentProjectService {
                     car, binToLoad, car.revisions.firstOrNull { draft == null && it.number == revNum }, entry,
                 ).hack5120
                 engine.hack5120 = hack5120
-                engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
 
                 if (defFile != null && binToLoad != null && binToLoad.isFile) {
                     loadMergedCarDefinitionsAndBin(engine, carDefs, defFile, binToLoad, baseBin, car.family, hack5120)
@@ -189,7 +188,6 @@ internal object AgentProjectService {
                         engine.activeCarId = car.id
                         engine.platform = car.family
                         engine.hack5120 = hack5120
-                        engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
                     }
                     engine.activeRevisionNumber = draft.parent
                     engine.standaloneDraftBin = null

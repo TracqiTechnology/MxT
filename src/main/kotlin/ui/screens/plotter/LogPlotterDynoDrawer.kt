@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -53,7 +54,10 @@ import java.util.Locale
 @Composable
 internal fun BoxScope.DynoSetupDrawer(
     profile: VehicleDynoProfile,
+    /** A change being typed or dragged; [onProfileSettled] says it is finished. */
     onProfileChange: (VehicleDynoProfile) -> Unit,
+    onProfileSettled: () -> Unit,
+    onPresetChosen: (VehicleDynoProfile) -> Unit,
     units: PlotterUnits,
     onUnitsChange: (PlotterUnits) -> Unit,
     etRanges: List<EtRangeSpec>,
@@ -68,6 +72,17 @@ internal fun BoxScope.DynoSetupDrawer(
     var gearsExpanded by remember { mutableStateOf(false) }
     var addingEt by remember { mutableStateOf(false) }
     var presetMenuOpen by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val settled by rememberUpdatedState(onProfileSettled)
+    // Closing the drawer finishes whatever is still being typed.
+    DisposableEffect(Unit) { onDispose { settled() } }
+
+    /** A click is a finished change, and leaves whatever field was being typed in. */
+    fun choose(next: VehicleDynoProfile) {
+        focus.clearFocus()
+        onProfileChange(next)
+        onProfileSettled()
+    }
 
     // Click-outside subtle scrim
     Box(
@@ -163,7 +178,7 @@ internal fun BoxScope.DynoSetupDrawer(
                         selected = profile.showCrankEstimate,
                         label = { if (it) "Crank" else "Wheel" },
                         testTagFor = { if (it) "plotter-basis-crank" else "plotter-basis-wheel" },
-                        onSelect = { onProfileChange(profile.copy(showCrankEstimate = it)) },
+                        onSelect = { choose(profile.copy(showCrankEstimate = it)) },
                         tq = tq,
                     )
                 }
@@ -174,7 +189,9 @@ internal fun BoxScope.DynoSetupDrawer(
                         suffix = "%",
                         testTag = "plotter-drivetrain-loss",
                         tq = tq,
-                        onCommit = { v -> if (v in 0.0..35.0) onProfileChange(profile.copy(drivetrainLossPct = v)) },
+                        commitUnreadable = true,
+                        onEditingDone = onProfileSettled,
+                        onCommit = { v -> onProfileChange(profile.copy(drivetrainLossPct = v)) },
                     )
                 }
 
@@ -194,7 +211,7 @@ internal fun BoxScope.DynoSetupDrawer(
                             }
                         },
                         testTagFor = { "plotter-corr-${it.name}" },
-                        onSelect = { onProfileChange(profile.copy(correctionStandard = it)) },
+                        onSelect = { choose(profile.copy(correctionStandard = it)) },
                         tq = tq,
                     )
                 }
@@ -205,7 +222,7 @@ internal fun BoxScope.DynoSetupDrawer(
                         selected = units,
                         label = { if (it == PlotterUnits.IMPERIAL) "Imperial" else "Metric" },
                         testTagFor = { if (it == PlotterUnits.IMPERIAL) "plotter-units-imperial" else "plotter-units-metric" },
-                        onSelect = onUnitsChange,
+                        onSelect = { focus.clearFocus(); onUnitsChange(it) },
                         tq = tq,
                     )
                 }
@@ -214,14 +231,14 @@ internal fun BoxScope.DynoSetupDrawer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp)
-                        .clickable { onProfileChange(profile.copy(requireLoggedDataForSae = !profile.requireLoggedDataForSae)) }
+                        .clickable { choose(profile.copy(requireLoggedDataForSae = !profile.requireLoggedDataForSae)) }
                         .testTag("plotter-sae-require-logged"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Checkbox(
                         checked = profile.requireLoggedDataForSae,
-                        onCheckedChange = { onProfileChange(profile.copy(requireLoggedDataForSae = it)) },
+                        onCheckedChange = { choose(profile.copy(requireLoggedDataForSae = it)) },
                         colors = CheckboxDefaults.colors(checkedColor = tq.violet, checkmarkColor = tq.onAccent),
                         modifier = Modifier.size(16.dp),
                     )
@@ -236,9 +253,10 @@ internal fun BoxScope.DynoSetupDrawer(
                             suffix = units.tempLabel,
                             testTag = "plotter-fallback-temp",
                             tq = tq,
+                            commitUnreadable = true,
+                            onEditingDone = onProfileSettled,
                             onCommit = { v ->
-                                val cVal = if (isImp) (v - 32.0) * 5.0 / 9.0 else v
-                                if (cVal in -30.0..60.0) onProfileChange(profile.copy(ambientTempC = cVal))
+                                onProfileChange(profile.copy(ambientTempC = if (isImp) (v - 32.0) * 5.0 / 9.0 else v))
                             },
                         )
                     }
@@ -248,7 +266,9 @@ internal fun BoxScope.DynoSetupDrawer(
                             suffix = "mbar",
                             testTag = "plotter-fallback-baro",
                             tq = tq,
-                            onCommit = { v -> if (v in 650.0..1150.0) onProfileChange(profile.copy(baroMbar = v)) },
+                            commitUnreadable = true,
+                            onEditingDone = onProfileSettled,
+                            onCommit = { v -> onProfileChange(profile.copy(baroMbar = v)) },
                         )
                     }
                 }
@@ -285,16 +305,8 @@ internal fun BoxScope.DynoSetupDrawer(
                                 DropdownMenuItem(
                                     text = { Text(preset.name, fontSize = 12.5.sp) },
                                     onClick = {
-                                        onProfileChange(
-                                            preset.copy(
-                                                correctionStandard = profile.correctionStandard,
-                                                speedSource = profile.speedSource,
-                                                smoothingLevel = profile.smoothingLevel,
-                                                showCrankEstimate = profile.showCrankEstimate,
-                                                requireLoggedDataForSae = profile.requireLoggedDataForSae,
-                                                useLoggedAtmosphere = profile.useLoggedAtmosphere,
-                                            )
-                                        )
+                                        focus.clearFocus()
+                                        onPresetChosen(profile.withPreset(preset))
                                         presetMenuOpen = false
                                     },
                                 )
@@ -313,9 +325,10 @@ internal fun BoxScope.DynoSetupDrawer(
                         suffix = units.weightLabel,
                         testTag = "plotter-curb-weight",
                         tq = tq,
+                        commitUnreadable = true,
+                        onEditingDone = onProfileSettled,
                         onCommit = { v ->
-                            val kg = if (isImp) v * VehicleDynoProfile.LB_TO_KG else v
-                            if (kg in 500.0..4500.0) onProfileChange(profile.copy(curbWeightKg = kg))
+                            onProfileChange(profile.copy(curbWeightKg = if (isImp) v * VehicleDynoProfile.LB_TO_KG else v))
                         },
                     )
                 }
@@ -326,9 +339,10 @@ internal fun BoxScope.DynoSetupDrawer(
                         suffix = units.weightLabel,
                         testTag = "plotter-driver-weight",
                         tq = tq,
+                        commitUnreadable = true,
+                        onEditingDone = onProfileSettled,
                         onCommit = { v ->
-                            val kg = if (isImp) v * VehicleDynoProfile.LB_TO_KG else v
-                            if (kg in 0.0..600.0) onProfileChange(profile.copy(occupantCargoKg = kg))
+                            onProfileChange(profile.copy(occupantCargoKg = if (isImp) v * VehicleDynoProfile.LB_TO_KG else v))
                         },
                     )
                 }
@@ -339,7 +353,9 @@ internal fun BoxScope.DynoSetupDrawer(
                         suffix = "",
                         testTag = "plotter-drag-cd",
                         tq = tq,
-                        onCommit = { v -> if (v in 0.15..0.80) onProfileChange(profile.copy(dragCoefficientCd = v)) },
+                        commitUnreadable = true,
+                        onEditingDone = onProfileSettled,
+                        onCommit = { v -> onProfileChange(profile.copy(dragCoefficientCd = v)) },
                     )
                 }
 
@@ -349,9 +365,10 @@ internal fun BoxScope.DynoSetupDrawer(
                         suffix = if (isImp) "ft²" else "m²",
                         testTag = "plotter-frontal-area",
                         tq = tq,
+                        commitUnreadable = true,
+                        onEditingDone = onProfileSettled,
                         onCommit = { v ->
-                            val m2 = if (isImp) v * VehicleDynoProfile.FT2_TO_M2 else v
-                            if (m2 in 0.8..5.0) onProfileChange(profile.copy(frontalAreaM2 = m2))
+                            onProfileChange(profile.copy(frontalAreaM2 = if (isImp) v * VehicleDynoProfile.FT2_TO_M2 else v))
                         },
                     )
                 }
@@ -362,7 +379,9 @@ internal fun BoxScope.DynoSetupDrawer(
                         suffix = "",
                         testTag = "plotter-rolling-crr",
                         tq = tq,
-                        onCommit = { v -> if (v in 0.005..0.05) onProfileChange(profile.copy(rollingResistanceCrr = v)) },
+                        commitUnreadable = true,
+                        onEditingDone = onProfileSettled,
+                        onCommit = { v -> onProfileChange(profile.copy(rollingResistanceCrr = v)) },
                     )
                 }
 
@@ -372,24 +391,26 @@ internal fun BoxScope.DynoSetupDrawer(
                         suffix = "%",
                         testTag = "plotter-road-grade",
                         tq = tq,
-                        onCommit = { v -> if (v in -15.0..15.0) onProfileChange(profile.copy(roadGradePct = v)) },
+                        commitUnreadable = true,
+                        onEditingDone = onProfileSettled,
+                        onCommit = { v -> onProfileChange(profile.copy(roadGradePct = v)) },
                     )
                 }
 
                 // ── TYRES AND GEARING ────────────────────────────────────
                 DrawerSectionKicker("Tyres and gearing", tq)
 
-                var tireText by remember(profile.tireSizeSpec) { mutableStateOf(profile.tireSizeSpec) }
+                var tireText by remember { mutableStateOf<String?>(null) }
                 SetupFormRow("Tyre", tq) {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         PillTextInput(
-                            value = tireText,
+                            value = tireText ?: profile.tireSizeSpec,
                             onValueChange = { raw ->
                                 tireText = raw
-                                VehicleDynoProfile.parseTireDiameterMm(raw)?.let { mm ->
-                                    onProfileChange(profile.copy(tireSizeSpec = raw.trim(), tireDiameterMm = mm))
-                                }
+                                val mm = VehicleDynoProfile.parseTireDiameterMm(raw) ?: Double.NaN
+                                onProfileChange(profile.copy(tireSizeSpec = raw.trim(), tireDiameterMm = mm))
                             },
+                            onEditingDone = { tireText = null; onProfileSettled() },
                             testTag = "plotter-tire-size",
                             tq = tq,
                         )
@@ -419,7 +440,7 @@ internal fun BoxScope.DynoSetupDrawer(
                             }
                         },
                         testTagFor = { "plotter-speed-${it.name}" },
-                        onSelect = { onProfileChange(profile.copy(speedSource = it)) },
+                        onSelect = { choose(profile.copy(speedSource = it)) },
                         tq = tq,
                     )
                 }
@@ -434,7 +455,7 @@ internal fun BoxScope.DynoSetupDrawer(
                         AmberLink(
                             label = if (gearsExpanded) "Done" else "Edit",
                             testTag = "plotter-gears-edit",
-                            onClick = { gearsExpanded = !gearsExpanded },
+                            onClick = { focus.clearFocus(); onProfileSettled(); gearsExpanded = !gearsExpanded },
                             tq = tq,
                         )
                     }
@@ -456,7 +477,8 @@ internal fun BoxScope.DynoSetupDrawer(
                                 testTag = "plotter-final-drive",
                                 modifier = Modifier.weight(1f),
                                 tq = tq,
-                                onCommit = { v -> if (v in 1.5..8.0) onProfileChange(profile.copy(finalDriveRatio = v)) },
+                                onEditingDone = onProfileSettled,
+                                onCommit = { v -> onProfileChange(profile.copy(finalDriveRatio = v)) },
                             )
                             profile.secondaryFinalDriveRatio?.let { fd2 ->
                                 CompactLabeledPillNumber(
@@ -465,7 +487,8 @@ internal fun BoxScope.DynoSetupDrawer(
                                     testTag = "plotter-final-drive-2",
                                     modifier = Modifier.weight(1f),
                                     tq = tq,
-                                    onCommit = { v -> if (v in 1.5..8.0) onProfileChange(profile.copy(secondaryFinalDriveRatio = v)) },
+                                    onEditingDone = onProfileSettled,
+                                    onCommit = { v -> onProfileChange(profile.copy(secondaryFinalDriveRatio = v)) },
                                 )
                             }
                             CompactLabeledPillNumber(
@@ -474,7 +497,9 @@ internal fun BoxScope.DynoSetupDrawer(
                                 testTag = "plotter-default-gear",
                                 modifier = Modifier.width(74.dp),
                                 tq = tq,
-                                onCommit = { v -> onProfileChange(profile.copy(defaultGear = v.toInt().coerceIn(1, 7))) },
+                                onEditingDone = onProfileSettled,
+                                // Gear 0 has no ratio, so a number that is no gear is refused.
+                                onCommit = { v -> onProfileChange(profile.copy(defaultGear = if (v % 1.0 == 0.0) v.toInt() else 0)) },
                             )
                         }
 
@@ -487,13 +512,8 @@ internal fun BoxScope.DynoSetupDrawer(
                                         testTag = "plotter-gear-ratio-$g",
                                         modifier = Modifier.weight(1f),
                                         tq = tq,
-                                        onCommit = { v ->
-                                            if (v in 0.4..6.0) {
-                                                val updated = profile.gearRatios.toMutableMap()
-                                                updated[g] = v
-                                                onProfileChange(profile.copy(gearRatios = updated))
-                                            }
-                                        },
+                                        onEditingDone = onProfileSettled,
+                                        onCommit = { v -> onProfileChange(profile.copy(gearRatios = profile.gearRatios + (g to v))) },
                                     )
                                 }
                             }
@@ -530,6 +550,7 @@ internal fun BoxScope.DynoSetupDrawer(
                     Slider(
                         value = profile.smoothingLevel.toFloat(),
                         onValueChange = { onProfileChange(profile.copy(smoothingLevel = it.toInt().coerceIn(0, 7))) },
+                        onValueChangeFinished = onProfileSettled,
                         valueRange = 0f..7f,
                         steps = 6,
                         colors = SliderDefaults.colors(

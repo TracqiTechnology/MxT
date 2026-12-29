@@ -14,9 +14,11 @@ import data.profile.OptimizerConfig
 import data.profile.PrimaryFuelingConfig
 import data.project.Car
 import data.project.CarHardware
+import data.project.dynoProfileInForce
 import data.project.withHardware
 import data.project.withoutCleared
 import domain.model.fueltrim.FuelTrimSettings
+import domain.model.logplotter.VehicleDynoProfile
 import domain.port.CalibrationState
 import domain.port.CarSettingsRepository
 import domain.port.ClosedLoopFilterSettings
@@ -86,6 +88,9 @@ class StoreCarSettingsRepository(
     private val _hardware = MutableStateFlow(currentCar()?.setup?.hardware ?: CarHardware())
     override val hardware: StateFlow<CarHardware> = _hardware.asStateFlow()
 
+    private val _dynoProfile = MutableStateFlow(currentCar()?.dynoProfileInForce)
+    override val dynoProfile: StateFlow<VehicleDynoProfile?> = _dynoProfile.asStateFlow()
+
     private val _mlhfmHousingByCurve = MutableStateFlow(currentCar()?.setup?.mlhfmHousingByCurve.orEmpty())
     override val mlhfmHousingByCurve: StateFlow<Map<String, Double>> = _mlhfmHousingByCurve.asStateFlow()
 
@@ -150,6 +155,7 @@ class StoreCarSettingsRepository(
         _primaryFuelingSettings.value = readPrimaryFueling(profile)
         _dualInjectionSettings.value = readDualInjection(profile)
         _optimizerSettings.value = readOptimizer(profile)
+        _dynoProfile.value = car?.dynoProfileInForce
         // Last: whoever hears of new hardware finds the settings above already carrying it.
         _mlhfmHousingByCurve.value = car?.setup?.mlhfmHousingByCurve.orEmpty()
         _hardware.value = car?.setup?.hardware ?: CarHardware()
@@ -176,6 +182,12 @@ class StoreCarSettingsRepository(
                 setup.copy(hardware = next, settings = base.withoutCleared(setup.hardware, next).withHardware(next))
             }
         )
+    }
+
+    override fun saveDynoProfile(profile: VehicleDynoProfile) {
+        profile.unusableReason()?.let { throw IllegalArgumentException(it) }
+        val car = checkNotNull(currentCar()) { "No car is open" }
+        refreshFromCar(controller.updateCarSetup(car.id) { it.copy(dynoProfile = profile) })
     }
 
     override fun recordMlhfmHousing(curveKey: String, diameterMm: Double) {
