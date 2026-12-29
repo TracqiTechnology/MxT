@@ -43,6 +43,9 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
     when (mode) {
         is FixedDutyBandMode.Next -> {
             val cut = remember(state, mode.duty) { vm.previewRunCut(state, mode.duty) }
+            val unpredictedCut = remember(state, mode.duty, cut) {
+                if (cut != null) null else vm.previewRunCutUnpredictedSymbol(state, mode.duty)
+            }
             val sweep = state.sweep
             val values = cut?.let {
                 listOf(WriteBandValue("Overboost cut", hpa(it.beforeHpa), hpa(it.afterHpa), "hPa over the request"))
@@ -58,6 +61,20 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 reason = reason,
                 status = status,
                 controls = {
+                    if (unpredictedCut != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            StatusDot(StatusKind.Warn)
+                            Text(
+                                text = "No boost predicted for ${mode.duty} %: $unpredictedCut stays as it is",
+                                style = TqTheme.typography.bodySmall,
+                                color = TqTheme.colors.text2,
+                                modifier = Modifier.testTag("ldrpid-run-cut-unpredicted"),
+                            )
+                        }
+                    }
                     if (sweep.hi > sweep.lo) {
                         TqStepper(
                             "${mode.duty} %",

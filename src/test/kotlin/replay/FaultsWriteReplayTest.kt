@@ -104,6 +104,12 @@ class FaultsWriteReplayTest : ReplayTestBase() {
             dark.value = true
             waitForIdle()
 
+            // No button or link inside Faults' write band opens another page.
+            val bandClickables = onAllNodes(
+                hasClickAction() and hasAnyAncestor(hasTestTag("ldrpid-faults-write-band"))
+            ).fetchSemanticsNodes()
+            assertEquals(1, bandClickables.size, "Faults write band must contain only its write button, no page navigation links")
+
             // Only NDLDRAPU changed -> write button names NDLDRAPU.
             val writeNd = onNode(
                 hasText("Write NDLDRAPU", substring = true) and hasClickAction() and

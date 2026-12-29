@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -179,6 +180,16 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             assertFalse("LDRQ1DY" in dynState.bandMapNames)
 
             // Dark and light screenshots of dynamic gains at 1100 x 800.
+            // No button or link inside the PID gains write band opens another page.
+            val pidBandTexts = onAllNodes(
+                hasClickAction() and hasAnyAncestor(hasTestTag("ldrpid-pid-write-band"))
+            ).fetchSemanticsNodes().flatMap { node ->
+                node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().map { it.text }
+            }
+            assertTrue(
+                pidBandTexts.none { it.contains("Setup", ignoreCase = true) || it.contains("Open", ignoreCase = true) },
+                "PID gains write band must not contain links opening another page: $pidBandTexts",
+            )
             capture("pid-gains-dynamic-dark")
             dark.value = false
             waitForIdle()

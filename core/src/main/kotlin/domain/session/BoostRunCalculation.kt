@@ -94,6 +94,33 @@ fun calculateBoostRunCut(
     }
 }
 
+/**
+ * Returns the overboost-cut map symbol when a positive fixed-duty run has no boost prediction (no logged request or
+ * fewer than 3 rows at every RPM), so the UI can tell the tuner the map stays as it is without blocking the write.
+ * Returns `null` for 0 % runs, when no cut map exists, or when boost is predicted.
+ */
+fun unpredictedRunCutSymbol(
+    duty: Int,
+    current: BoostRunMaps,
+    curve: FixedDutyMeasurements.Curve?,
+    tracking: List<BoostTracking.Row>,
+    sweep: FixedDutySweep.State,
+    pressureHpaPerUnit: Double,
+): String? {
+    if (duty <= 0) return null
+    val cut = current.cut ?: return null
+    if (curve == null) return cut.symbol
+    val runsOnly = sweep.reach >= 0 && duty <= sweep.reach + FixedDutySweep.MAX_RUN_GAP
+    val predicted = OverboostCut.hasPrediction(
+        duty = duty,
+        measured = curve.measuredOverAmbient(pressureHpaPerUnit, runsOnly = runsOnly),
+        counts = curve.counts(runsOnly = runsOnly),
+        request = tracking.map { row -> row.copy(requested = row.requested?.times(pressureHpaPerUnit)) },
+        sweep = sweep,
+    )
+    return if (predicted) null else cut.symbol
+}
+
 data class BoostSweepProducts(val baseBoost: Map3d?, val cut: Map3d?)
 
 fun boostRpmAlong(axis: AxisDefinition): RangeQuantity? {

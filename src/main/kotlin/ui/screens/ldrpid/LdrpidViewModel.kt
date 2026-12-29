@@ -49,6 +49,7 @@ import domain.session.copyBoostTwin
 import domain.session.planKfldimxWithTwin
 import domain.session.readBoostIlimitChannelsWithFiles
 import domain.session.restoreBoostOrientation
+import domain.session.unpredictedRunCutSymbol
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -991,6 +992,13 @@ class LdrpidViewModel(
 
     fun previewRunCut(state: LdrpidUiState, duty: Int): FixedDutyRun.CutChange? =
         runCatching { runCut(state, duty) }.getOrNull()
+
+    fun previewRunCutUnpredictedSymbol(state: LdrpidUiState, duty: Int): String? {
+        val context = state.fixedDuty ?: return null
+        return unpredictedRunCutSymbol(
+            duty, context.current, state.proposal?.sweepCurve, state.tracking, state.sweep, context.pressureHpaPerUnit
+        )
+    }
 
     private fun oscillationRestoreExtras(state: LdrpidUiState): List<Pair<String, Pair<TableDefinition, Map3d>>> {
         val context = state.fixedDuty ?: return emptyList()
