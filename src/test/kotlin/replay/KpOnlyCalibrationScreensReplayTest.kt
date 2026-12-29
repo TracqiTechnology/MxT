@@ -81,24 +81,23 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         const val RPM_LAST = 0x100D1
 
         /**
-         * Every other row of the KP's CSV export whose "X Address" or "Y Address" is 0x100c2:
-         * "KFZWMS (AR 12147)" (listed without the address note), "KFZW 16", "KFZW2", "KFZW2 16".
+         * Every other row of the KP's CSV export whose "X Address" or "Y Address" is 0x100c2, excluding KFZW2
+         * which is already named in the question (#446): "KFZWMS (AR 12147)", "KFZW 16", "KFZW2 16".
          */
-        val KFZW_RPM_SHARERS = listOf("KFZW 16", "KFZW2", "KFZW2 16", "KFZWMS")
+        val KFZW_RPM_SHARERS = listOf("KFZW 16", "KFZW2 16", "KFZWMS")
 
         /**
-         * The other maps on KFZW's load axis 0x100ff: CSV rows "KFZW2" and "KFZWMS (AR 12147)", and "KFZW 16" and "KFZW2 16".
-         * The CSV has those two on the 16-bit loads at 0x10032, which the stock BIN has not (`xxd -s 0x10030 -l 26`: all ff),
-         * so MxT reads them at 0x100ff and a new breakpoint there is theirs too.
+         * The other maps on KFZW's load axis 0x100ff (excluding KFZW2, already named in the question, #446):
+         * CSV rows "KFZWMS (AR 12147)", "KFZW 16" and "KFZW2 16".
          */
-        val KFZW_LOAD_SHARERS = listOf("KFZW 16", "KFZW2", "KFZW2 16", "KFZWMS")
+        val KFZW_LOAD_SHARERS = listOf("KFZW 16", "KFZW2 16", "KFZWMS")
 
         /**
          * With the 2019 XDF loaded the screen also lists KFDZK and KFSWKFZK (#184: the XDF defines them at the DAMOS
          * addresses on KFZW's 8-bit load and rpm axes, 0x100ff / 0x100c2).
          */
         val KFZW_RPM_SHARERS_WITH_XDF = (KFZW_RPM_SHARERS + listOf("KFDZK", "KFSWKFZK")).sorted()
-        val KFZW_LOAD_SHARERS_WITH_XDF = listOf("KFDZK", "KFSWKFZK", "KFZW2", "KFZWMS")
+        val KFZW_LOAD_SHARERS_WITH_XDF = listOf("KFDZK", "KFSWKFZK", "KFZWMS")
         val KFZW_LOAD_SHARERS_WITH_XDF_AND_KP = (KFZW_LOAD_SHARERS + listOf("KFDZK", "KFSWKFZK")).sorted()
 
         /** KFZWMS: 16 x 12 signed bytes x 0.75 (DAMOS C22mb31g; this KP's CSV minimum -95.25 is byte 0x81). */
@@ -728,9 +727,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(
-                    listOf("KFMIOP", "KFZWOP2"),
+                    listOf("KFMIOP"),
                     if (exists("shared-axis-affected-list")) listedMaps().sorted() else emptyList(),
-                    "maps sharing KFZWOP's 0x12b04 rpm axis"
+                    "other maps sharing KFZWOP's 0x12b04 rpm axis (KFZWOP2 is named in the question, #446)"
                 )
                 assertTrue(RESAMPLES_LISTED in tagText("shared-axis-warning"), "dialog confirms resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()

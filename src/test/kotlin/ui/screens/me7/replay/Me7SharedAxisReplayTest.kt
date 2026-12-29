@@ -227,10 +227,9 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         if (write) {
             onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
-            val warning = nodeText("shared-axis-warning")
-            assertTrue(RESAMPLED_WORDING in warning, "KFMIOP dialog must say the sharers are resampled: $warning")
-            assertFalse("not resampled" in warning, "KFMIOP dialog must not say 'not resampled': $warning")
-            assertEquals(setOf("KFMDS", "KFZWOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the write dialog")
+            // #446: KFMDS, KFZWOP and KFZWOP2 are already calculated and named in the question itself, so no
+            // "other map(s)" shared-axis warning is duplicated on 551M.
+            onNodeWithTag("shared-axis-warning").assertDoesNotExist()
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }
@@ -279,7 +278,8 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             onNodeWithTag("torque-timing-pill-kfzwop").performClick()
             waitForIdle()
             onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals("25.5")
-            onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("24.05")
+            // #442: unrounded 24.05 is truncated to 24.00 (0.75° step) as stored in the file.
+            onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("24")
             // Past the old last breakpoint (191.25 %) the row holds its last value, stock row 15 column 10: 23.25 (#136).
             onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("23.25")
             // 209.89 and 239.29 % of 16 rows. Held cells are not called extrapolated.
@@ -290,8 +290,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
 
             onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
-            assertTrue(RESAMPLED_WORDING in nodeText("shared-axis-warning"), "the dialog says the sharers are resampled")
-            assertEquals(setOf("KFMDS", "KFZWOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the write dialog")
+            onNodeWithTag("shared-axis-warning").assertDoesNotExist()
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }
@@ -387,7 +386,8 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
 
             onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
-            assertEquals(setOf("KFMDS", "KFMIOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the KFZWOP write dialog")
+            // KFZWOP2 is calculated alongside KFZWOP and named in the question; KFMDS and KFMIOP are the other sharers (#446).
+            assertEquals(setOf("KFMDS", "KFMIOP"), sharedAxisListed(), "sharers listed by the KFZWOP write dialog")
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }

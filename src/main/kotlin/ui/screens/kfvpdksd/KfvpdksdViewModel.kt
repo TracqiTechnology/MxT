@@ -472,12 +472,15 @@ class KfvpdksdViewModel(
         val windowText = sessionState.windowText
         val isWindowInvalid = windowText != null && parseWindow(windowText) == null
 
+        val chartRpmAxis = if (kfvpdksdPair != null && inputKfvpdksd != null) {
+            Kfvpdksd.rpmAxisOf(kfvpdksdPair.first, inputKfvpdksd)
+        } else null
         val maxPressure: Array<Double>?
         val achievedRatio: Array<Double>?
         val unsampledRows: List<Int>
-        if (log != null && inputKfvpdksd != null && missingAxis == null) {
+        if (log != null && inputKfvpdksd != null && chartRpmAxis != null && missingAxis == null) {
             val rpmAxis = inputKfvpdksd.yAxis
-            maxPressure = Kfvpdksd.parsePressure(log, rpmAxis, activeMaxWgdc)
+            maxPressure = Kfvpdksd.parsePressure(log, chartRpmAxis, activeMaxWgdc)
             achievedRatio = Kfvpdksd.parseRatio(log, rpmAxis, activeMaxWgdc)
             unsampledRows = Kfvpdksd.rowsWithoutWotSamples(log, rpmAxis, activeMaxWgdc)
         } else {
@@ -536,13 +539,12 @@ class KfvpdksdViewModel(
 
         val boostChartPoints: List<Pair<Double, Double>>
         val withinChartPoints: List<Pair<Double, Double>>
-        if (maxPressure != null && inputKfvpdksd != null) {
-            val rpmAxis = inputKfvpdksd.yAxis
-            boostChartPoints = rpmAxis.indices.map { i -> Pair(rpmAxis[i], maxPressure[i] * PSI_PER_HPA) }
+        if (maxPressure != null && chartRpmAxis != null) {
+            boostChartPoints = chartRpmAxis.indices.map { i -> Pair(chartRpmAxis[i], maxPressure[i] * PSI_PER_HPA) }
             withinChartPoints = if (hasWindow) {
-                val byRow = ThrottleHandoff.tipInsByRow(TipIns.find(log!!, window), rpmAxis)
-                val within = ThrottleHandoff.within(rpmAxis, byRow, TipIn::boost, maxPressure)
-                rpmAxis.indices.map { i -> Pair(rpmAxis[i], within[i] * PSI_PER_HPA) }
+                val byRow = ThrottleHandoff.tipInsByRow(TipIns.find(log!!, window), chartRpmAxis)
+                val within = ThrottleHandoff.within(chartRpmAxis, byRow, TipIn::boost, maxPressure)
+                chartRpmAxis.indices.map { i -> Pair(chartRpmAxis[i], within[i] * PSI_PER_HPA) }
             } else emptyList()
         } else {
             boostChartPoints = emptyList()

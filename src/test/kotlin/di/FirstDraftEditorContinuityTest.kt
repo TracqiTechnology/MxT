@@ -150,8 +150,8 @@ class FirstDraftEditorContinuityTest {
         vm.setForceMultiSwitch(true)
         vm.addSwitchMap(assertNotNull(session.calibration.findMap(CalibrationMapSlot.KFZW)).first)
         vm.updateSwitchTargetMaxLoad("155")
-        val original = assertNotNull(vm.uiState.value.activeSwitchCalculated)
-        val edit = changed(original)
+        val original = assertNotNull(vm.uiState.value.activeSwitchOutput)
+        val edit = changed(original, amount = 0.75)
         vm.updateSwitchCalculated(edit)
         observe(edit.zAxis[0][0]) { vm.uiState.value.activeSwitchOutput?.zAxis?.get(0)?.get(0) }
     }
@@ -237,11 +237,10 @@ class FirstDraftEditorContinuityTest {
                 hasLogs = false, writeTarget = session.binWriter.resolveWriteTarget(),
             )
             sync()
-            val selected = vm.uiState.value.selectedTables
-            assertTrue(selected.size > 1)
-            val removed = selected.first()
-            vm.toggleBulkTable(removed, checked = false)
-            observe(selected - removed) {
+            vm.selectMapSwitches(setOf(2, 5))
+            val selected = vm.uiState.await { it.selectedSwitches == setOf(2, 5) }.selectedTables
+            assertEquals(12, selected.size)
+            observe(selected) {
                 sync()
                 vm.uiState.value.selectedTables
             }

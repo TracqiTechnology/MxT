@@ -475,13 +475,14 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                                 )
                             }
                             val maxPressure = state.maxPressure
-                            val inputKfvpdksd = state.inputKfvpdksd
-                            if (maxPressure != null && inputKfvpdksd != null) {
+                            val chartPoints = state.boostChartPoints
+                            if (maxPressure != null && chartPoints.size == maxPressure.size) {
                                 Spacer(Modifier.height(12.dp))
                                 Kicker("Maximum Boost by RPM (PSI)", modifier = Modifier.padding(bottom = 6.dp))
-                                val boostData = remember(maxPressure, inputKfvpdksd) {
+                                val boostData = remember(maxPressure, chartPoints) {
+                                    val rpmAxis = chartPoints.map { it.first }.toTypedArray()
                                     val psi = maxPressure.map { it * 0.0145038 }.toTypedArray()
-                                    Map3d(inputKfvpdksd.yAxis, arrayOf(0.0), arrayOf(psi))
+                                    Map3d(rpmAxis, arrayOf(0.0), arrayOf(psi))
                                 }
                                 MapTable(
                                     map = boostData,
