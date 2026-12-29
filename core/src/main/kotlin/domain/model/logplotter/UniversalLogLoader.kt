@@ -117,6 +117,23 @@ object UniversalLogLoader {
         } ?: rawChannels.firstOrNull()
         val timeSec = resolveTimeSeconds(timeChannel, rowCount)
 
+        return assemble(id, label, revision, file, kind, timeSec, rawChannels, hack5120)
+    }
+
+    /**
+     * A table from channels already read: finds what each canonical signal is called here, fills in the units those leave
+     * out and adds the derived channels. [hack5120] is for pressures a BIN in 5120-hack mode logged halved.
+     */
+    fun assemble(
+        id: String,
+        label: String,
+        revision: Int?,
+        sourceFile: File?,
+        kind: LogKind,
+        timeSec: DoubleArray,
+        rawChannels: List<LogChannel>,
+        hack5120: Boolean = false,
+    ): LogTable {
         // Resolve canonical signals across ME7, MED17 DS1, MxT, and Zeitronix
         val canonicalMap = detectCanonicalSignals(rawChannels)
         val knockIds = detectKnockChannels(rawChannels)
@@ -145,7 +162,7 @@ object UniversalLogLoader {
             id = id,
             label = label,
             revision = revision,
-            sourceFile = file,
+            sourceFile = sourceFile,
             kind = kind,
             timeSec = timeSec,
             channels = normalizedRawChannels + derived,

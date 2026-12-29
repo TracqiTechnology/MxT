@@ -103,18 +103,31 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
         referenceBase: EcuCalibrationSnapshot,
         plant: EnginePlantModel,
         conditions: SimulationConditions
+    ): EcuSimulatorAdapter.TargetLoadResult = loadCeiling(
+        rpm, iatC, calibration, referenceBase, conditions.gear, conditions.targetLoadOverridePct,
+        if (plant.airflow.hasLoggedWotRlsol) plant.airflow.baselineWotLoadAt(rpm) else null
+    )
+
+    private fun loadCeiling(
+        rpm: Double,
+        iatC: Double,
+        calibration: EcuCalibrationSnapshot,
+        referenceBase: EcuCalibrationSnapshot,
+        gear: Int,
+        overridePct: Double?,
+        loggedBaselineLoad: Double?
     ): EcuSimulatorAdapter.TargetLoadResult {
         val candLdrxn = calibration.ldrxnAt(rpm)
         val baseIrlMax = referenceBase.kfmirlMaxLoadAt(rpm)
         val candIrlMax = calibration.kfmirlMaxLoadAt(rpm)
-        val med17TqLimPct = calibration.med17MaxTorquePctAt(rpm, conditions.gear)
+        val med17TqLimPct = calibration.med17MaxTorquePctAt(rpm, gear)
         val med17RlFromTorque = if (med17TqLimPct != null) {
             calibration.kfmirlAt(rpm, med17TqLimPct) ?: candIrlMax
         } else null
         val med17RlFromTemp = calibration.kfrlxtsrnAt(rpm, iatC)
 
         var torqueCapped = false
-        val overrideLoad = conditions.targetLoadOverridePct
+        val overrideLoad = overridePct
         var rlsol = when {
             overrideLoad != null -> overrideLoad
             med17RlFromTorque != null || med17RlFromTemp != null -> {
@@ -126,12 +139,11 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
                 min(tqRl, tempRl)
             }
             candLdrxn != null -> candLdrxn
-            plant.airflow.hasLoggedWotRlsol -> {
-                val baseWot = plant.airflow.baselineWotLoadAt(rpm)
+            loggedBaselineLoad != null -> {
                 val irlScale = if (baseIrlMax != null && candIrlMax != null && baseIrlMax > 20.0) {
                     (candIrlMax / baseIrlMax).coerceIn(0.6, 1.8)
                 } else 1.0
-                baseWot * irlScale
+                loggedBaselineLoad * irlScale
             }
             candIrlMax != null -> candIrlMax
             else -> SimulatorDefaults.TARGET_LOAD_PCT
@@ -199,14 +211,33 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
         plant: EnginePlantModel,
         conditions: SimulationConditions
     ): EcuSimulatorAdapter.TargetPressureResult {
-        val med17Fups = plant.airflow.med17FupsrlsAt(rpm)
-        val med17Pbrints = plant.airflow.med17PbrintsAt(rpm) ?: 0.0
         val veScale = interpolateGrid(plant.airflow.rpmGrid, plant.airflow.veScaleByRpm, rpm).coerceIn(0.50, 1.85)
-        val camDeg = plant.airflow.camAngleAt(rpm)
+        return pressures(
+            rpm, rlsol, pvdksIn, baroMbar, iatC, cltC, calibration, me7Cal, plant.airflow.camAngleAt(rpm), veScale,
+            plant.airflow.med17FupsrlsAt(rpm), plant.airflow.med17PbrintsAt(rpm) ?: 0.0,
+            conditions.targetLoadOverridePct == null
+        )
+    }
+
+    private fun pressures(
+        rpm: Double,
+        rlsol: Double,
+        pvdksIn: Double,
+        baroMbar: Double,
+        iatC: Double,
+        cltC: Double,
+        calibration: EcuCalibrationSnapshot,
+        me7Cal: Me7Simulator.CalibrationSet,
+        camDeg: Double?,
+        veScale: Double,
+        med17Fups: Double?,
+        med17Pbrints: Double,
+        asCalibrated: Boolean
+    ): EcuSimulatorAdapter.TargetPressureResult {
         val ecuKfurl = me7Cal.kfurlAt(rpm, camDeg) * veScale
 
         var plsol = if (med17Fups != null) {
-            val ds1Direct = if (conditions.targetLoadOverridePct == null) calibration.ds1BoostTargetAt(rpm) else null
+            val ds1Direct = if (asCalibrated) calibration.ds1BoostTargetAt(rpm) else null
             val rawMed17Ps = (rlsol / med17Fups + med17Pbrints).coerceIn(baroMbar, 5500.0)
             (ds1Direct ?: rawMed17Ps).coerceIn(baroMbar, 5500.0)
         } else {
@@ -222,11 +253,31 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
             ).coerceIn(baroMbar, 5500.0)
         }
 
-        if (conditions.targetLoadOverridePct == null) {
+        if (asCalibrated) {
             plsol = applyPressureCeilings(calibration, rpm, baroMbar, iatC, plsol)
         }
 
         return EcuSimulatorAdapter.TargetPressureResult(plsol = plsol, pssol = plsol, ecuKfurl = ecuKfurl)
+    }
+
+    override val lambdaTargetFromBin: Boolean = true
+
+    override fun setpointsFromSensors(
+        inputs: EcuSimulatorAdapter.SensorInputs,
+        calibration: EcuCalibrationSnapshot,
+        referenceBase: EcuCalibrationSnapshot,
+        me7Cal: Me7Simulator.CalibrationSet
+    ): EcuSimulatorAdapter.Setpoints? {
+        val rpm = inputs.rpm
+        val inTheBin = calibration.ldrxnAt(rpm) != null || calibration.kfrlxtsrnAt(rpm, inputs.iatC) != null ||
+            calibration.med17MaxTorquePctAt(rpm, inputs.gear)?.let { calibration.kfmirlAt(rpm, it) } != null
+        if (!inTheBin) return null
+        val load = loadCeiling(rpm, inputs.iatC, calibration, referenceBase, inputs.gear, null, null).rlsol
+        val pressure = pressures(
+            rpm, load, inputs.pressureMbar, inputs.baroMbar, inputs.iatC, inputs.coolantC, calibration, me7Cal,
+            inputs.camAngleDeg, 1.0, inputs.fupsrls, inputs.pbrintsMbar ?: 0.0, true
+        )
+        return EcuSimulatorAdapter.Setpoints(load, pressure.pssol, pressure.plsol)
     }
 
     override fun computeEcuMeasuredLoad(

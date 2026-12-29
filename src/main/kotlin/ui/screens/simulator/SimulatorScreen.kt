@@ -1,5 +1,7 @@
 package ui.screens.simulator
 
+import domain.model.logplotter.PlotterRun
+import ui.components.tq.TqOutlineButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,7 +60,7 @@ import kotlin.math.abs
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SimulatorScreen() {
+fun SimulatorScreen(onOpenPlotter: (PlotterRun) -> Unit = {}) {
     val c = projectColors()
     val tq = TqTheme.colors
 
@@ -109,6 +111,18 @@ fun SimulatorScreen() {
 
             comparison?.plant?.summary?.let { sum ->
                 AccuracyBadge(sum, state.accuracy, tq)
+            }
+        }
+        if (comparison != null) {
+            ReplayErrorBadges(state.replay)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TqOutlineButton(
+                    "Open this run in the Plotter",
+                    onClick = { vm.plotterRun()?.let(onOpenPlotter) },
+                    modifier = Modifier.testTag("sim-open-plotter"),
+                    enabled = !state.isRunning,
+                    small = true
+                )
             }
         }
 
@@ -839,7 +853,9 @@ private fun AccuracyBadge(summary: PlantCalibrationSummary, check: AccuracyCheck
     val (text, color) = when (check) {
         is AccuracyCheck.Done -> with(check.accuracy) {
             val pullTime = pullTimeErrorSec?.let { " · time ±${fmt2(it)} s" }.orEmpty()
-            "Past revisions: boost ±${fmt0(boostErrorMbar)} mbar · load ±${fmt1(loadErrorPct)}%$pullTime" to
+            // Without a logged load there is no load figure, which is not a figure of NaN.
+            val load = if (loadErrorPct.isFinite()) " · load ±${fmt1(loadErrorPct)}%" else ""
+            "Past revisions: boost ±${fmt0(boostErrorMbar)} mbar$load$pullTime" to
                 if (boostErrorMbar < unchangedBoostErrorMbar && !(loadErrorPct >= unchangedLoadErrorPct)) tq.lime else tq.amber
         }
         AccuracyCheck.Running -> "$fit · checking past revisions" to c.text3
@@ -861,7 +877,8 @@ private fun AccuracyBadge(summary: PlantCalibrationSummary, check: AccuracyCheck
             InfoTooltip(
                 "Past revisions",
                 "Median over $pulls pulls of ${revisions.joinToString(", ") { revLabel(it) }}, each predicted from the revisions before it. " +
-                    "Expecting no change is off by ${fmt0(unchangedBoostErrorMbar)} mbar and ${fmt1(unchangedLoadErrorPct)}%."
+                    "Expecting no change is off by ${fmt0(unchangedBoostErrorMbar)} mbar" +
+                    if (unchangedLoadErrorPct.isFinite()) " and ${fmt1(unchangedLoadErrorPct)}%." else "."
             )
         }
     }
