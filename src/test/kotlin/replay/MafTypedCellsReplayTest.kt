@@ -6,6 +6,7 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import data.project.draft.DraftCar
 import domain.math.map.Map3d
 import domain.port.BinWriteOutcome
@@ -153,6 +154,196 @@ class MafTypedCellsReplayTest : ReplayTestBase() {
 
             page.assertProposesTypedCellAgain(checkNotNull(MafPublicCar.draft(car)))
         }
+    }
+
+    @Test
+    fun `a written curve of another polynomial degree is not proposed again`() = withLog { car, _ ->
+        assertFitStaysWritten(car, degree = 4, monotone = false)
+    }
+
+    @Test
+    fun `a written monotone curve is not proposed again`() = withLog { car, _ ->
+        // A parabola through the public curve falls at its low end, which Monotone levels out.
+        assertFitStaysWritten(car, degree = 2, monotone = true)
+    }
+
+    @Test
+    fun `a point typed over a fitted curve is not proposed again`() = withLog { car, stock ->
+        val raw = word(stock, MLHFM + 2 * 205) + 500
+
+        MafPublicCar.Page(car).use { page ->
+            page.readPickedLogs()
+            page.fit(degree = 4, monotone = false)
+            page.vm.editMlhfm(Map3d(checkNotNull(page.vm.uiState.value.shownMlhfm)).also { it.zAxis[205][0] = raw * 0.1 })
+
+            assertEquals(BinWriteOutcome.Success, page.write())
+            val draft = checkNotNull(MafPublicCar.draft(car))
+            assertNothingToWrite(page, page.readAgain(draft))
+
+            val written = draft.readBytes()
+            assertEquals(raw, word(written, MLHFM + 2 * 205))
+            assertOpensWithNothingToWrite(page, draft, written)
+        }
+    }
+
+    @Test
+    fun `other filters are proposed from again, without the fit that was written`() = withLog { car, _ ->
+        MafPublicCar.Page(car).use { page ->
+            page.readPickedLogs()
+            page.fit(degree = 4, monotone = false)
+            assertEquals(BinWriteOutcome.Success, page.write())
+            page.readAgain(checkNotNull(MafPublicCar.draft(car)))
+
+            page.vm.saveClosedLoopSettings(page.vm.uiState.value.closedSettings.copy(minRpm = 900.0))
+            val state = page.await("the logs are corrected from again") {
+                !it.calculating && it.closedSettings.minRpm == 900.0 && it.calculation?.inputs?.closedSettings?.minRpm == 900.0
+            }
+
+            val correction = checkNotNull(state.correction)
+            assertEquals(correction.correctedMlhfm, correction.fitMlhfm, "the logs' own curve is offered")
+            assertTrue("MLHFM" in page.vm.changedMaps(state).map { it.first.tableName })
+            page.awaitDot(StepStatus.READY)
+        }
+    }
+
+    @Test
+    fun `Reset goes back from a written fit to the logs' own curve, on the page and on the dot`() = withLog { car, stock ->
+        val raw = word(stock, MLHFM + 2 * 205) + 500
+        MafPublicCar.Page(car).use { page ->
+            page.readPickedLogs()
+            page.fit(degree = 4, monotone = false)
+            // One point typed over the fit, and a KFKHFM cell, which this Reset does not concern.
+            page.vm.editMlhfm(Map3d(checkNotNull(page.vm.uiState.value.shownMlhfm)).also { it.zAxis[205][0] = raw * 0.1 })
+            page.vm.editKfkhfm(Map3d(checkNotNull(page.vm.uiState.value.shownKfkhfm)).also { it.zAxis[0][0] = 150 * 0.007813 })
+            assertEquals(BinWriteOutcome.Success, page.write())
+            val draft = checkNotNull(MafPublicCar.draft(car))
+            assertNothingToWrite(page, page.readAgain(draft))
+
+            page.vm.resetEditedMlhfm()
+
+            assertOffersOwnCurve(page, page.vm.uiState.value)
+            page.awaitDot(StepStatus.READY)
+
+            page.openAgain()
+            page.readPickedLogs()
+            assertOffersOwnCurve(page, page.await("the logs are corrected from") {
+                it.proposal.mlmax != null && !it.readingLogs && !it.calculating
+            })
+
+            assertEquals(BinWriteOutcome.Success, page.write())
+            assertNothingToWrite(page, page.readAgain(draft))
+            assertEquals(150, draft.readBytes()[at(0 to 0)].toInt() and 0xFF, "the KFKHFM cell typed before stays")
+        }
+    }
+
+    @Test
+    fun `a wideband log that cannot be read takes a written fit off the page as it does off the dot`() = withLog { car, _ ->
+        MafPublicCar.Page(car).use { page ->
+            page.readPickedLogs()
+            page.fit(degree = 4, monotone = false)
+            assertEquals(BinWriteOutcome.Success, page.write())
+            assertNothingToWrite(page, page.readAgain(checkNotNull(MafPublicCar.draft(car))))
+
+            // Other picked logs than the fit was written from, though they bring no data.
+            val unreadable = File(car.root, "wideband.csv").apply { writeText("not a log") }
+            page.vm.onAfrLogsChanged("unreadable", listOf(unreadable))
+
+            assertOffersOwnCurve(page, page.await("the log is refused") { it.afrProblem != null && !it.calculating })
+
+            page.vm.onAfrLogsChanged("none", emptyList())
+            assertNothingToWrite(page, page.await("the log is taken out") { it.afrProblem == null && !it.calculating })
+        }
+    }
+
+    @Test
+    fun `another fit asked for after a write stays until it is written`() = withLog { car, _ ->
+        MafPublicCar.Page(car).use { page ->
+            page.readPickedLogs()
+            page.fit(degree = 4, monotone = false)
+            assertEquals(BinWriteOutcome.Success, page.write())
+            val draft = checkNotNull(MafPublicCar.draft(car))
+            val written = checkNotNull(page.readAgain(draft).shownMlhfm)
+            page.vm.updatePolynomialDegreeText("3")
+            page.vm.fitPolynomial()
+            val asked = checkNotNull(page.vm.uiState.value.shownMlhfm)
+            assertNotEquals(written, asked, "the page shows the fit asked for")
+            assertEquals("3", page.vm.uiState.value.polynomialDegreeText)
+
+            // The page takes its inputs again without any of them having changed the curve.
+            page.vm.saveClosedLoopSettings(page.vm.uiState.value.closedSettings)
+            assertEquals(asked, page.await("the page is settled") { !it.calculating }.shownMlhfm)
+
+            assertEquals(BinWriteOutcome.Success, page.write())
+            assertNothingToWrite(page, page.readAgain(draft))
+            assertEquals("3", page.vm.uiState.value.polynomialDegreeText)
+        }
+    }
+
+    private fun assertOffersOwnCurve(page: MafPublicCar.Page, state: MafUiState) {
+        val own = checkNotNull(state.correction).correctedMlhfm
+        assertEquals(own, state.shownMlhfm, "the logs' own curve is offered, without the point typed over the fit")
+        assertEquals(own, state.correction?.fitMlhfm, "the chart shows no fit")
+        assertTrue("MLHFM" in page.vm.changedMaps(state).map { it.first.tableName })
+    }
+
+    @Test
+    fun `Reset beside MLHFM is there while a fit is applied, written or not`() = withLog { car, _ ->
+        val nav = NavigationState()
+        runReplayUiTest(size = Size(1440f, 1900f)) {
+            showCarApp(FakeFileChooser(), nav, fixture = car.fixture)
+            runOnUiThread { check(nav.openStep(MAF, "MLHFM")) }
+            waitUntil("the logs produce a page write", timeoutMillis = 30_000) { isBandWriteEnabled("maf-write-band") }
+            onNodeWithTag("mlhfm-reset").assertDoesNotExist()
+
+            onNodeWithTag("maf-fit-mlhfm").performClick()
+            awaitTag("mlhfm-reset")
+            onNodeWithTag("mlhfm-reset").performClick()
+            waitUntil("nothing is left to reset", timeoutMillis = 30_000) {
+                onAllNodes(hasTestTag("mlhfm-reset")).fetchSemanticsNodes().isEmpty()
+            }
+
+            onNodeWithTag("maf-fit-mlhfm").performClick()
+            awaitTag("mlhfm-reset")
+            clickFuelingBandWrite("maf-write-band")
+            waitUntil("the dot says done", timeoutMillis = 30_000) { markUnderTag("step-MAF") == "Written" }
+            assertEquals(false, isBandWriteEnabled("maf-write-band"), "the page offers to write again")
+
+            onNodeWithTag("mlhfm-reset").performClick()
+            waitUntil("the logs' own curve can be written", timeoutMillis = 30_000) { isBandWriteEnabled("maf-write-band") }
+            onNodeWithTag("mlhfm-reset").assertDoesNotExist()
+        }
+    }
+
+    /** Fits, writes, and expects neither the page, opened again or not, nor the dot to offer the logs' own curve. */
+    private fun assertFitStaysWritten(car: LogsCar, degree: Int, monotone: Boolean) {
+        MafPublicCar.Page(car).use { page ->
+            page.readPickedLogs()
+            page.fit(degree, monotone)
+
+            assertEquals(BinWriteOutcome.Success, page.write())
+            val draft = checkNotNull(MafPublicCar.draft(car))
+            assertNothingToWrite(page, page.readAgain(draft))
+
+            assertOpensWithNothingToWrite(page, draft, draft.readBytes())
+            val state = page.vm.uiState.value
+            assertEquals(degree.toString(), state.polynomialDegreeText, "the degree of the curve shown")
+            assertEquals(monotone, state.enforceMonotone, "Monotone of the curve shown")
+        }
+    }
+
+    /** Asks for a fit whose curve is stored as other bytes than the logs' own, and with Monotone than without. */
+    private fun MafPublicCar.Page.fit(degree: Int, monotone: Boolean) {
+        val plain = await("the proposal is made") { it.proposal.mlmax != null && !it.calculating && !it.readingLogs }
+        fun MafUiState.words() = checkNotNull(shownMlhfm).zAxis.map { (it[0] / 0.1).toInt() }
+        vm.updatePolynomialDegreeText(degree.toString())
+        vm.fitPolynomial()
+        val fitted = vm.uiState.value
+        assertNull(fitted.fitError)
+        assertNotEquals(plain.words(), fitted.words(), "degree $degree changes the curve")
+        if (!monotone) return
+        vm.setEnforceMonotone(true)
+        vm.fitPolynomial()
+        assertNotEquals(fitted.words(), vm.uiState.value.words(), "Monotone changes the curve")
     }
 
     @Test
