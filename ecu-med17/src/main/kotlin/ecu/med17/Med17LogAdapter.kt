@@ -210,7 +210,8 @@ object Med17LogAdapter : EcuLogAdapter {
             pbrintsValues = values[Med17LogFileContract.Header.PBRINTS_HEADER] ?: emptyList(),
             intakeTempValues = values[Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER] ?: emptyList(),
             pressureScale = 1.0,
-            problem = warning,
+            problem = null,
+            skippedNote = warning,
             diagnostics = parser.lastDiagnostics
         )
     }

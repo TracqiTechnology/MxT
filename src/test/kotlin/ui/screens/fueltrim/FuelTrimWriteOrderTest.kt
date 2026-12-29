@@ -63,7 +63,7 @@ class FuelTrimWriteOrderTest {
                 val target = session.binWriter.resolveWriteTarget()
                 vm.syncToolContext(opened.car.id, "log1", listOf(log404e), setOf(0), true, target)
                 vm.uiState.await { it.trimResult != null && it.canWrite && !it.showProgress }
-                vm.setSelectActiveSwitchOnly(false)
+                vm.setAllMapSwitches(true)
                 vm.uiState.await { it.writeTableCount == 63 && it.hasChangeToWrite }
 
                 (session.binWriter as WriteCommitObservable).addWriteCommitListener { gate.hold() }
@@ -108,7 +108,7 @@ class FuelTrimWriteOrderTest {
                 assertTrue(target is WriteTarget.ToNewDraft, "premise: first write opens a new draft")
                 vm.syncToolContext(opened.car.id, "log1", listOf(log404e), setOf(0), true, target)
                 vm.uiState.await { it.trimResult != null && it.canWrite && !it.showProgress }
-                vm.setSelectActiveSwitchOnly(false)
+                vm.setAllMapSwitches(true)
                 vm.uiState.await { it.writeTableCount == 63 && it.hasChangeToWrite }
 
                 val countedBefore = session.binWriter.commitCount.value

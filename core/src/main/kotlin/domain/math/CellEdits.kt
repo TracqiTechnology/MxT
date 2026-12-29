@@ -28,6 +28,27 @@ class CellEdits private constructor(private val typed: Map3d, private val differ
             val difference = Array(calculated.zAxis.size) { r -> Array(calculated.zAxis[r].size) { c -> typed.zAxis[r][c] - calculated.zAxis[r][c] } }
             return if (difference.all { row -> row.all { it == 0.0 } }) null else CellEdits(Map3d(typed), Map3d(calculated.xAxis, calculated.yAxis, difference))
         }
+
+        /**
+         * Edits when [typed] comes back from a grid displaying stored-step values ([displayed]) over
+         * unrounded [calculated] and [current] (`calculated.with(previousEdits)`): any cell still equal
+         * to [displayed] was untouched and keeps its [current] value; only changed cells are recorded.
+         */
+        fun betweenDisplayed(calculated: Map3d, current: Map3d, displayed: Map3d, typed: Map3d): CellEdits? {
+            val merged = Map3d(
+                typed.xAxis.copyOf(),
+                typed.yAxis.copyOf(),
+                Array(typed.zAxis.size) { r ->
+                    Array(typed.zAxis[r].size) { c ->
+                        if (r < displayed.zAxis.size && c < displayed.zAxis[r].size &&
+                            r < current.zAxis.size && c < current.zAxis[r].size &&
+                            typed.zAxis[r][c] == displayed.zAxis[r][c]
+                        ) current.zAxis[r][c] else typed.zAxis[r][c]
+                    }
+                }
+            )
+            return between(calculated, merged)
+        }
     }
 }
 

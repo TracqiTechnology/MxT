@@ -16,6 +16,7 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.fueltrim.FuelTrimAnalyzer
 import domain.model.fueltrim.FuelTrimBulkApply
+import domain.model.fueltrim.FuelTrimRowWeights
 import domain.model.fueltrim.FuelTrimSettings
 import domain.model.injector.InjectorScalingSolver
 import domain.model.injector.InjectorSpec
@@ -252,9 +253,12 @@ internal object AgentMed17Calibrators {
             minimumSamples = args.int("min_samples") ?: 3,
             outlierTolerancePercent = args.dbl("outlier_tolerance_pct") ?: 5.0,
             includeWotWideband = args.bool("include_wot_wideband", default = false),
-            targetMapSwitch = mapSwitchArg,
         )
-        val diag = FuelTrimAnalyzer.analyzeMed17TrimsWithDiagnostics(logData, rpmBins, loadBins, settings)
+        val switches = setOfNotNull(mapSwitchArg)
+        val rows = FuelTrimRowWeights.from(logData, null)
+        val diag = FuelTrimAnalyzer.analyzeMed17TrimsWithDiagnostics(logData, rpmBins, loadBins, settings,
+            rowWeight = { if (switches.isEmpty() || rows[it].onSwitches(switches)) 1.0 else 0.0 },
+        )
         val res = diag.toFuelTrimResult()
 
         val modifiedBins = mutableListOf<JsonObject>()

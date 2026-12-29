@@ -8,7 +8,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -366,31 +365,33 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
                 // ── STEP 3: Fuel Trim (rk_w, 63 tables bulk apply + keep (5,5) at R0) ──
                 openStep(CalibrationStepId.FUEL_TRIM)
-                importOnTool(chooser, listOf(coldLog, warmLog, wotLog2))
+                val trimRegressionLog = FuelTrimW3.fixedGridLog(wotLog2).copyTo(File(logsDir, "fuel-trim-regression.csv"))
+                importOnTool(chooser, listOf(FuelTrimW3.fixedGridLog(coldLog), warmLog, trimRegressionLog))
                 waitUntil(timeoutMillis = 120_000L) {
                     exists("fuel-trim-status") && tagText("fuel-trim-status").startsWith("✓ Loaded 4 file(s)")
                 }
+                val trimTables = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables)
                 // Verify cold-start FR TMRAA filter on 2023-05-19_21.08.33_log.csv
                 keepOnly(coldLog.name)
                 waitUntil(timeoutMillis = 120_000L) {
                     exists("fuel-trim-status") && tagText("fuel-trim-status").startsWith("✓ Loaded 1 file(s)")
                 }
+                keepFuelTrimFileAxes(trimTables)
                 assertOutputCells("Step 3 cold log TMRAA", FuelTrimW3.COLD_CELLS)
 
                 // Switch to regression log (2024-10-25_17.50.39) & bulk apply to all 63 rk_w tables
-                keepOnly(wotLog2.name)
+                keepOnly(trimRegressionLog.name)
                 waitUntil(timeoutMillis = 120_000L) {
                     exists("fuel-trim-status") && tagText("fuel-trim-status").startsWith("✓ Loaded 1 file(s)")
                 }
+                keepFuelTrimFileAxes(trimTables)
                 assertOutputCells("Step 3 regression log", FuelTrimW3.REGRESSION_CELLS)
-                val rkwTables = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables).map { it.tableDefinition }
+                val rkwTables = trimTables.map { it.tableDefinition }
                 assertEquals(FuelTrimW3.RKW_TABLES, rkwTables.size, "Step 3 must find all 63 rk_w tables")
                 val beforeStep3 = r1.readBytes()
 
-                onNodeWithTag("map-switch-all").performClick()
-                waitForIdle()
+                tickAllFuelTrimTables()
                 writeFuelTrim(FuelTrimW3.RKW_TABLES)
-                onNodeWithTag("fuel-trim-bulk-status").assertTextEquals(FuelTrimW3.BULK_DONE)
                 val afterBulk = r1.readBytes()
                 for (z in FuelTrimW3.ASSERTED_Z) {
                     for (cell in FuelTrimW3.RAW_CELLS) {
@@ -407,8 +408,6 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
                 // Keep (5,5) at R0 and write map switch 0 -> ONLY cell (5,5) of its six rk_w tables reverts to R0!
                 awaitTag("fuel-trim-no-cells", 120_000L) { it == "Nothing to write" }
-                onNodeWithTag("map-switch-all").performClick()
-                waitForIdle()
                 pickMapSwitch(0)
                 selectGridCell(5, 5)
                 onNodeWithTag("fuel-trim-keep").performScrollTo().performClick()
@@ -433,6 +432,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
                 // ── STEP 4: PLSOL (MED17 BGRLSOL psrs_w on WOT logs, mbar absolute only, read-only) ──
                 openStep(CalibrationStepId.BOOST_REQUEST)
+                importOnTool(chooser, listOf(wotLog2))
                 keepOnly(wotLog1.name, wotLog2.name)
                 waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size == 2 }
                 for (mean in listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL, InjectionW7.MEAN_PBRINTS)) {

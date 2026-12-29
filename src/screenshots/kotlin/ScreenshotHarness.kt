@@ -252,6 +252,21 @@ fun main() {
         return
     }
 
+    if (System.getenv("MXT_SCREENSHOTS_FUEL_TRIM") == "1") {
+        initProjectStore(File(ProjectStore.appDataDir(), "fuel-trim-med17"))
+        try {
+            captureMed17Documentation(
+                File("example/med17/404E/MED17_1_62_STOCK.bin"),
+                File("example/med17/404E/404E_normal.xdf"),
+                onlyFuelTrim = true,
+            )
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+        return
+    }
+
     if (System.getenv("MXT_LOG_REFRESH_ONLY") == "1") {
         initProjectStore(File(ProjectStore.appDataDir(), "log-refresh-only"))
         try {
@@ -1250,11 +1265,11 @@ private fun captureMe7TestSuite() {
  * Every MED17 documentation screenshot uses the single MED17 example car ("MED17 404E" under "You"),
  * with DS1 detected and draft R1 open for every Calibration capture.
  */
-private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
+private fun captureMed17Documentation(med17Bin: File, med17Xdf: File, onlyFuelTrim: Boolean = false) {
     println("\n--- MED17 Screenshots ---")
     File(outputRoot, "med17").mkdirs()
 
-    captureMed17NewCar("med17/new_car_med17.png", med17Bin, med17Xdf, "MED17 404E")
+    if (!onlyFuelTrim) captureMed17NewCar("med17/new_car_med17.png", med17Bin, med17Xdf, "MED17 404E")
 
     openCarWithFiles(
         customerName = ProjectMigration.CUSTOMER_NAME,
@@ -1275,6 +1290,12 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
     println("MED17 BIN parsed: ${harnessCalibration.state.value.tables.size} maps loaded")
 
     applyProfile("Audi RS3 / TTRS 2.5T DAZA — MED17.1.62 (DS1)")
+
+    if (onlyFuelTrim) {
+        openDraft()
+        captureFuelTrimAndRange()
+        return
+    }
 
     captureScreen("med17/configuration_med17.png") {
         MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) })
@@ -1687,6 +1708,39 @@ private fun captureAfterClicks(
     writeImage(filename, data.bytes)
     scene.close()
     println(" done")
+}
+
+private fun captureFuelTrimAndRange() {
+    captureScreenWithLogData(
+        "med17/fuel_trim_axes_no_logs.png", width = 1440, height = 1000,
+        readyTags = setOf("fuel-trim-axes", "fuel-trim-view-write-tables"),
+    ) { AppBehindDialog(CalibrationStepId.FUEL_TRIM) }
+
+    useLogs(listOf(File("example/med17/logs/2024-10-25_17.50.39_log.csv")))
+    val ready = setOf("fuel-trim-axes", "fuel-trim-grid", "fuel-trim-status", "fuel-trim-changed-cells")
+    for ((width, height) in listOf(1100 to 850, 1440 to 1000, 2000 to 1100)) {
+        val name = if (width == 1440) "med17/fuel_trim_med17.png" else "narrow/med17_fuel_trim_$width.png"
+        captureScreenWithLogData(name, width = width, height = height, readyTags = ready) {
+            AppBehindDialog(CalibrationStepId.FUEL_TRIM)
+        }
+    }
+    captureInteractive(
+        "narrow/med17_fuel_trim_axis_keyboard.png", width = 1100, height = 850, readyTags = ready,
+        interact = { scene, frame ->
+            val tag = "fuel-trim-axis-load-root"
+            val row = checkNotNull(scene.taggedNodes()[tag]) { "$tag is missing" }
+            check(row.config.getOrNull(SemanticsActions.RequestFocus)?.action?.invoke() == true) {
+                "The load axis has no focus action"
+            }
+            repeat(10) { scene.render((frame[0]++) * 16_000_000L) }
+            check(scene.taggedNodes()[tag]?.config?.getOrNull(SemanticsProperties.Focused) == true) {
+                "The load axis did not take keyboard focus"
+            }
+        },
+    ) { AppBehindDialog(CalibrationStepId.FUEL_TRIM) }
+    captureScreenWithLogData(
+        "med17/range_med17.png", width = 1440, height = 1000, readyTags = setOf("range-axes-plate", "range-largest-change"),
+    ) { AppBehindDialog(CalibrationStepId.RANGE) }
 }
 
 /** The 404E car with a draft open: Fuel trim grid test captures filed under narrow/. */
