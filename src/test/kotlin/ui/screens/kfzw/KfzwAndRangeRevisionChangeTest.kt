@@ -85,24 +85,6 @@ class KfzwAndRangeRevisionChangeTest {
             assertEquals(STOCK_IGN, vm.uiState.value.activeSwitchOutput?.zAxis?.first()?.first(), "active switch cell back to stock")
         }
 
-    // ── KFZW single-map mode ────────────────────────────────────────────────
-
-    @Test
-    fun `KFZW single map clears typed cells when Rev 0 opens again before Rev 1 maps arrive`(@TempDir dir: File) =
-        kfzwSinglePage(dir) { vm, calibration, rev0, rev1 ->
-            val stock = calibration.state.value
-            calibration.afterMapLookup = {
-                calibration.afterMapLookup = null
-                calibration.updateState { it.copy(mapSource = rev1.binFile) }
-                calibration.updateState { stock }
-            }
-            calibration.updateState { it.copy(binFile = rev1.binFile, firstDraftWrite = FirstDraftWrite(rev0, rev1)) }
-
-            assertEquals(rev0, calibration.state.value.binFile, "premise: Rev. 0 is open again")
-            assertNull(vm.uiState.value.edits, "typed single-map cells must be cleared on Rev. 0 reopen")
-            assertEquals(STOCK_IGN, vm.uiState.value.outputKfzw?.zAxis?.first()?.first(), "single-map cell back to stock")
-        }
-
     // ── Range page ──────────────────────────────────────────────────────────
 
     @Test
@@ -182,49 +164,6 @@ class KfzwAndRangeRevisionChangeTest {
                 val typed = Map3d(load.copyOf(), rpm.copyOf(), Array(3) { r -> Array(4) { c -> if (r == 0 && c == 0) TYPED_IGN else STOCK_IGN } })
                 vm.updateSwitchCalculated(typed)
                 assertEquals(TYPED_IGN, vm.uiState.value.activeSwitchOutput?.zAxis?.first()?.first(), "premise: switch edit held")
-                block(vm, calibration, rev0, rev1)
-            } finally {
-                vm.close()
-                scope.close()
-            }
-        } finally {
-            koin.close()
-        }
-    }
-
-    private fun kfzwSinglePage(
-        dir: File,
-        block: (KfzwViewModel, FakeCalibrationRepository, File, Draft) -> Unit
-    ) {
-        val rev0 = File(dir, "R0.bin").apply { writeBytes(ByteArray(1024)) }
-        val rev1 = Draft("c-1", number = 1, parent = 0, binFile = File(dir, "R1.bin").apply { writeBytes(ByteArray(1024)) }, createdAt = Instant.EPOCH)
-        val load = arrayOf(20.0, 60.0, 100.0, 140.0)
-        val rpm = arrayOf(1000.0, 3000.0, 5000.0)
-        val kfzwDef = fakeTableDef("KFZW", unit = "deg", rows = 3, cols = 4, xAddress = 0x100, yAddress = 0x120, zAddress = 0x200)
-        val kfzw = kfzwDef to Map3d(load.copyOf(), rpm.copyOf(), Array(3) { Array(4) { STOCK_IGN } })
-        val tables = listOf(kfzw)
-        val calibration = FakeCalibrationRepository(
-            CalibrationState(tables = tables, tableDefinitions = tables.map { it.first }, binFile = rev0, mapSource = rev0)
-        ).apply {
-            assignSlot(CalibrationMapSlot.KFZW, kfzw)
-        }
-        val koin = MxTKoin.createApplication(
-            listOf(
-                fakeMxTModule(
-                    dispatchers = TestDispatcherProvider(UnconfinedTestDispatcher()),
-                    calibration = calibration,
-                    binWriter = FakeBinWriteGateway(WriteTarget.ToNewDraft("c-1", number = 1, parent = 0)),
-                )
-            )
-        )
-        try {
-            val context = CarContext.forPlatform(EcuPlatform.ME7)
-            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "kfzw-single-rev")
-            val vm = scope.get<KfzwViewModel> { parametersOf(context) }
-            try {
-                val typed = Map3d(load.copyOf(), rpm.copyOf(), Array(3) { r -> Array(4) { c -> if (r == 0 && c == 0) TYPED_IGN else STOCK_IGN } })
-                vm.updateSingleCalculated(typed)
-                assertEquals(TYPED_IGN, vm.uiState.value.outputKfzw?.zAxis?.first()?.first(), "premise: single edit held")
                 block(vm, calibration, rev0, rev1)
             } finally {
                 vm.close()

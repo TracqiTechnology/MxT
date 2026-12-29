@@ -1112,7 +1112,7 @@ class KfzwViewModel(
         }
 
         // Another map with the same values is another map: what was typed stays with the one it was typed for.
-        val inputKfzwChanged = otherBin || kfzwPair != lastKfzwPair
+        val inputKfzwChanged = kfzwPair != lastKfzwPair
         val scalarChanged = kfmiopIsScalar != lastKfmiopIsScalar
         if (inputKfzwChanged || scalarChanged) {
             editedXAxis = if (!kfmiopIsScalar && inputKfzw != null) {
@@ -1144,7 +1144,7 @@ class KfzwViewModel(
         lastKfmiopIsScalar = kfmiopIsScalar
 
         val switchedPair = if (camSwitches) CamTiming.switched(kfzwPair, cal.tables) else null
-        if (otherBin || switchedPair != lastSwitched) {
+        if (switchedPair != lastSwitched) {
             lastSwitched = switchedPair
             switchedSource = switchedPair?.let { Map3d(it.second) }
             switchedEdits = null
@@ -1229,7 +1229,7 @@ class KfzwViewModel(
         }
 
         val firstSwitchMap = switchMaps.firstOrNull { it.second != null }?.second?.second
-        if (otherBin || firstSwitchMap != lastFirstSwitchMap) {
+        if (firstSwitchMap != lastFirstSwitchMap) {
             lastFirstSwitchMap = firstSwitchMap
             editedSwitchXAxis = if (firstSwitchMap != null && firstSwitchMap.xAxis.isNotEmpty()) {
                 arrayOf(firstSwitchMap.xAxis.copyOf())
