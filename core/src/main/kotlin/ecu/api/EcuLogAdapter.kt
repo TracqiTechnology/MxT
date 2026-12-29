@@ -66,6 +66,7 @@ interface EcuLogAdapter {
         val intakeTempValues: List<Double> = emptyList(),
         val pressureScale: Double = 1.0,
         val problem: String? = null,
+        val skippedNote: String? = null,
         val diagnostics: Med17LogParser.ParseDiagnostics? = null
     )
 
