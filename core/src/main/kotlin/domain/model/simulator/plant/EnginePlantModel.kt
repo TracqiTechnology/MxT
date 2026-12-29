@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import domain.model.simulator.coverage.SimulatorDefaults
 import data.model.EcuPlatform
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.pfi.PfiShareCalculator
@@ -88,8 +89,22 @@ data class AirflowPlantModel(
     /** MED17 native logged `pbrints_w` (hPa) residual-gas pressure by RPM, when present in DS1 logs. */
     val med17PbrintsByRpm: DoubleArray? = null,
     /** Pressure after the wide open throttle over the pressure before it. */
-    val openThrottlePressureRatio: Double = DEFAULT_OPEN_THROTTLE_PRESSURE_RATIO
+    val openThrottlePressureRatio: Double = DEFAULT_OPEN_THROTTLE_PRESSURE_RATIO,
+    /** What the logs show at full throttle by rpm: null where no row carries it. */
+    val camAngleByRpm: DoubleArray? = null,
+    val camFactorByRpm: DoubleArray? = null,
+    /** Share of the rows under the knock fallback; null where no row is. */
+    val knockFallbackByRpm: DoubleArray? = null
 ) {
+    /** The intake cam angle (°KW) the logs show at [rpm], or null. */
+    fun camAngleAt(rpm: Double): Double? = camAngleByRpm?.let { interpolateGrid(rpmGrid, it, rpm) }
+
+    /** The cam factor (fnwue) the logs show at [rpm], or null. */
+    fun camFactorAt(rpm: Double): Double? = camFactorByRpm?.let { interpolateGrid(rpmGrid, it, rpm) }
+
+    /** True where the logs show the knock fallback at [rpm]. */
+    fun knockFallbackAt(rpm: Double): Boolean = knockFallbackByRpm?.let { interpolateGrid(rpmGrid, it, rpm) >= 0.5 } == true
+
     /**
      * The pressure before the throttle at which the engine would draw what it draws now: [absPressureMbar], until that
      * would fill it past the requested manifold pressure and the ECU closes the plate to hold [requestedMbar].
@@ -298,8 +313,8 @@ data class FuelingPlantModel(
 
         // 3b) Single-injection ME7 FKKVS (RPM × injection-time ms) and KFKHFM (RPM × load %) multiplicative fueling maps
         if (!hasMed17Dual) {
-            val tiBaseMs = teBaseMs?.let { it + (tvubBase ?: 0.7) }
-            val tiCandMs = teCandMs?.let { it + (tvubCand ?: tvubBase ?: 0.7) }
+            val tiBaseMs = teBaseMs?.let { it + (tvubBase ?: SimulatorDefaults.TVUB_MS) }
+            val tiCandMs = teCandMs?.let { it + (tvubCand ?: tvubBase ?: SimulatorDefaults.TVUB_MS) }
             val fkkvsBase = tiBaseMs?.let { base.fkkvsAt(rpm, it) }
             val fkkvsCand = tiCandMs?.let { candidate.fkkvsAt(rpm, it) }
             if (fkkvsBase != null && fkkvsCand != null && fkkvsBase > 0.1 && fkkvsCand > 0.1) {

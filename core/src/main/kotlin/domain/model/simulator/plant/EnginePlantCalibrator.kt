@@ -346,7 +346,11 @@ object EnginePlantCalibrator {
             displacementLiters = baseCal.displacementLiters,
             med17FupsrlsByRpm = med17FupsByRpm,
             med17PbrintsByRpm = med17PbrintsByRpm,
-            openThrottlePressureRatio = openThrottlePressureRatio(wotSamples)
+            openThrottlePressureRatio = openThrottlePressureRatio(wotSamples),
+            camAngleByRpm = byRpm(wotSamples) { it.camAngleDeg },
+            camFactorByRpm = byRpm(wotSamples) { it.camFactor },
+            knockFallbackByRpm = if (wotSamples.none { it.knockFallback }) null
+            else byRpm(wotSamples) { if (it.knockFallback) 1.0 else 0.0 }
         )
         var sqErr = 0.0
         var n = 0
@@ -361,6 +365,16 @@ object EnginePlantCalibrator {
             warnings += "Limited load/MAP samples (${validVe.size}); using nominal Bosch VE model."
         }
         return tempModel.copy(loadRmsePct = loadRmse)
+    }
+
+    /** The mean of [value] over the rows near each grid speed, gaps taking the nearest speed's; null when no row has one. */
+    private fun byRpm(samples: List<EngineLogSample>, value: (EngineLogSample) -> Double): DoubleArray? {
+        val seen = samples.filter { it.rpm.isFinite() && value(it).isFinite() }
+        if (seen.isEmpty()) return null
+        val means = RPM_GRID.map { rpm -> seen.filter { abs(it.rpm - rpm) <= 250.0 }.map(value).average() }
+        val covered = means.indices.filter { means[it].isFinite() }
+        if (covered.isEmpty()) return null
+        return DoubleArray(RPM_GRID.size) { i -> means[covered.minBy { abs(it - i) }] }
     }
 
     private fun openThrottlePressureRatio(wotSamples: List<EngineLogSample>): Double {

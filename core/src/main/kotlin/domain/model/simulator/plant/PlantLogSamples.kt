@@ -62,7 +62,9 @@ data class EngineLogSample(
     val intakeCamFactor: Double = Double.NaN,  // MED17 fwnwe: 0 = reference position, 1 = desired
     val exhaustCamFactor: Double = Double.NaN, // MED17 fwnwa: 0 = reference position, 1 = desired
     val flapFactor: Double = Double.NaN,       // MED17 flb_w: 0 = charge-motion flap open, 1 = closed
-    val valveLiftState: Int = -1               // MED17 Ign_bVlvLExNxtIAs: 0 = first lift, else the special one
+    val valveLiftState: Int = -1,              // MED17 Ign_bVlvLExNxtIAs: 0 = first lift, else the special one
+    val camAngleDeg: Double = Double.NaN,      // ME7 wnwsrm_w / wnwi_w (°KW), what KFURL and KFPRG are read at
+    val knockFallback: Boolean = false         // ME7 B_kfzk: LDRXNZK and KFTARXZK are in force
 ) {
     val relativeBoostMbar: Double
         get() = if (actualMapMbar.isFinite() && baroMbar.isFinite()) actualMapMbar - baroMbar else Double.NaN
@@ -331,6 +333,8 @@ object PlantLogLoader {
                         batteryVolts = vBat,
                         egtC = egt,
                         camFactor = rec.firstDouble(cm, delimiter, "fnwue", "fnwue_w"),
+                        camAngleDeg = rec.firstDouble(cm, delimiter, "wnwsrm_w", "wnwi_w"),
+                        knockFallback = rec.firstDouble(cm, delimiter, "b_kfzk") >= 0.5,
                         manifoldMbar = if (cm.containsKey("pvdks_w")) rec.firstDouble(cm, delimiter, "ps_w") * pScale else Double.NaN
                     )
                 }
