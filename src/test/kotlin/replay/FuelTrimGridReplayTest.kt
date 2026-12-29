@@ -279,7 +279,7 @@ class FuelTrimGridReplayTest {
                 val said = textOfTag("fuel-trim-base-refused").orEmpty()
                 assertTrue(
                     said.startsWith("These logs were taken on Rev. 1, but the draft Rev. 2 starts from Rev. 0."),
-                    "the screen says: $said"
+                    "Fuel Trim must explain the mismatch between the log revision and the draft base",
                 )
                 onNode(fuelTrimWriteButton()).assertIsNotEnabled()
             }
@@ -366,7 +366,10 @@ class FuelTrimGridReplayTest {
                 tickAllFuelTrimTables()
                 waitForIdle()
                 writeFuelTrim(FuelTrimW3.RKW_TABLES)
-                assertEquals(FuelTrimW3.BULK_DONE, textOfTag("fuel-trim-bulk-status"))
+                assertTrue(
+                    textOfTag("fuel-trim-bulk-status") == FuelTrimW3.BULK_DONE,
+                    "Fuel Trim must report that every selected table was written",
+                )
                 open.awaitShownMatchesDisk()
             }
             applyToAll()
@@ -424,10 +427,11 @@ class FuelTrimGridReplayTest {
                 pickFirstDrive(1, true, regressionLog)
                 awaitTag("fuel-trim-base-refused", 120_000) { it.isNotEmpty() }
                 assertEquals("2 logs · 2 revisions", with(RevisionLogsInteractions) { toolLogsLabel() })
-                assertEquals(
-                    "These logs come from Rev. 0, Rev. 1. A correction is computed against one revision's map; " +
-                        "Change logs and pick logs from one revision.",
-                    textOfTag("fuel-trim-base-refused")
+                val expectedRefusal = "These logs come from Rev. 0, Rev. 1. A correction is computed against one revision's map; " +
+                    "Change logs and pick logs from one revision."
+                assertTrue(
+                    textOfTag("fuel-trim-base-refused") == expectedRefusal,
+                    "Fuel Trim must explain why logs from different revisions cannot be used together",
                 )
                 // Both logs are read (the numbers exist), and still no write is offered.
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 2 file(s)") || it.startsWith("Error") }

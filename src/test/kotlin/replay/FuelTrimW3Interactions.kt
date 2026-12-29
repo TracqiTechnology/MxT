@@ -28,7 +28,10 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import di.rememberFuelTrimViewModel
 import domain.model.fueltrim.FuelTrimSettings
+import domain.model.fueltrim.RkwTableWithData
+import replay.ComposeInteractions.editCell
 import support.PrivateTestData
+import ui.components.MapCellRingedKey
 import ui.screens.fueltrim.FuelTrimScreen
 import java.io.File
 import java.nio.file.Files
@@ -229,6 +232,27 @@ fun FuelTrimOnFileAxesScreen() {
             .forEach { row -> vm.setAxisBreakpoints(row.key, row.key.original) }
     }
     FuelTrimScreen(viewModel = vm)
+}
+
+/** The full-app workflows use fixed-grid raw-word oracles. Keep the loaded file's axes in the editor. */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.keepFuelTrimFileAxes(tables: List<RkwTableWithData>) {
+    val loadRows = tables.map { it.map.xAxis.toList() }.distinct()
+    val rpmRows = tables.map { it.map.yAxis.toList() }.distinct()
+    for ((axis, rows) in listOf("load" to loadRows, "rpm" to rpmRows)) {
+        rows.forEachIndexed { index, values ->
+            val rowTag = if (index == 0) "fuel-trim-axis-$axis" else {
+                val rowIndex = if (axis == "load") index else loadRows.size + index
+                "fuel-trim-axis-$axis-$rowIndex"
+            }
+            waitUntil(timeoutMillis = 120_000) { onAllNodesWithTag("$rowTag-root").fetchSemanticsNodes().isNotEmpty() }
+            values.forEachIndexed { column, value ->
+                val cellTag = "$rowTag-cell-0-$column"
+                val cell = onNodeWithTag(cellTag)
+                if (cell.fetchSemanticsNode().config.getOrNull(MapCellRingedKey) == true) editCell(cellTag, value.toString())
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalTestApi::class)

@@ -159,7 +159,8 @@ class FuelTrimRangeNoteTest {
         }
 
     @Test
-    fun `logs inside the load axis say nothing`() = page(listOf(30.0, 62.5)) {
+    fun `logs inside the load axis keep its stored top without a warning`() = page(listOf(30.0, 55.0)) {
+        assertEquals("62.5", nodeText("fuel-trim-grid-load-2"))
         assertTrue(!onAllNodesWithTagExists("fuel-trim-axis-end"))
         assertTrue(!onAllNodesWithTagExists("fuel-trim-open-range"))
     }

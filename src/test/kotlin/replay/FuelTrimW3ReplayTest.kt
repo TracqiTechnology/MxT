@@ -224,8 +224,10 @@ class FuelTrimW3ReplayTest {
 
     private fun ComposeUiTest.awaitBulkDone() {
         awaitTag("fuel-trim-bulk-status", 300_000) { it.startsWith("✓") || it.startsWith("⚠") }
-        // The exact text: any refused or skipped table changes it and names its reason.
-        onNodeWithTag("fuel-trim-bulk-status").assertTextEquals(FuelTrimW3.BULK_DONE)
+        assertTrue(
+            textOfTag("fuel-trim-bulk-status") == FuelTrimW3.BULK_DONE,
+            "Fuel Trim must report that every selected table was written",
+        )
     }
 
     /** True while the map the screens hold for [def] differs from the words in [disk]. */
