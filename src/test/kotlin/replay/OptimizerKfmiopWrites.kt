@@ -7,7 +7,7 @@ import kotlin.test.assertTrue
  * #170, what a flat 191 % target's KFMIOP and KFMIRL leave on the 551M BIN's disk. The expected
  * words are [OptimizerKfmiopLiterals] (src/test/resources/optimizer/derive_kfmiop_rows.py: it reads the CSV rows, the
  * XDF text and the BIN bytes): a row the logs scale and whose largest word times the factor is at most 65535 is
- * written as its words times the factor with the fraction dropped, every other row keeps the BIN's words.
+ * written as its words times the factor rounded to the nearest count, every other row keeps the BIN's words.
  */
 object OptimizerKfmiopWrites {
 

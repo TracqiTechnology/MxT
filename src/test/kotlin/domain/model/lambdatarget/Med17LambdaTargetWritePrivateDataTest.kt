@@ -44,11 +44,8 @@ class Med17LambdaTargetWritePrivateDataTest {
         fun toRaw(physical: Double): Double = (physical - offset) / scale
     }
 
-    /**
-     * Writer's present rounding mode (truncation toward zero). Kept in one named place so any
-     * future switch to nearest-integer rounding (#591) updates one line.
-     */
-    private fun roundToRawCount(rawFloat: Double): Long = rawFloat.toLong()
+    /** The writer stores the nearest count (#452). */
+    private fun roundToRawCount(rawFloat: Double): Long = Math.rint(rawFloat).toLong()
 
     private fun parseLinearEquation(equation: String, varId: String = "X"): LinearEquation {
         val expr = equation.trim().ifEmpty { varId }
@@ -326,7 +323,7 @@ class Med17LambdaTargetWritePrivateDataTest {
         val lamEq = parseLinearEquation("(X/1024)+0.5")
         assertEquals(1.0 / 1024.0, lamEq.scale, 1e-12)
         assertEquals(0.5, lamEq.offset, 1e-12)
-        assertEquals(286L, roundToRawCount(lamEq.toRaw(0.78)))
+        assertEquals(287L, roundToRawCount(lamEq.toRaw(0.78))) // 286.72 counts
     }
 
     @Test

@@ -171,10 +171,10 @@ object ThrottleW10 {
     class WdkCase(val percent: List<Double>, val words: IntArray)
 
     /** 2019 XDF + stock 0002, no logs: derive_wdkugdn_161.py D1 / N1 at 1000 ... 6000 rpm, 22.5654 ... 58.6273 % (#192: was 64.0334). */
-    val WDK_FR = WdkCase(listOf(22.5654, 32.0974, 39.8973, 45.6928, 53.4783, 58.6273), intArrayOf(14788, 21035, 26147, 29945, 35047, 38421))
+    val WDK_FR = WdkCase(listOf(22.5654, 32.0974, 39.8973, 45.6928, 53.4783, 58.6273), intArrayOf(14788, 21035, 26147, 29945, 35048, 38422))
 
     /** 2019 KP + stock 0002, no logs: derive_wdkugdn_161.py K1. */
-    val WDK_FR_KP = WdkCase(listOf(22.3071, 31.9136, 39.6958, 45.4833, 53.0544, 58.1547), intArrayOf(14619, 20914, 26015, 29807, 34769, 38112))
+    val WDK_FR_KP = WdkCase(listOf(22.3071, 31.9136, 39.6958, 45.4833, 53.0544, 58.1547), intArrayOf(14619, 20915, 26015, 29808, 34770, 38112))
 
     /** WDKUGDN's scale in the 2019 XDF since #192: `0.00152587890625 * X` (DAMOS /SPW 259's 100/65536; it was `0.001526`). */
     const val WDKUGDN_XDF_SCALE = 0.00152587890625
@@ -197,10 +197,10 @@ object ThrottleW10 {
     //   New axis: a0 + (a_i - a0) / (a11 - a0) x (M - a0), a_i = stock word x 0.000061; stored word = a / 0.000061, truncated.
     //     1.0494, 1.2587, 1.5200, 1.6767, 1.8336, 2.0949, 2.2519, 2.4609, 2.6699, 2.8792, 3.4018, 3.9244
 
-    val KFVPDK_X_NEW = intArrayOf(17203, 20634, 24917, 27486, 30059, 34343, 36916, 40342, 43768, 47199, 55767, 64335)
+    val KFVPDK_X_NEW = intArrayOf(17203, 20634, 24918, 27486, 30060, 34343, 36917, 40343, 43769, 47200, 55767, 64335)
 
     /** The same through the 2019 KP, whose axis factor MxT reads as Bosch's 1/16384 (6.1E-5 in the file); M is the same ratio. */
-    val KFVPDK_X_NEW_KP = intArrayOf(17203, 20631, 24911, 27478, 30049, 34329, 36901, 40324, 43747, 47176, 55737, 64297)
+    val KFVPDK_X_NEW_KP = intArrayOf(17203, 20632, 24912, 27478, 30049, 34330, 36901, 40325, 43748, 47176, 55737, 64298)
     val KFVPDK_X_SUGGESTED = listOf("1.05", "1.26", "1.52", "1.68", "1.83", "2.09", "2.25", "2.46", "2.67", "2.88", "3.4", "3.92")
 
     /**
@@ -277,7 +277,7 @@ object ThrottleW10 {
     /**
      * The steady map: the calculation from the boost held, so rows 1500 rpm up are [KFVPDKSD_PATTERN]. The rows without
      * a WOT sample keep their current values, resampled onto the new breakpoints, linearly inside the old axis range
-     * (1.05 .. 1.6) and holding the edge value outside it; the writer truncates. Stock rows 800, 1000 and 1250 rpm
+     * (1.05 .. 1.6) and holding the edge value outside it; the writer rounds. Stock rows 800, 1000 and 1250 rpm
      * (`xxd -s 0x1558a -l 72`). Point 0 is unchanged. Point 1 = 1.258687 lies between old x5 = 1.249280 and
      * x6 = 1.279292, t = 0.31343; point 2 = 1.519997 between old x10 = 1.499136 and x11 = 1.599054, t = 0.20878;
      * points 3 up are past 1.6 and take old column 11 (32768 in every row). The lowest row may not reach PSPVDKUG.
@@ -285,7 +285,7 @@ object ThrottleW10 {
     val KFVPDKSE_NEW: List<IntArray> = listOf(
         row(31128, fill = THROTTLED),
         row(31128, 32768),
-        row(31128, 31559),
+        row(31128, 31560),
     ) + SAMPLED_ROWS
 
     /**

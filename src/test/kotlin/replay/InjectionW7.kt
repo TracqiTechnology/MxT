@@ -92,16 +92,16 @@ object InjectionW7 {
      *   440 cc/min: half, 0.0787979 ms/% (7564.60 counts)
      * The app prints rho0 as 1.2929 and Normmk as 1.6667e-5: x (1.2929/1.293) x ((1/60000)/1.6667e-5)
      * = 1 - 0.97e-4, i.e. 0.1575804 (15127.72) and 0.0787902 (7563.86). Hence the 0.02 % tolerance against
-     * the FR value, and the literal words below: the writer stores the whole part of value x 96000 for a value
-     * between two steps (15127 = `17 3b`, 7563 = `8b 1d`; rounding would give 15128 and 7564).
+     * the FR value, and the literal words below: the writer rounds value x 96000 to the nearest count (#452;
+     * 15128 = `18 3b`, 7564 = `8c 1d`).
      */
     const val FR_KRKATE_145 = 0.2391107
     const val FR_KRKATE_220 = 0.1575957
     const val FR_KRKATE_440 = 0.0787979
     const val FR_TOLERANCE = 0.0002
     val PFI_145 = listOf(0xa8, 0x59)
-    val PFI_220 = listOf(0x17, 0x3b)
-    val PFI_440 = listOf(0x8b, 0x1d)
+    val PFI_220 = listOf(0x18, 0x3b)
+    val PFI_440 = listOf(0x8c, 0x1d)
 
     /*
      * Injector change at equal fuel pressure. MED17 FR Formel 158/162 (FR .txt:1401244, 1407666):

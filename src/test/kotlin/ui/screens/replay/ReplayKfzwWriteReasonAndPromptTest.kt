@@ -191,17 +191,17 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             waitForIdle()
 
             // Edit the last load breakpoint (16-point axis, native 10..260,
-            // [14] = 240) to 255 — strictly increasing, so the UI accepts it.
+            // [14] = 240) to 246 — strictly increasing, so the UI accepts it.
             // Changed for #136 (Admiral ruling, edge hold): 300 would move it past
             // the old end, where every sibling holds its old last column and keeps
-            // its bytes; 255 (raw 10880, exact) lies inside the old range, so each
-            // sibling's column 15 is re-interpolated between its old columns 14 and
-            // 15 and the confirmed batch visibly writes it.
+            // its bytes; 246 (raw 10496, exact; 70% of the way from 260 toward 240)
+            // lies inside the old range, so each sibling's column 15 is re-interpolated
+            // past a rounding boundary (#452) and the confirmed batch visibly writes it.
             val cell = onNodeWithTag("kfzw-input-x_cell_0_15")
             cell.performScrollTo()
             cell.performClick(); waitForIdle()
             cell.performClick(); waitForIdle()
-            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement("255")
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement("246")
             onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             mainClock.advanceTimeBy(300)
@@ -256,7 +256,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             cell.performScrollTo()
             cell.performClick(); waitForIdle()
             cell.performClick(); waitForIdle()
-            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement("255")
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement("246")
             onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             mainClock.advanceTimeBy(300)
@@ -273,10 +273,10 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         assertTrue(sha256(tempBinFile) != preWriteHash, "confirmed write must change the BIN")
 
         // On disk: the shared load axis (16 x 16-bit LE, eq X*0.0234375) now
-        // ends at the typed 255 % -> raw 255 / 0.0234375 = 10880.
+        // ends at the typed 246 % -> raw 246 / 0.0234375 = 10496.
         val axis = java.nio.ByteBuffer.wrap(readBinBytes(tempBinFile, kfzwDef.xAxis!!.address.toLong(), 16 * 2))
             .order(java.nio.ByteOrder.LITTLE_ENDIAN)
-        assertEquals(10880, (0 until 16).map { java.lang.Short.toUnsignedInt(axis.short) }.last())
+        assertEquals(10496, (0 until 16).map { java.lang.Short.toUnsignedInt(axis.short) }.last())
         // The listed sibling's z bytes are rewritten (resampled; #136) ...
         assertTrue(
             !stockSiblingZ.contentEquals(readBinBytes(tempBinFile, siblingDef.zAxis.address.toLong(), siblingZLen)),
@@ -284,7 +284,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         )
         // ... and the app's own re-parse reads the oracle's resample of its stock
         // values onto the new breakpoints (within one raw step of its z equation).
-        val reparsed = awaitParsedMap(siblingTitle) { it.xAxis.isNotEmpty() && kotlin.math.abs(it.xAxis.last() - 255.0) < 1e-9 }
+        val reparsed = awaitParsedMap(siblingTitle) { it.xAxis.isNotEmpty() && kotlin.math.abs(it.xAxis.last() - 246.0) < 1e-9 }
         assertResampledFromStock(siblingDef, siblingStock, reparsed)
         // Both same-title flap maps were in the confirmed batch: each one's z bytes
         // are rewritten and its re-parse reads the oracle's resample of its stock.
@@ -300,7 +300,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         val reparsedFlaps = flapMaps(
             awaitMapList { list ->
                 flapMaps(list).let { maps ->
-                    maps.size == 2 && maps.all { kotlin.math.abs(it.second.xAxis.last() - 255.0) < 1e-9 }
+                    maps.size == 2 && maps.all { kotlin.math.abs(it.second.xAxis.last() - 246.0) < 1e-9 }
                 }
             }
         )
@@ -308,6 +308,6 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             val reparsedFlap = reparsedFlaps.single { it.first.zAxis.address == def.zAxis.address }.second
             assertResampledFromStock(def, stock, reparsedFlap)
         }
-        assertEquals(255.0, awaitParsedMap(KFZW_TITLE) { it.xAxis.isNotEmpty() && it.xAxis.last() == 255.0 }.xAxis.last())
+        assertEquals(246.0, awaitParsedMap(KFZW_TITLE) { it.xAxis.isNotEmpty() && it.xAxis.last() == 246.0 }.xAxis.last())
     }
 }

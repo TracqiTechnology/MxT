@@ -66,14 +66,14 @@ class TorqueReference private constructor(
 
         private fun isNamed(definition: TableDefinition, name: String) = definition.tableName.trim().let { it == name || it.startsWith("$name (") }
 
-        /** The count nearest to [value]: past the middle of two, the same distance again reaches the next one. */
+        /** The count nearest to [value]: [stored] rounds to the nearest storable count (#452). */
         private fun nearest(stored: (AxisDefinition, Double) -> Double, axis: AxisDefinition, value: Double): Double =
-            stored(axis, 2 * value - stored(axis, value))
+            stored(axis, value)
 
         /** Reading the scale back from a file that was just rescaled is off by up to a count of the 8-bit maps. */
         private const val SAME_SCALE = 0.01
 
-        /** Null when [kfmiop] stays on its torque scale. [stored] is what a cell keeps of a value: the writer cuts to a whole count. */
+        /** Null when [kfmiop] stays on its torque scale. [stored] is what a cell keeps of a value. */
         fun of(kfmiop: Kfmiop, tables: List<Pair<TableDefinition, Map3d>>, stored: (AxisDefinition, Double) -> Double): TorqueReference? {
             val factor = kfmiop.torqueScale
             if (!factor.isFinite() || factor <= 0.0 || abs(factor - 1) <= SAME_SCALE) return null

@@ -135,9 +135,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
          */
         const val LOAD_2 = KFZW_X + 2
         val COLUMN_2_AFTER = mapOf(
-            0x11BB0 to "bd bb bb bc bc bc bc c1 c5 c5 c4 c0 c3 c4 c8 cc",
-            KFZW_Z to "17 1b 20 23 24 24 25 2a 2e 2f 2c 2c 30 31 32 33",
-            0x11D32 to "22 26 29 2c 2d 2d 2e 2f 30 33 33 32 33 34 34 35"
+            0x11BB0 to "bc bb bb bc bc bc bc c1 c4 c4 c4 c0 c2 c4 c8 cc",
+            KFZW_Z to "17 1c 20 23 24 24 25 2a 2e 30 2c 2c 30 31 32 33",
+            0x11D32 to "22 26 29 2c 2d 2e 2e 2f 30 34 34 32 33 34 34 35"
         )
 
         /**
@@ -153,9 +153,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
          * KFZW2 (0x11d32): 3f 3d 36 2f 2a 22 1b 14 11 0d 07 fd | 3f 3e 37 2f 2b 24 1c 16 11 0d 05 fc.
          */
         val ROW_12_AFTER = mapOf(
-            0x11BB0 to "81 81 81 01 01 02 02 02 01 01 fe f4",
-            KFZW_Z to "37 35 30 2c 29 21 1c 14 0f 0e 01 f9",
-            0x11D32 to "3f 3d 36 2f 2a 23 1b 15 11 0d 06 fd"
+            0x11BB0 to "81 81 81 02 01 02 02 02 01 02 fe f4",
+            KFZW_Z to "37 36 30 2c 2a 21 1c 14 10 0e 02 f8",
+            0x11D32 to "3f 3e 36 2f 2a 23 1c 15 11 0d 06 fc"
         )
 
         /**
@@ -171,10 +171,10 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
          */
         const val KFZWOP_RPM_12 = 0x12B04 + 12 * 2
         val KFZWOP_ROW_12_U8 = mapOf(
-            0x1140E to intArrayOf(60, 56, 49, 43, 40, 37, 35, 34, 33, 32, 30),
-            0x114BE to intArrayOf(63, 61, 55, 47, 42, 41, 38, 37, 35, 34, 33)
+            0x1140E to intArrayOf(60, 56, 49, 43, 40, 38, 36, 34, 34, 32, 30),
+            0x114BE to intArrayOf(63, 62, 55, 47, 42, 41, 38, 37, 35, 34, 33)
         )
-        val KFMIOP_ROW_12_U16 = intArrayOf(4036, 6652, 10453, 17568, 22151, 26421, 35056, 43418, 48788, 53591, 58745)
+        val KFMIOP_ROW_12_U16 = intArrayOf(4036, 6652, 10453, 17568, 22151, 26422, 35056, 43418, 48788, 53592, 58745)
     }
 
     // ── KFZW: select and write ────────────────────────────────────────────
@@ -396,12 +396,12 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         for ((name, map, _) in maps.take(2)) {
             assertEquals(0x37 * 0.75, map.zAxis[12][0], 1e-9, "$name z[12][0]")
             assertEquals(0x2C * 0.75, map.zAxis[12][3], 1e-9, "$name z[12][3]")
-            assertEquals(-7 * 0.75, map.zAxis[12][11], 1e-9, "$name z[12][11], f9")
+            assertEquals(-8 * 0.75, map.zAxis[12][11], 1e-9, "$name z[12][11], f8")
         }
         val kfzw2 = parsed("KFZW2 16")
         assertEquals(0x3F * 0.75, kfzw2.zAxis[12][0], 1e-9, "KFZW2 16 z[12][0]")
         assertEquals(0x2F * 0.75, kfzw2.zAxis[12][3], 1e-9, "KFZW2 16 z[12][3]")
-        assertEquals(-3 * 0.75, kfzw2.zAxis[12][11], 1e-9, "KFZW2 16 z[12][11], fd")
+        assertEquals(-4 * 0.75, kfzw2.zAxis[12][11], 1e-9, "KFZW2 16 z[12][11], fc")
     }
 
     /**
@@ -427,7 +427,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 writeNewRpmBreakpoint(RESAMPLES_LISTED, KFZW_RPM_SHARERS)
 
                 assertEquals("Written successfully", pageStatus(), "write status")
-                assertEquals(0x01, s.bytes().u8(KFZWMS_ROW_12_CELL), "KFZWMS z[12][3], resampled from signed bytes")
+                assertEquals(0x02, s.bytes().u8(KFZWMS_ROW_12_CELL), "KFZWMS z[12][3], resampled from signed bytes")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
@@ -460,7 +460,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             writeNewRpmBreakpoint(RESAMPLES_LISTED, KFZW_RPM_SHARERS_WITH_XDF)
 
             assertEquals("Written successfully", pageStatus(), "write status")
-            assertEquals(0x01, s.bytes().u8(KFZWMS_ROW_12_CELL), "KFZWMS z[12][3], resampled from signed bytes")
+            assertEquals(0x02, s.bytes().u8(KFZWMS_ROW_12_CELL), "KFZWMS z[12][3], resampled from signed bytes")
             assertImage(want, s.bytes())
             s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
             waitForIdle()
@@ -485,9 +485,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             assertEquals(4760.0, map.yAxis[12], 1e-9, "$name rpm breakpoint 12")
             assertEquals(0x2C * 0.75, map.zAxis[12][3], 1e-9, "$name z[12][3]")
             assertEquals(0x37 * 0.75, map.zAxis[12][0], 1e-9, "$name z[12][0]")
-            assertEquals(-7 * 0.75, map.zAxis[12][11], 1e-9, "$name z[12][11], f9")
+            assertEquals(-8 * 0.75, map.zAxis[12][11], 1e-9, "$name z[12][11], f8")
         }
-        assertEquals(0.75, parsed("KFZWMS").zAxis[12][3], 1e-9, "KFZWMS z[12][3]: 01 signed, not 81")
+        assertEquals(1.5, parsed("KFZWMS").zAxis[12][3], 1e-9, "KFZWMS z[12][3]: 02 signed, not 82")
         // The load axis is not written: 0d x 0.75 on 0x100ff, read by both.
         assertEquals(9.75, kfzw.xAxis[0], 1e-9, "KFZW first load breakpoint")
         assertEquals(9.75, kfzw16.xAxis[0], 1e-9, "KFZW 16 first load breakpoint")

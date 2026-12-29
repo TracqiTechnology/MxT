@@ -148,8 +148,8 @@ class ThrottleHandoffStoreTest {
 
             val axis = words(draft, X_AXIS, 12)
             assertEquals(STOCK_X.first(), axis.first())
-            // The writer truncates to the stored count.
-            NEW_X.forEachIndexed { i, ratio -> assertEquals((ratio / 0.000061 + 1e-6).toInt(), axis[i], "breakpoint $i") }
+            // The writer stores the nearest count.
+            NEW_X.forEachIndexed { i, ratio -> assertEquals(Math.rint(ratio / 0.000061).toInt(), axis[i], "breakpoint $i") }
 
             val steady = rows(draft, KFVPDKSE)
             val dynamic = rows(draft, KFVPDKSD)
@@ -306,8 +306,8 @@ class ThrottleHandoffStoreTest {
             assertNull(vm.uiState.value.lowestRowNote)
             assertEquals(BinWriteOutcome.Success, vm.write())
 
-            // The XDF reads a cell as 0.003053 % per count: 95 is 31116.9 counts, stored truncated.
-            assertEquals(31116, rows(draft, KFVPDKSE)[5][11])
+            // The XDF reads a cell as 0.003053 % per count: 95 is 31116.9 counts, stored as the nearest.
+            assertEquals(31117, rows(draft, KFVPDKSE)[5][11])
             assertEquals(OPEN, rows(draft, KFVPDKSD)[5][11])
             vm.close()
         }
@@ -337,7 +337,7 @@ class ThrottleHandoffStoreTest {
             assertTrue(!vm.uiState.value.isOutputEdited)
 
             assertEquals(BinWriteOutcome.Success, vm.write())
-            assertEquals(31116, rows(draft, KFVPDKSE)[5][11])
+            assertEquals(31117, rows(draft, KFVPDKSE)[5][11])
             vm.close()
         }
     }
