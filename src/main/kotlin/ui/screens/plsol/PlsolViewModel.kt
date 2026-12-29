@@ -115,6 +115,7 @@ data class PlsolUiState(
     val showProgress: Boolean = false,
     val logDirName: String = "No Directory Selected",
     val logProblem: String? = null,
+    val skippedNote: String? = null,
     val parseDiagnostics: PlsolLogDiagnostics? = null,
     val kfurlEditedByUser: Boolean = false,
     /** What the page would write; null on a family whose limits it does not write. */
@@ -459,6 +460,7 @@ class PlsolViewModel(
                 loggedPointsMbar = emptyList(),
                 loggedWotRpmPoints = emptyList(),
                 logProblem = null,
+                skippedNote = null,
                 parseDiagnostics = null,
                 logDirName = "No Directory Selected",
                 showProgress = false
@@ -481,6 +483,7 @@ class PlsolViewModel(
             it.copy(
                 logDirName = label,
                 logProblem = null,
+                skippedNote = null,
                 hasLogs = false,
                 loggedPoints = emptyList(),
                 loggedPointsMbar = emptyList(),
@@ -638,6 +641,7 @@ class PlsolViewModel(
                         pbrintsSource = nextPbrintsSource,
                         parseDiagnostics = mappedDiagnostics,
                         logProblem = parsed.problem,
+                        skippedNote = if (parsed.problem == null) parsed.skippedNote else null,
                         hasLogs = loadedOk,
                         loggedPoints = if (parsed.problem == null) wotPoints else emptyList(),
                         loggedPointsMbar = if (parsed.problem == null) wotPointsMbar else emptyList(),
@@ -661,6 +665,7 @@ class PlsolViewModel(
                             loggedPointsMbar = emptyList(),
                             loggedWotRpmPoints = emptyList(),
                             logProblem = e.message ?: e::class.simpleName ?: "Failed to read logs",
+                            skippedNote = null,
                             showProgress = false
                         )
                     }
