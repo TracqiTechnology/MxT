@@ -271,7 +271,7 @@ The load row opens on a stretch when Max Load in the file or the highest logged 
 The RPM row follows the highest logged engine speed. Type over any breakpoint or use **Reset** to restore the
 proposal. To keep an axis, enter its current breakpoints. The proposal keeps the old top as a breakpoint and
 preserves the lower breakpoints. Past the old load top each map follows its own slope. Past the old RPM top it
-holds its last value.
+holds its last value. Dashed cells extend past the stored axis without a trim correction.
 
 You can write the axes before recording a log. Every map on a moved axis is resampled, including maps on switches
 outside the picked set and maps in other definitions attached to the car. When you have logs, Fuel Trim bins them on

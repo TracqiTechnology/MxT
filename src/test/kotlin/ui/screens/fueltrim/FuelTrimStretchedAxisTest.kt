@@ -17,6 +17,7 @@ import support.RequiresPrivateTestData
 import support.TestCarFixture
 import domain.model.range.RangeQuantity
 import java.io.File
+import replay.FuelTrimW3
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -58,7 +59,10 @@ class FuelTrimStretchedAxisTest {
                 withTimeout(120_000) { viewModel.uiState.first(condition) }
             } catch (e: Exception) {
                 val state = viewModel.uiState.value
-                throw AssertionError("$what: ${state.baseProblem} ${state.logStatus} ${state.bulkApplyProgress}", e)
+                throw AssertionError(
+                    "$what: refused=${state.baseProblem != null}, analyzed=${state.trimResult != null}, outcome=${state.writeOutcome?.javaClass?.simpleName}",
+                    e,
+                )
             }
         }
     }
@@ -229,6 +233,39 @@ class FuelTrimStretchedAxisTest {
             })
         }
 
+    /**
+     * The trim of the cell at [row], [column] on the new axes, from the log's columns: the mean of fr_w × fra_w over
+     * the samples around it, each weighted by how near it is. Holds only for a cell all of whose samples are closed
+     * loop at stoichiometry and within the outlier tolerance of each other; both are asserted. As the analysis does,
+     * it leaves out a row the engine speed reached faster than 1000 rpm/s; this log writes milliseconds under Time(s).
+     */
+    private fun trimAt(log: File, rpm: List<Double>, load: List<Double>, row: Int, column: Int): Double {
+        val lines = log.readLines()
+        val header = lines[1].split(",")
+        fun column(signal: String) = header.indexOfFirst { "($signal)" in it }
+        val (nmot, rl) = column("nmot_w") to column("rl_w")
+        val (fr, fra, lambda) = Triple(column("frm_w"), column("fra_w"), column("lamsbg_w"))
+        val time = header.indexOf("Time(s)")
+        val rows = lines.drop(2).map { it.split(",") }.filter { it.size > maxOf(time, nmot, rl, fr, fra, lambda) }
+        val samples = rows.indices.mapNotNull { i ->
+            val values = rows[i]
+            if (i > 0) {
+                val seconds = (values[time].toDouble() - rows[i - 1][time].toDouble()) / 1000
+                val moved = abs(values[nmot].toDouble() - rows[i - 1][nmot].toDouble())
+                if (seconds > 0 && moved / seconds > 1000) return@mapNotNull null
+            }
+            val w = weightAt(rpm, values[nmot].toDouble(), row) * weightAt(load, values[rl].toDouble(), column)
+            if (w <= 1e-9) return@mapNotNull null
+            assertTrue(abs(values[lambda].toDouble() - 1.0) < 0.02, "a sample of the cell is not at stoichiometry")
+            w to (values[fr].toDouble() * values[fra].toDouble() - 1) * 100
+        }
+        assertTrue(samples.sumOf { it.first } >= 3.0, "the cell has samples enough")
+        val mean = samples.sumOf { it.first * it.second } / samples.sumOf { it.first }
+        assertTrue(samples.all { abs(it.second - mean) < 4.0 }, "no sample is an outlier")
+        assertTrue(abs(mean) > 3.0, "the cell is past the threshold")
+        return mean
+    }
+
     /** The logged revision's [table] at the new breakpoint, rounded as Range stores it, in counts. */
     private fun Car.carried(table: TableDefinition, after: ByteArray, row: Int, column: Int): Int {
         val (r, v) = place(axis(stock, table.yAxis!!), axis(after, table.yAxis!!)[row])
@@ -260,7 +297,7 @@ class FuelTrimStretchedAxisTest {
             correctionLog = correctionLog(log.parentFile, points)
 
             val done = applyToEveryTable()
-            assertTrue(done.startsWith("✓ Applied corrections to "), done)
+            assertTrue(done.startsWith("✓ Applied corrections to "), "the trim batch must write successfully")
             val corrected = draft.readBytes()
             finished?.let {
                 assertTrue(draft != it, "the correction opened a new draft")
@@ -319,6 +356,32 @@ class FuelTrimStretchedAxisTest {
         "404L", "MED17_1_62_8S0907404L__0001_STOCK.bin", "404L_normal.xdf",
         "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json",
     )
+
+    @Test
+    fun `a real log gives different corrections on two stretched load breakpoints`() = onCar(
+        "404E", "MED17_1_62_STOCK.bin", "404E_normal.xdf", "/profiles/MED17_162_RS3_TTRS_2_5T_DAZA.mxtprofile.json",
+    ) {
+        correctionLog = FuelTrimW3.fixedGridLog(log)
+        stretchAfterReadingTheLogs()
+        val stretched = draft.readBytes()
+        val table = viewModel.uiState.value.rkwPair!!.first
+        val load = axis(stretched, table.xAxis!!)
+        val rpm = axis(stretched, table.yAxis!!)
+        val cells = listOf(7 to 7, 10 to 8)
+        val trim = cells.map { (row, column) ->
+            assertTrue(load[column] !in axis(stock, table.xAxis!!), "the cell uses a moved breakpoint")
+            trimAt(correctionLog, rpm, load, row, column)
+        }
+        assertTrue(abs(trim[0] - trim[1]) > 0.5, "the two cells receive different corrections")
+        assertTrue(applyToEveryTable().startsWith("✓ Applied corrections to "))
+        val corrected = draft.readBytes()
+        for ((index, cell) in cells.withIndex()) {
+            val (row, column) = cell
+            val expected = carried(table, corrected, row, column) * (1 + trim[index] / 100)
+            val actual = raw(corrected, table.zAxis, row * table.zAxis.columnCount + column)
+            assertEquals(expected, actual.toDouble(), 1.0, "corrected stored word at ($row, $column)")
+        }
+    }
 
     @Test
     fun `a sample between the old and the new top reaches a column past the old top`() = onCar(

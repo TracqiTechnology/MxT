@@ -2,6 +2,8 @@ package replay
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -18,6 +20,7 @@ import org.junit.jupiter.api.Tag
 import replay.ComposeInteractions.editCell
 import support.RequiresPrivateTestData
 import support.runReplayUiTest
+import ui.components.MapCellDashedKey
 import ui.screens.fueltrim.FuelTrimScreen
 import kotlin.math.abs
 import kotlin.test.Test
@@ -47,6 +50,9 @@ class FuelTrimAxesReplayTest {
             val maxLoad = torque.otherAxis(stock).values(stock).flatten().last() /
                 torque.z.values(stock).flatten().max() * 100
             val loadAxes = trim.map { it.x!! }.distinctBy { it.address }
+            val typedRow = loadAxes.first().values(stock).flatten()
+            val sharedStorages = loadAxes.filter { it.values(stock).flatten() == typedRow }
+            assertTrue(sharedStorages.size > 1, "several physical axes open on the same editable row")
             assertTrue(loadAxes.all { it.values(stock).flatten().last() < maxLoad })
             val car = requireNotNull(session.fixture.openCar)
             val (scope, _) = MxTKoin.openCarScope(session.fixture.koin, CarContext.forCar(car))
@@ -63,11 +69,19 @@ class FuelTrimAxesReplayTest {
             runReplayUiTest(size = Size(1440f, 1300f), testTimeout = 10.minutes) {
                 setContent { session.fixture.ProvideKoin { FuelTrimScreen() } }
                 awaitFuelTrimWrite()
+                val lastColumn = loadAxes.first().cols - 1
+                val extrapolated = onNodeWithTag("fuel-trim-grid-cell-0-$lastColumn")
+                val dashed = SemanticsMatcher.expectValue(MapCellDashedKey, true)
+                extrapolated.assert(dashed)
+                showView("change")
+                extrapolated.assert(dashed)
+                showView("parent")
+                extrapolated.assert(SemanticsMatcher.keyNotDefined(MapCellDashedKey))
+                showView("draft")
                 pickFuelTrimSwitches(setOf(2, 5))
                 // Raise the last breakpoint on the first displayed row above the automatic proposal.
-                val last = loadAxes.first().cols - 1
                 val top = maxLoad + 5.0
-                val cell = "fuel-trim-axis-load-cell-0-$last"
+                val cell = "fuel-trim-axis-load-cell-0-$lastColumn"
                 onNodeWithTag(cell).performScrollTo()
                 editCell(cell, top.toString())
                 awaitFuelTrimWrite()
@@ -86,7 +100,10 @@ class FuelTrimAxesReplayTest {
                 assertTrue(prior.last() in next)
                 assertTrue(next.last() + 1e-9 >= maxLoad)
             }
-            assertTrue(loadAxes.any { abs(it.values(after).flatten().last() - (maxLoad + 5.0)) <= it.oneCount(stock) })
+            for (axis in sharedStorages) {
+                assertEquals(maxLoad + 5.0, axis.values(after).flatten().last(), axis.oneCount(stock),
+                    "the typed top reaches the axis at 0x${axis.address?.toString(16)}")
+            }
             for (table in trim) {
                 val prior = table.x!!.values(stock).flatten()
                 val next = table.x.values(after).flatten()

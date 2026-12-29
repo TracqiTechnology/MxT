@@ -102,6 +102,7 @@ data class FuelTrimUiState(
     val allSwitches: Boolean = true,
     val axisRows: List<FuelTrimAxisRow> = emptyList(),
     val axisProblem: String? = null,
+    val plannedLoadTop: Double? = null,
     val writeNotes: List<String> = emptyList(),
     val constantNote: String? = null,
     val writeNames: List<String> = emptyList(),
@@ -558,12 +559,19 @@ class FuelTrimViewModel(
                     rpm = it.parent.yAxis, load = it.parent.xAxis,
                     parent = it.parent.zAxis, proposed = it.proposed, current = it.current.zAxis,
                     samples = it.diagnostics?.diagnostics,
+                    storedRpmTop = it.current.yAxis.lastOrNull(),
+                    storedLoadTop = it.current.xAxis.lastOrNull(),
+                    kept = state.keptCells,
                 )
             }
             val diag = shown?.diagnostics
             val ref = shown?.let { it.table to it.current }
                 ?: configured?.takeIf { pair -> plan.available.any { it.tableDefinition == pair.first } }
                 ?: plan.available.firstOrNull()?.let { it.tableDefinition to it.map }
+            val loadTop = ref?.let { (definition, stored) ->
+                axes.writes.firstOrNull { it.first.zAxis.address == definition.zAxis.address }?.second
+                    ?.xAxis?.lastOrNull() ?: stored.xAxis.lastOrNull()
+            }
             val progress = analysisStatusPrefix?.let { prefix ->
                 diag?.let { FuelTrimUiMapper.analysisStatus(prefix, it, state.settings) } ?: prefix
             } ?: state.logStatus
@@ -585,7 +593,8 @@ class FuelTrimViewModel(
                 changedCellCount = shown?.changedCells, canWrite = canWrite, hasChangeToWrite = plan.writes.isNotEmpty(),
                 availableRkwTables = plan.available, selectedTables = plan.selected.map { it.tableDefinition.tableName }.toSet(),
                 switches = plan.pickerSwitches, selectedSwitches = selection.pickerSwitches(plan.pickerSwitches), allSwitches = selection.all,
-                axisRows = axes.rows, axisProblem = axes.problem, writeNotes = plan.notes, constantNote = plan.constantNote,
+                axisRows = axes.rows, axisProblem = axes.problem, plannedLoadTop = loadTop,
+                writeNotes = plan.notes, constantNote = plan.constantNote,
                 writeTableCount = plan.writes.size, writeNames = plan.writes.map { it.first.tableName },
                 mapSwitchDetection = state.loadedLogData?.let(FuelTrimAnalyzer::detectActiveMapSwitchDetailed),
             )

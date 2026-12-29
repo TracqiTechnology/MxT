@@ -242,7 +242,13 @@ fun ComposeUiTest.awaitTag(tag: String, timeoutMs: Long, done: (String) -> Boole
     try {
         waitUntil(timeoutMillis = timeoutMs) { textOfTag(tag)?.let(done) == true }
     } catch (e: Throwable) {
-        throw AssertionError("Timed out waiting on '$tag', which shows: ${textOfTag(tag)}", e)
+        val shown = textOfTag(tag)
+        val description = when (tag) {
+            "fuel-trim-base-refused", "fuel-trim-bulk-status", "fuel-trim-write-note" ->
+                if (shown == null) "the control is absent" else "the control has unexpected text"
+            else -> "the control shows $shown"
+        }
+        throw AssertionError("Timed out waiting on '$tag', $description", e)
     }
 }
 

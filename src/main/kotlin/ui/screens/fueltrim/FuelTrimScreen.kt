@@ -293,10 +293,10 @@ fun FuelTrimScreen(
     }
 }
 
-/** The file's fuel trim load axis ends below what the logs reached. */
+/** The load axis this proposal leaves in the file ends below what the logs reached. */
 private val FuelTrimUiState.loadAxisTheLogsRunPast: Double?
     get() {
-        val top = rkwPair?.second?.xAxis?.lastOrNull() ?: return null
+        val top = plannedLoadTop ?: return null
         val logged = loadedLogData?.get(Med17LogFileContract.Header.ENGINE_LOAD_HEADER).orEmpty()
         return top.takeIf { logged.any { it > top } }
     }
