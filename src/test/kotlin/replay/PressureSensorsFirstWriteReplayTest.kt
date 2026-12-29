@@ -3,7 +3,6 @@ package replay
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -30,11 +29,11 @@ import kotlin.test.assertTrue
 @RequiresPrivateTestData
 class PressureSensorsFirstWriteReplayTest : ReplayTestBase() {
     @Test
-    fun `the first pressure sensor write keeps the selected range and its success after reread`() = withStockSensors { open ->
+    fun `the first pressure sensor write keeps its success after the reread`() = withStockSensors { open ->
         val gateway = open.fixture.binWriter
         val commits = gateway.commitCount.value
         val original = open.stock.readBytes()
-        askForFourBar(open)
+        askForNewSensors(open)
         val prepared = firstWriteCopy(open.car.dir)
         assertNull(open.fixture.drafts.draftOf(open.car))
         assertTrue(prepared.isFile, "The Write Band prepares the copy before the question")
@@ -50,7 +49,7 @@ class PressureSensorsFirstWriteReplayTest : ReplayTestBase() {
         waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
             onAllNodes(hasText("Written successfully"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("pressure-sensors-4-bar").assertIsSelected()
+        onNodeWithTag("pressure-sensors-reset-manifold").assertDoesNotExist()
         val draft = assertNotNull(open.fixture.drafts.draftOf(open.car))
         assertEquals(1, draft.number)
         assertEquals(0, draft.parent)
@@ -64,7 +63,7 @@ class PressureSensorsFirstWriteReplayTest : ReplayTestBase() {
         val gateway = open.fixture.binWriter
         val commits = gateway.commitCount.value
         val original = open.stock.readBytes()
-        askForFourBar(open)
+        askForNewSensors(open)
         val competing = open.fixture.openDraft()
         val before = competing.binFile.readBytes()
         onNodeWithTag("write-confirm-yes").performClick()
@@ -81,18 +80,18 @@ class PressureSensorsFirstWriteReplayTest : ReplayTestBase() {
         assertContentEquals(original, open.picked.readBytes())
     }
 
-    private fun SkikoComposeUiTest.askForFourBar(open: StockSensors) {
+    private fun SkikoComposeUiTest.askForNewSensors(open: StockSensors) {
         waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
             onAllNodes(hasText("Before the throttle")).fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("pressure-sensors-4-bar").performClick()
-        val action = hasText("Write ${open.words.size} values to Rev. 1") and hasClickAction()
+        typeSensors(open.edits)
+        val action = hasText("Write 8 values to Rev. 1") and hasClickAction()
         waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
             onAllNodes(action and isEnabled()).fetchSemanticsNodes().size == 1
         }
         onNode(action).performClick()
         waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-            onAllNodes(hasText("Write ${open.words.size} values to Rev. 1?")).fetchSemanticsNodes().isNotEmpty()
+            onAllNodes(hasText("Write 8 values to Rev. 1?")).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -105,7 +104,7 @@ class PressureSensorsFirstWriteReplayTest : ReplayTestBase() {
             val stock = assertNotNull(opened.r0Bin)
             fixture.awaitCalibrationState { it.mapSource == stock && it.tables.isNotEmpty() }
             val car = DraftCar(opened.car.id, fixture.store.carDir(opened.car.id))
-            val open = StockSensors(fixture, car, bin, stock, expectedSensorWords(RawXdf(xdf), analog = false))
+            val open = StockSensors(fixture, car, bin, stock, sensorEdits(RawXdf(xdf), stock.readBytes(), analog = false))
             runReplayUiTest(size = Size(1440f, 940f)) {
                 showCarApp(FakeFileChooser(), NavigationState(), fixture = fixture)
                 openStep(CalibrationStepId.PRESSURE_SENSORS)
@@ -119,6 +118,8 @@ class PressureSensorsFirstWriteReplayTest : ReplayTestBase() {
         val car: DraftCar,
         val picked: File,
         val stock: File,
-        val words: List<Pair<RawXdf.Table, Long>>,
-    )
+        val edits: List<SensorEdit>,
+    ) {
+        val words = edits.flatMap { it.words }
+    }
 }
