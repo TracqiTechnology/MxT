@@ -879,19 +879,24 @@ class AppProjectController(
                 existingKfzwSwitch = current.setup.kfzwSwitchMaps,
             )
             val existingSettings = current.setup.settings
-            val normalizedSettings = ProfileCatalog.normalizeSettingsFromProfile(profile, existingSettings).let { normalized ->
-                if (current.family == EcuPlatform.MED17 && existingSettings != null &&
-                    (!recordProfileName || resolvedSource == Car.BUNDLED_PROFILE)
-                ) {
-                    normalized.withGasolineDensitiesFrom(existingSettings)
-                } else {
-                    normalized
-                }
-            }
             // ME7's default displacement and cylinder count are not an engine the profile brings.
             val defaults = PrimaryFuelingConfig()
             val bringsEngine = profile.primaryFueling.displacement != defaults.displacement ||
                 profile.primaryFueling.numCylinders != defaults.numCylinders
+            val normalizedSettings = ProfileCatalog.normalizeSettingsFromProfile(profile, existingSettings).let { normalized ->
+                if (current.family != EcuPlatform.MED17 || existingSettings == null) return@let normalized
+                val dense = if (!recordProfileName || resolvedSource == Car.BUNDLED_PROFILE) {
+                    normalized.withGasolineDensitiesFrom(existingSettings)
+                } else {
+                    normalized
+                }
+                if (bringsEngine) dense else dense.copy(
+                    primaryFueling = dense.primaryFueling.copy(
+                        displacement = existingSettings.primaryFueling.displacement,
+                        numCylinders = existingSettings.primaryFueling.numCylinders,
+                    ),
+                )
+            }
             val nextHardware = if (bringsEngine) {
                 current.setup.hardware.copy(displacementUnset = false, cylindersUnset = false)
             } else {

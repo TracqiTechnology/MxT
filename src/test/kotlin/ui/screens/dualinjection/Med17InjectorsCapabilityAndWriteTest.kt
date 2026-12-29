@@ -15,6 +15,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import data.model.EcuPlatform
+import data.profile.ConfigurationProfile
+import data.profile.DualInjectionConfig
+import data.profile.PrimaryFuelingConfig
 import data.parser.xdf.TableDefinition
 import data.project.Car
 import data.project.CarContext
@@ -537,6 +540,17 @@ class Med17InjectorsCapabilityAndWriteTest {
                 profileName = Car.NO_PROFILE,
                 partNumber = null,
             )
+            // 1077 cc/min and 0.7135 g/cc are the fuel side of the hand values below; the engine stays untouched
+            controller.updateCarSetup(source.id) {
+                it.copy(
+                    settings = ConfigurationProfile(
+                        name = "Saved without engine",
+                        ecuPlatform = EcuPlatform.MED17.name,
+                        primaryFueling = PrimaryFuelingConfig(e0Density = 0.7135, gasolineGramsPerCcm = 0.7135),
+                        dualInjection = DualInjectionConfig(directInjectorFlowRateCcMin = 1077.0),
+                    ),
+                )
+            }
             val saved = controller.exportCarProfile(source.id, "Saved without engine", emptyList())
             controller.applyProfile(saved, tables.map { it.first })
             waitForIdle()
@@ -549,6 +563,39 @@ class Med17InjectorsCapabilityAndWriteTest {
             assertEquals("", onNodeWithTag("med17-cylinders").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             onNode(hasText("Write KRKATE × 2 to Rev. 1") and hasClickAction()).assertIsNotEnabled()
             assertEquals(0, binWriter.writtenBatches.size)
+
+            fun text(tag: String) = onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+            fun hardware() = store.cars.value.first { it.id == car.id }.setup.hardware
+            fun engine() = store.cars.value.first { it.id == car.id }.setup.settings!!.primaryFueling
+
+            // Only the displacement typed: it stays, the count stays blank
+            onNodeWithTag("med17-displacement").performTextReplacement("2.48")
+            waitForIdle()
+            controller.applyProfile(saved, tables.map { it.first })
+            waitForIdle()
+            assertEquals("2.48", text("med17-displacement"))
+            assertEquals("", text("med17-cylinders"))
+            assertEquals(2.48, engine().displacement)
+            assertFalse(hardware().displacementUnset)
+            assertTrue(hardware().cylindersUnset)
+            onNode(hasText("Write KRKATE × 2 to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+
+            // 1.2929 x 0.496 / (100 x 1.6667e-5 x AFR x 1077 x density), at 14.7 / 0.7135 and 9.0 / 0.789
+            onNodeWithTag("med17-cylinders").performTextReplacement("5")
+            waitForIdle()
+            onNode(hasText("Write KRKATE × 2 to Rev. 1") and hasClickAction()).performClick()
+            waitForIdle()
+            val written = binWriter.writtenBatches.single().second
+            assertEquals(0.034061, written[0].second.zAxis[0][0], 1e-5)
+            assertEquals(0.050310, written[1].second.zAxis[0][0], 1e-5)
+
+            // Both typed: both stay
+            controller.applyProfile(saved, tables.map { it.first })
+            waitForIdle()
+            assertEquals("2.48", text("med17-displacement"))
+            assertEquals("5", text("med17-cylinders"))
+            assertEquals(2.48, engine().displacement)
+            assertEquals(5, engine().numCylinders)
 
             vm.close()
             scope.close()
