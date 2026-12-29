@@ -186,6 +186,14 @@ class SimulatorCoverageReplayTest : ReplayTestBase() {
     }
 
     @Test
+    fun `the exhaust temperature the car logged is not listed as estimated`() = openSimulate {
+        openListByKeyboard()
+        // log_typical_20200922_105012.csv has tabgm_w.
+        assertTrue(!shows("sim-coverage-row-exhaust temperature"))
+        assertTrue(shows("sim-coverage-row-KFLBTS"))
+    }
+
+    @Test
     fun `a CSV-only car opens Simulate and a map its CSV holds back says why`() = openSimulate(csvOnly = true) {
         openListByKeyboard()
         val row = textsOf("sim-coverage-row-KFZWWLNM")

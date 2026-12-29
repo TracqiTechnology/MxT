@@ -31,6 +31,9 @@ interface SimulatedEcu {
     /** How often the boost controller runs. */
     val boostControllerCycleMs: Double
 
+    /** False for a family that injects directly only: no injection time is modelled for it. */
+    val injectsOnPort: Boolean get() = true
+
     /** Every map, constant and logged signal this family's simulated functions read. */
     fun inputs(): List<SimulatorInput>
 

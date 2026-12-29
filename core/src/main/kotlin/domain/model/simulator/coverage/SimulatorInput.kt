@@ -92,6 +92,8 @@ enum class SimulatorInput(
     KFKHFM("KFKHFM", FUEL, presentIn = { it.kfkhfm != null }),
     RKW("RKW", FUEL, presentIn = { it.rkw != null || it.rkwTables.isNotEmpty() }),
     PFI_SPLIT("PFI_SPLIT_WARM", FUEL, presentIn = { it.pfiSplitWarm != null }),
+    // Listed only by the families that inject directly: port injection time is modelled, direct is not.
+    INJECTION_TIME("injection time", setOf(SimulatedFigure.INJECTION), absentNote = "not modelled"),
     LAMFA("LAMFA", setOf(LAMBDA), absentNote = "logged lambda", presentIn = { it.lamfa != null }),
     KFLBTS("KFLBTS", setOf(LAMBDA), absentNote = "logged lambda", presentIn = { it.kflbts != null }),
     TABGBTS("TABGBTS", setOf(LAMBDA), absentNote = "taken from load", presentIn = { it.tabgbts != null }),

@@ -13,6 +13,9 @@ import domain.model.simulator.coverage.LoggedInputs
 import domain.model.simulator.coverage.SimulatedEcu
 import domain.model.simulator.coverage.SimulatorCoverage
 import domain.model.simulator.coverage.SimulatorDefaults
+import domain.model.simulator.fuel.Injection
+import domain.model.simulator.fuel.MafSensor
+import domain.model.simulator.fuel.PortInjection
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -79,7 +82,16 @@ data class SimulatedStep(
     /** Boost has been over the request by more than KFDLULS for TULV1: the overboost cut would act. */
     val overboostCut: Boolean = false,
     /** The knock retard the car's pulls lead to expect at [timingDeg], which torque is short of; 0 where too few went near. */
-    val expectedKnockRetardDeg: Double = 0.0
+    val expectedKnockRetardDeg: Double = 0.0,
+    /** The port injector's effective time (ms) before FKKVS and dead time; NaN where not modelled. */
+    val effectiveInjectionMs: Double = Double.NaN,
+    /** The port injector's drive time (ms) and its share of the cycle (%); NaN where not modelled. */
+    val injectionTimeMs: Double = Double.NaN,
+    val injectorDutyPct: Double = Double.NaN,
+    /** The MAF sensor's voltage; NaN without MLHFM. */
+    val mafVoltage: Double = Double.NaN,
+    /** The air is at or past the top of MLHFM. */
+    val mafAtCeiling: Boolean = false
 )
 
 /** High-level KPI metrics summarizing a simulated pull. */
@@ -106,7 +118,11 @@ data class PullMetrics(
     /** Engine speeds, lowest and highest, between which the throttle closes on boost over the request; null when it never does. */
     val throttleClosesRpm: Pair<Double, Double>? = null,
     /** Engine speed at which the overboost cut would first act; null when it never does or the BIN's KFDLULS is not read. */
-    val overboostCutRpm: Double? = null
+    val overboostCutRpm: Double? = null,
+    /** The highest injector duty (%) of the pull, over 100 where the injectors run out; null where not modelled. */
+    val peakInjectorDutyPct: Double? = null,
+    /** The air reached the top of MLHFM. */
+    val mafAtCeiling: Boolean = false
 )
 
 /** Complete output of a closed-loop WOT pull simulation for a single BIN. */
@@ -123,6 +139,11 @@ data class PullSimulationResult(
      */
     fun toMe7LogMap(): Map<Me7LogFileContract.Header, List<Double>> {
         val baro = conditions.baroMbar
+        // Only a channel the run modelled on every step: the pipelines that read these maps take no blanks.
+        val modelled = listOf(
+            Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER to steps.map { it.injectionTimeMs },
+            Me7LogFileContract.Header.MAF_VOLTAGE_HEADER to steps.map { it.mafVoltage }
+        ).filter { (_, values) -> values.all { it.isFinite() } }
         return mapOf(
             Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to steps.map { it.timeSec },
             Me7LogFileContract.Header.RPM_COLUMN_HEADER to steps.map { it.rpm },
@@ -142,7 +163,7 @@ data class PullSimulationResult(
             Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER to steps.map { it.targetLambda },
             Me7LogFileContract.Header.WIDE_BAND_O2_HEADER to steps.map { it.predictedLambda },
             Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER to steps.map { it.airflowKgH / 3.6 }
-        )
+        ) + modelled
     }
 
     /**
@@ -150,6 +171,9 @@ data class PullSimulationResult(
      */
     fun toMed17LogMap(): Map<Med17LogFileContract.Header, List<Double>> {
         val baro = conditions.baroMbar
+        val port = steps.map { it.injectionTimeMs }
+        val modelled = if (port.all { it.isFinite() }) mapOf(Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_PORT_HEADER to port)
+        else emptyMap()
         return mapOf(
             Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to steps.map { it.timeSec },
             Med17LogFileContract.Header.RPM_COLUMN_HEADER to steps.map { it.rpm },
@@ -170,7 +194,7 @@ data class PullSimulationResult(
             Med17LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER to steps.map { 1.0 },
             Med17LogFileContract.Header.REQUESTED_LAMBDA_HEADER to steps.map { it.targetLambda },
             Med17LogFileContract.Header.WIDE_BAND_O2_HEADER to steps.map { it.predictedLambda }
-        )
+        ) + modelled
     }
 }
 
@@ -569,6 +593,11 @@ object ClosedLoopEngineSimulator {
             predictedLambda = (targetLam * totalFuelErrorFactor).coerceIn(0.55, 1.35)
         }
 
+        // ── Injection and MAF ──────────────────────────────────────────
+        // The ECU meters fuel for the load it measures: the true load, read through its own MLHFM and KFKHFM.
+        val kfkhfm = (calibration.kfkhfmAt(rpm, rlTrue) ?: 1.0) / (referenceBase.kfkhfmAt(rpm, rlTrue) ?: 1.0)
+        val injection = injectionAt(plant, calibration, rpm, rlTrue * mlhfmRatio * kfkhfm, targetLam, baseTrim)
+
         // ── Overboost cut (KFDLULS for TULV1): marked, not reacted to ──
         val cutAbove = calibration.kfdlulsAt(rpm, plsol)
         control.overboostSec = if (cutAbove != null && -lde > cutAbove) {
@@ -645,10 +674,40 @@ object ClosedLoopEngineSimulator {
             dominantError = dominant,
             throttleCloses = breathed < pvdksIn,
             overboostCut = overboostCut,
-            expectedKnockRetardDeg = retard
+            expectedKnockRetardDeg = retard,
+            effectiveInjectionMs = injection.effectiveMs,
+            injectionTimeMs = injection.timeMs,
+            injectorDutyPct = injection.dutyPct,
+            mafVoltage = MafSensor.voltage(referenceBase, rpm, rlTrue, airflowKgH),
+            mafAtCeiling = MafSensor.atCeiling(referenceBase, rpm, rlTrue, airflowKgH)
         )
 
         return StepTransition(step, nextPvdks)
+    }
+
+    /** The port injector's figures; a family that injects only directly has none. */
+    private fun injectionAt(
+        plant: EnginePlantModel,
+        calibration: EcuCalibrationSnapshot,
+        rpm: Double,
+        loadPct: Double,
+        targetLambda: Double,
+        trimFactor: Double
+    ): Injection {
+        if (!simulatedEcu(calibration).injectsOnPort) return Injection()
+        val dual = ecu.registry.EcuModules.forPlatform(calibration.platform).workflow.capabilities.hasDualInjection
+        return PortInjection.at(
+            calibration = calibration,
+            krkteMsPerPct = if (dual) calibration.krktePfi else calibration.effectiveKrkte,
+            rpm = rpm,
+            loadPct = loadPct,
+            targetLambda = targetLambda,
+            trimFactor = trimFactor,
+            batteryVolts = plant.fueling.refBatteryVolts,
+            share = if (dual) plant.fueling.pfiShareAt(rpm, loadPct, calibration) else 1.0,
+            // The dual-injection port has its own FKKVSPFI, which is not read.
+            useFkkvs = !dual
+        )
     }
 
     // ── Metrics & Takeaways ──────────────────────────────────────────────
@@ -722,7 +781,9 @@ object ClosedLoopEngineSimulator {
             torqueCappedSteps = tqCapped,
             dominantBottleneck = bottleneck,
             throttleClosesRpm = if (closing.size >= THROTTLE_CLOSES_MIN_STEPS) closing.first().rpm to closing.last().rpm else null,
-            overboostCutRpm = steps.firstOrNull { it.overboostCut }?.rpm
+            overboostCutRpm = steps.firstOrNull { it.overboostCut }?.rpm,
+            peakInjectorDutyPct = steps.map { it.injectorDutyPct }.filter { it.isFinite() }.maxOrNull(),
+            mafAtCeiling = steps.any { it.mafAtCeiling }
         )
     }
 
