@@ -42,6 +42,8 @@ class TorqueTimingStepProbeTest {
                 val original = draft.readBytes()
                 vm.requestWrite()
                 assertNull(vm.uiState.value.pendingWrite, "an empty hardware range and legacy 2550 setting leave the file unchanged")
+                val fileBoost = vm.uiState.value.kfmiopState.desiredMaxBoostPressure
+                assertEquals("2012", fileBoost)
                 assertNotEquals(StepStatus.READY, flow.state.await { it.settled }.status(TORQUE_TIMING))
                 assertContentEquals(original, draft.readBytes())
 
@@ -54,6 +56,12 @@ class TorqueTimingStepProbeTest {
                 val pending = flow.state.await { it.settled && it.status(TORQUE_TIMING) == StepStatus.READY }
                 assertEquals(StepStatus.READY, pending.status(MAP_SENSOR))
                 val offered = vm.uiState.await { it.batchSummary.canWrite }
+                assertEquals(fileBoost, offered.kfmiopState.desiredMaxBoostPressure)
+                // rl(3000 mbar) = (3048 - 71.175) * 0.096925 = 288.529%. The stock 191.25% load axis stays.
+                val baseTorque = iop.z.values(original)
+                val oldFullTorqueLoad = iop.otherAxis(original).values(original).flatten().last() * 100 / baseTorque.flatten().max()
+                val proposed = assertNotNull(offered.kfmiopState.writableKfmiop)
+                assertEquals(baseTorque[5][5] * oldFullTorqueLoad / 288.529, proposed.zAxis[5][5], iop.z.oneCount(original))
                 assertTrue(offered.batchSummary.labels.containsAll(listOf("KFMIOP", "KFMIRL", "MDNORM", "KFMDS", "KFMI_UM")), offered.batchSummary.labels.toString())
                 assertNotNull(offered.kfmiUmPreview)
 
@@ -71,13 +79,16 @@ class TorqueTimingStepProbeTest {
                 vm.requestWrite()
                 val question = assertNotNull(vm.uiState.value.pendingWrite)
                 val writtenNames = question.plan.buildBatch().map { it.first.tableName }.toSet()
-                assertTrue(writtenNames.containsAll(setOf("KFMIOP", "KFMDS", "MDNORM", "KFMI_UM", "KFZWOP", "KFZWOP2")), writtenNames.toString())
+                assertTrue(writtenNames.containsAll(setOf("KFMIOP", "KFMIRL", "KFMDS", "MDNORM", "KFMI_UM")), writtenNames.toString())
                 assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
                 fixture.awaitCalibrationState { it.readCommit > beforeTorque && !it.isRereadPending && !it.isReading }
                 val written = draft.readBytes()
                 assertChangedOnly(sensorWritten, written, writtenNames)
-                assertNotEquals(iop.otherAxis(original).values(original), iop.otherAxis(written).values(written))
-                assertEquals(iop.otherAxis(written).values(written).flatten().last(), monitor.otherAxis(written).values(written).flatten().last(), 0.1)
+                for (table in listOf(iop, monitor)) {
+                    val loadAxis = assertNotNull(table.otherAxis(original).bytes)
+                    assertContentEquals(original.sliceArray(loadAxis), written.sliceArray(loadAxis), table.name)
+                }
+                monitor.assertFollows(iop, sensorWritten, written, "torque scale write")
                 flow.state.await { it.settled && it.status(TORQUE_TIMING) != StepStatus.READY }
                 assertFalse(vm.uiState.value.batchSummary.canWrite)
             }
@@ -88,6 +99,31 @@ class TorqueTimingStepProbeTest {
                 assertFalse(vm.uiState.value.batchSummary.canWrite)
             }
         }
+
+    @Test
+    fun `the smaller of the ME7 sensor and boost requests sets the written load limit`(@TempDir tmp: File) {
+        data class Case(val sensor: String, val boost: String?, val storedLoad: Double, val shownBoost: String)
+        // rl = (p * 1.016 - 71.175) * 0.096925. With the stock boost target, 1800 mbar is the limit.
+        // With a 4000 mbar sensor and 3000 mbar boost, the boost request is the limit.
+        val cases = listOf(Case("1800", null, 170.358, "2012"), Case("4000", "3000", 288.529, "3000"))
+        for (case in cases) withCar(File(tmp, case.sensor).apply { mkdirs() }) { fixture, draft ->
+            withPage(fixture) { _, flow, vm, sensor ->
+                val before = draft.readBytes()
+                sensor.updateRange(case.sensor)
+                case.boost?.let(vm::updateDesiredMaxBoostPressure)
+                flow.state.await { it.settled && it.status(TORQUE_TIMING) == StepStatus.READY }
+                val offered = vm.uiState.await { it.batchSummary.canWrite }
+                assertEquals(case.shownBoost, offered.kfmiopState.desiredMaxBoostPressure)
+                val axis = iop.otherAxis(before)
+                assertEquals(case.storedLoad, assertNotNull(offered.kfmiopState.writableKfmiop).xAxis.last(), axis.oneCount(before))
+                vm.requestWrite()
+                assertEquals(BinWriteOutcome.Success, vm.confirmWrite(), vm.uiState.value.batchSummary.refusal)
+                val written = draft.readBytes()
+                assertEquals(case.storedLoad, axis.values(written).flatten().last(), axis.oneCount(before))
+                assertEquals(case.storedLoad, monitor.otherAxis(written).values(written).flatten().last(), 0.1)
+            }
+        }
+    }
 
     @Test
     fun `hand editing the peak torque cell pins the file sensor scale across reopening`(@TempDir tmp: File) =
