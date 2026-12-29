@@ -1,6 +1,7 @@
 package domain.port
 
 import data.project.CarHardware
+import domain.model.logplotter.VehicleDynoProfile
 import domain.model.fueltrim.FuelTrimSettings
 import kotlinx.coroutines.flow.StateFlow
 
@@ -148,6 +149,11 @@ interface CarSettingsRepository {
 
     /** Throws, changing nothing, when there is no car or the save fails. */
     fun recordMlhfmHousing(curveKey: String, diameterMm: Double)
+
+    /** The Virtual Dyno settings in force for the car, saved or preset; null without a car. */
+    val dynoProfile: StateFlow<VehicleDynoProfile?>
+    /** Saves [profile] with the car. Throws, changing nothing, when it is not usable or cannot be saved. */
+    fun saveDynoProfile(profile: VehicleDynoProfile)
 
     val profileVersion: StateFlow<Int>
     /** ME7 5120-hack mode of the BIN that is open. Each revision has its own. */
