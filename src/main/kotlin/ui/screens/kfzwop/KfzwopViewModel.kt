@@ -34,6 +34,7 @@ import ui.screens.kfmiop.KfmiopAxisConvention
 import ui.screens.kfzw.KfzwUiMapper
 import ui.screens.kfzw.loadAxisLeftOut
 import ui.screens.kfzw.SwitchedTiming
+import ui.screens.kfzw.withStoredZ
 import ui.screens.kfzw.timingMapsWritten
 import java.io.Closeable
 import kotlin.math.abs
@@ -380,7 +381,11 @@ class KfzwopViewModel(
             if (state.showSwitched && switched != null) {
                 state.copy(switched = switched.withCells(typed), writeOutcome = null)
             } else {
-                val nextEdits = state.calculated?.let { CellEdits.between(it, typed) }
+                val nextEdits = state.calculated?.let { calc ->
+                    val current = calc.with(state.edits)
+                    val shown = state.outputKfzwop ?: current
+                    CellEdits.betweenDisplayed(calc, current, shown, typed)
+                }
                 if (state.hasDualInjectionVariants) {
                     med17ModeEdits = if (nextEdits == null) med17ModeEdits - state.activeMed17Mode
                     else med17ModeEdits + (state.activeMed17Mode to nextEdits)
@@ -567,7 +572,10 @@ class KfzwopViewModel(
             } else null
 
             val calculated = rescaleResult?.rescaledMap
-            val outputKfzwop = calculated?.with(edits)
+            val rawOutputKfzwop = calculated?.with(edits)
+            val outputKfzwop = rawOutputKfzwop?.let { raw ->
+                kfzwopPair?.first?.let { raw.withStoredZ(it.zAxis, session.binWriter::storedValue) } ?: raw
+            }
             // Past the old load axis a calculated map is extrapolated and a sharer holds its edge: each says which.
             val pastAxisNotice = if (source == null || outputKfzwop == null) null else KfzwUiMapper.pastAxisNotice(source, outputKfzwop, loadHeld)
             val med17ModeOutputs = if (hasDualInjectionVariants) {
@@ -601,16 +609,18 @@ class KfzwopViewModel(
                             val held = loadStorage != null && modeDef.xAxis?.address == loadStorage
                             runCatching { resample(modeOrig, targetX, targetY, held).rescaledMap }.getOrDefault(modeOrig)
                         }
-                        base.with(med17ModeEdits[modeLabel])
+                        base.with(med17ModeEdits[modeLabel]).withStoredZ(modeDef.zAxis, session.binWriter::storedValue)
                     }
                     modeDef to resampled
                 }
             } else emptyMap()
             val switched = switchedPair?.let { (definition, original) ->
                 val kept = state.switched?.takeIf { it.definition == definition && it.original == original } ?: SwitchedTiming(definition, original, Map3d(original))
-                kept.copy(calculated = if (rescaleResult == null) null else runCatching {
+                val switchedCalc = if (rescaleResult == null) null else runCatching {
                     resample(kept.source, editedXAxis[0], editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() }, holds(definition)).rescaledMap
-                }.getOrNull())
+                }.getOrNull()
+                val switchedOut = switchedCalc?.with(kept.edits)?.withStoredZ(definition.zAxis, session.binWriter::storedValue)
+                kept.copy(calculated = switchedCalc, output = switchedOut)
             }
             val canWrite = cal.binLoaded && kfzwopPair != null && outputKfzwop != null && (switched == null || switched.output != null)
 

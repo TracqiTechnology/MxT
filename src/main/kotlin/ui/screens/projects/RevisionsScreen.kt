@@ -137,7 +137,7 @@ fun RevisionsScreen(navState: NavigationState) {
     val defSummary = when {
         library.size > 1 -> "${library.size} definitions"
         library.size == 1 -> library.single().displayName
-        else -> (car.definitions.xdf ?: car.definitions.kp ?: car.definitions.a2l)?.let { File(it).name } ?: "No definitions"
+        else -> "No definitions"
     }
 
     fun addDefinitionFromChooser(): DefinitionEntry? {

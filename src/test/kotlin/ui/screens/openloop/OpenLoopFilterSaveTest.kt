@@ -43,7 +43,7 @@ class OpenLoopFilterSaveTest {
     }
 
     private fun ComposeUiTest.openFilter() {
-        setContent { MxTTheme { fixture.ProvideKoin { OpenLoopScreen() } } }
+        setContent { MxTTheme { fixture.ProvideKoin { ui.screens.maf.MafScreen() } } }
         waitForIdle()
         onNodeWithTag("ol-configure-filter").performClick()
         waitForIdle()

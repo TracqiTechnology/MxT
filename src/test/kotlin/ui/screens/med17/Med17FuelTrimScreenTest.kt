@@ -5,6 +5,7 @@ import data.logs.ImportResult
 import domain.model.fueltrim.FuelTrimSettings
 import domain.port.CalibrationMapSlot
 import java.io.File
+import replay.awaitTag
 import replay.gridCellText
 import replay.selectGridCell
 import replay.showView
@@ -58,8 +59,9 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         onNodeWithTag("fuel-trim-grid").assertExists()
         onNodeWithTag("fuel-trim-inspector-empty").assertExists()
 
-        // With no log there is no proposal in the band.
-        onNode(writeButton).assertDoesNotExist()
+        // Max Load already lets the tuner write the load axis before the first log.
+        onNodeWithTag("fuel-trim-axes").assertExists()
+        onNode(writeButton).assertIsEnabled()
     }
 
     @Test
@@ -73,15 +75,15 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun fuelTrimScreenUnconfiguredShowsNotConfigured() = runComposeUiTest {
+    fun fuelTrimScreenDiscoversTrimTablesWithoutAnAssignedInputTable() = runComposeUiTest {
         clearMap(CalibrationMapSlot.RKW)
 
         setFixtureContent {
             ui.screens.fueltrim.FuelTrimScreen()
         }
 
-        onNodeWithText("rk_w is not in this definition").assertExists()
-        onNode(writeButton).assertIsNotEnabled()
+        onNodeWithTag("fuel-trim-grid").assertExists()
+        onNodeWithText("rk_w is not in this definition").assertDoesNotExist()
     }
 
     @Test
@@ -124,10 +126,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
             runComposeUiTest {
                 setFixtureContent { ui.screens.fueltrim.FuelTrimScreen() }
 
-                waitUntil(timeoutMillis = 10_000) {
-                    onAllNodesWithTag("fuel-trim-status")
-                        .fetchSemanticsNodes().isNotEmpty()
-                }
+                awaitTag("fuel-trim-status", 10_000) { it.startsWith("✓ Loaded") }
                 onNodeWithTag("fuel-trim-status")
                     .assertTextEquals("✓ Loaded 1 file(s) — 1 bins with corrections")
 
@@ -155,6 +154,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
 
     @Test
     fun reactionThresholdCanBeRaisedThroughUiToSuppressTheSameMockTrim() {
+        clearMap(CalibrationMapSlot.KFMIOP)
         fixture.settings.saveFuelTrimSettings(FuelTrimSettings())
         val input = selectedMap(CalibrationMapSlot.RKW)!!.second
         val row = input.yAxis.indices.first { input.yAxis[it] > 0.0 }

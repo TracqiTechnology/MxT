@@ -1,5 +1,7 @@
 package replay
 
+import replay.AxisRescalerKfzwSession.tagText
+import replay.ClosedOpenLoopW8.hasMafCorrection
 import domain.model.optimizer.OptimizerCalculator
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsActions
@@ -204,7 +206,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("load limit under knock") { requestLimit(Me7MapSpec.LDRXNZK, "plsol-ldrxnzk", 1 + tune.by(0.15), tune.sign) }
                     step("overboost limit") { limit("KFDLULS", "protection", "me7-prot", 1 + tune.by(0.10), tune.sign) }
                     step("load and boost in cold air") { coldAir() }
-                    step("full-load fuel") { limit("LAMFA", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
+                    step("full-load fuel") { lambdaTarget() }
                     step("protection fuel") { limit("KFLBTS", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
                     step("protection temperature") { limit("TABGBTS", "fueling", "me7-fuelmap", 1 + tune.by(0.05), tune.sign) }
                     step("boost sensor") { boostSensor() }
@@ -338,7 +340,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.injectors() {
             val slot = listOf(CalibrationMapSlot.KRKTE_PFI, CalibrationMapSlot.KRKTE).firstOrNull { projectFixture!!.findMap(it) != null } ?: return
             tab("FUELING")
-            if (pair.platform == "Motronic") return injectorFactor()
+            if (pair.platform == "Motronic") return motronicInjector()
             if (med17) return med17Injectors()
             val table = table(slot)
             val before = bin()
@@ -364,33 +366,37 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitUntil("$name: KRKTE written", timeoutMillis = WAIT_MS) { krkteHasWritten() }
             val after = bin()
             assertEquals(result, table.z.values(after)[0][0], table.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${table.name} in the BIN against the screen's result")
-            proof.wrote("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %, fuel ${"%+.0f".format(Locale.ROOT, offset)} %", "KRKTE", table, before, after, direction = (table.z.values(after)[0][0] - held).sign.toInt())
+            val kvb = proof.xdf.tables.firstOrNull { it.name == "KVB" }
+            val kvbChanged = kvb?.takeIf { it.z.values(before) != it.z.values(after) }
+            if (kvb != null && sizeShown <= kvb.z.value(255.0)) {
+                assertEquals(sizeShown, kvb.z.values(after)[0][0], kvb.z.oneCount(after) * 1.01, "$name: KVB follows injector flow")
+            }
+            proof.wrote("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %, fuel ${"%+.0f".format(Locale.ROOT, offset)} %",
+                "KRKTE", table, before, after, direction = (table.z.values(after)[0][0] - held).sign.toInt(), shares = listOfNotNull(kvbChanged))
             awaitApp(slot)
         }
 
-        /** MED17: another port injector and a few percent of fuel, written to the constant and every map switch. */
+        /** MED17: another port injector, written to all 20 map-switch slots on DS1 (never native) or the single native constant on stock. */
         private fun SkikoComposeUiTest.med17Injectors() {
             showInjectorsView("port")
             val table = table(CalibrationMapSlot.KRKTE_PFI)
+            val primaryTable = proof.slots("KRKATEPFI", "Gasoline").firstOrNull() ?: table
             val before = bin()
-            val held = table.z.values(before)[0][0]
-            assertBandBefore("med17-port-write-band", proof.slots("KRKATEPFI", "Gasoline").firstOrNull() ?: table, before)
-            if (!RealCars.isBig(pair)) tickAllMapSwitches()
-            assertFormula("med17-port-write-band", referenceBar = 3.0, offset = 0.0)
+            val held = primaryTable.z.values(before)[0][0]
+            assertBandBefore("med17-port-write-band", primaryTable, before)
+            assertFormula("med17-port-write-band", referenceBar = 3.0)
 
             val oldSize = number(valueOf(onNodeWithTag("med17-injector-flow")))
             val oldResult = number(writeBandAfter("med17-port-write-band").first())
             typeInjectorField("med17-injector-flow", "%.1f".format(Locale.ROOT, oldSize * (1 + tune.by(0.25))))
-            val offset = tune.by(5.0)
-            setInjectorOffset(offset.toFloat())
             val (e0, e100) = offered("med17-port-write-band")
             val sizeShown = number(valueOf(onNodeWithTag("med17-injector-flow")))
-            assertEquals(oldResult * oldSize / sizeShown * (1 + offset / 100), e0, oldResult * 0.002, "$name: open time is inverse to injector size, plus the fuel offset")
+            assertEquals(oldResult * oldSize / sizeShown, e0, oldResult * 0.002, "$name: open time is inverse to injector size")
 
-            writeInjectorBand("KRKATE_PFI")
+            writeInjectorBand(if (RealCars.isBig(pair)) "KRKATE_PFI" else "KRKATE_PFI × 20")
             val after = bin()
-            assertEquals(e0, table.z.values(after)[0][0], table.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${table.name} in the BIN against the screen's result")
-            proof.injectorWrite("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %, fuel ${"%+.0f".format(Locale.ROOT, offset)} %", "KRKATEPFI", table, before, after, e0, e100, direction = (table.z.values(after)[0][0] - held).sign.toInt())
+            assertEquals(e0, primaryTable.z.values(after)[0][0], primaryTable.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${primaryTable.name} in the BIN against the screen's result")
+            proof.injectorWrite("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %", "KRKATEPFI", table, before, after, e0, e100, direction = (primaryTable.z.values(after)[0][0] - held).sign.toInt())
             awaitApp(CalibrationMapSlot.KRKTE_PFI)
         }
 
@@ -409,23 +415,22 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
          * hold: air 1.2929 g/dm3 x cylinder volume / (100 x 1/60000 min/ms x AFR x cc/min x density), times the
          * square root of rated over reference pressure. MxT takes 1.6667e-5 for 1/60000, 2e-5 apart.
          */
-        private fun SkikoComposeUiTest.assertFormula(band: String, referenceBar: Double, offset: Double) {
+        private fun SkikoComposeUiTest.assertFormula(band: String, referenceBar: Double) {
             fun field(tag: String) = number(valueOf(onNodeWithTag(tag)))
             val cylinder = field("med17-displacement") / field("med17-cylinders")
             val flow = field("med17-injector-flow")
             val rated = field("med17-injector-rated-pressure")
             val (e0, e100) = offered(band)
             val fuels = if (RealCars.isBig(pair)) {
-                // The bundled MED17 profiles specify 0.755 g/cc. The handoff sets 0.7135 g/cc without a profile.
-                val density = if (tune == Tune.MORE) 0.755 else 0.7135
+                val density = 0.7135
                 assertEquals(density to 14.7, field("med17-fuel-density") to field("med17-fuel-afr"), "$name: the project's fuel")
                 listOf(Triple("fuel", density, 14.7))
             } else {
-                listOf(Triple("E0", 0.755, 14.7), Triple("E100", 0.789, 9.0))
+                listOf(Triple("E0", 0.7135, 14.7), Triple("E100", 0.789, 9.0))
             }
             for ((value, fuel) in listOfNotNull(e0, e100).zip(fuels)) {
                 val (label, density, afr) = fuel
-                val formula = 1.2929 * cylinder / (100 * (1.0 / 60000) * afr * flow * density) * sqrt(rated / referenceBar) * (1 + offset / 100)
+                val formula = 1.2929 * cylinder / (100 * (1.0 / 60000) * afr * flow * density) * sqrt(rated / referenceBar)
                 assertEquals(formula, value, formula * 1e-4 + 5e-7, "$name: $label KRKATE for $flow cc/min rated at $rated bar")
             }
         }
@@ -452,30 +457,28 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             showInjectorsView("port")
         }
 
-        /**
-         * Motronic has no open time per load but a factor around 1 (FGAT0), old flow over new. MxT calculates it on
-         * Injector Scaling and has no button that writes it, so this session can only check the factor.
-         */
-        private fun SkikoComposeUiTest.injectorFactor() {
-            assertTrue(allTexts().any { "FGAT0" in it }, "$name: the page for KRKTE must point to Injector Scaling")
-            click("fueling-tab-injector-scaling")
+        /** Motronic still shows the input and calculator, with its own constant read-only. */
+        private fun SkikoComposeUiTest.motronicInjector() {
             val before = bin()
             assertFgat0Shown(before)
-            val fitted = "%.0f".format(Locale.ROOT, 550 * (1 + tune.by(0.25)))
-            with(InjectionW7) { for ((index, flow) in listOf("550", fitted).withIndex()) field("Flow Rate (cc/min)", index).performScrollTo().performTextReplacement(flow) }
-            clickText("Calculate", startsWith = false)
-            val factor = allTexts().firstNotNullOfOrNull { Regex("\\w+_new = \\w+_old × ([\\d.]+)").matchEntire(it)?.groupValues?.get(1)?.toDouble() } ?: fail("$name: Injector Scaling shows no factor")
-            assertEquals(550 / fitted.toDouble(), factor, 5.1e-5, "$name: a $fitted cc injector for a 550 cc one")
+            val size = fieldBeside("Injector Size")
+            val oldSize = number(valueOf(size))
+            val oldResult = number(krkteResultString())
+            val fitted = "%.1f".format(Locale.ROOT, oldSize * (1 + tune.by(0.25)))
+            size.performScrollTo().performTextReplacement(fitted)
+            waitForIdle()
+            val newResult = number(krkteResultString())
+            assertEquals(oldResult * oldSize / fitted.toDouble(), newResult, 0.0002, "$name: the calculator follows injector size")
+            assertTrue(!isBandWriteEnabled("krkte-write-band"), "$name: FGAT0 stays read-only")
             assertContentEquals(before, bin(), "$name: nothing was written")
-            proof.saw("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %", "FGAT0 factor (not writable)", 1.0, factor)
+            proof.saw("Injector size", "FGAT0 read-only", oldSize, fitted.toDouble())
         }
 
-        /** Injector Scaling shows FGAT0 as [bytes] hold it, decoded here without the app. */
         private fun SkikoComposeUiTest.assertFgat0Shown(bytes: ByteArray) {
             val table = table(CalibrationMapSlot.KRKTE)
             assertEquals("FGAT0", table.name, "$name: Motronic's table in the KRKTE slot")
-            assertTrue(allTexts().any { it == "FGAT0" }, "$name: Injector Scaling must name FGAT0")
-            assertEquals(table.z.values(bytes)[0][0], assertNotNull(fgat0Shown(), "$name: Injector Scaling shows no FGAT0"), 5.1e-7, "$name: FGAT0 on screen against the BIN")
+            assertTrue(allTexts().any { it == "FGAT0" }, "$name: the primary view must name FGAT0")
+            assertEquals(table.z.values(bytes)[0][0], assertNotNull(fgat0Shown(), "$name: the primary view shows no FGAT0"), 5.1e-7, "$name: FGAT0 on screen against the BIN")
         }
 
         /** The BIN before and after the torque page's one write, and the load requests the page showed for it. */
@@ -727,6 +730,26 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitForIdle()
         }
 
+        /** Fueling -> Lambda Target: sets ME7 LAMFA full-load lambda target and writes it into the draft. */
+        private fun SkikoComposeUiTest.lambdaTarget() {
+            if (pair.platform != "ME7" || !proof.defines("LAMFA")) return
+            tab("LAMBDA_TARGET")
+            waitForTag("lambda-target-lamfa-cell-0-0")
+            val before = bin()
+            val opened = cells("lambda-target-lamfa")
+            val table = proof.shownTable("LAMFA", before, opened)
+            val baseTarget = opened.last().last().toDouble()
+            val typed = "%.3f".format(Locale.ROOT, baseTarget * (1 - tune.by(0.05)))
+            onNodeWithTag("lambda-target-input").performTextReplacement(typed)
+            waitForIdle()
+            val shown = cells("lambda-target-lamfa")
+            clickBandWrite("lambda-target-write-band")
+            waitUntil("$name: LAMFA written", timeoutMillis = WAIT_MS) { bandHasText("lambda-target-write-band", "Written successfully") }
+            val after = bin()
+            proof.wrote("LAMFA full-load $typed", "LAMFA", table, before, after, shown, -tune.sign)
+            waitForIdle()
+        }
+
         /** Tools -> Limit Maps: the table behind [spec] is scaled by [factor], or typed in where it is one value. */
         private fun SkikoComposeUiTest.limit(spec: String, group: String, prefix: String, factor: Double, direction: Int) {
             if (pair.platform != "ME7") return
@@ -814,28 +837,20 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             // The screen finds TVUB by its name in the definition.
             val table = proof.xdf.tables.firstOrNull { it.name == "TVUB" && proof.defines("TVUB") } ?: return
             tab("FUELING")
-            click("fueling-tab-injector-scaling")
+            click("fueling-tab-tvub")
             val before = bin()
-            val volts = (listOfNotNull(table.x, table.y).firstOrNull { it.values(before).flatten().size > 1 } ?: fail("$name: ${table.name} has no voltages")).values(before).flatten()
+            val volts = (listOfNotNull(table.x, table.y).firstOrNull { it.values(before).flatten().size > 1 }
+                ?: fail("$name: ${table.name} has no voltages")).values(before).flatten()
             val times = table.z.values(before)
+            proof.assertShows("TVUB on opening", table.z, before, cells("tvub-original"))
             val typed = times.map { row -> row.map { "%.3f".format(Locale.ROOT, it * (1 + tune.by(0.10))) } }
             assertEquals(volts.size, typed.flatten().size, "$name: ${table.name} has one time per voltage")
-            val fitted = "%.0f".format(Locale.ROOT, 550 * (1 + tune.by(0.25)))
-            with(InjectionW7) {
-                for ((label, index, value) in listOf(Triple("Flow Rate (cc/min)", 0, "550"), Triple("Flow Rate (cc/min)", 1, fitted),
-                    Triple("Dead Time @ 14V (ms)", 0, "0.80"), Triple("Dead Time @ 14V (ms)", 1, "%.2f".format(Locale.ROOT, 0.8 * (1 + tune.by(0.10))))))
-                    field(label, index).performScrollTo().performTextReplacement(value)
+            for ((r, row) in typed.withIndex()) for ((c, value) in row.withIndex()) {
+                typeCell("tvub-calculated", r, c, value)
             }
-            with(InjectionW7) { field("TVUB Voltage Table (optional)", 0) }.performScrollTo()
-                .performTextReplacement(volts.zip(typed.flatten()).joinToString(", ") { (v, t) -> "%.4f:%s".format(Locale.ROOT, v, t) })
-            clickText("Calculate", startsWith = false)
-            val factor = allTexts().firstNotNullOfOrNull { Regex("\\w+_new = \\w+_old × ([\\d.]+)").matchEntire(it)?.groupValues?.get(1)?.toDouble() } ?: fail("$name: Injector Scaling shows no factor")
-            assertEquals(550 / fitted.toDouble(), factor, 5.1e-5, "$name: a $fitted cc injector for a 550 cc one")
-            val listed = allTexts().firstNotNullOfOrNull { Regex("BIN table: (.*) \\(\\d+ voltage pts: (.*)\\)").matchEntire(it)?.groupValues?.drop(1) } ?: fail("$name: the page does not name the BIN's dead time table")
-            assertEquals(table.name to volts.map { "%.1fV".format(Locale.ROOT, it) }, listed[0].trim() to listed[1].split(", "), "$name: the BIN's voltages on screen")
-            press("fueling-write-tvub")
+            clickFuelingBandWrite("fueling-write-tvub")
             confirmWrite()
-            awaitWritten("fueling-tvub-write-status")
+            awaitWritten("fueling-write-tvub")
             proof.wrote("Dead times ${"%+.0f".format(Locale.ROOT, tune.by(10.0))} %", "TVUB", table, before, bin(), typed, tune.sign)
             awaitApp(table) { projectFixture!!.tables.firstOrNull { (def, _) -> def.tableName.trim() == table.title.trim() && def.zAxis.address == table.z.address }?.second }
         }
@@ -844,19 +859,23 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.shortestInjection() {
             if (pair.platform != "ME7" || !proof.defines("TEMIN")) return
             tab("FUELING")
-            click("fueling-tab-injector-scaling")
+            click("fueling-tab-temin")
             val names = listOf("TEMIN", "TEMINVA").filter { proof.defines(it) }
             val tables = names.map { n -> proof.xdf.tables.single { it.name == n } }
             val before = bin()
             val held = tables.map { it.z.values(before)[0][0] }
-            val line = allTexts().firstOrNull { "In BIN: TEMIN=" in it } ?: fail("$name: the TEMIN card does not say what the BIN holds")
-            for ((n, h) in names.zip(held)) assertEquals(h, number(line.substringAfter("$n=")), 5.1e-4, "$name: $n on screen against the BIN")
+            val input = onNodeWithTag("fueling-temin-input")
+            assertEquals(held[0], number(valueOf(input)), 5.1e-4, "$name: TEMIN on screen against the BIN")
             val typed = "%.3f".format(Locale.ROOT, held[0] * (1 - tune.by(0.10)))
-            onNodeWithTag("fueling-temin-input").performScrollTo().performTextReplacement(typed)
+            input.performScrollTo().performTextReplacement(typed)
             waitForIdle()
-            press("fueling-write-temin")
+            val beforeTexts = writeBandBefore("fueling-write-temin")
+            for ((ix, value) in beforeTexts.withIndex()) {
+                assertEquals(held[ix], number(value), 5.1e-4, "$name: ${names[ix]} on screen against the BIN")
+            }
+            clickFuelingBandWrite("fueling-write-temin")
             confirmWrite()
-            awaitWritten("fueling-temin-write-status")
+            awaitWritten("fueling-write-temin")
             val after = bin()
             proof.wrote("Shortest injection", "TEMIN", tables[0], before, after, listOf(listOf(typed)), -tune.sign, shares = tables.drop(1))
             for (t in tables) assertEquals(typed.toDouble(), t.z.values(after)[0][0], t.z.oneCount(after) * 1.01, "$name: ${t.name} is what was typed")
@@ -876,12 +895,11 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 val band = if (port) "med17-port-write-band" else "med17-direct-write-band"
                 val native = if (port) "KRKATEPFI" else "KRKATE"
                 val table = table(slot)
+                val primaryTable = proof.slots(native, "Gasoline").firstOrNull() ?: table
                 val before = bin()
-                val held = table.z.values(before)[0][0]
-                assertBandBefore(band, proof.slots(native, "Gasoline").firstOrNull() ?: table, before)
-                if (!RealCars.isBig(pair)) tickAllMapSwitches()
-                // The offset typed for the port injector is one for both.
-                assertFormula(band, referenceBar = if (port) 3.0 else 100.0, offset = tune.by(5.0))
+                val held = primaryTable.z.values(before)[0][0]
+                assertBandBefore(band, primaryTable, before)
+                assertFormula(band, referenceBar = if (port) 3.0 else 100.0)
                 // The constant comes from the injector size, so the change is measured on what the page offers for the one entered.
                 val (baseE0, baseE100) = offered(band)
                 val size = number(valueOf(onNodeWithTag("med17-injector-flow")))
@@ -890,12 +908,13 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 val (e0, e100) = offered(band)
                 assertEquals(baseE0 * factor, e0, baseE0 * 1e-4 + 1e-6, "$name: ${table.name} for ${"%.0f".format(size * flow)} cc at ${rated * pressure} bar")
                 if (baseE100 != null) assertEquals(baseE100 * factor, assertNotNull(e100), baseE100 * 1e-4 + 1e-6, "$name: ${table.name} on ethanol")
-                writeInjectorBand("KRKATE_${if (port) "PFI" else "GDI"}")
+                val writeBase = if (port) "KRKATE_PFI" else "KRKATE"
+                writeInjectorBand(if (RealCars.isBig(pair)) writeBase else "$writeBase × 20")
                 val after = bin()
-                proof.injectorWrite("Port and direct injectors", native, table, before, after, e0, e100, direction = (table.z.values(after)[0][0] - held).sign.toInt())
-                assertEquals(e0, table.z.values(after)[0][0], table.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${table.name} holds the value the page offers")
+                proof.injectorWrite("Port and direct injectors", native, table, before, after, e0, e100, direction = (primaryTable.z.values(after)[0][0] - held).sign.toInt())
+                assertEquals(e0, primaryTable.z.values(after)[0][0], primaryTable.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${primaryTable.name} holds the value the page offers")
                 // Against the page's own value before the change: without a car profile the page starts at another injector size than the BIN's.
-                assertEquals(-tune.sign, (table.z.values(after)[0][0] - baseE0).sign.toInt(), "$name: a bigger injector needs a smaller ${table.name}")
+                assertEquals(-tune.sign, (primaryTable.z.values(after)[0][0] - baseE0).sign.toInt(), "$name: a bigger injector needs a smaller ${primaryTable.name}")
                 awaitApp(slot)
                 if (port) med17DeadTimes(0.05)
             }
@@ -973,17 +992,18 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitForTag("cl-filter-tps")
             typeInto("cl-filter-tps", "2.0"); typeInto("cl-filter-rpm", "1000"); typeInto("cl-filter-maxdt", "40")
             click("cl-filter-apply")
-            waitUntil("$name: a corrected curve", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
-            click("cl-tab-0")
+            click("maf-tab-0")
+            waitUntil("$name: a corrected curve", timeoutMillis = LOGS_MS) { hasMafCorrection() && idle() }
+            click("maf-tab-0")
             waitForTag("mlhfm-calculated-cell-0-0")
             val table = table(slot)
             val before = bin()
             val shown = cells("mlhfm-calculated")
-            clickFuelingBandWrite("cl-write-band")
-            click("cl-write-confirm-yes")
-            waitUntil("$name: MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("cl-write-band", "Written successfully") }
+            clickFuelingBandWrite("maf-write-band")
+            waitUntil("$name: MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("maf-write-band", "Written successfully") }
             val after = bin()
-            proof.wrote("Air mass meter from ${logs.size} logs", "MLHFM", table, before, after, shown, direction = 0)
+            proof.wrote("Air mass meter from ${logs.size} logs", "MLHFM", table, before, after, shown, direction = 0, shares = mafCompanions())
+            assertLimitsNotLowered(before, after)
             oracle.airMass(table, before, after, throttle = 2.0, rpm = 1000.0, steepest = 40.0)
             awaitApp(slot)
         }
@@ -993,8 +1013,12 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (pair.platform != "ME7" || !proof.defines("FKKVS")) return
             tab("FUELING")
             click("fueling-tab-fkkvs")
-            useLogs()
-            waitUntil("$name: FKKVS is calculated: ${if (exists("fkkvs-summary")) textUnder("fkkvs-summary") else ""}", timeoutMillis = LOGS_MS) { isBandWriteEnabled("fkkvs-write-band") && idle() }
+            if (!imported) importOnTool(chooser, logs)
+            imported = true
+            with(RevisionLogsInteractions) { keepOnly(*logs.map { it.name }.toTypedArray()) }
+            waitUntil("$name: FKKVS is calculated", timeoutMillis = LOGS_MS) {
+                exists("fkkvs-summary") && isBandWriteEnabled("fkkvs-write-band") && idle()
+            }
             val table = proof.xdf.tables.first { it.name == "FKKVS" }
             val before = bin()
             proof.assertShows("FKKVS on opening", table.z, before, cells("fkkvs-original"))
@@ -1067,15 +1091,12 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.med17PressureSensors() {
             if (!med17 || pair.label !in setOf("404E stock", "404H stock")) return
             val analog = pair.label == "404H stock"
-            val words = expectedSensorWords(proof.xdf, analog)
             val before = bin()
+            val edits = sensorEdits(proof.xdf, before, analog)
+            val words = edits.flatMap { it.words }
             openStep(CalibrationStepId.PRESSURE_SENSORS)
-            waitForTag("pressure-sensors-3-bar")
-            val threeBar = onNodeWithTag("pressure-sensors-3-bar").fetchSemanticsNode()
-            assertEquals(!analog, threeBar.config.getOrNull(SemanticsProperties.Selected))
-            val range = if (analog) 5 else 4
-            press("pressure-sensors-$range-bar")
-            waitForIdle()
+            waitForTag("pressure-sensors-card-manifold")
+            typeSensors(edits)
             writeBand("pressure-sensors-write-band", "pressure-sensors-write-band")
             val after = bin()
             assertSensorWords(words, before, after)
@@ -1109,10 +1130,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             }
             waitForIdle()
             val offered = banded() ?: fail("$name: the sensor page offers no values: ${textUnder("map-sensor-write-band")}")
-            assertEquals(newSlope, offered[1].toDouble(), 0.01, "$name: DSLGRAD through the two points")
-            assertEquals(newOffset, offered[3].toDouble(), 0.02, "$name: DSLOFS through the two points")
+            // The band shows what the file will hold: a stored count, at most one from the two points.
+            val shownRounding = 0.006
+            assertEquals(newSlope, offered[1].toDouble(), tables[0].second + shownRounding, "$name: DSLGRAD through the two points")
+            assertEquals(newOffset, offered[3].toDouble(), tables[1].second + shownRounding, "$name: DSLOFS through the two points")
             writeBand("map-sensor-write-band", "map-wizard-status")
             val after = bin()
+            assertEquals(ecu(after)[0], offered[1].toDouble(), shownRounding, "$name: DSLGRAD in the file is the band's")
+            assertEquals(ecu(after)[1], offered[3].toDouble(), shownRounding, "$name: DSLOFS in the file is the band's")
             proof.wrote("Boost sensor ${"%+.0f".format(Locale.ROOT, tune.by(5.0))} %", "DSLGRAD", tables[0].first, before, after, direction = tune.sign, shares = listOf(tables[1].first))
             for ((i, want) in listOf(newSlope, newOffset).withIndex()) assertEquals(want, ecu(after)[i], tables[i].second * 0.51 + 0.02, "$name: ${tables[i].first.name} in the ECU's units")
         }
@@ -1193,17 +1218,18 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             }
             importOnTool(chooser, listOf(pull, wideband))
             with(RevisionLogsInteractions) { keepOnly(pull.name) }
-            waitUntil("$name: Open Loop calculates a correction", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("ol-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
-            click("ol-tab-0")
+            click("maf-tab-0")
+            waitUntil("$name: open loop calculates a correction", timeoutMillis = LOGS_MS) { hasMafCorrection() && tagText("maf-open-percent").endsWith("%") && idle() }
+            click("maf-tab-0")
             waitForTag("mlhfm-calculated-cell-0-0")
             val table = table(slot)
             val before = bin()
             val shown = cells("mlhfm-calculated")
-            clickFuelingBandWrite("ol-write-band")
-            if (onAllNodes(hasTestTag("write-confirm-yes") or hasTestTag("ol-write-confirm-yes")).fetchSemanticsNodes().isNotEmpty()) confirmWrite()
-            waitUntil("$name: Open Loop MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("ol-write-band", "Written successfully") }
+            clickFuelingBandWrite("maf-write-band")
+            waitUntil("$name: Open Loop MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("maf-write-band", "Written successfully") }
             val after = bin()
-            proof.wrote("Open loop from a wideband log", "MLHFM (open loop)", table, before, after, shown, direction = 0)
+            proof.wrote("Open loop from a wideband log", "MLHFM (open loop)", table, before, after, shown, direction = 0, shares = mafCompanions())
+            assertLimitsNotLowered(before, after)
             val ratio = table.z.values(before).flatten().zip(table.z.values(after).flatten()).filter { (a, b) -> a != b && abs(a) > 20 }.map { (a, b) -> b / a }.average()
             assertTrue((ratio - 1) * tune.sign > 0.03, "$name: the wideband reads 10 % ${if (tune == Tune.MORE) "leaner" else "richer"}, but the air mass went x $ratio")
             awaitApp(slot)
@@ -1467,8 +1493,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 proof.saw("Simulator", what, numbers[0] - delta, numbers[0])
             }
             val seen = textUnder("sim-changed-maps")
-            for (map in listOf("KRKTE", "KFMIOP", "KFMIRL", "KFZW", "KFLDRL", "KFLDIMX").filter { it in proof.maps }) {
-                assertTrue(map in seen, "$name: $map was written but the simulator does not list it: $seen")
+            val simulatedMaps = listOf(
+                CalibrationMapSlot.KRKTE, CalibrationMapSlot.KFMIOP, CalibrationMapSlot.KFMIRL,
+                CalibrationMapSlot.KFZW, CalibrationMapSlot.KFLDRL, CalibrationMapSlot.KFLDIMX,
+            )
+            for (slot in simulatedMaps.filter { it.name in proof.maps }) {
+                val definition = projectFixture!!.findMap(slot)?.first ?: fail("$name: no definition for written $slot")
+                table(slot) // Check the resolved definition against the independent XDF and write proof.
+                assertTrue("${definition.tableName} (" in seen, "$name: the simulator does not list the written $slot definition")
             }
             // The peak card can sit on what the logged turbo makes at 0 % duty, so the tune is judged over the whole pull.
             follows("sim-chart-boost", "Base Boost", "Candidate Boost", "Simulated boost over the pull (mbar)", calibrated)
@@ -1503,9 +1535,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     tab("FUELING")
                     if (med17) {
                         showInjectorsView("port")
-                        assertBandBefore("med17-port-write-band", table(slot), finished)
+                        assertBandBefore("med17-port-write-band", proof.slots("KRKATEPFI", "Gasoline").firstOrNull() ?: table(slot), finished)
                     } else if (pair.platform == "Motronic") {
-                        click("fueling-tab-injector-scaling")
                         assertFgat0Shown(finished)
                     } else {
                         assertEquals(table(slot).z.values(finished)[0][0], krkteBinNumber()!!, 5.1e-7, "$name: ${table(slot).name} after a restart")
@@ -1529,6 +1560,17 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         }
 
         /** The table of the definition's own text at the address the app reads for [slot]. */
+        /** The other maps the MAF page's one write may move beside MLHFM, where this car's definition has them. */
+        private fun mafCompanions(): List<RawXdf.Table> =
+            listOf("KFKHFM", "KFMLDMX", "MLMAX").mapNotNull { name -> proof.xdf.tables.firstOrNull { it.name == name } }
+
+        private fun assertLimitsNotLowered(before: ByteArray, after: ByteArray) =
+            mafCompanions().filter { it.name != "KFKHFM" }.forEach { limit ->
+                limit.z.values(before).flatten().zip(limit.z.values(after).flatten()).forEach { (old, new) ->
+                    assertTrue(new >= old, "$name: the MAF write lowered ${limit.name} from $old to $new")
+                }
+            }
+
         private fun table(slot: CalibrationMapSlot): RawXdf.Table {
             val def = projectFixture!!.findMap(slot)?.first ?: fail("$name: no map for $slot")
             // The 2017 and 2019 ME7 definitions list some maps twice at one address, in two scales: the listing the app reads.
@@ -1543,8 +1585,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             when (id) {
                 "FUELING" -> openStep(CalibrationStepId.INJECTORS)
                 "FUEL_TRIM" -> openStep(CalibrationStepId.FUEL_TRIM)
-                "CLOSED_LOOP" -> openStep(CalibrationStepId.CLOSED_LOOP)
-                "OPEN_LOOP" -> openStep(CalibrationStepId.OPEN_LOOP)
+                "CLOSED_LOOP" -> openStep(CalibrationStepId.MAF)
+                "OPEN_LOOP" -> openStep(CalibrationStepId.MAF)
+                "LAMBDA_TARGET" -> openStep(CalibrationStepId.LAMBDA_TARGET)
                 "PLSOL" -> openStep(CalibrationStepId.BOOST_REQUEST)
                 "KFMIOP" -> openStep(CalibrationStepId.TORQUE_TIMING, names.kfmiopLabel)
                 "KFMIRL" -> openStep(CalibrationStepId.TORQUE_TIMING, names.kfmirlLabel)

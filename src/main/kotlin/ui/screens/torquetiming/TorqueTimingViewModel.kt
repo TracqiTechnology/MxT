@@ -38,6 +38,7 @@ import ui.screens.kfmiop.KfmiopUiState
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfzw.KfzwUiState
 import ui.screens.kfzw.KfzwViewModel
+import ui.screens.kfzw.withStoredZ
 import ui.screens.kfzw.kfzwUpwardExtrapolationWarning
 import ui.screens.kfzw.otherAxisReaders
 import ui.screens.kfzw.otherAxisWarning
@@ -223,6 +224,12 @@ class TorqueTimingViewModel(
     private val viewModelScope = CoroutineScope(
         SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default
     )
+
+    /**
+     * The lock KFZWOP and KFZW rebuild under. A click and a BIN read again on a worker both work out the page: without
+     * it, the one that took the older maps can publish last, and the page keeps showing them.
+     */
+    private val pageLock: Any = session.sharedAxes
 
     private val workflow = session.ecuModule.workflow
     private val caps = workflow.capabilities
@@ -479,12 +486,18 @@ class TorqueTimingViewModel(
     }
 
     private fun revertPropagatedTargetLoad() {
-        forgetPropagatedTarget()
-        kfzwop?.applyTargetLoad(null)
-        kfzw?.applyTargetLoad(null)
+        synchronized(pageLock) {
+            forgetPropagatedTarget()
+            kfzwop?.applyTargetLoad(null)
+            kfzw?.applyTargetLoad(null)
+        }
     }
 
     private fun propagateTargetLoadFromKfmiop() {
+        synchronized(pageLock) { propagateTargetLoadLocked() }
+    }
+
+    private fun propagateTargetLoadLocked() {
         val st = kfmiop?.uiState?.value ?: return
         val passes = !st.keepKfmiop && st.actedOnKfmiop && st.kfmiopPair?.first?.kpAddressNote != true && st.platformWriteBlockedReason == null
         // The timing maps follow the breakpoints as the file will hold them, so that one write leaves what writing
@@ -677,20 +690,6 @@ class TorqueTimingViewModel(
             _uiState.update { it.copy(monitorOutcomes = monitorOutcomes) }
         }
     }
-
-    /**
-     * The KFZWOP2 / KFZW2 of [writes] that stand on the two axis storages of another map in them: calculated beside it,
-     * they are listed with the sharers of the axes it moves, as maps that share them.
-     */
-    private fun calculatedBeside(
-        writes: List<Pair<TableDefinition, Map3d>>,
-        vararg switched: Pair<TableDefinition, Map3d>?
-    ): Set<Pair<String, Int>> = switched.filterNotNull().filter { (def, _) ->
-        writes.any { (other, _) ->
-            other.zAxis.address != def.zAxis.address &&
-                other.xAxis?.address == def.xAxis?.address && other.yAxis?.address == def.yAxis?.address
-        }
-    }.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
 
     private fun sameMap(a: Map3d, b: Map3d): Boolean {
         fun same(p: Array<Double>, q: Array<Double>) = p.size == q.size && p.indices.all { abs(p[it] - q[it]) <= 1e-9 }
@@ -1077,7 +1076,7 @@ class TorqueTimingViewModel(
             val y = written(def.yAxis)
             if (x == null && y == null) return false
             val planned = runCatching { SharedAxisBatch.fill(current, x, y) }.getOrNull() ?: return false
-            return sameMap(planned, out)
+            return sameMap(planned.withStoredZ(def.zAxis, session.binWriter::storedValue), out)
         }
 
         // 2. KFZWOP / KFZWOP2 / MED17 4 modes
@@ -1233,7 +1232,6 @@ class TorqueTimingViewModel(
                     tables = cal.tables,
                     binFile = cal.binFile,
                     writes = explicitWrites,
-                    listedToo = calculatedBeside(explicitWrites, switchedKfzwopWrite, switchedKfzwWrite),
                     checkBatch = checkBatch,
                 )
             } catch (e: Exception) {
@@ -1383,7 +1381,6 @@ class TorqueTimingViewModel(
                     tables = cal.tables,
                     binFile = cal.binFile,
                     writes = assembled.explicitWrites,
-                    listedToo = calculatedBeside(assembled.explicitWrites, assembled.switchedKfzwopWrite, assembled.switchedKfzwWrite),
                     checkBatch = checkBatch,
                 )
             }
@@ -1396,7 +1393,36 @@ class TorqueTimingViewModel(
             } ?: withSwitchedOp
         }
 
+        // Maps already calculated and named in baseText (e.g. KFMDS, KFZWOP, KFZWOP2, KFZW2 on ME7) stay in
+        // finalPlan.buildBatch but are excluded from the "other map(s)" shared-axis warning (#446).
+        val namedInQuestion = buildSet {
+            assembled.explicitWrites.forEach { add(it.first.tableName to it.first.zAxis.address) }
+            assembled.torqueReference?.definitions?.forEach { add(it.tableName to it.zAxis.address) }
+            if (kfzwop?.uiState?.value?.hasDualInjectionVariants != true) {
+                assembled.followingKfzwopWrites.forEach { add(it.first.tableName to it.first.zAxis.address) }
+            }
+            if (assembled.switchedKfzwopChanged) {
+                assembled.switchedKfzwopWrite?.let { add(it.first.tableName to it.first.zAxis.address) }
+            }
+            if (assembled.switchedKfzwChanged) {
+                assembled.switchedKfzwWrite?.let { add(it.first.tableName to it.first.zAxis.address) }
+            }
+        }
+        val shownImpacts = withSwitchedZw.impacts.mapNotNull { impact ->
+            val remaining = impact.affectedTables.filter { title ->
+                val matching = cal.tables.filter { (def, _) ->
+                    def.tableName == title && (def.xAxis?.address == impact.address || def.yAxis?.address == impact.address)
+                }
+                if (matching.isEmpty()) namedInQuestion.none { it.first == title }
+                else matching.any { (def, _) -> (def.tableName to def.zAxis.address) !in namedInQuestion }
+            }
+            if (remaining.isEmpty()) null else impact.copy(affectedTables = remaining)
+        }
+        val shownEntries = SharedAxisWritePlanner.listEntries(shownImpacts, cal.tables, written = namedInQuestion)
+
         val finalPlan = withSwitchedZw.copy(
+            impacts = shownImpacts,
+            listEntries = shownEntries,
             buildBatch = {
                 val planned = withSwitchedZw.buildBatch()
                 val withRef = assembled.torqueReference?.addTo(planned) ?: planned
@@ -1495,6 +1521,10 @@ class TorqueTimingViewModel(
     }
 
     private fun rebuild() {
+        synchronized(pageLock) { rebuildLocked() }
+    }
+
+    private fun rebuildLocked() {
         dropStaleQuestion()
         val cal = session.calibration.state.value
         val iopSt = kfmiop?.uiState?.value ?: KfmiopUiState()

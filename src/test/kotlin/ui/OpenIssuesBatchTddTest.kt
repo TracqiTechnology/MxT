@@ -41,8 +41,7 @@ import ui.navigation.CarSection
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.a2ltoxdf.A2lToXdfScreen
-import ui.screens.closedloop.ClosedLoopScreen
-import ui.screens.openloop.OpenLoopScreen
+import ui.screens.maf.MafScreen
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -312,8 +311,7 @@ class OpenIssuesBatchTddTest {
                     fixture.ProvideKoin {
                         ui.theme.MxTTheme(darkTheme = true) {
                             when (screenIndex) {
-                                0 -> ClosedLoopScreen()
-                                1 -> OpenLoopScreen()
+                                0 -> MafScreen()
                                 else -> A2lToXdfScreen()
                             }
                         }
@@ -326,12 +324,6 @@ class OpenIssuesBatchTddTest {
                 onNodeWithText("Configuration", substring = true).assertDoesNotExist()
 
                 screenIndex = 1
-                waitForIdle()
-                onNodeWithText("MLHFM is not in this definition").assertExists()
-                onNodeWithText("Open Setup").assertExists()
-                onNodeWithText("Configuration", substring = true).assertDoesNotExist()
-
-                screenIndex = 2
                 waitForIdle()
                 onNodeWithText("No A2L file loaded. Load one in Setup → A2L Calibration File.").assertExists()
             }

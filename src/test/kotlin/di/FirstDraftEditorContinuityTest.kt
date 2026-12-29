@@ -22,7 +22,6 @@ import replay.VeModelReplayTest
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
-import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
 import ui.screens.fueling.FuelingViewModel
@@ -35,10 +34,13 @@ import ui.screens.krkte.KrkteViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
-import ui.screens.openloop.OpenLoopViewModel
+import ui.screens.maf.MafViewModel
 import ui.components.MapCellCommit
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.pressuresensors.PressureSensorsViewModel
+import domain.model.med17.PressureSensorConstant
+import domain.model.med17.PressureSensorKey
+import domain.model.med17.PressureSensorPosition
 import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
@@ -148,8 +150,8 @@ class FirstDraftEditorContinuityTest {
         vm.setForceMultiSwitch(true)
         vm.addSwitchMap(assertNotNull(session.calibration.findMap(CalibrationMapSlot.KFZW)).first)
         vm.updateSwitchTargetMaxLoad("155")
-        val original = assertNotNull(vm.uiState.value.activeSwitchCalculated)
-        val edit = changed(original)
+        val original = assertNotNull(vm.uiState.value.activeSwitchOutput)
+        val edit = changed(original, amount = 0.75)
         vm.updateSwitchCalculated(edit)
         observe(edit.zAxis[0][0]) { vm.uiState.value.activeSwitchOutput?.zAxis?.get(0)?.get(0) }
     }
@@ -191,31 +193,36 @@ class FirstDraftEditorContinuityTest {
     }
 
     @Test
-    fun `Alpha N has the same WDKUGDN edit after KRKTE writes`() = compare {
+    fun `Alpha N has the same WDKUGDN proposal after the first draft write`() = compare {
         assignStockVeMaps()
         selectNamedMap(CalibrationMapSlot.WDKUGDN, "WDKUGDN")
         selectNamedMap(CalibrationMapSlot.KFWDKMSN, "KFWDKMSN")
         val vm = viewModel<WdkugdnViewModel>()
-        val edit = changed(assertNotNull(vm.uiState.value.outputMap))
-        vm.editWdkugdn(edit)
-        observe(edit) { vm.uiState.value.editedMap }
+        val proposal = assertNotNull(vm.uiState.value.outputMap)
+        val read: () -> Map3d = {
+            assertEquals(proposal, vm.uiState.value.outputMap)
+            proposal
+        }
+        read
     }
 
     @Test
-    fun `Open Loop has the same MLHFM edit after KRKTE writes`() = compare {
-        val vm = viewModel<OpenLoopViewModel>()
-        vm.onMe7ToolLogsChanged("me7", listOf(File(ClosedOpenLoopW8.OPEN_LOG)))
-        vm.onAfrToolLogsChanged("afr", listOf(File(ClosedOpenLoopW8.AFR_LOG)))
-        val edit = changed(assertNotNull(vm.uiState.await { it.effectiveMlhfm != null }.effectiveMlhfm))
+    fun `MAF has the same open-loop MLHFM edit after KRKTE writes`() = compare {
+        val vm = viewModel<MafViewModel>()
+        vm.onLogsChanged("me7", listOf(pickedLog(File(ClosedOpenLoopW8.OPEN_LOG))), "Open loop")
+        vm.onAfrLogsChanged("afr", listOf(File(ClosedOpenLoopW8.AFR_LOG)))
+        val state = vm.uiState.await { !it.readingLogs && !it.calculating && it.correction?.open != null }
+        val edit = changed(assertNotNull(state.effectiveMlhfm))
         vm.editMlhfm(edit)
         observe(edit) { vm.uiState.value.editedMlhfm }
     }
 
     @Test
-    fun `Closed Loop has the same MLHFM edit after KRKTE writes`() = compare {
-        val vm = viewModel<ClosedLoopViewModel>()
-        vm.onToolLogsChanged("me7", listOf(File(ClosedOpenLoopW8.ME7_LOG)), "Fuel trims", hasLogs = true)
-        val edit = changed(assertNotNull(vm.uiState.await { it.effectiveMlhfm != null }.effectiveMlhfm))
+    fun `MAF has the same closed-loop MLHFM edit after KRKTE writes`() = compare {
+        val vm = viewModel<MafViewModel>()
+        vm.onLogsChanged("me7", listOf(pickedLog(File(ClosedOpenLoopW8.ME7_LOG))), "Fuel trims")
+        val state = vm.uiState.await { !it.readingLogs && !it.calculating && it.correction?.closed != null }
+        val edit = changed(assertNotNull(state.effectiveMlhfm))
         vm.editMlhfm(edit)
         observe(edit) { vm.uiState.value.editedMlhfm }
     }
@@ -230,11 +237,10 @@ class FirstDraftEditorContinuityTest {
                 hasLogs = false, writeTarget = session.binWriter.resolveWriteTarget(),
             )
             sync()
-            val selected = vm.uiState.value.selectedTables
-            assertTrue(selected.size > 1)
-            val removed = selected.first()
-            vm.toggleBulkTable(removed, checked = false)
-            observe(selected - removed) {
+            vm.selectMapSwitches(setOf(2, 5))
+            val selected = vm.uiState.await { it.selectedSwitches == setOf(2, 5) }.selectedTables
+            assertEquals(12, selected.size)
+            observe(selected) {
                 sync()
                 vm.uiState.value.selectedTables
             }
@@ -242,14 +248,15 @@ class FirstDraftEditorContinuityTest {
 
     @Test
     @RequiresPrivateTestData
-    fun `Pressure Sensors has the same picked range after the Port Injector writes`() =
+    fun `Pressure Sensors keeps a typed value after the Port Injector writes`() =
         compare(family = EcuPlatform.MED17, write = Editor::writePortInjector) {
             val vm = viewModel<PressureSensorsViewModel>()
-            vm.state.await { !it.loading && it.presets.any { preset -> preset.bar == 4 } }
-            vm.select(4)
-            observe(4) {
+            vm.state.await { !it.loading && it.definition?.issue == null && it.definition != null }
+            val key = PressureSensorKey(PressureSensorPosition.Manifold, PressureSensorConstant.Offset)
+            vm.type(key, "-90")
+            observe("-90") {
                 val target = session.binWriter.resolveWriteTarget()
-                vm.state.await { !it.loading && !it.busy && it.target == target }.selected?.bar
+                vm.state.await { !it.loading && !it.busy && it.target == target }.typed[key]
             }
         }
 

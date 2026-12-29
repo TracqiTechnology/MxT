@@ -84,4 +84,32 @@ class Me7StyleLogAdapterTest {
         assertTrue(parsed.problem?.contains("pus_w") == true, parsed.problem)
     }
 
+    @Test
+    fun `a log lacking a configured column is named in skippedNote or warning when another log is usable`() {
+        val usable = log("usable.csv", 1013.0, 1800.0, 3)
+        val incomplete = File(directory, "no-baro.csv").apply {
+            writeText("TIME,nmot,wdkba,ldtvm,pvdks_w,gangi,plsol_w,pssol_w,rlsol_w,rl_w\n0,3500,95,50,1800,3,1800,1800,160,150\n")
+        }
+        val headers = LogHeaderConfig(
+            me7 = LogHeaderConfig.DEFAULT.me7 + (BAROMETRIC_PRESSURE_HEADER to "baro_custom"),
+            med17 = LogHeaderConfig.DEFAULT.med17,
+        )
+        val usableCustom = File(directory, "usable-custom.csv").apply {
+            writeText(usable.readText().replace("pus_w", "baro_custom"))
+        }
+        val adapter = Me7StyleLogAdapter()
+        val files = listOf(usableCustom, incomplete)
+
+        val opt = adapter.parseOptimizerLogs(files, "mixed", 80.0, { _, _ -> }, headers)
+        assertEquals(null, opt.fatalError)
+        assertEquals(3, opt.me7FormatValues[BAROMETRIC_PRESSURE_HEADER]?.size)
+        assertTrue(opt.warning?.contains("no-baro.csv") == true, "optimizer warning: ${opt.warning}")
+        assertTrue(opt.warning?.contains("baro_custom") == true, "optimizer warning: ${opt.warning}")
+
+        val ldr = adapter.parseLdrpidLogs(files, "mixed", null, 0.078125, false, { _, _ -> }, headers)
+        assertEquals(3, ldr.me7FormatValues[BAROMETRIC_PRESSURE_HEADER]?.size)
+        assertTrue(ldr.skippedNote?.contains("no-baro.csv") == true, "ldrpid skippedNote: ${ldr.skippedNote}")
+        assertTrue(ldr.skippedNote?.contains("baro_custom") == true, "ldrpid skippedNote: ${ldr.skippedNote}")
+    }
+
 }

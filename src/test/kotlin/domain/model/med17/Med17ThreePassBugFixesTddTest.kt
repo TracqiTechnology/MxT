@@ -357,18 +357,18 @@ class Med17ThreePassBugFixesTddTest {
         }
 
         // Hand-derived independent Rule T3 constants (2480cc / 5 = 0.496 dm^3, airDensity = 1.2929, 980 cc/min):
-        // E0   (density=0.755, afr=14.7): 0.6412784 / (100 * 1.6667e-5 * 14.7 * 980 * 0.755) = 0.035375 ms/%
-        // E100 (density=0.789, afr=9.0):  0.6412784 / (100 * 1.6667e-5 * 9.0  * 980 * 0.789) = 0.055290 ms/%
+        // E0   (density=0.7135, afr=14.7): 1.2929 * 0.496 / (100 * 1.6667e-5 * 14.7 * 980 * 0.7135) = 0.037433 ms/%
+        // E100 (density=0.789,  afr=9.0):  1.2929 * 0.496 / (100 * 1.6667e-5 * 9.0  * 980 * 0.789)  = 0.055290 ms/%
         val defs404A = FileInputStream(xdf404A).use { XdfParser.parseToList(it).second }
         val reparsed404A = FileInputStream(draft404A).use { BinParser.parseToList(it, defs404A) }.associateBy { it.first.tableName }
         for (slot in 0..9) {
             val gasVal = reparsed404A.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Gasoline $slot").second.zAxis[0][0]
             val ethVal = reparsed404A.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Ethanol $slot").second.zAxis[0][0]
-            assertEquals(0.035375, gasVal, 0.00003, "PFI Gasoline $slot disk readback mismatch")
+            assertEquals(0.037433, gasVal, 0.00003, "PFI Gasoline $slot disk readback mismatch")
             assertEquals(0.055290, ethVal, 0.00003, "PFI Ethanol $slot disk readback mismatch")
         }
         val nativeVal = reparsed404A.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI").second.zAxis[0][0]
-        assertEquals(0.035375, nativeVal, 0.00003, "Native PFI KRKATE disk readback mismatch")
+        assertEquals(0.037433, nativeVal, 0.00003, "Native PFI KRKATE disk readback mismatch")
 
         // 1b. Bank-filtered DS1 KRKATE (fuel_type=GASOLINE, include_native=false -> ONLY 10 Gasoline slots written; Ethanol 0..9 untouched),
         //     single-slot GDI Ethanol with rail-pressure scaling + offset_pct + dual_fuel=false (must write E100 KRKATE, never E0!),
@@ -451,10 +451,10 @@ class Med17ThreePassBugFixesTddTest {
         }
 
         val reparsedAfterBank = FileInputStream(draft404A).use { BinParser.parseToList(it, defs404A) }.associateBy { it.first.tableName }
-        // 1300cc PFI E0: 0.035375 * (980.0 / 1300.0) = 0.026667 ms/%, while Ethanol slots MUST remain 0.055290 ms/%
-        assertEquals(0.026667, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Gasoline 0").second.zAxis[0][0], 0.00004)
+        // 1300cc PFI E0 (density=0.7135): 1.2929 * 0.496 / (100 * 1.6667e-5 * 14.7 * 1300 * 0.7135) = 0.028219 ms/%, while Ethanol slots MUST remain 0.055290 ms/%
+        assertEquals(0.028219, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Gasoline 0").second.zAxis[0][0], 0.00004)
         assertEquals(0.055290, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Ethanol 0").second.zAxis[0][0], 0.00004, "Ethanol slots must stay untouched when fuel_type=GASOLINE")
-        assertEquals(0.035375, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI").second.zAxis[0][0], 0.00004, "Native PFI must stay untouched when include_native=false")
+        assertEquals(0.037433, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI").second.zAxis[0][0], 0.00004, "Native PFI must stay untouched when include_native=false")
         assertEquals(0.037929, reparsedAfterBank.getValue("Conv rel fuel mass rk into effective inj time te").second.zAxis[0][0], 0.00006, "Native GDI KRKATE must receive E100 value when fuel_type=ETHANOL and dual_fuel=false")
 
         // 2. DS1 1x1 scalar KFMIOP (400% -> 460%) chained into calcKfmirl and calcKfzw(sync_x_from_kfmiop=true)
@@ -1026,15 +1026,15 @@ class Med17ThreePassBugFixesTddTest {
                 "Switch 0 E5 LOG_DRIVEN PFI target must resolve to Gasoline 0, not Ethanol 0"
             )
 
-            // FuelTrimViewModel: positive trim across all 63 selected tables with 1 erased-flash 0xFFFF table skips that 1 uninitialized slot and writes 62,
-            // and when ONLY the erased-flash 0xFFFF slot is selected (0 initialized tables applied), emits a warning '⚠' banner instead of '✓'!
+            // A balanced fuel log exercises both banks, with one erased slot. The all-erased switch
+            // case is covered through the shared picker in FuelTrimAllSwitchesReplayTest.
             val posLog = File(tmp, "pos_trim_only.csv").apply {
                 val sb = StringBuilder()
                 sb.appendLine("DS1 firmware:1655,VAG MED17_1_62 8V0907404A")
-                sb.appendLine("TIME,nmot_w,rl_w,fr_w,fra_w,rk_w,rka_w,wdkba,B_sa,InjSys_facPrtnPfiTar,ti_l,ethanolpercent,mapswitch")
+                sb.appendLine("TIME,nmot_w,rl_w,fr_w,fra_w,rk_w,rka_w,wdkba,B_sa,InjSys_facPrtnPfiTar,ti_l,ethanolpercent,mapswitch,blendfuel")
                 var t = 0.0
-                repeat(25) {
-                    sb.appendLine(String.format(Locale.ROOT, "%.2f,2500,75.0,1.10,1.00,45.0,0.0,25.0,0,0.20,2.5,5.0,0", t))
+                repeat(200) {
+                    sb.appendLine(String.format(Locale.ROOT, "%.2f,2500,75.0,1.10,1.00,45.0,0.0,25.0,0,0.20,2.5,50.0,0,50.0", t))
                     t += 0.05
                 }
                 writeText(sb.toString())
@@ -1050,24 +1050,14 @@ class Med17ThreePassBugFixesTddTest {
                 writeTarget = fixture.binWriter.resolveWriteTarget(),
             )
             ftVm.loadFiles(listOf(posLog))
-            ftVm.setSelectActiveSwitchOnly(false)
+            ftVm.setAllMapSwitches(true)
+            ftVm.uiState.value.axisRows.forEach { ftVm.setAxisBreakpoints(it.key, it.key.original) }
             ftVm.executeBulkApply()
             val progress = ftVm.uiState.value.bulkApplyProgress.orEmpty()
             assertTrue(
                 progress.startsWith("✓ Applied corrections to 62 table(s)") &&
                     progress.contains("skipped 1 uninitialized 0xFFFF slot(s)"),
                 "FuelTrimViewModel must apply all 62 initialized tables and note the 1 skipped 0xFFFF slot, got: $progress"
-            )
-
-            // Select ONLY the 1 uninitialized 0xFFFF slot -> successCount == 0 -> must NOT emit '✓' success prefix!
-            ftVm.toggleQuickSelect(ftVm.uiState.value.selectedTables)
-            ftVm.toggleBulkTable(erasedRkw.tableName, true)
-            ftVm.executeBulkApply()
-            val zeroAppliedProgress = ftVm.uiState.value.bulkApplyProgress.orEmpty()
-            assertTrue(
-                zeroAppliedProgress.startsWith("⚠") &&
-                    zeroAppliedProgress.contains("skipped 1 uninitialized 0xFFFF slot(s)"),
-                "0 applied tables when all selected slots are 0xFFFF must emit '⚠' warning banner, got: $zeroAppliedProgress"
             )
         }
 

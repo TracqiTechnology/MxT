@@ -28,12 +28,9 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
     data class Line(val step: String, val map: String, val before: Double, val after: Double, val cells: Int)
 
     /** The rk_w tables proper: the definitions list their axes under longer names. */
-    private val rkw = Regex("Rel fuel mass fac inj type corr HO\\d(?: (?:Gasoline|Ethanol) \\d+)?")
+    private val rkw = Regex("Rel fuel mass fac inj type corr HO[123](?: (?:Gasoline|Ethanol) \\d+)?")
     private val nativeRkwTitles = setOf(
         "InjSys_RelMCorHom1_MAP", "InjSys_RelMCorHom2_MAP", "InjSys_RelMCorHom3_MAP",
-        "InjSys_RelMCorHSp2_MAP", "InjSys_RelMCorHSp2Ign_MAP",
-        "InjSys_RelMCorHSp3_MAP", "InjSys_RelMCorHSp3Ign_MAP",
-        "InjSys_RelMCorPfiHom1_MAP",
     )
     private val rkwTables by lazy {
         xdf.tables.filter { table ->
@@ -64,7 +61,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
 
     /** Fuel Trim's grid shows one of the BIN's rk_w tables as it is stored. */
     fun showsATrim(bin: ByteArray, shown: List<List<String>>) {
-        val tried = rkwTables.map { t -> runCatching { assertShows("Fuel Trim's grid (${t.name})", t.z, bin, shown, rounding = true) }.exceptionOrNull() ?: return }
+        val tried = rkwTables.map { t -> runCatching { assertShows("Fuel Trim's grid at 0x${t.z.address?.toString(16)}", t.z, bin, shown, rounding = true) }.exceptionOrNull() ?: return }
         throw tried.firstOrNull() ?: AssertionError("$pair ${tune.word}: the definition has no rk_w table")
     }
 
@@ -158,7 +155,10 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         val sharing = xdf.tables.filter { t -> written.none { it.z.address == t.z.address } && listOf(t.x?.address, t.y?.address).any { it != null && it in moved } }.distinctBy { it.z.address }
             .filter { t -> defines(t.name) }
         for (t in sharing) {
-            assertTrue(listed.any { t.name in it }, "$pair ${tune.word}: $step: ${t.name} reads an axis of $map, but the write dialog lists only $listed")
+            // KFMDS is already calculated and named in the Torque & Timing question when torqueScale != null (#446).
+            if (!(t.name == "KFMDS" && torqueScale != null)) {
+                assertTrue(listed.any { t.name in it }, "$pair ${tune.word}: $step: ${t.name} reads an axis of $map, but the write dialog lists only $listed")
+            }
             val scale = if (t.name == "KFMDS") torqueScale ?: 1.0 else 1.0
             if (!follows(step, t, before, after, scale = scale)) continue
             val old = t.z.values(before); val new = t.z.values(after)
@@ -188,7 +188,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
     }
 
     /** [t] gives on its new breakpoints what it gave there before; with [onlyCovered], where it had values before. False for a table with no readable axes, which says nothing. */
-    private fun follows(step: String, t: RawXdf.Table, before: ByteArray, after: ByteArray, onlyCovered: Boolean = false, scale: Double = 1.0): Boolean {
+    private fun follows(step: String, t: RawXdf.Table, before: ByteArray, after: ByteArray, onlyCovered: Boolean = false, scale: Double = 1.0, tableLabel: String = t.name): Boolean {
         val x = t.x?.takeIf { it.address != null } ?: return false; val y = t.y?.takeIf { it.address != null } ?: return false
         val old = t.z.values(before); val new = t.z.values(after)
         val xOld = x.values(before).flatten(); val yOld = y.values(before).flatten()
@@ -201,18 +201,18 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
             val dx = x.oneCount(after); val dy = y.oneCount(after)
             val slack = listOf(dx to 0.0, -dx to 0.0, 0.0 to dy, 0.0 to -dy).maxOf { (a, b) -> abs(between(old, xOld, yOld, xNew[c] + a, yNew[r] + b) * scale - want) }
             if (abs(want - new[r][c]) > t.z.oneCount(before) * 1.01 + slack + abs(1 - scale).coerceAtMost(1.0) * want * 0.002 + 1e-9)
-                fail("$pair ${tune.word}: $step: ${t.name}[$r][$c] is ${new[r][c]} on the new axis; the map gave ${want / scale} there before, x $scale")
+                fail("$pair ${tune.word}: $step: $tableLabel[$r][$c] is ${new[r][c]} on the new axis; the map gave ${want / scale} there before, x $scale")
         }
         return true
     }
 
-    private fun between(z: List<List<Double>>, xs: List<Double>, ys: List<Double>, x: Double, y: Double): Double {
-        fun place(axis: List<Double>, v: Double): Pair<Int, Double> {
-            val held = v.coerceIn(axis.first(), axis.last())
+    private fun between(z: List<List<Double>>, xs: List<Double>, ys: List<Double>, x: Double, y: Double, slopeX: Boolean = false): Double {
+        fun place(axis: List<Double>, v: Double, slope: Boolean = false): Pair<Int, Double> {
+            val held = if (slope) v.coerceAtLeast(axis.first()) else v.coerceIn(axis.first(), axis.last())
             val i = (axis.indexOfLast { it <= held }).coerceIn(0, maxOf(axis.size - 2, 0))
             return i to if (axis.size == 1) 0.0 else (held - axis[i]) / (axis[i + 1] - axis[i])
         }
-        val (c, u) = place(xs, x); val (r, v) = place(ys, y)
+        val (c, u) = place(xs, x, slopeX); val (r, v) = place(ys, y)
         fun row(i: Int) = z[i][c] + (z[i][minOf(c + 1, xs.lastIndex)] - z[i][c]) * u
         return row(r) + (row(minOf(r + 1, ys.lastIndex)) - row(r)) * v
     }
@@ -293,21 +293,11 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         }
     }
 
-    /** [table] follows logs that ask for [asked] times the fuel: the values that changed went that way, by about that much. */
-    fun assertFollows(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, asked: Double): Double {
-        val old = table.z.values(before).flatten(); val new = table.z.values(after).flatten()
-        val ratios = old.indices.filter { old[it] != new[it] && abs(old[it]) > table.z.oneCount(before) * 40 }.map { new[it] / old[it] }
-        assertTrue(ratios.size >= 5, "$pair ${tune.word}: $step: only ${ratios.size} values of ${table.name} changed")
-        val mean = ratios.average()
-        assertTrue((mean - 1) * (asked - 1) > 0 && abs(mean - 1) > abs(asked - 1) * 0.3 && abs(mean - 1) < abs(asked - 1) * 2, "$pair ${tune.word}: $step: the logs ask for x $asked, ${table.name} went x $mean")
-        return mean
-    }
-
     /** The [fuel] map-switch slots of the injector constant [native], by their descriptions. */
     fun slots(native: String, fuel: String): List<RawXdf.Table> =
         xdf.tables.filter { Regex("$native $fuel \\d+ .*").matches(it.description.trim()) }.distinctBy { it.z.address }
 
-    /** The constant [table] and every map-switch slot of [native]: the constant and the gasoline slots hold [e0], the ethanol slots [e100]. */
+    /** On DS1: all 20 map-switch slots of [native] (native scalar untouched). On stock: the single native [table]. */
     fun injectorWrite(step: String, native: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, e0: Double, e100: Double?, direction: Int) {
         if (e100 != null) assertTrue(e100 / e0 in 1.3..1.8, "$pair ${tune.word}: $step: ethanol needs about 1.5 times the fuel, not ${e100 / e0}")
         val copies = listOf("Gasoline" to e0, "Ethanol" to e100).flatMap { (fuel, value) ->
@@ -317,7 +307,12 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
             for (t in tables) assertEquals(value!!, t.z.values(after)[0][0], t.z.oneCount(after) * 0.51 + 5.1e-5, "$pair ${tune.word}: $step: ${t.name}")
             tables
         }
-        wrote(step, "$native x ${copies.size + 1}", table, before, after, direction = direction, shares = copies)
+        if (copies.isNotEmpty()) {
+            assertEquals(table.z.values(before), table.z.values(after), "$pair ${tune.word}: $step: DS1 write must not touch native ${table.name}")
+            wrote(step, "$native x ${copies.size}", copies.first(), before, after, direction = direction, shares = copies.drop(1))
+        } else {
+            wrote(step, "$native x 1", table, before, after, direction = direction)
+        }
     }
 
     /**
@@ -361,14 +356,52 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         }
     }
 
-    /** Every rk_w table of the definition got the correction the logs ask for: [count] tables, all alike, nothing else. */
+    /** Checks the delivered fuel correction against the old map at the written breakpoints and bounds the byte changes. */
     fun trimmed(step: String, before: ByteArray, after: ByteArray, count: Int, asked: Double) {
         val tables = rkwTables.distinctBy { it.z.address }
-        val changed = tables.filter { it.z.values(before) != it.z.values(after) }
-        assertEquals(count, changed.size, "$pair ${tune.word}: $step: the screen says $count tables, the BIN has ${changed.size} of ${tables.size} changed")
-        assertEquals(tables.size, changed.size, "$pair ${tune.word}: $step: rk_w tables left as they were: ${(tables - changed.toSet()).map { it.name }}")
-        for (t in changed) assertFollows(step, t, before, after, asked)
-        wrote(step, "rk_w x $count", changed.first(), before, after, direction = 0, shares = changed)
+        val splitBank = Regex("\\b(Gasoline|Ethanol) [0-9]$")
+        val grouped = tables.groupBy { splitBank.find(it.title)?.groupValues?.get(1) }
+        assertEquals(3, grouped[null].orEmpty().size, "$pair: three Bosch trim maps")
+        val corrected = mutableListOf<RawXdf.Table>()
+        for (table in tables) {
+            val x = requireNotNull(table.x)
+            val y = requireNotNull(table.y)
+            val xs = x.values(before).flatten(); val ys = y.values(before).flatten()
+            val old = table.z.values(before)
+            val written = table.z.values(after)
+            val epsilon = table.z.oneCount(before) * 2.01
+            val ratios = y.values(after).flatten().flatMapIndexed { r, speed ->
+                x.values(after).flatten().mapIndexedNotNull { c, load ->
+                    val base = between(old, xs, ys, load, speed, slopeX = true)
+                    (written[r][c] / base).takeIf { base > epsilon * 20 && abs(written[r][c] - base) > epsilon }
+                }
+            }
+            if (ratios.isEmpty()) continue
+            val address = table.z.address?.toString(16)
+            assertTrue(ratios.size >= 5, "$pair: only ${ratios.size} corrected cells at 0x$address")
+            val delta = ratios.average() - 1
+            assertTrue(delta * (asked - 1) > 0 && abs(delta) in abs(asked - 1) * 0.3..abs(asked - 1) * 2,
+                "$pair: $step asks for x $asked, the table at 0x$address went x ${delta + 1}")
+            corrected += table
+        }
+        for ((bank, group) in grouped) {
+            if (bank == null || group.any { it in corrected }) assertTrue(corrected.containsAll(group), "$pair: partial trim of ${bank ?: "Bosch"} maps")
+        }
+        if (grouped.size > 1) assertTrue(corrected.size > 3, "$pair: none of the switched copies received a correction")
+
+        val movedAxes = tables.flatMap { listOfNotNull(it.x, it.y) }
+            .filter { it.address != null && it.values(before) != it.values(after) }.map { it.address }.toSet()
+        val siblings = xdf.tables.filter { t ->
+            tables.none { it.z.address == t.z.address } && (t.x?.address in movedAxes || t.y?.address in movedAxes)
+        }.distinctBy { it.z.address }
+        siblings.forEach { follows(step, it, before, after, onlyCovered = true, tableLabel = "0x${it.z.address?.toString(16)}") }
+        val constants = if (grouped.size == 1) listOf("Gasoline", "Ethanol").flatMap { fuel ->
+            (slots("KRKATE", fuel) + slots("KRKATEPFI", fuel)).filter { it.z.values(before) != it.z.values(after) }
+        } else emptyList()
+        fun moved(axis: RawXdf.Axis?) = axis?.bytes?.any { before[it] != after[it] } == true
+        val changed = (tables + siblings + constants).filter { moved(it.z) || moved(it.x) || moved(it.y) }
+        assertEquals(count, changed.size, "$pair: $step: screen proposed $count tables and ${changed.size} changed")
+        wrote(step, "rk_w homogeneous", corrected.first(), before, after, direction = 0, shares = changed, movesAxes = true)
     }
 
     /** An axis written with a map: the screen's breakpoints are in the BIN and its last one moved [direction]. */

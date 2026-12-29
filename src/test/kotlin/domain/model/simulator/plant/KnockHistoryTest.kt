@@ -90,6 +90,49 @@ class KnockHistoryTest {
         assertNull(alone.knock.assess(5000.0, 200.0, 12.0, 15.0).expectedRetardDeg, "two pulls are too few")
     }
 
+    /**
+     * MBT is 6° over the base's 12°. Where the car knocks, the base keeps 10° (12° less 2°) and 3° more asked keeps 10° too
+     * (15° less 5°): no more torque. Where it does not, 15° of 18° beats 12° by e^(0.00044 x (6² - 3²)) = 1.012.
+     */
+    @Test
+    fun `timing the engine would knock away adds no torque`() {
+        fun map(z: Double) = Map3d(arrayOf(50.0, 200.0), arrayOf(3000.0, 5000.0), Array(2) { arrayOf(z, z) })
+        fun tune(timing: Double) = EcuCalibrationSnapshot(label = "$timing", platform = EcuPlatform.ME7, kfzw = map(timing), displacementLiters = 2.7, cylinders = 6)
+        fun file(p: LoggedWotPull, n: Int) = p.samples.map { it.copy(sourceFile = "$n.csv", actualMapMbar = 2000.0, wgdcPct = 40.0, pedalPct = 100.0) }
+        fun quietPull(asked: Double) = pull(asked).let { p ->
+            p.copy(samples = p.samples.map { it.copy(timingDeg = asked, maxKnockRetardDeg = 0.0, meanKnockRetardDeg = 0.0) })
+        }
+        val plant = EnginePlantCalibrator.calibrate(file(pull(12.0), 1) + file(pull(12.0), 2), tune(12.0))
+        val knocking = plant.copy(knock = plant.knock.copy(history = history))
+        val quiet = plant.copy(
+            knock = plant.knock.copy(
+                history = KnockHistory.of(
+                    listOf(listOf(quietPull(12.0), quietPull(12.0))) + listOf(16.0, 8.0, 14.0, 10.0, 15.0, 11.0).map { listOf(quietPull(it)) }
+                )
+            )
+        )
+        val conditions = SimulationConditions(iatC = 25.0)
+        fun runs(on: EnginePlantModel, timing: Double) = ClosedLoopEngineSimulator.compareBins(on, tune(12.0), tune(timing), conditions)
+        fun at5000(result: PullSimulationResult) = result.steps.first { it.rpm >= 5000.0 }
+        fun gain(on: EnginePlantModel) = runs(on, 15.0).let { r ->
+            val (base, more) = at5000(r.baseResult) to at5000(r.candidateResult)
+            (more.torqueNm / more.rlTruePct) / (base.torqueNm / base.rlTruePct)
+        }
+
+        assertEquals(1.012, gain(quiet), 0.003)
+        assertEquals(1.0, gain(knocking), 0.005)
+        val knocked = runs(knocking, 15.0)
+        assertEquals(2.0, at5000(knocked.baseResult).expectedKnockRetardDeg, 0.7)
+        assertEquals(5.0, at5000(knocked.candidateResult).expectedKnockRetardDeg, 1.0)
+        assertEquals(15.0, at5000(knocked.candidateResult).timingDeg, 1e-9, "the angle asked for, before the retard")
+
+        // The torque fit already holds the base's knock: the base loses nothing more to it.
+        val same = runs(knocking, 12.0)
+        val without = runs(plant.copy(knock = plant.knock.copy(history = KnockHistory.of(emptyList()))), 12.0)
+        assertEquals(same.baseResult.steps.map { it.torqueNm }, same.candidateResult.steps.map { it.torqueNm })
+        assertEquals(without.baseResult.steps.map { it.torqueNm }, same.baseResult.steps.map { it.torqueNm })
+    }
+
     /** Eight pulls at 8° and none with knock, at 160 % and no more. */
     @Test
     fun `pulls without knock do not vouch for a load or a timing none of them ran`() {

@@ -96,7 +96,7 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
             assertEquals(1, newerApply, "ME7 load-axis banner keeps Apply")
             assertEquals(0, newerReference)
             assertEquals(1, warned, "the shared-axis prompt must have been shown")
-            assertTrue("KFZW2" in listed && "KFZWMS" in listed, "prompt must list KFZW2 and KFZWMS; got: $listed")
+            assertTrue("KFZWMS" in listed && "KFZW2" !in listed, "prompt must list KFZWMS without repeating KFZW2; got: $listed")
             val status = pageStatus()
             assertTrue(
                 status.contains("Refusing to write 'KFZW'") &&

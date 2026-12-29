@@ -492,22 +492,30 @@ class Med17EndToEndCustomerWorkflowTest {
                 profileName = "Audi RS3 / TTRS 2.5 TFSI (DAZA) — MED17.1.62",
                 openDraft = true,
             )
-            replay.CarLogs.open(listOf(e5Log), fixture = fixture)
+            val bothFuels = File(tmp, "both-fuels.csv").apply {
+                writeText(buildString {
+                    appendLine("DS1 firmware:test,MED17")
+                    appendLine("TIME,nmot_w,rl_w,fr_w,fra_w,blendfuel,mapswitch")
+                    repeat(200) { i -> appendLine("${i / 10.0},2500,75,1.10,1.0,50,0") }
+                })
+            }
+            replay.CarLogs.open(listOf(bothFuels), fixture = fixture)
             val ctx = CarContext.forPlatform(EcuPlatform.MED17)
             val (scope, _) = MxTKoin.openCarScope(fixture.koin, ctx, "404e-stock-63-bulk")
             val ftVm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
             ftVm.syncToolContext(
                 carId = opened404E.car.id,
-                logSignature = "404e-e5-r0",
-                logFiles = listOf(e5Log),
+                logSignature = "404e-mixed-r0",
+                logFiles = listOf(bothFuels),
                 logRevisions = setOf(0),
                 hasLogs = true,
                 writeTarget = fixture.binWriter.resolveWriteTarget(),
             )
-            ftVm.loadFiles(listOf(e5Log))
+            ftVm.loadFiles(listOf(bothFuels))
             ftVm.updateTrimThresholdText("1.0")
             assertTrue(ftVm.applySettingsFromInputs())
-            ftVm.setSelectActiveSwitchOnly(false)
+            ftVm.setAllMapSwitches(true)
+            ftVm.uiState.value.axisRows.forEach { ftVm.setAxisBreakpoints(it.key, it.key.original) }
             ftVm.executeBulkApply()
             assertTrue(
                 ftVm.uiState.value.bulkApplyProgress.orEmpty().startsWith("✓ Applied corrections to 63 table(s)"),

@@ -138,7 +138,7 @@ class FileBinWriteGateway(
         val family = car?.family ?: standaloneFamily()
         if (family != EcuPlatform.MED17) return definitions
         val policy = EcuModules.forPlatform(family).calibrationStrategies ?: return definitions
-        val platform = if (car == null || (!car.definitions.hasDefinitionSource && car.definitions.winOlsCsv == null)) {
+        val platform = if (car == null || !car.definitions.hasDefinitionSource) {
             val pair = PlatformPair(
                 CalibrationPlatformService.definition(family, definitions),
                 CalibrationPlatformService.binary(family, file, definitions),

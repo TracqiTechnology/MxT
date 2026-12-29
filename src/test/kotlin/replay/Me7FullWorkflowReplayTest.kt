@@ -81,7 +81,7 @@ import support.firstWriteCopy
  *  2. Every write modifies ONLY its exact target regions in `R1.bin` (zero cross-map clobbering
  *     across all 12 sequential writes, and `R0.bin` stays byte-identical to stock).
  *  3. Chained dependencies genuinely flow forward:
- *     - Open Loop MLHFM operates on top of Closed Loop's written MLHFM;
+ *     - Open Loop MLHFM replaces the draft's curve with its correction of the parent's;
  *     - KFMIRL inverts KFMIOP's rescaled torque table;
  *     - KFZWOP & KFZWOP2 & KFMDS are resampled by KFMIOP's axis write;
  *     - Optimizer computes KFLDIMX corrections on top of LDRPID's newly written KFLDIMX x-axis;
@@ -112,9 +112,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         const val MLHFM_ADDR = 0x14254
         const val MLHFM_BYTES = 1024
         const val CL_MLHFM_SHA256 = "b3c8bcf4e012c1d5786dc722ff0ed8ef6bb0c882afa55a53e3b02e5f6327ce0b"
-        const val OL_MLHFM_SHA256 = "19173d915a55ba7c542f26103f6647869463b1069b49af1ea40927ecc06176b0"
         val CL_SPOTS = mapOf(100 to 358, 110 to 421, 120 to 491)
-        val OL_SPOTS = mapOf(100 to 358, 250 to 2009, 300 to 3147, 350 to 4604, 400 to 6485, 450 to 8793)
+        const val OL_MLHFM_SHA256 = "45b3c71773eeea45ec85f142320082045888efcaa32ac27d416b59b6493f0821"
+        val OL_SPOTS = mapOf(100 to 325, 250 to 2009, 300 to 3147, 350 to 4604, 400 to 6485, 450 to 8793)
 
         // Step 4: PLSOL FR curve
         // (a) auto-filled from R0's me7logger.csv (172 WOT rows: mean pus_w=839.9 hPa, solved kfurl=0.1010, tans=20.0):
@@ -242,7 +242,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
                 openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                onNode(hasText("Write KRKTE to Rev. 1") and hasClickAction()).assertIsEnabled()
+                onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsEnabled()
                 val r1 = draftBin(store, carId, 1)
 
                 // ── STEP 1: Fueling (KRKTE) ───────────────────────────────
@@ -256,9 +256,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                     abs(shownKrkte.toDouble() - KRKTE_550_FR) <= KRKTE_550_FR * 0.0005,
                     "KRKTE $shownKrkte must match ME7 FR $KRKTE_550_FR"
                 )
-                onNodeWithText("Write KRKTE to Rev. 1").performClick()
+                onNodeWithText("Write 2 maps to Rev. 1").performClick()
                 waitForIdle()
-                onNodeWithText("Are you sure you want to write KRKTE to the binary?").assertExists()
+                onNodeWithText("Are you sure you want to write KRKTE · KVB to the binary?").assertExists()
                 val beforeKrkte = firstWriteCopy(store.carDir(carId)).readBytes()
                 assertContentEquals(stockBytes, beforeKrkte, "R1 starts as a copy of R0")
                 onNodeWithText("Yes").performClick()
@@ -269,7 +269,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assertTrue(bandHasText("krkte-write-band", "Written successfully"), "Step 1 KRKTE status")
                 val afterKrkte = r1.readBytes()
                 assertEquals(KRKTE_550_RAW, u16(afterKrkte, KRKTE_ADDR), "Step 1 KRKTE word 555 (0x022B)")
-                assertChangedOnly("Step 1 KRKTE", beforeKrkte, afterKrkte, KRKTE_ADDR..KRKTE_ADDR + 1)
+                // The M-box XDF puts KVB at 0x1A4D7 with 3.046875 cm³/min per count.
+                assertEquals(550.0, afterKrkte[0x1A4D7].toUByte().toInt() * 3.046875, 3.046875)
+                assertChangedOnly("Step 1 KRKTE and KVB", beforeKrkte, afterKrkte, KRKTE_ADDR..KRKTE_ADDR + 1, 0x1A4D7..0x1A4D7)
                 waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") == "0.061605" }
 
                 // ── STEP 2: WDKUGDN (ME7 FR DAMOS #192 calculation on stock BIN before non-cam logs enter R0) ──
@@ -288,13 +290,12 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assertChangedOnly("Step 2 WDKUGDN", beforeWdk, afterWdk, ThrottleW10.WDKUGDN_Z until ThrottleW10.WDKUGDN_Z + 24)
 
                 // ── STEP 3: Closed Loop (MLHFM on me7logger.csv) ──────────
-                openStep(CalibrationStepId.CLOSED_LOOP)
+                openStep(CalibrationStepId.MAF)
                 importOnTool(chooser, listOf(clLog))
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from Rev. 0" }
-                openMlhfmTab("cl-tab-0")
+                openMlhfmTab("closed")
                 val beforeCl = r1.readBytes()
-                clickFuelingBandWrite("cl-write-band")
-                click("cl-write-confirm-yes")
+                clickFuelingBandWrite("maf-write-band")
                 val afterCl = r1.readBytes()
                 assertEquals(
                     CL_MLHFM_SHA256,
@@ -304,32 +305,44 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 for ((binIdx, expectedWord) in CL_SPOTS) {
                     assertEquals(expectedWord, u16(afterCl, MLHFM_ADDR + 2 * binIdx), "CL MLHFM[$binIdx]")
                 }
-                assertChangedOnly("Step 2 CL MLHFM", beforeCl, afterCl, MLHFM_ADDR until MLHFM_ADDR + MLHFM_BYTES)
+                // The same write carries KFKHFM (14 x 14 bytes at 0x10CA1) for the closed-loop trims, and lifts the KFMLDMX
+                // cells (8 x 8 x 16 bit at 0x1BA86) the logged airflow comes close to
+                val kfkhfm = 0x10CA1 until 0x10CA1 + 14 * 14
+                val kfmldmx = 0x1BA86 until 0x1BA86 + 2 * 8 * 8
+                assertChangedOnly("Step 2 CL MLHFM", beforeCl, afterCl, MLHFM_ADDR until MLHFM_ADDR + MLHFM_BYTES, kfkhfm, kfmldmx)
                 awaitMapParsed {
                     val mlhfm = projectFixture!!.findMap(CalibrationMapSlot.MLHFM)?.second
                     mlhfm != null && abs(mlhfm.zAxis[120][0] - 49.1) < 1e-6
                 }
 
-                // ── STEP 3: Open Loop (MLHFM chained ON TOP OF Step 2 CL) ─
-                openStep(CalibrationStepId.OPEN_LOOP)
+                // ── STEP 3: Open Loop, on the draft parent's (stock) curve ──
+                // One MAF write calculates from the parent's curve. No engine turns this fast, so closed loop takes no
+                // sample and open loop alone corrects.
+                openStep(CalibrationStepId.MAF)
+                click("cl-configure-filter")
+                waitForTag("cl-filter-rpm")
+                typeInto("cl-filter-rpm", "100000")
+                click("cl-filter-apply")
+                waitUntil(timeoutMillis = WAIT_MS) { !exists("cl-filter-rpm") }
                 // Open Loop reads both of R0's ME7 logs and pairs the Zeitronix export with the one of its drive.
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from Rev. 0" }
                 importOnTool(chooser, listOf(olLog, afrLog), prefix = "tool-logs-afr")
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "2 logs from Rev. 0" }
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" }
-                openMlhfmTab("ol-tab-0")
+                openMlhfmTab("open")
                 val beforeOl = r1.readBytes()
-                clickFuelingBandWrite("ol-write-band")
+                clickFuelingBandWrite("maf-write-band")
+                waitUntil(timeoutMillis = WAIT_MS) { !r1.readBytes().contentEquals(beforeOl) }
                 val afterOl = r1.readBytes()
                 assertEquals(
                     OL_MLHFM_SHA256,
                     sha256(afterOl.copyOfRange(MLHFM_ADDR, MLHFM_ADDR + MLHFM_BYTES)),
-                    "Step 3 Open Loop MLHFM SHA-256 chained over Step 2 CL MLHFM"
+                    "Step 3 Open Loop MLHFM SHA-256 from the parent's curve"
                 )
                 for ((binIdx, expectedWord) in OL_SPOTS) {
                     assertEquals(expectedWord, u16(afterOl, MLHFM_ADDR + 2 * binIdx), "OL MLHFM[$binIdx]")
                 }
-                assertChangedOnly("Step 3 OL MLHFM", beforeOl, afterOl, MLHFM_ADDR until MLHFM_ADDR + MLHFM_BYTES)
+                assertChangedOnly("Step 3 OL MLHFM", beforeOl, afterOl, MLHFM_ADDR until MLHFM_ADDR + MLHFM_BYTES, kfkhfm, kfmldmx)
                 awaitMapParsed {
                     val mlhfm = projectFixture!!.findMap(CalibrationMapSlot.MLHFM)?.second
                     mlhfm != null && abs(mlhfm.zAxis[450][0] - 879.3) < 1e-6
@@ -387,8 +400,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_15", "7000")
                 clickPageWrite()
-                assertEquals(listOf("KFMDS", "KFZWOP", "KFZWOP2"), listedSharers().sorted(), "KFMIOP shared-axis siblings")
-                confirm("Write anyway")
+                assertTrue(!exists("shared-axis-affected-list"), "KFMDS, KFZWOP and KFZWOP2 are already named in the question (#446)")
+                confirm("Yes")
                 assertEquals("Written successfully", pageStatus(), "Step 5 KFMIOP status")
                 val afterIop = r1.readBytes()
                 assertImage(
@@ -429,7 +442,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 onNodeWithTag("kfzw-sync-y-apply").performClick()
                 waitForIdle()
                 clickPageWrite()
-                assertEquals(listOf("KFDZK", "KFSWKFZK", "KFZW2", "KFZWMS"), listedSharers().sorted(), "KFZW sharers")
+                assertEquals(listOf("KFDZK", "KFSWKFZK", "KFZWMS"), listedSharers().sorted(), "KFZW sharers")
                 confirm("Write anyway")
                 val refusedStatus = pageStatus()
                 assertTrue(
@@ -609,10 +622,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             )
             // After restart the write still targets the next draft.
             openStep(CalibrationStepId.INJECTORS)
-            val write = onNode(hasText("Write KRKTE to Rev. 2") and hasClickAction())
-            write.assertDoesNotExist()
+            onNode(hasText("Write KRKTE to Rev. 2") and hasClickAction()).assertIsEnabled()
             InjectionW7.run { fieldHolding("550.0") }.performScrollTo().performTextReplacement("600")
-            write.assertIsEnabled()
+            onNode(hasText("Write 2 maps to Rev. 2") and hasClickAction()).assertIsEnabled()
         }
     }
 
@@ -693,7 +705,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfzw-sync-y-apply").performClick()
             waitForIdle()
             clickPageWrite()
-            assertEquals(listOf("KFDZK", "KFMDS", "KFSWKFZK", "KFZW2 (16-bit load)", "KFZWMS", "KFZWOP", "KFZWOP2"), listedSharers().sorted())
+            assertEquals(listOf("KFDZK", "KFSWKFZK", "KFZWMS"), listedSharers().sorted())
             confirm("Write anyway")
             assertEquals("Written successfully", pageStatus())
             val afterIop = r1.readBytes()
