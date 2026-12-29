@@ -315,7 +315,8 @@ class AppProjectController(
         val defaultTotal = ProfileCatalog.totalDisplacement(defaultPrimary.displacement, defaultPrimary.numCylinders)
         val defaultPlsol = bundled?.plsol?.displacement ?: PlsolConfig().displacement
         val plsol = settings.plsol.displacement
-        val primaryChanged = abs(total - defaultTotal) >= 1e-6
+        // A stored per-cylinder value is explicit even when it normalizes to today's default total.
+        val primaryChanged = total != primary.displacement || abs(total - defaultTotal) >= 1e-6
         val plsolChanged = abs(plsol - defaultPlsol) >= 1e-6
         if (!primaryChanged && !plsolChanged) return normalized
         val retained = if (!primaryChanged && plsol.isFinite() && plsol > 0.0) plsol else total

@@ -125,7 +125,7 @@ internal class DisplacementViewModel(private val session: CarSession) : Closeabl
                 if (DisplacementView(litres, constants) != ui.view || batch.isEmpty() || source != calibration.value.source()) {
                     return@withContext
                 }
-                val outcome = writer.writeBatchToDraft(batch, asked)
+                val outcome = writer.writeBatchToDraft(batch, asked = asked)
                 if (outcome == BinWriteOutcome.Success) {
                     edits.compareAndSet(manual, Edits())
                     writeState.update { it.copy(commit = writer.commitCount.value, outcome = outcome) }

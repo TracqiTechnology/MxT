@@ -23,6 +23,7 @@ import domain.session.firstNonZeroRowAverage
 import domain.session.lookupRpmRow0
 import domain.session.parseVeSamples
 import domain.session.solveKfpbrk
+import domain.session.storedVeMap
 import domain.session.veSolverSamples
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -550,7 +551,7 @@ class VeModelViewModel(
         ): Map3d? {
             if (pair == null || suggestion == null || waitingForRead || logsLoading) return edited
             val (definition, original) = pair
-            val stored = storedMap(definition, suggestion)
+            val stored = storedVeMap(session.binWriter, definition, suggestion)
             lastSuggested[view] = stored
             val decline = declined[view] ?: return edited
             if (decline.readCommit != cal.readCommit) {
@@ -573,7 +574,7 @@ class VeModelViewModel(
         fun afterWrite(name: String, pair: Pair<TableDefinition, Map3d>?, refused: Boolean, edited: Map3d?, calculated: Map3d?): Map3d? {
             val (definition, file) = pair ?: return null
             val next = if (refused) file else edited ?: written[name] ?: calculated ?: file
-            return if (next == file) file else storedMap(definition, next)
+            return if (next == file) file else storedVeMap(session.binWriter, definition, next)
         }
         val kfurlAfterWrite =
             afterWrite("KFURL", kfurlPair, kfurlRefusal != null, working.kfurlEdited, kfurlCalculated)
@@ -713,11 +714,6 @@ class VeModelViewModel(
     }
 
     // ── Pure Calculation Helpers ──────────────────────────────────────────
-
-    private fun storedMap(definition: TableDefinition, map: Map3d): Map3d =
-        Map3d(map.xAxis, map.yAxis, Array(map.zAxis.size) { row ->
-            Array(map.zAxis[row].size) { col -> session.binWriter.storedValue(definition.zAxis, map.zAxis[row][col]) }
-        })
 
     private fun buildPressureBins(samples: List<KfurlSolver.MeasuredPressureSample>): List<Int> {
         val maxP = samples.maxOfOrNull { it.manifoldPressureHpa } ?: 2400.0

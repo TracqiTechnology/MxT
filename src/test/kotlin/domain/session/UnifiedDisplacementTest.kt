@@ -28,6 +28,8 @@ class UnifiedDisplacementTest {
         "3.0, 2.7, 3.0, 3.0",
         "2.6976, 3.1, 3.1, 3.1",
         "3.0, 3.1, 3.0, 3.0",
+        "0.4496, 2.5, 2.6976, 2.6976",
+        "2.6976, 2.5, 2.5, 2.5",
     )
     fun `opening legacy car settings uses the customized displacement and prefers primary when both changed`(
         oldPrimary: Double,
@@ -61,6 +63,14 @@ class UnifiedDisplacementTest {
             assertEquals(expected, savedCar.setup.settings?.primaryFueling?.displacement)
             assertEquals(storedPlsol, savedCar.setup.settings?.plsol?.displacement)
             assertContentEquals(stockBytes, r0.readBytes())
+            if (oldPrimary == 0.4496) {
+                val migrated = carFile.readBytes()
+                fixture.store.markMigratedFromPreferences()
+                fixture.controller.startup()
+                assertContentEquals(migrated, carFile.readBytes(), "the second start keeps the migrated settings")
+                assertEquals(expected, settings.loadPrimaryFuelingSettings().displacement)
+                assertEquals(expected, settings.loadPlsolSettings().displacement)
+            }
             if (oldPrimary == 2.6976 && oldPlsol == 2.7) {
                 assertContentEquals(beforeOpen, carFile.readBytes(), "two defaults do not migrate")
                 val (scope, _) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(savedCar))

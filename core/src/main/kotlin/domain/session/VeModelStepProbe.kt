@@ -76,8 +76,11 @@ internal fun prepareVe(inputs: StepInputs): StepProposal? {
             fit.kfurlCalculated?.let { add(url.first to it) }
             if (prgBase != null && fit.kfprgRefusal == null) fit.kfprgCalculated?.let { add(prgBase.first to it) }
             if (fit.kfurl != null && brkBase != null && fit.kfpbrkRefusal == null) {
-                val newUrl = fit.kfurlCalculated ?: urlBase.second
-                val newPrg = fit.kfprgCalculated ?: prgBase?.second
+                val newUrl = fit.kfurlCalculated?.let { storedVeMap(session.binWriter, urlBase.first, it) } ?: urlBase.second
+                val newPrg = prgBase?.let { (definition, original) ->
+                    val fitted = fit.kfprgCalculated?.takeIf { fit.kfprgRefusal == null }
+                    fitted?.let { storedVeMap(session.binWriter, definition, it) } ?: original
+                }
                 add(brkBase.first to solveKfpbrk(
                     samples, brkBase.second,
                     { lookupRpmRow0(newUrl, it)?.times(norm.kfurlZScale) ?: currentUrl },

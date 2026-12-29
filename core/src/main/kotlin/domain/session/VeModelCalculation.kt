@@ -1,12 +1,14 @@
 package domain.session
 
 import data.contract.Me7LogFileContract
+import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.alphan.AlphaNDiagnostic
 import domain.model.optimizer.KfprgSolver
 import domain.model.optimizer.KfurlSolver
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.simulator.Me7Simulator
+import domain.port.BinWriteGateway
 import domain.port.LogSessionRepository
 import ecu.api.EcuModule
 import kotlinx.coroutines.CancellationException
@@ -20,6 +22,14 @@ private const val KFPRG_LIMIT_REASON = "KFPRG fit ended at the 0–400 hPa searc
 
 private fun kfprgBelowZeroReason(rpm: Double): String =
     "KFPRG would be below 0 hPa at ${rpm.toInt()} rpm: the file's cam-row offset is larger than the fit"
+
+/** The z values a VE proposal will read back, used for dependent fits and stored-value comparisons. */
+fun storedVeMap(writer: BinWriteGateway, definition: TableDefinition, map: Map3d): Map3d =
+    Map3d(map).also { stored ->
+        for (row in stored.zAxis) {
+            for (column in row.indices) row[column] = writer.storedValue(definition.zAxis, row[column])
+        }
+    }
 
 data class ParsedVeSamples(
     val allSamples: List<KfurlSolver.MeasuredPressureSample>,
