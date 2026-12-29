@@ -90,12 +90,9 @@ data class PressureSensorDefinition internal constructor(
         typed: Map<PressureSensorKey, Double> = emptyMap(),
     ): PressureSensorReading? {
         val sensor = sensor(position) ?: return null
-        fun effective(constant: PressureSensorConstant): Double? {
-            val symbol = sensor.constants[constant]?.firstOrNull { it in scalars } ?: return null
-            val scalar = scalars.getValue(symbol)
-            val value = typed[PressureSensorKey(position, constant)] ?: return scalar.value
-            return scalar.storedValue(value)?.let { it * scalar.multiplier }
-        }
+        val fields = fields(position)
+        fun effective(constant: PressureSensorConstant): Double? =
+            fields.firstOrNull { it.key.constant == constant }?.let { held(it, typed) }
         val factor = effective(PressureSensorConstant.Factor)
         val offset = effective(PressureSensorConstant.Offset)
         val lastSignal = if (interfaceType == PressureSensorInterface.Sent) LAST_SENT_COUNT
@@ -126,9 +123,11 @@ data class PressureSensorDefinition internal constructor(
             val voltages = listOf(PressureSensorConstant.UpperVoltage, PressureSensorConstant.LowerVoltage)
                 .map { constant -> fields.firstOrNull { it.key.constant == constant } }
             val (upper, lower) = voltages
-            if (upper != null && lower != null && (upper.key in typed || lower.key in typed) &&
-                (typed[upper.key] ?: upper.value) <= (typed[lower.key] ?: lower.value)
-            ) return "${position.title} upper limit above lower"
+            if (upper != null && lower != null && (upper.key in typed || lower.key in typed)) {
+                // As the file would hold them: two different typed voltages can share a count.
+                val apart = checkNotNull(held(upper, typed)) - checkNotNull(held(lower, typed))
+                if (apart <= SAME_VOLTAGE) return "${position.title} upper limit above lower"
+            }
         }
         return null
     }
@@ -147,6 +146,13 @@ data class PressureSensorDefinition internal constructor(
                 }
             }
         }
+    }
+
+    /** [field]'s value as the file would hold it with [typed] written, or null when it cannot be stored. */
+    private fun held(field: PressureSensorField, typed: Map<PressureSensorKey, Double>): Double? {
+        val value = typed[field.key] ?: return field.value
+        val scalar = scalars.getValue(field.symbols.first())
+        return scalar.storedValue(value)?.let { it * scalar.multiplier }
     }
 
     private fun sensor(position: PressureSensorPosition): SensorSymbols? =
@@ -182,6 +188,9 @@ internal data class SensorScalar(
  * every SENT sensor.
  */
 private const val LAST_SENT_COUNT = 3896.0
+
+/** Volts closer than this are one stored voltage, whichever unit each limit's definition counts in. */
+private const val SAME_VOLTAGE = 1e-9
 
 /** A SENT sensor identifier is 12 bits. */
 private const val MAX_SENSOR_TYPE = 4095.0

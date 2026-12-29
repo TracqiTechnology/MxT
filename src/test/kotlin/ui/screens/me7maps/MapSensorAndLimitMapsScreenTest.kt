@@ -167,6 +167,7 @@ class MapSensorAndLimitMapsScreenTest {
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
         )
         writer.encodableRangeResolver = { BinWriter.encodableRange(it) }
+        writer.storedValueResolver = BinWriter::storedValue
         val platform = domain.model.platform.CalibrationPlatformService.binary(EcuPlatform.ME7, binCopy, cal.state.value.tableDefinitions)
         val settings = FakeCarSettingsRepository(initialHack5120 = platform == domain.model.platform.CalibrationPlatform.ME7_5120)
         val koinApp = MxTKoin.createApplication(
@@ -225,6 +226,37 @@ class MapSensorAndLimitMapsScreenTest {
         waitForIdle()
         onNodeWithText("700.00").assertExists()
         onNode(hasText("Write DSLGRAD to Rev. 1") and hasClickAction()).assertIsEnabled()
+    }
+
+    @Test
+    fun `the band shows what the file will hold, not what is typed`(@TempDir tmp: File) =
+        withSensorPage(tmp, transform = { it }) { _ ->
+            // A third of a count past 700 = 44800 / 64: the file holds 700.
+            onNodeWithTag("map-wizard-dslgrad").performTextReplacement("700.0052")
+            waitForIdle()
+            val inBand = hasAnyAncestor(hasTestTag("map-sensor-write-band"))
+            onNode(hasText("700.00") and inBand).assertExists()
+            onNode(hasText("700.01") and inBand).assertDoesNotExist()
+        }
+
+    @Test
+    fun `with no BIN the button is there, greyed, with its reason`(@TempDir tmp: File) = withSensorPage(
+        tmp,
+        transform = { CalibrationState() },
+    ) { _ ->
+        onNode(hasText("Write", substring = true) and hasClickAction()).assertIsDisplayed().assertIsNotEnabled()
+        onNodeWithTag("write-target-reason").assertTextEquals("No BIN loaded")
+    }
+
+    @Test
+    fun `with neither constant defined the button is there, greyed, with its reason`(@TempDir tmp: File) = withSensorPage(
+        tmp,
+        transform = { state ->
+            state.copy(tables = state.tables.filterNot { it.first.tableName in setOf("DSLGRAD", "DSLOFS") })
+        },
+    ) { _ ->
+        onNode(hasText("Write", substring = true) and hasClickAction()).assertIsDisplayed().assertIsNotEnabled()
+        onNodeWithTag("write-target-reason").assertTextEquals("DSLGRAD and DSLOFS are not in this definition")
     }
 
     /** 1200 hPa/V with the stock -16.41 hPa: 463.59 hPa at 0.40 V and 5563.59 hPa at 4.65 V, no known sensor. */

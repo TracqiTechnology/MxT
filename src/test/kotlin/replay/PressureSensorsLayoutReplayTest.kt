@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.ComposeUiTest
@@ -89,12 +90,47 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
                 waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                     onAllNodes(hasText("Pressure sensor constants are not in this definition")).fetchSemanticsNodes().isNotEmpty()
                 }
+                assertGreyedWrite("Pressure sensor constants are not in this definition")
                 onNodeWithText("Open Setup").assertIsDisplayed()
                 save(onRoot().captureToImage().toAwtImage(), "1100x800-light-refusal")
                 onNodeWithText("Open Setup").performClick()
                 assertTrue(opened)
             }
         }
+    }
+
+    @Test
+    fun aCarWithNoBinKeepsTheButtonGreyedAndSaysWhy() = withSyntheticCar { _, _, _ ->
+        TestCarFixture().use { fixture ->
+            fixture.openCar(EcuPlatform.MED17, bin = null, xdf = File(scratch, "public-test.xdf"))
+            runReplayUiTest(size = Size(1100f, 800f), density = Density(1f, 1f), paint = true) {
+                setContent { fixture.ProvideKoin { MxTTheme(darkTheme = false) { ScreenGround { PressureSensorsScreen {} } } } }
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    onAllNodes(hasText("No BIN is loaded")).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertGreyedWrite("No BIN is loaded")
+                save(onRoot().captureToImage().toAwtImage(), "1100x800-light-no-bin")
+            }
+        }
+    }
+
+    @Test
+    fun constantsThatCannotBeReadGreyTheButtonWithAShortReason() = withSyntheticCar(unit = "psi") { fixture, _, _ ->
+        runReplayUiTest(size = Size(1100f, 800f), density = Density(1f, 1f), paint = true) {
+            setContent { fixture.ProvideKoin { MxTTheme(darkTheme = false) { ScreenGround { PressureSensorsScreen {} } } } }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                onAllNodes(hasText("Open Setup") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+            }
+            // The page lists all ten; the band does not repeat them.
+            onNodeWithText("PIntkVUs_facCnvnSlopAdc_C cannot be read as a pressure sensor constant", substring = true)
+                .assertExists()
+            assertGreyedWrite("No pressure sensor constant can be read")
+        }
+    }
+
+    private fun ComposeUiTest.assertGreyedWrite(reason: String) {
+        onNode(hasText("Write", substring = true) and hasClickAction()).assertIsDisplayed().assertIsNotEnabled()
+        onNodeWithTag("write-target-reason").assertIsDisplayed().assertTextEquals(reason)
     }
 
     /** The most the band can name at once: all eight changed, on the smallest window. */
@@ -215,6 +251,8 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
 
     private fun withSyntheticCar(
         missing: Set<String> = emptySet(),
+        /** Every constant's unit, in place of its own. */
+        unit: String? = null,
         block: (TestCarFixture, File, ByteArray) -> Unit,
     ) {
         val definitions = PressureSensorsModelTest.analogTables().map { it.first }.filterNot { it.tableName in missing }
@@ -228,7 +266,7 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
             appendLine("<XDFFORMAT version=\"1.60\"><XDFHEADER><DEFAULTS lsbfirst=\"1\"/></XDFHEADER>")
             definitions.forEach { table ->
                 val z = table.zAxis
-                appendLine("<XDFCONSTANT><title>${table.tableName}</title><units>${z.unit}</units>")
+                appendLine("<XDFCONSTANT><title>${table.tableName}</title><units>${unit ?: z.unit}</units>")
                 appendLine("<EMBEDDEDDATA mmedaddress=\"${z.address}\" mmedelementsizebits=\"16\" mmedtypeflags=\"${z.type + 2}\"/>")
                 appendLine("<MATH equation=\"${z.equation}\"><VAR id=\"X\"/></MATH></XDFCONSTANT>")
             }

@@ -117,9 +117,10 @@ data class Me7ProtectionUiState(
     val dslofsText: String = "",
     /** The fields that hold something typed over what the level above gives. */
     val typedFields: Set<MapSensorField> = emptySet(),
-    /** The line of the constants a write would leave in the file. */
     /** What a write would put in the file, each null when nothing says it. */
     val constants: MapSensorConstants = MapSensorConstants(),
+    /** [constants] as the file would then hold them: the writer's own encoding of each, in the ECU's units. */
+    val storedConstants: MapSensorConstants = MapSensorConstants(),
     val calcResult: MapSensorScalingResult? = null,
     val pointsLine: List<Pair<Double, Double>> = emptyList(),
     /** The constants a write would change, by name. */
@@ -336,7 +337,8 @@ class Me7ProtectionViewModel(
     fun requestMapSensorWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val s = _uiState.value
         if (s.mapSensorRefusalReason != null) return
-        val batch = sensorBatch(s)
+        val changes = sensorWrites(s).filter { it.changes }
+        val batch = changes.map { it.batchEntry(it.written) }
         if (batch.isEmpty()) {
             // With nothing changed a write changes nothing: no draft is opened for it.
             updateState { it.copy(nothingToWrite = true, mapSensorWriteOutcome = null) }
@@ -350,15 +352,15 @@ class Me7ProtectionViewModel(
         val scaleNote = when {
             hack && xdfIs5120Scaled -> "5120-hack (2x-scaled XDF — writing physical values to avoid double-halving)"
             xdfIs5120Scaled -> "stock scaling, but the XDF shows this sensor doubled: the ECU reads " + listOfNotNull(
-                s.constants.dslgradHpaPerV?.let { "DSLGRAD = %.3f".format(Locale.ROOT, it) },
-                s.constants.dslofsHpa?.let { "DSLOFS = %.3f".format(Locale.ROOT, it) },
+                s.storedConstants.dslgradHpaPerV?.let { "DSLGRAD = %.3f".format(Locale.ROOT, it) },
+                s.storedConstants.dslofsHpa?.let { "DSLOFS = %.3f".format(Locale.ROOT, it) },
             ).joinToString(", ")
             hack -> "5120-hack halved"
             else -> "native scaling"
         }
-        val values = batch.joinToString(" and ") { (def, map) ->
-            val unit = if (def == gradDef) "hPa/V" else "hPa"
-            String.format(Locale.ROOT, "%s = %.3f %s", def.tableName, map.zAxis[0][0], unit)
+        val values = changes.joinToString(" and ") {
+            val unit = if (it.definition == gradDef) "hPa/V" else "hPa"
+            String.format(Locale.ROOT, "%s = %.3f %s", it.definition.tableName, it.stored, unit)
         }
         updateState {
             it.copy(
@@ -372,21 +374,43 @@ class Me7ProtectionViewModel(
         }
     }
 
-    /** Only the constants the shown line changes in the file. */
-    private fun sensorBatch(state: Me7ProtectionUiState): List<Pair<TableDefinition, Map3d>> {
+    /** One constant as the shown line writes it, and as the file then holds it, both in the definition's units. */
+    private class SensorWrite(
+        val definition: TableDefinition,
+        val file: Map3d,
+        val written: Double,
+        val stored: Double,
+    ) {
+        val changes: Boolean get() = stored != file.zAxis[0][0]
+        fun batchEntry(value: Double) = definition to Map3d(file.xAxis.copyOf(), file.yAxis.copyOf(), arrayOf(arrayOf(value)))
+    }
+
+    private fun sensorWrites(state: Me7ProtectionUiState): List<SensorWrite> {
         val (slope, intercept) = state.constants
         // Each write reads its own constant of the two, so an unused zero stands in for one nothing says.
         val calc = MapSensorWizard.ofEcuConstants(slope ?: 0.0, intercept ?: 0.0, state.hack5120)
-        fun entry(pair: Pair<TableDefinition, Map3d>?, value: (TableDefinition) -> Double, fallbackStep: Double) =
+        fun entry(pair: Pair<TableDefinition, Map3d>?, value: (TableDefinition) -> Double) =
             pair?.let { (definition, map) ->
                 val written = value(definition)
-                val step = MapSensorWizard.linearZSlope(definition) ?: fallbackStep
-                if (abs(written - map.zAxis[0][0]) <= step * 0.5) null
-                else definition to Map3d(map.xAxis.copyOf(), map.yAxis.copyOf(), arrayOf(arrayOf(written)))
+                SensorWrite(definition, map, written, session.binWriter.storedValue(definition.zAxis, written))
             }
         return listOfNotNull(
-            entry(state.dslgradPair.takeIf { slope != null }, { MapSensorWizard.writeDslgrad(calc, it) }, 0.015625),
-            entry(state.dslofsPair.takeIf { intercept != null }, { MapSensorWizard.writeDslofs(calc, it) }, 0.0390625),
+            entry(state.dslgradPair.takeIf { slope != null }) { MapSensorWizard.writeDslgrad(calc, it) },
+            entry(state.dslofsPair.takeIf { intercept != null }) { MapSensorWizard.writeDslofs(calc, it) },
+        )
+    }
+
+    /** Only the constants the shown line changes in the file. */
+    private fun sensorBatch(state: Me7ProtectionUiState): List<Pair<TableDefinition, Map3d>> =
+        sensorWrites(state).filter { it.changes }.map { it.batchEntry(it.written) }
+
+    private fun storedConstants(state: Me7ProtectionUiState): MapSensorConstants {
+        val writes = sensorWrites(state).associateBy { it.definition }
+        val gradient = state.dslgradPair?.first
+        val offset = state.dslofsPair?.first
+        return MapSensorConstants(
+            writes[gradient]?.let { it.stored / if (MapSensorWizard.is5120ScaledDslgrad(it.definition)) 2.0 else 1.0 },
+            writes[offset]?.let { it.stored / if (MapSensorWizard.is5120ScaledDslofs(it.definition)) 2.0 else 1.0 },
         )
     }
 
@@ -719,6 +743,7 @@ class Me7ProtectionViewModel(
         val fuelSnap = computeGroupSnapLocked(working.fuelingEditor, mapList, hack5120, isFuelingGroup = true)
 
         return projected.copy(
+            storedConstants = storedConstants(projected),
             pointsLine = pointsLine,
             changedConstants = changed,
             mapSensorRefusalReason = refusal,
@@ -765,9 +790,13 @@ class Me7ProtectionViewModel(
         val offsetText = drafts[MapSensorField.DSLOFS]
         if (offsetText != null && offsetText.parseDecimalOrNull()?.isFinite() != true) return "DSLOFS is not a number"
         if (state.constants.dslgradHpaPerV?.let { it <= 0.0 } == true) return "DSLGRAD above 0"
-        for ((definition, map) in sensorBatch(state)) {
-            val range = session.binWriter.encodableRange(definition.zAxis) ?: continue
-            if (map.zAxis[0][0] !in range) return "${definition.tableName} cannot be stored"
+        for (write in sensorWrites(state).filter { it.changes }) {
+            // A gradient of zero counts would read one pressure at every voltage.
+            val zeroGradient = write.definition == state.dslgradPair?.first && write.stored <= 0.0
+            val range = session.binWriter.encodableRange(write.definition.zAxis)
+            if (zeroGradient || range != null && write.written !in range) {
+                return "${write.definition.tableName} cannot be stored"
+            }
         }
         return null
     }

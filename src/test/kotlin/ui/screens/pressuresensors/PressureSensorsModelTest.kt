@@ -191,6 +191,25 @@ class PressureSensorsModelTest {
     }
 
     @Test
+    fun voltageLimitsAreComparedAsTheFileWouldHoldThem() {
+        val analog = resolvePressureSensors(analogTables())
+        fun limits(lower: Double, upper: Double) = mapOf(
+            PressureSensorKey(Manifold, LowerVoltage) to lower,
+            PressureSensorKey(Manifold, UpperVoltage) to upper,
+        )
+        // At 0.001 V a count both of these are count 1000.
+        assertEquals("Manifold upper limit above lower", analog.refusal(limits(1.0001, 1.0004)))
+        assertNull(analog.writes(limits(1.0001, 1.0004)))
+        // A count apart: 1000 and 1001.
+        assertNull(analog.refusal(limits(1.0, 1.001)))
+        assertEquals(mapOf("PIntkVUs_uThresMax_C" to 1001L, "PIntkVUs_uThresMin_C" to 1000L),
+            analog.writes(limits(1.0, 1.001)).written().mapValues { Math.round(it.value * 1000) })
+        // Against the file's own other limit too: its lower one is 0.25 V, count 250.
+        assertEquals("Manifold upper limit above lower",
+            analog.refusal(mapOf(PressureSensorKey(Manifold, UpperVoltage) to 0.2504)))
+    }
+
+    @Test
     fun scalarGuardRejectsSharedAxisAndOneByteOverlapButPermitsAdjacentStorage() {
         val sensor = analogTables().first().first
         val storage = sensor.zAxis.address

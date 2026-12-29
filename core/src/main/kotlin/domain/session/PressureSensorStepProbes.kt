@@ -24,8 +24,13 @@ internal fun mapSensorProbe() = StepProbe(
         StepProposal(listOf(hardware.mapSensorRangeMbar, hardware.mapSensor, hardware.mapSensorConstants, hack)) {
             // Each write reads its own constant of the two, so an unused zero stands in for one the car does not say.
             val result = MapSensorWizard.ofEcuConstants(slope ?: 0.0, intercept ?: 0.0, hack)
+            val gradientValue = grad?.let { MapSensorWizard.writeDslgrad(result, it) }
+            // The page refuses a gradient the file would hold as zero, so nothing is proposed.
+            if (grad != null && gradientValue != null &&
+                inputs.session.binWriter.storedValue(grad.zAxis, gradientValue) <= 0.0
+            ) return@StepProposal null
             listOfNotNull(
-                grad?.let { it to scalarProposal(MapSensorWizard.writeDslgrad(result, it)) },
+                grad?.let { it to scalarProposal(checkNotNull(gradientValue)) },
                 ofs?.let { it to scalarProposal(MapSensorWizard.writeDslofs(result, it)) },
             )
         }

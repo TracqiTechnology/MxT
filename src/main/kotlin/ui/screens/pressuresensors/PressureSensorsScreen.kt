@@ -112,7 +112,9 @@ fun PressureSensorsScreen(onOpenSetup: () -> Unit) {
             }
         }
     }
-    if (!state.loading && definition != null && definition.issue == null) {
+    // The button stays where nothing can be written, greyed, with the reason.
+    val readable = definition != null && definition.issue == null && !state.openSetup
+    if (!state.loading) {
         PageWithWriteBand(
             modifier = pageModifier,
             band = {
@@ -125,10 +127,13 @@ fun PressureSensorsScreen(onOpenSetup: () -> Unit) {
                     enabled = state.canWrite,
                     alwaysWrite = true,
                     pending = state.busy,
-                    reason = state.reason,
+                    // Several missing constants are listed on the page; the band says it in a few words.
+                    reason = state.reason?.let {
+                        if (state.openSetup && '\n' in it) "No pressure sensor constant can be read" else it
+                    },
                     status = status,
-                    values = bandValues(definition, state),
-                    controls = { BandWarnings(definition, state) },
+                    values = if (readable) bandValues(checkNotNull(definition), state) else emptyList(),
+                    controls = { if (readable) BandWarnings(checkNotNull(definition), state) },
                 )
             },
             content = content,

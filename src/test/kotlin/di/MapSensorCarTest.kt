@@ -26,6 +26,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The car's ME7 MAP sensor: what MAP Sensor, Setup and the step's dot read, and what a write does to a 551M. */
 class MapSensorCarTest {
@@ -162,6 +163,84 @@ class MapSensorCarTest {
             assertEquals(3500.0, shownMapSensorRange(fixture.settings.hardware.value))
             assertEquals(setOf(MapSensorField.RANGE), vm.uiState.value.typedFields)
         }
+
+    @Test
+    fun `a range's constants are written once, then the page and the dot are quiet`(@TempDir tmp: File) =
+        withCar(tmp) { fixture, session, flow, vm ->
+            val draft = checkNotNull(fixture.workspace.state.value.openDraft).binFile
+            flow.start()
+            vm.updateRange("3000")
+            flow.await(StepStatus.READY)
+
+            vm.requestMapSensorWrite(session.binWriter.resolveWriteTarget())
+            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+
+            // 2800 mbar over 4.25 V is 658.82 hPa/V, 42164.7 counts of 1/64: the writer picks one of the two.
+            val written = draft.readBytes()
+            assertTrue(dslgradRaw(written) == 42164 || dslgradRaw(written) == 42165, "was ${dslgradRaw(written)}")
+            assertEquals(-1626, dslofsRaw(written))
+            assertQuiet(session, flow, vm, draft)
+        }
+
+    @Test
+    fun `typed values between two counts are written once, then the page and the dot are quiet`(@TempDir tmp: File) =
+        withCar(tmp) { fixture, session, flow, vm ->
+            val draft = checkNotNull(fixture.workspace.state.value.openDraft).binFile
+            flow.start()
+            // A third of a count past 700 = 44800 / 64 and past -25.00032 = -640 * 0.039063.
+            vm.updateDslgrad("700.0052")
+            vm.updateDslofs("-25.0133")
+            flow.await(StepStatus.READY)
+
+            vm.requestMapSensorWrite(session.binWriter.resolveWriteTarget())
+            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+
+            assertEquals(44800, dslgradRaw(draft.readBytes()))
+            assertEquals(-640, dslofsRaw(draft.readBytes()))
+            assertQuiet(session, flow, vm, draft)
+        }
+
+    @Test
+    fun `a gradient the file would hold as zero is refused, typed or from the points`(@TempDir tmp: File) =
+        withCar(tmp) { fixture, session, flow, vm ->
+            val draft = checkNotNull(fixture.workspace.state.value.openDraft).binFile
+            val before = draft.readBytes()
+            flow.start()
+
+            fun assertRefused() {
+                assertEquals("DSLGRAD cannot be stored", vm.uiState.value.mapSensorRefusalReason)
+                vm.requestMapSensorWrite(session.binWriter.resolveWriteTarget())
+                assertNull(vm.uiState.value.pendingWrite)
+                assertContentEquals(before, draft.readBytes())
+                runBlocking {
+                    withTimeout(20_000) { flow.state.first { it.settled && it.status(MAP_SENSOR) != StepStatus.READY } }
+                }
+            }
+            vm.updateDslgrad("700")
+            flow.await(StepStatus.READY)
+            // A sixteenth of a count.
+            vm.updateDslgrad("0.001")
+            assertRefused()
+
+            vm.updateDslgrad("700")
+            flow.await(StepStatus.READY)
+            // 0.02 hPa over 4.25 V from the file's P1 of 199.99.
+            vm.updateP2("200.01")
+            assertRefused()
+        }
+
+    private fun assertQuiet(session: CarSession, flow: CarFlowService, vm: Me7ProtectionViewModel, draft: File) {
+        runBlocking {
+            withTimeout(20_000) { vm.uiState.first { it.changedConstants.isEmpty() } }
+            withTimeout(20_000) { flow.state.first { it.settled && it.status(MAP_SENSOR) != StepStatus.READY } }
+        }
+        val written = draft.readBytes()
+        val commits = session.binWriter.commitCount.value
+        vm.requestMapSensorWrite(session.binWriter.resolveWriteTarget())
+        assertNull(vm.uiState.value.pendingWrite)
+        assertEquals(commits, session.binWriter.commitCount.value)
+        assertContentEquals(written, draft.readBytes())
+    }
 
     @Test
     fun `a car file from before typed constants opens`() {
