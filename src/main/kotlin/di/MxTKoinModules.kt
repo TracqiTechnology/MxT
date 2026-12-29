@@ -204,7 +204,7 @@ private fun ScopeDSL.registerCarViewModels() {
         ConfigurationViewModel(session = get { parametersOf(carContext) })
     }
     factory { (carContext: CarContext) ->
-        SimulatorViewModel(session = get { parametersOf(carContext) })
+        SimulatorViewModel(session = get { parametersOf(carContext) }, cars = get<AppProjectRepository>().cars)
     }
     factory { (carContext: CarContext) ->
         SignalChainViewModel(

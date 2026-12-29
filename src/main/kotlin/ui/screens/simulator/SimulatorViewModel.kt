@@ -3,6 +3,9 @@ package ui.screens.simulator
 import data.contract.Me7LogFileContract
 import data.logs.LogKind
 import data.model.EcuPlatform
+import data.profile.ConfigurationProfile
+import data.profile.ProfileCatalog
+import data.project.Car
 import data.project.revLabel
 import data.parser.csv.WithheldCsvMap
 import domain.model.simulator.ConfiguredColumnsGateway
@@ -105,6 +108,7 @@ private data class SimulationRunKey(
     val tableCount: Int,
     val readCommit: Long,
     val profileVersion: Int,
+    val activeProfile: ConfigurationProfile?,
     val logSignature: String,
     val history: Map<Int, List<SimulationLogRef>>,
     val revisionModes: List<Triple<Int, Boolean, Boolean>>,
@@ -122,7 +126,8 @@ private data class SimulationRunKey(
  * Presentation ViewModel for the closed-loop Engine & ECU Simulator screen, scoped to [CarSession].
  */
 class SimulatorViewModel(
-    private val session: CarSession
+    private val session: CarSession,
+    private val cars: StateFlow<List<Car>>? = null
 ) : Closeable {
 
     private val viewModelScope = CoroutineScope(
@@ -330,6 +335,9 @@ class SimulatorViewModel(
             val logSignature = "${logsInput?.reloads ?: 0}#" +
                 effectiveLogs.joinToString("|") { "${it.id}:${it.sha256}:${it.hack5120}" }
 
+            val car = cars?.value?.firstOrNull { it.id == ws.openCarId }
+                ?: session.context.car?.takeIf { it.id == ws.openCarId }
+            val activeProfile = car?.let { ProfileCatalog.profileFor(it, ws.defaultProfiles, ws.userProfiles) }
             val runKey = SimulationRunKey(
                 carId = ws.openCarId,
                 platform = platform,
@@ -344,6 +352,7 @@ class SimulatorViewModel(
                 tableCount = cal.tables.size,
                 readCommit = cal.readCommit,
                 profileVersion = profileVersion,
+                activeProfile = activeProfile,
                 logSignature = logSignature,
                 history = logsInput?.takeIf { !it.customised }?.sameEcuLogsByRevision.orEmpty(),
                 revisionModes = ws.revisions.map { Triple(it.number, it.hack5120, it.hasOpenDefinition) },
@@ -365,8 +374,8 @@ class SimulatorViewModel(
                     platform = platform,
                     hack5120 = hack5120,
                     hasOpenCar = ws.hasOpenCar,
-                    openCarProfileName = ws.openCarProfileName,
-                    allProfiles = ws.defaultProfiles + ws.userProfiles,
+                    openCarProfileName = if (car == null) ws.openCarProfileName else activeProfile?.name,
+                    allProfiles = if (car == null) ws.defaultProfiles + ws.userProfiles else listOfNotNull(activeProfile),
                     primaryDisplacementLiters = primaryFueling.displacement,
                     primaryNumCylinders = primaryFueling.numCylinders,
                     activeBinFile = activeBin,
