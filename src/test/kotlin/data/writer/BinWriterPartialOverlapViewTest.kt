@@ -229,19 +229,24 @@ class BinWriterPartialOverlapViewTest {
         assertFirstRowEditWritten(bin(), listOf(ldeView, q2, kfldimx, oneByN) + twins)
     }
 
-    /** The view's rows after the axis are only as wrong as a second map over those cells: the tuner may write either. */
+    /** A 404H definition lists a 12 x 8 map that ends on the fourth breakpoint of an axis; an N x N view runs on past it. */
     @Test
-    fun `an edit in the rows an axis view has over another map's cells is written`() {
-        val file = bin()
-        val neighbour = TableDefinition("Delay time", "", null, null, axis("z", 0x50, 0, 16, rows = 1, cols = 8))
-        val defs = listOf(ldeView, q2, neighbour)
-        val before = file.readBytes()
-        val edited = Map3d(parsed(file, defs)[0].second).also { it.zAxis[2][4] = 35.0 }
+    fun `an axis view is written where another map is listed over its cells, before or after the axis ends`() {
+        val before = TableDefinition("Delay time", "", null, null, axis("z", 0x38, 0, 16, rows = 1, cols = 5))
+        val after = TableDefinition("Delay time", "", null, null, axis("z", 0x50, 0, 16, rows = 1, cols = 8))
+        for ((neighbour, row, column, address) in listOf(Edit(before, 0, 1, 0x41), Edit(after, 2, 4, 0x50))) {
+            val file = bin()
+            val defs = listOf(ldeView, q2, neighbour)
+            val original = file.readBytes()
+            val edited = Map3d(parsed(file, defs)[0].second).also { it.zAxis[row][column] = 35.0 }
 
-        BinWriter.write(file, ldeView, edited, knownDefinitions = defs)
+            BinWriter.write(file, ldeView, edited, knownDefinitions = defs)
 
-        assertContentEquals(before.copyOf().also { it[0x50] = 35 }, file.readBytes())
+            assertContentEquals(original.copyOf().also { it[address] = 35 }, file.readBytes())
+        }
     }
+
+    private data class Edit(val neighbour: TableDefinition, val row: Int, val column: Int, val address: Int)
 
     private fun assertFirstCellRefused(written: TableDefinition, other: TableDefinition) {
         val file = bin()

@@ -398,16 +398,22 @@ object BinWriter {
      * count: otherwise nothing says it is the axis's count word.
      */
     private fun isCountWordView(storage: Storage, axis: AxisDefinition, original: ByteArray): Boolean {
+        if (!coversAxisAndWordBefore(storage, axis)) return false
+        val element = axis.sizeBits / 8
+        val bytes = (0 until element).map { original[storage.address + it].toInt() and 0xFF }
+        val mostSignificantFirst = if (axis.lsbFirst) bytes.asReversed() else bytes
+        return mostSignificantFirst.fold(0L) { word, byte -> (word shl 8) or byte.toLong() } == axis.indexCount.toLong()
+    }
+
+    /** A table as [isCountWordView] describes, whatever its first word holds. */
+    private fun coversAxisAndWordBefore(storage: Storage, axis: AxisDefinition): Boolean {
         val view = storage.zData ?: return false
         val element = axis.sizeBits / 8
         val words = axis.indexCount + 1
         if (view.sizeBits != axis.sizeBits || (element > 1 && view.lsbFirst != axis.lsbFirst)) return false
         if (view.isFloat || axis.isFloat || view.minorStrideBits != 0 || axis.minorStrideBits != 0) return false
         if (storage.address != axis.address - element || storage.byteSize != words * element) return false
-        if (maxOf(view.rowCount, 1) * maxOf(view.columnCount, 1) != words) return false
-        val bytes = (0 until element).map { original[storage.address + it].toInt() and 0xFF }
-        val mostSignificantFirst = if (axis.lsbFirst) bytes.asReversed() else bytes
-        return mostSignificantFirst.fold(0L) { word, byte -> (word shl 8) or byte.toLong() } == axis.indexCount.toLong()
+        return maxOf(view.rowCount, 1) * maxOf(view.columnCount, 1) == words
     }
 
     private fun knownTableByteRanges(definitions: List<TableDefinition>, imageSize: Int): List<IntRange> =
@@ -544,9 +550,9 @@ object BinWriter {
      *
      * Two maps a definition lists over the same cells may each be written: only
      * one of them can be right for the file, and the tuner picks it. A batch
-     * with both is refused where their bytes differ. The rows an axis view has
-     * past the axis count as such a map; a table over the axis itself is still
-     * judged. A single value inside a map is still refused: that is a definition
+     * with both is refused where their bytes differ. That holds for a view of an
+     * axis too, but not beside a raw view whose first word is not the axis's
+     * count. A single value inside a map is still refused: that is a definition
      * of another file.
      */
     private fun validatePartialOverlaps(
@@ -579,8 +585,8 @@ object BinWriter {
                 if (defKey == regionKey) continue
                 for (storage in storagesOf(def, axes)) {
                     if (storage.byteSize <= 0) continue
-                    val onWrittenAxis = axisInCells != null && storage.address < start + axisBytes(axisInCells)
-                    if (writesMap && storage.zData != null && !onWrittenAxis) continue
+                    val countWordView = axisInCells != null && coversAxisAndWordBefore(storage, axisInCells)
+                    if (writesMap && storage.zData != null && !countWordView) continue
                     // Exact alias: same address and same size — allowed.
                     if (storage.address == start && storage.byteSize == region.bytes.size) continue
                     if (isZ && storage.address == start && storage.declaredByteSize == region.bytes.size) continue
