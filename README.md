@@ -159,11 +159,11 @@ Work in passes. Address the first flagged link, then finish, flash and collect f
 
 ### 6. Preview the draft in the Simulator
 
-**Simulate** calibrates an engine model from the car's logs, then runs the same pull on the base revision and on the draft. **CALIBRATION DIFF** lists the maps you changed; the tabs compare **Boost & Load**, **Fueling & Trims**, **Virtual Dyno** and **Timing & Knock Risk**.
-**Simulator inputs** counts, for each BIN, what was read from it, defaulted or not modelled, and **Show list** names each one.
-A figure marked **default** rests on a value the BIN did not give.
+**Simulate** fits the engine model to the car's logs and compares the base and candidate BINs. **Calibration diff** lists every changed map. **Checks** runs the draft across intake temperatures, ambient pressures and the available gears. Select a result to open its worst case, then select it again to restore your previous view. The ME7 torque monitor check also runs without logs. Checks are advisory.
 
-<img src="/documentation/images/workflow/me7-simulate.png" alt="Simulator: base Rev. 0 against draft Rev. 1 with the calibration diff and simulated traces">
+**Simulator inputs** counts the maps read from each BIN and identifies defaults and gaps in **Show list**. The chart legends give the held-out error for each measured signal, and **Beyond the logs** marks the parts of a pull outside the model's logged coverage.
+
+<img src="/documentation/images/workflow/me7-simulate.png" alt="Simulate with the I-term worst case selected, the calibration diff, and error and coverage shading on the boost chart">
 
 The model learns from the full-throttle pulls of the base revision and of up to eleven others, the nearest first. Import the Zeitronix log of a drive too and the simulator uses the measured lambda. Logs you pick yourself with **Change logs** are used alone.
 
