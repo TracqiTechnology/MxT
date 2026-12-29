@@ -66,12 +66,11 @@ The profile's column names: RPM `nmot` (not `nmot_w`), `fr_w`, `fra_w`, `uhfm_w`
 
 <img src="/documentation/images/motronic/fueling_motronic.png" alt="Fueling on a Motronic car" width="800">
 
-The **Injectors** step has the views **FGAT0** and **Injector Scaling** (no FKKVS view on Motronic).
+The bundled Motronic definition shows only **FGAT0** under **Injectors**. TVUB, TEMIN, and FKKVS appear when the open definition contains their maps.
 
-- The calculator takes injector size (cc/min), displacement (dm³, the engine total), cylinders, fuel density and stoichiometric AFR, with engine and fuel presets. The Motronic profile preloads 1.781 dm³, 4 cylinders and 210 cc/min. The pinned write band is disabled on Motronic with a notice pointing to **Injector Scaling**.
-- **Injector Scaling** compares stock and new injectors (flow, fuel pressure, dead time at 14 V, optional TVUB table) and applies the `√(P_new ÷ P_old)` flow correction.
+The calculator takes injector size (cc/min), displacement (dm³), cylinders, fuel density, and stoichiometric AFR. The Motronic profile preloads 1.781 dm³, 4 cylinders, and 210 cc/min.
 
-Motronic's fuel constant is **FGAT0**, a dimensionless factor, not KRKTE in ms/%. README describes FGAT0 as scaled ×128, with the companion constant KHFM converting airflow to ms/rev. MxT has **no code for KHFM or for a KRKTE-to-FGAT0 conversion**, and keeps the write button disabled on Motronic (`canWrite = !usesFgat0`). Work out FGAT0 and KHFM from the scaling factor and write them in your own editor.
+Motronic's fuel constant is **FGAT0**, a dimensionless factor, not KRKTE in ms/%. README describes FGAT0 as scaled ×128, with the companion constant KHFM converting airflow to ms/rev. MxT has **no code for KHFM or for a KRKTE-to-FGAT0 conversion**, and keeps the write button disabled on Motronic. FGAT0 and KHFM require Motronic-specific calibration in an external editor.
 
 ## Closed Loop and Open Loop (MLHFM correction)
 

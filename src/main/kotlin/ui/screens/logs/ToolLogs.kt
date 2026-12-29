@@ -206,6 +206,7 @@ class ToolLogs internal constructor(
     val matchingCorrectionParent: Int? = null,
     val pidOptimizerBlock: String? = null,
     val pidOptimizerPending: Boolean = false,
+    internal val draftFuelDiffers: Boolean = false,
 ) {
     fun reload() = onReload()
 
@@ -303,7 +304,7 @@ enum class LogTool(
     KFVPDKSD("kfvpdksd", LogConsumer.KFVPDKSD, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
     WDKUGDN("wdkugdn", LogConsumer.WDKUGDN),
     DUAL_INJECTION("dual-injection", LogConsumer.DUAL_INJECTION, single = true, scope = LogScope.SINCE_FUEL_CHANGE),
-    FKKVS("fkkvs", LogConsumer.FKKVS),
+    FKKVS("fkkvs", LogConsumer.FKKVS, scope = LogScope.ON_THE_CAR),
     KFZW("kfzw", LogConsumer.KFZW_KNOCK, scope = LogScope.ON_THE_CAR),
     INTAKE_TEMP("intake-temp", LogConsumer.INTAKE_TEMP, scope = LogScope.AGREEING_REVISIONS),
     GEARS("gears", LogConsumer.GEARS, scope = LogScope.EVERY_REVISION),
@@ -401,6 +402,7 @@ fun resolveToolLogs(
     tool: LogTool,
     logLibrary: CarLogLibraryRepository,
     definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
+    draftFuelDiffers: Boolean = false,
 ): ToolLogs {
     val scope = tool.scope(car.family)
 
@@ -440,7 +442,7 @@ fun resolveToolLogs(
     val outsideDateRange = toolLogs.filterNot { LogRange.inRange(it, range, zone) }.mapTo(HashSet()) { it.id }
 
     val correctionGroup = when (tool) {
-        LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP -> CorrectionMapGroup.FUELING
+        LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP, LogTool.FKKVS -> CorrectionMapGroup.FUELING
         LogTool.KFZW -> CorrectionMapGroup.IGNITION
         LogTool.VE_MODEL -> CorrectionMapGroup.VE
         LogTool.PID_GAINS -> CorrectionMapGroup.PID_GAINS
@@ -458,15 +460,19 @@ fun resolveToolLogs(
     }
     val correctionDiffers = comparesCorrection && !checkingCorrection &&
         sourceFingerprint != null && openFingerprint != null && sourceFingerprint != openFingerprint
-    val correctionReason = if (correctionDiffers) when (correctionGroup) {
+    val draftExcludesAutomatic = correctionGroup == CorrectionMapGroup.FUELING && draftFuelDiffers
+    val correctionReason = if (correctionDiffers || draftExcludesAutomatic) when (correctionGroup) {
         CorrectionMapGroup.FUELING -> ExclusionReason.CORRECTION_FUEL_DIFFERS
         CorrectionMapGroup.IGNITION -> ExclusionReason.IGNITION_DIFFERS
         CorrectionMapGroup.VE -> ExclusionReason.VE_DIFFERS
-        CorrectionMapGroup.PID_GAINS, null -> null
+        else -> null
     } else null
-    val correctionExcluded = if (tool != LogTool.PID_GAINS && (checkingCorrection || correctionReason != null)) {
-        sameEcuByRev[default].orEmpty().map { it.id }.toSet()
-    } else emptySet()
+    val correctionExcluded = when {
+        draftExcludesAutomatic -> toolLogs.mapTo(HashSet()) { it.id }
+        tool != LogTool.PID_GAINS && (checkingCorrection || correctionReason != null) ->
+            sameEcuByRev[default].orEmpty().mapTo(HashSet()) { it.id }
+        else -> emptySet()
+    }
 
     val autoExclusionReasons = LinkedHashMap<Int, ExclusionReason>()
     if (default != null && correctionReason != null) autoExclusionReasons[default] = correctionReason
@@ -639,6 +645,7 @@ fun resolveToolLogs(
         matchingCorrectionParent = matchingCorrectionParent,
         pidOptimizerBlock = pidOptimizerBlock,
         pidOptimizerPending = pidOptimizerPending,
+        draftFuelDiffers = draftExcludesAutomatic,
     )
 }
 
@@ -663,7 +670,7 @@ private fun otherScaleRevisions(
 
 /** [rememberToolLogs] for [tool] with the kinds it reads for the open car's family. */
 @Composable
-fun rememberToolLogs(tool: LogTool): ToolLogs? {
+fun rememberToolLogs(tool: LogTool, draftFuelDiffers: Boolean = false): ToolLogs? {
     val projectRepo = rememberAppProjectRepository()
     val logLibrary = rememberCarLogLibrary()
     val car by projectRepo.openCar.collectAsState()
@@ -674,8 +681,8 @@ fun rememberToolLogs(tool: LogTool): ToolLogs? {
     val choice = logLibrary.getChoice(current.id, tool.choiceKey)
     val default = logLibrary.defaultRevision(current)?.number
     val reloads = logLibrary.reloadCount(current.id, tool.choiceKey)
-    return remember(current, changes, choice, default, tool, reloads, logLibrary, definitionPlatforms) {
-        resolveToolLogs(current, tool, logLibrary, definitionPlatforms)
+    return remember(current, changes, choice, default, tool, reloads, logLibrary, definitionPlatforms, draftFuelDiffers) {
+        resolveToolLogs(current, tool, logLibrary, definitionPlatforms, draftFuelDiffers)
     }
 }
 
@@ -876,7 +883,9 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
     val dateChanged = defaultRange != null && dateRange != car.logRange
     val preview = if (dateChanged) {
         val tool = LogTool.entries.first { it.key == logs.tool }
-        remember(logs, dateRange, logLibrary) { resolveToolLogs(car.copy(logRange = dateRange), tool, logLibrary, logs.definitionPlatforms) }
+        remember(logs, dateRange, logLibrary) {
+            resolveToolLogs(car.copy(logRange = dateRange), tool, logLibrary, logs.definitionPlatforms, logs.draftFuelDiffers)
+        }
     } else {
         logs
     }

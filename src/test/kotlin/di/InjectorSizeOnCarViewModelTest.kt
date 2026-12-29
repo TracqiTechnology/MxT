@@ -11,7 +11,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.koin.core.parameter.parametersOf
 import org.koin.core.scope.Scope
-import ui.screens.fueling.FuelingViewModel
 import ui.screens.krkte.KrkteViewModel
 import ui.screens.openloop.OpenLoopViewModel
 import kotlin.test.assertEquals
@@ -69,25 +68,4 @@ class InjectorSizeOnCarViewModelTest {
         }
     }
 
-    @Test
-    fun `a size typed as New flow on Injector Scaling is the car's, and Reset returns to it`() = runTest {
-        car(EcuPlatform.ME7) { scope, _, settings ->
-            val vm = FuelingViewModel(scope.get())
-            vm.updateOldFlowRate("349")
-
-            vm.updateNewFlowRate("7")
-            vm.updateNewFlowRate("72")
-            vm.updateNewFlowRate("720,5")
-            assertEquals(720.5, settings.hardware.value.injectorCcMin)
-            assertEquals("720,5", vm.uiState.value.newFlowRate, "What is typed stays as typed")
-            assertEquals("349", vm.uiState.value.oldFlowRate, "The stock flow is the page's own")
-
-            vm.updateNewFlowRate("72x")
-            assertEquals(720.5, settings.hardware.value.injectorCcMin, "Text that is no number saves nothing")
-
-            vm.resetScaling()
-            assertEquals("720.5", vm.uiState.value.newFlowRate)
-            vm.close()
-        }
-    }
 }

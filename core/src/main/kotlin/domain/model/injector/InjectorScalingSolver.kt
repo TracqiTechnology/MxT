@@ -179,11 +179,8 @@ object InjectorScalingSolver {
             require(spec.deadTimeMs.isFinite() && spec.deadTimeMs >= 0.0) {
                 "Dead time must be finite and non-negative"
             }
-            val refVoltage = 14.0
-            val refDeadTime = spec.deadTimeMs
             val deadTimes = DoubleArray(targetVoltageAxis.size) { i ->
-                val voltage = targetVoltageAxis[i]
-                (refDeadTime * refVoltage / voltage).coerceAtLeast(0.0)
+                deadTimeAtVoltage(spec.deadTimeMs, targetVoltageAxis[i])
             }
             return TvubResult(targetVoltageAxis, deadTimes)
         }
