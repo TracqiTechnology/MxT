@@ -202,7 +202,27 @@ internal object AgentChecksumService {
         put("fixed_blocks", fixedBlocks)
         put("bytes_modified", bytesModified)
         report.crcTableOffset?.let { put("crc_table_offset", String.format(Locale.ROOT, "0x%05X", it)) }
+        report.monitoringMultipointTableOffset?.let {
+            put("monitoring_multipoint_table_offset", String.format(Locale.ROOT, "0x%05X", it))
+        }
         report.multipointTableOffset?.let { put("multipoint_table_offset", String.format(Locale.ROOT, "0x%05X", it)) }
+        if (report.romsysBlocks.isNotEmpty()) {
+            putJsonObject("romsys") {
+                put("valid", report.romsysBlocks.count { it.valid })
+                put("total", report.romsysBlocks.size)
+                putJsonArray("blocks") {
+                    report.romsysBlocks.forEach { rs ->
+                        addJsonObject {
+                            put("name", rs.name)
+                            put("offset", String.format(Locale.ROOT, "0x%05X", rs.storedOffset))
+                            put("stored", String.format(Locale.ROOT, "0x%08X", rs.stored))
+                            put("calculated", String.format(Locale.ROOT, "0x%08X", rs.calculated))
+                            put("valid", rs.valid)
+                        }
+                    }
+                }
+            }
+        }
         putJsonObject("crc32") {
             put("valid", report.crcBlocks.count { it.valid })
             put("total", report.crcBlocks.size)
@@ -225,6 +245,24 @@ internal object AgentChecksumService {
                 put("complement", String.format(Locale.ROOT, "0x%08X", m.storedComplement))
                 put("calculated", String.format(Locale.ROOT, "0x%08X", m.calculated))
                 put("valid", m.valid)
+            }
+        }
+        if (report.monitoringMultipointBlocks.isNotEmpty()) {
+            putJsonObject("monitoring_multipoint") {
+                put("valid", report.monitoringMultipointBlocks.count { it.valid })
+                put("total", report.monitoringMultipointBlocks.size)
+                if (report.invalidMonitoringMultipointBlocks.isNotEmpty()) {
+                    putJsonArray("invalid_entries") {
+                        report.invalidMonitoringMultipointBlocks.forEach { mp ->
+                            addJsonObject {
+                                put("table_offset", String.format(Locale.ROOT, "0x%05X", mp.tableOffset))
+                                put("range", String.format(Locale.ROOT, "0x%05X..0x%05X", mp.rangeStart, mp.rangeEndInclusive))
+                                put("stored", String.format(Locale.ROOT, "0x%08X", mp.stored))
+                                put("calculated", String.format(Locale.ROOT, "0x%08X", mp.calculated))
+                            }
+                        }
+                    }
+                }
             }
         }
         putJsonObject("multipoint") {

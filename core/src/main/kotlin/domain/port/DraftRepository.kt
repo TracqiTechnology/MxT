@@ -40,7 +40,12 @@ data class NativeBinChecksumStatus(
                 totalBlocks = report.totalBlocks,
                 invalidBlocks = report.invalidBlocks,
                 unsupportedReason = report.unsupportedReason,
-                bannerValidTooltip = "ME7 checksums valid (${report.crcBlocks.size} CRC32, Main ROM, ${report.multipointBlocks.size} Multipoint).",
+                bannerValidTooltip = buildString {
+                    append("ME7 checksums valid (")
+                    if (report.romsysBlocks.isNotEmpty()) append("${report.romsysBlocks.size} ROMSYS, ")
+                    append("${report.crcBlocks.size} CRC32, Main ROM, ")
+                    append("${report.monitoringMultipointBlocks.size + report.multipointBlocks.size} Multipoint).")
+                },
                 bannerInvalidTooltip = "ME7 checksums need update (${report.invalidBlocks}/${report.totalBlocks} blocks invalid). Click Fix or write a map to recalculate.",
                 bannerUnsupportedSentence = "Checksums not updated · run ME7Sum before flashing",
                 bannerUnsupportedTooltip = "ME7 checksums NOT auto-updated: ${report.unsupportedReason ?: "unsupported ROM layout"}. Run ME7Sum before flashing.",
