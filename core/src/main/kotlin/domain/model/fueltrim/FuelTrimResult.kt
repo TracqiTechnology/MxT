@@ -150,10 +150,7 @@ data class FuelTrimSettings(
      * Defaults to false to preserve closed-loop-only stoichiometry adaptation.
      */
     val includeWotWideband: Boolean = false,
-    /**
-     * Optional DS1 map-switch index filter. When non-null and `mapswitch` is
-     * logged, only samples recorded on this map switch are included.
-     */
+    /** Retained for saved settings. Fuel Trim uses the car's shared fuel switch selection. */
     val targetMapSwitch: Int? = null
 ) {
     init {

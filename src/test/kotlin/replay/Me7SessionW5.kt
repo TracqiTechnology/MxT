@@ -76,13 +76,13 @@ object Me7SessionW5 {
 
     /** What a definition file calls the two KFZW maps. */
     class Titles(val kfzw: String, val kfzw2: String, val damosOnlyMaps: Boolean) {
-        /** KFZW's write dialog: every other map that reads its load or rpm storage and is in the XDF. */
+        /** KFZW's write dialog: every other map that reads its load or rpm storage and is not already named in the question (#446). */
         val kfzwSharers: List<String>
-            get() = (listOf(kfzw2, "KFZWMS") + if (damosOnlyMaps) listOf("KFDZK", "KFSWKFZK") else emptyList()).sorted()
+            get() = (listOf("KFZWMS") + if (damosOnlyMaps) listOf("KFDZK", "KFSWKFZK") else emptyList()).sorted()
 
-        /** KFMIOP's write dialog: KFZWOP and KFZWOP2, and KFMDS where the XDF defines it (#184). */
+        /** KFMIOP's write dialog: KFMDS, KFZWOP and KFZWOP2 are named in the question itself, so no other maps remain (#446). */
         val kfmiopSharers: List<String>
-            get() = (listOf("KFZWOP", "KFZWOP2") + if (damosOnlyMaps) listOf("KFMDS") else emptyList()).sorted()
+            get() = emptyList()
     }
 
     /** True for the definition files in the repository, which define KFMDS, KFDZK and KFSWKFZK (#184); the private S4 ones do not. */

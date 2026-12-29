@@ -10,7 +10,7 @@ import domain.model.range.RangeQuantity
 import domain.model.range.RangeSpec
 import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 
-/** What MED17's Range step stretches: the axes of its fuel mass factor, ignition and lambda target maps. */
+/** What MED17's Range step stretches: the axes of its ignition and lambda target maps. */
 internal object Med17Range {
 
     private val CRANK_ANGLE = Regex("""grad\s*kw|°\s*(crk|kw)""", RegexOption.IGNORE_CASE)
@@ -47,11 +47,6 @@ internal object Med17Range {
     val spec = RangeSpec(
         axes = listOf(
             RangeAxisSpec(
-                id = "fuel-mass-load", label = "Load · fuel mass", quantity = RangeQuantity.LOAD, unit = "%",
-                anchorAxis = RangeAnchorAxis.X, anchors = family(CalibrationMapFamily.RKW_TRIM),
-                missingMapName = "rk_w", previewTitle = "Fuel mass factor"
-            ),
-            RangeAxisSpec(
                 id = "ignition-load", label = "Load · ignition", quantity = RangeQuantity.LOAD, unit = "%",
                 anchorAxis = RangeAnchorAxis.X, anchors = family(CalibrationMapFamily.KFZW_MAIN),
                 missingMapName = "KFZW", previewTitle = "KFZW"
@@ -60,11 +55,6 @@ internal object Med17Range {
                 id = "lambda-target-load", label = "Load · lambda target", quantity = RangeQuantity.LOAD, unit = "%",
                 anchorAxis = RangeAnchorAxis.X, anchors = lambdaTarget,
                 missingMapName = "KFLBTS", previewTitle = "KFLBTS"
-            ),
-            RangeAxisSpec(
-                id = "fuel-mass-rpm", label = "RPM · fuel mass", quantity = RangeQuantity.RPM, unit = "rpm",
-                anchorAxis = RangeAnchorAxis.Y, anchors = family(CalibrationMapFamily.RKW_TRIM),
-                missingMapName = "rk_w", previewTitle = "Fuel mass factor"
             ),
         ),
         kindOf = ::kindOf,
