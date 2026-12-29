@@ -1,9 +1,13 @@
 package agent
 
 import data.model.EcuPlatform
+import data.profile.MapDefinitionRef
 import data.project.Car
 import data.project.CarDefinitions
+import data.project.DefinitionEntry
+import data.project.MapAssignment
 import data.project.ProjectStore
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.boolean
@@ -37,6 +41,163 @@ class AgentDraftAndAxisTest {
         store.addCustomer("Shop").id, "S4", EcuPlatform.ME7, File(stock),
         CarDefinitions(xdf = definition.absolutePath), Car.NO_PROFILE, null,
     )
+
+    private class TwoDefinitions(val root: File, val carId: String, val a: DefinitionEntry, val b: DefinitionEntry)
+
+    /** A car with definitions A and B, each with its own map assignments; its revisions record A. */
+    private fun twoDefinitions(dir: File): TwoDefinitions {
+        val root = File(dir, "store")
+        val store = ProjectStore(root)
+        val first = File(XDF).copyTo(File(dir, "a.xdf"))
+        val second = File(XDF).copyTo(File(dir, "b.xdf"))
+        val car = car(store, first)
+        val a = store.addDefinition(car.id, CarDefinitions(xdf = first.absolutePath))
+        val b = store.addDefinition(
+            car.id, CarDefinitions(xdf = second.absolutePath),
+            maps = mapOf("KFMIOP" to MapAssignment("KFMIOP", "B's torque map", "%")),
+            kfzwSwitchMaps = listOf(MapDefinitionRef("KFZW", "B's timing map", "grad KW")),
+        )
+        val withMaps = a.copy(
+            maps = mapOf("KFMIOP" to MapAssignment("KFMIOP", "A's torque map", "%")),
+            kfzwSwitchMaps = listOf(MapDefinitionRef("KFZW", "A's timing map", "grad KW")),
+        )
+        store.updateCar(car.id) { c ->
+            c.copy(
+                definitionLibrary = c.definitionLibrary.map { if (it.id == a.id) withMaps else it },
+                revisions = c.revisions.map { it.copy(definitionId = a.id) },
+            )
+        }
+        return TwoDefinitions(root, car.id, withMaps, b)
+    }
+
+    private fun TwoDefinitions.putInUse(entry: DefinitionEntry) {
+        ProjectStore(root).updateCar(carId) {
+            it.copy(
+                definitions = entry.definitions,
+                setup = it.setup.copy(maps = entry.maps, kfzwSwitchMaps = entry.kfzwSwitchMaps),
+            )
+        }
+    }
+
+    private fun TwoDefinitions.car() = ProjectStore(root).cars.value.single()
+
+    private fun TwoDefinitions.draftDir() = File(ProjectStore(root).carDir(carId), "draft")
+
+    /**
+     * A draft of Rev. 0 that records A, left as the agent left one before #529: its BIN is the car's working BIN
+     * and B is in use.
+     */
+    private fun draftLeftOnAnotherDefinition(dir: File): TwoDefinitions {
+        val two = twoDefinitions(dir)
+        MxTAgentEngine(storeRoot = two.root).use { engine ->
+            engine.project("create_draft") { put("car_id", two.carId); put("from_revision", 0) }
+        }
+        two.putInUse(two.b)
+        val draftJson = File(two.draftDir(), "draft.json").readText()
+        assertTrue(two.a.id in draftJson, draftJson)
+        assertEquals(two.draftDir().absoluteFile, File(two.car().workingBin!!).absoluteFile.parentFile)
+        assertEquals(two.b.definitions, two.car().definitions)
+        return two
+    }
+
+    private fun TwoDefinitions.assertRevisionOneRecords(entry: DefinitionEntry) {
+        val after = car()
+        assertEquals(entry.id, after.revisions.single { it.number == 1 }.definitionId)
+        assertEquals(entry.definitions.xdf, after.definitions.xdf)
+        assertEquals(entry.maps, after.setup.maps)
+        assertEquals(entry.kfzwSwitchMaps, after.setup.kfzwSwitchMaps)
+    }
+
+    @Test
+    fun `open_car puts an open draft's own definition in use, so finish_draft records it`(@TempDir dir: File) {
+        val two = draftLeftOnAnotherDefinition(dir)
+
+        MxTAgentEngine(storeRoot = two.root).use { engine ->
+            val opened = engine.project("open_car") { put("car_id", two.carId) }
+            assertEquals("a.xdf", opened["definition"]!!.jsonPrimitive.content)
+            engine.project("finish_draft") { put("name", "Stage 1") }
+        }
+
+        two.assertRevisionOneRecords(two.a)
+    }
+
+    @Test
+    fun `create_draft that returns the draft there is puts its definition in use`(@TempDir dir: File) {
+        val two = draftLeftOnAnotherDefinition(dir)
+
+        MxTAgentEngine(storeRoot = two.root).use { engine ->
+            val draft = engine.project("create_draft") { put("car_id", two.carId) }
+            assertEquals(1, draft["draft_number"]!!.jsonPrimitive.int)
+            engine.project("finish_draft") { put("name", "Stage 1") }
+        }
+
+        two.assertRevisionOneRecords(two.a)
+    }
+
+    @Test
+    fun `opening a revision without its draft changes nothing on disk`(@TempDir dir: File) {
+        val two = draftLeftOnAnotherDefinition(dir)
+        val carFile = File(ProjectStore(two.root).carDir(two.carId), "car.json")
+        fun draftFiles() = two.draftDir().listFiles()!!.associate { it.name to it.readBytes().toList() }
+        val carBefore = carFile.readText()
+        val draftBefore = draftFiles()
+
+        MxTAgentEngine(storeRoot = two.root).use { engine ->
+            engine.project("open_car") { put("car_id", two.carId); put("revision", 0) }
+        }
+
+        assertEquals(carBefore, carFile.readText())
+        assertEquals(draftBefore, draftFiles())
+    }
+
+    @Test
+    fun `a draft with no recorded definition keeps the one in use`(@TempDir dir: File) {
+        val two = draftLeftOnAnotherDefinition(dir)
+        val draftJson = File(two.draftDir(), "draft.json")
+        val recorded = Json.parseToJsonElement(draftJson.readText()).jsonObject
+        draftJson.writeText(JsonObject(recorded - "definitionId").toString())
+
+        MxTAgentEngine(storeRoot = two.root).use { engine ->
+            engine.project("open_car") { put("car_id", two.carId) }
+            engine.project("finish_draft") { put("name", "Stage 1") }
+        }
+
+        two.assertRevisionOneRecords(two.b)
+    }
+
+    @Test
+    fun `create_draft from a revision takes that definition's map assignments`(@TempDir dir: File) {
+        val two = twoDefinitions(dir)
+        two.putInUse(two.b)
+
+        MxTAgentEngine(storeRoot = two.root).use { engine ->
+            engine.project("create_draft") { put("car_id", two.carId); put("from_revision", 0) }
+        }
+
+        assertEquals(two.a.definitions.xdf, two.car().definitions.xdf)
+        assertEquals(two.a.maps, two.car().setup.maps)
+        assertEquals(two.a.kfzwSwitchMaps, two.car().setup.kfzwSwitchMaps)
+    }
+
+    @Test
+    fun `discard_draft in a new session makes the draft's parent the active revision`(@TempDir dir: File) {
+        val root = File(dir, "store")
+        val store = ProjectStore(root)
+        val car = car(store, File(XDF))
+        store.importRevision(car.id, File(STOCK), "Second", null, onTheCar = false, parent = 0)
+        store.setActiveRevision(car.id, 0)
+
+        MxTAgentEngine(storeRoot = root).use { engine ->
+            engine.project("create_draft") { put("car_id", car.id); put("from_revision", 1) }
+        }
+        assertEquals(0, ProjectStore(root).cars.value.single().activeRevision)
+
+        MxTAgentEngine(storeRoot = root).use { engine ->
+            engine.project("open_car") { put("car_id", car.id) }
+            engine.project("discard_draft")
+            assertEquals(1, engine.activeRevision())
+        }
+    }
 
     @Test
     fun `a draft the agent makes and finishes records its parent revision's definition`(@TempDir dir: File) {

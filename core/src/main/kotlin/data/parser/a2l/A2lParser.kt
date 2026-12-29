@@ -13,6 +13,9 @@ import java.nio.charset.Charset
  * data types, and conversion formulas — everything needed to generate
  * ME7Logger .ecu files.
  *
+ * A MEASUREMENT's address is its ECU_ADDRESS. Files from before ASAP2 1.3 (ME7) have instead plain
+ * `IF_DATA DIM_X|MCMESS <address> EXTERN|INTERN` lines; no other IF_DATA is read as an address.
+ *
  * A2L files use latin-1 encoding.
  */
 object A2lParser {
@@ -48,6 +51,8 @@ object A2lParser {
     // MOD_PAR block for CPU_TYPE, MEMORY_SEGMENT (FLASH vs RAM), and IF_DATA ADDRESS_MAPPING
     private val MOD_PAR_PATTERN = Regex("""/begin MOD_PAR\b(.*?)/end MOD_PAR""", RegexOption.DOT_MATCHES_ALL)
     private val CPU_TYPE_PATTERN = Regex("""CPU_TYPE\s+"((?:[^"]|"")*+)"""")
+    // ME7's C16x (its Bosch files say "S80166") and MED17's TriCore.
+    private val LOW_BYTE_FIRST_CPU = Regex("""80C?16[67]|C16\d|ST10|TriCore|TC1\d{3}""", RegexOption.IGNORE_CASE)
     private val MEMORY_SEGMENT_PATTERN = Regex(
         """/begin MEMORY_SEGMENT\s+\S+\s+"(?:[^"]|"")*+"\s+\S+\s+(\S+)\s+\S+\s+(0x[0-9A-Fa-f]+|\d+)\s+(0x[0-9A-Fa-f]+|\d+)(.*?)/end MEMORY_SEGMENT""",
         RegexOption.DOT_MATCHES_ALL
@@ -75,6 +80,10 @@ object A2lParser {
     )
 
     private val ECU_ADDRESS_PATTERN = Regex("""ECU_ADDRESS\s+(0x[0-9A-Fa-f]+)""")
+    // The old line form. Group 1 marks a `/begin IF_DATA` block, whose numbers are a protocol's own.
+    private val IF_DATA_LINE_ADDRESS_PATTERN = Regex(
+        """(/begin\s+)?\bIF_DATA\s+(?:DIM_X|MCMESS)\s+(0x[0-9A-Fa-f]+)\s+(?:EXTERN|INTERN)\b"""
+    )
     private val ARRAY_SIZE_PATTERN = Regex("""ARRAY_SIZE\s+(\d+)""")
 
     // ── CHARACTERISTIC parsing ───────────────────────────────────────────────
@@ -207,11 +216,13 @@ object A2lParser {
         val clean          = stripComments(content)
         val modCommon      = parseModCommon(clean)
         val methods        = parseCompuMethods(clean)
-        val measurements   = parseMeasurements(clean)
+        val (measurements, withoutAddress) = readMeasurements(clean)
         val recordLayouts  = parseRecordLayouts(clean)
         val axisPts        = parseAxisPts(clean)
         val characteristics = parseCharacteristics(clean)
-        return A2lParseResult(methods, measurements, characteristics, axisPts, recordLayouts, modCommon)
+        return A2lParseResult(
+            methods, measurements, characteristics, axisPts, recordLayouts, modCommon, withoutAddress
+        )
     }
 
     private fun parseAddressLong(token: String): Long? {
@@ -226,11 +237,17 @@ object A2lParser {
     fun parseModCommon(content: String): A2lModCommon {
         val m = MOD_COMMON_PATTERN.find(content)
         val body = m?.groupValues?.get(1).orEmpty()
-        val byteOrder = BYTE_ORDER_PATTERN.find(body)?.groupValues?.get(1)
-        val lsbFirst = byteOrder.equals("MSB_LAST", ignoreCase = true)
+        val byteOrder = BYTE_ORDER_PATTERN.find(body)?.groupValues?.get(1)?.uppercase().orEmpty()
 
         val modParBody = MOD_PAR_PATTERN.find(content)?.groupValues?.get(1).orEmpty()
         val cpuType = CPU_TYPE_PATTERN.find(modParBody)?.groupValues?.get(1)?.trim().orEmpty()
+        val lsbFirst = when {
+            // Also MSB_LAST_MSW_FIRST and MSB_FIRST_MSW_LAST, which differ in the order of a long's words only.
+            byteOrder.startsWith("MSB_LAST") -> true
+            byteOrder.startsWith("MSB_FIRST") -> false
+            // ASAP2 pairs BIG_ENDIAN with MSB_LAST, against everyday use, and tools write it either way.
+            else -> LOW_BYTE_FIRST_CPU.containsMatchIn(cpuType)
+        }
         val flashMappings = mutableListOf<A2lAddressMapping>()
         val ramSegments = mutableListOf<A2lMemoryRange>()
 
@@ -389,7 +406,21 @@ object A2lParser {
         return methods
     }
 
-    fun parseMeasurements(content: String): List<A2lMeasurement> {
+    /** ECU_ADDRESS, else the number on the IF_DATA lines; null if there is none or the lines disagree. */
+    private fun measurementAddress(body: String): Long? {
+        ECU_ADDRESS_PATTERN.find(body)?.let { return parseAddressLong(it.groupValues[1]) }
+        return IF_DATA_LINE_ADDRESS_PATTERN.findAll(body)
+            .filter { it.groups[1] == null }
+            .map { parseAddressLong(it.groupValues[2]) }
+            .distinct()
+            .singleOrNull()
+    }
+
+    fun parseMeasurements(content: String): List<A2lMeasurement> = readMeasurements(content).first
+
+    /** The measurements, and how many MEASUREMENT blocks were left out for want of an address. */
+    private fun readMeasurements(content: String): Pair<List<A2lMeasurement>, Int> {
+        var withoutAddress = 0
         val measurements = mutableListOf<A2lMeasurement>()
         val seenNames = mutableSetOf<String>()
 
@@ -404,8 +435,11 @@ object A2lParser {
             val hi = m.groupValues[8].toDoubleOrNull() ?: 0.0
             val rest = m.groupValues[9]
 
-            val addrMatch = ECU_ADDRESS_PATTERN.find(rest) ?: continue
-            val addr = parseAddressLong(addrMatch.groupValues[1]) ?: continue
+            val addr = measurementAddress(rest)
+            if (addr == null) {
+                withoutAddress++
+                continue
+            }
 
             val arrayMatch = ARRAY_SIZE_PATTERN.find(rest)
             val arraySize = arrayMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -452,7 +486,7 @@ object A2lParser {
             }
         }
 
-        return measurements
+        return measurements to withoutAddress
     }
 
     /**
@@ -986,7 +1020,9 @@ data class A2lParseResult(
     val characteristics: List<A2lCharacteristic> = emptyList(),
     val axisPts: Map<String, A2lAxisPts> = emptyMap(),
     val recordLayouts: Map<String, A2lRecordLayout> = emptyMap(),
-    val modCommon: A2lModCommon = A2lModCommon()
+    val modCommon: A2lModCommon = A2lModCommon(),
+    /** MEASUREMENT blocks that gave no address MxT can read, so are not in [measurements]. */
+    val measurementsWithoutAddress: Int = 0
 ) {
     /**
      * Convert all CHARACTERISTICs to TableDefinitions for use in BinParser.

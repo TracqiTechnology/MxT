@@ -21,6 +21,7 @@ import replay.ReplayTestBase
 import replay.RevisionLogsInteractions.markUnderTag
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.textUnderTag
+import support.OldStyleA2l
 import ui.navigation.CarSection
 import ui.screens.logger.SubPageCar
 import ui.screens.logger.SubPageCar.awaitTag
@@ -197,6 +198,18 @@ class RamSnifferPageTest : ReplayTestBase() {
             waitUntil(timeoutMillis = 30_000) { sniffer.scans == 2 }
             waitForIdle()
             assertEquals("Rev. 1 · 8D0907551M-0002", textsUnderTag("sniffer-target").first())
+        }
+    }
+
+    @Test
+    fun `an A2L reference whose addresses MxT cannot read says so and is not scanned`() {
+        val sniffer = FakeSniffer()
+        val a2l = File(temp, "blocks.a2l").apply { writeText(OldStyleA2l.noReadableAddress) }
+        run(sniffer, FakeFileChooser(openAnswers = listOf(a2l, referenceBin))) {
+            chooseReference()
+            awaitTag("sniffer-error", "No addresses MxT can read")
+            assertTrue(!tagExists("sniffer-built") && !tagExists("sniffer-found") && !tagExists("sniffer-empty"))
+            assertEquals(0, sniffer.scans)
         }
     }
 
