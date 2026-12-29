@@ -198,8 +198,8 @@ class WriteQuestionTargetTest {
                 assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
                 // KVB is an unsigned byte at 0x1A4D7 with 3.046875 cm³/min per count.
                 assertEquals(192, readBytesAt(draft, 0x1A4D7, 1).single().toUByte().toInt())
-                // 585 cc/min with a +0.1% KRKTE offset gives 522.495 counts.
-                assertContentEquals(byteArrayOf(0x0A, 0x02), readBytesAt(draft, KRKTE_OFFSET, 2))
+                // 585 cc/min gives 522.43 counts, with the +0.1% KRKTE offset 522.95: 523 = 0x020B.
+                assertContentEquals(byteArrayOf(0x0B, 0x02), readBytesAt(draft, KRKTE_OFFSET, 2))
                 val written = draft.readBytes()
                 val checksumSlots = Me7Checksum.checksumByteRanges(stock)
                 assertTrue(Me7Checksum.verify(written).allValid)
