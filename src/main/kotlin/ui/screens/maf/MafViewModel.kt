@@ -282,6 +282,17 @@ class MafViewModel(
         return curve to kfkhfm?.let { read[it.first] }
     }
 
+    /**
+     * Whether [base] is not known to be made for another MAF housing than the car's. A draft that already holds the
+     * curve for a new housing still has a parent made for the old one, which no log may correct.
+     */
+    private fun madeForCar(state: MafUiState, base: Map3d): Boolean {
+        val onCar = state.housing.onCarMm ?: return true
+        val definition = state.mlhfmPair?.first ?: return true
+        val made = session.settings.mlhfmHousingByCurve.value[HousingScaling.curveKey(definition, base)]
+        return made == null || made == onCar
+    }
+
     private fun calculate() {
         calculationJob?.cancel()
         val state = _uiState.value
@@ -298,7 +309,7 @@ class MafViewModel(
         }
         _uiState.update { it.copy(calculating = true).withProposal() }
         calculationJob = viewModelScope.launch(session.dispatchers.default) {
-            val base = readBase(state)
+            val base = readBase(state)?.takeIf { madeForCar(state, it.first) }
             val inputs = MafInputs(
                 base?.first, base?.second, state.closedData, state.me7Logs, state.widebandLogs, state.manualOffsets,
                 state.closedSettings, state.openSettings,

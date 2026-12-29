@@ -2,6 +2,7 @@ package replay
 
 import domain.model.me7.Me7Checksum
 import domain.port.BinWriteOutcome
+import domain.port.CarLogLibraryRepository.ToolLogChoice
 import domain.port.ClosedLoopFilterSettings
 import domain.port.OpenLoopFilterSettings
 import replay.MafPublicCar.KFKHFM
@@ -177,6 +178,53 @@ class MafOneWriteReplayTest : ReplayTestBase() {
             val allowed = listOf(MLHFM until MLHFM + 1024) + Me7Checksum.checksumByteRanges(written)
             val outside = ReplayOracles.changedOffsets(stock, written).filter { at -> allowed.none { at in it } }
             assertEquals(emptyList(), outside.map { "0x" + it.toString(16) })
+        }
+
+    @Test
+    fun `after the new housing's curve is written, logs never correct the parent's curve for the old housing`() =
+        MafPublicCar.install().use { car ->
+            val runs = curveRuns(1.1)
+            val old = MafPublicCar.import(car, MafPublicCar.log(File(car.root, "old.csv"), runs))
+            // R1 was flashed with a curve made for the 85 mm housing, and has a log of its own.
+            val other = File(car.root, "85mm.bin").apply {
+                writeBytes(MafPublicCar.bin.readBytes().also { it[MLHFM + 2 * 400]++ })
+            }
+            car.fixture.store.importRevision(car.id, other, "85 mm", null, onTheCar = false)
+            MafPublicCar.saidInFile(car, 73.0)
+            car.fixture.controller.openRevision(1)
+            car.edit { it }
+            awaitFlow(car.fixture.calibration.state, "R1's calibration") {
+                !it.isReading && it.mapSource == car.fixture.store.revisionBin(car.id, 1)
+            }
+            MafPublicCar.saidInFile(car, 85.0)
+            val later = MafPublicCar.import(car, MafPublicCar.log(File(car.root, "new.csv"), runs + limitRun), revision = 1)
+            car.fixture.controller.openRevision(0)
+            car.edit { it }
+            awaitFlow(car.fixture.calibration.state, "R0's calibration") {
+                !it.isReading && it.mapSource == car.fixture.store.revisionBin(car.id, 0)
+            }
+            MafPublicCar.setHousingOnCar(car, 85.0)
+            for (loop in listOf("closed-loop", "open-loop")) {
+                car.fixture.logLibrary.setChoice(car.id, loop, ToolLogChoice(0, setOf(old.id, later.id)))
+            }
+
+            MafPublicCar.Page(car).use { page ->
+                page.readPickedLogs()
+                page.await("the starting curve is shown") { it.startingMlhfm != null && !it.readingLogs }
+                assertEquals(BinWriteOutcome.Success, page.vm.write())
+                val draft = checkNotNull(MafPublicCar.draft(car))
+                val written = draft.readBytes()
+                page.await("the draft is read again") {
+                    !it.rereadPending && !it.calibration.isReading && it.calibration.mapSource == draft && it.startingMlhfm == null
+                }
+                page.readPickedLogs()
+                val state = page.await("the logs are read") { it.logsOfAnotherHousing == 1 && !it.readingLogs && !it.calculating }
+
+                assertEquals(emptyList(), page.vm.changedMaps(state).map { it.first.tableName })
+                assertNull(state.correction)
+                assertNull(page.vm.write())
+                assertContentEquals(written, draft.readBytes())
+            }
         }
 
     @Test
