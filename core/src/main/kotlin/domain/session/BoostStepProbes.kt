@@ -21,7 +21,10 @@ internal fun boostLinearizationProbe() = StepProbe(
     stop = FlowStop(BOOST_CONTROL, "Measured"),
     maps = { inputs ->
         val run = inputs.map(KFLDRL)?.let(inputs::boostRevisionReader)?.maps
-        listOfNotNull(run?.kfldrl, inputs.map(KFLDIMX), run?.cut?.table, run?.kfldrlLowLift, run?.baseBoost).map { it.first }
+        listOfNotNull(
+            run?.kfldrl, inputs.map(KFLDIMX), run?.cut?.table,
+            run?.kfldrlLowLift, run?.kfldimxLowLift, run?.baseBoost,
+        ).map { it.first }
     },
     prepare = { inputs -> prepareBoostLinearization(inputs) },
 )
@@ -104,15 +107,22 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
         }
         if (runWorkflow && !feedForward && sweep == null) return@StepProposal null
         buildList {
-            if (openRun.heldDuty != null && original != null) {
+            val drlWritten = if (openRun.heldDuty != null && original != null) {
                 val file = original.kfldrl
                 val normalized = if (EcuCalibrationSnapshot.isRpmOnXAxis(file.second)) Map3d.transpose(file.second) else file.second
-                proposal.kfldrlToWrite(null, normalized, true)?.let { add(restoreBoostOrientation(file, it)) }
-            } else if (proposal.proposesKfldrl) add(restoreBoostOrientation(drl, proposal.kfldrl))
+                proposal.kfldrlToWrite(null, normalized, true)?.let { restoreBoostOrientation(file, it) }
+            } else if (proposal.proposesKfldrl) {
+                restoreBoostOrientation(drl, proposal.kfldrl)
+            } else null
+            if (drlWritten != null) {
+                add(drlWritten)
+                copyBoostTwin(drlWritten, runMaps.kfldrlLowLift)?.let(::add)
+            }
             if (proposal.proposesKfldimx) {
-                val plan = SharedAxisWritePlanner.planSingleWithSiblings(
+                val plan = planKfldimxWithTwin(
                     inputs.calibration.definitionsInBin, inputs.tables, inputs.calibration.binFile,
                     restoreBoostOrientation(imx, proposal.kfldimx), imx.second,
+                    runMaps.kfldimxLowLift, inputs.calibration.axisFamilies,
                     checkBatch = session.binWriter::checkBatch,
                 )
                 addAll(plan.buildBatch())
@@ -126,7 +136,6 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
                 )
                 if (hasBaseline || force) {
                     products.cut?.let { add(requireNotNull(runMaps.cut).table.first to it) }
-                    products.lowLift?.let { add(requireNotNull(runMaps.kfldrlLowLift).first to it) }
                 }
                 if (hasBaseline) products.baseBoost?.let { add(requireNotNull(runMaps.baseBoost).first to it) }
             }

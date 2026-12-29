@@ -5,10 +5,47 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.ldrpid.BoostTwin
+import domain.model.simulator.plant.EcuCalibrationSnapshot
 import ui.components.OriginalAndCalculated
 import ui.components.tq.Plate
 import ui.theme.TqTheme
+
+@Composable
+internal fun BoostTwinMapView(
+    original: Pair<TableDefinition, Map3d>?,
+    source: Pair<TableDefinition, Map3d>?,
+    title: String,
+    tag: String,
+    openSetup: (() -> Unit)?
+) {
+    if (original == null) {
+        MapNotInDefinition(title, openSetup)
+        return
+    }
+    val origNormalized = if (EcuCalibrationSnapshot.isRpmOnXAxis(original.second)) {
+        Map3d.transpose(original.second)
+    } else original.second
+    val calculated = remember(original, source) {
+        source?.let { (srcDef, srcMap) ->
+            val copied = BoostTwin.copyToTwin(srcDef, srcMap, original.first, original.second)
+            if (EcuCalibrationSnapshot.isRpmOnXAxis(copied)) Map3d.transpose(copied) else copied
+        }
+    }
+    Plate(Modifier.fillMaxWidth()) {
+        OriginalAndCalculated(
+            title, origNormalized, calculated,
+            onEdited = {},
+            onReset = null,
+            tag = tag,
+            ringed = { row, col ->
+                origNormalized.zAxis.getOrNull(row)?.getOrNull(col) != calculated?.zAxis?.getOrNull(row)?.getOrNull(col)
+            }
+        )
+    }
+}
 
 @Composable
 internal fun FixedDutyMapView(

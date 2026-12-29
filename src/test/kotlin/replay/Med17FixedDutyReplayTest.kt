@@ -32,16 +32,28 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
         val duty: IntRange,
         val cut: IntRange,
         val nonPositiveCutColumns: Int,
-        val lowLift: IntRange? = null
+        val lowLift: IntRange? = null,
+        val imx: IntRange? = null,
+        val imxLowLift: IntRange? = null
     )
 
     @Test
-    fun `404E batches the held duty and raised cut then finishes with all five maps`() =
+    fun `404E batches the held duty and raised cut then finishes with all four maps`() =
         sweep(Layout("404E", 0x4D7B8 until 0x4D8F8, 0x3E24A until 0x3E25A, 6))
 
     @Test
-    fun `404H runs with both lift tables and restores low lift when it finishes`() =
-        sweep(Layout("404H", 0x550A4 until 0x55224, 0x45E12 until 0x45E22, 4, 0x55224 until 0x553A4))
+    fun `404H runs with both lift tables and copies both low lift twins when it finishes`() =
+        sweep(
+            Layout(
+                "404H",
+                duty = 0x550A4 until 0x55224,
+                cut = 0x45E12 until 0x45E22,
+                nonPositiveCutColumns = 4,
+                lowLift = 0x55224 until 0x553A4,
+                imx = 0x54C4E until 0x54DCE,
+                imxLowLift = 0x5499A until 0x54B1A
+            )
+        )
 
     private fun sweep(layout: Layout) {
         val stock = PrivateTestData.file("example/med17/${layout.box}/MED17_1_62_STOCK.bin")
@@ -146,9 +158,9 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                     vm.requestFinishingWrite(target)
                     val question = assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
                     val names = if (layout.lowLift == null) listOf("KFDPVDPU", "KFLDRL", "KFLDIMX", "KLDLUL")
-                        else listOf("KFDPVDPU", "KFLDRL", "KFLDRLAVS", "KFLDIMX", "KLDLUL")
+                        else listOf("KFDPVDPU", "KFLDRL", "KFLDRLAVS", "KFLDIMX", "KFLDIAVSMX", "KLDLUL")
                     // These pulls never hold their request, so the steady-duty option cannot propose KFLDIMX.
-                    assertEquals(if (restoresOriginalDrl) names - "KFLDIMX" else names, question.names)
+                    assertEquals(if (restoresOriginalDrl) names - listOf("KFLDIMX", "KFLDIAVSMX") else names, question.names)
                     assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite(target))
                 }
                 val actualDraft = assertNotNull(fixture.drafts.draftOf(car))
@@ -171,8 +183,21 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 assertIdentical(expectedCut, finalBytes.copyOfRange(layout.cut.first, layout.cut.last + 1), "KLDLUL")
                 layout.lowLift?.let { cells ->
                     assertIdentical(
-                        original.copyOfRange(cells.first, cells.last + 1), finalBytes.copyOfRange(cells.first, cells.last + 1),
-                        "KFLDRLAVS"
+                        finalBytes.copyOfRange(layout.duty.first, layout.duty.last + 1),
+                        finalBytes.copyOfRange(cells.first, cells.last + 1),
+                        "KFLDRLAVS matches KFLDRL"
+                    )
+                }
+                if (layout.imx != null && layout.imxLowLift != null) {
+                    val expectedImxLowLift = if (restoresOriginalDrl) {
+                        original.copyOfRange(layout.imxLowLift.first, layout.imxLowLift.last + 1)
+                    } else {
+                        finalBytes.copyOfRange(layout.imx.first, layout.imx.last + 1)
+                    }
+                    assertIdentical(
+                        expectedImxLowLift,
+                        finalBytes.copyOfRange(layout.imxLowLift.first, layout.imxLowLift.last + 1),
+                        "KFLDIAVSMX"
                     )
                 }
             }

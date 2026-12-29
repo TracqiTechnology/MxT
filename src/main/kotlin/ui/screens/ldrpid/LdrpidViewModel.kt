@@ -38,6 +38,8 @@ import domain.session.BoostRevisionReader
 import domain.session.boostRunCutScale
 import domain.session.boostRunCutAxisScale
 import domain.session.calculateBoostRunCut
+import domain.session.copyBoostTwin
+import domain.session.planKfldimxWithTwin
 import domain.session.restoreBoostOrientation
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
@@ -101,7 +103,8 @@ sealed interface LdrpidPendingWrite {
         override val title: String,
         override val message: String,
         val definition: TableDefinition,
-        val map: Map3d
+        val map: Map3d,
+        val twin: Pair<TableDefinition, Map3d>? = null
     ) : LdrpidPendingWrite
 
     data class Kfldimx(
@@ -120,7 +123,8 @@ sealed interface LdrpidPendingWrite {
         override val message: String,
         val axisWarnings: List<String>,
         val kfldrl: Pair<TableDefinition, Map3d>?,
-        val kfldimx: SharedAxisWritePlan?
+        val kfldimx: SharedAxisWritePlan?,
+        val kfldrlTwin: Pair<TableDefinition, Map3d>? = null
     ) : LdrpidPendingWrite
 }
 
@@ -219,7 +223,7 @@ data class LdrpidUiState(
             if (fixedDuty?.current?.kfldrlLowLift != null) add(BoostControlView.KFLDRL_LOW_LIFT)
             add(BoostControlView.KFLDIMX)
             val maps = fixedDuty?.current
-            add(if (maps?.cut?.symbol == "KLDLUL" || maps?.fallbackDuty != null ||
+            add(if (maps?.cut?.symbol == "KLDLUL" ||
                 (maps?.cut == null && maps?.missingCutName == "KLDLUL")
             ) BoostControlView.PROTECTION else BoostControlView.KFDLULS)
             add(BoostControlView.TRACKING)
@@ -227,7 +231,6 @@ data class LdrpidUiState(
         }
     fun forces(map: FixedDutyMap): Boolean = when (map) {
         FixedDutyMap.CUT -> fixedDuty?.forceCut == true
-        FixedDutyMap.LOW_LIFT -> fixedDuty?.forceCut == true
         else -> false
     }
     fun includes(map: FixedDutyMap): Boolean = forces(map) ||
@@ -585,8 +588,14 @@ class LdrpidViewModel(
         state.writeBlockReason?.let { return refuse(it) }
         if (state.nothingToWrite) return refuse(state.nothingToWriteReason)
         val kfldrl = if (state.writesKfldrl) kfldrlWrite(state) else null
+        val kfldrlTwin = kfldrl?.let { kfldrlTwin(state, it) }
         val kfldimx = if (state.writesKfldimx) kfldimxPlan(state) else null
-        val names = listOfNotNull(kfldrl?.let { "KFLDRL" }, kfldimx?.let { "KFLDIMX" })
+        val names = listOfNotNull(
+            kfldrl?.let { "KFLDRL" },
+            kfldrlTwin?.let { "KFLDRLAVS" },
+            kfldimx?.let { "KFLDIMX" },
+            if (kfldimx != null && state.fixedDuty?.current?.kfldimxLowLift != null) "KFLDIAVSMX" else null
+        )
         if (names.isEmpty()) return
         _uiState.update {
             it.copy(
@@ -597,7 +606,8 @@ class LdrpidViewModel(
                     message = "Are you sure you want to write ${names.joinToString(" and ")} to the binary?",
                     axisWarnings = if (kfldimx == null) emptyList() else axisWarnings(state),
                     kfldrl = kfldrl,
-                    kfldimx = kfldimx
+                    kfldimx = kfldimx,
+                    kfldrlTwin = kfldrlTwin
                 )
             )
         }
@@ -612,11 +622,17 @@ class LdrpidViewModel(
         if (state.nothingToWrite) return StepWrite.Nothing(state.nothingToWriteReason)
         state.writeBlockReason?.let { return StepWrite.Refused(it) }
         val kfldrl = if (state.writesKfldrl) kfldrlWrite(state) else null
+        val kfldrlTwin = kfldrl?.let { kfldrlTwin(state, it) }
         val kfldimx = if (state.writesKfldimx) kfldimxPlan(state) else null
-        val names = listOfNotNull(kfldrl?.let { "KFLDRL" }, kfldimx?.let { "KFLDIMX" })
+        val names = listOfNotNull(
+            kfldrl?.let { "KFLDRL" },
+            kfldrlTwin?.let { "KFLDRLAVS" },
+            kfldimx?.let { "KFLDIMX" },
+            if (kfldimx != null && state.fixedDuty?.current?.kfldimxLowLift != null) "KFLDIAVSMX" else null
+        )
         if (names.isEmpty()) return StepWrite.Nothing()
         val batch = try {
-            listOfNotNull(kfldrl) + kfldimx?.buildBatch().orEmpty()
+            listOfNotNull(kfldrl, kfldrlTwin) + kfldimx?.buildBatch().orEmpty()
         } catch (e: Exception) {
             return StepWrite.Refused(e.message ?: e.javaClass.simpleName)
         }
@@ -728,9 +744,11 @@ class LdrpidViewModel(
             val selected = state.proposal?.kfldrlToWrite(state.editedKfldrl, normalized, true) ?: normalized
             original.first to if (transposed) Map3d.transpose(selected) else selected
         } else if (state.writesKfldrl) kfldrlWrite(state) else null
+        val drlTwin = drl?.let { kfldrlTwin(state, it) }
+        val hasImxTwin = plan != null && context?.current?.kfldimxLowLift != null
         val extras = finishingExtras(state)
-        val names = finishingNames(drl != null, plan != null, extras.map { it.first })
-        val batch = listOfNotNull(drl) + plan?.buildBatch().orEmpty() + extras.map { it.second }
+        val names = finishingNames(drl != null, drlTwin != null, plan != null, hasImxTwin, extras.map { it.first })
+        val batch = listOfNotNull(drl, drlTwin) + plan?.buildBatch().orEmpty() + extras.map { it.second }
         require(batch.isNotEmpty()) { state.nothingToWriteReason }
         validate(batch)
         val warnings = if (plan == null) emptyList() else axisWarnings(state)
@@ -781,18 +799,32 @@ class LdrpidViewModel(
         return sweepExtras + oscExtras.filterNot { it.second.first in existing }
     }
 
-    private fun finishingNames(drl: Boolean, imx: Boolean, extras: List<String>) = buildList {
+    private fun finishingNames(
+        drl: Boolean,
+        drlTwin: Boolean,
+        imx: Boolean,
+        imxTwin: Boolean,
+        extras: List<String>
+    ) = buildList {
         if ("KFDPVDPU" in extras) add("KFDPVDPU")
         if (drl) add("KFLDRL")
-        if ("KFLDRLAVS" in extras) add("KFLDRLAVS")
+        if (drl && drlTwin) add("KFLDRLAVS")
         if (imx) add("KFLDIMX")
-        addAll(extras.filterNot { it == "KFDPVDPU" || it == "KFLDRLAVS" })
+        if (imx && imxTwin) add("KFLDIAVSMX")
+        addAll(extras.filterNot { it == "KFDPVDPU" })
     }
 
-    fun finishingNames(state: LdrpidUiState): List<String> = finishingNames(
-        state.writesKfldrl || state.fixedDuty?.activeDuty != null, state.writesKfldimx,
-        finishingExtras(state).map { it.first }
-    )
+    fun finishingNames(state: LdrpidUiState): List<String> {
+        val writesDrl = state.writesKfldrl || state.fixedDuty?.activeDuty != null
+        val writesImx = state.writesKfldimx
+        return finishingNames(
+            writesDrl,
+            state.fixedDuty?.current?.kfldrlLowLift != null,
+            writesImx,
+            state.fixedDuty?.current?.kfldimxLowLift != null,
+            finishingExtras(state).map { it.first }
+        )
+    }
 
     fun dismissSweepWrite() = _uiState.update { it.copy(pendingSweepWrite = null) }
 
@@ -846,17 +878,22 @@ class LdrpidViewModel(
         return restoreBoostOrientation(stored, map)
     }
 
+    private fun kfldrlTwin(state: LdrpidUiState, drl: Pair<TableDefinition, Map3d>): Pair<TableDefinition, Map3d>? =
+        copyBoostTwin(drl, state.fixedDuty?.current?.kfldrlLowLift)
+
     private fun kfldimxPlan(state: LdrpidUiState): SharedAxisWritePlan? {
         val (definition, stored) = state.kfldimxScaled ?: return null
         val shown = state.kfldimxMap ?: return null
         val map = if (EcuCalibrationSnapshot.isRpmOnXAxis(stored)) Map3d.transpose(shown) else shown
         val cal = session.calibration.state.value
-        return SharedAxisWritePlanner.planSingleWithSiblings(
+        return planKfldimxWithTwin(
             tableDefinitions = cal.definitionsInBin,
             tables = cal.tables,
             binFile = cal.binFile,
             primary = definition to map,
             currentPrimary = stored,
+            kfldimxLowLift = state.fixedDuty?.current?.kfldimxLowLift,
+            families = cal.axisFamilies,
             checkBatch = { file, batch -> session.binWriter.checkBatch(file, batch) }
         )
     }
@@ -877,14 +914,17 @@ class LdrpidViewModel(
             return
         }
         val (def, map) = kfldrlWrite(state) ?: return
+        val twin = kfldrlTwin(state, def to map)
+        val what = if (twin != null) "KFLDRL and KFLDRLAVS" else "KFLDRL"
         _uiState.update {
             it.copy(
                 pendingWrite = LdrpidPendingWrite.Kfldrl(
                     target = writeTarget,
-                    title = writeTarget.writeQuestion("KFLDRL"),
-                    message = "Are you sure you want to write KFLDRL to the binary?",
+                    title = writeTarget.writeQuestion(what),
+                    message = "Are you sure you want to write $what to the binary?",
                     definition = def,
-                    map = map
+                    map = map,
+                    twin = twin
                 )
             )
         }
@@ -901,12 +941,13 @@ class LdrpidViewModel(
             return
         }
         val plan = kfldimxPlan(state) ?: return
+        val what = if (state.fixedDuty?.current?.kfldimxLowLift != null) "KFLDIMX and KFLDIAVSMX" else "KFLDIMX"
         _uiState.update {
             it.copy(
                 pendingWrite = LdrpidPendingWrite.Kfldimx(
                     target = writeTarget,
-                    title = writeTarget.writeQuestion("KFLDIMX"),
-                    message = "Are you sure you want to write KFLDIMX to the binary?",
+                    title = writeTarget.writeQuestion(what),
+                    message = "Are you sure you want to write $what to the binary?",
                     axisWarnings = axisWarnings(state),
                     plan = plan
                 )
@@ -926,7 +967,14 @@ class LdrpidViewModel(
 
         return when (pending) {
             is LdrpidPendingWrite.Kfldrl -> {
-                val outcome = session.binWriter.writeToDraft(pending.definition, pending.map, asked = pending.target)
+                val outcome = if (pending.twin != null) {
+                    session.binWriter.writeBatchToDraft(
+                        listOf(pending.definition to pending.map, pending.twin),
+                        asked = pending.target
+                    )
+                } else {
+                    session.binWriter.writeToDraft(pending.definition, pending.map, asked = pending.target)
+                }
                 _uiState.update { it.copy(writeKfldrlOutcome = outcome) }
                 outcome
             }
@@ -942,7 +990,7 @@ class LdrpidViewModel(
             is LdrpidPendingWrite.Both -> {
                 val outcome = try {
                     session.binWriter.writeBatchToDraft(
-                        listOfNotNull(pending.kfldrl) + pending.kfldimx?.buildBatch().orEmpty(),
+                        listOfNotNull(pending.kfldrl, pending.kfldrlTwin) + pending.kfldimx?.buildBatch().orEmpty(),
                         asked = pending.target,
                     )
                 } catch (e: Exception) {

@@ -1,15 +1,23 @@
 package domain.session
 
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.ldrpid.BaseBoostMap
 import domain.model.ldrpid.BoostRunMaps
 import domain.model.ldrpid.BoostTracking
+import domain.model.ldrpid.BoostTwin
 import domain.model.ldrpid.FixedDutyMeasurements
 import domain.model.ldrpid.FixedDutyRun
 import domain.model.ldrpid.FixedDutySweep
 import domain.model.ldrpid.OverboostCut
 import domain.model.me7.Hack5120Mode
+import domain.model.range.RangeQuantity
+import domain.model.sharedaxis.AxisFamilies
+import domain.model.sharedaxis.SharedAxisWritePlan
+import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.port.BinWriteGateway
+import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 
@@ -78,7 +86,57 @@ fun calculateBoostRunCut(
     }
 }
 
-data class BoostSweepProducts(val baseBoost: Map3d?, val lowLift: Map3d?, val cut: Map3d?)
+data class BoostSweepProducts(val baseBoost: Map3d?, val cut: Map3d?)
+
+fun boostRpmAlong(axis: AxisDefinition): RangeQuantity? {
+    val unit = axis.unit.trim().lowercase(Locale.ROOT)
+    return if (unit == "rpm" || unit == "1/min" || unit == "upm") RangeQuantity.RPM else null
+}
+
+fun copyBoostTwin(source: FlowTable, twin: FlowTable?): FlowTable? {
+    val target = twin ?: return null
+    return target.first to BoostTwin.copyToTwin(source.first, source.second, target.first, target.second)
+}
+
+fun planKfldimxWithTwin(
+    tableDefinitions: List<TableDefinition>,
+    tables: List<Pair<TableDefinition, Map3d>>,
+    binFile: File?,
+    primary: Pair<TableDefinition, Map3d>,
+    currentPrimary: Map3d,
+    kfldimxLowLift: Pair<TableDefinition, Map3d>?,
+    families: AxisFamilies,
+    checkBatch: (File, List<Pair<TableDefinition, Map3d>>) -> Unit,
+): SharedAxisWritePlan {
+    val twin = copyBoostTwin(primary, kfldimxLowLift)
+    if (twin == null) {
+        return SharedAxisWritePlanner.planSingleWithSiblings(
+            tableDefinitions = tableDefinitions,
+            tables = tables,
+            binFile = binFile,
+            primary = primary,
+            currentPrimary = currentPrimary,
+            families = families,
+            along = ::boostRpmAlong,
+            checkBatch = checkBatch,
+        )
+    }
+    val alignedTables = if (tables.any { it.first == primary.first }) tables
+    else tables.map { entry ->
+        if (entry.first.zAxis.address == primary.first.zAxis.address &&
+            entry.first.tableName == primary.first.tableName
+        ) primary.first to currentPrimary else entry
+    }
+    return SharedAxisWritePlanner.planBatchWithSiblings(
+        tableDefinitions = tableDefinitions,
+        tables = alignedTables,
+        binFile = binFile,
+        writes = listOf(primary, twin),
+        families = families,
+        along = ::boostRpmAlong,
+        checkBatch = checkBatch,
+    )
+}
 
 fun calculateBoostSweepProducts(
     current: BoostRunMaps,
@@ -114,7 +172,7 @@ fun calculateBoostSweepProducts(
     val baseBoost = if (ambient == null) null else current.baseBoost?.let {
         BaseBoostMap.propose(it.second, current.baseBoostFactor?.second, base, ambient).map
     }
-    return BoostSweepProducts(baseBoost, originals.kfldrlLowLift?.second.takeIf { base.isNotEmpty() || forceCut }, cut)
+    return BoostSweepProducts(baseBoost, cut)
 }
 
 private data class BaselinePressure(val rpm: Double, val overAmbient: Double, val ambient: Double)
