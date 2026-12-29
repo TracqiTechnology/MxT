@@ -362,8 +362,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val afterFt = r1.readBytes()
             assertChangedInside("DAZA 63/63 rk_w bulk apply", beforeFt, afterFt, rkw63Ranges, requireAllRangesChanged = true)
 
-            // 3. KFLMIOP Native MED17 PLSOL applied from loaded revision logs (`kfmiop-apply-log-plsol`) ->
-            //    verify actual `kfmiop-output_cell_*` Boost grid peaks at 5200 mbar without 5186 offset
+            // 3. Apply the native MED17 PLSOL model from the logs and check the calculated load breakpoint.
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             waitForTag("kfmiop-apply-log-plsol")
             onNodeWithTag("kfmiop-apply-log-plsol").performScrollTo().performClick()
@@ -371,27 +370,11 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
-            openView("Charts")
-            onNode(hasText("mbar abs") and hasClickAction()).performClick()
-            waitForIdle()
-
-            val kfmiopMap = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)!!.second
-            val outputCells = buildList {
-                for (r in kfmiopMap.yAxis.indices) {
-                    val v = tagText("kfmiop-output-cell-$r-${kfmiopMap.xAxis.lastIndex}").toDoubleOrNull()
-                    if (v != null) add(v)
-                }
-            }
-            assertTrue(outputCells.isNotEmpty(), "Must read kfmiop-output Boost grid top-column cells")
-            val peakMbar = outputCells.max()
-            assertTrue(
-                abs(peakMbar - 5200.0) <= 0.5,
-                "Log-derived Native MED17 PLSOL KFLMIOP Boost grid must peak at 5200 mbar, got $peakMbar"
-            )
-            assertFalse(
-                outputCells.any { it in 5184.0..5188.0 },
-                "Log-derived Native MED17 PLSOL KFLMIOP Boost grid must NOT show 5186 mbar offset: $outputCells"
-            )
+            val fixture = projectFixture!!
+            val lastLoad = fixture.findMap(CalibrationMapSlot.KFMIOP)!!.second.xAxis.lastIndex
+            val model = fixture.settings.loadPlsolModelSettings()
+            val load = tagText("kfmiop-shared-x_cell_0_$lastLoad").toDouble()
+            assertEquals(5200.0, load / model.kfurl + model.pbrints, 0.5, "the load breakpoint on the native sensor model")
             assertContentEquals(stockBytes, r0.readBytes(), "R0 must remain untouched")
         }
     }

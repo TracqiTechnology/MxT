@@ -185,18 +185,32 @@ abstract class ProjectReplayTest : ReplayTestBase() {
     /** The torque page's one write put KFMIRL in the file too: read again, it is the inverse of the KFMIOP shown, to a count. */
     protected fun SkikoComposeUiTest.assertKfmirlFollows(tab: String = "KFMIRL") {
         openStep(ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING, tab)
-        val cell = Regex("kfmirl-(original|calculated)-cell-(\\d+)-(\\d+)")
-        fun shown(): Map<String, Map<String, Double>> = onAllNodes(SemanticsMatcher("a KFMIRL cell") { node ->
+        val fixture = projectFixture ?: ReplayHarness.currentFixture()
+        val (definition, parsed) = requireNotNull(fixture.findMap(domain.port.CalibrationMapSlot.KFMIRL))
+        val image = fixture.controller.openBinFlow.value.readBytes()
+        val table = fixture.openCar?.definitions?.xdf?.let { RawXdf(File(it)) }
+            ?.tables?.firstOrNull { it.z.address == definition.zAxis.address }
+        val file = if (table == null) {
+            val physics = ecu.registry.EcuModules.forPlatform(fixture.openCar!!.family).physics
+            physics.normalizeKfmirl(parsed, definition).zAxis.map { it.toList() }
+        } else {
+            val values = table.z.values(image)
+            if (table.speedAxis(image) === table.x) values.first().indices.map { c -> values.map { it[c] } } else values
+        }
+        val cell = Regex("kfmirl-calculated-cell-(\\d+)-(\\d+)")
+        fun shown(): Map<Pair<Int, Int>, Double> = onAllNodes(SemanticsMatcher("a KFMIRL cell") { node ->
             node.config.getOrNull(SemanticsProperties.TestTag)?.matches(cell) == true
-        }).fetchSemanticsNodes().map { node ->
-            val (table, r, c) = cell.matchEntire(node.config[SemanticsProperties.TestTag])!!.destructured
-            Triple(table, "$r-$c", node.config[SemanticsProperties.Text].joinToString("") { it.text }.toDouble())
-        }.groupBy { it.first }.mapValues { (_, cells) -> cells.associate { it.second to it.third } }
+        }).fetchSemanticsNodes().associate { node ->
+            val (r, c) = cell.matchEntire(node.config[SemanticsProperties.TestTag])!!.destructured
+            (r.toInt() to c.toInt()) to node.config[SemanticsProperties.Text].joinToString("") { it.text }.toDouble()
+        }
         waitUntil("the file holds the $tab the page works out", timeoutMillis = 30_000) {
-            val tables = shown()
-            val file = tables["original"].orEmpty()
-            val calculated = tables["calculated"].orEmpty()
-            file.size > 50 && file.keys == calculated.keys && file.all { (at, load) -> kotlin.math.abs(load - calculated.getValue(at)) <= 0.05 }
+            val calculated = shown()
+            calculated.size == file.sumOf { it.size } && calculated.size > 50 && file.indices.all { r ->
+                file[r].indices.all { c ->
+                    calculated[r to c]?.let { kotlin.math.abs(it - file[r][c]) <= 0.05 } == true
+                }
+            }
         }
     }
 

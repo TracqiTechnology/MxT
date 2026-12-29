@@ -1,6 +1,5 @@
 package replay
 
-import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
@@ -233,15 +232,13 @@ class GuidedStepsReplayTest {
         }
 
         private fun SkikoComposeUiTest.writeManualTorqueTarget() {
-            // KFMIOP's torque target is supplied by the tuner, so this stop is opened directly.
+            // The configured sensor already has a torque proposal, even before its transfer line is written.
             val group = requireNotNull(EcuModules.forPlatform(EcuPlatform.ME7).workflow.groupOf(TORQUE_TIMING))
             val rail = "rail-sub-${group.label}"
             val step = "step-$TORQUE_TIMING"
-            val noStatus = SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)
             awaitScan()
-            onNodeWithTag(rail).assert(noStatus).performClick()
-            onNodeWithTag(step).assert(noStatus).performClick()
-            setMe7MapRange("3000")
+            onNodeWithTag(rail).assert(ready).performClick()
+            onNodeWithTag(step).assert(ready).performClick()
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             editCell("kfmiop-output-y_cell_0_15", "7000")
             write("torque-timing-write-band", hasTestTag("write-confirm-yes")) { bytes ->

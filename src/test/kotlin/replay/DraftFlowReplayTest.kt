@@ -309,8 +309,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
     }
 
     /**
-     * Second write of the chain, on the draft that already holds the first: KFMIOP kept, and one load request, the last
-     * of its row, typed 5 % load higher. Only its word may change (both formats store 0.0234375 % per count).
+     * The second write raises the last load request of one row by 5% load and recalculates KFMIOP at that speed.
      */
     private fun SkikoComposeUiTest.writeLoadRequest(case: Case, irl: Irl, draft: File) {
         val before = draft.readBytes()
@@ -318,7 +317,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         val request = "kfmirl-calculated-cell-3-${irl.cols - 1}"
         val typed = "%.2f".format(java.util.Locale.ROOT, text(request).toDouble() + 5)
         editCell(request, typed)
-        assertEquals("Write ${irl.label} to Rev. 1", pageWriteLabel(), "(b) only ${irl.label} differs from the draft")
+        assertTrue(case.tab in pageBandText() && irl.label in pageBandText(), pageBandText())
         pageWriteButton().assertIsEnabled()
         pressPageWrite()
         mainClock.autoAdvance = false
@@ -331,8 +330,24 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         val after = draft.readBytes()
         val word = 3 * irl.cols + irl.cols - 1
         val at = irl.zAt + 2 * word
+        val tables = RawXdf(case.xdf()).tables
+        val optimum = tables.first { it.name == case.mapTitle }
+        val speeds = optimum.speedAxis(before)
+        val requestRpm = readBinBytes(draft, (irl.yAt + 2 * 3).toLong(), 2).let { raw ->
+            val bytes = if (irl.bigEndian) raw.reversedArray() else raw
+            ((bytes[0].toInt() and 0xff) + 256 * (bytes[1].toInt() and 0xff)) * 0.25
+        }
+        val row = speeds.values(before).flatten().indexOf(requestRpm)
+        assertTrue(row >= 0, "KFMIOP has the same RPM breakpoint as the edited KFMIRL row")
+        val beforeTorque = optimum.z.values(before)
+        val afterTorque = optimum.z.values(after)
+        for (r in beforeTorque.indices) if (r != row) assertEquals(beforeTorque[r], afterTorque[r], "KFMIOP row $r")
+        assertTrue(beforeTorque[row] != afterTorque[row], "KFMIOP follows the typed load request at $requestRpm rpm")
+        val monitor = tables.firstOrNull { it.name == "KFMI_UM" }
+        monitor?.assertFollows(optimum, before, after, "the load request write", mustMove = false)
+        val allowed = listOfNotNull((at..at + 1), optimum.z.bytes, monitor?.z?.bytes)
         val changed = SweepOracles.nonChecksumChangedOffsets(before, after)
-        assertTrue(changed.isNotEmpty() && changed.all { it == at || it == at + 1 }, "(b) only the typed load request changes, not $changed")
+        assertTrue(changed.isNotEmpty() && changed.all { address -> allowed.any { address in it } }, "(b) unexpected changes $changed")
         assertEquals(typed.toDouble(), irlWords(irl, after)[word] * 0.0234375, 0.0235, "(b) the typed load is in the draft")
         assertContentEquals(case.firstBytes, readBinBytes(draft, case.offset, 2), "the KFMIOP write survives the second write")
         assertRowsRise(irl, after)

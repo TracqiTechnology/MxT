@@ -542,24 +542,11 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
 
-            // Verify Boost tab in mbar abs scales to 5200 mbar (NOT 5186!)
-            openView("Charts")
-            onNode(hasText("mbar abs") and hasClickAction()).performClick()
-            waitForIdle()
-            val boostTexts = allTexts()
-            assertTrue(
-                boostTexts.any { it.toDoubleOrNull()?.let { v -> abs(v - 5200.0) <= 0.5 } == true },
-                "KFLMIOP Boost tab (mbar abs) must reach 5200 mbar, NOT 5186: max=${boostTexts.mapNotNull { it.toDoubleOrNull() }.maxOrNull()}"
-            )
-            assertFalse(
-                boostTexts.any { it.toDoubleOrNull()?.let { v -> v in 5184.0..5188.0 } == true },
-                "KFLMIOP Boost tab must NOT show the old 5186 mbar offset!"
-            )
-            waitForIdle()
+            // The standard PLSOL relation gives (5200 * 1.016 - 71.175) * 0.096925 = 505.175% load.
+            val lastLoad = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)!!.second.xAxis.lastIndex
+            assertEquals(505.175, tagText("kfmiop-shared-x_cell_0_$lastLoad").toDouble(), 0.04, "5200 mbar load breakpoint")
 
-            // Back to the KFLMIOP view, edit RPM 7000 -> 9000 (DO NOT write KFLMIOP yet!)
-            onAllNodes(hasText("KFLMIOP") and hasClickAction())[0].performClick()
-            waitForIdle()
+            // Edit RPM 7000 -> 9000 before the first write.
             editCell("kfmiop-output-y_cell_0_15", "9000")
 
             // B. KFLMIRL follows the KFLMIOP on the page, EVEN BEFORE it is written: the 5200-mbar load at 100 % torque AND the edited 9000 RPM.

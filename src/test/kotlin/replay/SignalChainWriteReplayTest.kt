@@ -52,6 +52,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import replay.OptimizerW9Interactions.applyProfile
 import support.firstWriteCopy
+import support.nodeText
 import support.runReplayUiTest
 import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState
@@ -152,7 +153,7 @@ class SignalChainWriteReplayTest {
         val column = 2
         val cell = "kfmiop-output-cell-$row-$column"
         with(ComposeInteractions) { app.ui.editCell(cell, "24.416") }
-        assertEquals("24.42", app.text(cell))
+        assertEquals("24.42", app.ui.nodeText(cell))
         with(ComposeInteractions) { app.ui.clickBandWrite("torque-timing-write-band") }
         app.ui.onNodeWithTag("write-confirm-yes").assertExists().performClick()
         app.ui.waitForIdle()
@@ -259,7 +260,9 @@ class SignalChainWriteReplayTest {
         val library = open.fixture.logLibrary
         val kept = library.listCar(car).values.flatten().first().id
         library.setChoice(car.id, "optimizer", ToolLogChoice(library.defaultRevision(car)!!.number, setOf(kept)))
+        app.open(Page.CHAIN)
         app.ui.waitUntil(timeoutMillis = 60_000) { app.torque.uiState.value.kfmiopState.handoff == null }
+        app.openTorqueDirectly()
         app.ui.waitForIdle()
 
         app.ui.onNodeWithTag("torque-timing-from-signal-chain").assertDoesNotExist()
@@ -815,7 +818,10 @@ class SignalChainWriteReplayTest {
             assertEquals(oracle.words, rowBytes(written, rpm, rpm))
             assertTrue(open.fixture.settings.hardware.value.fileMapSensorRangeByKfmiop.values.contains(2500.0))
             open.awaitShownMatchesDisk()
-            assertEquals(StepStatus.DONE, scanStatus(open, app, TORQUE_TIMING), "the written torque scale still matches the sensor")
+            app.openTorqueDirectly()
+            val torquePage = app.torque.uiState.value
+            assertTrue(!torquePage.kfmiopState.mapSensorPending, "Sensor range was written but still pending")
+            assertEquals(StepStatus.DONE, scanStatus(open, app, TORQUE_TIMING), "waiting maps: ${torquePage.batchSummary.labels}")
             // 551M 6000-rpm KFMIRL row. The one eligible log row gives factor 1.1243973262490359.
             // In raw counts the inverse linearly interpolates the KFMIOP load axis between
             // the scaled torque words. For example torque 6554 lies between 4968 and 7369,

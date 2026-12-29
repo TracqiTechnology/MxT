@@ -1,6 +1,6 @@
 package ui.screens.me7.replay
 
-import replay.ComposeInteractions.setMe7MapRange
+import domain.model.me7.withMapSensorRange
 import replay.pageWriteButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -64,8 +64,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         private const val LOAD_SCALE = 0.023438
         private const val Z_SCALE = 0.75
 
-        // Typed into the KFMIOP screen.
-        private const val MAX_MAP_PRESSURE = "3000"
+        private const val MAX_MAP_PRESSURE = 3000.0
         private const val MAX_BOOST_PRESSURE = "2500"
 
         // Hand derivation (PR body), rlsol(pu=1030, tans=0, tmot=96,
@@ -77,9 +76,9 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         // Encoded raw u16 (value / 0.023438, snap-or-truncate):
         private val NEW_AXIS_RAW = intArrayOf(416, 861, 1346, 2601, 3248, 3896, 5150, 6405, 7700, 8954, 10209)
 
-        // What MapAxis (DecimalFormat "0.00", #187) must display for the computed axis.
+        // MapAxis displays the stored breakpoints, to two decimal places.
         private val NEW_AXIS_DISPLAY =
-            arrayOf("9.75", "20.18", "31.57", "60.97", "76.15", "91.32", "120.73", "150.13", "180.48", "209.89", "239.29")
+            NEW_AXIS_RAW.map { "%.2f".format(java.util.Locale.ROOT, it * LOAD_SCALE) }
 
         // Hand-pinned resampled KFZWOP rows (engineering, after write quantization):
         // stock row 0 [25.5, 25.5, 19.5, 15.75, 14.25, 12.75, 9.75, 6.75, 5.25, 3.0, 2.25]
@@ -217,7 +216,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
     /** Drives the Torque & Timing screen on the KFMIOP pill: type pressures, optionally verify the shown axis, write. */
     private fun driveKfmiopScreen(write: Boolean, verifyDisplayedAxis: Boolean = false) = runReplayUiTest {
         setContent { ProvideSharedCar { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) } }
-        setMe7MapRange(MAX_MAP_PRESSURE)
+        workspace.fixture.settings.updateHardware { it.withMapSensorRange(MAX_MAP_PRESSURE) }
         onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(MAX_BOOST_PRESSURE)
         waitForIdle()
         if (verifyDisplayedAxis) {
@@ -271,7 +270,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
     fun `reverse order - target change puts KFMIOP and KFZWOP in one batch with KFZWOP on KFMIOP axis`() {
         runReplayUiTest {
             setContent { ProvideSharedCar { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) } }
-            setMe7MapRange(MAX_MAP_PRESSURE)
+            workspace.fixture.settings.updateHardware { it.withMapSensorRange(MAX_MAP_PRESSURE) }
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(MAX_BOOST_PRESSURE)
             waitForIdle()
 

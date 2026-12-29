@@ -11,6 +11,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isEnabled
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -123,6 +125,8 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         click(switch)
         waitForTag("torque-monitor-kfmi_um-calculated-root")
         waitForTag("torque-monitor-kfmizuof-calculated-root")
+        onNodeWithTag("torque-monitor-kfmizuof-calculated-root").performScrollTo()
+        onNodeWithTag("torque-monitor-kfmizuof-calculated-cell-0-1").assertIsDisplayed()
         with(ComposeInteractions) { editCell("torque-monitor-kfmizuof-calculated-cell-0-1", "10.15625") }
         assertEquals("1 by hand", text("torque-monitor-kfmizuof-by-hand"))
         writePage("Write KFMIZUOF to Rev. 1")
