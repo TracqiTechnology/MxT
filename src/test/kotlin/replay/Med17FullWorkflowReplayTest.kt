@@ -276,8 +276,8 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
                 assertContentEquals(stockBytes, beforeStep1)
-                // KRKATE = 1.2929 x 0.496 / (100 x 1.6667e-5 x AFR x cc/min x density) x 96000, whole part stored,
-                // as InjectionW7 derives the words: gasoline 440 = 7563.86 -> 7563, ethanol (9.0 / 0.785) 11882.
+                // KRKATE = 1.2929 x 0.496 / (100 x 1.6667e-5 x AFR x cc/min x density) x 96000, nearest count stored,
+                // as InjectionW7 derives the words: gasoline 440 = 7563.86 -> 7564, ethanol (9.0 / 0.785) 11882.
                 val afterStep1 = r1.readBytes()
                 assertEquals(PFI_440_BYTES, InjectionW7.bytes(afterStep1, Med17Injectors.PORT.gasoline(0), 2), "Step 1 KRKTE_PFI switch 0 bytes")
                 Med17Injectors.assertAllSwitchesWritten(beforeStep1, afterStep1, Med17Injectors.PORT, 7564, 11882)

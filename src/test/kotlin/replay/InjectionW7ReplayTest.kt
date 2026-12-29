@@ -210,7 +210,7 @@ class InjectionW7ReplayTest {
 
     /*
      * The MED17 formula worked by hand: KRKATE [ms/%] = air x Vh / (100 x Nmin x AFR x cc/min x density), stored as
-     * the whole part of KRKATE x 96000. Inputs: air 1.2929 g/dm3, Vh 2.48 / 5 = 0.496 dm3 per cylinder,
+     * KRKATE x 96000 rounded to the nearest count. Inputs: air 1.2929 g/dm3, Vh 2.48 / 5 = 0.496 dm3 per cylinder,
      * Nmin 1/60000 min/ms, gasoline 14.7 / 0.755, ethanol 9.0 / 0.785 (typed, see below).
      *
      *   cc/min     E0 counts            E100 counts
@@ -220,8 +220,8 @@ class InjectionW7ReplayTest {
      *   1615.5      2060.15 -> 2060      3236.31 ->  3236
      *
      * The app takes Nmin as 1.6667e-5, about 0.002 % lower. The default ethanol density 0.789 would put 145, 290 and
-     * 440 cc/min within one count's rounding edge, so the sessions type 0.785. The 440 cc/min gasoline word is on
-     * that edge and stays 7563, as InjectionW7 derives it for the native word ([InjectionW7.PFI_440]).
+     * 440 cc/min within one count's rounding edge, so the sessions type 0.785. The 440 cc/min gasoline word is
+     * 7563.86 counts to the app, so 7564, as InjectionW7 derives it for the native word ([InjectionW7.PFI_440]).
      *
      * The BIN has map switch copies, so a write goes to all ten: native and gasoline words E0, ethanol words E100.
      */

@@ -102,7 +102,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         // Step 1: KRKTE (ME7 FR me7-raw.txt l.222693-222704: KRKTE = 50.2624 * Vhzyl / Qstat)
         // 0x1C2BC, u16 LE, 0.000111 * X. Stock raw 880 (0.097680 ms/%).
         // 550 cc/min @ 0.70 g/cc, 2.7L 6-cyl (Vhzyl=0.45 dm^3), 14.7 AFR:
-        // FR = 0.061686 ms/%, app = 0.061680 -> trunc(0.061680 / 0.000111) = 555 = 0x022B (0.061605 ms/%)
+        // FR = 0.061686 ms/%, app = 0.061680 -> round(0.061680 / 0.000111) = 556 = 0x022C (0.061716 ms/%)
         const val KRKTE_ADDR = 0x1C2BC
         const val KRKTE_STOCK_RAW = 880
         const val KRKTE_550_RAW = 556

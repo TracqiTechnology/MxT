@@ -136,8 +136,8 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             val r1 = draftBin(store, car.id, 1)
 
             // Hand values: KRKATE = 1.2929 x 0.496 / (100 x (1/60000) x AFR x cc/min x density) x 96000, gasoline
-            // fields holding E85 (9.8 / 0.785), ethanol the default 9.0 / 0.789; the whole part is stored. The app
-            // takes 1.6667e-5 for 1/60000, which moves no word below across a whole number. The BIN has map switch
+            // fields holding E85 (9.8 / 0.785), ethanol the default 9.0 / 0.789; the nearest count is stored. The app
+            // takes 1.6667e-5 for 1/60000, which moves no word below to another count. The BIN has map switch
             // copies: every write goes to all ten (native and gasoline words E0, ethanol words E100).
             // 1a. KRKATE_PFI: ID980 + E85
             openStep(CalibrationStepId.INJECTORS)
