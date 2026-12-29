@@ -119,6 +119,7 @@ class Me7LogParser(
     private var ilimitRefIndex = -1
     private var ilimitCorrIndex = -1
     private var ilimitIndex = -1
+    private var baseBoostPressureIndex = -1
     private var ecuDefinitionName: String? = null
 
     private val ilimitCoolant = mutableListOf<Double>()
@@ -126,11 +127,12 @@ class Me7LogParser(
     private val ilimitRef = mutableListOf<Double>()
     private val ilimitCorr = mutableListOf<Double>()
     private val ilimitLimit = mutableListOf<Double>()
+    private val ilimitBaseBoost = mutableListOf<Double>()
 
     /** Row-aligned optional coolant, battery voltage, and I-limit channels from the last LDRPID/OPTIMIZER parse. */
     val ilimitChannels: IlimitChannels
         get() = if (ilimitCoolant.isEmpty() && ilimitBattery.isEmpty() &&
-            ilimitRef.isEmpty() && ilimitCorr.isEmpty() && ilimitLimit.isEmpty()
+            ilimitRef.isEmpty() && ilimitCorr.isEmpty() && ilimitLimit.isEmpty() && ilimitBaseBoost.isEmpty()
         ) IlimitChannels.EMPTY
         else IlimitChannels(
             coolantC = ilimitCoolant.toList(),
@@ -138,6 +140,7 @@ class Me7LogParser(
             iLimitRef = ilimitRef.toList(),
             iLimitCorr = ilimitCorr.toList(),
             iLimit = ilimitLimit.toList(),
+            baseBoostPressure = ilimitBaseBoost.toList(),
         )
 
     private fun clearIlimitChannels() {
@@ -146,6 +149,7 @@ class Me7LogParser(
         ilimitRef.clear()
         ilimitCorr.clear()
         ilimitLimit.clear()
+        ilimitBaseBoost.clear()
     }
 
     private val setpointSourceList = mutableListOf<SetpointSource>()
@@ -252,6 +256,7 @@ class Me7LogParser(
                             Me7LogFileContract.ILIMIT_REF_LABEL == trimmed -> ilimitRefIndex = i
                             Me7LogFileContract.ILIMIT_CORR_LABEL == trimmed -> ilimitCorrIndex = i
                             Me7LogFileContract.ILIMIT_LABEL == trimmed -> ilimitIndex = i
+                            Me7LogFileContract.BASE_BOOST_PRESSURE_LABEL == trimmed -> baseBoostPressureIndex = i
                         }
                     }
 
@@ -377,6 +382,7 @@ class Me7LogParser(
                                     ilimitRef.add(optional(ilimitRefIndex))
                                     ilimitCorr.add(optional(ilimitCorrIndex))
                                     ilimitLimit.add(optional(ilimitIndex))
+                                    ilimitBaseBoost.add(optional(baseBoostPressureIndex))
                                 }
                                 LogType.KFVPDKSD -> {
                                     // Parse all values first to ensure atomicity
@@ -570,6 +576,7 @@ class Me7LogParser(
         ilimitRefIndex = -1
         ilimitCorrIndex = -1
         ilimitIndex = -1
+        baseBoostPressureIndex = -1
         ecuDefinitionName = null
     }
 

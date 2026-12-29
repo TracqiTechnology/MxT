@@ -190,18 +190,33 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
         val throttleCheck = ThrottleBodyChecker.check(wotEntries, turboMaxed = mechanicalLimits.turboMaxed)
 
         val ilimitMaps = request.boost?.ilimitMaps ?: IlimitMaps.resolve(request.allTables)
+        val ilimitChannels = request.boost?.ilimitChannels ?: Med17LogAdapter.ilimitChannelsFor(rawMed17Values)
         val pidWotEntries = if (kfldimxMap != null) {
-            wotEntries.map { entry ->
-                val relReq = entry.relativeRequestedMbar.coerceAtLeast(0.0)
+            wotEntries.mapIndexed { idx, entry ->
+                val rawIdx = wotIndices?.getOrNull(idx)
+                val rawRelReq = IlimitTerms.kfldimxInputRequest(
+                    cwldimxAboveZero = ilimitMaps.cwldimxAboveZero,
+                    loggedRelativeRequest = entry.loggedRelativeRequest ?: Double.NaN,
+                    requestedPressure = entry.requestedMap,
+                    ambientPressure = entry.barometricPressure,
+                    loggedBaseBoost = rawIdx?.let { ilimitChannels.baseBoostPressure.getOrNull(it) } ?: Double.NaN,
+                )
+                val relReq = if (rawRelReq.isFinite()) rawRelReq.coerceAtLeast(0.0) else Double.NaN
                 val effectiveLimit = IlimitTerms.effectiveLimit(
                     row = IlimitTerms.RowInput(
                         rpm = entry.rpm,
                         relReqInMapUnits = relReq,
                         baroPhysicalHpa = entry.barometricPressure,
                         tansC = entry.loggedIntakeTemp ?: entry.intakeAirTemp,
+                        coolantC = rawIdx?.let { ilimitChannels.coolantC.getOrNull(it) } ?: Double.NaN,
+                        batteryVoltage = rawIdx?.let { ilimitChannels.batteryVoltage.getOrNull(it) } ?: Double.NaN,
+                        loggedIlimitRef = rawIdx?.let { ilimitChannels.iLimitRef.getOrNull(it) } ?: Double.NaN,
+                        loggedIlimitCorr = rawIdx?.let { ilimitChannels.iLimitCorr.getOrNull(it) } ?: Double.NaN,
+                        loggedIlimit = rawIdx?.let { ilimitChannels.iLimit.getOrNull(it) } ?: Double.NaN,
                     ),
                     fileKfldimx = kfldimxMap,
                     maps = ilimitMaps,
+                    fallbackRelReq = (entry.requestedMap - entry.barometricPressure).coerceAtLeast(0.0),
                 )
                 entry.copy(effectiveIlimitPct = effectiveLimit)
             }

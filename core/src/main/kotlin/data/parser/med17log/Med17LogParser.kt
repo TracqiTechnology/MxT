@@ -120,16 +120,18 @@ class Med17LogParser(
     private var ilimitRefIndex: Int = -1
     private var ilimitCorrIndex: Int = -1
     private var ilimitIndex: Int = -1
+    private var baseBoostPressureIndex: Int = -1
     private val ilimitCoolant = mutableListOf<Double>()
     private val ilimitBattery = mutableListOf<Double>()
     private val ilimitRef = mutableListOf<Double>()
     private val ilimitCorr = mutableListOf<Double>()
     private val ilimitLimit = mutableListOf<Double>()
+    private val ilimitBaseBoost = mutableListOf<Double>()
 
     /** Row-aligned optional coolant, battery voltage, and I-limit channels from the last LDRPID/OPTIMIZER parse. */
     val ilimitChannels: IlimitChannels
         get() = if (ilimitCoolant.isEmpty() && ilimitBattery.isEmpty() &&
-            ilimitRef.isEmpty() && ilimitCorr.isEmpty() && ilimitLimit.isEmpty()
+            ilimitRef.isEmpty() && ilimitCorr.isEmpty() && ilimitLimit.isEmpty() && ilimitBaseBoost.isEmpty()
         ) IlimitChannels.EMPTY
         else IlimitChannels(
             coolantC = ilimitCoolant.toList(),
@@ -137,6 +139,7 @@ class Med17LogParser(
             iLimitRef = ilimitRef.toList(),
             iLimitCorr = ilimitCorr.toList(),
             iLimit = ilimitLimit.toList(),
+            baseBoostPressure = ilimitBaseBoost.toList(),
         )
 
     private fun clearIlimitChannels() {
@@ -145,6 +148,7 @@ class Med17LogParser(
         ilimitRef.clear()
         ilimitCorr.clear()
         ilimitLimit.clear()
+        ilimitBaseBoost.clear()
     }
 
     // The channels the OPTIMIZER rows of the last parse took their actual boost from.
@@ -303,6 +307,7 @@ class Med17LogParser(
                         ilimitRefIndex = -1
                         ilimitCorrIndex = -1
                         ilimitIndex = -1
+                        baseBoostPressureIndex = -1
                         for (i in 0 until record.size()) {
                             val raw = record.get(i).trim()
                                 .removePrefix("\uFEFF")
@@ -361,6 +366,9 @@ class Med17LogParser(
                             }
                             if (ilimitIndex == -1 && (signalName == Med17LogFileContract.ILIMIT_LABEL || raw == Med17LogFileContract.ILIMIT_LABEL)) {
                                 ilimitIndex = i
+                            }
+                            if (baseBoostPressureIndex == -1 && (signalName == Med17LogFileContract.BASE_BOOST_PRESSURE_LABEL || raw == Med17LogFileContract.BASE_BOOST_PRESSURE_LABEL)) {
+                                baseBoostPressureIndex = i
                             }
 
                             // Special case: Time column is "Time(s)" / "Time" / "TIME" / "TimeStamp"
@@ -517,6 +525,7 @@ class Med17LogParser(
         ilimitRef.add(getOptionalDoubleAt(record, ilimitRefIndex))
         ilimitCorr.add(getOptionalDoubleAt(record, ilimitCorrIndex))
         ilimitLimit.add(getOptionalDoubleAt(record, ilimitIndex))
+        ilimitBaseBoost.add(getOptionalDoubleAt(record, baseBoostPressureIndex))
     }
 
     private fun getOptionalDoubleAt(record: CSVRecord, idx: Int): Double {

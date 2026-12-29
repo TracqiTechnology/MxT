@@ -61,6 +61,7 @@ object Med17LogFileContract {
     const val ILIMIT_REF_LABEL = "ldimxr_w"
     const val ILIMIT_CORR_LABEL = "ldimxrk_w"
     const val ILIMIT_LABEL = "ldimx_w"
+    const val BASE_BOOST_PRESSURE_LABEL = "plgru_w"
     const val STFT_BANK1_LABEL = "fr_w_b1"
     const val STFT_BANK2_LABEL = "fr_w_b2"
 

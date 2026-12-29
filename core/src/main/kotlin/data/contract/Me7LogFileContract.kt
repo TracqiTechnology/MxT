@@ -38,6 +38,7 @@ object Me7LogFileContract {
     const val ILIMIT_REF_LABEL = "ldimxr_w"
     const val ILIMIT_CORR_LABEL = "ldimxrk_w"
     const val ILIMIT_LABEL = "ldimx_w"
+    const val BASE_BOOST_PRESSURE_LABEL = "plgru_w"
 
     // Optional channels for the additive-adaptation-aware fuel-trim corrections and
     // the closed-loop sample-quality filters. Names are the exact ME7 channel names

@@ -1,11 +1,15 @@
 package domain.model.ldrpid
 
+import data.contract.Me7LogFileContract.Header
+import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import domain.math.map.Map3d
+import domain.session.PidGainMap
+import domain.session.optimizePidGains
 import java.io.FileInputStream
 import kotlin.math.abs
 import kotlin.test.Test
@@ -349,6 +353,327 @@ class IlimitTermsTest {
             maps,
         )
         assertEquals(73.5, fromLog, 1e-6)
+    }
+
+    @Test
+    fun `rowBaseBoost prefers plgru_w then request minus plsolr_w else NaN`() {
+        assertEquals(1420.0, IlimitTerms.rowBaseBoost(1420.0, 2200.0, 750.0), 1e-6)
+        assertEquals(1450.0, IlimitTerms.rowBaseBoost(Double.NaN, 2200.0, 750.0), 1e-6)
+        assertTrue(IlimitTerms.rowBaseBoost(Double.NaN, 2200.0, Double.NaN).isNaN())
+        assertTrue(IlimitTerms.rowBaseBoost(Double.NaN, Double.NaN, 750.0).isNaN())
+    }
+
+    private fun cwldimxFixtureMaps(): Pair<Map3d, Map3d> {
+        val kfldrl = map2d(
+            x = arrayOf(0.0, 50.0, 100.0),
+            y = arrayOf(3000.0, 5000.0),
+            z = arrayOf(
+                arrayOf(0.0, 50.0, 100.0),
+                arrayOf(0.0, 50.0, 100.0),
+            ),
+        )
+        val kfldimx = map2d(
+            x = arrayOf(0.0, 500.0, 1000.0),
+            y = arrayOf(3000.0, 5000.0),
+            z = arrayOf(
+                arrayOf(10.0, 40.0, 80.0),
+                arrayOf(15.0, 45.0, 85.0),
+            ),
+        )
+        return kfldrl to kfldimx
+    }
+
+    /**
+     * Synthetic 2-RPM WOT log at 1000 hPa ambient:
+     * - 3000 RPM: actual boost = 1400 / 1900 / 2400 hPa at 0 / 50 / 100 % duty (400 / 900 / 1400 over ambient; 0 / 500 / 1000 over base boost 1400)
+     * - 5000 RPM: actual boost = 1600 / 2100 / 2600 hPa at 0 / 50 / 100 % duty (600 / 1100 / 1600 over ambient; 0 / 500 / 1000 over base boost 1600)
+     */
+    private fun cwldimxLog(
+        relativeRequests: List<Double>? = null,
+    ): Map<Header, List<Double>> {
+        val rpms = listOf(3000.0, 3000.0, 3000.0, 5000.0, 5000.0, 5000.0)
+        val duties = listOf(0.0, 50.0, 100.0, 0.0, 50.0, 100.0)
+        val actuals = listOf(1400.0, 1900.0, 2400.0, 1600.0, 2100.0, 2600.0)
+        val requests = listOf(2200.0, 2200.0, 2200.0, 2400.0, 2400.0, 2400.0)
+        val ambient = List(6) { 1000.0 }
+        val throttle = List(6) { 100.0 }
+        val tans = List(6) { 20.0 }
+        val times = listOf(0.0, 0.1, 0.2, 0.3, 0.4, 0.5)
+        return buildMap {
+            put(Header.TIME_STAMP_COLUMN_HEADER, times)
+            put(Header.RPM_COLUMN_HEADER, rpms)
+            put(Header.THROTTLE_PLATE_ANGLE_HEADER, throttle)
+            put(Header.WASTEGATE_DUTY_CYCLE_HEADER, duties)
+            put(Header.BAROMETRIC_PRESSURE_HEADER, ambient)
+            put(Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER, actuals)
+            put(Header.REQUESTED_PRESSURE_HEADER, requests)
+            put(Header.INTAKE_TEMPERATURE_HEADER, tans)
+            if (relativeRequests != null) {
+                put(Header.RELATIVE_REQUESTED_PRESSURE_HEADER, relativeRequests)
+            }
+        }
+    }
+
+    @Test
+    fun `CWLDIMX 0 keeps linearized KFLDIMX over ambient and emits no warning`() {
+        val (kfldrl, kfldimx) = cwldimxFixtureMaps()
+        val values = cwldimxLog()
+        val mapsZero = IlimitMaps.resolve(
+            listOf(
+                def("CWLDIMX") to scalar(0.0),
+                def("KFLDIOPU", xUnit = "hPa", yUnit = "rpm") to map2d(arrayOf(900.0, 1000.0), arrayOf(3000.0, 5000.0), arrayOf(arrayOf(0.0, 0.0), arrayOf(0.0, 0.0))),
+                def("LDIATA", xUnit = "C") to map1d(arrayOf(20.0, 40.0), arrayOf(0.0, 0.0)),
+            )
+        )
+        val mapsMissing = mapsZero.copy(cwldimx = null)
+
+        val propZero = BoostControlProposal.propose(
+            values = values,
+            kfldrl = kfldrl,
+            kfldimx = kfldimx,
+            options = BoostControlProposal.Options(correctTo20C = false),
+            ilimitMaps = mapsZero,
+            ilimitChannels = IlimitChannels(baseBoostPressure = listOf(1400.0, 1400.0, 1400.0, 1600.0, 1600.0, 1600.0)),
+            maxFileRequestMbar = 1800.0,
+        )
+        val propMissing = BoostControlProposal.propose(
+            values = values,
+            kfldrl = kfldrl,
+            kfldimx = kfldimx,
+            options = BoostControlProposal.Options(correctTo20C = false),
+            ilimitMaps = mapsMissing,
+            ilimitChannels = IlimitChannels(baseBoostPressure = listOf(1400.0, 1400.0, 1400.0, 1600.0, 1600.0, 1600.0)),
+            maxFileRequestMbar = 1800.0,
+        )
+
+        assertTrue(propZero.ilimitWarnings.isEmpty())
+        // Pressure axis reaches unshifted maxFileRequestMbar = 1800 hPa (from observedMin 400..1800 -> [400, 1100, 1800])
+        assertEquals(400.0, propZero.kfldimx.xAxis[0], 1e-6)
+        assertEquals(1100.0, propZero.kfldimx.xAxis[1], 1e-6)
+        assertEquals(1800.0, propZero.kfldimx.xAxis[2], 1e-6)
+        // At 3000 RPM, boost over ambient is 400..1400 -> 0..100% duty (10% per 100 hPa):
+        // col 400 -> 0%, col 1100 -> 70%, col 1800 -> held at 100%
+        assertEquals(0.0, propZero.kfldimx.zAxis[0][0], 0.2)
+        assertEquals(70.0, propZero.kfldimx.zAxis[0][1], 0.2)
+        assertEquals(100.0, propZero.kfldimx.zAxis[0][2], 0.2)
+        // CWLDIMX = 0 and missing produce identical tables
+        assertEquals(propMissing.kfldimx.xAxis.toList(), propZero.kfldimx.xAxis.toList())
+        assertEquals(propMissing.kfldimx.zAxis[0].toList(), propZero.kfldimx.zAxis[0].toList())
+        assertEquals(propMissing.kfldimx.zAxis[1].toList(), propZero.kfldimx.zAxis[1].toList())
+    }
+
+    @Test
+    fun `CWLDIMX above 0 with plgru_w shifts linearized KFLDIMX and request axis per RPM and clears warning`() {
+        val (kfldrl, kfldimx) = cwldimxFixtureMaps()
+        val values = cwldimxLog(relativeRequests = null) // no plsolr_w, only plgru_w
+        val maps = IlimitMaps.resolve(
+            listOf(
+                def("CWLDIMX") to scalar(1.0),
+                def("KFLDIOPU", xUnit = "hPa", yUnit = "rpm") to map2d(arrayOf(900.0, 1000.0), arrayOf(3000.0, 5000.0), arrayOf(arrayOf(0.0, 0.0), arrayOf(0.0, 0.0))),
+                def("LDIATA", xUnit = "C") to map1d(arrayOf(20.0, 40.0), arrayOf(0.0, 0.0)),
+            )
+        )
+        // Base boost = 1400 at 3000 RPM (shift = 400), 1600 at 5000 RPM (shift = 600); smallest shift = 400.
+        // maxFileRequestMbar = 1800 over ambient -> shifted by min(400, 600) = 400 -> 1400 over base boost so
+        // 3000 RPM's request (1800 - 400 = 1400) still lies on the pressure axis.
+        // Observed boost over base boost is [0, 500, 1000] on both RPM rows -> axis = [0, 700, 1400].
+        val proposal = BoostControlProposal.propose(
+            values = values,
+            kfldrl = kfldrl,
+            kfldimx = kfldimx,
+            options = BoostControlProposal.Options(correctTo20C = false),
+            ilimitMaps = maps,
+            ilimitChannels = IlimitChannels(baseBoostPressure = listOf(1400.0, 1400.0, 1400.0, 1600.0, 1600.0, 1600.0)),
+            maxFileRequestMbar = 1800.0,
+        )
+
+        assertTrue(proposal.ilimitWarnings.isEmpty(), "Expected no CWLDIMX warning when plgru_w provides base boost")
+        assertEquals(0.0, proposal.kfldimx.xAxis[0], 1e-6)
+        assertEquals(700.0, proposal.kfldimx.xAxis[1], 1e-6)
+        assertEquals(1400.0, proposal.kfldimx.xAxis[2], 1e-6)
+        // Both RPM rows span [0..1000] over base boost linearly over [0..100] % duty -> col 0 => 0%, col 700 => 70%, col 1400 => 100%
+        assertEquals(0.0, proposal.kfldimx.zAxis[0][0], 0.2)
+        assertEquals(70.0, proposal.kfldimx.zAxis[0][1], 0.2)
+        assertEquals(100.0, proposal.kfldimx.zAxis[0][2], 0.2)
+        assertEquals(0.0, proposal.kfldimx.zAxis[1][0], 0.2)
+        assertEquals(70.0, proposal.kfldimx.zAxis[1][1], 0.2)
+        assertEquals(100.0, proposal.kfldimx.zAxis[1][2], 0.2)
+
+        // Also verify computeRowTerms uses request - plgru_w (800 hPa) to read ldimxr_w - runFileKfldimx when plsolr_w is absent:
+        // runFileKfldimx maps [0, 800, 1200] -> [0, 50, 80]. ldimxr_w = 56% => staticTerms = 56 - 50 = +6%.
+        // (If it erroneously used request - ambient = 1200, it would subtract 80% and get -24%!)
+        val runImx = map2d(
+            x = arrayOf(0.0, 800.0, 1200.0),
+            y = arrayOf(3000.0, 5000.0),
+            z = arrayOf(arrayOf(0.0, 50.0, 80.0), arrayOf(0.0, 50.0, 80.0)),
+        )
+        val withLoggedRef = BoostControlProposal.propose(
+            values = values,
+            kfldrl = kfldrl,
+            kfldimx = kfldimx,
+            options = BoostControlProposal.Options(correctTo20C = false),
+            ilimitMaps = maps,
+            ilimitChannels = IlimitChannels(
+                baseBoostPressure = listOf(1400.0, 1400.0, 1400.0, 1600.0, 1600.0, 1600.0),
+                iLimitRef = List(6) { 56.0 },
+            ),
+            runFileKfldimxByRow = List(6) { runImx },
+            maxFileRequestMbar = 1800.0,
+        )
+        // Subtracting +6% offset from col 700 (70%) gives 64.0%
+        assertEquals(64.0, withLoggedRef.kfldimx.zAxis[0][1], 0.2)
+    }
+
+    @Test
+    fun `CWLDIMX above 0 with only plsolr_w derives base boost as request minus plsolr_w and clears warning`() {
+        val (kfldrl, kfldimx) = cwldimxFixtureMaps()
+        // request = 2200 at 3000 RPM, plsolr_w = 800 => baseBoost = 1400 (shift 400)
+        // request = 2400 at 5000 RPM, plsolr_w = 800 => baseBoost = 1600 (shift 600)
+        val values = cwldimxLog(relativeRequests = List(6) { 800.0 })
+        val maps = IlimitMaps.resolve(
+            listOf(
+                def("CWLDIMX") to scalar(1.0),
+                def("KFLDIOPU", xUnit = "hPa", yUnit = "rpm") to map2d(arrayOf(900.0, 1000.0), arrayOf(3000.0, 5000.0), arrayOf(arrayOf(0.0, 0.0), arrayOf(0.0, 0.0))),
+                def("LDIATA", xUnit = "C") to map1d(arrayOf(20.0, 40.0), arrayOf(0.0, 0.0)),
+            )
+        )
+
+        val proposal = BoostControlProposal.propose(
+            values = values,
+            kfldrl = kfldrl,
+            kfldimx = kfldimx,
+            options = BoostControlProposal.Options(correctTo20C = false),
+            ilimitMaps = maps,
+            ilimitChannels = IlimitChannels.EMPTY, // no plgru_w
+            maxFileRequestMbar = 1800.0,
+        )
+
+        assertTrue(proposal.ilimitWarnings.isEmpty(), "Expected no CWLDIMX warning when request and plsolr_w provide base boost")
+        assertEquals(0.0, proposal.kfldimx.xAxis[0], 1e-6)
+        assertEquals(700.0, proposal.kfldimx.xAxis[1], 1e-6)
+        assertEquals(1400.0, proposal.kfldimx.xAxis[2], 1e-6)
+        assertEquals(70.0, proposal.kfldimx.zAxis[0][1], 0.2)
+        assertEquals(70.0, proposal.kfldimx.zAxis[1][1], 0.2)
+    }
+
+    @Test
+    fun `CWLDIMX above 0 with neither plgru_w nor plsolr_w warns, fits unshifted, and falls back to maps instead of ldimxr_w`() {
+        val (kfldrl, kfldimx) = cwldimxFixtureMaps()
+        val values = cwldimxLog(relativeRequests = null) // neither plsolr_w nor plgru_w
+        val maps = IlimitMaps.resolve(
+            listOf(
+                def("CWLDIMX") to scalar(1.0),
+                def("KFLDIOPU", xUnit = "hPa", yUnit = "rpm") to map2d(arrayOf(900.0, 1000.0), arrayOf(3000.0, 5000.0), arrayOf(arrayOf(0.0, 0.0), arrayOf(0.0, 0.0))),
+                def("LDIATA", xUnit = "C") to map1d(arrayOf(20.0, 40.0), arrayOf(3.0, 3.0)), // +3% map term
+            )
+        )
+        // runFileKfldimx at request-ambient (1200 hPa) would give 80%; ldimxr_w = 55% would wrongly imply -25% offset.
+        // Because neither plsolr_w nor plgru_w is present under CWLDIMX > 0, computeRowTerms must NOT use ldimxr_w - KFLDIMX
+        // and must instead take the +3% term from LDIATA.
+        val runImx = map2d(
+            x = arrayOf(0.0, 800.0, 1200.0),
+            y = arrayOf(3000.0, 5000.0),
+            z = arrayOf(arrayOf(0.0, 50.0, 80.0), arrayOf(0.0, 50.0, 80.0)),
+        )
+
+        val proposal = BoostControlProposal.propose(
+            values = values,
+            kfldrl = kfldrl,
+            kfldimx = kfldimx,
+            options = BoostControlProposal.Options(correctTo20C = false),
+            ilimitMaps = maps,
+            ilimitChannels = IlimitChannels(iLimitRef = List(6) { 55.0 }),
+            runFileKfldimxByRow = List(6) { runImx },
+            maxFileRequestMbar = 1800.0,
+        )
+
+        assertTrue(proposal.proposesKfldimx, "CWLDIMX > 0 without base boost must warn, never block")
+        assertEquals(
+            listOf("CWLDIMX is 1: the KFLDIMX pressure columns count from base boost, which these logs do not have"),
+            proposal.ilimitWarnings,
+        )
+        // Fits unshifted over ambient: axis [400, 1100, 1800]; 3000 RPM col 1100 raw = 70%, minus map term +3% = 67.0%
+        // (If it had wrongly used ldimxr_w - KFLDIMX(1200) = -25%, result would be 95%!)
+        assertEquals(400.0, proposal.kfldimx.xAxis[0], 1e-6)
+        assertEquals(1100.0, proposal.kfldimx.xAxis[1], 1e-6)
+        assertEquals(1800.0, proposal.kfldimx.xAxis[2], 1e-6)
+        assertEquals(67.0, proposal.kfldimx.zAxis[0][1], 0.2)
+    }
+
+    @Test
+    fun `PidAnalysis optimizePidGains uses logged plsolr_w first when detecting rows on the I-limit`() {
+        // KFLDIMX gives 55% at plsolr_w = 500 hPa, but 90% at (request - ambient) = 1400 hPa.
+        // The pull underboosts while WGDC sits at 55% (right on KFLDIMX(500) = 55%, well below KFLDIMX(1400) = 90%).
+        // Using logged plsolr_w = 500 detects that duty sat on the I-limit and withholds I-gain increase;
+        // falling back to request - ambient = 1400 would miss the limit and suggest raising I-gain.
+        val kfldrl = map2d(
+            x = arrayOf(0.0, 50.0, 100.0),
+            y = arrayOf(2500.0, 5500.0),
+            z = arrayOf(arrayOf(0.0, 50.0, 100.0), arrayOf(0.0, 50.0, 100.0)),
+        )
+        val kfldimx = map2d(
+            x = arrayOf(500.0, 1400.0),
+            y = arrayOf(2500.0, 5500.0),
+            z = arrayOf(arrayOf(55.0, 90.0), arrayOf(55.0, 90.0)),
+        )
+        val q1 = map2d(
+            x = arrayOf(100.0, 300.0, 500.0),
+            y = arrayOf(3000.0, 4000.0, 5000.0),
+            z = arrayOf(
+                arrayOf(4.0, 4.0, 4.0),
+                arrayOf(4.0, 4.0, 4.0),
+                arrayOf(4.0, 4.0, 4.0),
+            ),
+        )
+        val n = 20
+        val rpms = List(n) { 3000.0 + it * 100.0 }
+        val baseValues = mapOf(
+            Header.TIME_STAMP_COLUMN_HEADER to List(n) { it * 0.05 },
+            Header.RPM_COLUMN_HEADER to rpms,
+            Header.THROTTLE_PLATE_ANGLE_HEADER to List(n) { 100.0 },
+            Header.BAROMETRIC_PRESSURE_HEADER to List(n) { 1000.0 },
+            Header.REQUESTED_PRESSURE_HEADER to List(n) { 2400.0 }, // request - ambient = 1400 hPa
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to List(n) { 2150.0 }, // 250 hPa underboost
+            Header.WASTEGATE_DUTY_CYCLE_HEADER to List(n) { 55.0 }, // sitting right on KFLDIMX(500) = 55%
+            Header.INTAKE_TEMPERATURE_HEADER to List(n) { 20.0 },
+        )
+
+        val withPlsolr = optimizePidGains(
+            values = baseValues + (Header.RELATIVE_REQUESTED_PRESSURE_HEADER to List(n) { 500.0 }),
+            q0 = null,
+            q1 = PidGainMap(q1, 100.0),
+            q2 = null,
+            kfldrl = kfldrl,
+            kfldimx = kfldimx,
+            platform = EcuPlatform.MED17,
+            ilimitMaps = IlimitMaps(cwldimx = 1.0),
+        )
+        val withoutPlsolr = optimizePidGains(
+            values = baseValues,
+            q0 = null,
+            q1 = PidGainMap(q1, 100.0),
+            q2 = null,
+            kfldrl = kfldrl,
+            kfldimx = kfldimx,
+            platform = EcuPlatform.MED17,
+            ilimitMaps = IlimitMaps(cwldimx = 0.0),
+        )
+
+        assertNotNull(withPlsolr)
+        assertNotNull(withoutPlsolr)
+        assertNull(
+            withPlsolr.suggestedKfldrq1,
+            "With logged plsolr_w = 500, duty 55% sits on KFLDIMX(500) = 55% so I-gain must not be raised",
+        )
+        val suggestedWithoutPlsolr = assertNotNull(
+            withoutPlsolr.suggestedKfldrq1,
+            "Control case without plsolr_w (KFLDIMX(1400) = 90%) must suggest raising I-gain",
+        )
+        val maxWithoutPlsolr = suggestedWithoutPlsolr.zAxis.flatMap { it.toList() }.max()
+        assertTrue(
+            maxWithoutPlsolr > 4.0 + 1e-6,
+            "Control case without plsolr_w (KFLDIMX(1400) = 90%) must increase I-gain (got $maxWithoutPlsolr)",
+        )
     }
 
     @RequiresPrivateTestData

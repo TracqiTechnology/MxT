@@ -342,7 +342,8 @@ object LdrpidCalculator {
         wastegateSpringPsi: Double? = null,
         allowExpandPastNative: Boolean = false,
         maxEncodableX: Double? = null,
-        maxRequestMbar: Double? = null
+        maxRequestMbar: Double? = null,
+        baseBoostOverAmbientByRpm: List<Double>? = null
     ): LdrpidResult {
         val measuredRows = counts.indices.filter { counts[it].sum() > 0 }
         val rising = measuredRows.filter { isLinearizable(nonLinear.zAxis[it], counts[it]) }.toSet()
@@ -396,14 +397,15 @@ object LdrpidCalculator {
             allowExpandPastNative = allowExpandPastNative,
             maxEncodableX = maxEncodableX,
             spans = spans,
-            maxRequestMbar = maxRequestMbar
+            maxRequestMbar = maxRequestMbar,
+            baseBoostOverAmbientByRpm = baseBoostOverAmbientByRpm
         )
 
         val sourceCounts = Array(counts.size) { row ->
             if (outcomes[row].isKept) IntArray(counts[row].size) else counts[row]
         }
         val kfldrlCounts = deriveKfldrlSampleCounts(shown, linear.zAxis, sourceCounts, kfldrlMap)
-        val kfldimxCounts = deriveKfldimxSampleCounts(kfldrlCounts, kfldrl, kfldimx, linear)
+        val kfldimxCounts = deriveKfldimxSampleCounts(kfldrlCounts, kfldrl, kfldimx, linear, baseBoostOverAmbientByRpm)
 
         return LdrpidResult(
             nonLinearOutput = Map3d(nonLinear.xAxis, nonLinear.yAxis, shown),
@@ -432,7 +434,8 @@ object LdrpidCalculator {
         wastegateSpringPsi: Double? = null,
         allowExpandPastNative: Boolean = false,
         maxEncodableX: Double? = null,
-        maxRequestMbar: Double? = null
+        maxRequestMbar: Double? = null,
+        baseBoostOverAmbientByRpm: List<Double>? = null
     ): LdrpidResult {
         val z = Array(edited.zAxis.size) { edited.zAxis[it].copyOf() }
         for (row in z.indices) {
@@ -454,7 +457,8 @@ object LdrpidCalculator {
             wastegateSpringPsi = wastegateSpringPsi,
             allowExpandPastNative = allowExpandPastNative,
             maxEncodableX = maxEncodableX,
-            maxRequestMbar = maxRequestMbar
+            maxRequestMbar = maxRequestMbar,
+            baseBoostOverAmbientByRpm = baseBoostOverAmbientByRpm
         )
     }
 
@@ -586,7 +590,8 @@ object LdrpidCalculator {
         allowExpandPastNative: Boolean = false,
         maxEncodableX: Double? = null,
         spans: List<IntRange?>? = null,
-        maxRequestMbar: Double? = null
+        maxRequestMbar: Double? = null,
+        baseBoostOverAmbientByRpm: List<Double>? = null
     ): Map3d {
         if (linearTable.isEmpty() || linearTable[0].isEmpty() || nonLinearTable.isEmpty()) {
             return Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, emptyArray())
@@ -594,8 +599,9 @@ object LdrpidCalculator {
         if (kfldimxMap.xAxis.size < 2 && dutyAxis.size < 2) {
             return Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, emptyArray())
         }
-        val supportedBoost = linearTable.flatMap { row ->
-            row.filter { it > 0.0 && it.isFinite() }.map { it * 68.9476 }
+        val supportedBoost = linearTable.indices.flatMap { i ->
+            val shift = baseBoostOverAmbientByRpm?.getOrNull(i)?.takeIf { it.isFinite() } ?: 0.0
+            linearTable[i].filter { it > 0.0 && it.isFinite() }.map { (it * 68.9476 - shift).coerceAtLeast(0.0) }
         }
         if (supportedBoost.isEmpty()) {
             return Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, kfldimxMap.zAxis)
@@ -657,9 +663,13 @@ object LdrpidCalculator {
                 linearTable[i].indices
             }
             // Each RPM row uses its own boost→duty relationship strictly over its fit span.
-            val pairs = indices.map { c -> (linearTable[i][c] * 68.9476) to dutyAxis[c] }
-                .filter { it.first.isFinite() && it.first > 0.0 && it.second.isFinite() }
-                .sortedBy { it.first }
+            // When CWLDIMX > 0, KFLDIMX columns measure boost over base boost rather than ambient.
+            val shift = baseBoostOverAmbientByRpm?.getOrNull(i)?.takeIf { it.isFinite() } ?: 0.0
+            val pairs = indices.mapNotNull { c ->
+                val raw = linearTable[i][c]
+                if (!raw.isFinite() || raw <= 0.0 || !dutyAxis[c].isFinite()) return@mapNotNull null
+                (raw * 68.9476 - shift) to dutyAxis[c]
+            }.sortedBy { it.first }
             if (pairs.size < 2) {
                 return@Array keptKfldimxRow(kfldimxMap, i, kfldimxXAxis)
             }
@@ -740,7 +750,8 @@ object LdrpidCalculator {
         kfldrlCounts: Array<IntArray>,
         kfldrlMap: Map3d,
         kfldimxMap: Map3d,
-        linearTable: Map3d? = null
+        linearTable: Map3d? = null,
+        baseBoostOverAmbientByRpm: List<Double>? = null
     ): Array<IntArray> {
         if (kfldrlCounts.isEmpty()) {
             return Array(kfldimxMap.yAxis.size) { IntArray(kfldimxMap.xAxis.size) }
@@ -749,12 +760,13 @@ object LdrpidCalculator {
             val kfldrlRpmIdx = if (kfldrlMap.yAxis.isNotEmpty()) {
                 Index.getInsertIndex(kfldrlMap.yAxis.toList(), kfldimxMap.yAxis.getOrElse(rpmIdx) { 0.0 })
             } else rpmIdx
+            val shift = baseBoostOverAmbientByRpm?.getOrNull(kfldrlRpmIdx)?.takeIf { it.isFinite() } ?: 0.0
             IntArray(kfldimxMap.xAxis.size) { colIdx ->
                 val targetPressureMbar = kfldimxMap.xAxis.getOrElse(colIdx) { 0.0 }
                 val pressureRow = linearTable?.zAxis?.getOrNull(kfldrlRpmIdx)
                 val kfldrlColIdx = if (!pressureRow.isNullOrEmpty()) {
                     pressureRow.indices.minByOrNull { index ->
-                        kotlin.math.abs(pressureRow[index] * 68.9476 - targetPressureMbar)
+                        kotlin.math.abs((pressureRow[index] * 68.9476 - shift) - targetPressureMbar)
                     } ?: 0
                 } else if (kfldrlMap.xAxis.isNotEmpty()) {
                     Index.getInsertIndex(kfldrlMap.xAxis.toList(), targetPressureMbar)
@@ -782,7 +794,8 @@ object LdrpidCalculator {
         allowExpandPastNative: Boolean = false,
         maxEncodableX: Double? = null,
         sweepCurve: FixedDutyMeasurements.Curve? = null,
-        maxRequestMbar: Double? = null
+        maxRequestMbar: Double? = null,
+        baseBoostOverAmbientByRpm: List<Double>? = null
     ): LdrpidResult {
         val pooled = pool(values, kfldrlMap, wastegateSpringPsi, filterTransients, sweepCurve)
         val measuredNonLinear = pooled.table
@@ -792,7 +805,8 @@ object LdrpidCalculator {
             wastegateSpringPsi = wastegateSpringPsi,
             allowExpandPastNative = allowExpandPastNative,
             maxEncodableX = maxEncodableX,
-            maxRequestMbar = maxRequestMbar
+            maxRequestMbar = maxRequestMbar,
+            baseBoostOverAmbientByRpm = baseBoostOverAmbientByRpm
         )
         return result.copy(
             logDiagnostics = analyzeLogDiagnostics(values, result.nonLinearOutput.yAxis, nonLinearCounts),

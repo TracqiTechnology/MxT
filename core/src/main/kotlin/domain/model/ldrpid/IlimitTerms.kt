@@ -20,10 +20,12 @@ data class IlimitChannels(
     val iLimitRef: List<Double> = emptyList(),
     val iLimitCorr: List<Double> = emptyList(),
     val iLimit: List<Double> = emptyList(),
+    val baseBoostPressure: List<Double> = emptyList(),
 ) {
     fun isEmpty(): Boolean =
         coolantC.isEmpty() && batteryVoltage.isEmpty() &&
-            iLimitRef.isEmpty() && iLimitCorr.isEmpty() && iLimit.isEmpty()
+            iLimitRef.isEmpty() && iLimitCorr.isEmpty() && iLimit.isEmpty() &&
+            baseBoostPressure.isEmpty()
 
     operator fun plus(other: IlimitChannels): IlimitChannels = IlimitChannels(
         coolantC = coolantC + other.coolantC,
@@ -31,6 +33,7 @@ data class IlimitChannels(
         iLimitRef = iLimitRef + other.iLimitRef,
         iLimitCorr = iLimitCorr + other.iLimitCorr,
         iLimit = iLimit + other.iLimit,
+        baseBoostPressure = baseBoostPressure + other.baseBoostPressure,
     )
 
     companion object {
@@ -90,19 +93,27 @@ data class IlimitMaps(
     /** True when `KFLDIBS`'s X axis is in millivolts (> 100 max) rather than volts. */
     val kfldibsInMillivolts: Boolean = (kfldibs?.xAxis?.maxOrNull() ?: 0.0) > 100.0
 
-    /** Non-null warning when `CWLDIMX > 0`. */
+    /** True when `CWLDIMX > 0` (MED17 FR fig. 558, p. 692: `plsolr_w = target - plgru_w`). */
+    val cwldimxAboveZero: Boolean = cwldimx != null && cwldimx.isFinite() && cwldimx > 0.0
+
+    /** Non-null warning when `CWLDIMX > 0` and the logs do not provide base boost. */
     val cwldimxWarning: String? = cwldimx?.takeIf { it.isFinite() && it > 0.0 }?.let {
-        "CWLDIMX is ${it.toInt()}: ECU I-limit uses non-standard mode"
+        "CWLDIMX is ${it.toInt()}: the KFLDIMX pressure columns count from base boost, which these logs do not have"
     }
 
-    /** Short warnings for the Boost Control page (missing maps, unpaired `KFLDIOPU`, non-zero `CWLDIMX`). */
-    val warnings: List<String> = buildList {
+    /** Short warnings for the Boost Control page (missing maps, unpaired `KFLDIOPU`, and `CWLDIMX > 0` without base boost). */
+    fun warnings(hasBaseBoost: Boolean = false): List<String> = buildList {
         addAll(missingMaps)
         if (kfldiopuSkippedWithoutKfldiwl) {
             add("KFLDIWL not found (KFLDIOPU left uncorrected)")
         }
-        cwldimxWarning?.let(::add)
+        if (!hasBaseBoost) {
+            cwldimxWarning?.let(::add)
+        }
     }
+
+    /** Default warnings when log base-boost availability is unknown. */
+    val warnings: List<String> = warnings(hasBaseBoost = false)
 
     fun isWarmCoolant(coolantC: Double): Boolean =
         coolantC.isFinite() && (coolantC >= WARM_COOLANT_MIN_C || coolantC >= kfldiwlWarmThresholdC)
@@ -284,6 +295,49 @@ object IlimitTerms {
     )
 
     /**
+     * Base boost pressure (`plgru_w`, absolute, in the same pressure scale as [requestedPressure] and
+     * [relativeRequestedPressure]) for a logged row when `CWLDIMX > 0` (MED17 FR fig. 558, p. 692):
+     * returns logged `plgru_w` if finite, else `request - plsolr_w` when both are finite, else `Double.NaN`.
+     */
+    fun rowBaseBoost(
+        loggedBaseBoost: Double,
+        requestedPressure: Double,
+        relativeRequestedPressure: Double,
+    ): Double = when {
+        loggedBaseBoost.isFinite() -> loggedBaseBoost
+        requestedPressure.isFinite() && relativeRequestedPressure.isFinite() ->
+            requestedPressure - relativeRequestedPressure
+        else -> Double.NaN
+    }
+
+    /**
+     * Pressure coordinate fed into `KFLDIMX` (`plsolr_w`) on a logged row (MED17 FR fig. 558, p. 692):
+     * - Logged `plsolr_w` when finite.
+     * - Otherwise when `cwldimxAboveZero`: `request - plgru_w` if `plgru_w` is finite, else `Double.NaN` (unknown;
+     *   callers must not fall back to `request - ambient` for `ldimxr_w - KFLDIMX`).
+     * - Otherwise (`CWLDIMX == 0` or missing): `request - ambient` when both are finite, else `Double.NaN`.
+     */
+    fun kfldimxInputRequest(
+        cwldimxAboveZero: Boolean,
+        loggedRelativeRequest: Double,
+        requestedPressure: Double,
+        ambientPressure: Double,
+        loggedBaseBoost: Double = Double.NaN,
+    ): Double = when {
+        loggedRelativeRequest.isFinite() -> loggedRelativeRequest
+        cwldimxAboveZero -> if (requestedPressure.isFinite() && loggedBaseBoost.isFinite()) {
+            requestedPressure - loggedBaseBoost
+        } else {
+            Double.NaN
+        }
+        else -> if (requestedPressure.isFinite() && ambientPressure.isFinite()) {
+            requestedPressure - ambientPressure
+        } else {
+            Double.NaN
+        }
+    }
+
+    /**
      * Take logged actuator duty (`ldtvm` / `ldtvm_w` / `tvldste_w`) back through [kfldrl] at [rpm] into the
      * pre-`KFLDRL` controller domain where `KFLDIMX` and every I-limit term are summed.
      */
@@ -385,14 +439,17 @@ object IlimitTerms {
         fileKfldimx: Map3d,
         maps: IlimitMaps,
         runFileKfldimx: Map3d? = null,
+        fallbackRelReq: Double = Double.NaN,
     ): Double {
         if (row.loggedIlimit.isFinite()) return row.loggedIlimit
+        val lookupRelReq = row.relReqInMapUnits.takeIf { it.isFinite() } ?: fallbackRelReq
+        if (!lookupRelReq.isFinite()) return Double.NaN
         val orientedImx = if (EcuCalibrationSnapshot.isRpmOnXAxis(fileKfldimx)) {
             Map3d.transpose(fileKfldimx)
         } else {
             fileKfldimx
         }
-        val base = orientedImx.lookup(row.relReqInMapUnits, row.rpm)
+        val base = orientedImx.lookup(lookupRelReq, row.rpm)
         val terms = rowTerms(row, maps, runFileKfldimx)
         return (base + terms.total).coerceIn(0.0, 100.0)
     }

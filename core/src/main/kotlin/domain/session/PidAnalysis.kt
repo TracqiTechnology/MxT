@@ -40,6 +40,7 @@ fun optimizePidGains(
         val wdk = values[Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty()
         val act = values[Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER].orEmpty()
         val req = values[Header.REQUESTED_PRESSURE_HEADER].orEmpty()
+        val relReqs = values[Header.RELATIVE_REQUESTED_PRESSURE_HEADER].orEmpty()
         val baro = values[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()
         val wgdc = values[Header.WASTEGATE_DUTY_CYCLE_HEADER].orEmpty()
         val tans = values[Header.INTAKE_TEMPERATURE_HEADER].orEmpty()
@@ -50,7 +51,14 @@ fun optimizePidGains(
                 val r = rpms[i]; val t = wdk[i]; val a = act[i]; val q = req[i]; val b = baro[i]; val w = wgdc[i]
                 if (!r.isFinite() || !t.isFinite() || !a.isFinite() || !q.isFinite() || !b.isFinite() || !w.isFinite()) continue
                 if (t < 80.0 || r < 1000.0 || q <= 0.0 || a <= 0.0) continue
-                val relReq = (q - b).coerceAtLeast(0.0)
+                val rawRelReq = IlimitTerms.kfldimxInputRequest(
+                    cwldimxAboveZero = ilimitMaps.cwldimxAboveZero,
+                    loggedRelativeRequest = relReqs.getOrNull(i) ?: Double.NaN,
+                    requestedPressure = q,
+                    ambientPressure = b,
+                    loggedBaseBoost = ilimitChannels.baseBoostPressure.getOrNull(i) ?: Double.NaN,
+                )
+                val relReq = if (rawRelReq.isFinite()) rawRelReq.coerceAtLeast(0.0) else Double.NaN
                 val rowInput = IlimitTerms.RowInput(
                     rpm = r,
                     relReqInMapUnits = relReq,
@@ -67,6 +75,7 @@ fun optimizePidGains(
                     fileKfldimx = kfldimx,
                     maps = ilimitMaps,
                     runFileKfldimx = runFileKfldimxByRow.getOrNull(i),
+                    fallbackRelReq = (q - b).coerceAtLeast(0.0),
                 )
                 add(
                     OptimizerCalculator.WotLogEntry(

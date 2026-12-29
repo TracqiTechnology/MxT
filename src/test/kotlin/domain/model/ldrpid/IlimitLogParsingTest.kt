@@ -118,4 +118,42 @@ class IlimitLogParsingTest {
         assertEquals(58.0, combined.iLimit[0])
         assertTrue(combined.iLimit[1].isNaN())
     }
+
+    @Test
+    fun `MED17 and ME7 parsers read optional plgru_w keeping blank cells as NaN`() {
+        val med17Csv = File(directory, "ds1_plgru.csv").apply {
+            writeText(
+                """
+                DS1 firmware:test,MED17
+                Time(s),Eng spd(nmot_w) (1/min),Throttle(wdkba) (%),Baro(pu_w) (hPa),WGDC(ldtvm_w) (%),Pre-throttle(pvdg1_w) (hPa),Req(pvds_w) (hPa),Base boost(plgru_w) (hPa)
+                0.0,3200,98,1000,55,1900,1950,1420
+                0.1,3400,98,1000,58,1980,2000,
+                0.2,3600,98,1000,60,2050,2050,1480
+                """.trimIndent() + "\n"
+            )
+        }
+        val med17Parser = Med17LogParser()
+        med17Parser.parseLogFile(Med17LogParser.LogType.LDRPID, med17Csv)
+        val med17Base = med17Parser.ilimitChannels.baseBoostPressure
+        assertEquals(3, med17Base.size)
+        assertEquals(1420.0, med17Base[0])
+        assertTrue(med17Base[1].isNaN(), "Blank MED17 plgru_w cell must stay NaN")
+        assertEquals(1480.0, med17Base[2])
+
+        val me7Csv = File(directory, "me7_plgru.csv").apply {
+            writeText(
+                """
+                TIME,nmot,wdkba,pus_w,ldtvm,pvdks_w,gangi,plgru_w
+                0.0,3000,99,990,52,1800,3,1350
+                0.1,3300,99,990,56,1950,3,
+                """.trimIndent() + "\n"
+            )
+        }
+        val me7Parser = Me7LogParser()
+        me7Parser.parseLogFile(Me7LogParser.LogType.LDRPID, me7Csv)
+        val me7Base = me7Parser.ilimitChannels.baseBoostPressure
+        assertEquals(2, me7Base.size)
+        assertEquals(1350.0, me7Base[0])
+        assertTrue(me7Base[1].isNaN(), "Blank ME7 plgru_w cell must stay NaN")
+    }
 }
