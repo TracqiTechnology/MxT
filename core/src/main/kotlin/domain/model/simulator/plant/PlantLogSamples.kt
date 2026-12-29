@@ -104,9 +104,7 @@ data class RawObservations(
     val portPulseMs: Double = Double.NaN,
     val directPulseMs: Double = Double.NaN,
     /** mshfm_w in g/s. */
-    val airflowGs: Double = Double.NaN,
-    val baroMbar: Double = Double.NaN,
-    val coolantC: Double = Double.NaN
+    val airflowGs: Double = Double.NaN
 )
 
 /** A continuous WOT pull segmented from an [EngineLogSample] stream. */
@@ -376,9 +374,7 @@ object PlantLogLoader {
                             limitLoadPct = rec.firstDouble(cm, delimiter, "rlmx_w"),
                             platePct = rec.firstDouble(cm, delimiter, "wdkba"),
                             portPulseMs = rec.firstDouble(cm, delimiter, "ti_b1", "ti_b1_w"),
-                            airflowGs = mafGs,
-                            baroMbar = if (rawBaro.isFinite()) baro else Double.NaN,
-                            coolantC = rec.firstDouble(cm, delimiter, "tmot", "tmotlin")
+                            airflowGs = mafGs
                         )
                     )
                 }
@@ -544,7 +540,7 @@ object PlantLogLoader {
                         timingDeg = timing,
                         maxKnockRetardDeg = retards.maxOrNull() ?: 0.0,
                         meanKnockRetardDeg = if (retards.isEmpty()) 0.0 else retards.average(),
-                        knockLogged = knockCols.isNotEmpty(),
+                        knockLogged = retards.isNotEmpty(),
                         iatLogged = tans.isFinite(),
                         gear = gear,
                         speedKmh = speed,
@@ -574,9 +570,7 @@ object PlantLogLoader {
                             platePct = held(0.50, "wdkba"),
                             portPulseMs = held(0.50, "ti_b1_pfi"),
                             directPulseMs = held(0.50, "ti_b1_gdi"),
-                            airflowGs = held(0.50, "mshfm_w") * airflowToGs,
-                            baroMbar = held(60.0, "pu_w", "pus_w").takeIf { it > 500.0 } ?: Double.NaN,
-                            coolantC = held(30.0, "tmot", "tmotlin")
+                            airflowGs = held(0.50, "mshfm_w") * airflowToGs
                         )
                     )
                 }

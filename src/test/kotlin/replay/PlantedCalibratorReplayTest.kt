@@ -23,6 +23,7 @@ import domain.port.ClosedLoopFilterSettings
 import domain.port.OpenLoopFilterSettings
 import domain.session.calculateMaf
 import org.junit.jupiter.api.Test
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -186,7 +187,14 @@ class PlantedCalibratorReplayTest : ReplayTestBase() {
             val word = words.getShort(0x1D7AE + 2 * (row * 10 + column)).toInt() and 0xFFFF
             assertEquals(expected / 0.005, word.toDouble(), 3.0 / 0.005, "raw KFLDRL word at 5000 rpm, column $column")
         }
-        assertTrue(!rangeOfDraft.contentEquals(tune.binFile.readBytes()))
+        // Nothing else moved: the old file with the map's 320 bytes laid over it and its checksums made good is the new one.
+        val written = tune.binFile.readBytes()
+        assertTrue(!rangeOfDraft.contentEquals(written))
+        val laidOver = rangeOfDraft.copyOf().also { written.copyInto(it, 0x1D7AE, 0x1D7AE, 0x1D7AE + 2 * 16 * 10) }
+        val summed = File.createTempFile("mxt-planted-", ".bin").apply { deleteOnExit(); writeBytes(laidOver) }
+        val fixed = File.createTempFile("mxt-planted-", ".bin").apply { deleteOnExit() }
+        fixture.binWriter.fixMe7ChecksumFile(summed, fixed)
+        assertContentEquals(fixed.readBytes(), written, "bytes outside KFLDRL and the checksums changed")
 
         // Asked again with the same pulls, nothing more changes.
         val once = tune.binFile.readBytes()

@@ -1,6 +1,14 @@
 package domain.model.logplotter
 
 import data.logs.LogKind
+import data.model.EcuPlatform
+import domain.model.simulator.Me7Simulator
+import domain.model.simulator.PidSimulator
+import domain.model.simulator.plant.KnockRiskLevel
+import domain.model.simulator.plant.PullMetrics
+import domain.model.simulator.plant.PullSimulationResult
+import domain.model.simulator.plant.SimulatedStep
+import domain.model.simulator.plant.SimulationConditions
 import kotlin.test.Test
 import domain.model.logplotter.VehicleDynoProfile
 import kotlin.test.assertContentEquals
@@ -57,5 +65,34 @@ class PlotterRunTest {
 
         assertEquals(6425.0, pull.rpmEnd)
         assertEquals("Sim base (G${pull.gear})", pull.shortLabel)
+    }
+
+    private fun simulatedPull() = PullSimulationResult(
+        calibrationLabel = "sim",
+        conditions = SimulationConditions(gear = 3),
+        steps = (0..1).map {
+            SimulatedStep(
+                timeSec = it * 0.1, rpm = 3000.0 + 100 * it, targetLoadUncappedPct = 190.0, rlsolPct = 190.0, torqueCapped = false,
+                pssolMbar = 2000.0, plsolMbar = 2000.0, pvdksMbar = 2000.0, relativeBoostMbar = 1000.0, ldeMbar = 0.0,
+                wgdcPct = 65.0, lditvPct = 35.0, kfldimxLimitPct = 75.0, pidMode = PidSimulator.PidMode.QUASI_STATIONARY,
+                rlTruePct = 175.0, rlEcuPct = 175.0, airflowKgH = 720.0, targetLambda = 0.82, predictedLambda = 0.82,
+                predictedStftPct = 0.0, timingDeg = 14.0, timingDeltaDeg = 0.0, optimalTimingDeg = 18.0, knockRisk = KnockRiskLevel.LOW,
+                torqueNm = 420.0, powerHp = 280.0, dominantError = Me7Simulator.ErrorSource.ON_TARGET
+            )
+        },
+        metrics = PullMetrics(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, Me7Simulator.ErrorSource.ON_TARGET)
+    )
+
+    @Test
+    fun `an opened run has its gear once, under the name the real log has`() {
+        val real = table("real", channel("Gear(gangi) ()", "", 3.0, 3.0))
+        for (platform in listOf(EcuPlatform.ME7, EcuPlatform.MED17)) {
+            val run = PlotterRun.table(PlotterRun.BASE_ID, "Rev. 8 · simulated base", 8, platform, simulatedPull())
+            assertEquals(1, run.channels.count { it.name == "gangi" }, "$platform")
+
+            val named = PlotterRun.namedAs(run, listOf(real))
+
+            assertEquals(listOf("Gear(gangi) ()"), named.channels.filter { "gangi" in it.name }.map { it.id }, "$platform")
+        }
     }
 }

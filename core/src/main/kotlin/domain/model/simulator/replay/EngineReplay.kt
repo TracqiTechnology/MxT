@@ -35,7 +35,12 @@ object EngineReplay {
     ): List<EngineReplayRow> {
         val ecu = ecu.registry.EcuModules.forPlatform(calibration.platform).simulator as SimulatedEcu
         val samples = pull.samples
-        var pressure = samples.firstOrNull()?.let(::loggedPressure) ?: Double.NaN
+        // The seed is a state to start from, not a score: with the plate open the merged pressure will do where the one
+        // before the throttle is not logged.
+        var pressure = samples.firstOrNull()?.let { first ->
+            first.observed.prePressureMbar.takeIf { it.isFinite() }
+                ?: first.actualMapMbar.takeIf { first.throttleOpen } ?: Double.NaN
+        } ?: Double.NaN
 
         return samples.mapIndexed { i, s ->
             // The first row is the seed: nothing is scored on it.
@@ -95,14 +100,11 @@ object EngineReplay {
         return plant.knock.assess(s.rpm, load, base, commanded, s.iatC).expectedRetardDeg ?: Double.NaN
     }
 
-    private fun loggedPressure(s: EngineLogSample): Double =
-        s.observed.prePressureMbar.takeIf { it.isFinite() } ?: s.actualMapMbar
-
     /** The pull's error per [EngineSignal.key]. */
     fun errors(pull: LoggedWotPull, rows: List<EngineReplayRow>): Map<String, Double> {
         val samples = pull.samples
         fun logged(signal: EngineSignal, s: EngineLogSample): Double = when (signal) {
-            EngineSignal.BOOST -> loggedPressure(s)
+            EngineSignal.BOOST -> s.observed.prePressureMbar
             EngineSignal.LOAD -> s.actualLoadPct
             EngineSignal.AIRFLOW -> s.observed.airflowGs
             EngineSignal.LAMBDA -> s.actualLambda

@@ -52,8 +52,9 @@ object EcuReplay {
         val dual = module.workflow.capabilities.hasDualInjection
 
         return pull.samples.map { s ->
-            val pressure = s.observed.prePressureMbar.takeIf { it.isFinite() } ?: s.actualMapMbar
-            val setpoints = if (!pressure.isFinite()) null else adapter.setpointsFromSensors(
+            // The requests do not depend on the pressure; the boost controller does, and takes no stand-in for it.
+            val pressure = s.observed.prePressureMbar
+            val setpoints = adapter.setpointsFromSensors(
                 EcuSimulatorAdapter.SensorInputs(
                     rpm = s.rpm,
                     baroMbar = s.baroMbar,
@@ -68,7 +69,7 @@ object EcuReplay {
                 ),
                 calibration, referenceBase, me7Cal
             )
-            val wgdc = if (setpoints == null) Double.NaN else {
+            val wgdc = if (setpoints == null || !pressure.isFinite()) Double.NaN else {
                 val dt = if (controlledAt.isFinite()) (s.timeSec - controlledAt).coerceAtLeast(0.0) else 0.0
                 controlledAt = s.timeSec
                 ClosedLoopEngineSimulator.boostDuty(

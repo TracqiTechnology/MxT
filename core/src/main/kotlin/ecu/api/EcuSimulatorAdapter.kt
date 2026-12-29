@@ -43,7 +43,7 @@ interface EcuSimulatorAdapter {
         val baroMbar: Double,
         val iatC: Double,
         val coolantC: Double,
-        /** Logged pressure before the throttle (hPa abs). */
+        /** Logged pressure before the throttle (hPa abs); NaN where it is not logged. */
         val pressureMbar: Double,
         val camAngleDeg: Double? = null,
         val knockFallback: Boolean = false,
