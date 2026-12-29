@@ -26,7 +26,6 @@ import data.model.EcuPlatform
 import data.project.CarContext
 import di.FakeCalibrationRepository
 import di.ProvideCarScope
-import di.rememberFuelingViewModel
 import di.TestDispatcherProvider
 import domain.math.map.Map3d
 import domain.port.CalibrationMapSlot
@@ -64,19 +63,17 @@ class FuelingInjectorsLayoutTest {
             val stage = firstWriteCopy(fixture.store.carDir(opened.car.id))
             try {
                 runDesktopComposeUiTest(width = 1100, height = 800) {
-                    lateinit var vm: FuelingViewModel
                     setContent {
                         fixture.ProvideKoin {
                             MxTTheme {
                                 ProvideCarScope(CarContext.forCar(opened.car), "tvub-first-write") {
-                                    vm = rememberFuelingViewModel()
-                                    FuelingScreen(viewModel = vm)
+                                    FuelingScreen()
                                 }
                             }
                         }
                     }
                     onNodeWithTag("fueling-tab-tvub").performClick()
-                    runOnIdle { vm.updateTvubAt14V("0.92") }
+                    onNodeWithTag("fueling-tvub-input").performTextReplacement("0.92")
 
                     val button = onNode(hasText("Write TVUB to Rev. 1") and hasClickAction()).assertIsEnabled()
                     gate.holdOnly {
@@ -445,13 +442,17 @@ class FuelingInjectorsLayoutTest {
         withBundledDefinition(File(dir, "med9"), EcuPlatform.MED9,
             "binaries/med9/1K0907115S_STOCK.bin", "binaries/med9/1K0907115S.xdf") {
             onNodeWithTag("fueling-tab-krkate").assertExists()
-            for (view in listOf("tvub", "temin", "fkkvs")) onNodeWithTag("fueling-tab-$view").assertDoesNotExist()
+            for (view in listOf("tvub", "temin", "fkkvs", "injector-scaling")) {
+                onNodeWithTag("fueling-tab-$view").assertDoesNotExist()
+            }
             onNodeWithText("Consumption display").assertDoesNotExist()
         }
         withBundledDefinition(File(dir, "motronic"), EcuPlatform.MOTRONIC,
             "example/motronic/06A906018CG.bin", "example/motronic/06A906018CG.xdf") {
             onNodeWithTag("fueling-tab-fgat0").assertExists()
-            for (view in listOf("tvub", "temin", "fkkvs")) onNodeWithTag("fueling-tab-$view").assertDoesNotExist()
+            for (view in listOf("tvub", "temin", "fkkvs", "injector-scaling")) {
+                onNodeWithTag("fueling-tab-$view").assertDoesNotExist()
+            }
         }
     }
 
