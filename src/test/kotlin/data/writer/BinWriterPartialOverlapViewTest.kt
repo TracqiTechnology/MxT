@@ -229,6 +229,20 @@ class BinWriterPartialOverlapViewTest {
         assertFirstRowEditWritten(bin(), listOf(ldeView, q2, kfldimx, oneByN) + twins)
     }
 
+    /** The view's rows after the axis are only as wrong as a second map over those cells: the tuner may write either. */
+    @Test
+    fun `an edit in the rows an axis view has over another map's cells is written`() {
+        val file = bin()
+        val neighbour = TableDefinition("Delay time", "", null, null, axis("z", 0x50, 0, 16, rows = 1, cols = 8))
+        val defs = listOf(ldeView, q2, neighbour)
+        val before = file.readBytes()
+        val edited = Map3d(parsed(file, defs)[0].second).also { it.zAxis[2][4] = 35.0 }
+
+        BinWriter.write(file, ldeView, edited, knownDefinitions = defs)
+
+        assertContentEquals(before.copyOf().also { it[0x50] = 35 }, file.readBytes())
+    }
+
     private fun assertFirstCellRefused(written: TableDefinition, other: TableDefinition) {
         val file = bin()
         val defs = listOf(written, q2, other)
