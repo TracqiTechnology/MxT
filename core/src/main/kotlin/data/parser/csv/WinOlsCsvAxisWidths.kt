@@ -78,7 +78,7 @@ internal object WinOlsCsvAxisWidths {
             "%" in u -> 50.0
             "hpa" in u || "mbar" in u -> 500.0
             listOf("grad c", "deg c", "degc", "°c").any { it in u } -> 100.0
-            "kw" in u -> 100.0
+            "kw" in u -> 20.0 // crank angle
             else -> null
         }
     }
