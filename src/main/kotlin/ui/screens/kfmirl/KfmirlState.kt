@@ -28,7 +28,8 @@ data class KfmirlInputs(
     /** The highest torque KFMIRL's axis can hold. */
     val torqueMaximum: Double?,
     /** The maps MxT reads only by guessing a KP's layout. */
-    val guessed: List<String>
+    val guessed: List<String>,
+    val storeCells: (TableDefinition, Map3d) -> Map3d = { _, map -> map },
 )
 
 /** The KFMIRL half of the torque page. */
@@ -105,7 +106,12 @@ object KfmirlUiMapper {
         )
 
         val targetRefusal = if (!state.isScaled || pair == null) null else maxLoadRefusal(state.targetMaxLoad, pair.second)
-        val (calculated, rpmRescale) = if (targetRefusal != null) null to null else calculate(state)
+        val (proposal, rpmRescale) = if (targetRefusal != null) null to null else calculate(state)
+        val calculated = proposal?.let {
+            inputs.written?.takeIf { written ->
+                !isScalar && written.xAxis.contentEquals(it.xAxis) && written.yAxis.contentEquals(it.yAxis)
+            } ?: inputs.storeCells(checkNotNull(pair).first, it)
+        }
         // A load request belongs to the torque scale it was set on.
         val edits = when {
             !sameMap || prev.isScaled && state.isScaled && state.targetMaxLoad != prev.targetMaxLoad -> null

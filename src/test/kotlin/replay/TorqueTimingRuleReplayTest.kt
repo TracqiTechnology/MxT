@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.isEnabled
@@ -159,7 +160,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
         runReplayUiTest {
             setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3500")
+            setMe7MapRange("3500")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2800")
             waitForIdle()
             onNodeWithText("Write", substring = true).performClick()
@@ -189,22 +190,22 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `Keep ticked after a target, the typed KFZWOP cell is written and KFMIOP stays as it is`() {
+    fun `after resetting the target, the typed KFZWOP cell is written and KFMIOP stays as it is`() {
         val stock = openMe7()
 
         runReplayUiTest {
             setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
             waitForIdle()
 
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3500")
+            setMe7MapRange("3500")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2800")
             waitForIdle()
 
-            // Switch to Keep -> KFMIOP is excluded and timing maps return to file axis
-            onNodeWithTag("kfmiop-keep").performClick()
+            // Clear the Air Model change and reset the boost target.
+            setMe7MapRange(null)
+            onNodeWithTag("torque-timing-reset-target").performClick()
             waitForIdle()
-            // Keep leaves the KFMIRL write it always had, and no other map.
-            assertEquals("Write KFMIRL to Rev. 1", pageWriteLabel())
+            assertNothingLeftToWrite()
 
             // Type a KFZWOP cell and write
             onNodeWithTag("torque-timing-pill-kfzwop").performClick()
@@ -234,10 +235,10 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             assertContentEquals(
                 stock.copyOfRange(range.first, range.last + 1),
                 afterKeep.copyOfRange(range.first, range.last + 1),
-                "With Keep ticked, KFMIOP must remain byte-identical"
+                "At the file targets, KFMIOP must remain byte-identical"
             )
         }
-        assertAllowed(stock, afterKeep, "KFZWOP", "KFMIRL")
+        assertAllowed(stock, afterKeep, "KFZWOP")
     }
 
     @Test

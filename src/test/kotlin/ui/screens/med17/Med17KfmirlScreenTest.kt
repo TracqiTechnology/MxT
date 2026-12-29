@@ -22,10 +22,14 @@ import support.runComposeUiTest
 class Med17KfmirlScreenTest : Med17ScreenTestBase() {
 
     /** The torque page on its KFLMIRL view, with KFLMIOP left as the file holds it. */
-    private fun androidx.compose.ui.test.ComposeUiTest.openKfmirl(keep: Boolean = true) {
+    private fun androidx.compose.ui.test.ComposeUiTest.openKfmirl() {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIRL) }
-        if (keep) onNodeWithTag("kfmiop-keep").performClick()
         waitForIdle()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.moveARequestRpmBreakpoint() {
+        val y = selectedMap(CalibrationMapSlot.KFMIRL)!!.second.yAxis
+        with(replay.ComposeInteractions) { editCell("kfmirl-output-y_cell_0_1", ((y[0] + y[1]) / 2.0).toString()) }
     }
 
     @Test
@@ -69,6 +73,7 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfmirlWriteButtonEnabled() = runComposeUiTest {
         openKfmirl()
+        moveARequestRpmBreakpoint()
         onNodeWithText("Write KFLMIRL to Rev. 1").assertIsEnabled()
     }
 
@@ -77,6 +82,7 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
         openKfmirl()
 
         val kfmirlPair = selectedMap(CalibrationMapSlot.KFMIRL)!!
+        moveARequestRpmBreakpoint()
 
         // Click Write
         onNodeWithText("Write KFLMIRL to Rev. 1").performClick()
@@ -94,7 +100,7 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
     fun kfmirlScreenUnconfiguredShowsNotConfigured() = runComposeUiTest {
         clearMap(CalibrationMapSlot.KFMIOP)
         clearMap(CalibrationMapSlot.KFMIRL)
-        openKfmirl(keep = false)
+        openKfmirl()
 
         onNodeWithText("KFLMIRL is not in this definition").assertExists()
         onNodeWithText("Write", substring = true).assertIsNotEnabled()

@@ -1,5 +1,6 @@
 package ui.screens.replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -32,11 +33,10 @@ import support.runReplayUiTest
  * KFMIOP's.
  *
  * Bug #15 follow-up (refuse, do not clamp): torque is stored 16-bit unsigned,
- * 0.001526 * X, so at most 100.006410 %. With the MBox profile's 2550 mbar MAP
- * sensor, a 5200 mbar boost target calculates 77 cells above that (peak
- * 206.857160 %) and the screen must refuse the write. The write path needs a
- * sensor scale that reaches the boost target. Values from the offline
- * derivation src/test/resources/kfmiop/derive_kfmiop_me7_5200_refusal.py.
+ * 0.001526 * X, so at most 100.006410 %. With the file's torque scale, a
+ * 5200 mbar boost target puts 84 cells above the limit. Each cell is the
+ * stock torque multiplied by the ratio of its new load breakpoint to its
+ * original load breakpoint, using the 505.175% target on the load axis.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -68,24 +68,23 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
     }
 
     @Test
-    fun me7Kfmiop5200WithProfileMapSensorRefusesAndNamesTheCells() {
+    fun me7Kfmiop5200OnFileTorqueScaleRefusesAndNamesTheCells() {
         assertEquals(2550.0, fixture.settings.loadKfmiopSettings().maxMapPressure, "premise: the MBox profile's MAP sensor max")
         val preWriteHash = sha256(tempBinFile)
 
         runReplayUiTest {
             setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
 
             val shown = textsContaining("exceeds the maximum encodable")
-            assertEquals(1, shown.size, "the screen must refuse the 2550/5200 mbar KFMIOP and say why")
+            assertEquals(1, shown.size, "the screen must refuse 5200 mbar on the file scale and say why")
             val reason = shown.single()
             assertTrue("100.006 %" in reason, "reason must give the 551M maximum: $reason")
-            assertTrue("77 cell(s)" in reason, reason)
-            assertTrue("(440 rpm, 378.2 % load) = 107.759 %" in reason, "first cell above the maximum: $reason")
-            assertTrue("(5000 rpm, 505.2 % load) = 206.857 %" in reason, "peak cell: $reason")
+            assertTrue("84 cell(s)" in reason, reason)
+            assertTrue("(440 rpm, 312.7 % load) = 108.349 %" in reason, "first cell above the maximum: $reason")
+            assertTrue("(5000 rpm, 505.2 % load) = 237.246 %" in reason, "peak cell: $reason")
             assertTrue("MDNORM" in reason && "reduce the target" in reason, reason)
             onNodeWithText("Write", substring = true).assertIsNotEnabled()
         }
@@ -100,7 +99,7 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
         runReplayUiTest {
             setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
+            setMe7MapRange("5200")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
 

@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -139,7 +140,7 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
             click("draft-create")
 
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-            typeInto("kfmiop-target-map-pressure", "2900")
+            setMe7MapRange("2900")
             typeInto("kfmiop-target-boost-pressure", "2700")
             pressPageWrite()
             click("write-confirm-yes")

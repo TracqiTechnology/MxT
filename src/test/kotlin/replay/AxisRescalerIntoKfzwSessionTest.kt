@@ -168,19 +168,21 @@ class AxisRescalerIntoKfzwSessionTest {
      * (z, 20 x 16 signed bytes, row-major, rpm on y) takes the same bytes as KFZW: row 18 := its row 19.
      * ME7-A moves only the last rpm breakpoint outward, so there every sharer keeps its bytes.
      */
-    private fun med17(pre: ByteArray, rpmSharers: List<Int>): Scenario {
+    private fun med17(pre: ByteArray, definition: File): Scenario {
         val z = MED17.z(pre)
         val x = MED17.x.decode(pre).also { it[15] = 475.0 }
         val y = MED17.y.decode(pre).also { it[18] = 7000.0; it[19] = 9000.0 }
         val shown = List(20) { r -> (if (r >= 18) z[19] else z[r]).map(::table) }
         val after = pre.copyOf()
         pre.copyOfRange(MED17.zAt + 19 * 16, MED17.zAt + 20 * 16).copyInto(after, MED17.zAt + 18 * 16)
-        for (z in rpmSharers) pre.copyOfRange(z + 19 * 16, z + 20 * 16).copyInto(after, z + 18 * 16)
         hex(0x2B, 0x4F).copyInto(after, MED17.x.at + 15 * 2)
         hex(0x60, 0x6D).copyInto(after, MED17.y.at + 18 * 2)
         hex(0xA0, 0x8C).copyInto(after, MED17.y.at + 19 * 2)
         // Pull cell [0][0] by 1.5 degrees: -2 raw counts at the first z byte (0.75 per count).
         val raw00 = MED17.zRaw(pre, 0, 0)
+        val raw = RawXdf(definition)
+        val main = raw.tables.first { it.z.address == MED17.zAt }
+        withKfzwFollowers(raw, main, pre, after, requestedLoad = 475.0)
         return Scenario(
             "MED17-A load to 475, rpm to 7000/9000, clamp", x, y, false, "35 clamped", shown, after,
             listOf("Ignition special valve lift", "Ignition closed charge flap"),
@@ -188,15 +190,18 @@ class AxisRescalerIntoKfzwSessionTest {
         )
     }
 
-    private fun scenarioOf(layout: Layout, pre: ByteArray, s: ReplaySession) =
-        if (layout === ME7) me7(pre) else med17(pre, rpmSharersOf(s))
+    private fun scenarioOf(layout: Layout, pre: ByteArray, s: ReplaySession): Scenario {
+        if (layout === ME7) return me7(pre)
+        assertRpmSharers(s)
+        return med17(pre, s.xdfFile)
+    }
 
     /**
      * #136: the z storage of every other map whose y (rpm) axis is KFZW's rpm storage (404E_normal.xdf: 68
      * consumer maps link their y axis to a 'y nmot_w(1/min)' view at 0x9D9892, each 20 x 16 signed 8-bit
      * row-major `X*0.75`; minus this KFZW, 67). The views themselves (z on the axis storage) are not maps.
      */
-    private fun rpmSharersOf(s: ReplaySession): List<Int> {
+    private fun assertRpmSharers(s: ReplaySession) {
         val rpm = MED17.y
         val sharers = s.definitions.filter { def ->
             def.yAxis?.let { it.address == rpm.at && it.indexCount == rpm.count && it.sizeBits == rpm.width * 8 } == true &&
@@ -211,7 +216,6 @@ class AxisRescalerIntoKfzwSessionTest {
             )
         }
         assertEquals(67, sharers.size, "maps sharing KFZW's rpm storage: ${sharers.map { it.tableName }}")
-        return sharers.map { it.zAxis.address }
     }
 
     /**
