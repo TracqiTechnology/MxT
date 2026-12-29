@@ -909,25 +909,13 @@ def interpolate_non_linear(table: list[list[float]], counts: list[list[int]]) ->
                         fraction = ((LDR_DUTY[index] - LDR_DUTY[left])
                                     / (LDR_DUTY[right] - LDR_DUTY[left]))
                         row[index] = row[left] + fraction * (row[right] - row[left])
+            # Hold measured end boosts outside the logged duty span (no extrapolation).
             for index in range(last + 1, len(row)):
-                if row[index] != 0.0:
-                    continue
-                previous = next((candidate for candidate in reversed(filled)
-                                 if candidate < last), None)
-                if previous is not None:
-                    slope = ((row[last] - row[previous])
-                             / (LDR_DUTY[last] - LDR_DUTY[previous]))
-                    row[index] = max(
-                        row[last], row[last] + slope * (LDR_DUTY[index] - LDR_DUTY[last])
-                    )
-                else:
-                    row[index] = row[last] * (1.0 + 0.02 * (index - last))
+                if row[index] == 0.0:
+                    row[index] = row[last]
             for index in range(first):
                 if row[index] == 0.0:
-                    row[index] = max(
-                        0.1,
-                        row[first] * max(LDR_DUTY[index], 1.0) / max(LDR_DUTY[first], 1.0),
-                    )
+                    row[index] = row[first]
             for index in range(len(row)):
                 if counts[row_index][index] == 0 and (
                     row[index] <= 0.0 or not math.isfinite(row[index])
@@ -995,35 +983,73 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
         for index, row in enumerate(non_linear)
     ]
 
+    rising_spans: dict[int, tuple[int, int]] = {}
+    for row in rising:
+        measured = [col for col, count in enumerate(counts[row]) if count > 0]
+        rising_spans[row] = (measured[0], measured[-1])
+    spans: list[tuple[int, int] | None] = []
+    for row in range(len(non_linear)):
+        if row in rising_spans:
+            spans.append(rising_spans[row])
+        elif row in computed:
+            lower = max((r for r in rising if r < row), default=None)
+            upper = min((r for r in rising if r > row), default=None)
+            if lower is not None and upper is not None:
+                spans.append((
+                    min(rising_spans[lower][0], rising_spans[upper][0]),
+                    max(rising_spans[lower][1], rising_spans[upper][1]),
+                ))
+            else:
+                spans.append(None)
+        else:
+            spans.append(None)
+
     linear = []
-    for row in curves:
-        supported = [value for value in row if value > 0.0 and math.isfinite(value)]
-        if not supported:
+    for row_index, row in enumerate(curves):
+        span = spans[row_index]
+        if span is None or span[1] <= span[0]:
             linear.append([0.0] * len(row))
         else:
-            minimum, maximum = min(supported), max(supported)
-            # FR LDRPID, APP 1.: the straight line's pressure at each duty breakpoint.
-            linear.append([
-                minimum + (maximum - minimum)
-                * (duty - LDR_DUTY[0]) / (LDR_DUTY[-1] - LDR_DUTY[0])
-                for duty in LDR_DUTY
-            ])
+            lo, hi = span
+            minimum, maximum = row[lo], row[hi]
+            # FR LDRPID, APP 1.: the straight line runs from the lowest logged duty
+            # to the highest; cells outside the logged span hold the end values.
+            linear_row = []
+            for col, duty in enumerate(LDR_DUTY):
+                if col <= lo:
+                    t = 0.0
+                elif col >= hi:
+                    t = 1.0
+                else:
+                    t = (duty - LDR_DUTY[lo]) / (LDR_DUTY[hi] - LDR_DUTY[lo])
+                linear_row.append(minimum + (maximum - minimum) * t)
+            linear.append(linear_row)
 
     kfldrl = []
     for row_index in range(len(curves)):
+        span = spans[row_index]
+        if span is None or span[1] <= span[0]:
+            kfldrl.append([30.0] * len(LDR_DUTY))
+            continue
+        lo, hi = span
         pairs = sorted(
-            (boost, duty) for boost, duty in zip(curves[row_index], LDR_DUTY)
-            if boost > 0.0 and math.isfinite(boost)
+            (curves[row_index][c], LDR_DUTY[c]) for c in range(lo, hi + 1)
+            if curves[row_index][c] > 0.0 and math.isfinite(curves[row_index][c])
         )
         if len(pairs) < 2:
             kfldrl.append([30.0] * len(LDR_DUTY))
         else:
             xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
-            kfldrl.append([
-                0.0 if math.isnan(value) else value
-                for value in (monotone_cubic(xs, ys, target)
-                              for target in linear[row_index])
-            ])
+            drl_row = []
+            for col in range(len(LDR_DUTY)):
+                if col <= lo:
+                    drl_row.append(LDR_DUTY[lo])
+                elif col >= hi:
+                    drl_row.append(LDR_DUTY[hi])
+                else:
+                    value = monotone_cubic(xs, ys, linear[row_index][col])
+                    drl_row.append(0.0 if math.isnan(value) else value)
+            kfldrl.append(drl_row)
 
     supported_boost = [
         value * 68.9476 for row in linear for value in row
@@ -1047,8 +1073,14 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
             kfldimx_x = KFLDIMX_NATIVE_X.copy()
         kfldimx = []
         for row_index, row in enumerate(linear):
+            span = spans[row_index]
+            if span is None or span[1] <= span[0]:
+                kfldimx.append([30.0] * len(kfldimx_x))
+                continue
+            lo, hi = span
             pairs = sorted(
-                (boost * 68.9476, duty) for boost, duty in zip(row, LDR_DUTY) if boost > 0.0
+                (row[c] * 68.9476, LDR_DUTY[c]) for c in range(lo, hi + 1)
+                if row[c] > 0.0 and math.isfinite(row[c])
             )
             if len(pairs) < 2:
                 kfldimx.append([30.0] * len(kfldimx_x))
