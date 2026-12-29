@@ -132,13 +132,13 @@ class AgentFixedDutyOptimizerTest {
         val root = File(dir, "store")
         val store = ProjectStore(root)
         // The example XDF declares KFLDRQ2 twice and no KFLDRQ0, so here the second entry is made a P gain map
-        // of its own: the 64 bytes at 0x1D8AE of this copy, which no table of the XDF reads.
+        // of its own: the 64 bytes at 0x1D92E of this copy, which no table of the XDF reads.
         val xdf = File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf").readText()
         val second = xdf.lastIndexOf("<title>KFLDRQ2</title>")
         val gain = xdf.substring(second, xdf.indexOf("</XDFTABLE>", second))
         val definition = File(dir, "with-kfldrq0.xdf").apply {
             writeText(xdf.replace(gain, gain.replace("<title>KFLDRQ2</title>", "<title>KFLDRQ0</title>")
-                .replace("0x1D8EE", "0x1D8AE").replace("0.025000 * X", "0.050000 * X")))
+                .replace("0x1D8EE", "0x1D92E").replace("0.025000 * X", "0.050000 * X")))
         }
         val definitions = definition.inputStream().use { XdfParser.parseToList(it) }.second
         fun maps(bin: File) = bin.inputStream().use { BinParser.parseToList(it, definitions) }
