@@ -88,10 +88,10 @@ class LdrpidKfldimxScaleReplayTest {
             for (part in listOf("0x12B26", "'SPL08LDUW'", "250\u20131000 hPa", "500\u20132000 hPa")) {
                 assertTrue(part in notice, "the notice must contain $part, it reads: $notice")
             }
-            // Hand: row 9's logged boost starts at 412.1 hPa -> floor to 400 hPa (word 10239 * 0.039063 = 399.97)
+            // Hand: row 9's logged boost starts at 412.1 hPa -> floor to 400 hPa (word 10240 * 0.039063 = 400.01)
             // and 25600 * 0.039063 = 1000.01 at KFLDIMX's own scale.
             val axis = texts("ldrpid-kfldimx-x_cell_0_", 8)
-            assertEquals("399.97" to "1000.01", axis.first() to axis.last(), "the default reading keeps KFLDIMX's own scale")
+            assertEquals("400.01" to "1000.01", axis.first() to axis.last(), "the default reading keeps KFLDIMX's own scale")
         }
     }
 
@@ -152,8 +152,6 @@ class LdrpidKfldimxScaleReplayTest {
             // #187: "0.00" pattern, "#.00" showed a zero breakpoint as ".00".
             val axisHpa = expected.newImxX.map { DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(it * 0.078126) }
 
-            val rawXdf = RawXdf(xdf)
-            val ilimitOffsets = linearizedMe7IlimitOffsets(pair, rawXdf, stock)
             runReplayUiTest(size = WINDOW, testTimeout = 15.minutes) {
                 showApp(chooser, generation)
                 openLdrpid()
@@ -174,12 +172,8 @@ class LdrpidKfldimxScaleReplayTest {
                 val written = open.bytes()
                 assertEquals(expected.newImxX, words(written, pair.platform.imxX, IMX_COLS), "x words written")
                 for (word in expected.literalImx) {
-                    val expectedDuty = (word.word * 0.005 - ilimitOffsets[word.row]).coerceIn(0.0, 100.0)
                     val actualWord = words(written, pair.platform.imxZ + 2 * (word.row * IMX_COLS), IMX_COLS)[word.col]
-                    assertEquals(
-                        expectedDuty, actualWord * 0.005, 0.0051,
-                        "KFLDIMX z row ${word.row} column ${word.col} (after I-limit offset ${ilimitOffsets[word.row]} %)"
-                    )
+                    assertEquals(word.word, actualWord, "KFLDIMX z row ${word.row} column ${word.col}")
                 }
                 for ((row, kept) in expected.keptImx) {
                     assertEquals(kept, words(written, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS), "kept row $row")
@@ -420,33 +414,6 @@ class LdrpidKfldimxScaleReplayTest {
         return kfldiopuVal + ldiataVal
     }
 
-    /** Per-RPM mean of `KFLDIOPU(pus_w, rpm) + LDIATA(tans)` over WOT boost rows in [pair]'s logs (At 20 °C off). */
-    private fun linearizedMe7IlimitOffsets(pair: LdrpidW4.Pair, xdf: RawXdf, bin: ByteArray): List<Double> {
-        val speeds = xdf.tables.single { it.name == "KFLDIMX" }.y!!.values(bin).flatten()
-        fun nearest(value: Double) = speeds.indices.minWith(compareBy({ abs(speeds[it] - value) }, { -speeds[it] }))
-        val sums = DoubleArray(speeds.size)
-        val counts = IntArray(speeds.size)
-        for (log in pair.platform.logs.map(ReplayFixtures::file)) {
-            val lines = log.readLines(Charsets.ISO_8859_1).map { line -> line.split(',').map(String::trim) }
-            val header = lines.indexOfFirst { "wdkba" in it && "nmot" in it }
-            fun column(name: String) = lines[header].indexOf(name)
-            val cWdk = column("wdkba"); val cRpm = column("nmot"); val cPvd = column("pvdks_w"); val cPus = column("pus_w")
-            val cTans = column("tans")
-            for (cells in lines.drop(header + 1)) {
-                val throttle = cells.getOrNull(cWdk)?.toDoubleOrNull() ?: continue
-                val rpm = cells.getOrNull(cRpm)?.toDoubleOrNull() ?: continue
-                val pressure = cells.getOrNull(cPvd)?.toDoubleOrNull() ?: continue
-                val ambient = cells.getOrNull(cPus)?.toDoubleOrNull() ?: continue
-                if (throttle < 80.0 || pressure <= ambient) continue
-                val tans = cells.getOrNull(cTans)?.toDoubleOrNull() ?: Double.NaN
-                val idx = nearest(rpm)
-                sums[idx] += me7IlimitOffset(xdf, bin, rpm, ambient, tans)
-                counts[idx]++
-            }
-        }
-        return List(speeds.size) { i -> if (counts[i] > 0) sums[i] / counts[i] else 0.0 }
-    }
-
     /**
      * On a car set up as 5120 the same words decide how the logs are read: at KFLDIMX's own scale the logged
      * pressures are halved into the BIN's units, at SPL08LDUW's they are read as logged. So the choice has to read
@@ -482,18 +449,12 @@ class LdrpidKfldimxScaleReplayTest {
             for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
             openView("KFLDIMX")
             assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis at SPL08LDUW's scale")
-            val rawXdf = RawXdf(ReplayFixtures.file(pair.platform.xdf))
-            val ilimitOffsets = linearizedMe7IlimitOffsets(pair, rawXdf, open.bytes())
             assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX") }, "KFLDIMX write status")
             val written = open.bytes()
             assertEquals(expected.newImxX, words(written, pair.platform.imxX, IMX_COLS), "x words written")
             for (word in expected.literalImx) {
-                val expectedDuty = (word.word * 0.005 - ilimitOffsets[word.row]).coerceIn(0.0, 100.0)
                 val actualWord = words(written, pair.platform.imxZ + 2 * (word.row * IMX_COLS), IMX_COLS)[word.col]
-                assertEquals(
-                    expectedDuty, actualWord * 0.005, 0.0051,
-                    "KFLDIMX z row ${word.row} column ${word.col} (after I-limit offset ${ilimitOffsets[word.row]} %)"
-                )
+                assertEquals(word.word, actualWord, "KFLDIMX z row ${word.row} column ${word.col}")
             }
         }
     }

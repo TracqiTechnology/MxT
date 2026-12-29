@@ -14,12 +14,18 @@ Rules, from the Funktionsrahmen (LDRPID, APP 1. and APP 5.; MED17.1.62 EA855 EVO
     the nearest rpm row and the nearest duty column of KFLDRL's own axes (a tie goes up). The Boost
     Tables show a cell's mean in psi (1 hPa = 0.0145038 psi), at most two decimals.
   * A row can be linearized only where boost rises with duty: two or more measured duty cells, each
-    mean above the one before. Every other row keeps the BIN's.
-  * KFLDIMX's load axis spans the linearized boost of the computed rows, rounded out to 100 hPa and
-    kept inside the BIN's own axis, in equal steps; a stored word rounds to the nearest count (#452).
-    A kept row is the BIN's row read at the new breakpoints the way the ECU looks it up
+    mean above the one before. Every other row keeps the BIN's. Boost outside each row's logged
+    duty span is held at the span's measured ends (never extrapolated).
+  * KFLDIMX's load axis spans the linearized boost of the computed rows, rounded out to 100 hPa,
+    kept inside the BIN's own axis unless the file's boost request top (KFVNTUXS capped by
+    PVDSRXABS on MED17) extends higher, in equal steps; a stored word rounds to the nearest count
+    (#452). A kept row is the BIN's row read at the new breakpoints the way the ECU looks it up
     (linear between breakpoints, held at the ends).
-  * A computed KFLDIMX cell at x within the row's line is TV_last * (x - L0) / (L_last - L0).
+  * A computed KFLDIMX cell at x is the row's line over its logged duty span read backwards (held
+    at the span's end duties outside it), less the row's mean ECU integrator-limit correction
+    offset (KFLDIOPU + LDIATA + KFLDIWL + KFLDIBS, or ldimxr_w - stock KFLDIMX plus
+    ldimxrk_w - ldimxr_w when logged and CWLDIMX == 0), clamped to 0..100 % and rounded to the
+    nearest 0.005 % count.
 """
 import argparse
 import csv
@@ -32,6 +38,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 PSI = 0.0145038
+STD_BARO_HPA = 1013.25
+WARM_COOLANT_MIN_C = 70.0
 
 ME7_XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
 ME7_LOGS = [
@@ -45,71 +53,246 @@ MED17_LOGS = [
 ]
 
 
+_NUM = r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+
+
+def parse_linear_equation(raw):
+    eq = html.unescape(raw).strip()
+    if eq == "X":
+        return 1.0, 0.0
+    m = re.fullmatch(r"X\s*\*\s*(%s)(?:\s*([+-])\s*([+-]?%s))?" % (_NUM, _NUM), eq)
+    if m:
+        scale = float(m.group(1))
+        offset = float(m.group(3)) * (-1.0 if m.group(2) == "-" else 1.0) if m.group(2) else 0.0
+        return scale, offset
+    m = re.fullmatch(r"(%s)\s*\*\s*X(?:\s*([+-])\s*([+-]?%s))?" % (_NUM, _NUM), eq)
+    if m:
+        scale = float(m.group(1))
+        offset = float(m.group(3)) * (-1.0 if m.group(2) == "-" else 1.0) if m.group(2) else 0.0
+        return scale, offset
+    raise ValueError("Unsupported equation: %r" % eq)
+
+
 class Axis:
     def __init__(self, block, base):
         self.at = int(re.search(r'mmedaddress="(0x[0-9A-Fa-f]+)"', block).group(1), 16) - base
-        flags = int(re.search(r'mmedtypeflags="(0x[0-9A-Fa-f]+)"', block).group(1), 16)
-        assert flags & 0x02, "LSB first expected"
+        flags_m = re.search(r'mmedtypeflags="(0x[0-9A-Fa-f]+)"', block)
+        flags = int(flags_m.group(1), 16) if flags_m else 0x02
         self.signed = bool(flags & 0x01)
-        assert re.search(r'mmedelementsizebits="16"', block)
-        equation = html.unescape(re.search(r'equation="(.*?)"', block).group(1))
-        self.factor = float(re.fullmatch(r"\s*(?:X\s*\*\s*([0-9.]+)(?:-0\.0)?|([0-9.]+)\s*\*\s*X)\s*", equation)
-                            .group(1) or re.search(r"([0-9.]+)\s*\*\s*X", equation).group(1))
+        bits_m = re.search(r'mmedelementsizebits="(\d+)"', block)
+        self.bits = int(bits_m.group(1)) if bits_m else 16
+        assert self.bits in (8, 16), "8- or 16-bit expected, got %d" % self.bits
+        if self.bits == 16:
+            assert flags & 0x02, "LSB first expected for 16-bit"
+        eq_m = re.search(r'equation="(.*?)"', block)
+        self.factor, self.offset = parse_linear_equation(eq_m.group(1)) if eq_m else (1.0, 0.0)
+        units_m = re.search(r"<units>(.*?)</units>", block)
+        self.units = html.unescape(units_m.group(1)).strip() if units_m else ""
+        rows_m = re.search(r'mmedrowcount="(\d+)"', block)
+        cols_m = re.search(r'mmedcolcount="(\d+)"', block)
+        ic_m = re.search(r"<indexcount>(\d+)</indexcount>", block)
+        self.rows = int(rows_m.group(1)) if rows_m else None
+        self.cols = int(cols_m.group(1)) if cols_m else None
+        self.index_count = int(ic_m.group(1)) if ic_m else None
 
     def words(self, image, count):
-        return list(struct.unpack_from("<%d%s" % (count, "h" if self.signed else "H"), image, self.at))
+        fmt = ("b" if self.signed else "B") if self.bits == 8 else ("h" if self.signed else "H")
+        return list(struct.unpack_from("<%d%s" % (count, fmt), image, self.at))
+
+    def values(self, image, count):
+        return [w * self.factor + self.offset for w in self.words(image, count)]
+
+
+class XdfDocument:
+    def __init__(self, path):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        offset = re.search(r'<BASEOFFSET offset="(\d+)" subtract="(\d)"', text)
+        self.base = int(offset.group(1)) if offset else 0
+        self.tables = re.findall(r"<XDFTABLE .*?</XDFTABLE>", text, re.S)
+        self.constants = re.findall(r"<XDFCONSTANT .*?</XDFCONSTANT>", text, re.S)
+
+    @staticmethod
+    def _axis_blocks(table):
+        return {m.group(1): m.group(0) for m in re.finditer(r'<XDFAXIS id="(\w)".*?</XDFAXIS>', table, re.S)}
+
+    @staticmethod
+    def _title(block):
+        return html.unescape(re.search(r"<title>(.*?)</title>", block, re.S).group(1)).strip()
+
+    @staticmethod
+    def _desc(block):
+        m = re.search(r"<description>(.*?)</description>", block, re.S)
+        return html.unescape(m.group(1)).strip() if m else ""
+
+    def _parse_table(self, block):
+        blocks = self._axis_blocks(block)
+        result = {"z": Axis(blocks["z"], self.base), "title": self._title(block), "desc": self._desc(block)}
+        for axis in "xy":
+            if axis not in blocks:
+                result[axis] = None
+                continue
+            ab = blocks[axis]
+            ic_m = re.search(r"<indexcount>(\d+)</indexcount>", ab)
+            ic = int(ic_m.group(1)) if ic_m else None
+            link = re.search(r'linkobjid="(0x[0-9A-Fa-f]+)"', ab)
+            if link:
+                target = [t for t in self.tables if 'uniqueid="%s"' % link.group(1) in t]
+                assert len(target) == 1
+                parsed = Axis(self._axis_blocks(target[0])["z"], self.base)
+                parsed.index_count = ic or parsed.index_count or parsed.cols or parsed.rows
+                result[axis] = parsed
+            elif re.search(r'mmedaddress="', ab):
+                parsed = Axis(ab, self.base)
+                parsed.index_count = ic or parsed.index_count
+                result[axis] = parsed
+            else:
+                result[axis] = None
+        return result
+
+    def table_by_title(self, title):
+        wanted = [t for t in self.tables if self._title(t) == title]
+        assert len(wanted) == 1, (title, len(wanted))
+        return self._parse_table(wanted[0])
+
+    def tables_by_symbol_prefix(self, symbol):
+        pat = re.compile(r"^\s*%s\b" % re.escape(symbol), re.I)
+        out = []
+        for t in self.tables:
+            title, desc = self._title(t), self._desc(t)
+            if pat.match(title) or pat.match(desc):
+                out.append(self._parse_table(t))
+        return out
+
+    def find_symbol_table(self, symbol, dim):
+        sym = symbol.upper()
+        for t in self.tables:
+            title = self._title(t).upper()
+            desc = self._desc(t)
+            first_word = desc.split()[0].upper() if desc else ""
+            if not (title == sym or title.startswith(sym + "_") or title.startswith(sym + " ")
+                    or title.startswith("[%s]" % sym) or first_word == sym):
+                continue
+            parsed = self._parse_table(t)
+            z = parsed["z"]
+            if dim == 2 and parsed["x"] is not None and parsed["y"] is not None:
+                if (z.rows or 1) > 1 and (z.cols or 1) > 1:
+                    return parsed
+            elif dim == 1:
+                if (parsed["x"] is not None and (parsed["x"].index_count or 0) >= 2) or (
+                    parsed["y"] is not None and (parsed["y"].index_count or 0) >= 2
+                ):
+                    return parsed
+        return None
+
+    def find_constant(self, symbol):
+        pat = re.compile(r"^\s*%s\b" % re.escape(symbol), re.I)
+        for c in self.constants:
+            if pat.match(self._title(c)) or pat.match(self._desc(c)):
+                return Axis(c, self.base)
+        return None
 
 
 def xdf_table(path, title):
     """z, x and y of the table called [title], following the XDF's axis links."""
-    text = path.read_text(encoding="utf-8", errors="replace")
-    offset = re.search(r'<BASEOFFSET offset="(\d+)" subtract="(\d)"', text)
-    base = int(offset.group(1)) if offset else 0
-    tables = re.findall(r"<XDFTABLE .*?</XDFTABLE>", text, re.S)
+    return XdfDocument(path).table_by_title(title)
 
-    def axis_blocks(table):
-        return {m.group(1): m.group(0) for m in re.finditer(r'<XDFAXIS id="(\w)".*?</XDFAXIS>', table, re.S)}
 
-    wanted = [t for t in tables if html.unescape(re.search(r"<title>(.*?)</title>", t, re.S).group(1)) == title]
-    assert len(wanted) == 1, (title, len(wanted))
-    blocks = axis_blocks(wanted[0])
-    result = {"z": Axis(blocks["z"], base)}
-    for axis in "xy":
-        link = re.search(r'linkobjid="(0x[0-9A-Fa-f]+)"', blocks[axis])
-        if link:
-            target = [t for t in tables if 'uniqueid="%s"' % link.group(1) in t]
-            assert len(target) == 1
-            result[axis] = Axis(axis_blocks(target[0])["z"], base)
-        else:
-            result[axis] = Axis(blocks[axis], base)
-        result[axis + "n"] = None
-    return result
+def _float_or_nan(fields, idx):
+    if idx < 0 or idx >= len(fields):
+        return float("nan")
+    try:
+        return float(fields[idx])
+    except ValueError:
+        return float("nan")
+
+
+def _col_idx(header, *tokens):
+    for i, cell in enumerate(header):
+        low = cell.strip().lower()
+        for tok in tokens:
+            t = tok.lower()
+            if low == t or ("(%s)" % t) in low:
+                return i
+    return -1
 
 
 def me7_samples(path):
     lines = path.read_text(encoding="latin-1").split("\n")
     start = next(i for i, line in enumerate(lines) if line.lstrip().startswith("TimeStamp"))
     header = [h.strip() for h in lines[start].split(",")]
-    columns = [header.index(n) for n in ("wdkba", "nmot", "pvdks_w", "pus_w", "ldtvm")]
+    c_wdk = _col_idx(header, "wdkba")
+    c_rpm = _col_idx(header, "nmot")
+    c_pvd = _col_idx(header, "pvdks_w")
+    c_pus = _col_idx(header, "pus_w")
+    c_duty = _col_idx(header, "ldtvm")
+    c_req = _col_idx(header, "plsol_w", "plsol")
+    c_plsolr = _col_idx(header, "plsolr_w", "plsolr")
+    c_plgru = _col_idx(header, "plgru_w", "plgru")
+    c_tans = _col_idx(header, "tans")
+    c_tmot = _col_idx(header, "tmot")
+    c_ub = _col_idx(header, "ubsq", "wub", "ub")
+    c_ref = _col_idx(header, "ldimxr_w")
+    c_corr = _col_idx(header, "ldimxrk_w")
     for number, line in enumerate(lines[start + 1:], start + 2):
         fields = line.split(",")
         try:
-            yield (number,) + tuple(float(fields[c]) for c in columns)
+            wdkba = float(fields[c_wdk])
+            nmot = float(fields[c_rpm])
+            pvd = float(fields[c_pvd])
+            pus = float(fields[c_pus])
+            duty = float(fields[c_duty])
         except (ValueError, IndexError):
             continue
+        yield (
+            number, wdkba, nmot, pvd, pus, duty,
+            _float_or_nan(fields, c_req),
+            _float_or_nan(fields, c_plsolr),
+            _float_or_nan(fields, c_plgru),
+            _float_or_nan(fields, c_tans),
+            _float_or_nan(fields, c_tmot),
+            _float_or_nan(fields, c_ub),
+            _float_or_nan(fields, c_ref),
+            _float_or_nan(fields, c_corr),
+        )
 
 
 def med17_samples(path):
     with path.open(encoding="latin-1", newline="") as handle:
         records = list(csv.reader(handle))
     header = records[1]
-    columns = [next(i for i, h in enumerate(header) if "(%s)" % n in h)
-               for n in ("wdkba", "nmot_w", "pvdg1_w", "pu_w", "ldtvm_w")]
+    c_wdk = _col_idx(header, "wdkba")
+    c_rpm = _col_idx(header, "nmot_w", "nmot")
+    c_pvd = _col_idx(header, "pvdg1_w", "pvd_w")
+    c_pus = _col_idx(header, "pu_w", "pus_w")
+    c_duty = _col_idx(header, "ldtvm_w")
+    c_req = _col_idx(header, "pvds_w")
+    c_plsolr = _col_idx(header, "plsolr_w", "plsolr")
+    c_plgru = _col_idx(header, "plgru_w", "plgru")
+    c_tans = _col_idx(header, "tans")
+    c_tmot = _col_idx(header, "tmot")
+    c_ub = _col_idx(header, "ubsq", "wub", "ub")
+    c_ref = _col_idx(header, "ldimxr_w")
+    c_corr = _col_idx(header, "ldimxrk_w")
     for number, record in enumerate(records[2:], 3):
         try:
-            yield (number,) + tuple(float(record[c]) for c in columns)
+            wdkba = float(record[c_wdk])
+            nmot = float(record[c_rpm])
+            pvd = float(record[c_pvd])
+            pus = float(record[c_pus])
+            duty = float(record[c_duty])
         except (ValueError, IndexError):
             continue
+        yield (
+            number, wdkba, nmot, pvd, pus, duty,
+            _float_or_nan(record, c_req),
+            _float_or_nan(record, c_plsolr),
+            _float_or_nan(record, c_plgru),
+            _float_or_nan(record, c_tans),
+            _float_or_nan(record, c_tmot),
+            _float_or_nan(record, c_ub),
+            _float_or_nan(record, c_ref),
+            _float_or_nan(record, c_corr),
+        )
 
 
 def nearest(axis, value):
@@ -127,28 +310,99 @@ def word_of(value_in_words):
     return int(round(value_in_words))
 
 
-def lookup(xs, row, x):
-    """The ECU's linear lookup of one row, held at the ends."""
-    if x <= xs[0]:
-        return Fraction(row[0])
-    if x >= xs[-1]:
-        return Fraction(row[-1])
-    upper = next(i for i, b in enumerate(xs) if b > x)
-    lower = upper - 1
-    return row[lower] + (x - xs[lower]) / (xs[upper] - xs[lower]) * (row[upper] - row[lower])
+def lookup_1d(xs, ys, x):
+    lo_x, hi_x = min(xs[0], xs[-1]), max(xs[0], xs[-1])
+    xc = min(max(x, lo_x), hi_x)
+    idx = len(xs) - 2
+    for i in range(len(xs) - 1):
+        a, b = min(xs[i], xs[i + 1]), max(xs[i], xs[i + 1])
+        if a <= xc <= b:
+            idx = i
+            break
+    span = xs[idx + 1] - xs[idx]
+    f = 0.0 if span == 0.0 else (xc - xs[idx]) / span
+    return ys[idx] + f * (ys[idx + 1] - ys[idx])
+
+
+def lookup_2d(xs, ys, grid, x, y):
+    """Bilinear interpolation on grid[row][col] with X=xs (cols), Y=ys (rows), held at edges."""
+    def bracket(axis, v):
+        if v <= axis[0]:
+            return 0, 0, 0.0
+        if v >= axis[-1]:
+            last = len(axis) - 1
+            return last, last, 0.0
+        hi = next(i for i, b in enumerate(axis) if b >= v)
+        lo = hi - 1
+        span = axis[hi] - axis[lo]
+        return lo, hi, 0.0 if span == 0.0 else (v - axis[lo]) / span
+
+    x0, x1, fx = bracket(xs, x)
+    y0, y1, fy = bracket(ys, y)
+    v00, v01 = grid[y0][x0], grid[y0][x1]
+    v10, v11 = grid[y1][x0], grid[y1][x1]
+    v0 = v00 + fx * (v01 - v00)
+    v1 = v10 + fx * (v11 - v10)
+    return v0 + fy * (v1 - v0)
+
+
+def read_table_2d(table, image, orient_rpm_on_y=False):
+    z = table["z"]
+    rows, cols = z.rows, z.cols
+    xs = table["x"].values(image, cols)
+    ys = table["y"].values(image, rows)
+    flat = z.values(image, rows * cols)
+    grid = [flat[r * cols:(r + 1) * cols] for r in range(rows)]
+    if orient_rpm_on_y:
+        def is_rpm(axis_obj, vals):
+            u = axis_obj.units.lower()
+            if u in ("rpm", "1/min", "upm", "u/min"):
+                return True
+            if any(k in u for k in ("hpa", "mbar", "mv")) or u == "v":
+                return False
+            return 2500.0 <= max(vals) <= 10000.0 and min(vals) >= 400.0
+        if is_rpm(table["x"], xs) and not is_rpm(table["y"], ys):
+            grid = [[grid[r][c] for r in range(rows)] for c in range(cols)]
+            xs, ys = ys, xs
+    return xs, ys, grid
+
+
+def read_table_1d(table, image):
+    if table["x"] is not None and (table["x"].index_count or 0) >= 2:
+        n = table["x"].index_count
+        return table["x"].values(image, n), table["z"].values(image, n)
+    n = table["y"].index_count
+    return table["y"].values(image, n), table["z"].values(image, n)
+
+
+def med17_request_top_hpa(doc, image):
+    ceiling_axis = doc.find_constant("PVDSRXABS")
+    ceiling_abs = ceiling_axis.values(image, 1)[0] if ceiling_axis else None
+    max_abs = float("-inf")
+    for table in doc.tables_by_symbol_prefix("KFVNTUXS"):
+        xs, ys, grid = read_table_2d(table, image, orient_rpm_on_y=True)
+        for rpm_val in ys:
+            ratio = lookup_2d(xs, ys, grid, STD_BARO_HPA, rpm_val)
+            raw_abs = ratio * STD_BARO_HPA
+            capped = min(raw_abs, ceiling_abs) if (ceiling_abs is not None and ceiling_abs > STD_BARO_HPA) else raw_abs
+            if capped > max_abs:
+                max_abs = capped
+    if not math.isfinite(max_abs) or max_abs <= STD_BARO_HPA:
+        return None
+    return Fraction(math.ceil((max_abs - STD_BARO_HPA) / 100.0) * 100)
 
 
 def derive(pair, files):
     label, platform, xdf_name, bin_name, edits = pair[:5]
     x_scale = pair[5] if len(pair) > 5 else None
     image = files(bin_name).read_bytes()
-    xdf = files(xdf_name)
+    doc = XdfDocument(files(xdf_name))
     if platform == "ME7":
-        drl, imx = xdf_table(xdf, "KFLDRL"), xdf_table(xdf, "KFLDIMX")
+        drl, imx = doc.table_by_title("KFLDRL"), doc.table_by_title("KFLDIMX")
         logs, reader = ME7_LOGS, me7_samples
     else:
-        drl = xdf_table(xdf, "KF to linearize boost pressure = fTV")
-        imx = xdf_table(xdf, "LDR I controller limitation map")
+        drl = doc.table_by_title("KF to linearize boost pressure = fTV")
+        imx = doc.table_by_title("LDR I controller limitation map")
         logs, reader = MED17_LOGS, med17_samples
 
     rpm = [w * drl["y"].factor for w in drl["y"].words(image, 16)]
@@ -161,16 +415,104 @@ def derive(pair, files):
         # #173: the same words read through SPL08LDUW's equation, the other definition of 0x12B26
         imx["x"].factor = x_scale
 
+    # Resolve ECU integrator-limit correction maps directly from XDF + BIN.
+    kfldiopu_t = doc.find_symbol_table("KFLDIOPU", 2)
+    ldiata_t = doc.find_symbol_table("LDIATA", 1)
+    kfldiwl_t = doc.find_symbol_table("KFLDIWL", 2)
+    kfldibs_t = doc.find_symbol_table("KFLDIBS", 2)
+    cwldimx_c = doc.find_constant("CWLDIMX")
+    cwldimx_above_zero = (cwldimx_c.values(image, 1)[0] > 0.0) if cwldimx_c else False
+
+    kfldiopu = read_table_2d(kfldiopu_t, image, orient_rpm_on_y=True) if kfldiopu_t else None
+    ldiata = read_table_1d(ldiata_t, image) if ldiata_t else None
+    kfldiwl = read_table_2d(kfldiwl_t, image, orient_rpm_on_y=False) if kfldiwl_t else None
+    kfldibs = read_table_2d(kfldibs_t, image, orient_rpm_on_y=True) if kfldibs_t else None
+
+    kfldiopu_half = kfldiopu is not None and max(kfldiopu[0]) < 650.0
+    kfldiwl_warm = 0.0
+    kfldiwl_warm_thresh = WARM_COOLANT_MIN_C
+    if kfldiwl is not None:
+        wxs, wys, wgrid = kfldiwl
+        kfldiwl_warm = wgrid[wys.index(max(wys))][wxs.index(max(wxs))]
+        kfldiwl_warm_thresh = max(wys)
+    kfldiopu_standalone = False
+    if kfldiopu is not None and kfldiwl is None:
+        pxs, _, pgrid = kfldiopu
+        max_col = pxs.index(max(pxs))
+        kfldiopu_standalone = all(abs(row[max_col]) <= 0.5 for row in pgrid)
+    kfldibs_mv = kfldibs is not None and max(kfldibs[0]) > 100.0
+
+    # Stock KFLDIMX in physical hPa (since imx["x"].factor already reflects x_scale when set).
+    stock_imx_x = [w * imx["x"].factor for w in imx_x_words]
+    stock_imx_z = [[w * imx["z"].factor for w in row] for row in imx_words]
+
     cells = {}
+    ilimit_sums = [0.0] * 16
+    ilimit_counts = [0] * 16
     wot = 0
     for name in logs:
-        for number, wdkba, nmot, pressure, ambient, duty in reader(files(name)):
+        for (number, wdkba, nmot, pressure, ambient, duty,
+             req, plsolr, plgru, tans, tmot, ub, ldimxr, ldimxrk) in reader(files(name)):
             if wdkba < 80.0:
                 continue
             wot += 1
             if pressure - ambient > 0:
-                key = (nearest(rpm, nmot), nearest(tv, duty))
+                r_idx = nearest(rpm, nmot)
+                key = (r_idx, nearest(tv, duty))
                 cells.setdefault(key, []).append((pressure - ambient, "%s:%d" % (Path(name).name[:19], number)))
+
+                if math.isfinite(plsolr):
+                    rel_req = plsolr
+                elif cwldimx_above_zero:
+                    rel_req = (req - plgru) if (math.isfinite(req) and math.isfinite(plgru)) else float("nan")
+                else:
+                    rel_req = (req - ambient) if math.isfinite(req) else float("nan")
+
+                adapt = (ldimxrk - ldimxr) if (math.isfinite(ldimxr) and math.isfinite(ldimxrk)) else 0.0
+                if math.isfinite(ldimxr) and math.isfinite(rel_req):
+                    stat = ldimxr - lookup_2d(stock_imx_x, rpm, stock_imx_z, rel_req, nmot)
+                else:
+                    if kfldiopu is not None and kfldiwl is not None:
+                        if math.isfinite(tmot) and (tmot >= WARM_COOLANT_MIN_C or tmot >= kfldiwl_warm_thresh):
+                            p_baro = ambient * 0.5 if kfldiopu_half else ambient
+                            pu_term = lookup_2d(kfldiopu[0], kfldiopu[1], kfldiopu[2], p_baro, nmot) + kfldiwl_warm
+                        else:
+                            pu_term = 0.0
+                    elif kfldiopu is not None and kfldiopu_standalone:
+                        p_baro = ambient * 0.5 if kfldiopu_half else ambient
+                        pu_term = lookup_2d(kfldiopu[0], kfldiopu[1], kfldiopu[2], p_baro, nmot)
+                    else:
+                        pu_term = 0.0
+                    iat_term = lookup_1d(ldiata[0], ldiata[1], tans) if (ldiata is not None and math.isfinite(tans)) else 0.0
+                    if kfldibs is not None and math.isfinite(ub):
+                        v = ub * 1000.0 if (kfldibs_mv and ub < 100.0) else (ub / 1000.0 if (not kfldibs_mv and ub > 100.0) else ub)
+                        batt_term = lookup_2d(kfldibs[0], kfldibs[1], kfldibs[2], v, nmot)
+                    else:
+                        batt_term = 0.0
+                    stat = pu_term + iat_term + batt_term
+
+                ilimit_sums[r_idx] += stat + adapt
+                ilimit_counts[r_idx] += 1
+
+    measured_ilimit = [i for i in range(16) if ilimit_counts[i] > 0]
+    ilimit_means = [ilimit_sums[i] / ilimit_counts[i] if ilimit_counts[i] > 0 else float("nan") for i in range(16)]
+    ilimit_offsets = []
+    for i in range(16):
+        if ilimit_counts[i] > 0:
+            ilimit_offsets.append(ilimit_means[i])
+        else:
+            lo_r = max((m for m in measured_ilimit if m < i), default=None)
+            hi_r = min((m for m in measured_ilimit if m > i), default=None)
+            if lo_r is not None and hi_r is not None:
+                frac = (rpm[i] - rpm[lo_r]) / (rpm[hi_r] - rpm[lo_r])
+                ilimit_offsets.append(ilimit_means[lo_r] + frac * (ilimit_means[hi_r] - ilimit_means[lo_r]))
+            elif lo_r is not None:
+                ilimit_offsets.append(ilimit_means[lo_r])
+            elif hi_r is not None:
+                ilimit_offsets.append(ilimit_means[hi_r])
+            else:
+                ilimit_offsets.append(0.0)
+
     mean = {key: sum(v for v, _ in values) / len(values) for key, values in cells.items()}
 
     def rising(row, values):
@@ -193,28 +535,29 @@ def derive(pair, files):
     assert all(r not in computed and rising(r, edited) for r in edited_rows), "each edit makes its row rise"
     after = sorted(computed + edited_rows)
 
-    # KFLDIMX load axis: the computed rows' linearized boost, rounded out to 100 hPa and kept inside
-    # the BIN's own axis. A line runs from the row's 0 % boost to its last-duty boost. Where no row
-    # measured an end, the end is the screen's extrapolation, which no FR text fixes: the axis below
-    # holds only if the smallest line start stays under [line_start_below] hPa, and the test reads
-    # the Linear Boost table to check it. Every upper end is a measured cell or lies past the BIN's axis.
+    # KFLDIMX load axis: the computed rows' measured boost span, rounded out to 100 hPa, kept inside
+    # the BIN's own axis unless the file's boost request top extends higher. Boost outside each row's
+    # logged duty span is held (never extrapolated), so every row's line ends on measured cells.
     factor = Fraction(str(imx["x"].factor))
     native = (imx_x_words[0] * factor, imx_x_words[-1] * factor)
+    request_top = med17_request_top_hpa(doc, image) if platform == "MED17" else None
 
     def axis_for(rows, values):
-        starts = [Fraction(values[r, 0] / 1.0) for r in rows if (r, 0) in values]
-        ends = [Fraction(max(values[r, c] for rr, c in values if rr == r)) for r in rows]
-        if all((r, 0) in values for r in rows):
-            low = max(Fraction(math.floor(min(starts) / 100) * 100), native[0])
-            below = None
+        starts = [Fraction(values[r, min(c for rr, c in values if rr == r)]) for r in rows]
+        ends = [Fraction(values[r, max(c for rr, c in values if rr == r)]) for r in rows]
+        observed_min = Fraction(math.floor(min(starts) / 100) * 100)
+        observed_max = Fraction(math.ceil(max(ends) / 100) * 100)
+        low = max(observed_min, native[0])
+        if request_top is not None and request_top > native[1]:
+            high = request_top
         else:
-            low = native[0]
-            below = (math.floor(native[0] / 100) + 1) * 100
-        high = Fraction(math.ceil(max(ends) / 100) * 100)
-        assert high >= native[1] or all((r, 9) in values for r in rows), "an unmeasured end moves the axis"
-        high = min(high, native[1])
-        words = [word_of((low + (high - low) * i / 7) / factor) for i in range(8)]
-        return words, below
+            high = min(observed_max, native[1])
+            if request_top is not None:
+                high = max(high, min(request_top, native[1]))
+        low_stored = word_of(low / factor) * factor
+        high_stored = word_of(high / factor) * factor
+        words = [word_of((low_stored + (high_stored - low_stored) * i / 7) / factor) for i in range(8)]
+        return words, None
 
     axis_words, below = axis_for(after, edited)
     if computed:
@@ -242,15 +585,25 @@ def derive(pair, files):
 
     kept_imx = {r: [lookup_ieee(imx_words[r], x) for x in axis] for r in range(16) if r not in after}
 
-    # KFLDIMX cells of the computed rows whose line starts and ends on measured cells.
+    # KFLDIMX cells of every computed row over its logged duty span, held at the ends, less the row's
+    # mean ECU I-limit correction offset, clamped to 0..100 % and rounded to nearest 0.005 % word.
     literal_imx = []
     for r in after:
-        if (r, 0) in edited and (r, 9) in edited:
-            low, high = edited[r, 0], edited[r, 9]
-            for c, x in enumerate(axis):
-                if low < float(x) < high:
-                    duty = tv[-1] * (float(x) - low) / (high - low)
-                    literal_imx.append((r, c, int(round(duty / 0.005))))
+        cols = sorted(c for rr, c in edited if rr == r)
+        lo_c, hi_c = cols[0], cols[-1]
+        low_p, high_p = edited[r, lo_c], edited[r, hi_c]
+        lo_tv, hi_tv = tv[lo_c], tv[hi_c]
+        offset = ilimit_offsets[r]
+        for c, x in enumerate(axis):
+            fx = float(x)
+            if fx <= low_p:
+                raw_duty = lo_tv
+            elif fx >= high_p:
+                raw_duty = hi_tv
+            else:
+                raw_duty = lo_tv + (hi_tv - lo_tv) * (fx - low_p) / (high_p - low_p)
+            net_duty = min(max(raw_duty - offset, 0.0), 100.0)
+            literal_imx.append((r, c, word_of(net_duty / 0.005)))
 
     measured = []
     for r in data_rows:
