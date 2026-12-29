@@ -49,39 +49,47 @@ class Med17LambdaTargetResolver(
             state.platformPair.definition != CalibrationPlatform.STOCK &&
             state.platformPair.binary != CalibrationPlatform.STOCK
 
-        val (ds1Tables, ds1Warnings, ds1Missing, ds1CandidatesFound) =
-            if (switchesPermitted) resolveDs1Switches(state.tables) else Ds1Resolution.EMPTY
-
-        val mode: LambdaTargetMode
-        val resolvedTables: Map<LambdaTargetKey, LambdaTargetTable>
-        var missingCount: Int
-
-        if (switchesPermitted && ds1CandidatesFound) {
-            mode = LambdaTargetMode.MED17_DS1
-            resolvedTables = ds1Tables
-            warnings += ds1Warnings
-            missingCount = ds1Missing
-        } else {
-            mode = LambdaTargetMode.MED17_STOCK
-            val (stockTables, stockWarnings, stockMissing) = resolveStockStates(state.tables)
-            resolvedTables = stockTables
-            warnings += stockWarnings
-            missingCount = stockMissing
-        }
+        val targets = targetTables(state.tables, switchesPermitted)
+        warnings += targets.warnings
 
         val threshold = resolveThreshold(state.tables, warnings)
         val richCurve = resolveRichLimitCurve(state.tables)
         val richMap = resolveRichLimitMap(state.tables)
 
         return LambdaTargetFile(
-            mode = mode,
-            tables = resolvedTables,
+            mode = targets.mode,
+            tables = targets.tables,
             threshold = threshold,
             richLimitCurve = richCurve,
             richLimitMap = richMap,
             warnings = warnings.distinct(),
-            missingCount = missingCount,
+            missingCount = targets.missingCount,
         )
+    }
+
+    internal data class TargetTables(
+        val mode: LambdaTargetMode,
+        val tables: Map<LambdaTargetKey, LambdaTargetTable>,
+        val warnings: List<String>,
+        val missingCount: Int,
+    )
+
+    /**
+     * The lambda-target tables of [allTables], by DS1 switch and fuel where [switchesPermitted] and the definition has
+     * any, else by stock operating state. The Lambda Target page and Simulate both look them up here.
+     */
+    internal fun targetTables(
+        allTables: List<Pair<TableDefinition, Map3d>>,
+        switchesPermitted: Boolean,
+    ): TargetTables {
+        if (switchesPermitted) {
+            val ds1 = resolveDs1Switches(allTables)
+            if (ds1.candidatesFound) {
+                return TargetTables(LambdaTargetMode.MED17_DS1, ds1.tables, ds1.warnings, ds1.missingCount)
+            }
+        }
+        val stock = resolveStockStates(allTables)
+        return TargetTables(LambdaTargetMode.MED17_STOCK, stock.tables, stock.warnings, stock.missingCount)
     }
 
     private data class Ds1Resolution(
