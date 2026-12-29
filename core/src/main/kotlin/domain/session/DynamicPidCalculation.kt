@@ -1,10 +1,10 @@
 package domain.session
 
 import data.contract.Me7LogFileContract.Header
-import data.parser.bin.EquationEvaluator
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.math.storedAtOrBelow
 import domain.model.ldrpid.BoostTracking
 import domain.model.ldrpid.FixedDutyMeasurements
 import domain.model.me7.Hack5120Mode
@@ -203,21 +203,11 @@ private fun flooredPidGain(
     storedValue: (AxisDefinition, Double) -> Double,
 ): Map3d {
     val axis = entry.table.first.zAxis
-    val step = if (axis.isFloat) 0.0 else runCatching {
-        abs(
-            EquationEvaluator.evaluate(1.0, axis.equation, axis.varId) -
-                EquationEvaluator.evaluate(0.0, axis.equation, axis.varId)
-        )
-    }.getOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
     return Map3d(
         map.xAxis.clone(),
         map.yAxis.clone(),
         Array(map.zAxis.size) { r ->
-            Array(map.zAxis[r].size) { c ->
-                val v = map.zAxis[r][c]
-                val s = storedValue(axis, v)
-                if (step > 0.0 && s > v + step * 1e-6) storedValue(axis, v - step * 0.5) else s
-            }
+            Array(map.zAxis[r].size) { c -> storedAtOrBelow(axis, map.zAxis[r][c]) { storedValue(axis, it) } }
         }
     )
 }
