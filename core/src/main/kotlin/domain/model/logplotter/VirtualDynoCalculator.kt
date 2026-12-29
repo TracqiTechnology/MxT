@@ -47,9 +47,12 @@ object VirtualDynoCalculator {
         etRanges: List<EtRangeSpec> = EtRangeSpec.DEFAULTS,
     ): List<PlotterWotPull> {
         val rpmCh = table.canonical(CanonicalSignal.RPM) ?: return emptyList()
-        // Prefer actual throttle plate angle (wdkba); fall back to pedal only if throttle is absent.
-        val throttleCh = table.canonical(CanonicalSignal.THROTTLE_PCT)
-            ?: table.canonical(CanonicalSignal.PEDAL_PCT)
+        // Prefer actual throttle plate angle (wdkba); fall back to pedal only if throttle is absent. A simulated pull
+        // (no file) is a full-pedal pull from end to end, and its plate has no figure while the ECU holds boost back.
+        val pedal = table.canonical(CanonicalSignal.PEDAL_PCT)
+        val throttleCh = pedal?.takeIf { table.sourceFile == null }
+            ?: table.canonical(CanonicalSignal.THROTTLE_PCT)
+            ?: pedal
             ?: return emptyList()
         val gearCh = table.canonical(CanonicalSignal.GEAR)
         val n = table.rowCount

@@ -707,7 +707,7 @@ private fun PullRowItem(
         )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                text = "Pull ${pull.pullNumber} · ${ordinalGear(pull.gear)}",
+                text = "${pull.runSide ?: "Pull ${pull.pullNumber}"} · ${ordinalGear(pull.gear)}",
                 fontSize = 12.5.sp,
                 fontFamily = TqFonts.Mono,
                 fontWeight = FontWeight.SemiBold,

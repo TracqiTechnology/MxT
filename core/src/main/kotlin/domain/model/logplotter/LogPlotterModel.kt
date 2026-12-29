@@ -531,8 +531,17 @@ data class PlotterWotPull(
     val dyno: DynoCurveResult,
     val metrics: PullPerformanceMetrics,
 ) {
+    /** Which side of a simulated run this pull is, so that it cannot be taken for a logged one; null for a logged pull. */
+    val runSide: String?
+        get() = when (logId) {
+            PlotterRun.BASE_ID -> "Sim base"
+            PlotterRun.CANDIDATE_ID -> "Sim candidate"
+            else -> null
+        }
+
     val shortLabel: String
         get() {
+            runSide?.let { return "$it (G$gear)" }
             val revPart = revision?.let { "${revLabel(it)} · " } ?: ""
             val gearPart = if (gear > 0) "G$gear" else "G?"
             return "${revPart}P$pullNumber ($gearPart)"

@@ -142,6 +142,7 @@ class SimulatorAccuracyViewModelTest {
             assertEquals(comparison.baseResult.steps.size, run.base.rowCount)
             assertEquals(comparison.candidateResult.steps.size, run.candidate.rowCount)
             assertEquals(listOf(PlotterRun.BASE_ID, PlotterRun.CANDIDATE_ID), run.tables.map { it.id })
+            assertEquals(comparison.baseResult.conditions.gear.toDouble(), run.base.channel("gangi")?.values?.distinct()?.single())
             assertNotEquals(run.runId, vm.plotterRun()?.runId)
 
             // A run that fails leaves the comparison on screen, and that is still the one to open.

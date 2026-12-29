@@ -37,9 +37,12 @@ data class PlotterRun(
             val dynoSpectrum = LogKind.DS1_CSV in ecu.registry.EcuModules.forPlatform(platform).logs.acceptedLogKinds
             val channels = if (dynoSpectrum) result.toMed17LogMap().channels else result.toMe7LogMap(headers).channels
             val time = DoubleArray(result.steps.size) { result.steps[it].timeSec }
+            // What the scenario is: the pedal is down for the whole run, in one gear.
+            fun held(name: String, unit: String, value: Double) = LogChannel(name, name, unit, values = DoubleArray(time.size) { value })
+            val scenario = listOf(held("wped_w", "%", 100.0), held("gangi", "", result.conditions.gear.toDouble()))
             return UniversalLogLoader.assemble(
                 id, label, revision, sourceFile = null, kind = if (dynoSpectrum) LogKind.DS1_CSV else LogKind.ME7LOGGER_CSV,
-                timeSec = time, rawChannels = channels
+                timeSec = time, rawChannels = channels + scenario
             )
         }
 
