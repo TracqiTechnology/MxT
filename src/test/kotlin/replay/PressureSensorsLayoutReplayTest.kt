@@ -18,7 +18,9 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onNodeWithTag
@@ -165,6 +167,19 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
         waitForIdle()
         onNodeWithText("Manifold factor above 0", substring = true).assertExists()
         onNode(hasText("Write", substring = true) and hasClickAction()).assertIsNotEnabled()
+    }
+
+    /** At 0.078125 hPa and 0.001 V a count: -621 is stored as count -7949, which is -621.015625, and 4.8004 as 4800. */
+    @Test
+    fun theBandShowsWhatTheFileWillHold() = page { _, _, _ ->
+        onNodeWithTag("pressure-sensors-manifold-offset").performScrollTo().performTextReplacement("-621")
+        onNodeWithTag("pressure-sensors-manifold-upper").performScrollTo().performTextReplacement("4,8004")
+        waitForIdle()
+        val band = hasAnyAncestor(hasTestTag("pressure-sensors-write-band"))
+        onNode(hasText("-621.02") and band).assertExists()
+        onNode(hasText("4.8000") and band).assertExists()
+        // What was typed stays in the fields.
+        onNodeWithTag("pressure-sensors-manifold-offset").assertTextEquals("-621")
     }
 
     @Test
