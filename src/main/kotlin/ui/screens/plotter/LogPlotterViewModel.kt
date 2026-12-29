@@ -4,6 +4,7 @@ import data.logs.RevisionLogStore
 import data.logs.StoredLog
 import data.model.EcuPlatform
 import data.project.Car
+import data.project.dynoProfileInForce
 import data.project.revLabel
 import domain.model.logplotter.*
 import domain.model.optimizer.PullSegmenter.PullQuality
@@ -195,7 +196,7 @@ class LogPlotterViewModel(
                     userEditedPullSelection = false
                     val defaultCohorts = buildDefaultCohorts(availRevs)
                     val defaultProfile = session.settings.dynoProfile.value
-                        ?: VehicleDynoProfile.defaultFor(car.family, car.name)
+                        ?: car.dynoProfileInForce
                     applyAndRecomputeLocked(
                         car = car,
                         forceCancelLogs = true,

@@ -14,7 +14,7 @@ import data.profile.OptimizerConfig
 import data.profile.PrimaryFuelingConfig
 import data.project.Car
 import data.project.CarHardware
-import data.project.usableDynoProfile
+import data.project.dynoProfileInForce
 import data.project.withHardware
 import data.project.withoutCleared
 import domain.model.fueltrim.FuelTrimSettings
@@ -88,7 +88,7 @@ class StoreCarSettingsRepository(
     private val _hardware = MutableStateFlow(currentCar()?.setup?.hardware ?: CarHardware())
     override val hardware: StateFlow<CarHardware> = _hardware.asStateFlow()
 
-    private val _dynoProfile = MutableStateFlow(currentCar()?.setup?.usableDynoProfile)
+    private val _dynoProfile = MutableStateFlow(currentCar()?.dynoProfileInForce)
     override val dynoProfile: StateFlow<VehicleDynoProfile?> = _dynoProfile.asStateFlow()
 
     private val _mlhfmHousingByCurve = MutableStateFlow(currentCar()?.setup?.mlhfmHousingByCurve.orEmpty())
@@ -155,7 +155,7 @@ class StoreCarSettingsRepository(
         _primaryFuelingSettings.value = readPrimaryFueling(profile)
         _dualInjectionSettings.value = readDualInjection(profile)
         _optimizerSettings.value = readOptimizer(profile)
-        _dynoProfile.value = car?.setup?.usableDynoProfile
+        _dynoProfile.value = car?.dynoProfileInForce
         // Last: whoever hears of new hardware finds the settings above already carrying it.
         _mlhfmHousingByCurve.value = car?.setup?.mlhfmHousingByCurve.orEmpty()
         _hardware.value = car?.setup?.hardware ?: CarHardware()

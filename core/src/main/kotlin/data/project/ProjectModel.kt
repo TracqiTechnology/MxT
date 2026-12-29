@@ -229,6 +229,10 @@ data class CarSetup(
 /** The saved dyno profile, or null when there is none that can be used. */
 val CarSetup.usableDynoProfile: VehicleDynoProfile? get() = dynoProfile?.takeIf { it.usable }
 
+/** The dyno profile in force for the car: the saved one, else the preset its family and name pick. */
+val Car.dynoProfileInForce: VehicleDynoProfile
+    get() = setup.usableDynoProfile ?: VehicleDynoProfile.defaultFor(family, name)
+
 /** Keep [existing]'s three gasoline densities when applying a profile that must not overwrite them. */
 internal fun ConfigurationProfile.withGasolineDensitiesFrom(existing: ConfigurationProfile): ConfigurationProfile = copy(
     primaryFueling = primaryFueling.copy(

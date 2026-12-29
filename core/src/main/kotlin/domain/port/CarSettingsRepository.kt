@@ -150,7 +150,7 @@ interface CarSettingsRepository {
     /** Throws, changing nothing, when there is no car or the save fails. */
     fun recordMlhfmHousing(curveKey: String, diameterMm: Double)
 
-    /** The car's own Virtual Dyno settings; null while the preset applies. */
+    /** The Virtual Dyno settings in force for the car, saved or preset; null without a car. */
     val dynoProfile: StateFlow<VehicleDynoProfile?>
     /** Saves [profile] with the car. Throws, changing nothing, when it is not usable or cannot be saved. */
     fun saveDynoProfile(profile: VehicleDynoProfile)

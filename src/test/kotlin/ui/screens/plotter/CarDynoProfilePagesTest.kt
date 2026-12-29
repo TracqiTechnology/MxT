@@ -23,7 +23,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The Plotter and Simulate use the dyno settings saved with the car. */
@@ -75,6 +74,20 @@ class CarDynoProfilePagesTest {
             open += vm
             vm.bindCar(controller.cars.value.first { it.id == carId })
         }
+
+    private fun TestCarFixture.simulate(session: CarSession): SimulatorViewModel {
+        val simulate = SimulatorViewModel(session, cars = controller.cars).also { open += it }
+        val log = SimulationLogRef("log", "sha", 0, writeConstantAccelMe7Csv(File(dir, "pull.csv")), hack5120 = false)
+        simulate.onToolLogsChanged(
+            SimulatorToolLogsInput(
+                reloads = 1,
+                customised = false,
+                selectedLogs = listOf(log),
+                sameEcuLogsByRevision = mapOf(0 to listOf(log)),
+            )
+        )
+        return simulate
+    }
 
     private fun TestCarFixture.carJson(carId: String): String = File(store.carDir(carId), "car.json").readText()
 
@@ -168,18 +181,9 @@ class CarDynoProfilePagesTest {
         val app = app()
         val id = app.newCar()
         val session = app.session(id)
-        val simulate = SimulatorViewModel(session, cars = app.controller.cars).also { open += it }
-        val log = SimulationLogRef("log", "sha", 0, writeConstantAccelMe7Csv(File(dir, "pull.csv")), hack5120 = false)
-        simulate.onToolLogsChanged(
-            SimulatorToolLogsInput(
-                reloads = 1,
-                customised = false,
-                selectedLogs = listOf(log),
-                sameEcuLogsByRevision = mapOf(0 to listOf(log)),
-            )
-        )
+        val simulate = app.simulate(session)
         fun peakHp() = assertNotNull(simulate.uiState.value.comparison).baseResult.metrics.peakPowerHp
-        assertNull(requests.last().dynoProfile)
+        assertEquals(VehicleDynoProfile.B5_S4, requests.last().dynoProfile)
         val preset = peakHp()
 
         val vm = app.plotter(id, session)
@@ -187,5 +191,22 @@ class CarDynoProfilePagesTest {
 
         assertEquals(2200.0, requests.last().dynoProfile?.curbWeightKg)
         assertTrue(peakHp() > preset * 1.1, "a heavier car needs more power for the same log: ${peakHp()} vs $preset")
+    }
+
+    @Test
+    fun `Simulate runs a car with nothing saved on the Plotter's preset, and saving a display setting changes nothing`() {
+        val app = app()
+        val id = app.newCar("S6 test")
+        val session = app.session(id)
+        val simulate = app.simulate(session)
+        fun peakHp() = assertNotNull(simulate.uiState.value.comparison).baseResult.metrics.peakPowerHp
+        val vm = app.plotter(id, session)
+        assertEquals(VehicleDynoProfile.S6_C7_5, vm.profile)
+        assertEquals(vm.profile, requests.last().dynoProfile)
+        val before = peakHp()
+
+        vm.updateDynoProfile(vm.profile.copy(showCrankEstimate = true))
+
+        assertEquals(before, peakHp(), 1e-9)
     }
 }

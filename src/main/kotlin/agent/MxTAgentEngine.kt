@@ -3,7 +3,7 @@ package agent
 import agent.AgentJson.errorObj
 import agent.AgentJson.num
 import agent.AgentJson.okObj
-import data.project.usableDynoProfile
+import data.project.dynoProfileInForce
 import data.adapter.FileBinWriteGateway
 import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
@@ -155,8 +155,7 @@ class MxTAgentEngine(
      * to the car. Without a car it lasts for the session.
      */
     internal var dynoProfile: VehicleDynoProfile
-        get() = activeCar()?.let { it.setup.usableDynoProfile ?: VehicleDynoProfile.defaultFor(it.family, it.name) }
-            ?: sessionDynoProfile
+        get() = activeCar()?.dynoProfileInForce ?: sessionDynoProfile
         set(value) {
             val car = activeCar()
             if (car == null) sessionDynoProfile = value
