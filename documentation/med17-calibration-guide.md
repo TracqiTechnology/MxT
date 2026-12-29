@@ -64,7 +64,7 @@ Select MED17 in **New car** and load its definition. The file lists identify **S
 - With a DS1 definition and a DS1 binary, the pages use switch tables where they exist. A car can have switched ignition and native fuel trim.
 - When the definition and binary differ, the car bar shows the mismatch beside the definition. The native tables remain available. DS1 switch writes require a binary that supports those targets. Moving a shared axis on a DS1 binary also includes the switch tables from the car's DS1 definition where they share that axis.
 
-A new MED17 car without a profile starts with gasoline density of 0.7135 g/cc and a stoichiometric AFR of 14.7. The 2.5 TFSI engine and injector defaults apply when the BIN contains an ECU part number with three uppercase letters or digits followed by `907404`. Cars without that evidence use the generic engine defaults. Each revision keeps its definition. Existing projects use saved strategy values when the binary evidence is inconclusive.
+A new MED17 car without a profile starts with gasoline density of 0.7135 g/cc and a stoichiometric AFR of 14.7. The 2.5 TFSI engine and injector defaults apply when the BIN contains an ECU part number with three uppercase letters or digits followed by `907404`. Cars without that evidence use the generic engine defaults. Each revision keeps its definition. Existing projects use saved strategy values when the binary evidence is inconclusive. A car made with a profile of your own starts with the densities in that profile. An engine size or cylinder count that was not set on the car the profile was saved from is not in it: on a new car it stays blank, and on a car that has one it is left alone.
 
 ---
 

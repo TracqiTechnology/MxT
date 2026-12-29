@@ -879,10 +879,6 @@ class AppProjectController(
                 existingKfzwSwitch = current.setup.kfzwSwitchMaps,
             )
             val existingSettings = current.setup.settings
-            // ME7's default displacement and cylinder count are not an engine the profile brings.
-            val defaults = PrimaryFuelingConfig()
-            val bringsEngine = profile.primaryFueling.displacement != defaults.displacement ||
-                profile.primaryFueling.numCylinders != defaults.numCylinders
             val normalizedSettings = ProfileCatalog.normalizeSettingsFromProfile(profile, existingSettings).let { normalized ->
                 if (current.family != EcuPlatform.MED17 || existingSettings == null) return@let normalized
                 val dense = if (!recordProfileName || resolvedSource == Car.BUNDLED_PROFILE) {
@@ -890,18 +886,22 @@ class AppProjectController(
                 } else {
                     normalized
                 }
-                if (bringsEngine) dense else dense.copy(
-                    primaryFueling = dense.primaryFueling.copy(
-                        displacement = existingSettings.primaryFueling.displacement,
-                        numCylinders = existingSettings.primaryFueling.numCylinders,
+                val brought = dense.primaryFueling
+                val kept = existingSettings.primaryFueling
+                dense.copy(
+                    primaryFueling = brought.copy(
+                        displacement = if (profile.bringsDisplacement) brought.displacement else kept.displacement,
+                        numCylinders = if (profile.bringsCylinders) brought.numCylinders else kept.numCylinders,
                     ),
                 )
             }
-            val nextHardware = if (bringsEngine) {
-                current.setup.hardware.copy(displacementUnset = false, cylindersUnset = false)
-            } else {
-                current.setup.hardware
-            }
+            val hardware = current.setup.hardware
+            // On a MED17 car with nothing saved yet, the values the profile lacks are defaults.
+            val nothingSaved = current.family == EcuPlatform.MED17 && existingSettings == null
+            val nextHardware = hardware.copy(
+                displacementUnset = (nothingSaved || hardware.displacementUnset) && !profile.bringsDisplacement,
+                cylindersUnset = (nothingSaved || hardware.cylindersUnset) && !profile.bringsCylinders,
+            )
             val nextSetup = current.setup.copy(
                 maps = resolvedMaps.resolvedMaps,
                 kfzwSwitchMaps = resolvedMaps.resolvedKfzwSwitch,
