@@ -328,10 +328,10 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
         }
     }
 
-    // ── Attack 4: FuelingScreen (ME7 Injector Scaling / TVUB) stale result & NaN TVUB ──
+    // ── Attack 4: TVUB stale proposal and invalid dead time ──
 
     @Test
-    fun `FuelingScreen Injector Scaling clears stale results on invalid recalculation and rejects invalid pressure and NaN TVUB pairs`() {
+    fun `TVUB clears its stale proposal when the 14 V value becomes invalid`() {
         val bin = prepareMe7CarFiles("mxt-adv2-inj-car")
         val storeRoot = tempDir("mxt-adv2-inj-store")
         firstStart(storeRoot)
@@ -341,51 +341,23 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             addCustomer("Adv2Customer")
             createCar(chooser, bin, "Inj Scale S4")
             openStep(CalibrationStepId.INJECTORS)
-            waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodes(hasText("Injector Scaling")).fetchSemanticsNodes().isNotEmpty()
+            click("fueling-tab-tvub")
+            val input = onNodeWithTag("fueling-tvub-input")
+            val write = onNode(hasText("Write TVUB", substring = true) and hasClickAction())
+            input.performTextReplacement("0.85")
+            onNodeWithTag("tvub-calculated-cell-0-0").assertExists()
+            write.assertIsEnabled()
+
+            for (bad in listOf("abc", "NaN", "-1")) {
+                input.performTextReplacement(bad)
+                onNodeWithTag("tvub-calculated-cell-0-0").assertDoesNotExist()
+                onNodeWithText("Enter a non-negative dead time.").assertExists()
+                write.assertIsNotEnabled()
             }
-            onNodeWithText("Injector Scaling").performClick()
-            waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodes(hasText("Calculate")).fetchSemanticsNodes().isNotEmpty()
-            }
+            input.performTextReplacement("0.95")
+            onNodeWithTag("tvub-calculated-cell-0-0").assertExists()
+            write.assertIsEnabled()
 
-            // 1. Valid calculation produces KRKTE Scaling Result (~0.6345)
-            InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("349")
-            InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("550")
-            waitForIdle()
-            onNodeWithText("Calculate").performScrollTo().performClick()
-            waitForIdle()
-            assertTrue(
-                onAllNodes(hasText("KRKTE Scaling Result")).fetchSemanticsNodes().isNotEmpty(),
-                "Expected valid scaling result first"
-            )
-
-            // 2. Replace stock fuel pressure with non-numeric "abc" -> must fail AND clear stale result!
-            InjectionW7.run { field("Fuel Pressure (bar, gauge)", 0) }.performScrollTo().performTextReplacement("abc")
-            waitForIdle()
-            onNodeWithText("Calculate").performScrollTo().performClick()
-            waitForIdle()
-            assertTrue(
-                onAllNodes(hasText("KRKTE Scaling Result")).fetchSemanticsNodes().isEmpty(),
-                "Stale KRKTE Scaling Result must be cleared when recalculation fails on invalid pressure"
-            )
-
-            // 3. Restore valid pressure, enter NaN/negative TVUB pairs -> must reject without rendering NaN!
-            InjectionW7.run { field("Fuel Pressure (bar, gauge)", 0) }.performScrollTo().performTextReplacement("3.0")
-            InjectionW7.run { field("TVUB Voltage Table (optional)", 0) }.performScrollTo().performTextReplacement("14.0:NaN, -5.0:-1.0")
-            waitForIdle()
-            onNodeWithText("Calculate").performScrollTo().performClick()
-            waitForIdle()
-            assertTrue(
-                onAllNodes(hasText("TVUB (Dead Time Table)")).fetchSemanticsNodes().isEmpty(),
-                "Invalid TVUB pairs must not produce a TVUB table"
-            )
-            val texts = allTexts().joinToString("\n")
-            assertTrue(
-                texts.contains("TVUB dead time must be a finite non-negative number"),
-                "Expected clear TVUB validation error, got:\n$texts"
-            )
-            assertFalse(texts.contains("NaN"), "FuelingScreen displayed NaN:\n$texts")
         }
     }
 

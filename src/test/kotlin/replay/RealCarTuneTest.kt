@@ -338,7 +338,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.injectors() {
             val slot = listOf(CalibrationMapSlot.KRKTE_PFI, CalibrationMapSlot.KRKTE).firstOrNull { projectFixture!!.findMap(it) != null } ?: return
             tab("FUELING")
-            if (pair.platform == "Motronic") return injectorFactor()
+            if (pair.platform == "Motronic") return motronicInjector()
             if (med17) return med17Injectors()
             val table = table(slot)
             val before = bin()
@@ -364,7 +364,13 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitUntil("$name: KRKTE written", timeoutMillis = WAIT_MS) { krkteHasWritten() }
             val after = bin()
             assertEquals(result, table.z.values(after)[0][0], table.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${table.name} in the BIN against the screen's result")
-            proof.wrote("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %, fuel ${"%+.0f".format(Locale.ROOT, offset)} %", "KRKTE", table, before, after, direction = (table.z.values(after)[0][0] - held).sign.toInt())
+            val kvb = proof.xdf.tables.firstOrNull { it.name == "KVB" }
+            val kvbChanged = kvb?.takeIf { it.z.values(before) != it.z.values(after) }
+            if (kvb != null && sizeShown <= kvb.z.value(255.0)) {
+                assertEquals(sizeShown, kvb.z.values(after)[0][0], kvb.z.oneCount(after) * 1.01, "$name: KVB follows injector flow")
+            }
+            proof.wrote("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %, fuel ${"%+.0f".format(Locale.ROOT, offset)} %",
+                "KRKTE", table, before, after, direction = (table.z.values(after)[0][0] - held).sign.toInt(), shares = listOfNotNull(kvbChanged))
             awaitApp(slot)
         }
 
@@ -449,30 +455,28 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             showInjectorsView("port")
         }
 
-        /**
-         * Motronic has no open time per load but a factor around 1 (FGAT0), old flow over new. MxT calculates it on
-         * Injector Scaling and has no button that writes it, so this session can only check the factor.
-         */
-        private fun SkikoComposeUiTest.injectorFactor() {
-            assertTrue(allTexts().any { "FGAT0" in it }, "$name: the page for KRKTE must point to Injector Scaling")
-            click("fueling-tab-injector-scaling")
+        /** Motronic still shows the input and calculator, with its own constant read-only. */
+        private fun SkikoComposeUiTest.motronicInjector() {
             val before = bin()
             assertFgat0Shown(before)
-            val fitted = "%.0f".format(Locale.ROOT, 550 * (1 + tune.by(0.25)))
-            with(InjectionW7) { for ((index, flow) in listOf("550", fitted).withIndex()) field("Flow Rate (cc/min)", index).performScrollTo().performTextReplacement(flow) }
-            clickText("Calculate", startsWith = false)
-            val factor = allTexts().firstNotNullOfOrNull { Regex("\\w+_new = \\w+_old × ([\\d.]+)").matchEntire(it)?.groupValues?.get(1)?.toDouble() } ?: fail("$name: Injector Scaling shows no factor")
-            assertEquals(550 / fitted.toDouble(), factor, 5.1e-5, "$name: a $fitted cc injector for a 550 cc one")
+            val size = fieldBeside("Injector Size")
+            val oldSize = number(valueOf(size))
+            val oldResult = number(krkteResultString())
+            val fitted = "%.1f".format(Locale.ROOT, oldSize * (1 + tune.by(0.25)))
+            size.performScrollTo().performTextReplacement(fitted)
+            waitForIdle()
+            val newResult = number(krkteResultString())
+            assertEquals(oldResult * oldSize / fitted.toDouble(), newResult, 0.0002, "$name: the calculator follows injector size")
+            assertTrue(!isBandWriteEnabled("krkte-write-band"), "$name: FGAT0 stays read-only")
             assertContentEquals(before, bin(), "$name: nothing was written")
-            proof.saw("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %", "FGAT0 factor (not writable)", 1.0, factor)
+            proof.saw("Injector size", "FGAT0 read-only", oldSize, fitted.toDouble())
         }
 
-        /** Injector Scaling shows FGAT0 as [bytes] hold it, decoded here without the app. */
         private fun SkikoComposeUiTest.assertFgat0Shown(bytes: ByteArray) {
             val table = table(CalibrationMapSlot.KRKTE)
             assertEquals("FGAT0", table.name, "$name: Motronic's table in the KRKTE slot")
-            assertTrue(allTexts().any { it == "FGAT0" }, "$name: Injector Scaling must name FGAT0")
-            assertEquals(table.z.values(bytes)[0][0], assertNotNull(fgat0Shown(), "$name: Injector Scaling shows no FGAT0"), 5.1e-7, "$name: FGAT0 on screen against the BIN")
+            assertTrue(allTexts().any { it == "FGAT0" }, "$name: the primary view must name FGAT0")
+            assertEquals(table.z.values(bytes)[0][0], assertNotNull(fgat0Shown(), "$name: the primary view shows no FGAT0"), 5.1e-7, "$name: FGAT0 on screen against the BIN")
         }
 
         /** The BIN before and after the torque page's one write, and the load requests the page showed for it. */
@@ -811,28 +815,20 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             // The screen finds TVUB by its name in the definition.
             val table = proof.xdf.tables.firstOrNull { it.name == "TVUB" && proof.defines("TVUB") } ?: return
             tab("FUELING")
-            click("fueling-tab-injector-scaling")
+            click("fueling-tab-tvub")
             val before = bin()
-            val volts = (listOfNotNull(table.x, table.y).firstOrNull { it.values(before).flatten().size > 1 } ?: fail("$name: ${table.name} has no voltages")).values(before).flatten()
+            val volts = (listOfNotNull(table.x, table.y).firstOrNull { it.values(before).flatten().size > 1 }
+                ?: fail("$name: ${table.name} has no voltages")).values(before).flatten()
             val times = table.z.values(before)
+            proof.assertShows("TVUB on opening", table.z, before, cells("tvub-original"))
             val typed = times.map { row -> row.map { "%.3f".format(Locale.ROOT, it * (1 + tune.by(0.10))) } }
             assertEquals(volts.size, typed.flatten().size, "$name: ${table.name} has one time per voltage")
-            val fitted = "%.0f".format(Locale.ROOT, 550 * (1 + tune.by(0.25)))
-            with(InjectionW7) {
-                for ((label, index, value) in listOf(Triple("Flow Rate (cc/min)", 0, "550"), Triple("Flow Rate (cc/min)", 1, fitted),
-                    Triple("Dead Time @ 14V (ms)", 0, "0.80"), Triple("Dead Time @ 14V (ms)", 1, "%.2f".format(Locale.ROOT, 0.8 * (1 + tune.by(0.10))))))
-                    field(label, index).performScrollTo().performTextReplacement(value)
+            for ((r, row) in typed.withIndex()) for ((c, value) in row.withIndex()) {
+                typeCell("tvub-calculated", r, c, value)
             }
-            with(InjectionW7) { field("TVUB Voltage Table (optional)", 0) }.performScrollTo()
-                .performTextReplacement(volts.zip(typed.flatten()).joinToString(", ") { (v, t) -> "%.4f:%s".format(Locale.ROOT, v, t) })
-            clickText("Calculate", startsWith = false)
-            val factor = allTexts().firstNotNullOfOrNull { Regex("\\w+_new = \\w+_old × ([\\d.]+)").matchEntire(it)?.groupValues?.get(1)?.toDouble() } ?: fail("$name: Injector Scaling shows no factor")
-            assertEquals(550 / fitted.toDouble(), factor, 5.1e-5, "$name: a $fitted cc injector for a 550 cc one")
-            val listed = allTexts().firstNotNullOfOrNull { Regex("BIN table: (.*) \\(\\d+ voltage pts: (.*)\\)").matchEntire(it)?.groupValues?.drop(1) } ?: fail("$name: the page does not name the BIN's dead time table")
-            assertEquals(table.name to volts.map { "%.1fV".format(Locale.ROOT, it) }, listed[0].trim() to listed[1].split(", "), "$name: the BIN's voltages on screen")
-            press("fueling-write-tvub")
+            clickFuelingBandWrite("fueling-write-tvub")
             confirmWrite()
-            awaitWritten("fueling-tvub-write-status")
+            awaitWritten("fueling-write-tvub")
             proof.wrote("Dead times ${"%+.0f".format(Locale.ROOT, tune.by(10.0))} %", "TVUB", table, before, bin(), typed, tune.sign)
             awaitApp(table) { projectFixture!!.tables.firstOrNull { (def, _) -> def.tableName.trim() == table.title.trim() && def.zAxis.address == table.z.address }?.second }
         }
@@ -841,19 +837,23 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.shortestInjection() {
             if (pair.platform != "ME7" || !proof.defines("TEMIN")) return
             tab("FUELING")
-            click("fueling-tab-injector-scaling")
+            click("fueling-tab-temin")
             val names = listOf("TEMIN", "TEMINVA").filter { proof.defines(it) }
             val tables = names.map { n -> proof.xdf.tables.single { it.name == n } }
             val before = bin()
             val held = tables.map { it.z.values(before)[0][0] }
-            val line = allTexts().firstOrNull { "In BIN: TEMIN=" in it } ?: fail("$name: the TEMIN card does not say what the BIN holds")
-            for ((n, h) in names.zip(held)) assertEquals(h, number(line.substringAfter("$n=")), 5.1e-4, "$name: $n on screen against the BIN")
+            val input = onNodeWithTag("fueling-temin-input")
+            assertEquals(held[0], number(valueOf(input)), 5.1e-4, "$name: TEMIN on screen against the BIN")
             val typed = "%.3f".format(Locale.ROOT, held[0] * (1 - tune.by(0.10)))
-            onNodeWithTag("fueling-temin-input").performScrollTo().performTextReplacement(typed)
+            input.performScrollTo().performTextReplacement(typed)
             waitForIdle()
-            press("fueling-write-temin")
+            val beforeTexts = writeBandBefore("fueling-write-temin")
+            for ((ix, value) in beforeTexts.withIndex()) {
+                assertEquals(held[ix], number(value), 5.1e-4, "$name: ${names[ix]} on screen against the BIN")
+            }
+            clickFuelingBandWrite("fueling-write-temin")
             confirmWrite()
-            awaitWritten("fueling-temin-write-status")
+            awaitWritten("fueling-write-temin")
             val after = bin()
             proof.wrote("Shortest injection", "TEMIN", tables[0], before, after, listOf(listOf(typed)), -tune.sign, shares = tables.drop(1))
             for (t in tables) assertEquals(typed.toDouble(), t.z.values(after)[0][0], t.z.oneCount(after) * 1.01, "$name: ${t.name} is what was typed")
@@ -990,8 +990,12 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (pair.platform != "ME7" || !proof.defines("FKKVS")) return
             tab("FUELING")
             click("fueling-tab-fkkvs")
-            useLogs()
-            waitUntil("$name: FKKVS is calculated: ${if (exists("fkkvs-summary")) textUnder("fkkvs-summary") else ""}", timeoutMillis = LOGS_MS) { isBandWriteEnabled("fkkvs-write-band") && idle() }
+            if (!imported) importOnTool(chooser, logs)
+            imported = true
+            with(RevisionLogsInteractions) { keepOnly(*logs.map { it.name }.toTypedArray()) }
+            waitUntil("$name: FKKVS is calculated", timeoutMillis = LOGS_MS) {
+                exists("fkkvs-summary") && isBandWriteEnabled("fkkvs-write-band") && idle()
+            }
             val table = proof.xdf.tables.first { it.name == "FKKVS" }
             val before = bin()
             proof.assertShows("FKKVS on opening", table.z, before, cells("fkkvs-original"))
@@ -1502,7 +1506,6 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                         showInjectorsView("port")
                         assertBandBefore("med17-port-write-band", proof.slots("KRKATEPFI", "Gasoline").firstOrNull() ?: table(slot), finished)
                     } else if (pair.platform == "Motronic") {
-                        click("fueling-tab-injector-scaling")
                         assertFgat0Shown(finished)
                     } else {
                         assertEquals(table(slot).z.values(finished)[0][0], krkteBinNumber()!!, 5.1e-7, "$name: ${table(slot).name} after a restart")

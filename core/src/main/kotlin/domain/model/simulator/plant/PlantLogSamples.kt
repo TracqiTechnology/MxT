@@ -443,7 +443,8 @@ object PlantLogLoader {
 
                     val tps = held(0.50, "wdkba", "wped_w")
                     val baro = held(60.0, "pu_w", "pus_w").let { if (it.isFinite() && it > 500.0) it else 1013.0 }
-                    val iat = held(30.0, "tans", "tanslin").let { if (it.isFinite()) it else 25.0 }
+                    val tans = held(30.0, "tans", "tanslin")
+                    val iat = if (tans.isFinite()) tans else 25.0
                     val clt = held(30.0, "tmot", "tmotlin").let { if (it.isFinite()) it else 90.0 }
                     val rlsol = held(0.50, "rlsol_w", "rlmds_w")
                     val rl = held(0.50, "rl_w", "rl")
@@ -495,6 +496,7 @@ object PlantLogLoader {
                         maxKnockRetardDeg = retards.maxOrNull() ?: 0.0,
                         meanKnockRetardDeg = if (retards.isEmpty()) 0.0 else retards.average(),
                         knockLogged = knockCols.isNotEmpty(),
+                        iatLogged = tans.isFinite(),
                         gear = gear,
                         speedKmh = speed,
                         torqueNm = torque,

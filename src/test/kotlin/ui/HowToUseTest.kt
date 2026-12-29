@@ -65,7 +65,7 @@ class HowToUseTest {
             // ME7 (11 baseline tab anchors + VE Model + Signal Chain + Displacement)
             "documentation/me7-calibration-guide.md#ve-model",
             "documentation/me7-calibration-guide.md#displacement",
-            "documentation/me7-calibration-guide.md#fueling-krkte--injector-scaling",
+            "documentation/me7-calibration-guide.md#injectors",
             "documentation/me7-calibration-guide.md#closed-loop-mlhfm",
             "documentation/me7-calibration-guide.md#open-loop-mlhfm",
             "documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion",
@@ -94,7 +94,7 @@ class HowToUseTest {
             "documentation/med17-calibration-guide.md#ldrpid-feed-forward-pid",
             "documentation/med17-calibration-guide.md#optimizer-med17",
             // MED9 (8 unique baseline tab anchors covering 9 tabs + Optimizer)
-            "technical/med9/med9-tuning-workflow.md#fueling-krkate-and-injector-scaling",
+            "technical/med9/med9-tuning-workflow.md#injectors-krkate",
             "technical/med9/med9-tuning-workflow.md#closed-loop-and-open-loop-not-available",
             "technical/med9/med9-tuning-workflow.md#plsol-pressure-to-load",
             "technical/med9/med9-tuning-workflow.md#kfmiop-optimal-torque",

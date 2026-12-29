@@ -540,6 +540,17 @@ Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT 
 5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets. **Simulator inputs**
    counts what it read from each BIN, and **Show list** names each map or constant with its address, or the default used in
    its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs
+
+   The run takes from the car's logs:
+
+   | What | From the logs | Without them |
+   |------|---------------|--------------|
+   | Wastegate | The boost this revision's pulls held at each engine speed and duty; past the duties logged, a straight line carries on | A straight line over duty |
+   | Intake temperature | **IAT (°C)** is the start of the pull, and it climbs as in your logged pulls (four or more) | It stays at **IAT (°C)** |
+   | Knock | The retard your pulls expect at each point comes off the torque | No retard |
+
+   Exhaust temperature is estimated from load and speed. Injection time is modelled for port injection only, and
+   mixture adaptation is the trim your logs show
 6. Flash, log again, and work on the next link
 
 <img src="/documentation/images/med17/optimizer_med17.png" alt="MED17 Signal Chain" width="800">

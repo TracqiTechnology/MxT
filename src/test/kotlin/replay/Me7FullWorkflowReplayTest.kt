@@ -242,7 +242,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
                 openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                onNode(hasText("Write KRKTE to Rev. 1") and hasClickAction()).assertIsEnabled()
+                onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsEnabled()
                 val r1 = draftBin(store, carId, 1)
 
                 // ── STEP 1: Fueling (KRKTE) ───────────────────────────────
@@ -256,9 +256,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                     abs(shownKrkte.toDouble() - KRKTE_550_FR) <= KRKTE_550_FR * 0.0005,
                     "KRKTE $shownKrkte must match ME7 FR $KRKTE_550_FR"
                 )
-                onNodeWithText("Write KRKTE to Rev. 1").performClick()
+                onNodeWithText("Write 2 maps to Rev. 1").performClick()
                 waitForIdle()
-                onNodeWithText("Are you sure you want to write KRKTE to the binary?").assertExists()
+                onNodeWithText("Are you sure you want to write KRKTE · KVB to the binary?").assertExists()
                 val beforeKrkte = firstWriteCopy(store.carDir(carId)).readBytes()
                 assertContentEquals(stockBytes, beforeKrkte, "R1 starts as a copy of R0")
                 onNodeWithText("Yes").performClick()
@@ -269,7 +269,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assertTrue(bandHasText("krkte-write-band", "Written successfully"), "Step 1 KRKTE status")
                 val afterKrkte = r1.readBytes()
                 assertEquals(KRKTE_550_RAW, u16(afterKrkte, KRKTE_ADDR), "Step 1 KRKTE word 555 (0x022B)")
-                assertChangedOnly("Step 1 KRKTE", beforeKrkte, afterKrkte, KRKTE_ADDR..KRKTE_ADDR + 1)
+                // The M-box XDF puts KVB at 0x1A4D7 with 3.046875 cm³/min per count.
+                assertEquals(550.0, afterKrkte[0x1A4D7].toUByte().toInt() * 3.046875, 3.046875)
+                assertChangedOnly("Step 1 KRKTE and KVB", beforeKrkte, afterKrkte, KRKTE_ADDR..KRKTE_ADDR + 1, 0x1A4D7..0x1A4D7)
                 waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") == "0.061605" }
 
                 // ── STEP 2: WDKUGDN (ME7 FR DAMOS #192 calculation on stock BIN before non-cam logs enter R0) ──
@@ -609,10 +611,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             )
             // After restart the write still targets the next draft.
             openStep(CalibrationStepId.INJECTORS)
-            val write = onNode(hasText("Write KRKTE to Rev. 2") and hasClickAction())
-            write.assertDoesNotExist()
+            onNode(hasText("Write KRKTE to Rev. 2") and hasClickAction()).assertIsEnabled()
             InjectionW7.run { fieldHolding("550.0") }.performScrollTo().performTextReplacement("600")
-            write.assertIsEnabled()
+            onNode(hasText("Write 2 maps to Rev. 2") and hasClickAction()).assertIsEnabled()
         }
     }
 
