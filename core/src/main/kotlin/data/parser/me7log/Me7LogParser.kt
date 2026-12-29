@@ -3,6 +3,7 @@ package data.parser.me7log
 import data.contract.Me7LogFileContract
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
+import domain.model.ldrpid.IlimitChannels
 import org.apache.commons.csv.CSVFormat
 import java.io.File
 import java.io.FileReader
@@ -98,7 +99,39 @@ class Me7LogParser(
     private var requestedPressureMaxIndex = -1
     private var setpointWordIndex = -1
     private var setpointByteIndex = -1
+    private var coolantIndex = -1
+    private var batteryVoltageIndex = -1
+    private var ilimitRefIndex = -1
+    private var ilimitCorrIndex = -1
+    private var ilimitIndex = -1
     private var ecuDefinitionName: String? = null
+
+    private val ilimitCoolant = mutableListOf<Double>()
+    private val ilimitBattery = mutableListOf<Double>()
+    private val ilimitRef = mutableListOf<Double>()
+    private val ilimitCorr = mutableListOf<Double>()
+    private val ilimitLimit = mutableListOf<Double>()
+
+    /** Row-aligned optional coolant, battery voltage, and I-limit channels from the last LDRPID/OPTIMIZER parse. */
+    val ilimitChannels: IlimitChannels
+        get() = if (ilimitCoolant.isEmpty() && ilimitBattery.isEmpty() &&
+            ilimitRef.isEmpty() && ilimitCorr.isEmpty() && ilimitLimit.isEmpty()
+        ) IlimitChannels.EMPTY
+        else IlimitChannels(
+            coolantC = ilimitCoolant.toList(),
+            batteryVoltage = ilimitBattery.toList(),
+            iLimitRef = ilimitRef.toList(),
+            iLimitCorr = ilimitCorr.toList(),
+            iLimit = ilimitLimit.toList(),
+        )
+
+    private fun clearIlimitChannels() {
+        ilimitCoolant.clear()
+        ilimitBattery.clear()
+        ilimitRef.clear()
+        ilimitCorr.clear()
+        ilimitLimit.clear()
+    }
 
     private val setpointSourceList = mutableListOf<SetpointSource>()
 
@@ -118,6 +151,7 @@ class Me7LogParser(
     fun parseLogFiles(logType: LogType, files: List<File>, callback: ProgressCallback): Map<Me7LogFileContract.Header, List<Double>> {
         val map = generateMap(logType)
         setpointSourceList.clear()
+        clearIlimitChannels()
         val numFiles = files.size
         var count = 0
 
@@ -132,6 +166,7 @@ class Me7LogParser(
     fun parseLogFile(logType: LogType, file: File): Map<Me7LogFileContract.Header, List<Double>> {
         val map = generateMap(logType)
         setpointSourceList.clear()
+        clearIlimitChannels()
         parse(file, logType, map)
         return map
     }
@@ -195,6 +230,13 @@ class Me7LogParser(
                             col(Me7LogFileContract.Header.REQUESTED_PRESSURE_MAX_HEADER) == trimmed -> requestedPressureMaxIndex = i
                             Me7LogFileContract.SETPOINT_WORD_LABEL == trimmed -> setpointWordIndex = i
                             Me7LogFileContract.SETPOINT_BYTE_LABEL == trimmed -> setpointByteIndex = i
+                            Me7LogFileContract.ENGINE_TEMPERATURE_LABEL == trimmed || trimmed == "tmotlin" -> if (coolantIndex == -1) coolantIndex = i
+                            Me7LogFileContract.BATTERY_VOLTAGE_LABEL == trimmed ||
+                                Me7LogFileContract.BATTERY_VOLTAGE_ALT_LABEL == trimmed ||
+                                trimmed == "ub" || trimmed == "ubatt" -> if (batteryVoltageIndex == -1) batteryVoltageIndex = i
+                            Me7LogFileContract.ILIMIT_REF_LABEL == trimmed -> ilimitRefIndex = i
+                            Me7LogFileContract.ILIMIT_CORR_LABEL == trimmed -> ilimitCorrIndex = i
+                            Me7LogFileContract.ILIMIT_LABEL == trimmed -> ilimitIndex = i
                         }
                     }
 
@@ -315,6 +357,11 @@ class Me7LogParser(
                                     map[Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER]!!.add(wgdc)
                                     map[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!.add(absBoost)
                                     map[Me7LogFileContract.Header.SELECTED_GEAR_HEADER]!!.add(gear)
+                                    ilimitCoolant.add(optional(coolantIndex))
+                                    ilimitBattery.add(optional(batteryVoltageIndex))
+                                    ilimitRef.add(optional(ilimitRefIndex))
+                                    ilimitCorr.add(optional(ilimitCorrIndex))
+                                    ilimitLimit.add(optional(ilimitIndex))
                                 }
                                 LogType.KFVPDKSD -> {
                                     // Parse all values first to ensure atomicity
@@ -416,6 +463,14 @@ class Me7LogParser(
                                     if (mafV != null) {
                                         map[Me7LogFileContract.Header.MAF_VOLTAGE_HEADER]!!.add(mafV)
                                     }
+                                    fun optionalOpt(index: Int) = if (index != -1 && index < record.size())
+                                        parseLogDouble(record.get(index), currentDelimiter) ?: Double.NaN
+                                    else Double.NaN
+                                    ilimitCoolant.add(optionalOpt(coolantIndex))
+                                    ilimitBattery.add(optionalOpt(batteryVoltageIndex))
+                                    ilimitRef.add(optionalOpt(ilimitRefIndex))
+                                    ilimitCorr.add(optionalOpt(ilimitCorrIndex))
+                                    ilimitLimit.add(optionalOpt(ilimitIndex))
                                 }
                             }
                         } catch (_: NumberFormatException) {
@@ -495,6 +550,11 @@ class Me7LogParser(
         requestedPressureMaxIndex = -1
         setpointWordIndex = -1
         setpointByteIndex = -1
+        coolantIndex = -1
+        batteryVoltageIndex = -1
+        ilimitRefIndex = -1
+        ilimitCorrIndex = -1
+        ilimitIndex = -1
         ecuDefinitionName = null
     }
 

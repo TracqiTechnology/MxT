@@ -5,6 +5,7 @@ import data.contract.Med17LogFileContract.Header as H
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
 import domain.model.fueltrim.FuelTrimAnalyzer
+import domain.model.ldrpid.IlimitChannels
 import domain.model.med17.rows.Med17RowChannels
 import org.apache.commons.csv.CSVFormat
 import org.apache.commons.csv.CSVRecord
@@ -116,6 +117,35 @@ class Med17LogParser(
 
     // Column indices resolved from header line
     private var columnIndices = mutableMapOf<Med17LogFileContract.Header, Int>()
+    private var ilimitRefIndex: Int = -1
+    private var ilimitCorrIndex: Int = -1
+    private var ilimitIndex: Int = -1
+    private val ilimitCoolant = mutableListOf<Double>()
+    private val ilimitBattery = mutableListOf<Double>()
+    private val ilimitRef = mutableListOf<Double>()
+    private val ilimitCorr = mutableListOf<Double>()
+    private val ilimitLimit = mutableListOf<Double>()
+
+    /** Row-aligned optional coolant, battery voltage, and I-limit channels from the last LDRPID/OPTIMIZER parse. */
+    val ilimitChannels: IlimitChannels
+        get() = if (ilimitCoolant.isEmpty() && ilimitBattery.isEmpty() &&
+            ilimitRef.isEmpty() && ilimitCorr.isEmpty() && ilimitLimit.isEmpty()
+        ) IlimitChannels.EMPTY
+        else IlimitChannels(
+            coolantC = ilimitCoolant.toList(),
+            batteryVoltage = ilimitBattery.toList(),
+            iLimitRef = ilimitRef.toList(),
+            iLimitCorr = ilimitCorr.toList(),
+            iLimit = ilimitLimit.toList(),
+        )
+
+    private fun clearIlimitChannels() {
+        ilimitCoolant.clear()
+        ilimitBattery.clear()
+        ilimitRef.clear()
+        ilimitCorr.clear()
+        ilimitLimit.clear()
+    }
 
     // The channels the OPTIMIZER rows of the last parse took their actual boost from.
     private val optimizerBoostHeaders = mutableSetOf<Med17LogFileContract.Header>()
@@ -149,6 +179,7 @@ class Med17LogParser(
         callback: ProgressCallback
     ): Map<Med17LogFileContract.Header, List<Double>> {
         optimizerBoostHeaders.clear()
+        clearIlimitChannels()
         if (files.size > 1 && (logType == LogType.FUEL_TRIM || logType == LogType.PFI_SPLIT)) {
             val perFile = mutableListOf<Map<H, List<Double>>>()
             val numFiles = files.size
@@ -227,6 +258,7 @@ class Med17LogParser(
         file: File
     ): Map<Med17LogFileContract.Header, List<Double>> {
         optimizerBoostHeaders.clear()
+        clearIlimitChannels()
         val map = generateMap(logType)
         parse(file, logType, map)
         return map
@@ -278,6 +310,9 @@ class Med17LogParser(
                     // Try to parse as header line
                     if (!headersFound) {
                         columnIndices.clear()
+                        ilimitRefIndex = -1
+                        ilimitCorrIndex = -1
+                        ilimitIndex = -1
                         for (i in 0 until record.size()) {
                             val raw = record.get(i).trim()
                                 .removePrefix("\uFEFF")
@@ -319,6 +354,23 @@ class Med17LogParser(
                             // The stock definitions name the 16-bit flap factor flb_w; some logs carry the byte flb.
                             if (H.FLAP_FACTOR_HEADER !in columnIndices && signalName == "flb") {
                                 columnIndices[H.FLAP_FACTOR_HEADER] = i
+                            }
+                            if (H.ENGINE_TEMPERATURE_HEADER !in columnIndices && signalName == "tmotlin") {
+                                columnIndices[H.ENGINE_TEMPERATURE_HEADER] = i
+                            }
+                            if (H.BATTERY_VOLTAGE_HEADER !in columnIndices &&
+                                (signalName == "wub" || signalName == "ub" || signalName == "ubatt")
+                            ) {
+                                columnIndices[H.BATTERY_VOLTAGE_HEADER] = i
+                            }
+                            if (ilimitRefIndex == -1 && (signalName == Med17LogFileContract.ILIMIT_REF_LABEL || raw == Med17LogFileContract.ILIMIT_REF_LABEL)) {
+                                ilimitRefIndex = i
+                            }
+                            if (ilimitCorrIndex == -1 && (signalName == Med17LogFileContract.ILIMIT_CORR_LABEL || raw == Med17LogFileContract.ILIMIT_CORR_LABEL)) {
+                                ilimitCorrIndex = i
+                            }
+                            if (ilimitIndex == -1 && (signalName == Med17LogFileContract.ILIMIT_LABEL || raw == Med17LogFileContract.ILIMIT_LABEL)) {
+                                ilimitIndex = i
                             }
 
                             // Special case: Time column is "Time(s)" / "Time" / "TIME" / "TimeStamp"
@@ -466,6 +518,20 @@ class Med17LogParser(
         // Boost Control corrects boost with tans and bins the feed-forward proposal on plsolr_w, where logged.
         map[H.INTAKE_TEMPERATURE_HEADER]!!.add(getOptionalDouble(record, H.INTAKE_TEMPERATURE_HEADER))
         map[H.RELATIVE_REQUESTED_PRESSURE_HEADER]!!.add(getOptionalDouble(record, H.RELATIVE_REQUESTED_PRESSURE_HEADER))
+        appendIlimitRow(record)
+    }
+
+    private fun appendIlimitRow(record: CSVRecord) {
+        ilimitCoolant.add(getOptionalDouble(record, H.ENGINE_TEMPERATURE_HEADER))
+        ilimitBattery.add(getOptionalDouble(record, H.BATTERY_VOLTAGE_HEADER))
+        ilimitRef.add(getOptionalDoubleAt(record, ilimitRefIndex))
+        ilimitCorr.add(getOptionalDoubleAt(record, ilimitCorrIndex))
+        ilimitLimit.add(getOptionalDoubleAt(record, ilimitIndex))
+    }
+
+    private fun getOptionalDoubleAt(record: CSVRecord, idx: Int): Double {
+        if (idx < 0 || idx >= record.size()) return Double.NaN
+        return parseLogDouble(record.get(idx).trim(), currentDelimiter) ?: Double.NaN
     }
 
     /** A blank cell leaves a row channel as it was; one that is not a finite number leaves it unknown. */
@@ -551,6 +617,9 @@ class Med17LogParser(
         for (header in ROW_MIX_HEADERS) {
             map[header]!!.add(getOptionalDouble(record, header))
         }
+        map[H.ENGINE_TEMPERATURE_HEADER]!!.add(getOptionalDouble(record, H.ENGINE_TEMPERATURE_HEADER))
+        map[H.BATTERY_VOLTAGE_HEADER]!!.add(getOptionalDouble(record, H.BATTERY_VOLTAGE_HEADER))
+        appendIlimitRow(record)
     }
 
     private fun parseFuelTrimRow(
@@ -958,6 +1027,8 @@ class Med17LogParser(
                 for (header in ROW_MIX_HEADERS) {
                     map[header] = mutableListOf()
                 }
+                map[H.ENGINE_TEMPERATURE_HEADER] = mutableListOf()
+                map[H.BATTERY_VOLTAGE_HEADER] = mutableListOf()
             }
             LogType.FUEL_TRIM -> {
                 map[H.TIME_STAMP_COLUMN_HEADER] = mutableListOf()

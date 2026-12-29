@@ -8,12 +8,14 @@ import data.parser.med17log.Med17LogAdapter as LegacyMed17LogAdapter
 import data.parser.med17log.Med17LogParser
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
+import domain.model.ldrpid.IlimitChannels
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.optimizer.LogSummary
 import domain.model.optimizer.OptimizerCalculator
 import ecu.api.EcuLogAdapter
 import ecu.api.EcuLogAdapter.LogConsumer
 import java.io.File
+import java.lang.ref.WeakReference
 
 /**
  * Log adapter for Bosch MED17 / Dyno Spectrum DS1 CSV logs and MxT Logger CSVs.
@@ -29,6 +31,32 @@ object Med17LogAdapter : EcuLogAdapter {
         LogConsumer.KFZW_KNOCK,
         LogConsumer.SIMULATOR
     )
+
+    private val recentOptimizerIlimit = ArrayDeque<Pair<WeakReference<Map<Med17LogFileContract.Header, List<Double>>>, IlimitChannels>>()
+
+    internal fun ilimitChannelsFor(rawMed17Values: Map<Med17LogFileContract.Header, List<Double>>?): IlimitChannels {
+        if (rawMed17Values == null) return IlimitChannels.EMPTY
+        synchronized(recentOptimizerIlimit) {
+            for ((ref, channels) in recentOptimizerIlimit) {
+                if (ref.get() === rawMed17Values) return channels
+            }
+        }
+        return IlimitChannels(
+            coolantC = rawMed17Values[Med17LogFileContract.Header.ENGINE_TEMPERATURE_HEADER].orEmpty(),
+            batteryVoltage = rawMed17Values[Med17LogFileContract.Header.BATTERY_VOLTAGE_HEADER].orEmpty(),
+        )
+    }
+
+    private fun rememberOptimizerIlimit(
+        rawMed17Values: Map<Med17LogFileContract.Header, List<Double>>,
+        channels: IlimitChannels,
+    ) {
+        synchronized(recentOptimizerIlimit) {
+            recentOptimizerIlimit.removeAll { it.first.get() == null }
+            if (recentOptimizerIlimit.size >= 8) recentOptimizerIlimit.removeFirst()
+            recentOptimizerIlimit.addLast(WeakReference(rawMed17Values) to channels)
+        }
+    }
 
     override val acceptedLogKinds: List<LogKind> = listOf(LogKind.DS1_CSV, LogKind.MXT_LOGGER_CSV)
 
@@ -70,6 +98,7 @@ object Med17LogAdapter : EcuLogAdapter {
                 )
                 diagnostics = med17Parser.lastDiagnostics
                 rawMed17Values = med17Values
+                rememberOptimizerIlimit(med17Values, med17Parser.ilimitChannels)
                 boostChannel = med17Parser.optimizerBoostChannel
                 if (skipped.isNotEmpty()) {
                     problem = "Skipped ${skipped.size} incomplete log(s): " +

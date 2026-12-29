@@ -56,6 +56,11 @@ object Med17LogFileContract {
     // Relative boost setpoint (hPa): the x axis quantity of KFLDIMX.
     const val RELATIVE_REQUESTED_PRESSURE_LABEL = "plsolr_w"
     const val INTAKE_TEMPERATURE_LABEL = "tans"
+    // Integrator-limit channels logged on MED17 (reference before adaptation, corrected reference, final limit).
+    // Fixed names, not profile columns (like ME7's SETPOINT_WORD_LABEL).
+    const val ILIMIT_REF_LABEL = "ldimxr_w"
+    const val ILIMIT_CORR_LABEL = "ldimxrk_w"
+    const val ILIMIT_LABEL = "ldimx_w"
     const val STFT_BANK1_LABEL = "fr_w_b1"
     const val STFT_BANK2_LABEL = "fr_w_b2"
 

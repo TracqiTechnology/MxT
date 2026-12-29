@@ -1,5 +1,9 @@
 package domain.session
 
+import data.contract.LogHeaderConfig
+import data.model.EcuPlatform
+import data.parser.me7log.Me7LogParser
+import data.parser.med17log.Med17LogParser
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
@@ -10,6 +14,7 @@ import domain.model.ldrpid.BoostTwin
 import domain.model.ldrpid.FixedDutyMeasurements
 import domain.model.ldrpid.FixedDutyRun
 import domain.model.ldrpid.FixedDutySweep
+import domain.model.ldrpid.IlimitChannels
 import domain.model.ldrpid.OverboostCut
 import domain.model.me7.Hack5120Mode
 import domain.model.range.RangeQuantity
@@ -177,3 +182,33 @@ fun calculateBoostSweepProducts(
 }
 
 private data class BaselinePressure(val rpm: Double, val overAmbient: Double, val ambient: Double)
+
+/**
+ * Reads row-aligned optional I-limit channels (`tmot`, `ubsq`/`wub`, `ldimxr_w`, `ldimxrk_w`, `ldimx_w`) for the
+ * same [files] and row selection as `parseLdrpidLogs`.
+ */
+fun readBoostIlimitChannels(
+    platform: EcuPlatform,
+    files: List<File>,
+    headers: LogHeaderConfig = LogHeaderConfig.DEFAULT,
+): IlimitChannels {
+    if (files.isEmpty()) return IlimitChannels.EMPTY
+    if (platform == EcuPlatform.MED17) {
+        val validFiles = files.filter { file ->
+            runCatching {
+                Med17LogParser(headers.med17).parseLogFile(Med17LogParser.LogType.LDRPID, file)
+            }.isSuccess
+        }
+        if (validFiles.isEmpty()) return IlimitChannels.EMPTY
+        val parser = Med17LogParser(headers.med17)
+        parser.parseLogFiles(Med17LogParser.LogType.LDRPID, validFiles) { _, _ -> }
+        return parser.ilimitChannels
+    }
+    var combined = IlimitChannels.EMPTY
+    for (file in files) {
+        val parser = Me7LogParser(headers.me7)
+        parser.parseLogFile(Me7LogParser.LogType.LDRPID, file)
+        combined += parser.ilimitChannels
+    }
+    return combined
+}
