@@ -123,32 +123,30 @@ By the groups and steps of the car's rail.
 ### Range (Stretch the Axes the Logs Run Past)
 
 A car that makes more than the file was built for runs off the end of its load or rpm axes. Past the last breakpoint
-the ECU holds the last column or row, and no calculator can correct what the axis does not reach. **Range** is the
-first step: it stretches those axes, and every map on them, before anything else is tuned.
+the ECU holds the last column or row. **Range** stretches the ignition and lambda-target load axes. The fuel-mass
+load and RPM axes are edited on **Fuel Trim**.
 
-The **Axes** table has a row for each axis MxT stretches: load for the fuel mass factor, ignition and lambda target
-maps, and rpm for the fuel mass factor maps. It shows the maps on the axis, the top in the file, the highest value in
-the logs and the new top. An axis the logs run past is ticked, with the next value the axis can store at or above the
-logged one. Type another top to change it. The highest logged load and rpm are taken from the pulls in the logs of
-every revision.
+The **Axes** table shows the maps on each axis, the top in the file, the highest logged load and the new top.
+An axis the logs run past is ticked and opens with the next storable value at or above the logged peak. Type
+another top to change it. Range takes the highest load from pulls across the car's revisions.
 
 **What happens to the breakpoints.** The number of breakpoints stays the same. The lower half stays where it was, the
 old top stays a breakpoint and the new top is the last one. MxT puts at least one breakpoint between the two tops and
 keeps old breakpoints in the other places. Of the ways to choose them, it proposes the one that changes the maps least
-at or below the old top: least added ignition advance, least change of a lambda target toward lean and least change of
-a fuel mass factor, each compared with a plain stretch of the upper half. Edit or paste the **Rescaled** row to use your
-own breakpoints.
+at or below the old top. It limits added ignition advance and movement toward leaner lambda targets, compared with
+a plain stretch of the upper half. Edit or paste the **Rescaled** row to use your own breakpoints.
 
 **What changes.** Every map on a moved axis is read off at the new breakpoints, linear between the old ones. So a map
 keeps its value at each new breakpoint up to the old top, but between the last kept breakpoint and the old top a value
 can change, because a breakpoint there may be gone. **Largest change** shows how much, per kind of map; check it before
-you write. Past the old top the last value is held until you tune it. Only maps the definition names are moved: a map
-on the same axis that no definition names keeps its old cells and reads them on the new breakpoints.
+you write. Past the old top the load axis follows each map's own slope. MxT includes the maps it finds in the car's
+definition library and any ignition copies it can identify in the file.
 
 **Writing.** The button names the number of axes and maps. The write moves every ticked axis and all of its maps into
 the draft in one step, or writes nothing. MxT refuses it when another table overlaps an axis, or when a map cannot be
-resampled or stored. After the write the other steps read the new axes. Fuel Trim's **Load axis ends at** note links
-here while its logs run past the fuel mass load axis.
+resampled or stored. After the write the other steps read the new axes.
+
+<img src="/documentation/images/med17/range_med17.png" alt="MED17 Range with ignition and lambda-target load rows" width="800">
 
 ---
 
@@ -263,52 +261,55 @@ another pressure is `× sqrt(reference / operating)`.
 
 ### Fuel Trim (rk_w Correction)
 
-ME7 relies on MAF linearization (MLHFM) to get air metering right — if the MAF drifts, you correct the linearization curve. MED17 doesn't work this way. The adaptive VE model (`fupsrls_w`) handles air metering internally, and when it drifts, the ECU compensates through short-term and long-term fuel trims (STFT/LTFT). Persistent trim offsets indicate that the base `rk_w` (relative fuel mass factor) map is wrong for the current hardware.
+Fuel Trim corrects Bosch's three direct homogeneous fuel-mass tables. On DAZA with DS1, **All map switches** also
+writes each of the 60 gasoline and ethanol copies, for 63 in total. Pick a set of switches to write six tables per
+switch. Fuel Trim and PFI Share use the same selection. A stock definition writes the three Bosch tables.
 
-The Fuel Trim tab is the MED17 equivalent of the ME7 Closed Loop MLHFM workflow. Instead of correcting a MAF linearization curve, it corrects the `rk_w` multiplicative fuel correction map.
+#### Load and RPM axes
 
-#### Algorithm
+The load row opens on a stretch when Max Load in the file or the highest logged load is past the last breakpoint.
+The RPM row follows the highest logged engine speed. Type over any breakpoint or use **Reset** to restore the
+proposal. To keep an axis, enter its current breakpoints. The proposal keeps the old top as a breakpoint and
+preserves the lower breakpoints. Past the old load top each map follows its own slope. Past the old RPM top it
+holds its last value. Dashed cells extend past the stored axis without a trim correction.
 
-The FuelTrimAnalyzer works as follows:
+You can write the axes before recording a log. Every map on a moved axis is resampled, including maps on switches
+outside the picked set and maps in other definitions attached to the car. When you have logs, Fuel Trim bins them on
+the proposed breakpoints and writes the new axes and corrections together.
 
-1. **Parse logs:** Load one or more DS1 CSV files containing fuel trim data
-2. **Bin samples:** Steady-state closed-loop samples' RPM (`nmot_w`) and load (`rl_w`) are mapped onto the `rk_w` grid using bilinear inverse-distance weights. The combined multiplicative trim (`STFT * LTFT - 1.0`) plus additive low-load trim (`rka_w` converted to equivalent `%` at each sample's load when logged) is accumulated per cell
-3. **Robust aggregation:** Cells meeting the minimum sample threshold (default 3 samples) use a Huber-weighted median estimator (default `outlierTolerancePercent = 5%`) that downweights transient spikes without arbitrarily capping genuine large steady-state hardware offsets
-4. **Apply:** The corrected `rk_w` value adds the learned percentage delta onto the base `rk_w` (or DS1 `rkw` trim) cell — positive correction adds fuel, negative removes it, with optional **Smooth Neighbors** blending for sparse adjacent cells
-5. **Flag warnings:** Cells where the trim correction exceeds +/-3% (and cells hitting binary encoding limits or unlogged neighbors) are flagged with diagnostic warnings and sample counts
+A cell that only moves with an axis may reach its storage limit. Fuel Trim holds it there and counts it in the
+write band. A corrected value that cannot be stored stops the write.
 
-Every written table is corrected from its own words in the base revision, not from the configured table's. The base is the revision the draft starts from. The logs must come from that revision or from one with the same fueling maps.
+<img src="/documentation/images/med17/fuel_trim_axes_no_logs.png" alt="Fuel Trim load and RPM breakpoint rows before recording a log" width="800">
 
-When the draft has another load or rpm axis than the base revision, with the same number of breakpoints, as after
-[Range](#range-stretch-the-axes-the-logs-run-past), Fuel Trim first reads each base table at the draft's breakpoints,
-with Range's resampling and rounding, and sorts the log samples into them. A cell the logs do not correct then holds
-what Range wrote. With another number of breakpoints MxT refuses the write.
+#### Logs and corrections
 
-#### What to Log (DS1)
+Record RPM, engine load and short- and long-term trims. The MxT Logger's percent trims and DS1's factor trims both
+work. Drive through the operating points you want to correct. MxT filters each row for operating conditions, then
+splits its evidence between neighbouring cells. The **Samples** view shows which cells had enough evidence and
+lets you adjust the filters.
 
-| Signal | Purpose |
-|--------|---------|
-| `nmot_w` | RPM axis for binning |
-| `rl_w` | Load axis for binning |
-| `fr_w` (or `frm_w`) | Short-term fuel trim |
-| `fra_w` | Long-term fuel trim |
+On DS1 the logged fuel blend weights each row between gasoline and ethanol. At 30% blend it counts as 0.7 gasoline
+and 0.3 ethanol. If the blend channel is missing, MxT uses the file's fuel blend curve and logged ethanol content.
+A row whose blend is unknown counts in full for both. On DAZA, logs from the picked switches are pooled for each
+fuel and that fuel's correction goes to the picked switches.
 
-MxT's log reader also takes, row by row, the map switch (`mapswitch`), the ethanol content (`ethanolpercent`) and the fuel, ignition and load blends (`blendfuel`, `blendignition`, `blendload`). A DS1 log samples them on some rows only, so each row takes the last value up to it; a cell that is not a number leaves the value unknown until the next one. No page weighs samples by the blends or by the stock file's factors yet. A time column logged in milliseconds under `Time(s)` is read in seconds.
+On DNWA with DS1, the fuel with the larger total weight corrects the three shared tables. The other fuel's average
+residual after the table correction scales its direct and port injector constants on the picked switches. This
+requires enough second-fuel evidence and a residual beyond the configured trim threshold. Injectors shows the
+active multiplier after the write.
 
-Log at a variety of RPM and load conditions — idle, cruise, part-throttle, light boost. The more operating points covered, the more complete the correction. Multiple log files can be loaded simultaneously.
+#### Write to the draft
 
-#### Usage
+Use **Proposed**, **In Rev. n**, **Change** and **Samples** to check the correction. Select a cell and use
+**Keep Rev. n** to hold its value from the base revision. Fuel Trim corrects each table from its own base values
+and carries them onto the new axes. The logs must come from the draft's parent revision or a revision with the same
+fueling maps.
 
-1. Select the `rk_w` map definition in **Setup** under Maps in the definition
-2. Open the **Fuel Trim** tab (shown on MED17 cars)
-3. The tab reads the DS1 logs of every revision since the last change to the fueling maps, and the logs bar names a revision that is left out; use **Import logs into Rev. 0…** or **Change logs** in the logs bar to choose them
-4. Look through the views. **Proposed** is the corrected map, **In Rev. n** is what the draft holds now, **Change** is the proposal against the base revision. **Samples** shows the sample count of each cell and whether it was corrected, stayed within the threshold (3% by default) or had too few samples
-5. Select a cell to see its old and new value and the reason. **Keep Rev. n** leaves that cell at the base value in every table that is written
-6. Set the filters with **Filter…** in the Samples view
-7. In the write band pick the map switch (its HO1 to HO3 gasoline and ethanol tables are written together; the picker starts on the switch the log ran on), or tick **All n tables**. A BIN without switch copies has no picker and all its `rk_w` tables are written
-8. Press **Write n tables to Rev. n**. The write goes into the draft at once, as one batch: if any table cannot take its values, nothing is written. Erased tables (0xFFFF) are skipped and named
+**View tables** lists the actual writes. Erased slots are skipped and named. **Write n tables to Rev. n** applies the
+batch to the draft. If any corrected value cannot be stored, the batch is refused.
 
-<img src="/documentation/images/med17/fuel_trim_med17.png" alt="Fuel Trim: corrections from DS1 logs on the rk_w grid, ready to write to the draft" width="800">
+<img src="/documentation/images/med17/fuel_trim_med17.png" alt="Fuel Trim with weighted corrections, editable axes and the View tables control" width="800">
 
 #### When to Use
 

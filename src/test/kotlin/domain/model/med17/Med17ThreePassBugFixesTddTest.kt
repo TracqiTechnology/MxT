@@ -1026,15 +1026,15 @@ class Med17ThreePassBugFixesTddTest {
                 "Switch 0 E5 LOG_DRIVEN PFI target must resolve to Gasoline 0, not Ethanol 0"
             )
 
-            // FuelTrimViewModel: positive trim across all 63 selected tables with 1 erased-flash 0xFFFF table skips that 1 uninitialized slot and writes 62,
-            // and when ONLY the erased-flash 0xFFFF slot is selected (0 initialized tables applied), emits a warning '⚠' banner instead of '✓'!
+            // A balanced fuel log exercises both banks, with one erased slot. The all-erased switch
+            // case is covered through the shared picker in FuelTrimAllSwitchesReplayTest.
             val posLog = File(tmp, "pos_trim_only.csv").apply {
                 val sb = StringBuilder()
                 sb.appendLine("DS1 firmware:1655,VAG MED17_1_62 8V0907404A")
-                sb.appendLine("TIME,nmot_w,rl_w,fr_w,fra_w,rk_w,rka_w,wdkba,B_sa,InjSys_facPrtnPfiTar,ti_l,ethanolpercent,mapswitch")
+                sb.appendLine("TIME,nmot_w,rl_w,fr_w,fra_w,rk_w,rka_w,wdkba,B_sa,InjSys_facPrtnPfiTar,ti_l,ethanolpercent,mapswitch,blendfuel")
                 var t = 0.0
-                repeat(25) {
-                    sb.appendLine(String.format(Locale.ROOT, "%.2f,2500,75.0,1.10,1.00,45.0,0.0,25.0,0,0.20,2.5,5.0,0", t))
+                repeat(200) {
+                    sb.appendLine(String.format(Locale.ROOT, "%.2f,2500,75.0,1.10,1.00,45.0,0.0,25.0,0,0.20,2.5,50.0,0,50.0", t))
                     t += 0.05
                 }
                 writeText(sb.toString())
@@ -1050,24 +1050,14 @@ class Med17ThreePassBugFixesTddTest {
                 writeTarget = fixture.binWriter.resolveWriteTarget(),
             )
             ftVm.loadFiles(listOf(posLog))
-            ftVm.setSelectActiveSwitchOnly(false)
+            ftVm.setAllMapSwitches(true)
+            ftVm.uiState.value.axisRows.forEach { ftVm.setAxisBreakpoints(it.key, it.key.original) }
             ftVm.executeBulkApply()
             val progress = ftVm.uiState.value.bulkApplyProgress.orEmpty()
             assertTrue(
                 progress.startsWith("✓ Applied corrections to 62 table(s)") &&
                     progress.contains("skipped 1 uninitialized 0xFFFF slot(s)"),
                 "FuelTrimViewModel must apply all 62 initialized tables and note the 1 skipped 0xFFFF slot, got: $progress"
-            )
-
-            // Select ONLY the 1 uninitialized 0xFFFF slot -> successCount == 0 -> must NOT emit '✓' success prefix!
-            ftVm.toggleQuickSelect(ftVm.uiState.value.selectedTables)
-            ftVm.toggleBulkTable(erasedRkw.tableName, true)
-            ftVm.executeBulkApply()
-            val zeroAppliedProgress = ftVm.uiState.value.bulkApplyProgress.orEmpty()
-            assertTrue(
-                zeroAppliedProgress.startsWith("⚠") &&
-                    zeroAppliedProgress.contains("skipped 1 uninitialized 0xFFFF slot(s)"),
-                "0 applied tables when all selected slots are 0xFFFF must emit '⚠' warning banner, got: $zeroAppliedProgress"
             )
         }
 

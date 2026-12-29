@@ -1,6 +1,11 @@
 package replay
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasClickAction
@@ -17,11 +22,19 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
+import di.rememberFuelTrimViewModel
 import domain.model.fueltrim.FuelTrimSettings
+import domain.model.fueltrim.RkwTableWithData
+import replay.ComposeInteractions.editCell
 import support.PrivateTestData
+import ui.components.MapCellRingedKey
+import ui.screens.fueltrim.FuelTrimScreen
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Inputs, the hand oracle and the screen steps of the Fuel Trim (MED17) real-app
@@ -179,11 +192,66 @@ object FuelTrimW3 {
 
     fun file(path: String): File = PrivateTestData.file(path)
 
+    /**
+     * The fixed-cell trim oracle predates blend and switch channels. Preserve the recorded trim and operating
+     * conditions in a temporary copy with those optional channels blank, to exercise unknown row provenance.
+     */
+    fun fixedGridLog(path: String): File = fixedGridLog(file(path))
+
+    fun fixedGridLog(source: File, keepSwitch: Boolean = false): File {
+        val lines = source.readLines(Charsets.ISO_8859_1)
+        val channels = if (keepSwitch) listOf("ethanolpercent", "blendfuel") else listOf("mapswitch", "ethanolpercent", "blendfuel")
+        val omitted = lines[1].split(',').mapIndexedNotNull { column, value ->
+            val header = value.trim()
+            column.takeIf { channels.any { header.equals(it, ignoreCase = true) || header.contains("($it)", ignoreCase = true) } }
+        }.toSet()
+        val destination = Files.createTempDirectory("mxt-fixed-trim-log").toFile().apply { deleteOnExit() }
+            .resolve(source.name).apply { deleteOnExit() }
+        destination.writeText((lines.take(2) + lines.drop(2).map { row ->
+            row.split(',').mapIndexed { index, value -> if (index in omitted) "" else value }.joinToString(",")
+        }).joinToString("\n", postfix = "\n"), Charsets.ISO_8859_1)
+        return destination
+    }
+
     /** The bundled MED17 profile (rk_w selection) with the screen's default analysis settings. */
     fun applyProfile() {
         val fixture = ReplayHarness.currentFixture()
         fixture.applyBundledProfile("/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json")
         fixture.settings.saveFuelTrimSettings(FuelTrimSettings())
+    }
+}
+
+/** Legacy fixed-grid oracles explicitly keep the axes on the file's own breakpoints. */
+@Composable
+fun FuelTrimOnFileAxesScreen() {
+    val vm = rememberFuelTrimViewModel()
+    val state by vm.uiState.collectAsState()
+    LaunchedEffect(state.axisRows, state.bulkApplyRunning) {
+        if (!state.bulkApplyRunning) state.axisRows
+            .filter { it.values != it.key.original }
+            .forEach { row -> vm.setAxisBreakpoints(row.key, row.key.original) }
+    }
+    FuelTrimScreen(viewModel = vm)
+}
+
+/** The full-app workflows use fixed-grid raw-word oracles. Keep the loaded file's axes in the editor. */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.keepFuelTrimFileAxes(tables: List<RkwTableWithData>) {
+    val loadRows = tables.map { it.map.xAxis.toList() }.distinct()
+    val rpmRows = tables.map { it.map.yAxis.toList() }.distinct()
+    for ((axis, rows) in listOf("load" to loadRows, "rpm" to rpmRows)) {
+        rows.forEachIndexed { index, values ->
+            val rowTag = if (index == 0) "fuel-trim-axis-$axis" else {
+                val rowIndex = if (axis == "load") index else loadRows.size + index
+                "fuel-trim-axis-$axis-$rowIndex"
+            }
+            waitUntil(timeoutMillis = 120_000) { onAllNodesWithTag("$rowTag-root").fetchSemanticsNodes().isNotEmpty() }
+            values.forEachIndexed { column, value ->
+                val cellTag = "$rowTag-cell-0-$column"
+                val cell = onNodeWithTag(cellTag)
+                if (cell.fetchSemanticsNode().config.getOrNull(MapCellRingedKey) == true) editCell(cellTag, value.toString())
+            }
+        }
     }
 }
 
@@ -198,7 +266,13 @@ fun ComposeUiTest.awaitTag(tag: String, timeoutMs: Long, done: (String) -> Boole
     try {
         waitUntil(timeoutMillis = timeoutMs) { textOfTag(tag)?.let(done) == true }
     } catch (e: Throwable) {
-        throw AssertionError("Timed out waiting on '$tag', which shows: ${textOfTag(tag)}", e)
+        val shown = textOfTag(tag)
+        val description = when (tag) {
+            "fuel-trim-base-refused", "fuel-trim-bulk-status", "fuel-trim-write-note" ->
+                if (shown == null) "the control is absent" else "the control has unexpected text"
+            else -> "the control shows $shown"
+        }
+        throw AssertionError("Timed out waiting on '$tag', $description", e)
     }
 }
 
@@ -288,26 +362,55 @@ fun ComposeUiTest.awaitFuelTrimWrite() = waitUntil(timeoutMillis = 120_000) { is
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.writeFuelTrim(tables: Int, revision: String = "Rev. 1") {
     awaitFuelTrimWrite()
-    onNode(fuelTrimWriteButton("Write $tables tables to $revision")).performClick()
+    val text = "Write $tables tables to $revision"
+    val shown = onAllNodes(fuelTrimWriteButton()).fetchSemanticsNodes()
+        .flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+    kotlin.test.assertEquals(listOf(text), shown)
+    onNode(fuelTrimWriteButton(text)).performClick()
     waitForIdle()
     awaitTag("fuel-trim-bulk-status", 300_000) { it.startsWith("✓") || it.startsWith("⚠") }
-    kotlin.test.assertEquals("✓ Applied corrections to $tables table(s)", textOfTag("fuel-trim-bulk-status"))
+    kotlin.test.assertTrue(
+        textOfTag("fuel-trim-bulk-status") == "✓ Applied corrections to $tables table(s)",
+        "Fuel Trim must report a complete write of $tables tables",
+    )
 }
 
-/**
- * Picks map switch [switch] in the write band. Without a pick the screen offers the switch the log ran on, so a
- * test that checks one switch's bytes picks that switch.
- */
+/** Select these switches in the same multi-select control Fuel Trim and PFI Share use. */
 @OptIn(ExperimentalTestApi::class)
-fun ComposeUiTest.pickMapSwitch(switch: Int) {
+fun ComposeUiTest.pickMapSwitch(switch: Int) = pickFuelTrimSwitches(setOf(switch))
+
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.pickFuelTrimSwitches(switches: Set<Int>) {
     waitUntil(timeoutMillis = 120_000) { onAllNodesWithTag("map-switch-picker").fetchSemanticsNodes().isNotEmpty() }
-    onNodeWithTag("map-switch-picker").performClick()
+    val all = onNodeWithTag("map-switch-all")
+    if (all.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On) {
+        all.performScrollTo().performClick()
+    }
+    onNodeWithTag("map-switch-picker").performScrollTo().performClick()
     waitForIdle()
-    onNodeWithTag("map-switch-option-$switch").performClick()
+    fun picked(switch: Int) = onAllNodesWithTag("map-switch-option-$switch", useUnmergedTree = true)
+        .fetchSemanticsNodes().singleOrNull()?.config?.getOrNull(SemanticsProperties.Selected)
+    switches.forEach { switch ->
+        val alreadyPicked = requireNotNull(picked(switch)) { "Switch $switch is missing from the picker" }
+        if (!alreadyPicked) {
+            onNodeWithTag("map-switch-option-$switch").performScrollTo().performClick()
+            waitForIdle()
+        }
+    }
+    ((0..9).toSet() - switches).filter { picked(it) == true }
+        .forEach {
+            onNodeWithTag("map-switch-option-$it").performScrollTo().performClick()
+            waitForIdle()
+        }
+    kotlin.test.assertEquals(switches, (0..9).filter { picked(it) == true }.toSet())
+    onNodeWithTag("map-switch-option-${switches.first()}").performKeyInput { pressKey(Key.Escape) }
     waitForIdle()
+    val label = if (switches.size == 1) "Map switch ${switches.single()}" else
+        "Map switches ${switches.sorted().joinToString(", ")}"
+    onNodeWithTag("map-switch-picker").assertTextEquals(label)
 }
 
-/** Ticks "All N tables" where the BIN has map switch copies; does nothing where it has none. */
+/** Enables all switches where the definition has them. */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.tickAllFuelTrimTables() {
     // The band shows a reason instead of its controls while the BIN is re-read.
@@ -334,7 +437,7 @@ fun ComposeUiTest.closeFuelTrimFilters() {
     showView("draft")
 }
 
-/** Writes every rk_w table of the draft and returns what the screen then says. */
+/** Writes all switches and returns the successful batch count text, which contains no map titles. */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.writeAllFuelTrimTables(): String {
     tickAllFuelTrimTables()
@@ -342,7 +445,11 @@ fun ComposeUiTest.writeAllFuelTrimTables(): String {
     onNode(fuelTrimWriteButton()).performClick()
     waitForIdle()
     awaitTag("fuel-trim-bulk-status", 300_000) { it.startsWith("✓") || it.startsWith("⚠") }
-    return textOfTag("fuel-trim-bulk-status")!!
+    val status = textOfTag("fuel-trim-bulk-status").orEmpty()
+    check(Regex("""✓ Applied corrections to \d+ table\(s\)""").matches(status)) {
+        "Fuel Trim did not report a complete batch"
+    }
+    return status
 }
 
 /** HO1..HO3, gasoline and ethanol, of map switch 0: what a write covers when the log names no switch. */

@@ -307,6 +307,28 @@ data class Kfvpdksd(val kfvpdksd: Array<Array<Double>>) {
         }
 
         /**
+         * Selects the axis holding engine speed (RPM) for the boost chart. ME7 KFVPDKSD puts RPM on Y,
+         * while MED9 KFVPDKLD puts `nmot` on X and `wdkba` (%) on Y (verified against Bosch DAMOS).
+         */
+        fun rpmAxisOf(definition: TableDefinition, map: Map3d): Array<Double> {
+            fun isRpmUnit(unit: String?): Boolean {
+                val u = unit?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+                return "rpm" in u || "u/min" in u || "1/min" in u || "upm" in u
+            }
+            val xIsRpm = isRpmUnit(definition.xAxis?.unit)
+            val yIsRpm = isRpmUnit(definition.yAxis?.unit)
+            if (xIsRpm != yIsRpm) return if (xIsRpm) map.xAxis else map.yAxis
+
+            val yMax = map.yAxis.filter { it.isFinite() }.maxOrNull() ?: Double.NEGATIVE_INFINITY
+            val xMax = map.xAxis.filter { it.isFinite() }.maxOrNull() ?: Double.NEGATIVE_INFINITY
+            return when {
+                yMax >= 500.0 -> map.yAxis
+                xMax >= 500.0 -> map.xAxis
+                else -> map.yAxis
+            }
+        }
+
+        /**
          * Boost (pvdks - pus, mbar) per [rpmAxis] row: the mean of the largest 5 % of its WOT samples, NaN for a row
          * without any. For the chart.
          */
