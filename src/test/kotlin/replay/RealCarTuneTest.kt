@@ -204,7 +204,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("load limit under knock") { requestLimit(Me7MapSpec.LDRXNZK, "plsol-ldrxnzk", 1 + tune.by(0.15), tune.sign) }
                     step("overboost limit") { limit("KFDLULS", "protection", "me7-prot", 1 + tune.by(0.10), tune.sign) }
                     step("load and boost in cold air") { coldAir() }
-                    step("full-load fuel") { limit("LAMFA", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
+                    step("full-load fuel") { lambdaTarget() }
                     step("protection fuel") { limit("KFLBTS", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
                     step("protection temperature") { limit("TABGBTS", "fueling", "me7-fuelmap", 1 + tune.by(0.05), tune.sign) }
                     step("boost sensor") { boostSensor() }
@@ -728,6 +728,26 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitUntil("$name: the app reads the written $spec", timeoutMillis = WAIT_MS) {
                 !projectFixture!!.calibration.state.value.let { it.isReading || it.isRereadPending }
             }
+            waitForIdle()
+        }
+
+        /** Fueling -> Lambda Target: sets ME7 LAMFA full-load lambda target and writes it into the draft. */
+        private fun SkikoComposeUiTest.lambdaTarget() {
+            if (pair.platform != "ME7" || !proof.defines("LAMFA")) return
+            tab("LAMBDA_TARGET")
+            waitForTag("lambda-target-lamfa-cell-0-0")
+            val before = bin()
+            val opened = cells("lambda-target-lamfa")
+            val table = proof.shownTable("LAMFA", before, opened)
+            val baseTarget = opened.last().last().toDouble()
+            val typed = "%.3f".format(Locale.ROOT, baseTarget * (1 - tune.by(0.05)))
+            onNodeWithTag("lambda-target-input").performTextReplacement(typed)
+            waitForIdle()
+            val shown = cells("lambda-target-lamfa")
+            clickBandWrite("lambda-target-write-band")
+            waitUntil("$name: LAMFA written", timeoutMillis = WAIT_MS) { bandHasText("lambda-target-write-band", "Written successfully") }
+            val after = bin()
+            proof.wrote("LAMFA full-load $typed", "LAMFA", table, before, after, shown, -tune.sign)
             waitForIdle()
         }
 
@@ -1548,6 +1568,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 "FUEL_TRIM" -> openStep(CalibrationStepId.FUEL_TRIM)
                 "CLOSED_LOOP" -> openStep(CalibrationStepId.CLOSED_LOOP)
                 "OPEN_LOOP" -> openStep(CalibrationStepId.OPEN_LOOP)
+                "LAMBDA_TARGET" -> openStep(CalibrationStepId.LAMBDA_TARGET)
                 "PLSOL" -> openStep(CalibrationStepId.BOOST_REQUEST)
                 "KFMIOP" -> openStep(CalibrationStepId.TORQUE_TIMING, names.kfmiopLabel)
                 "KFMIRL" -> openStep(CalibrationStepId.TORQUE_TIMING, names.kfmirlLabel)

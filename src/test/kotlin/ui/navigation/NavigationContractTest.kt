@@ -281,6 +281,7 @@ class NavigationContractTest {
             LogTool.CLOSED_LOOP to CalibrationStepId.CLOSED_LOOP,
             LogTool.OPEN_LOOP to CalibrationStepId.OPEN_LOOP,
             LogTool.OPEN_LOOP_AFR to CalibrationStepId.OPEN_LOOP,
+            LogTool.LAMBDA_TARGET to CalibrationStepId.LAMBDA_TARGET,
             LogTool.KFVPDKSD to CalibrationStepId.THROTTLE_HANDOFF,
             LogTool.WDKUGDN to CalibrationStepId.ALPHA_N,
             LogTool.DUAL_INJECTION to CalibrationStepId.PFI_SHARE,
@@ -294,10 +295,10 @@ class NavigationContractTest {
         )
         assertEquals(
             listOf("ldrpid", "optimizer", "ve-model", "fuel-trim", "plsol", "closed-loop", "open-loop",
-                "open-loop-afr", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "gears", "range", "simulator", "pid-gains"),
+                "open-loop-afr", "lambda-target", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "gears", "range", "simulator", "pid-gains"),
             LogTool.entries.map { it.key },
         )
-        assertEquals(18, LogTool.entries.size)
+        assertEquals(19, LogTool.entries.size)
         for (tool in LogTool.entries) {
             assertEquals(expected[tool], tool.step(), "LogTool.${tool.name}.step()")
             val label = when (tool) {

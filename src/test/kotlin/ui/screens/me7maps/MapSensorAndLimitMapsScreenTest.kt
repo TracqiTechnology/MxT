@@ -289,10 +289,11 @@ class MapSensorAndLimitMapsScreenTest {
                     onNodeWithTag("me7-spec-$excluded").assertDoesNotExist()
                 }
 
-                // Switch to WOT Fueling: 3 specs present
+                // Switch to WOT Fueling: KFLBTS & TABGBTS remain; LAMFA moved to Fueling -> Lambda Target
                 onNodeWithTag("me7-maps-tab-fueling").performClick()
                 waitForIdle()
-                for (key in listOf("lamfa", "kflbts", "tabgbts")) {
+                onNodeWithTag("me7-spec-lamfa").assertDoesNotExist()
+                for (key in listOf("kflbts", "tabgbts")) {
                     onNodeWithTag("me7-spec-$key").assertExists()
                 }
             }

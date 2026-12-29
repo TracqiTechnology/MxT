@@ -39,6 +39,7 @@ import ui.screens.fueling.FuelingScreen
 import ui.screens.fueltrim.FuelTrimScreen
 import ui.screens.intaketemp.IntakeTempScreen
 import ui.screens.kfvpdksd.KfvpdksdScreen
+import ui.screens.lambdatarget.LambdaTargetScreen
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.me7maps.Me7ProtectionScreen
 import ui.screens.openloop.OpenLoopScreen
@@ -122,6 +123,9 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                             initialLogSubTab = navState.openLoopLogSubTab,
                             initialCorrectionSubTab = navState.openLoopCorrectionSubTab,
                             autoFitDegree = navState.autoFitDegree,
+                        )
+                        CalibrationStepId.LAMBDA_TARGET -> LambdaTargetScreen(
+                            onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                         )
                         CalibrationStepId.MAP_SENSOR -> Me7ProtectionScreen()
                         CalibrationStepId.VE_MODEL -> VeModelScreen()
