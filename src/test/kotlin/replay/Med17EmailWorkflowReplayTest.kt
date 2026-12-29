@@ -170,15 +170,16 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val r0 = store.revisionBin(carId, 0)
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-            // 1. KRKATE: both fuels at the profile's 145 cc/min, written to all ten map switches and the native word
+            // 1. KRKATE: both fuels at the profile's 145 cc/min, written to all ten map switches, never the native word
             openStep(CalibrationStepId.INJECTORS)
-            tickAllMapSwitches()
+            showInjectorsView("port")
+            typeInjectorField("med17-e0-density", "0.755")
             typeInjectorField("med17-e100-density", "0.785")
             assertEquals(2, writeBandAfter("med17-port-write-band").size, "the band shows E0 and E100")
             fun shownE0() = writeBandAfter("med17-port-write-band").first().toDouble()
             val shownAt145 = shownE0()
             val beforeStep1 = r1.readBytes()
-            writeInjectorBand("KRKATE_PFI")
+            writeInjectorBand("KRKATE_PFI × 20")
             // 1.2929 x 0.496 / (100 x (1/60000) x AFR x 145 x density) x 96000, whole part stored:
             // gasoline (14.7 / 0.755) 22952.86 -> 22952; ethanol (9.0 / 0.785, typed) 36056.95 -> 36056.
             Med17Injectors.assertAllSwitchesWritten(beforeStep1, r1.readBytes(), Med17Injectors.PORT_404H, 22952, 36056)
@@ -189,12 +190,12 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             typeInjectorField("med17-injector-flow", "980")
             assertEquals(145.0 / 980.0, shownE0() / shownAt145, 1e-4, "KRKATE_PFI falls by 145/980")
             val beforeStep2 = r1.readBytes()
-            writeInjectorBand("KRKATE_PFI")
+            writeInjectorBand("KRKATE_PFI × 20")
             // As above at 980 cc/min: 3396.09 -> 3396; 5334.95 -> 5334. No 4-bar mismatch.
             Med17Injectors.assertAllSwitchesWritten(beforeStep2, r1.readBytes(), Med17Injectors.PORT_404H, 3396, 5334)
 
             // 2b. PFI Share: the operating rail stayed 4.0 bar; load the real 2025-01-21 E83% log, run the
-            //     log-driven reverse calculation and write both slots of the log's map switch 2, Z only
+            //     log-driven reverse calculation and write both fuels of all ten map switches, Z only
             openStep(CalibrationStepId.PFI_SHARE)
             val impPfi = importOnTool(chooser, listOf(log2025))
             assertTrue(impPfi.any { it.startsWith("Imported ") }, "Real 2025-01-21 DS1 log must import: $impPfi")
@@ -212,11 +213,10 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             onNodeWithTag("pfi-on-time-dialog-done").performClick()
             waitForIdle()
             val pfiWarmCat = PfiShareCalculator.enumerateDs1PfiShareTables(projectFixture!!.tables)
-            val switch2Defs = listOf(pfiWarmCat.warmGasoline, pfiWarmCat.warmEthanol)
-                .map { slots -> slots.single { it.mapSwitchIndex == 2 }.definition }
+            val warmDefs = (pfiWarmCat.warmGasoline + pfiWarmCat.warmEthanol).map { it.definition }
             val beforeStep2b = r1.readBytes()
-            writeInjectorBand("PFI share")
-            assertChangedInside("Step 2b DS1 map switch 2 PFI warm Z-only", beforeStep2b, r1.readBytes(), switch2Defs.map(::zByteRange), requireAllRangesChanged = true)
+            writeInjectorBand("PFI share × 20")
+            assertChangedInside("Step 2b DS1 all map switches PFI warm Z-only", beforeStep2b, r1.readBytes(), warmDefs.map(::zByteRange), requireAllRangesChanged = true)
 
             // 3. Fuel Trim: import REAL 2026-03-22 alongside 2025-01-21 -> bulk apply all 3 native DNWA rk_w tables Z-only
             openStep(CalibrationStepId.FUEL_TRIM)
@@ -331,12 +331,12 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val r0 = store.revisionBin(car.id, 0)
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-            // 1. Injectors: pick the stock DAZA port preset (145 @ 3.0 bar) + enter 980 -> KRKATE falls by 145/980
+            // 1. Injectors: the stock DAZA port injector (145 @ 3.0 bar), then 980 -> KRKATE falls by 145/980
             openStep(CalibrationStepId.INJECTORS)
-            onNodeWithTag("med17-injector-preset").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("DAZA PFI", substring = true).performClick()
-            waitForIdle()
+            showInjectorsView("port")
+            onNodeWithTag("med17-injector-flow").assertTextContains("145.0")
+            onNodeWithTag("med17-injector-rated-pressure").assertTextContains("3.0")
+            typeInjectorField("med17-e0-density", "0.755")
             fun shownE0() = writeBandAfter("med17-port-write-band").first().toDouble()
             val shownAt145 = shownE0()
             typeInjectorField("med17-injector-flow", "980")
@@ -349,8 +349,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val imp = importOnTool(chooser, listOf(log2026, log2025))
             assertTrue(imp.any { it.startsWith("Imported ") })
             awaitTag("fuel-trim-status", 60_000L) { it.startsWith("✓ Loaded 2 file(s)") }
-            onNodeWithTag("map-switch-all").performClick()
-            waitForIdle()
+            tickAllMapSwitches()
             awaitFuelTrimWrite()
             onNode(fuelTrimWriteButton("Write 63 tables to Rev. 1")).assertExists()
             val rkw63Ranges = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables).map { zByteRange(it.tableDefinition) }

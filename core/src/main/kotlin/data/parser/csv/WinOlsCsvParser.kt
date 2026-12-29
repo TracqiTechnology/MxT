@@ -59,6 +59,8 @@ object WinOlsCsvParser {
 
         return dataRecords
             .mapNotNull { cols -> runCatching { parseRecord(cols, crossRefHeaders) }.getOrNull() }
+            // Before the unnamed rows go: they are what says how wide many axes are.
+            .let(WinOlsCsvAxisWidths::settle)
             .filter { it.isNamedMap }
             .distinctBy { it.rawId + it.address }
             .sortedBy { it.id }

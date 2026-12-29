@@ -11,7 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Tag
-import ui.screens.closedloop.ClosedLoopScreen
+import ui.screens.maf.MafScreen
 import replay.ReplayTestBase
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_XDF
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_BIN
@@ -48,9 +48,9 @@ class Me7MboxMlhfmReplayTest : ReplayTestBase() {
         workspace.applyMBoxProfile()
 
         runReplayUiTest {
-            setContent { workspace.fixture.ProvideKoin { ClosedLoopScreen() } }
+            setContent { workspace.fixture.ProvideKoin { MafScreen() } }
             waitForIdle()
-            onNodeWithTag("cl-tab-0").assertExists()
+            onNodeWithTag("maf-tab-0").assertExists()
             onNodeWithText("MLHFM is not in this definition").assertDoesNotExist()
             onNodeWithTag("tool-logs-label").assertTextEquals("No logs yet")
         }

@@ -27,12 +27,15 @@ internal fun groupOfStep(step: CalibrationStepId): CalibrationGroupId = when (st
     CalibrationStepId.INJECTORS,
     CalibrationStepId.PFI_SHARE,
     CalibrationStepId.FUEL_TRIM,
+    CalibrationStepId.MAF,
     CalibrationStepId.CLOSED_LOOP,
-    CalibrationStepId.OPEN_LOOP -> CalibrationGroupId.FUELING
+    CalibrationStepId.OPEN_LOOP,
+    CalibrationStepId.LAMBDA_TARGET -> CalibrationGroupId.FUELING
     CalibrationStepId.MAP_SENSOR,
     CalibrationStepId.PRESSURE_SENSORS,
     CalibrationStepId.VE_MODEL,
-    CalibrationStepId.ALPHA_N -> CalibrationGroupId.AIR_MODEL
+    CalibrationStepId.ALPHA_N,
+    CalibrationStepId.DISPLACEMENT -> CalibrationGroupId.AIR_MODEL
     CalibrationStepId.TORQUE_TIMING -> CalibrationGroupId.TORQUE_TIMING
     CalibrationStepId.SIGNAL_CHAIN,
     CalibrationStepId.BOOST_REQUEST,

@@ -4,6 +4,8 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasAnyAncestor
@@ -41,7 +43,7 @@ import kotlin.test.assertTrue
 
 /**
  * End-to-end UI replay coverage for MED9 (2.0 TFSI stored-RPM-on-X axis convention) and
- * thinly-covered UI workflows (Injector Scaling / TVUB tab, MapAxis hostile-input validation).
+ * thinly-covered UI workflows (TVUB tab, MapAxis hostile-input validation).
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -104,11 +106,6 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
                     projectFixture!!.findMap(CalibrationMapSlot.KRKTE) != null
             }
 
-            // MED9 has no MLHFM — Closed Loop & Open Loop must show explicit platform-unavailable guards
-            openStep(CalibrationStepId.CLOSED_LOOP)
-            waitForTag("cl-platform-unavailable")
-            openStep(CalibrationStepId.OPEN_LOOP)
-            waitForTag("ol-platform-unavailable")
 
             click("draft-create")
             waitForTag("draft-banner")
@@ -191,10 +188,10 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
         }
     }
 
-    // ── 2. Fueling Injector Scaling + TVUB UI Tab ────────────────────────
+    // ── 2. TVUB write and validation ────────────────────────
 
     @Test
-    fun `Fueling Injector Scaling sub-tab computes Bernoulli ratio and TVUB curve and refuses non-positive inputs`() {
+    fun `TVUB opens on the stock curve and disables the write for an unencodable dead time`() {
         val stockBin = prepareMe7Car("mxt-fueling-tvub")
         val storeRoot = tempDir("mxt-fueling-tvub-store")
         firstStart(storeRoot)
@@ -204,39 +201,12 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
             addCustomer("Fueling Shop")
             createCar(chooser, stockBin, "S4 Injectors")
             openStep(CalibrationStepId.INJECTORS)
-            openView("Injector Scaling")
+            openView("TVUB")
+            onNodeWithTag("tvub-original-cell-0-0").assertExists()
+            onNodeWithTag("fueling-tvub-input").performTextReplacement("9999")
+            onNode(hasText("Write TVUB", substring = true) and hasClickAction()).assertIsNotEnabled()
+            onNodeWithText("TVUB is outside the storable range.").assertExists()
 
-            // Stock 310 cc @ 3.0 bar -> New 630 cc @ 4.0 bar ref, dead time 0.8 -> 1.1 ms + TVUB pairs
-            val flowFields = onAllNodes(hasSetTextAction() and hasContentDescription("Flow Rate (cc/min)", substring = true))
-            val pressFields = onAllNodes(hasSetTextAction() and hasContentDescription("Fuel Pressure (bar, gauge)", substring = true))
-            val dtFields = onAllNodes(hasSetTextAction() and hasContentDescription("Dead Time @ 14V (ms)", substring = true))
-
-            flowFields[0].performScrollTo().performTextReplacement("310")
-            pressFields[0].performScrollTo().performTextReplacement("3.0")
-            dtFields[0].performScrollTo().performTextReplacement("0.8")
-
-            flowFields[1].performScrollTo().performTextReplacement("630")
-            pressFields[1].performScrollTo().performTextReplacement("4.0")
-            dtFields[1].performScrollTo().performTextReplacement("1.1")
-
-            onNode(hasText("Calculate") and hasClickAction()).performScrollTo().performClick()
-            waitForIdle()
-
-            val expectedScale = (310.0 / 630.0) * sqrt(4.0 / 3.0)
-            val expectedStr = "%.4f".format(java.util.Locale.ROOT, expectedScale)
-            assertTrue(
-                onAllNodes(hasText(expectedStr, substring = true)).fetchSemanticsNodes().isNotEmpty(),
-                "Injector Scaling tab must show Bernoulli scale factor $expectedStr"
-            )
-
-            // Hostile zero flow rate -> must show error, never crash
-            flowFields[1].performScrollTo().performTextReplacement("0")
-            onNode(hasText("Calculate") and hasClickAction()).performScrollTo().performClick()
-            waitForIdle()
-            assertTrue(
-                onAllNodes(hasText("positive", substring = true, ignoreCase = true)).fetchSemanticsNodes().isNotEmpty(),
-                "Zero flow rate must display a clear validation error"
-            )
         }
     }
 

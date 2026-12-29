@@ -24,7 +24,7 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         kfzwopLabel = "KFZWOPT",
         kfvpdksdLabel = "KFVPDKSD/E",
         wdkugdnLabel = "KFTLWS",
-        fuelingTooltip = "KRKTE Calculator & Injector Scaling",
+        fuelingTooltip = "FGAT0 and injector tables",
         kfzwLoadAxisLabel = "Load (ms)",
         plsolSubtitle = "Requested Boost"
     )
@@ -71,7 +71,7 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
     override val calibrationGroups: List<CalibrationGroup> = listOf(
         CalibrationGroup(
             CalibrationGroupId.FUELING,
-            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)
+            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.MAF)
         ),
         CalibrationGroup(
             CalibrationGroupId.AIR_MODEL,
@@ -89,7 +89,6 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val quietStops: Map<CalibrationStepId, Set<String>> = mapOf(
         CalibrationStepId.ALPHA_N to emptySet(),
-        CalibrationStepId.OPEN_LOOP to setOf("Lambda Target"),
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
@@ -100,8 +99,7 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "technical/motronic/motronic-tuning-workflow.md" + when (step) {
         CalibrationStepId.INJECTORS -> "#fueling"
-        CalibrationStepId.CLOSED_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
-        CalibrationStepId.OPEN_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
+        CalibrationStepId.MAF -> "#maf-mlhfm-correction"
         CalibrationStepId.ALPHA_N -> "#kftlws-wdkugdn"
         CalibrationStepId.TORQUE_TIMING ->
             if (isTimingView(view)) "#kfzwopt-and-kfzw-ignition" else "#kfmdopt-kfmiop"

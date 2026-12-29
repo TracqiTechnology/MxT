@@ -27,7 +27,7 @@ internal fun UppercaseLabel(
 ) {
     Box(modifier = modifier.clearAndSetSemantics { text = AnnotatedString(label) }) {
         Text(
-            text = label.uppercase(Locale.ROOT),
+            text = inUppercase(label),
             style = style,
             color = color,
             maxLines = maxLines,
@@ -35,3 +35,6 @@ internal fun UppercaseLabel(
         )
     }
 }
+
+/** λ is a symbol and not a letter of the label: it keeps its case. */
+internal fun inUppercase(label: String): String = label.uppercase(Locale.ROOT).replace('Λ', 'λ')

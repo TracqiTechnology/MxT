@@ -2,7 +2,6 @@ package ui.screens.fueling
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -50,6 +49,7 @@ import kotlin.test.assertNull
 class FkkvsPendingAnalysisTest {
 
     private val definition = di.fakeTableDef("FKKVS", "Fuel supply linearization", "-", rows = 2, cols = 2, zAddress = 0x100)
+        .let { it.copy(zAxis = it.zAxis.copy(equation = "0.000030517578125 * X")) }
 
     private fun table(topLeft: Double) =
         Map3d(arrayOf(1.0, 2.0), arrayOf(1000.0, 2000.0), arrayOf(arrayOf(topLeft, 1.0), arrayOf(1.0, 1.0)))
@@ -182,7 +182,7 @@ class FkkvsPendingAnalysisTest {
         }
 
     @Test
-    fun `the FKKVS view offers no calculated table and no write while the logs are being read`(@TempDir dir: File) {
+    fun `the FKKVS view retains its write button while the result is pending`(@TempDir dir: File) {
         val bin = File(dir, "stock.bin").apply { writeBytes(ByteArray(256)) }
         val gate = CompletableDeferred<Unit>()
         val logs = FakeLogSessionRepository().apply {
@@ -208,14 +208,17 @@ class FkkvsPendingAnalysisTest {
 
                 onNodeWithTag("fkkvs-original-cell-0-0").assertExists()
                 onNodeWithTag("fkkvs-calculated-cell-0-0").assertDoesNotExist()
-                onNode(hasText("Write FKKVS", substring = true) and hasClickAction()).assertIsNotEnabled()
+                val write = onNode(hasText("Write FKKVS to Rev. 1") and hasClickAction())
+                write.assertIsEnabled().performClick()
+                onNodeWithTag("write-confirm-yes").assertDoesNotExist()
 
                 runOnIdle { gate.complete(Unit) }
                 waitForIdle()
 
                 onNode(hasTestTag("fkkvs-calculated-cell-0-0") and hasAnyDescendant(hasText("1.05")), useUnmergedTree = true)
                     .assertExists()
-                onNode(hasText("Write FKKVS (1 cells) to Rev. 1") and hasClickAction()).assertIsEnabled()
+                write.assertIsEnabled().performClick()
+                onNodeWithTag("write-confirm-yes").assertExists()
             }
         }
     }

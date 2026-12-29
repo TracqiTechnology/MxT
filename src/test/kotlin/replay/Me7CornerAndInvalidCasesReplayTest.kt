@@ -150,7 +150,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
 
             openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") != null }
-            val writeBtn = hasText("Write KRKTE to Rev. 1") and hasClickAction()
+            val writeBtn = FuelingBandTestHelpers.writeButtonMatcher("krkte-write-band")
             onNode(writeBtn).assertExists()
 
             // Case A: Injector size = "0" -> division by zero (Infinity!) must disable Write and NOT show "∞"
@@ -334,7 +334,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 val r0 = store.revisionBin(car.id, 0)
 
                 // A. Wrong-platform DS1 + empty + corrupt CSV rejected by import into R0
-                openStep(CalibrationStepId.CLOSED_LOOP)
+                openStep(CalibrationStepId.MAF)
                 val badResults = importOnTool(chooser, listOf(ds1Log, emptyCsv, garbageCsv))
                 assertTrue(badResults.none { it.startsWith("Imported ") }, "DS1/empty/corrupt logs must NOT import into ME7 R0: $badResults")
 

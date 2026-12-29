@@ -8,6 +8,17 @@ import data.profile.MapDefinitionRef
 import data.project.MapAssignment
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
+import domain.model.kfzw.CamTiming
+import domain.model.ldrpid.BoostRunMaps
+import domain.model.me7.Hack5120Mode
+import domain.model.me7.Me7ProtectionMaps
+import domain.model.simulator.coverage.CoverageSource
+import domain.model.simulator.coverage.SimulatedEcu
+import domain.model.simulator.coverage.SimulatorDefaults
+import domain.model.simulator.coverage.SimulatorInput
+import domain.model.simulator.coverage.SourcedMapCatalog
+import domain.session.boostRunCutAxisScale
+import domain.session.boostRunCutScale
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.simulator.EnvironmentalCorrector
@@ -46,9 +57,9 @@ data class EcuCalibrationSnapshot(
     val mdnorm: Double? = null,
     val ds1BoostTarget: Map3d? = null,
     val kfurl: Map3d? = null,
-    val kfurlFallback: Double = 0.106,
+    val kfurlFallback: Double = SimulatorDefaults.KFURL,
     val kfprg: Map3d? = null,
-    val kfprgFallback: Double = 70.0,
+    val kfprgFallback: Double = SimulatorDefaults.KFPRG_HPA,
     val kfpbrk: Map3d? = null,
     // Boost control
     val kfldrl: Map3d? = null,
@@ -91,10 +102,50 @@ data class EcuCalibrationSnapshot(
     val slotKrkteGdi: Double? = null,
     /** True when this ECU family always indexes `KFLDIMX` by relative boost (`plsolr_w`), even >= 800 hPa. */
     val kfldimxIsRelativePressure: Boolean = false,
+    /** Boost deviation (hPa) above which the controller runs its dynamic gains. */
+    val umdyldr: Double? = null,
+    /** ME7 I-term limit offset (%) by rpm and ambient pressure (hPa). */
+    val kfldiopu: Map3d? = null,
+    /** How far (%) the I-term may go above and below its steady-state need, by rpm. */
+    val lddimxn: Map3d? = null,
+    val lddimnn: Map3d? = null,
+    /** Upper duty limit (%). */
+    val tvldmx: Double? = null,
+    /** Boost over the request (hPa) at which the overboost cut acts, by rpm and requested pressure, and its delay (s). */
+    val kfdluls: Map3d? = null,
+    val tulv1: Double? = null,
+    /** Load ceiling and its intake temperature factor under the knock fallback. */
+    val ldrxnzk: Map3d? = null,
+    val kftarxzk: Map3d? = null,
+    /** KFZW and KFZWOP for the switched intake cam. */
+    val kfzw2: Map3d? = null,
+    val kfzwop2: Map3d? = null,
+    /** Warm-up ignition offset: KFZWWLNM (rpm, intake air), KFZWWLRL (x coolant, y load), FZWWLRLN (rpm, load). */
+    val kfzwwlnm: Map3d? = null,
+    val kfzwwlrl: Map3d? = null,
+    val fzwwlrln: Map3d? = null,
+    /** The definition each map above was read from; empty on a snapshot built by hand. */
+    val sources: Map<SimulatorInput, CoverageSource.FromBin> = emptyMap(),
 ) {
     /** Effective scalar KRKTE used for fuel-scaling ratio comparisons across platforms. */
     val effectiveKrkte: Double?
         get() = ecu.registry.EcuModules.forPlatform(platform).simulator.effectiveKrkte(this)
+
+    /** LDRXNZK, the load ceiling (%) under the knock fallback. */
+    fun ldrxnzkAt(rpm: Double): Double? = ldrxnzk?.let { lookup1dByRpm(it, rpm) }?.takeIf { it.isFinite() && it > 0.0 }
+
+    /** KFTARXZK, LDRXNZK's intake temperature factor. */
+    fun kftarxzkAt(rpm: Double, iatC: Double): Double? =
+        kftarxzk?.let { lookupByRpmAndSecondary(it, rpm, iatC) }?.takeIf { it.isFinite() && it in 0.40..1.25 }
+
+    /** KFDLULS: boost over [requestMbar] at which the overboost diagnosis acts (me7-raw.txt:145943-145950). */
+    fun kfdlulsAt(rpm: Double, requestMbar: Double): Double? {
+        val map = kfdluls ?: return null
+        if (map.zAxis.isEmpty() || map.zAxis[0].isEmpty()) return null
+        val value = if (map.xAxis.size > 1 && map.yAxis.size > 1) lookupByRpmAndSecondary(map, rpm, requestMbar)
+        else lookup1d(map, requestMbar)
+        return value?.takeIf { it.isFinite() && it >= 0.0 }
+    }
 
     /** Look up LDRXN target load (%) at [rpm], or null if LDRXN is not present in this snapshot. */
     fun ldrxnAt(rpm: Double): Double? {
@@ -247,6 +298,18 @@ data class EcuCalibrationSnapshot(
         return lookupByRpmAndSecondary(map, rpm, iatC).takeIf { it.isFinite() }?.coerceIn(-25.0, 25.0) ?: 0.0
     }
 
+    /** KFLDIOPU, the I-term limit's offset (%) for ambient pressure [baroMbar]. */
+    fun imxAltitudeOffsetAt(rpm: Double, baroMbar: Double): Double =
+        kfldiopu?.let { lookupByRpmAndSecondary(it, rpm, baroMbar) }?.takeIf { it.isFinite() } ?: SimulatorDefaults.KFLDIOPU_PCT
+
+    /** LDDIMXN: how far (%) the I-term may go above its steady-state need. */
+    fun imxUpperMarginAt(rpm: Double): Double =
+        lddimxn?.let { lookup1dByRpm(it, rpm) }?.takeIf { it.isFinite() && it >= 0.0 } ?: SimulatorDefaults.LDDIMXN_PCT
+
+    /** LDDIMNN: how far (%) the I-term may go below it; null where the BIN's is not read. */
+    fun imxLowerMarginAt(rpm: Double): Double? =
+        lddimnn?.let { lookup1dByRpm(it, rpm) }?.takeIf { it.isFinite() && it >= 0.0 }
+
     /**
      * Look up calibrated WOT target lambda from `LAMFA` and (when EGT exceeds `TABGBTS`) `KFLBTS`.
      * Automatically converts AFR-view maps (values > 5.0) to lambda via `/ 14.7`.
@@ -385,7 +448,7 @@ data class EcuCalibrationSnapshot(
     }
 
     /** Converts this snapshot into the [Me7Simulator.CalibrationSet] used by PLSOL/RLSOL. */
-    fun toMe7CalibrationSet(defaultLdrxn: Double = 191.0): Me7Simulator.CalibrationSet =
+    fun toMe7CalibrationSet(defaultLdrxn: Double = SimulatorDefaults.STATIC_LDRXN_PCT): Me7Simulator.CalibrationSet =
         Me7Simulator.CalibrationSet(
             kfpbrk = kfpbrk,
             kfldrl = kfldrl,
@@ -525,6 +588,20 @@ data class EcuCalibrationSnapshot(
         compareMap("LAMFA", "λ", lamfa, candidate.lamfa)
         compareMap("KFZW", "°", kfzw, candidate.kfzw)
         compareMap("KFZWOP", "°", kfzwop, candidate.kfzwop)
+        compareMap("KFZW2", "°", kfzw2, candidate.kfzw2)
+        compareMap("KFZWOP2", "°", kfzwop2, candidate.kfzwop2)
+        compareMap("KFZWWLNM", "°", kfzwwlnm, candidate.kfzwwlnm)
+        compareMap("KFZWWLRL", "°", kfzwwlrl, candidate.kfzwwlrl)
+        compareMap("FZWWLRLN", "", fzwwlrln, candidate.fzwwlrln)
+        compareScalar("UMDYLDR", "hPa", umdyldr, candidate.umdyldr)
+        compareMap("KFLDIOPU", "%", kfldiopu, candidate.kfldiopu)
+        compareMap("LDDIMXN", "%", lddimxn, candidate.lddimxn)
+        compareMap("LDDIMNN", "%", lddimnn, candidate.lddimnn)
+        compareScalar("TVLDMX", "%", tvldmx, candidate.tvldmx)
+        compareMap("KFDLULS", "hPa", kfdluls, candidate.kfdluls)
+        compareScalar("TULV1", "s", tulv1, candidate.tulv1)
+        compareMap("LDRXNZK", "%", ldrxnzk, candidate.ldrxnzk)
+        compareMap("KFTARXZK", "", kftarxzk, candidate.kftarxzk)
         return changes
     }
 
@@ -831,13 +908,13 @@ data class EcuCalibrationSnapshot(
             val krktePfiMap = bySlot(CalibrationMapSlot.KRKTE_PFI)?.second ?: byProfile("KRKTE_PFI") ?: byScalar("KRKTE_PFI", "KRKATEPFI", preferUnitContains = "ms")
             val krkteGdiMap = bySlot(CalibrationMapSlot.KRKTE_GDI)?.second ?: byProfile("KRKTE_GDI") ?: byScalar("KRKTE_GDI", "KRKATE", preferUnitContains = "ms", excludeContains = "KRKATEPFI")
             val tvub = bySlot(CalibrationMapSlot.TVUB_PFI)?.second ?: byProfile("TVUB_PFI") ?: byNameAny("TVUB", "TVUBAT")
-            val fkkvs = byBoschSymbolPair("FKKVS", require2d = true)?.let { (def, map) -> FkkvsAnalyzer.onEcuTimes(def, map) }
+            val fkkvsPair = byBoschSymbolPair("FKKVS", require2d = true)
+            val fkkvs = fkkvsPair?.let { (def, map) -> FkkvsAnalyzer.onEcuTimes(def, map) }
             val kfkhfm = byBoschSymbol("KFKHFM", require2d = true) ?: byName2d("KFKHFM")
             val fallbackLamfa = byBoschSymbol("LAMFA", require2d = true)
             val kfzwop = bySlot(CalibrationMapSlot.KFZWOP)?.second ?: byProfile("KFZWOP") ?: byName2d("KFZWOP", "TrqMod_agOpt_GM", "TrqMod_agOptGDI_GM")
 
-            val extras = ecuModule.mapCatalog.resolveSnapshotExtras(
-                ecu.api.EcuMapCatalog.SnapshotResolutionContext(
+            val context = ecu.api.EcuMapCatalog.SnapshotResolutionContext(
                     mapList = mapList,
                     effectiveHack5120 = effectiveHack5120,
                     ds1MapSwitchLabel = ds1MapSwitchLabel,
@@ -859,7 +936,8 @@ data class EcuCalibrationSnapshot(
                     isCodewordOrSwitch = ::isCodewordOrSwitch,
                     isAxisView = ::isAxisView
                 )
-            )
+            val (extras, catalogSources) = (ecuModule.mapCatalog as? SourcedMapCatalog)?.resolveWithSources(context)
+                ?: (ecuModule.mapCatalog.resolveSnapshotExtras(context) to emptyMap())
             val kfldhbn = extras.kfldhbn ?: fallbackKfldhbn
             val kfurl = extras.kfurl ?: fallbackKfurl
             val kfprg = extras.kfprg ?: fallbackKfprg
@@ -890,6 +968,168 @@ data class EcuCalibrationSnapshot(
             val kflbts = extras.kflbts
             val tabgbts = extras.tabgbts
             val kfzw = extras.kfzw
+
+            // Only the maps this family's simulated functions read.
+            val reads = (ecuModule.simulator as? SimulatedEcu)
+                ?.let { it.inputs().toSet() - it.unread() }.orEmpty()
+            fun symbolPairFor(input: SimulatorInput, require2d: Boolean = false, requireScalar: Boolean = false) =
+                if (input !in reads) null
+                else byBoschSymbolPair(input.boschName, require2d = require2d, requireScalar = requireScalar)
+
+            fun scalarOf(pair: Pair<TableDefinition, Map3d>?): Double? =
+                pair?.second?.zAxis?.firstOrNull()?.firstOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+
+            // UMDYLDR is a pressure: a definition holds it at the stock scale (10 hPa a count), at the 5120 hack's
+            // (20 hPa), or both at one address.
+            val umdyldrPair = if (SimulatorInput.UMDYLDR !in reads) null else {
+                val views = mapList.filter { (d, m) ->
+                    !isCodewordOrSwitch(d) && !isAxisView(d) && m.zAxis.size == 1 && m.zAxis[0].size == 1 &&
+                        d.tableName.trim().substringBefore(' ').equals("UMDYLDR", ignoreCase = true)
+                }
+                val slope = { view: Pair<TableDefinition, Map3d> -> Hack5120Mode.linearSlope(view.first.zAxis) ?: 0.0 }
+                if (effectiveHack5120) views.maxByOrNull(slope) else views.minByOrNull(slope)
+            }
+            val umdyldr = scalarOf(umdyldrPair)?.let { raw ->
+                val slope = Hack5120Mode.linearSlope(umdyldrPair?.first?.zAxis)
+                if (effectiveHack5120 && slope != null && abs(slope - 10.0) <= 0.1) raw * 2.0 else raw
+            }
+
+            val kfldiopuPair = symbolPairFor(SimulatorInput.KFLDIOPU, require2d = true)
+            val kfldiopu = kfldiopuPair?.second?.let { map ->
+                val pressureOnX = !isRpmOnXAxis(map)
+                val top = (if (pressureOnX) map.xAxis else map.yAxis).maxOrNull() ?: 0.0
+                // Ambient pressure: a 5120 view of the axis reads double, a stock view of a halved axis half.
+                val factor = when {
+                    top > 1200.0 -> 0.5
+                    effectiveHack5120 && top < 600.0 -> 2.0
+                    else -> 1.0
+                }
+                when {
+                    factor == 1.0 -> map
+                    pressureOnX -> scaleX(map, factor)
+                    else -> Map3d(map.xAxis.copyOf(), Array(map.yAxis.size) { map.yAxis[it] * factor }, map.zAxis)
+                }
+            }
+
+            val lddimxnPair = symbolPairFor(SimulatorInput.LDDIMXN)
+            val lddimnnPair = symbolPairFor(SimulatorInput.LDDIMNN)
+            val tvldmxPair = symbolPairFor(SimulatorInput.TVLDMX, requireScalar = true)
+
+            val runMaps = if (SimulatorInput.KFDLULS !in reads || mapList.isEmpty()) null
+            else BoostRunMaps.resolve(mapList, mapList.first(), effectiveHack5120)
+            val cut = runMaps?.cut?.takeIf { it.symbol == "KFDLULS" && it.kind != BoostRunMaps.CutKind.UNKNOWN_AXIS }
+            val kfdluls = if (cut == null) null else {
+                val scale = boostRunCutScale(runMaps, effectiveHack5120)
+                val axisScale = boostRunCutAxisScale(runMaps, effectiveHack5120)
+                if (!scale.isFinite() || axisScale == null) null else {
+                    val scaled = scaleZ(cut.table.second, scale)
+                    // The requested-pressure axis is the one that is not engine speed.
+                    val pressureOnX = if (cut.kind == BoostRunMaps.CutKind.OVER_REQUEST_BY_REQUEST) scaled.xAxis.size > 1
+                    else !isRpmOnXAxis(scaled)
+                    if (pressureOnX) scaleX(scaled, axisScale)
+                    else Map3d(scaled.xAxis, Array(scaled.yAxis.size) { scaled.yAxis[it] * axisScale }, scaled.zAxis)
+                }
+            }
+            val tulv1Pair = symbolPairFor(SimulatorInput.TULV1, requireScalar = true)
+
+            val ldrxnzkPair = if (SimulatorInput.LDRXNZK !in reads) null
+            else Me7ProtectionMaps.resolve(mapList, Me7ProtectionMaps.Me7MapSpec.LDRXNZK, hack5120 = effectiveHack5120)
+            val kftarxzkPair = symbolPairFor(SimulatorInput.KFTARXZK, require2d = true)
+
+            fun tableOf(input: SimulatorInput, map: Map3d?): Pair<TableDefinition, Map3d>? =
+                if (map == null) null else catalogSources[input] ?: mapList.firstOrNull { it.second === map }
+            val kfzw2Pair = if (SimulatorInput.KFZW2 !in reads) null
+            else CamTiming.switched(tableOf(SimulatorInput.KFZW, kfzw), mapList)
+            val kfzwop2Pair = if (SimulatorInput.KFZWOP2 !in reads) null
+            else CamTiming.switched(tableOf(SimulatorInput.KFZWOP, kfzwop), mapList)
+
+            val kfzwwlnmPair = symbolPairFor(SimulatorInput.KFZWWLNM, require2d = true)
+            val kfzwwlrlPair = symbolPairFor(SimulatorInput.KFZWWLRL, require2d = true)
+            // Held as x = coolant, y = load.
+            val kfzwwlrl = kfzwwlrlPair?.let { (def, map) ->
+                ecu.api.KfmiopAxisOrientation.normalize(map, def.yAxis?.unit?.contains("C") == true)
+            }
+            val fzwwlrlnPair = symbolPairFor(SimulatorInput.FZWWLRLN, require2d = true)
+
+            val krkte = if (extras.krkteAuthoritative) extras.krkte else (extras.krkte ?: scalar(krkteMap))
+            val krktePfi = if (extras.krkteAuthoritative) extras.krktePfi else (extras.krktePfi ?: scalar(krktePfiMap))
+            val krkteGdi = if (extras.krkteAuthoritative) extras.krkteGdi else (extras.krkteGdi ?: scalar(krkteGdiMap))
+
+            val sources = mutableMapOf<SimulatorInput, CoverageSource.FromBin>()
+            fun sourced(input: SimulatorInput, pair: Pair<TableDefinition, Map3d>?) {
+                val definition = pair?.first ?: return
+                sources[input] = CoverageSource.FromBin(
+                    definition.tableName,
+                    definition.zAxis.address.toLong().takeUnless { definition.kpAddressNote }
+                )
+            }
+            // A constant is a number by the time it gets here: its definition is the one holding that number under its name.
+            fun sourcedScalar(input: SimulatorInput, value: Double?) {
+                if (value == null) return
+                sourced(input, catalogSources[input] ?: mapList.firstOrNull { (d, m) ->
+                    d.tableName.startsWith(input.boschName, ignoreCase = true) && scalar(m) == value
+                })
+            }
+
+            listOf(
+                SimulatorInput.LDRXN to ldrxn,
+                SimulatorInput.KFTARX to kftarx,
+                SimulatorInput.KFMIRL to kfmirl,
+                SimulatorInput.KLMDMXNMOT to klmdmxnmot,
+                SimulatorInput.KFMDRLMXNMOT to kfmdrlmxnmot,
+                SimulatorInput.KFRLXTSRN to kfrlxtsrn,
+                SimulatorInput.KFLDHBN to kfldhbn,
+                SimulatorInput.KFVNTUXS to kfvntuxs,
+                SimulatorInput.KFVVTVATU to kfvvtvatu,
+                SimulatorInput.DS1_BOOST_TARGET to ds1BoostTarget,
+                SimulatorInput.KFURL to kfurl,
+                SimulatorInput.KFPRG to kfprg,
+                SimulatorInput.KFPBRK to kfpbrk,
+                SimulatorInput.KFFWTBR to kffwtbr,
+                SimulatorInput.FWFTBRTA to fwftbrta,
+                SimulatorInput.KFLDRL to kfldrl,
+                SimulatorInput.KFLDIMX to kfldimx,
+                SimulatorInput.LDIATA to imxAmbOffset,
+                SimulatorInput.KFLDRQ0 to (kfldrq0 ?: ldrq0dy),
+                SimulatorInput.KFLDRQ1 to (kfldrq1 ?: ldrq1dy),
+                SimulatorInput.KFLDRQ2 to kfldrq2,
+                SimulatorInput.LDRQ1ST to ldrq1st,
+                SimulatorInput.MLHFM to mlhfm,
+                SimulatorInput.TVUB to tvub,
+                SimulatorInput.KFKHFM to kfkhfm,
+                SimulatorInput.RKW to rkw,
+                SimulatorInput.PFI_SPLIT to pfiSplitWarm,
+                SimulatorInput.LAMFA to lamfa,
+                SimulatorInput.KFLBTS to kflbts,
+                SimulatorInput.KFZW to kfzw,
+                SimulatorInput.KFZWOP to kfzwop
+            ).forEach { (input, map) -> sourced(input, tableOf(input, map)) }
+            sourced(SimulatorInput.KFMIOP, rawKfmiopPair)
+            sourced(SimulatorInput.FKKVS, fkkvsPair)
+            sourcedScalar(SimulatorInput.MDNORM, mdnorm)
+            sourcedScalar(SimulatorInput.PVDSRXABS, pvdsrxabs)
+            sourcedScalar(SimulatorInput.LDRQ0S, ldrq0s)
+            sourcedScalar(SimulatorInput.TABGBTS, tabgbts)
+            sourcedScalar(SimulatorInput.KRKTE, krktePfi ?: krkte ?: krkteGdi)
+            sourcedScalar(SimulatorInput.KRKTE_PFI, krktePfi)
+            sourcedScalar(SimulatorInput.KRKTE_GDI, krkteGdi)
+            if (SimulatorInput.KRKTE !in sources) {
+                (sources[SimulatorInput.KRKTE_PFI] ?: sources[SimulatorInput.KRKTE_GDI])?.let { sources[SimulatorInput.KRKTE] = it }
+            }
+            sourced(SimulatorInput.UMDYLDR, umdyldrPair)
+            sourced(SimulatorInput.KFLDIOPU, kfldiopuPair)
+            sourced(SimulatorInput.LDDIMXN, lddimxnPair)
+            sourced(SimulatorInput.LDDIMNN, lddimnnPair)
+            sourced(SimulatorInput.TVLDMX, tvldmxPair)
+            sourced(SimulatorInput.KFDLULS, if (kfdluls == null) null else cut?.table)
+            sourced(SimulatorInput.TULV1, tulv1Pair)
+            sourced(SimulatorInput.LDRXNZK, ldrxnzkPair)
+            sourced(SimulatorInput.KFTARXZK, kftarxzkPair)
+            sourced(SimulatorInput.KFZW2, kfzw2Pair)
+            sourced(SimulatorInput.KFZWOP2, kfzwop2Pair)
+            sourced(SimulatorInput.KFZWWLNM, kfzwwlnmPair)
+            sourced(SimulatorInput.KFZWWLRL, kfzwwlrlPair)
+            sourced(SimulatorInput.FZWWLRLN, fzwwlrlnPair)
 
             return EcuCalibrationSnapshot(
                 label = label,
@@ -925,9 +1165,9 @@ data class EcuCalibrationSnapshot(
                 ldrq1st = ldrq1st,
                 ldrq0s = ldrq0s,
                 mlhfm = mlhfm,
-                krkte = if (extras.krkteAuthoritative) extras.krkte else (extras.krkte ?: scalar(krkteMap)),
-                krktePfi = if (extras.krkteAuthoritative) extras.krktePfi else (extras.krktePfi ?: scalar(krktePfiMap)),
-                krkteGdi = if (extras.krkteAuthoritative) extras.krkteGdi else (extras.krkteGdi ?: scalar(krkteGdiMap)),
+                krkte = krkte,
+                krktePfi = krktePfi,
+                krkteGdi = krkteGdi,
                 tvub = tvub,
                 fkkvs = fkkvs,
                 kfkhfm = kfkhfm,
@@ -943,7 +1183,22 @@ data class EcuCalibrationSnapshot(
                 ds1MapSwitchLabel = ds1MapSwitchLabel.takeIf { ecuModule.writeTargetPolicy.supportsMapSwitching },
                 slotKrktePfi = extras.slotKrktePfi,
                 slotKrkteGdi = extras.slotKrkteGdi,
-                kfldimxIsRelativePressure = extras.kfldimxIsRelativePressure
+                kfldimxIsRelativePressure = extras.kfldimxIsRelativePressure,
+                umdyldr = umdyldr,
+                kfldiopu = kfldiopu,
+                lddimxn = lddimxnPair?.second,
+                lddimnn = lddimnnPair?.second,
+                tvldmx = scalarOf(tvldmxPair)?.takeIf { it in 1.0..100.0 },
+                kfdluls = kfdluls,
+                tulv1 = scalarOf(tulv1Pair),
+                ldrxnzk = ldrxnzkPair?.second,
+                kftarxzk = kftarxzkPair?.second,
+                kfzw2 = kfzw2Pair?.second,
+                kfzwop2 = kfzwop2Pair?.second,
+                kfzwwlnm = kfzwwlnmPair?.second,
+                kfzwwlrl = kfzwwlrl,
+                fzwwlrln = fzwwlrlnPair?.second,
+                sources = sources
             )
         }
 

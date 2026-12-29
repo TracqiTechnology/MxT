@@ -197,7 +197,7 @@ object Me7Settings {
 }
 
 /** The bytes [this] is stored in, or null when it is stored nowhere. */
-private fun AxisDefinition.span(z: Boolean): LongRange? {
+internal fun AxisDefinition.span(z: Boolean): LongRange? {
     if (address <= 0 || (!z && (isVirtual || indexCount <= 0))) return null
     val element = maxOf(sizeBits / 8, 1).toLong()
     val step = element + maxOf(minorStrideBits / 8, 0)

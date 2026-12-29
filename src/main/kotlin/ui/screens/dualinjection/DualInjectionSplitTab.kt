@@ -1,7 +1,5 @@
 package ui.screens.dualinjection
 
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,27 +19,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import di.rememberDualInjectionViewModel
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
-import kotlin.math.round
 import ui.components.ChartSeries
-import ui.components.LabelledCheckbox
 import ui.components.LineChart
 import ui.components.MapSwitchPicker
 import ui.components.MapTable
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
-import ui.components.parseDecimalOrNull
 import ui.components.isWritable
+import ui.components.parseDecimalOrNull
 import ui.components.rememberWriteTarget
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
@@ -58,6 +54,7 @@ import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.round
 
 /**
  * MED17 `CalibrationStepId.PFI_SHARE` screen (`Med17PfiShare` artboard).
@@ -121,10 +118,12 @@ fun Med17PfiShareScreen(
 
     val writeReason = when {
         state.binReading || state.rereadPending -> "Waiting for the BIN to re-read"
-        !split.hasDefinition -> "PFI share is not in this definition"
+        !split.hasDefinition -> split.missingMapReason ?: "PFI share is not in this definition"
         split.hasLogError -> split.logError
         else -> null
     }
+    val changedCount = vm.pfiShareChangedCount(state)
+    val writeWhat = if (changedCount > 1) "PFI share × $changedCount" else "PFI share"
 
     PageWithWriteBand(
         modifier = Modifier.testTag("med17-pfi-share-page"),
@@ -132,10 +131,10 @@ fun Med17PfiShareScreen(
             Box(modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
                 WriteBand(
                     title = "PFI share",
-                    what = "PFI share",
+                    what = writeWhat,
                     target = writeTarget,
                     onWrite = { vm.writePfiShare(writeTarget) },
-                    enabled = state.canWritePfiShare && vm.pfiShareHasChanges(state),
+                    enabled = state.canWritePfiShare && changedCount > 0,
                     pending = state.binReading || state.rereadPending || split.showProgress ||
                         toolLogs?.readingFiles == true,
                     writeRefused = split.errorMessage != null,
@@ -143,7 +142,7 @@ fun Med17PfiShareScreen(
                     status = split.splitWriteOutcome.toWriteStatus(),
                     modifier = Modifier.testTag("med17-pfi-share-write-band"),
                     // On the left, so that what they say never moves the map switches or the button.
-                    controls = { if (writeReason == null && writeTarget.isWritable) PfiTablesToWrite(split, vm) },
+                    controls = { if (writeReason == null && writeTarget.isWritable) PfiTablesToWrite(split) },
                     options = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -166,9 +165,9 @@ fun Med17PfiShareScreen(
                         }
                         MapSwitchPicker(
                             switches = split.switches,
-                            selected = split.selectedSwitch,
+                            selected = split.selectedSwitches,
                             all = split.allSwitches,
-                            onSelect = vm::selectPfiMapSwitch,
+                            onSelect = vm::selectPfiMapSwitches,
                             onAll = vm::setAllPfiMapSwitches,
                             allLabel = "All ${split.switches.size} map switches",
                         )
@@ -216,6 +215,7 @@ fun Med17PfiShareScreen(
             if (!split.hasDefinition && state.binLoaded && !state.binReading) {
                 MissingDefinitionPlate(
                     mapName = "PFI share",
+                    reason = split.missingMapReason,
                     onOpenSetup = onOpenSetup,
                 )
             }
@@ -326,12 +326,26 @@ private fun PfiShareTablePlate(
             ) {
                 Kicker("PFI SHARE, % · RPM BY LOAD")
                 if (split.selectedView == Med17PfiShareView.SUGGESTED && split.suggestedEdited) {
-                    TqOutlineButton(
-                        text = "Reset",
-                        onClick = vm::resetPfiSuggestedMap,
-                        size = TqButtonSize.SMALL,
-                        modifier = Modifier.testTag("pfi-share-reset"),
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val editCount = split.suggestedEdits?.count ?: 0
+                        if (editCount > 0) {
+                            Text(
+                                "$editCount by hand",
+                                style = TqTheme.typography.bodySmall,
+                                color = colors.amber,
+                                modifier = Modifier.testTag("pfi-share-suggested-by-hand"),
+                            )
+                        }
+                        TqOutlineButton(
+                            text = "Reset",
+                            onClick = vm::resetPfiSuggestedMap,
+                            size = TqButtonSize.SMALL,
+                            modifier = Modifier.testTag("pfi-share-reset"),
+                        )
+                    }
                 }
             }
 
@@ -350,6 +364,7 @@ private fun PfiShareTablePlate(
                                 val sug = activeMap.zAxis.getOrNull(r)?.getOrNull(c)
                                 cur != null && sug != null && abs(sug - cur) > 0.1
                             },
+                            typed = { r, c -> split.suggestedEdits?.isTyped(r, c) == true },
                         )
                         Med17PfiShareView.CURRENT -> MapTable(
                             map = activeMap,
@@ -477,25 +492,14 @@ private fun PfiShareDiChartPlate(
 /** On-times to 0.1 µs: a share solved back to the limit is a rounding error off it, which the axis would scale to. */
 private fun List<Pair<Double, Double>>.roundedMs() = map { (rpm, ms) -> rpm to round(ms * 10_000.0) / 10_000.0 }
 
-/** Which tables a write fills, and the choice that adds the average-temperature ones. */
+/** Which tables a write fills (warm + average-temperature when present). */
 @Composable
-private fun PfiTablesToWrite(split: SplitCalculatorTabState, vm: DualInjectionViewModel) {
+private fun PfiTablesToWrite(split: SplitCalculatorTabState) {
     val tables = DualInjectionHelpers.pfiShareTablesText(split) ?: return
-    val style = TqTheme.typography.bodySmall
-    if (split.offersAverageTables) {
-        LabelledCheckbox(
-            "Average-temperature tables too",
-            split.averageTables,
-            vm::setPfiAverageTables,
-            Modifier.testTag("pfi-average-tables"),
-        )
-    }
-    Box {
-        if (split.offersAverageTables) {
-            // Keeps the room of the longer text, so that the tick stays where it is when it is clicked.
-            val longest = DualInjectionHelpers.pfiShareTablesText(split.copy(averageTables = true)).orEmpty()
-            Text(longest, style = style, modifier = Modifier.alpha(0f).clearAndSetSemantics {})
-        }
-        Text(tables, style = style, color = TqTheme.colors.text2, modifier = Modifier.testTag("pfi-write-tables"))
-    }
+    Text(
+        tables,
+        style = TqTheme.typography.bodySmall,
+        color = TqTheme.colors.text2,
+        modifier = Modifier.testTag("pfi-write-tables"),
+    )
 }
