@@ -1250,7 +1250,7 @@ Read [Actual pre-control in LDRPID](http://nefariousmotorsports.com/forum/index.
 
 #### Algorithm
 
-The algorithm is mostly based on [elRey's algorithm](http://nefariousmotorsports.com/forum/index.php?;topic=517.0) from the Nefarious Motorsports forums — one of the best-documented boost control linearization methods for ME7. Instead of building the table by hand from a handful of points, MxT fits a one-dimensional polynomial across the duty-versus-boost data inside the RPM and boost range your logs actually cover; cells outside the logged range stay as the file has them rather than extrapolating.
+The algorithm is mostly based on [elRey's algorithm](http://nefariousmotorsports.com/forum/index.php?;topic=517.0) from the Nefarious Motorsports forums — one of the best-documented boost control linearization methods for ME7. Instead of building the table by hand from a handful of points, MxT fits a straight line between the lowest and highest logged duties of each RPM row with at least two rising duty columns; rows without two duties keep the file's cells. Outside a row's logged duty span, boost is not extrapolated: **Non-Linear Boost** and **Linear Boost** stay empty with no chart line, **KFLDRL** passes the controller duty straight through (`out = in`, joining the line at both ends without falling), and **KFLDIMX** keeps the file's value read at the new pressure breakpoint below the line (capped at the line's start, with I-limit corrections taken off the line only) and holds the line's end above it. When the logs start above the file's first breakpoint, the new **KFLDIMX** pressure axis starts at the last file breakpoint up to which every row still holds its first value, then spans the logged boost range up to the file's highest boost request.
 
 #### Usage
 
@@ -1266,7 +1266,7 @@ Log the following parameters:
 
 Boost Control has three views on ME7: **Linearization**, **PID gains**, and **Faults**.
 
-**Linearization** puts the measured boost-over-duty chart (with **Non-Linear Boost**, which you can edit, and **Linear Boost** derived from it) together with the proposed **KFLDRL** and **KFLDIMX** beside the tables in the file. For feed-forward pre-control, the proposed **KFLDRL** uses the duty of pulls on target and steps it away from the target within the logged range. For a file that defines the axis twice, the axis choice is in the write band.
+**Linearization** puts the measured boost-over-duty chart (with **Non-Linear Boost**, where cells outside a row's logged span stay empty and typing a value into an empty cell extends the line to that duty, and **Linear Boost** derived from it) together with the proposed **KFLDRL** and **KFLDIMX** beside the tables in the file. For feed-forward pre-control, the proposed **KFLDRL** uses the duty of pulls on target and steps it away from the target within the logged range. For a file that defines the axis twice, the axis choice is in the write band.
 
 Open **Options** in the header to configure:
 * **At 20 °C** (on by default): corrects boost above ambient using logged `tans` before rows are pooled. If no log has `tans`, rows are used as logged; if only some have it, rows without it are left out and counted.

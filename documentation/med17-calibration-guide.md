@@ -652,7 +652,7 @@ The linearization process is tedious to do by hand — you need WOT pulls at var
 
 #### Algorithm
 
-The algorithm fits a one-dimensional polynomial to the duty cycle vs. boost relationship from logged data across the RPM and boost range your logs actually cover; cells outside the logged range stay as the file has them rather than extrapolating.
+For each RPM row with at least two rising logged duty columns, MxT fits a straight line between the lowest and highest logged duties; rows without two duties keep the file's cells. Outside a row's logged duty span, boost is not extrapolated: **Non-Linear Boost** and **Linear Boost** stay empty with no chart line, **KFLDRL** passes the controller duty straight through (`out = in`, joining the line at both ends without falling), and **KFLDIMX** keeps the file's value read at the new pressure breakpoint below the line (capped at the line's start, with I-limit corrections taken off the line only) and holds the line's end above it. When the logs start above the file's first breakpoint, the new **KFLDIMX** pressure axis starts at the last file breakpoint up to which every row still holds its first value, then spans the logged boost range up to the file's highest boost request.
 
 #### What to Log (DS1)
 
@@ -674,7 +674,7 @@ MxT's adapter layer handles the translation from DS1 signal names to the interna
 
 Boost Control has two views on MED17: **Linearization** and **PID gains**.
 
-**Linearization** puts the measured boost-over-duty chart (with **Non-Linear Boost**, which you can edit, and **Linear Boost** derived from it) together with the proposed **KFLDRL** (plus low-lift **KFLDRLAVS** where defined) and **KFLDIMX** (plus its low-lift twin where defined) beside the tables in the file. For feed-forward pre-control, the proposed **KFLDRL** uses the duty of pulls on target and steps it away from the target within the logged range.
+**Linearization** puts the measured boost-over-duty chart (with **Non-Linear Boost**, where cells outside a row's logged span stay empty and typing a value into an empty cell extends the line to that duty, and **Linear Boost** derived from it) together with the proposed **KFLDRL** (plus low-lift **KFLDRLAVS** where defined) and **KFLDIMX** (plus its low-lift twin where defined) beside the tables in the file. For feed-forward pre-control, the proposed **KFLDRL** uses the duty of pulls on target and steps it away from the target within the logged range.
 
 Open **Options** in the header to configure:
 * **At 20 °C** (on by default): corrects boost above ambient using logged `tans` before rows are pooled. If no log has `tans`, rows are used as logged; if only some have it, rows without it are left out and counted.
