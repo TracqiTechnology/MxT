@@ -98,6 +98,8 @@ enum class SimulatorInput(
     KFLBTS("KFLBTS", setOf(LAMBDA), absentNote = "logged lambda", presentIn = { it.kflbts != null }),
     TABGBTS("TABGBTS", setOf(LAMBDA), absentNote = "taken from load", presentIn = { it.tabgbts != null }),
     EXHAUST_TEMPERATURE("exhaust temperature", setOf(LAMBDA), absentNote = "estimated from load and speed"),
+    // Of the engine half: listed where the logs could not give it.
+    INTAKE_TEMPERATURE_RISE("intake temperature rise", PRESSURES, absentNote = "constant through the pull"),
 
     // Ignition
     KFZW("KFZW", TIMING, "${D.KFZW_DEG}°", presentIn = { it.kfzw != null }),

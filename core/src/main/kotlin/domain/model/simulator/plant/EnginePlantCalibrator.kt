@@ -113,7 +113,8 @@ object EnginePlantCalibrator {
             fueling = fueling,
             dyno = dyno,
             knock = knock,
-            summary = summary
+            summary = summary,
+            intakeRise = IntakeTemperatureRise.fit(pulls + history.flatMap { it.pulls })
         )
     }
 

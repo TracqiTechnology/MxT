@@ -29,7 +29,9 @@ data class EnginePlantModel(
     val fueling: FuelingPlantModel,
     val dyno: DynoPlantModel,
     val knock: KnockEnvelopeModel,
-    val summary: PlantCalibrationSummary
+    val summary: PlantCalibrationSummary,
+    /** How the intake temperature climbs through a pull; null with too few logged pulls, and it then stays put. */
+    val intakeRise: IntakeTemperatureRise? = null
 )
 
 /** Summary of calibration data coverage and model fit residuals. */

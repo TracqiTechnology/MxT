@@ -8,11 +8,14 @@ import domain.model.plsol.Plsol
 import domain.model.rlsol.Rlsol
 import domain.model.simulator.Me7Simulator
 import domain.model.simulator.PidSimulator
+import domain.model.simulator.coverage.CoverageEntry
+import domain.model.simulator.coverage.CoverageSource
 import domain.model.simulator.coverage.IgnitionRequest
 import domain.model.simulator.coverage.LoggedInputs
 import domain.model.simulator.coverage.SimulatedEcu
 import domain.model.simulator.coverage.SimulatorCoverage
 import domain.model.simulator.coverage.SimulatorDefaults
+import domain.model.simulator.coverage.SimulatorInput
 import domain.model.simulator.fuel.Injection
 import domain.model.simulator.fuel.MafSensor
 import domain.model.simulator.fuel.PortInjection
@@ -26,6 +29,7 @@ data class SimulationConditions(
     val startRpm: Double = 2500.0,
     val endRpm: Double = 6500.0,
     val baroMbar: Double = 1013.0,
+    /** The intake temperature at the start of the pull; it rises from there as the car's pulls did. */
     val iatC: Double = 25.0,
     val coolantC: Double = 90.0,
     val gear: Int = 3,
@@ -91,7 +95,9 @@ data class SimulatedStep(
     /** The MAF sensor's voltage; NaN without MLHFM. */
     val mafVoltage: Double = Double.NaN,
     /** The air is at or past the top of MLHFM. */
-    val mafAtCeiling: Boolean = false
+    val mafAtCeiling: Boolean = false,
+    /** The intake temperature (°C) at this step. */
+    val iatC: Double = 25.0
 )
 
 /** High-level KPI metrics summarizing a simulated pull. */
@@ -149,7 +155,7 @@ data class PullSimulationResult(
             Me7LogFileContract.Header.RPM_COLUMN_HEADER to steps.map { it.rpm },
             Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to steps.map { 100.0 },
             Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER to steps.map { baro },
-            Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER to steps.map { conditions.iatC },
+            Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER to steps.map { it.iatC },
             Me7LogFileContract.Header.REQUESTED_LOAD_HEADER to steps.map { it.rlsolPct },
             Me7LogFileContract.Header.ENGINE_LOAD_HEADER to steps.map { it.rlTruePct },
             Me7LogFileContract.Header.ACTUAL_LOAD_HEADER to steps.map { it.rlTruePct },
@@ -179,7 +185,7 @@ data class PullSimulationResult(
             Med17LogFileContract.Header.RPM_COLUMN_HEADER to steps.map { it.rpm },
             Med17LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to steps.map { 100.0 },
             Med17LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER to steps.map { baro },
-            Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER to steps.map { conditions.iatC },
+            Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER to steps.map { it.iatC },
             Med17LogFileContract.Header.REQUESTED_LOAD_HEADER to steps.map { it.rlsolPct },
             Med17LogFileContract.Header.ENGINE_LOAD_HEADER to steps.map { it.rlTruePct },
             Med17LogFileContract.Header.REQUESTED_PRESSURE_HEADER to steps.map { it.pssolMbar },
@@ -269,7 +275,12 @@ object ClosedLoopEngineSimulator {
                 fupsrls = plant.airflow.med17FupsrlsByRpm != null,
                 pbrints = plant.airflow.med17PbrintsByRpm != null
             )
-        )
+        ) + estimatedOfTheEngine(plant)
+
+    /** What the engine half stands in for where the logs could not give it. */
+    private fun estimatedOfTheEngine(plant: EnginePlantModel): List<CoverageEntry> = listOfNotNull(
+        SimulatorInput.INTAKE_TEMPERATURE_RISE.takeIf { plant.intakeRise == null }
+    ).map { CoverageEntry(it.boschName, CoverageSource.NotModelled(it.absentNote), it.figures) }
 
     private fun simulatedEcu(calibration: EcuCalibrationSnapshot): SimulatedEcu =
         ecu.registry.EcuModules.forPlatform(calibration.platform).simulator as SimulatedEcu
@@ -322,7 +333,7 @@ object ClosedLoopEngineSimulator {
                 controlDt = if (steps.isEmpty()) 0.0 else dt,
                 dt = dt,
                 baro = baro,
-                iat = iat,
+                iat = iat + (plant.intakeRise?.at(timeSec) ?: 0.0),
                 clt = clt,
                 plant = plant,
                 calibration = calibration,
@@ -679,7 +690,8 @@ object ClosedLoopEngineSimulator {
             injectionTimeMs = injection.timeMs,
             injectorDutyPct = injection.dutyPct,
             mafVoltage = MafSensor.voltage(referenceBase, rpm, rlTrue, airflowKgH),
-            mafAtCeiling = MafSensor.atCeiling(referenceBase, rpm, rlTrue, airflowKgH)
+            mafAtCeiling = MafSensor.atCeiling(referenceBase, rpm, rlTrue, airflowKgH),
+            iatC = iat
         )
 
         return StepTransition(step, nextPvdks)
