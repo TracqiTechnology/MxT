@@ -5,6 +5,7 @@ import data.contract.Me7LogFileContract.Header
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.model.ldrpid.BaseBoostRatio
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
 import domain.model.ldrpid.IlimitMaps
@@ -452,7 +453,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
 
     fun requestOscillationRunWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
-        state.writeBlockReason?.let { reason ->
+        (state.writeBlockReason ?: baseBoostRatioRefusal(writeTarget))?.let { reason ->
             _uiState.update { it.copy(writeOutcome = BinWriteOutcome.Error(reason)) }
             return
         }
@@ -508,7 +509,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
 
     fun requestWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
-        state.writeBlockReason?.let { reason ->
+        (state.writeBlockReason ?: baseBoostRatioRefusal(writeTarget))?.let { reason ->
             _uiState.update { it.copy(writeOutcome = BinWriteOutcome.Error(reason)) }
             return
         }
@@ -547,8 +548,11 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         _uiState.update { it.copy(pendingWrite = null) }
         val outcome = try {
             val target = pending.target
+            val kfvplguRefusal = baseBoostRatioRefusal(target)
             if (target != session.binWriter.resolveWriteTarget()) {
                 BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED)
+            } else if (kfvplguRefusal != null) {
+                BinWriteOutcome.Error(kfvplguRefusal)
             } else {
                 val targetFile = targetBinFile(target)
                 if (targetFile != null) {
@@ -586,7 +590,19 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     private fun targetBinFile(target: WriteTarget): File? = when (target) {
         is WriteTarget.ToDraft -> target.draft.binFile
         is WriteTarget.ToNewDraft -> session.workspace.state.value.revisions.firstOrNull { it.number == target.parent }?.file
+            ?: session.calibration.state.value.binFile
         is WriteTarget.Refused -> null
+    }
+
+    private fun baseBoostRatioRefusal(target: WriteTarget): String? {
+        val cal = session.calibration.state.value
+        val def = BaseBoostRatio.definitionIn(cal.allTableDefinitions) ?: return null
+        val file = targetBinFile(target) ?: cal.binFile
+        if (file != null && file.isFile) {
+            val fromFile = session.calibration.readTablesFromBin(file, listOf(def)).getOrNull()
+            if (fromFile != null) return BaseBoostRatio.refusal(fromFile, listOf(def))
+        }
+        return BaseBoostRatio.refusal(cal.tables, cal.allTableDefinitions)
     }
 
     private fun readCalibrationLocked(): Boolean {
@@ -656,7 +672,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     steadyMaps = steadyMaps,
                     factorState = factorState,
                     gainForRunText = it.gainForRunText.ifBlank { defaultGain },
-                    writeBlockReason = session.ecuModule.workflow.ldrpidWriteBlockedReason(kfldrl?.first, kfldimx?.first),
+                    writeBlockReason = session.ecuModule.workflow.ldrpidWriteBlockedReason(kfldrl?.first, kfldimx?.first)
+                        ?: BaseBoostRatio.refusal(tables, cal.allTableDefinitions),
                     optimization = null,
                     edited = it.edited.filterKeys(declined::containsKey),
                     declined = declined,

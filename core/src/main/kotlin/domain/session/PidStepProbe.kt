@@ -2,6 +2,7 @@ package domain.session
 
 import data.contract.LogHeaderConfig
 import domain.math.map.Map3d
+import domain.model.ldrpid.BaseBoostRatio
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.FixedDutyMeasurements.LogProvenance
 import domain.model.ldrpid.IlimitMaps
@@ -31,6 +32,7 @@ private fun preparePid(inputs: StepInputs): StepProposal? {
     val session = inputs.session
     val module = session.ecuModule
     if (module.workflow.ldrpidWriteBlockedReason(drl.first, imx.first) != null) return null
+    if (BaseBoostRatio.refusal(inputs.tables, inputs.calibration.allTableDefinitions) != null) return null
     val logs = inputs.logs("pid-gains")
     val sweepLogs = inputs.logs("ldrpid")
     if (logs.pending || sweepLogs.pending || (logs.logs.isEmpty() && sweepLogs.logs.isEmpty())) return null

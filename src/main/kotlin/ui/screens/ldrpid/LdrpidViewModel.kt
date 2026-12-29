@@ -9,6 +9,7 @@ import data.parser.xdf.TableDefinition
 import data.project.Revision
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.model.ldrpid.BaseBoostRatio
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
 import domain.model.ldrpid.BoostRunMaps
@@ -608,7 +609,7 @@ class LdrpidViewModel(
     fun requestFaultWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         synchronized(stateLock) {
             val state = _uiState.value
-            state.writeBlockReason?.let { reason ->
+            (state.writeBlockReason ?: baseBoostRatioRefusal(writeTarget))?.let { reason ->
                 _uiState.update { it.copy(faultWriteOutcome = BinWriteOutcome.Error(reason)) }
                 return
             }
@@ -657,7 +658,10 @@ class LdrpidViewModel(
             _uiState.update { it.copy(pendingFaultWrite = null) }
             p
         }
-        val outcome = try {
+        val kfvplguRefusal = baseBoostRatioRefusal(pending.target)
+        val outcome = if (kfvplguRefusal != null) {
+            BinWriteOutcome.Error(kfvplguRefusal)
+        } else try {
             session.binWriter.writeBatchToDraft(pending.batch, asked = pending.target)
         } catch (e: Exception) {
             BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
@@ -804,7 +808,7 @@ class LdrpidViewModel(
     fun requestWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
         fun refuse(reason: String) = _uiState.update { it.copy(writeOutcome = BinWriteOutcome.Error(reason)) }
-        state.writeBlockReason?.let { return refuse(it) }
+        (state.writeBlockReason ?: baseBoostRatioRefusal(writeTarget))?.let { return refuse(it) }
         if (state.nothingToWrite) return refuse(state.nothingToWriteReason)
         val kfldrl = if (state.writesKfldrl) kfldrlWrite(state) else null
         val kfldrlTwin = kfldrl?.let { kfldrlTwin(state, it) }
@@ -905,7 +909,8 @@ class LdrpidViewModel(
 
     private fun sweepWrite(state: LdrpidUiState, target: WriteTarget, duty: Int?): PendingSweepWrite {
         check(target.isWritable) { (target as WriteTarget.Refused).reason }
-        check(state.writeBlockReason == null) { state.writeBlockReason.orEmpty() }
+        val blockReason = state.writeBlockReason ?: baseBoostRatioRefusal(target)
+        check(blockReason == null) { blockReason.orEmpty() }
         check(!state.showProgress && !state.fixedDutyLoading) { "Reading the logs and sweep's original maps." }
         check(target == session.binWriter.resolveWriteTarget()) { WriteTarget.DRAFT_CHANGED }
         val reading = "Reading the calibration. Nothing was written."
@@ -1127,7 +1132,7 @@ class LdrpidViewModel(
     /** KFLDRL alone, for a caller without the page: the page writes both through [requestWrite]. */
     fun requestWriteKfldrl(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
-        state.writeBlockReason?.let { reason ->
+        (state.writeBlockReason ?: baseBoostRatioRefusal(writeTarget))?.let { reason ->
             _uiState.update { it.copy(writeKfldrlOutcome = BinWriteOutcome.Error(reason)) }
             return
         }
@@ -1154,7 +1159,7 @@ class LdrpidViewModel(
 
     fun requestWriteKfldimx(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
-        state.writeBlockReason?.let { reason ->
+        (state.writeBlockReason ?: baseBoostRatioRefusal(writeTarget))?.let { reason ->
             _uiState.update { it.copy(writeKfldimxOutcome = BinWriteOutcome.Error(reason)) }
             return
         }
@@ -1186,6 +1191,22 @@ class LdrpidViewModel(
         val pending = state.pendingWrite ?: return null
         _uiState.update { it.copy(pendingWrite = null) }
         if (state.writeBlockReason != null) return null
+        val target = when (pending) {
+            is LdrpidPendingWrite.Kfldrl -> pending.target
+            is LdrpidPendingWrite.Kfldimx -> pending.target
+            is LdrpidPendingWrite.Both -> pending.target
+        }
+        baseBoostRatioRefusal(target)?.let { reason ->
+            val err = BinWriteOutcome.Error(reason)
+            _uiState.update {
+                when (pending) {
+                    is LdrpidPendingWrite.Kfldrl -> it.copy(writeKfldrlOutcome = err)
+                    is LdrpidPendingWrite.Kfldimx -> it.copy(writeKfldimxOutcome = err)
+                    is LdrpidPendingWrite.Both -> it.copy(writeOutcome = err)
+                }
+            }
+            return err
+        }
 
         return when (pending) {
             is LdrpidPendingWrite.Kfldrl -> {
@@ -1375,7 +1396,7 @@ class LdrpidViewModel(
         val writeBlockReason = session.ecuModule.workflow.ldrpidWriteBlockedReason(
             kfldrlDef = kfldrlPair?.first,
             kfldimxDef = kfldimxPair?.first
-        )
+        ) ?: BaseBoostRatio.refusal(cal.tables, cal.allTableDefinitions)
         return CalibrationSnapshot(
             binLoaded = cal.binLoaded,
             binFileName = if (cal.binLoaded) cal.binFile?.name else null,
@@ -1392,6 +1413,24 @@ class LdrpidViewModel(
             pairsChanged = pairsChanged,
             sourcesChanged = sourcesChanged
         )
+    }
+
+    private fun targetBinFile(target: WriteTarget): File? = when (target) {
+        is WriteTarget.ToDraft -> target.draft.binFile
+        is WriteTarget.ToNewDraft -> session.workspace.state.value.revisions.firstOrNull { it.number == target.parent }?.file
+            ?: session.calibration.state.value.binFile
+        is WriteTarget.Refused -> null
+    }
+
+    private fun baseBoostRatioRefusal(target: WriteTarget): String? {
+        val cal = session.calibration.state.value
+        val def = BaseBoostRatio.definitionIn(cal.allTableDefinitions) ?: return null
+        val file = targetBinFile(target) ?: cal.binFile
+        if (file != null && file.isFile) {
+            val fromFile = session.calibration.readTablesFromBin(file, listOf(def)).getOrNull()
+            if (fromFile != null) return BaseBoostRatio.refusal(fromFile, listOf(def))
+        }
+        return BaseBoostRatio.refusal(cal.tables, cal.allTableDefinitions)
     }
 
     /** Pure, side-effect-free state transform safe under `MutableStateFlow.update` CAS retries. */

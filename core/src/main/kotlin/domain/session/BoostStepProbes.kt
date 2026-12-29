@@ -5,6 +5,7 @@ import data.contract.Me7LogFileContract.Header
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
+import domain.model.ldrpid.BaseBoostRatio
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
 import domain.model.ldrpid.FileBoostRequest
@@ -59,6 +60,7 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
     val imx = inputs.map(KFLDIMX) ?: return null
     val session = inputs.session
     if (session.ecuModule.workflow.ldrpidWriteBlockedReason(drl.first, imx.first) != null) return null
+    if (BaseBoostRatio.refusal(inputs.tables, inputs.calibration.allTableDefinitions) != null) return null
     val logs = inputs.logs("ldrpid")
     if (logs.pending || logs.logs.isEmpty()) return null
     val options = inputs.boostFlowOptions()
