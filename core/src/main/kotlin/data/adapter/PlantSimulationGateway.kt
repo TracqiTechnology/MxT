@@ -30,6 +30,7 @@ import domain.model.simulator.plant.PlantLogLoader
 import domain.model.simulator.plant.RevisionPulls
 import domain.model.simulator.plant.TurboDynamics
 import domain.model.simulator.plant.detectDs1MapSwitchLabel
+import domain.model.simulator.replay.ReplayReport
 import domain.model.simulator.plant.WidebandLog
 import domain.port.SimulationBinChoice
 import domain.port.SimulationGateway
@@ -252,21 +253,26 @@ class PlantSimulationGateway : ConfiguredColumnsGateway, ConditionChecksGateway 
     private val checking = Any()
 
     @Volatile
-    private var lastAccuracy: Pair<AccuracyKey, HeldOutAccuracy?>? = null
+    private var lastReport: Pair<AccuracyKey, ReplayReport>? = null
 
     override fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy? = heldOutAccuracy(request, DEFAULT_CAM_COLUMN)
 
-    override fun heldOutAccuracy(request: SimulationRunRequest, camAngleColumn: String): HeldOutAccuracy? = synchronized(checking) {
-        if (!request.useCarHistory || request.activeDefinitions.isEmpty()) return@synchronized null
+    override fun heldOutAccuracy(request: SimulationRunRequest, camAngleColumn: String): HeldOutAccuracy? =
+        replayReport(request, camAngleColumn).closedLoop
+
+    override fun replayReport(request: SimulationRunRequest, camAngleColumn: String): ReplayReport = synchronized(checking) {
+        if (!request.useCarHistory || request.activeDefinitions.isEmpty()) return@synchronized ReplayReport(null)
         val base = request.baseRevisionNumber
-        val revisions = request.sameEcuLogsByRevision.filterValues { it.isNotEmpty() }.keys.filter { base == null || it <= base }.sortedDescending()
+        val logs = withoutRepeats(request.sameEcuLogsByRevision)
+        val revisions = logs.filterValues { it.isNotEmpty() }.keys.filter { base == null || it <= base }.sortedDescending()
         val widebandLogs = historyWidebandLogs(request).distinctBy { it.file.absolutePath }
         val runs = pullsOf(
-            revisions, request, HELD_OUT_REVISIONS + TurboDynamics.MAX_REVISIONS, camAngleColumn, widebandLogs.mapNotNull(::widebandIn)
+            revisions, request.copy(sameEcuLogsByRevision = logs), HELD_OUT_REVISIONS + TurboDynamics.MAX_REVISIONS, camAngleColumn,
+            widebandLogs.mapNotNull(::widebandIn)
         )
         val bins = runs.take(HELD_OUT_REVISIONS + 1).mapNotNull { request.revisionBins[it.revision] }.filter { it.file.isFile }
         val key = AccuracyKey(
-            runs.map { run -> run.revision to request.sameEcuLogsByRevision.getValue(run.revision).map { keyOf(it, request.platform, camAngleColumn) } },
+            runs.map { run -> run.revision to logs.getValue(run.revision).map { keyOf(it, request.platform, camAngleColumn) } },
             widebandLogs.map { keyOf(it, request.platform, camAngleColumn) },
             bins.map { Triple(it.file.absolutePath, it.file.lastModified(), it.hack5120) },
             request.activeDefinitions, request.selectedMaps,
@@ -275,15 +281,26 @@ class PlantSimulationGateway : ConfiguredColumnsGateway, ConditionChecksGateway 
                 request.hasOpenCar, request.ds1MapSwitchLabel, request.dynoProfile
             )
         )
-        lastAccuracy?.let { (of, accuracy) -> if (of == key) return@synchronized accuracy }
+        lastReport?.let { (of, report) -> if (of == key) return@synchronized report }
         val calibrations = runs.take(HELD_OUT_REVISIONS + 1).parallelStream().map { run ->
             run.revision to request.revisionBins[run.revision]?.takeIf { it.file.isFile }?.let { bin ->
                 val maps = FileInputStream(bin.file).use { BinParser.parseToList(it, request.activeDefinitions) }
                 snapshotOf(request, bin, maps, "", detectDs1MapSwitchLabel(run.pulls.map { it.samples }, request.ds1MapSwitchLabel))
             }
         }.toList().toMap()
-        PlantBacktestValidator.accuracyOf(PlantBacktestValidator.heldOut(runs, HELD_OUT_REVISIONS, request.dynoProfile) { calibrations[it] })
-            .also { lastAccuracy = key to it }
+        val pulls = PlantBacktestValidator.heldOut(runs, HELD_OUT_REVISIONS, request.dynoProfile) { calibrations[it] }
+        ReplayReport.of(pulls, PlantBacktestValidator.accuracyOf(pulls)).also { lastReport = key to it }
+    }
+
+    /**
+     * [logs] with a drive filed twice kept only under its oldest revision, so that no revision is predicted from its own
+     * pulls. Told by the log's digest; a reference without one is kept.
+     */
+    private fun withoutRepeats(logs: Map<Int, List<SimulationLogRef>>): Map<Int, List<SimulationLogRef>> {
+        val seen = mutableSetOf<String>()
+        return logs.keys.sorted().associateWith { revision ->
+            logs.getValue(revision).filter { it.sha256.length != SHA256_LENGTH || seen.add(it.sha256) }
+        }
     }
 
     private fun historyWidebandLogs(request: SimulationRunRequest): List<SimulationLogRef> =
@@ -321,7 +338,7 @@ class PlantSimulationGateway : ConfiguredColumnsGateway, ConditionChecksGateway 
     }
 
     private fun keyOf(log: SimulationLogRef, platform: EcuPlatform, camAngleColumn: String) =
-        LogKey(log.file.absolutePath, log.file.lastModified(), log.file.length(), platform, log.hack5120, camAngleColumn)
+        LogKey(log.file.absolutePath, log.file.lastModified(), log.file.length(), platform, log.hack5120, camAngleColumn, log.sha256)
 
     private val widebandByLog = ConcurrentHashMap<Pair<String, Long>, Optional<WidebandLog>>()
 
@@ -329,7 +346,8 @@ class PlantSimulationGateway : ConfiguredColumnsGateway, ConditionChecksGateway 
         widebandByLog.computeIfAbsent(log.file.absolutePath to log.file.lastModified()) { Optional.ofNullable(WidebandLog.read(log.file)) }.orElse(null)
 
     private data class LogKey(
-        val path: String, val modified: Long, val length: Long, val platform: EcuPlatform, val hack5120: Boolean, val camAngleColumn: String
+        val path: String, val modified: Long, val length: Long, val platform: EcuPlatform, val hack5120: Boolean, val camAngleColumn: String,
+        val sha256: String
     )
 
     /** Most of a car's logs hold no pull, and there can be hundreds between two revisions that do. */
@@ -384,6 +402,7 @@ class PlantSimulationGateway : ConfiguredColumnsGateway, ConditionChecksGateway 
         /** How many revisions the simulator is checked against. */
         const val HELD_OUT_REVISIONS = 6
         const val UNLOGGED_DS1_LABEL = "Gasoline 0"
+        const val SHA256_LENGTH = 64
         val DEFAULT_CAM_COLUMN = Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER.defaultHeader
     }
 }

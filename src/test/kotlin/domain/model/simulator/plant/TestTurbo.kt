@@ -29,7 +29,8 @@ internal data class TestTurbo(val spring: Double = 600.0, val gain: Double = 14.
                     EngineLogSample(
                         timeSec = t, rpm = rpm, throttlePct = 100.0, pedalPct = 100.0, baroMbar = 1000.0, iatC = iat, coolantC = 90.0,
                         requestedLoadPct = 200.0, actualLoadPct = (pressure - 70.0) * 0.1, requestedMapMbar = 2600.0, actualMapMbar = pressure,
-                        wgdcPct = duty, timingDeg = 12.0, gear = gear, sourceFile = file
+                        wgdcPct = duty, timingDeg = 12.0, gear = gear, sourceFile = file,
+                        observed = RawObservations(prePressureMbar = pressure)
                     )
                 )
             }

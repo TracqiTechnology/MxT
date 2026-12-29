@@ -9,6 +9,7 @@ import data.project.MapAssignment
 import domain.math.map.Map3d
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.HeldOutAccuracy
+import domain.model.simulator.replay.ReplayReport
 import java.io.File
 
 /** Lightweight, parser-decoupled handle to a stored log file for closed-loop simulation. */
@@ -79,4 +80,11 @@ interface SimulationGateway {
      * before it, and compares with their logs. Null without two revisions with full-throttle pulls and a BIN.
      */
     fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy?
+
+    /**
+     * [heldOutAccuracy] with each half of the simulator scored on its own beside it. [camAngleColumn] is the intake cam
+     * angle column Setup → Log Headers names.
+     */
+    fun replayReport(request: SimulationRunRequest, camAngleColumn: String): ReplayReport =
+        ReplayReport(heldOutAccuracy(request))
 }
