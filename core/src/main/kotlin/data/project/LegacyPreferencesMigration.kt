@@ -211,7 +211,7 @@ object LegacyPreferencesMigration {
             krkateAlreadyPressureCompensated = diNode?.getBoolean("krkate_already_pressure_compensated", false) ?: false,
             referencePortDifferentialPressureBar = diNode?.getDouble("reference_port_differential_pressure", 3.0) ?: 3.0,
             operatingManifoldPressureBarGauge = diNode?.getDouble("operating_manifold_pressure_gauge", 0.0) ?: 0.0,
-            referenceDirectPressureBarAbsolute = diNode?.getDouble("reference_direct_pressure_absolute", 240.0) ?: 240.0,
+            referenceDirectPressureBarAbsolute = diNode?.getDouble("reference_direct_pressure_absolute", 100.0) ?: 100.0,
             numPortInjectors = diNode?.get("num_port_injectors", "5")?.toIntOrNull() ?: 5,
             numDirectInjectors = diNode?.get("num_direct_injectors", "5")?.toIntOrNull() ?: 5,
         )

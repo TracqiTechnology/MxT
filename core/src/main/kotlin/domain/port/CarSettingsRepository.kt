@@ -98,7 +98,7 @@ data class DualInjectionSettings(
     val krkateAlreadyPressureCompensated: Boolean = false,
     val referencePortDifferentialPressureBar: Double = 3.0,
     val operatingManifoldPressureBarGauge: Double = 0.0,
-    val referenceDirectPressureBarAbsolute: Double = 240.0,
+    val referenceDirectPressureBarAbsolute: Double = 100.0,
     val numPortInjectors: Int = 5,
     val numDirectInjectors: Int = 5
 )

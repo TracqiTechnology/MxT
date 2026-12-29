@@ -35,10 +35,10 @@ enum class PressureCompensationMode {
  */
 data class InjectionPressureContext(
     val mode: PressureCompensationMode = PressureCompensationMode.REFERENCE_TO_OPERATING,
-    val referencePfiDifferentialBar: Double = 4.0,
+    val referencePfiDifferentialBar: Double = 3.0,
     val operatingPfiRailGaugeBar: Double = 4.0,
     val operatingManifoldGaugeBar: Double = 0.0,
-    val referenceGdiRailBarAbsolute: Double = 240.0,
+    val referenceGdiRailBarAbsolute: Double = 100.0,
     val operatingGdiRailBarAbsolute: Double = 240.0
 ) {
     val operatingPfiDifferentialBar: Double

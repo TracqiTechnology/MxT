@@ -161,9 +161,10 @@ class PresetsTest {
     }
 
     @Test
-    fun `GDI presets use 240 bar nominal HPFP pressure`() {
+    fun `GDI presets use 100 bar KRKATE reference pressure`() {
+        // KLTIKRPR = 1.0 at 100 bar rail pressure on MED17.1.62; preset flows are worked back from stock KRKATE (#414).
         InjectorPresets.byType(InjectorType.GDI).forEach {
-            assertEquals(240.0, it.fuelPressureBar, "${it.name} must use 240 bar (HPFP nominal)")
+            assertEquals(100.0, it.fuelPressureBar, "${it.name} must use 100 bar (KRKATE reference)")
         }
     }
 

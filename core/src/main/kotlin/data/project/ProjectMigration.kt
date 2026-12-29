@@ -29,6 +29,40 @@ object ProjectMigration {
         return car.copy(setup = car.setup.copy(hardware = hardware, settings = settings.withHardware(hardware)))
     }
 
+    /**
+     * [car] as read from [raw]. A car saved before #414 stored the old 240 bar GDI (and/or 4 bar PFI)
+     * default reference pressures; migrate those defaults to 100 bar / 3 bar while keeping custom values
+     * and any post-migration explicit 240 bar setting intact.
+     */
+    fun withReferencePressures(car: Car, raw: JsonObject): Car {
+        val settings = car.setup.settings ?: return car
+        val dualJson = ((raw["setup"] as? JsonObject)?.get("settings") as? JsonObject)?.get(DUAL) as? JsonObject
+            ?: return car
+        if (dualJson.containsKey("referenceDirectPressureMigrated")) return car
+        val di = settings.dualInjection
+        val nextGdi = if (di.referenceDirectPressureBarAbsolute == LEGACY_GDI_REFERENCE_BAR) {
+            DEFAULT_GDI_REFERENCE_BAR
+        } else {
+            di.referenceDirectPressureBarAbsolute
+        }
+        val nextPfi = if (di.referencePortDifferentialPressureBar == LEGACY_PFI_REFERENCE_BAR) {
+            DEFAULT_PFI_REFERENCE_BAR
+        } else {
+            di.referencePortDifferentialPressureBar
+        }
+        return car.copy(
+            setup = car.setup.copy(
+                settings = settings.copy(
+                    dualInjection = di.copy(
+                        referenceDirectPressureBarAbsolute = nextGdi,
+                        referencePortDifferentialPressureBar = nextPfi,
+                        referenceDirectPressureMigrated = true,
+                    )
+                )
+            )
+        )
+    }
+
     /** The hardware [settings] built in memory say is fitted (a first-start import of old preferences). */
     fun hardwareFrom(family: EcuPlatform, settings: ConfigurationProfile): CarHardware =
         hardwareFrom(family) { section, key ->
@@ -73,4 +107,8 @@ object ProjectMigration {
     private const val SIZE = "fuelInjectorSize"
     private const val PORT = "portInjectorFlowRateCcMin"
     private const val DIRECT = "directInjectorFlowRateCcMin"
+    private const val LEGACY_GDI_REFERENCE_BAR = 240.0
+    private const val DEFAULT_GDI_REFERENCE_BAR = 100.0
+    private const val LEGACY_PFI_REFERENCE_BAR = 4.0
+    private const val DEFAULT_PFI_REFERENCE_BAR = 3.0
 }

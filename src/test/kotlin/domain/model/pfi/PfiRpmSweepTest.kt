@@ -27,15 +27,16 @@ class PfiRpmSweepTest {
             directKrkte = 0.04
         )
 
+        // When pressureContext is omitted, PFI uses reference = operating = portFuelPressureBar (4 bar -> 1.0x),
+        // while GDI uses InjectionPressureContext's 100 bar ref / 240 bar operating rail (sqrt(100/240); #414).
+        val expectedPort = 100.0 * 0.50 * 0.05
+        val expectedDirect = 100.0 * 0.50 * 0.04 * kotlin.math.sqrt(100.0 / 240.0)
         assertEquals(3, rows.size, "Should have rows at 2000, 3000, 4000")
         for (row in rows) {
             assertEquals(50.0, row.pfiSharePercent, 1e-9)
-            // portOnTime = 100 * 0.50 * 0.05 = 2.5
-            assertEquals(2.5, row.portOnTimeMs, 1e-9)
-            // directOnTime = 100 * 0.50 * 0.04 = 2.0
-            assertEquals(2.0, row.directOnTimeMs, 1e-9)
-            // total = 4.5
-            assertEquals(4.5, row.totalFuelMs, 1e-9)
+            assertEquals(expectedPort, row.portOnTimeMs, 1e-9)
+            assertEquals(expectedDirect, row.directOnTimeMs, 1e-9)
+            assertEquals(expectedPort + expectedDirect, row.totalFuelMs, 1e-9)
         }
     }
 
@@ -121,7 +122,8 @@ class PfiRpmSweepTest {
             pfiShareCurve = curve,
             portKrkte = 0.05,
             directKrkte = 0.04,
-            diMaxOnTimeMs = 6.0
+            diMaxOnTimeMs = 6.0,
+            pressureContext = InjectionPressureContext(mode = PressureCompensationMode.ALREADY_COMPENSATED),
         )
 
         // At 5% PFI, DI on-time = 200 * 0.95 * 0.04 = 7.6 ms → over 6.0 limit
@@ -146,7 +148,8 @@ class PfiRpmSweepTest {
             pfiShareCurve = curve,
             portKrkte = 0.05,
             directKrkte = 0.06,
-            diMaxOnTimeMs = 6.0
+            diMaxOnTimeMs = 6.0,
+            pressureContext = InjectionPressureContext(mode = PressureCompensationMode.ALREADY_COMPENSATED),
         )
 
         for (row in rows) {
@@ -244,7 +247,8 @@ class PfiRpmSweepTest {
             rpmBins = doubleArrayOf(3000.0),
             loadBins = doubleArrayOf(50.0, 100.0, 200.0),
             portKrkte = 0.05,
-            directKrkte = 0.04
+            directKrkte = 0.04,
+            pressureContext = InjectionPressureContext(mode = PressureCompensationMode.ALREADY_COMPENSATED),
         )
 
         // At load=50: totalFuel = 50 * 0.04 = 2.0 ms → requiredDi = min(4.0, 2.0) = 2.0 → pfiShare = 0%

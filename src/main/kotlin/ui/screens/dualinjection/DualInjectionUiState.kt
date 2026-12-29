@@ -170,7 +170,7 @@ data class SplitCalculatorTabState(
     val referencePfiPressure: String = "3.0",
     val operatingPfiRailPressure: String = "4.0",
     val operatingManifoldPressure: String = "0.0",
-    val referenceGdiPressure: String = "240.0",
+    val referenceGdiPressure: String = "100.0",
     val operatingGdiPressure: String = "240.0",
     val pfiSplitCatalog: PfiShareCalculator.Ds1PfiShareCatalog = PfiShareCalculator.Ds1PfiShareCatalog(
         nativeWarm = null,

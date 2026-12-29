@@ -106,7 +106,7 @@ private fun preparePfiShare(inputs: StepInputs): StepProposal? {
             referencePfiDifferentialBar = displayed(settings.referencePortDifferentialPressureBar.takeIf { it > 0 } ?: 3.0),
             operatingPfiRailGaugeBar = displayed(settings.portInjectorFuelPressureBar),
             operatingManifoldGaugeBar = displayed(settings.operatingManifoldPressureBarGauge),
-            referenceGdiRailBarAbsolute = displayed(settings.referenceDirectPressureBarAbsolute.takeIf { it > 0 } ?: 240.0),
+            referenceGdiRailBarAbsolute = displayed(settings.referenceDirectPressureBarAbsolute.takeIf { it > 0 } ?: 100.0),
             operatingGdiRailBarAbsolute = displayed(settings.directInjectorFuelPressureBar),
         ).also { it.validate() }
         val (_, proposed) = calculatePfiReversal(

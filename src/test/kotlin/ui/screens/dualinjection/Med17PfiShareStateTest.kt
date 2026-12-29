@@ -66,12 +66,15 @@ class Med17PfiShareStateTest {
 
     @Test
     fun `the suggested share holds DI on-time to the typed target`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
-        assertEquals(6.0, vm.uiState.value.split.suggestedDiPoints.maxOf { it.second }, 0.05)
-
-        vm.updateTargetDiOnTime("5.0")
+        // With KRKATE = 0.032 ms/% at 100 bar ref / 240 bar op (effective 0.02066 ms/%), DEFAULT_2D_LOAD_BINS max
+        // (200% load) reaches 4.13 ms DI-only, so both 4.0 ms and 3.0 ms targets actively cap DI via PFI share (#414).
+        vm.updateTargetDiOnTime("4.0")
         waitForIdle()
+        assertEquals(4.0, vm.uiState.value.split.suggestedDiPoints.maxOf { it.second }, 0.05)
 
-        assertEquals(5.0, vm.uiState.value.split.suggestedDiPoints.maxOf { it.second }, 0.05)
+        vm.updateTargetDiOnTime("3.0")
+        waitForIdle()
+        assertEquals(3.0, vm.uiState.value.split.suggestedDiPoints.maxOf { it.second }, 0.05)
     }
 
     @Test

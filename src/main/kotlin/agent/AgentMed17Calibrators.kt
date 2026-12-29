@@ -315,10 +315,10 @@ internal object AgentMed17Calibrators {
         )
         return InjectionPressureContext(
             mode = if (alreadyComp) PressureCompensationMode.ALREADY_COMPENSATED else PressureCompensationMode.REFERENCE_TO_OPERATING,
-            referencePfiDifferentialBar = args.dbl("reference_pfi_bar") ?: 4.0,
+            referencePfiDifferentialBar = args.dbl("reference_pfi_bar") ?: 3.0,
             operatingPfiRailGaugeBar = args.dbl("operating_pfi_rail_bar") ?: 4.0,
             operatingManifoldGaugeBar = args.dbl("operating_manifold_bar") ?: 0.0,
-            referenceGdiRailBarAbsolute = args.dbl("reference_gdi_bar") ?: 240.0,
+            referenceGdiRailBarAbsolute = args.dbl("reference_gdi_bar") ?: 100.0,
             operatingGdiRailBarAbsolute = args.dbl("operating_gdi_bar") ?: 240.0,
         )
     }

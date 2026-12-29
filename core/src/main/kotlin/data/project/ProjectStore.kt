@@ -121,7 +121,10 @@ class ProjectStore(val root: File) {
             try {
                 val tree = json.parseToJsonElement(readSharedText(file)).jsonObject
                 val car = json.decodeFromJsonElement(Car.serializer(), tree)
-                readable += ProjectMigration.withHardware(car, tree).withHack5120PerRevision()
+                readable += ProjectMigration.withReferencePressures(
+                    ProjectMigration.withHardware(car, tree),
+                    tree,
+                ).withHack5120PerRevision()
             } catch (e: Exception) {
                 unreadable += UnreadableCar(dir.name, e.message?.lineSequence()?.firstOrNull() ?: e.javaClass.simpleName)
             }

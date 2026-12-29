@@ -110,9 +110,11 @@ data class DualInjectionConfig(
     val krkateAlreadyPressureCompensated: Boolean = false,
     val referencePortDifferentialPressureBar: Double = 3.0,
     val operatingManifoldPressureBarGauge: Double = 0.0,
-    val referenceDirectPressureBarAbsolute: Double = 240.0,
+    val referenceDirectPressureBarAbsolute: Double = 100.0,
     val numPortInjectors: Int = 5,
-    val numDirectInjectors: Int = 5
+    val numDirectInjectors: Int = 5,
+    /** Set once #414's 100 bar GDI / 3 bar PFI reference pressure defaults apply to this car. */
+    val referenceDirectPressureMigrated: Boolean = true
 )
 
 @Serializable

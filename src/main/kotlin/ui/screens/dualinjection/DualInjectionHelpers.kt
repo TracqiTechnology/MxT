@@ -30,7 +30,7 @@ import kotlin.math.abs
  */
 internal object DualInjectionHelpers {
 
-    private const val SPLIT_GDI_REFERENCE_FALLBACK_BAR = 240.0
+    private const val SPLIT_GDI_REFERENCE_FALLBACK_BAR = Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR
 
     fun applySettings(
         state: DualInjectionUiState,
