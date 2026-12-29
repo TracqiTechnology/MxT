@@ -27,9 +27,12 @@ fun shownMapSensorRange(hardware: CarHardware): Double? {
     return knownMapSensorRange(points) ?: hardware.mapSensorRangeMbar ?: round(points.p2Hpa)
 }
 
+/** A MAP sensor reads past the air around it: a smaller number is a range still being typed. */
+private const val LOWEST_RANGE_MBAR = 1000.0
+
 /** A new range: typed points and constants go. */
 fun CarHardware.withMapSensorRange(rangeMbar: Double?): CarHardware =
-    if (rangeMbar == mapSensorRangeMbar && rangeMbar != null) this
+    if (rangeMbar != null && (rangeMbar == mapSensorRangeMbar || rangeMbar < LOWEST_RANGE_MBAR)) this
     else copy(mapSensorRangeMbar = rangeMbar, mapSensor = rangeMbar?.let(::mapSensorPointsForRange), mapSensorConstants = null)
 
 /**
@@ -49,11 +52,20 @@ fun CarHardware.withMapSensorPoints(points: MapSensorPoints, fileRange: Double? 
 }
 
 /**
- * The `DSLGRAD` and `DSLOFS` the car asks for, in the ECU's own units: the typed ones, else those of its points;
- * null when it says neither. MAP Sensor and its dot both read this.
+ * The `DSLGRAD` and `DSLOFS` the car asks for, as a BIN read as [hack5120] keeps them: each the typed one, else that
+ * of its points, else null. MAP Sensor and its dot both read this.
  */
-fun carMapSensorConstants(hardware: CarHardware, hack5120: Boolean): MapSensorConstants? =
-    hardware.mapSensorConstants ?: hardware.mapSensor?.let {
-        val result = MapSensorWizard.calculate(it.v1, it.p1Hpa, it.v2, it.p2Hpa, hack5120)
-        MapSensorConstants(result.ecuDslgradHpaPerV, result.ecuDslofsHpa)
+fun carMapSensorConstants(hardware: CarHardware, hack5120: Boolean): MapSensorConstants {
+    val points = hardware.mapSensor?.let {
+        MapSensorWizard.calculate(it.v1, it.p1Hpa, it.v2, it.p2Hpa, hack5120)
     }
+    val typed = hardware.mapSensorConstants
+    val scale = 1.0 / sensorUnitsPerEcuUnit(hack5120)
+    return MapSensorConstants(
+        typed?.dslgradHpaPerV?.times(scale) ?: points?.ecuDslgradHpaPerV,
+        typed?.dslofsHpa?.times(scale) ?: points?.ecuDslofsHpa,
+    )
+}
+
+/** A 5120 BIN keeps half of the sensor's own constants. */
+fun sensorUnitsPerEcuUnit(hack5120: Boolean): Double = if (hack5120) 2.0 else 1.0

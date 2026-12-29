@@ -3,9 +3,19 @@ package replay
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -29,6 +39,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.imageio.ImageIO
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -41,6 +52,12 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
     fun wideDarkPreview() = preview(1440, 940, true, 1f)
 
     @Test
+    fun laptopWidthLightPreview() = preview(1440, 940, false, 1f)
+
+    @Test
+    fun largeMonitorLightPreview() = preview(2000, 1100, false, 1f)
+
+    @Test
     fun wideLightLargeTextPreview() = preview(1440, 940, false, 1.3f)
 
     @Test
@@ -50,8 +67,16 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
     fun laptopDarkLargeTextPreview() = preview(1100, 800, true, 1.3f)
 
     @Test
-    fun incompleteDefinitionOffersSetup() {
-        withSyntheticCar(missing = "PIntkVUs_pADCVltgTrfPresOfs_C") { fixture, _, _ ->
+    fun aDefinitionWithoutOneConstantOpensAndNamesIt() = page(setOf("PIntkVUs_pADCVltgTrfPresOfs_C")) { _, _, _ ->
+        onNodeWithText("PIntkVUs_pADCVltgTrfPresOfs_C is not in this definition").assertExists()
+        onNodeWithTag("pressure-sensors-band-missing").assertIsDisplayed()
+        onNode(hasText("Write 7 values to Rev. 1") and hasClickAction()).assertIsEnabled()
+    }
+
+    @Test
+    fun aDefinitionWithNoSensorConstantOffersSetup() {
+        val all = PressureSensorsModelTest.analogTables().map { it.first.tableName }.toSet() - setOf("PVDMX", "PSRMX")
+        withSyntheticCar(all) { fixture, _, _ ->
             var opened = false
             runReplayUiTest(size = Size(1100f, 800f), density = Density(1f, 1.3f), paint = true) {
                 setContent {
@@ -62,13 +87,64 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
                     }
                 }
                 waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                    onAllNodes(hasText("PIntkVUs_pADCVltgTrfPresOfs_C is not in this definition")).fetchSemanticsNodes().isNotEmpty()
+                    onAllNodes(hasText("Pressure sensor constants are not in this definition")).fetchSemanticsNodes().isNotEmpty()
                 }
                 onNodeWithText("Open Setup").assertIsDisplayed()
                 save(onRoot().captureToImage().toAwtImage(), "1100x800-light-refusal")
                 onNodeWithText("Open Setup").performClick()
                 assertTrue(opened)
             }
+        }
+    }
+
+    @Test
+    fun whatCannotBeStoredGreysTheButtonAndSaysWhy() = page { _, _, _ ->
+        onNodeWithTag("pressure-sensors-manifold-factor").performTextReplacement("0")
+        waitForIdle()
+        onNodeWithText("Manifold factor above 0", substring = true).assertExists()
+        onNode(hasText("Write", substring = true) and hasClickAction()).assertIsNotEnabled()
+    }
+
+    @Test
+    fun tabGoesDownTheManifoldCardThenTheOtherOne() = page { _, _, _ ->
+        onNodeWithTag("pressure-sensors-manifold-factor").requestFocus()
+        for (next in listOf("manifold-offset", "manifold-upper", "manifold-lower", "throttle-factor", "throttle-offset")) {
+            onRoot().performKeyInput { pressKey(Key.Tab) }
+            waitForIdle()
+            onNodeWithTag("pressure-sensors-$next").assertIsFocused()
+        }
+    }
+
+    @Test
+    fun withoutLimitsThePageOpensAndWritesOnlyTheTypedWords() =
+        page(missing = setOf("PVDMX", "PSRMX")) { fixture, draft, original ->
+            onNodeWithText("Limit ·", substring = true).assertDoesNotExist()
+            mapOf("manifold-factor" to "1250", "manifold-offset" to "-625", "manifold-upper" to "4.8",
+                "throttle-lower" to "0.5").forEach { (field, text) ->
+                onNodeWithTag("pressure-sensors-$field").performScrollTo().performTextReplacement(text)
+            }
+            waitForIdle()
+            onNode(hasText("Write 4 values to Rev. 1") and hasClickAction()).performClick()
+            onNodeWithTag("write-confirm-yes").performClick()
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { fixture.binWriter.commitCount.value == 1L }
+
+            // 1250 / 0.025, -625 / 0.078125, 4.8 V and 0.5 V / 0.001, at the four words of the synthetic file.
+            val expected = ByteBuffer.wrap(original.copyOf()).order(ByteOrder.LITTLE_ENDIAN)
+                .putShort(28, 50000.toShort()).putShort(32, (-8000).toShort())
+                .putShort(44, 4800.toShort()).putShort(48, 500.toShort()).array()
+            assertContentEquals(expected, draft.readBytes())
+        }
+
+    private fun page(
+        missing: Set<String> = emptySet(),
+        check: ComposeUiTest.(TestCarFixture, File, ByteArray) -> Unit,
+    ) = withSyntheticCar(missing) { fixture, draft, original ->
+        runReplayUiTest(size = Size(1100f, 800f)) {
+            setContent { fixture.ProvideKoin { MxTTheme(darkTheme = false) { ScreenGround { PressureSensorsScreen {} } } } }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                onAllNodes(hasText("Manifold")).fetchSemanticsNodes().isNotEmpty()
+            }
+            check(fixture, draft, original)
         }
     }
 
@@ -85,8 +161,13 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
                 waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                     onAllNodes(hasText("Manifold")).fetchSemanticsNodes().isNotEmpty()
                 }
-                onNodeWithTag("pressure-sensors-5-bar").performClick()
-                val action = hasText("Write 6 values to Rev. 1") and hasClickAction()
+                // The file's own manifold top, 3000, is above its limit, 2875: said, and the button stays.
+                onNodeWithTag("pressure-sensors-manifold-limit-warning").assertExists()
+                val unchanged = hasText("Write 8 values to Rev. 1") and hasClickAction()
+                onNode(unchanged).assertIsDisplayed().assertIsEnabled()
+                onNodeWithTag("pressure-sensors-manifold-factor").performScrollTo().performTextReplacement("1250")
+                onNodeWithTag("pressure-sensors-manifold-offset").performScrollTo().performTextReplacement("-625")
+                val action = hasText("Write 2 values to Rev. 1") and hasClickAction()
                 waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                     onAllNodes(action and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                 }
@@ -107,12 +188,12 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
     }
 
     private fun withSyntheticCar(
-        missing: String? = null,
+        missing: Set<String> = emptySet(),
         block: (TestCarFixture, File, ByteArray) -> Unit,
     ) {
-        val definitions = PressureSensorsModelTest.analogTables().map { it.first }.filter { it.tableName != missing }
+        val definitions = PressureSensorsModelTest.analogTables().map { it.first }.filterNot { it.tableName in missing }
         // Synthetic stock at the addresses used by analogTables(), independent of the preset code.
-        val words = listOf(30000, -512, 40320, 36000, -7680, 36800, 4500, 4000)
+        val words = listOf(30000, -512, 40320, 36000, -7680, 36800, 4500, 4000, 200, 250)
         val bytes = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         words.forEachIndexed { index, word -> bytes.putShort(16 + index * 4, word.toShort()) }
         val bin = File(scratch, "public-test.bin").apply { writeBytes(bytes.array()) }

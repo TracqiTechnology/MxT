@@ -16,14 +16,17 @@ internal fun mapSensorProbe() = StepProbe(
     prepare = prepare@{ inputs ->
         val hardware = inputs.session.settings.hardware.value
         val hack = inputs.session.settings.hack5120.value
-        val constants = carMapSensorConstants(hardware, hack) ?: return@prepare null
+        val (slope, intercept) = carMapSensorConstants(hardware, hack)
         val (gradient, offset) = MapSensorWizard.resolveDslDefinitions(inputs.tables)
-        if (gradient == null && offset == null) return@prepare null
+        val grad = gradient?.first?.takeIf { slope != null }
+        val ofs = offset?.first?.takeIf { intercept != null }
+        if (grad == null && ofs == null) return@prepare null
         StepProposal(listOf(hardware.mapSensorRangeMbar, hardware.mapSensor, hardware.mapSensorConstants, hack)) {
-            val result = MapSensorWizard.ofEcuConstants(constants.dslgradHpaPerV, constants.dslofsHpa, hack)
+            // Each write reads its own constant of the two, so an unused zero stands in for one the car does not say.
+            val result = MapSensorWizard.ofEcuConstants(slope ?: 0.0, intercept ?: 0.0, hack)
             listOfNotNull(
-                gradient?.let { it.first to scalarProposal(MapSensorWizard.writeDslgrad(result, it.first)) },
-                offset?.let { it.first to scalarProposal(MapSensorWizard.writeDslofs(result, it.first)) },
+                grad?.let { it to scalarProposal(MapSensorWizard.writeDslgrad(result, it)) },
+                ofs?.let { it to scalarProposal(MapSensorWizard.writeDslofs(result, it)) },
             )
         }
     },

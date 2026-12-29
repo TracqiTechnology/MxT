@@ -13,6 +13,7 @@ import domain.model.me7.MapSensorWizard
 import domain.model.me7.carMapSensorConstants
 import domain.model.me7.knownMapSensorRange
 import domain.model.me7.mapSensorPointsForRange
+import domain.model.me7.sensorUnitsPerEcuUnit
 import domain.model.me7.shownMapSensorRange
 import domain.model.me7.withMapSensorPoints
 import domain.model.me7.withMapSensorRange
@@ -116,6 +117,8 @@ data class Me7ProtectionUiState(
     /** The fields that hold something typed over what the level above gives. */
     val typedFields: Set<MapSensorField> = emptySet(),
     /** The line of the constants a write would leave in the file. */
+    /** What a write would put in the file, each null when nothing says it. */
+    val constants: MapSensorConstants = MapSensorConstants(),
     val calcResult: MapSensorScalingResult? = null,
     val pointsLine: List<Pair<Double, Double>> = emptyList(),
     /** The constants a write would change, by name. */
@@ -188,6 +191,13 @@ class Me7ProtectionViewModel(
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.hack5120.collect { enabled ->
+                // What was typed into a constant was typed for the other scale.
+                synchronized(stateLock) {
+                    if (_uiState.value.hack5120 != enabled) {
+                        drafts.remove(MapSensorField.DSLGRAD)
+                        drafts.remove(MapSensorField.DSLOFS)
+                    }
+                }
                 rebuildState { it.copy(hack5120 = enabled) }
             }
         }
@@ -243,19 +253,37 @@ class Me7ProtectionViewModel(
 
     private fun updateConstant(field: MapSensorField, value: String) {
         typed(field, value)
+        val gradient = field == MapSensorField.DSLGRAD
+        val number = value.parseDecimalOrNull()?.takeIf { it.isFinite() && (!gradient || it > 0.0) }
+        // Still being typed. A cleared field leaves nothing typed on the car.
+        if (number == null && value.isNotBlank()) return
+        val hack = session.settings.hack5120.value
+        // What the level above gives, typed back, is nothing typed.
         val state = _uiState.value
-        val grad = state.dslgradText.parseDecimalOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: return
-        val ofs = state.dslofsText.parseDecimalOrNull()?.takeIf { it.isFinite() } ?: return
-        // The other field shows a rounded value: keep what it stands for.
-        val behind = shownConstants(withTyped = true)
-        val typedConstants = MapSensorConstants(
-            if (MapSensorField.DSLGRAD in drafts || behind == null) grad else behind.dslgradHpaPerV,
-            if (MapSensorField.DSLOFS in drafts || behind == null) ofs else behind.dslofsHpa,
-        )
-        val given = shownConstants(withTyped = false)
-        val isGiven = given != null && format(typedConstants.dslgradHpaPerV) == format(given.dslgradHpaPerV) &&
-            format(typedConstants.dslofsHpa) == format(given.dslofsHpa)
-        save(drop = emptyList()) { it.copy(mapSensorConstants = typedConstants.takeUnless { isGiven }) }
+        val points = carMapSensorConstants(session.settings.hardware.value.copy(mapSensorConstants = null), hack)
+        val file = fileConstants(state.dslgradPair, state.dslofsPair, hack)
+        val given = if (gradient) points.dslgradHpaPerV ?: file.dslgradHpaPerV else points.dslofsHpa ?: file.dslofsHpa
+        val stored = number?.takeUnless { given != null && format(it) == format(given) }
+            ?.times(sensorUnitsPerEcuUnit(hack))
+        save(drop = emptyList()) { hardware ->
+            val old = hardware.mapSensorConstants ?: MapSensorConstants()
+            val new = if (gradient) old.copy(dslgradHpaPerV = stored) else old.copy(dslofsHpa = stored)
+            hardware.copy(mapSensorConstants = new.takeUnless { it == MapSensorConstants() })
+        }
+    }
+
+    /** The file's own constants. A file line shown while 5120 is being turned on is halved with it. */
+    private fun fileConstants(
+        gradient: Pair<TableDefinition, Map3d>?,
+        offset: Pair<TableDefinition, Map3d>?,
+        hack5120: Boolean,
+    ): MapSensorConstants {
+        val points = filePoints?.takeIf { gradient != null && offset != null && pointsHack5120 != hack5120 }
+        if (points != null) {
+            val result = MapSensorWizard.calculate(points.v1, points.p1Hpa, points.v2, points.p2Hpa, hack5120)
+            return MapSensorConstants(result.ecuDslgradHpaPerV, result.ecuDslofsHpa)
+        }
+        return MapSensorConstants(gradient?.let(MapSensorWizard::ecuDslgrad), offset?.let(MapSensorWizard::ecuDslofs))
     }
 
     /** Takes DSLGRAD and DSLOFS back to what the points give. */
@@ -292,28 +320,6 @@ class Me7ProtectionViewModel(
         return MapSensorPoints(v1, p1, v2, p2)
     }
 
-    /**
-     * The constants the DSLGRAD and DSLOFS fields stand for, in the ECU's units: the car's typed ones, else its
-     * points', else the file's own. A file line shown while 5120 is being turned on is halved with it.
-     */
-    private fun shownConstants(withTyped: Boolean): MapSensorConstants? {
-        val hardware = session.settings.hardware.value
-        val hack = session.settings.hack5120.value
-        val car = carMapSensorConstants(
-            if (withTyped) hardware else hardware.copy(mapSensorConstants = null), hack,
-        )
-        if (car != null) return car
-        val state = _uiState.value
-        val gradient = state.dslgradPair
-        val offset = state.dslofsPair
-        if (gradient == null || offset == null) return null
-        val points = filePoints
-        return if (points != null && pointsHack5120 != hack) {
-            val result = MapSensorWizard.calculate(points.v1, points.p1Hpa, points.v2, points.p2Hpa, hack)
-            MapSensorConstants(result.ecuDslgradHpaPerV, result.ecuDslofsHpa)
-        } else MapSensorConstants(MapSensorWizard.ecuDslgrad(gradient), MapSensorWizard.ecuDslofs(offset))
-    }
-
     private fun format(value: Double): String = String.format(Locale.ROOT, "%.2f", value)
 
     /** Up to two decimals, unless the value has more. */
@@ -334,16 +340,18 @@ class Me7ProtectionViewModel(
             updateState { it.copy(nothingToWrite = true, mapSensorWriteOutcome = null) }
             return
         }
-        val calc = s.calcResult ?: return
+        val hack = s.hack5120
         val gradDef = s.dslgradPair?.first
         val ofsDef = s.dslofsPair?.first
         val xdfIs5120Scaled = gradDef?.let(MapSensorWizard::is5120ScaledDslgrad) == true ||
             ofsDef?.let(MapSensorWizard::is5120ScaledDslofs) == true
         val scaleNote = when {
-            calc.hack5120 && xdfIs5120Scaled -> "5120-hack (2x-scaled XDF — writing physical values to avoid double-halving)"
-            xdfIs5120Scaled -> "stock scaling, but the XDF shows this sensor doubled: the ECU reads DSLGRAD = %.3f, DSLOFS = %.3f"
-                .format(Locale.ROOT, calc.ecuDslgradHpaPerV, calc.ecuDslofsHpa)
-            calc.hack5120 -> "5120-hack halved"
+            hack && xdfIs5120Scaled -> "5120-hack (2x-scaled XDF — writing physical values to avoid double-halving)"
+            xdfIs5120Scaled -> "stock scaling, but the XDF shows this sensor doubled: the ECU reads " + listOfNotNull(
+                s.constants.dslgradHpaPerV?.let { "DSLGRAD = %.3f".format(Locale.ROOT, it) },
+                s.constants.dslofsHpa?.let { "DSLOFS = %.3f".format(Locale.ROOT, it) },
+            ).joinToString(", ")
+            hack -> "5120-hack halved"
             else -> "native scaling"
         }
         val values = batch.joinToString(" and ") { (def, map) ->
@@ -364,7 +372,9 @@ class Me7ProtectionViewModel(
 
     /** Only the constants the shown line changes in the file. */
     private fun sensorBatch(state: Me7ProtectionUiState): List<Pair<TableDefinition, Map3d>> {
-        val calc = state.calcResult ?: return emptyList()
+        val (slope, intercept) = state.constants
+        // Each write reads its own constant of the two, so an unused zero stands in for one nothing says.
+        val calc = MapSensorWizard.ofEcuConstants(slope ?: 0.0, intercept ?: 0.0, state.hack5120)
         fun entry(pair: Pair<TableDefinition, Map3d>?, value: (TableDefinition) -> Double, fallbackStep: Double) =
             pair?.let { (definition, map) ->
                 val written = value(definition)
@@ -373,8 +383,8 @@ class Me7ProtectionViewModel(
                 else definition to Map3d(map.xAxis.copyOf(), map.yAxis.copyOf(), arrayOf(arrayOf(written)))
             }
         return listOfNotNull(
-            entry(state.dslgradPair, { MapSensorWizard.writeDslgrad(calc, it) }, 0.015625),
-            entry(state.dslofsPair, { MapSensorWizard.writeDslofs(calc, it) }, 0.0390625),
+            entry(state.dslgradPair.takeIf { slope != null }, { MapSensorWizard.writeDslgrad(calc, it) }, 0.015625),
+            entry(state.dslofsPair.takeIf { intercept != null }, { MapSensorWizard.writeDslofs(calc, it) }, 0.0390625),
         )
     }
 
@@ -663,19 +673,18 @@ class Me7ProtectionViewModel(
         val hardware = session.settings.hardware.value
         val points = hardware.mapSensor ?: filePoints
         val range = shownMapSensorRange(hardware) ?: filePoints?.let(::knownMapSensorRange)
-        val fromFile = when {
-            pair == null -> null
-            filePoints != null && pointsHack5120 != hack5120 -> filePoints?.let {
-                val result = MapSensorWizard.calculate(it.v1, it.p1Hpa, it.v2, it.p2Hpa, hack5120)
-                MapSensorConstants(result.ecuDslgradHpaPerV, result.ecuDslofsHpa)
-            }
-            else -> MapSensorConstants(MapSensorWizard.ecuDslgrad(pair.first), MapSensorWizard.ecuDslofs(pair.second))
+        val car = carMapSensorConstants(hardware, hack5120)
+        val file = fileConstants(dslgradPair, dslofsPair, hack5120)
+        val constants = MapSensorConstants(
+            car.dslgradHpaPerV ?: file.dslgradHpaPerV,
+            car.dslofsHpa ?: file.dslofsHpa,
+        )
+        // The line needs both; a write does not.
+        val calcResult = constants.dslgradHpaPerV?.let { slope ->
+            constants.dslofsHpa?.let { MapSensorWizard.ofEcuConstants(slope, it, hack5120) }
         }
-        val constants = carMapSensorConstants(hardware, hack5120) ?: fromFile
-        val calcResult = constants?.let { MapSensorWizard.ofEcuConstants(it.dslgradHpaPerV, it.dslofsHpa, hack5120) }
-
         fun shown(field: MapSensorField, value: String?) = drafts[field] ?: value.orEmpty()
-        val typedFields = typedFields(hardware, range, constants, hack5120)
+        val typedFields = typedFields(hardware, range)
         val projected = working.copy(
             binLoaded = cal.binLoaded,
             currentRevLabel = currentRevLabel,
@@ -693,9 +702,10 @@ class Me7ProtectionViewModel(
             p1Text = shown(MapSensorField.P1, points?.p1Hpa?.let(::formatPoint)),
             v2Text = shown(MapSensorField.V2, points?.v2?.let(::formatVolts)),
             p2Text = shown(MapSensorField.P2, points?.p2Hpa?.let(::formatPoint)),
-            dslgradText = shown(MapSensorField.DSLGRAD, constants?.dslgradHpaPerV?.let(::format)),
-            dslofsText = shown(MapSensorField.DSLOFS, constants?.dslofsHpa?.let(::format)),
+            dslgradText = shown(MapSensorField.DSLGRAD, constants.dslgradHpaPerV?.let(::format)),
+            dslofsText = shown(MapSensorField.DSLOFS, constants.dslofsHpa?.let(::format)),
             typedFields = typedFields,
+            constants = constants,
             calcResult = calcResult,
         )
 
@@ -716,12 +726,7 @@ class Me7ProtectionViewModel(
     }
 
     /** The fields that differ from what the level above gives: the file, then the range, then the points. */
-    private fun typedFields(
-        hardware: CarHardware,
-        range: Double?,
-        constants: MapSensorConstants?,
-        hack5120: Boolean,
-    ): Set<MapSensorField> = buildSet {
+    private fun typedFields(hardware: CarHardware, range: Double?): Set<MapSensorField> = buildSet {
         if (hardware.mapSensorRangeMbar != null &&
             hardware.mapSensorRangeMbar != filePoints?.let(::knownMapSensorRange)
         ) add(MapSensorField.RANGE)
@@ -733,12 +738,8 @@ class Me7ProtectionViewModel(
             if (own.v2 != given?.v2) add(MapSensorField.V2)
             if (own.p2Hpa != given?.p2Hpa) add(MapSensorField.P2)
         }
-        val typedConstants = hardware.mapSensorConstants
-        if (typedConstants != null && constants != null) {
-            val points = carMapSensorConstants(hardware.copy(mapSensorConstants = null), hack5120)
-            if (points == null || format(points.dslgradHpaPerV) != format(constants.dslgradHpaPerV)) add(MapSensorField.DSLGRAD)
-            if (points == null || format(points.dslofsHpa) != format(constants.dslofsHpa)) add(MapSensorField.DSLOFS)
-        }
+        if (hardware.mapSensorConstants?.dslgradHpaPerV != null) add(MapSensorField.DSLGRAD)
+        if (hardware.mapSensorConstants?.dslofsHpa != null) add(MapSensorField.DSLOFS)
         // What is typed and is no value yet.
         drafts.filterValues { it.parseDecimalOrNull() == null }.keys.forEach(::add)
     }
@@ -757,8 +758,7 @@ class Me7ProtectionViewModel(
         }
         val offsetText = drafts[MapSensorField.DSLOFS]
         if (offsetText != null && offsetText.parseDecimalOrNull()?.isFinite() != true) return "DSLOFS is not a number"
-        val calc = state.calcResult ?: return null
-        if (calc.ecuDslgradHpaPerV <= 0.0) return "DSLGRAD above 0"
+        if (state.constants.dslgradHpaPerV?.let { it <= 0.0 } == true) return "DSLGRAD above 0"
         for ((definition, map) in sensorBatch(state)) {
             val range = session.binWriter.encodableRange(definition.zAxis) ?: continue
             if (map.zAxis[0][0] !in range) return "${definition.tableName} cannot be stored"

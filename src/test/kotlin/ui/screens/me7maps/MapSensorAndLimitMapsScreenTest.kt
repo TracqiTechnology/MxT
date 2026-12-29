@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -19,6 +20,7 @@ import data.parser.xdf.XdfParser
 import data.project.CarContext
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
+import data.writer.BinWriter
 import di.FakeBinWriteGateway
 import di.FakeCalibrationRepository
 import di.FakeCarSettingsRepository
@@ -64,13 +66,14 @@ class MapSensorAndLimitMapsScreenTest {
     }
 
     @Test
-    fun `MAP Sensor initializes on Stock with zero diff, computes 3_0 bar, and writes atomically`(
+    fun `MAP Sensor opens on the file with nothing to write, takes a range, and writes atomically`(
         @TempDir tmp: File
     ) {
         val (cal, binCopy) = load551MStock(tmp)
         val writer = FakeBinWriteGateway(
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
         )
+        writer.encodableRangeResolver = { BinWriter.encodableRange(it) }
         val settings = FakeCarSettingsRepository(initialHack5120 = false)
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher()), cal, writer, settings))
@@ -90,25 +93,26 @@ class MapSensorAndLimitMapsScreenTest {
                 }
                 waitForIdle()
 
-                // Stock 551M BIN: 541.00 hPa/V, -16.41 hPa -> matches Stock pill, Write disabled (unchanged)
-                onNodeWithTag("map-preset-0").assertIsDisplayed()
-                onNodeWithTag("map-preset-1").assertIsDisplayed()
-                onNodeWithTag("map-preset-2").assertIsDisplayed()
-                onNodeWithTag("map-preset-3").assertIsDisplayed()
+                // Stock 551M BIN: 541.00 hPa/V, -16.41 hPa. The button is there, and with nothing changed writes nothing.
+                onNodeWithTag("map-wizard-range").assertIsDisplayed()
+                onNodeWithTag("map-wizard-reset").assertDoesNotExist()
                 onNodeWithText("DSLGRAD · In Rev. 1").assertExists()
                 onNodeWithText("DSLOFS · In Rev. 1").assertExists()
-                onNodeWithText("Write DSLGRAD + DSLOFS to R1").assertDoesNotExist()
-                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).assertDoesNotExist()
-
-                // Pick 3.0 bar -> (3000 - 200) / (4.65 - 0.40) = 658.82 hPa/V, 200 - 658.8235 * 0.40 = -63.53 hPa
-                onNodeWithTag("map-preset-2").performClick()
+                onNode(write).assertIsEnabled().performClick()
                 waitForIdle()
-                onNodeWithText("658.82").assertExists()
-                onNodeWithText("-63.53").assertExists()
-                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).assertIsEnabled()
+                onNodeWithTag("write-confirm-yes").assertDoesNotExist()
+                onNodeWithText("Nothing changed").assertExists()
+                assertEquals(0, writer.writtenBatches.size)
+
+                // 3000 mbar: (3000 - 200) / (4.65 - 0.40) = 658.82 hPa/V, 200 - 658.8235 * 0.40 = -63.53 hPa
+                onNodeWithTag("map-wizard-range").performTextReplacement("3000")
+                waitForIdle()
+                onNodeWithTag("map-wizard-dslgrad").assertTextEquals("658.82")
+                onNodeWithTag("map-wizard-dslofs").assertTextEquals("-63.53")
+                onNode(write).assertIsEnabled()
 
                 // Confirm atomic write of DSLGRAD + DSLOFS
-                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).performClick()
+                onNode(write).performClick()
                 waitForIdle()
                 onNodeWithTag("write-confirm-yes").performClick()
                 waitForIdle()
@@ -120,7 +124,16 @@ class MapSensorAndLimitMapsScreenTest {
                 onNodeWithTag("map-wizard-v2").performTextReplacement("0.20")
                 waitForIdle()
                 onNodeWithTag("write-target-reason").assertExists()
-                onNode(hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write", substring = true) and hasClickAction()).assertIsNotEnabled()
+
+                // Reset shows only while a constant is typed.
+                onNodeWithTag("map-wizard-v2").performTextReplacement("4.65")
+                onNodeWithTag("map-wizard-dslgrad").performTextReplacement("700")
+                waitForIdle()
+                onNodeWithTag("map-wizard-reset").performClick()
+                waitForIdle()
+                onNodeWithTag("map-wizard-dslgrad").assertTextEquals("658.82")
+                onNodeWithTag("map-wizard-reset").assertDoesNotExist()
             }
         } finally {
             vm.close()
@@ -141,6 +154,7 @@ class MapSensorAndLimitMapsScreenTest {
         val writer = FakeBinWriteGateway(
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
         )
+        writer.encodableRangeResolver = { BinWriter.encodableRange(it) }
         val platform = domain.model.platform.CalibrationPlatformService.binary(EcuPlatform.ME7, binCopy, cal.state.value.tableDefinitions)
         val settings = FakeCarSettingsRepository(initialHack5120 = platform == domain.model.platform.CalibrationPlatform.ME7_5120)
         val koinApp = MxTKoin.createApplication(
@@ -168,9 +182,9 @@ class MapSensorAndLimitMapsScreenTest {
 
     private val write = hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()
 
-    /** 1200 hPa/V with the stock -16.41 hPa: 463.59 hPa at 0.40 V and 5563.59 hPa at 4.65 V, no preset. */
+    /** 1200 hPa/V with the stock -16.41 hPa: 463.59 hPa at 0.40 V and 5563.59 hPa at 4.65 V, no known sensor. */
     @Test
-    fun `a sensor of no preset is shown from the file, not as Stock`(@TempDir tmp: File) = withSensorPage(
+    fun `a sensor MxT does not know is shown from the file, with no range`(@TempDir tmp: File) = withSensorPage(
         tmp,
         transform = { state ->
             state.copy(tables = state.tables.map { (def, map) ->
@@ -179,22 +193,23 @@ class MapSensorAndLimitMapsScreenTest {
             })
         }
     ) { vm ->
-        assertEquals(null, vm.uiState.value.selectedPill)
-        onNodeWithText("463.59").assertExists()
-        onNodeWithText("5563.59").assertExists()
-        onNode(write).assertDoesNotExist()
+        assertEquals("", vm.uiState.value.rangeText)
+        assertEquals("1200.00", vm.uiState.value.dslgradText)
+        assertEquals(463.59, vm.uiState.value.p1Text.toDouble(), 0.01)
+        assertEquals(5563.59, vm.uiState.value.p2Text.toDouble(), 0.01)
+        assertTrue(vm.uiState.value.changedConstants.isEmpty())
     }
 
     @Test
-    fun `a detected 5120 file halves the new sensor values and offers no write until edited`(@TempDir tmp: File) =
+    fun `a detected 5120 file halves the new sensor values and proposes nothing until edited`(@TempDir tmp: File) =
         withSensorPage(tmp, transform = { it }, binName = "8D0907551M-0002 (stock MAP 5120).bin") { vm ->
             assertTrue(vm.uiState.value.hack5120)
-            onNode(write).assertDoesNotExist()
+            assertTrue(vm.uiState.value.changedConstants.isEmpty())
             onNodeWithTag("map-wizard-5120").assertDoesNotExist()
-            onNodeWithTag("map-preset-2").performClick()
+            onNodeWithTag("map-wizard-range").performTextReplacement("3000")
             waitForIdle()
-            onNodeWithText("329.41").assertExists()
-            onNodeWithText("-31.76").assertExists()
+            onNodeWithTag("map-wizard-dslgrad").assertTextEquals("329.41")
+            onNodeWithTag("map-wizard-dslofs").assertTextEquals("-31.76")
         }
 
     /** The V1/P1 and V2/P2 dots are read from the fields: a comma is the same number, so the same chart. */
@@ -220,6 +235,7 @@ class MapSensorAndLimitMapsScreenTest {
         val writer = FakeBinWriteGateway(
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
         )
+        writer.encodableRangeResolver = { BinWriter.encodableRange(it) }
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher()), cal, writer))
         )
@@ -262,6 +278,7 @@ class MapSensorAndLimitMapsScreenTest {
         val writer = FakeBinWriteGateway(
             WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
         )
+        writer.encodableRangeResolver = { BinWriter.encodableRange(it) }
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher()), cal, writer))
         )

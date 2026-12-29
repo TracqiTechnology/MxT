@@ -39,6 +39,9 @@ import ui.screens.openloop.OpenLoopViewModel
 import ui.components.MapCellCommit
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.pressuresensors.PressureSensorsViewModel
+import domain.model.med17.PressureSensorConstant
+import domain.model.med17.PressureSensorKey
+import domain.model.med17.PressureSensorPosition
 import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
@@ -242,14 +245,15 @@ class FirstDraftEditorContinuityTest {
 
     @Test
     @RequiresPrivateTestData
-    fun `Pressure Sensors has the same picked range after the Port Injector writes`() =
+    fun `Pressure Sensors keeps a typed value after the Port Injector writes`() =
         compare(family = EcuPlatform.MED17, write = Editor::writePortInjector) {
             val vm = viewModel<PressureSensorsViewModel>()
-            vm.state.await { !it.loading && it.presets.any { preset -> preset.bar == 4 } }
-            vm.select(4)
-            observe(4) {
+            vm.state.await { !it.loading && it.definition?.issue == null && it.definition != null }
+            val key = PressureSensorKey(PressureSensorPosition.Manifold, PressureSensorConstant.Offset)
+            vm.type(key, "-90")
+            observe("-90") {
                 val target = session.binWriter.resolveWriteTarget()
-                vm.state.await { !it.loading && !it.busy && it.target == target }.selected?.bar
+                vm.state.await { !it.loading && !it.busy && it.target == target }.typed[key]
             }
         }
 

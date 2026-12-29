@@ -4,106 +4,187 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.med17.highestSensorReadingMbar
-import domain.model.med17.pressureSensorPresets
-import domain.model.med17.pressureSensorRanges
+import data.parser.csv.WithheldCsvMap
+import domain.model.med17.PressureSensorConstant
+import domain.model.med17.PressureSensorConstant.Factor
+import domain.model.med17.PressureSensorConstant.LowerVoltage
+import domain.model.med17.PressureSensorConstant.Offset
+import domain.model.med17.PressureSensorConstant.SensorType
+import domain.model.med17.PressureSensorConstant.UpperVoltage
+import domain.model.med17.PressureSensorKey
+import domain.model.med17.PressureSensorPosition.BeforeThrottle
+import domain.model.med17.PressureSensorPosition.Manifold
 import domain.model.med17.pressureSensorStorageRefusal
 import domain.model.med17.resolvePressureSensors
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PressureSensorsModelTest {
     @Test
-    fun customAnalogUsesEachSensorsOwnElectricalAndPhysicalLimit() {
-        val tables = analogTables()
-        val definition = resolvePressureSensors(tables)
-        assertEquals(listOf(3, 4, 5), pressureSensorRanges(tables))
-        assertNull(definition.matchedPreset(pressureSensorPresets(definition)))
-        assertEquals(listOf(3150.0, 2875.0), definition.readings().map { it?.highest })
-        assertEquals(2875.0, highestSensorReadingMbar(tables))
+    fun analogSensorsReadTheirOwnElectricalAndStoredLimit() {
+        val definition = resolvePressureSensors(analogTables())
+        assertNull(definition.issue)
+        assertEquals(8, definition.definitions.size)
+        assertTrue(definition.definitions.none { it.tableName in LIMITS })
+        // Before the throttle: 750 * 4.5 - 40 = 3335, limit 3150. Manifold: 900 * 4.0 - 600 = 3000, limit 2875.
+        val thr = assertNotNull(definition.reading(BeforeThrottle))
+        val manifold = assertNotNull(definition.reading(Manifold))
+        assertEquals(listOf(3335.0, 3150.0), listOf(thr.top, thr.highest))
+        assertEquals(listOf(3000.0, 2875.0), listOf(manifold.top, manifold.highest))
+        assertTrue(thr.limitBelowTop && manifold.limitBelowTop)
+        assertEquals(2875.0, highestSensorReadingMbar(analogTables()))
     }
 
     @Test
-    fun analogFiveBarWritesSixValuesAndMatchesAtStoredPrecision() {
-        val tables = analogTables()
+    fun withoutLimitsTheConstantsAloneSayTheTopAndNothingIsMissing() {
+        val tables = analogTables().filterNot { it.first.tableName in LIMITS }
         val definition = resolvePressureSensors(tables)
-        val five = pressureSensorPresets(definition).single { it.bar == 5 }
-        val writes = assertNotNull(definition.writes(five))
-        val expected = listOf(1250.0, -625.0, 5100.0, 1250.0, -625.0, 5100.0)
-        assertEquals(expected, writes.map { it.second.zAxis.single().single() })
-        val reread = resolvePressureSensors(tables.map { before -> writes.singleOrNull { it.first == before.first } ?: before })
-        assertEquals(5, reread.matchedPreset(pressureSensorPresets(reread))?.bar)
-        val changed = writes.mapIndexed { index, (def, map) ->
-            if (index == 2) def to scalar(5099.921875) else def to map
-        }
-        val oneCountAway = resolvePressureSensors(changed)
-        assertNull(oneCountAway.matchedPreset(pressureSensorPresets(oneCountAway)))
+        assertTrue(definition.missing.isEmpty())
+        assertEquals(3000.0, highestSensorReadingMbar(tables))
+        assertFalse(assertNotNull(definition.reading(Manifold)).limitBelowTop)
     }
 
     @Test
-    fun sentSheetsWriteBothManifoldLinesAndUseFactoryValuesOnlyFromTheOriginal() {
-        val original = sentTables()
-        val factory = resolvePressureSensors(original)
-        assertEquals(listOf(4), pressureSensorRanges(original))
-        assertEquals(listOf(3, 4), pressureSensorRanges(original, original))
-        val presets = pressureSensorPresets(factory, factory)
-        assertEquals(3, factory.matchedPreset(presets)?.bar)
-        val four = presets.single { it.bar == 4 }
-        val writes = assertNotNull(factory.writes(four))
+    fun stockDigitalSensorsAnswerTheirConstantsTop() {
+        // 0.8056640625 * 3896 - 140.625, below the stored 3125.
+        assertEquals(2998.2421875, highestSensorReadingMbar(sentTables()))
+    }
+
+    @Test
+    fun aWriteTakesOnlyTheChangedConstantsAndNeverALimit() {
+        val definition = resolvePressureSensors(analogTables())
+        assertEquals(emptyList(), definition.writes(emptyMap()))
+        // The file's own offset typed back changes nothing.
+        assertEquals(emptyList(), definition.writes(mapOf(PressureSensorKey(Manifold, Offset) to -600.0)))
+        val typed = mapOf(
+            PressureSensorKey(Manifold, Factor) to 1250.0,
+            PressureSensorKey(Manifold, Offset) to -625.0,
+            PressureSensorKey(Manifold, UpperVoltage) to 4.8,
+            PressureSensorKey(BeforeThrottle, LowerVoltage) to 0.5,
+        )
+        assertEquals(
+            mapOf("PIntkVUs_facCnvnSlopAdc_C" to 1250.0, "PIntkVUs_pADCVltgTrfPresOfs_C" to -625.0,
+                "PIntkVUs_uThresMax_C" to 4.8, "PThrVlvUs_uThresMin_C" to 0.5),
+            definition.writes(typed).written(),
+        )
+        // 1250 * 4.8 - 625 = 5375, far above the stored 2875.
+        val manifold = assertNotNull(definition.reading(Manifold, typed))
+        assertEquals(listOf(5375.0, 2875.0), listOf(manifold.top, manifold.highest))
+    }
+
+    @Test
+    fun digitalSensorsWriteEightWithTheManifoldPairAlike() {
+        val definition = resolvePressureSensors(sentTables())
+        assertEquals(8, definition.definitions.size)
+        assertEquals(2, definition.fields(Manifold).single { it.key.constant == Factor }.symbols.size)
+        assertEquals(1, definition.fields(BeforeThrottle).single { it.key.constant == Factor }.symbols.size)
+        // 863 and -1322 counts of the definition's own scaling.
         val factor = 1.053466796875
         val offset = -103.28125
-        val values = writes.associate { it.first.tableName to it.second.zAxis.single().single() }
-        assertEquals(10, values.size)
-        for (prefix in listOf("PThrVlvUs", "PIntkVUs")) {
-            assertEquals(factor, values["${prefix}_facCnvnSlopSentB1_C"])
-            assertEquals(offset, values["${prefix}_pCnvnOffsSentB1_C"])
-            assertEquals(7.0, values["${prefix}_numSentSnsrIdn_C"])
+        val typed = listOf(Manifold, BeforeThrottle).flatMap {
+            listOf(PressureSensorKey(it, Factor) to factor, PressureSensorKey(it, Offset) to offset,
+                PressureSensorKey(it, SensorType) to 7.0)
+        }.toMap()
+        val written = definition.writes(typed).written()
+        assertEquals(8, written.size)
+        for (name in listOf("PThrVlvUs_facCnvnSlopSentB1_C", "PIntkVUs_facCnvnSlopSentB1_C", "PIntkVUs_facPSentSnsrCnvn_C")) {
+            assertEquals(factor, written[name])
         }
-        assertEquals(factor, values["PIntkVUs_facPSentSnsrCnvn_C"])
-        assertEquals(offset, values["PIntkVUs_ofsPSentSnsrCnvn_C"])
-        assertEquals(4100.0, values["PVDMX"])
-        assertEquals(4100.0, values["PSRMX"])
-        assertEquals(4000.0, highestSensorReadingMbar(writes))
-        assertTrue(3896.0 * factor + offset < 4100.0)
-        assertTrue(4087.0 * factor + offset > 4100.0)
-
-        val withWrongIdentity = writes.map { (definition, map) ->
-            definition to if (definition.tableName == "PIntkVUs_numSentSnsrIdn_C") scalar(6.0) else map
+        for (name in listOf("PThrVlvUs_pCnvnOffsSentB1_C", "PIntkVUs_pCnvnOffsSentB1_C", "PIntkVUs_ofsPSentSnsrCnvn_C")) {
+            assertEquals(offset, written[name])
         }
-        val current = resolvePressureSensors(withWrongIdentity)
-        assertNull(current.matchedPreset(pressureSensorPresets(current, factory)))
-        assertEquals(listOf(4), pressureSensorRanges(writes, writes))
+        assertEquals(7.0, written["PIntkVUs_numSentSnsrIdn_C"])
+        assertEquals(7.0, written["PThrVlvUs_numSentSnsrIdn_C"])
+        assertTrue(written.keys.none { it in LIMITS })
     }
 
     @Test
-    fun everyMissingRoleAndEveryAmbiguityRefusesTheWholeBatch() {
-        val tables = analogTables()
-        for (index in 0..5) {
-            val missing = tables.filterIndexed { n, _ -> n != index }
-            val partial = resolvePressureSensors(missing)
-            assertTrue(partial.issue.orEmpty().contains(tables[index].first.tableName))
-            assertTrue(pressureSensorPresets(partial).isEmpty())
-            assertNull(highestSensorReadingMbar(missing))
-
-            val existing = tables[index].first
-            val duplicate = existing.copy(zAxis = existing.zAxis.copy(address = 200))
-            assertTrue(resolvePressureSensors(tables + (duplicate to scalar(1.0))).issue.orEmpty().contains("ambiguous"))
+    fun aPairThatDiffersIsSaidAndOneValueSetsBoth() {
+        val tables = sentTables().map { (definition, map) ->
+            definition to if (definition.tableName == "PIntkVUs_facPSentSnsrCnvn_C") scalar(1.25) else map
         }
+        val definition = resolvePressureSensors(tables)
+        val field = definition.fields(Manifold).single { it.key.constant == Factor }
+        assertTrue(field.differs)
+        assertEquals(0.8056640625, field.value)
+        // The first one's own value: only the second changes.
+        assertEquals(mapOf("PIntkVUs_facPSentSnsrCnvn_C" to 0.8056640625),
+            definition.writes(mapOf(field.key to 0.8056640625)).written())
+    }
+
+    @Test
+    fun aDefinitionWithoutTheSecondPairStillWritesTheFirstAndCountsWhatIsMissing() {
+        val tables = sentTables().filterNot { "PSentSnsrCnvn" in it.first.tableName }
+        val definition = resolvePressureSensors(tables)
+        assertNull(definition.issue)
+        assertEquals(2, definition.missingAt(Manifold).size)
+        assertEquals(6, definition.definitions.size)
+        assertEquals(mapOf("PIntkVUs_facCnvnSlopSentB1_C" to 1.25),
+            definition.writes(mapOf(PressureSensorKey(Manifold, Factor) to 1.25)).written())
+    }
+
+    @Test
+    fun aMissingLowerLimitOrSensorTypeLeavesItsRowOutAndKeepsTheRest() {
+        val analog = resolvePressureSensors(analogTables().filterNot { it.first.tableName == "PIntkVUs_uThresMin_C" })
+        assertNull(analog.issue)
+        assertEquals(listOf("PIntkVUs_uThresMin_C is not in this definition"), analog.missingAt(Manifold))
+        assertTrue(analog.fields(Manifold).none { it.key.constant == LowerVoltage })
+        assertEquals(7, analog.definitions.size)
+
+        val sent = resolvePressureSensors(sentTables().filterNot { it.first.tableName == "PThrVlvUs_numSentSnsrIdn_C" })
+        assertNull(sent.issue)
+        assertTrue(sent.fields(BeforeThrottle).none { it.key.constant == SensorType })
+        assertEquals(7, sent.definitions.size)
+    }
+
+    @Test
+    fun everyMissingOrAmbiguousConstantIsNamedAndOnlyNoneAtAllClosesThePage() {
+        val tables = analogTables()
+        for ((definition, _) in tables.filterNot { it.first.tableName in LIMITS }) {
+            val partial = resolvePressureSensors(tables.filterNot { it.first == definition })
+            assertNull(partial.issue)
+            assertEquals(setOf(definition.tableName), partial.missing.keys)
+
+            val duplicate = definition.copy(zAxis = definition.zAxis.copy(address = 200))
+            val ambiguous = resolvePressureSensors(tables + (duplicate to scalar(1.0)))
+            assertEquals("${definition.tableName} is ambiguous", ambiguous.missing[definition.tableName])
+        }
+        val withheld = resolvePressureSensors(
+            tables.filterNot { it.first.tableName == "PIntkVUs_uThresMin_C" },
+            withheld = listOf(WithheldCsvMap("PIntkVUs_uThresMin_C", "no scaling")),
+        )
+        assertEquals("PIntkVUs_uThresMin_C: no scaling", withheld.missing["PIntkVUs_uThresMin_C"])
+        assertNotNull(resolvePressureSensors(tables.filter { it.first.tableName in LIMITS }).issue)
         val mixed = tables + (table("PThrVlvUs_facCnvnSlopSentB1_C", 300, "-") to scalar(1.0))
-        assertTrue(pressureSensorRanges(mixed).isEmpty())
+        assertNotNull(resolvePressureSensors(mixed).issue)
         assertNull(highestSensorReadingMbar(mixed))
     }
 
     @Test
-    fun excludesPresetsThatCannotBeEncodedAndRejectsInvalidInput() {
-        val tables = analogTables()
-        val limited = tables.map { (def, map) ->
-            if (def.tableName == "PVDMX") def.copy(zAxis = def.zAxis.copy(sizeBits = 8)) to map else def to map
+    fun whatCannotBeStoredIsRefusedAndNeverClamped() {
+        val analog = resolvePressureSensors(analogTables())
+        fun refused(constant: PressureSensorConstant, value: Double, reason: String) {
+            val typed = mapOf(PressureSensorKey(Manifold, constant) to value)
+            assertEquals(reason, analog.refusal(typed))
+            assertNull(analog.writes(typed))
         }
-        assertTrue(pressureSensorRanges(limited).isEmpty())
-        val invalid = tables.mapIndexed { index, (definition, map) ->
+        refused(Factor, 0.0, "Manifold factor above 0")
+        refused(Factor, 0.001, "Manifold factor cannot be stored")
+        refused(Factor, 1e9, "Manifold factor cannot be stored")
+        refused(Offset, -1e9, "Manifold offset cannot be stored")
+        refused(UpperVoltage, 0.2, "Manifold upper limit above lower")
+        refused(LowerVoltage, 4.5, "Manifold upper limit above lower")
+
+        val sent = resolvePressureSensors(sentTables())
+        val key = PressureSensorKey(BeforeThrottle, SensorType)
+        for (value in listOf(7.5, -1.0, 5000.0)) {
+            assertEquals("Before the throttle sensor type is a whole number from 0 to 4095", sent.refusal(mapOf(key to value)))
+        }
+        val invalid = analogTables().mapIndexed { index, (definition, map) ->
             definition to if (index == 0) scalar(Double.NaN) else map
         }
         assertNull(highestSensorReadingMbar(invalid))
@@ -122,6 +203,11 @@ class PressureSensorsModelTest {
     }
 
     companion object {
+        private val LIMITS = setOf("PVDMX", "PSRMX")
+
+        private fun List<Pair<TableDefinition, Map3d>>?.written(): Map<String, Double> =
+            assertNotNull(this).associate { it.first.tableName to it.second.zAxis.single().single() }
+
         fun analogTables(): List<Pair<TableDefinition, Map3d>> {
             val values = listOf(
                 Triple("PThrVlvUs_facCnvnSlopAdc_C", "hPa/V", 750.0),
@@ -132,6 +218,8 @@ class PressureSensorsModelTest {
                 Triple("PSRMX", "hPa", 2875.0),
                 Triple("PThrVlvUs_uThresMax_C", "V", 4.5),
                 Triple("PIntkVUs_uThresMax_C", "V", 4.0),
+                Triple("PThrVlvUs_uThresMin_C", "V", 0.2),
+                Triple("PIntkVUs_uThresMin_C", "V", 0.25),
             )
             return values.mapIndexed { index, (symbol, unit, value) ->
                 val base = table(symbol, 16 + index * 4, unit)

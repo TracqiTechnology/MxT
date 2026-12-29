@@ -171,7 +171,8 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
 
             // 3) Limits & MAP -> MAP Sensor Wizard (Bosch 4.0 bar + 5120 halving) -> write DSLGRAD + DSLOFS
             openStep(CalibrationStepId.MAP_SENSOR)
-            safeClick("map-preset-3")
+            onNodeWithTag("map-wizard-range").performScrollTo().performTextReplacement("4000")
+            waitForIdle()
             clickBandWrite("map-sensor-write-band")
             confirmYes()
             waitUntil(timeoutMillis = WAIT_MS) { tagText("map-wizard-status") == "Written successfully" }

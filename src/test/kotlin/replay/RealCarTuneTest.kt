@@ -1067,15 +1067,12 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.med17PressureSensors() {
             if (!med17 || pair.label !in setOf("404E stock", "404H stock")) return
             val analog = pair.label == "404H stock"
-            val words = expectedSensorWords(proof.xdf, analog)
             val before = bin()
+            val edits = sensorEdits(proof.xdf, before, analog)
+            val words = edits.flatMap { it.words }
             openStep(CalibrationStepId.PRESSURE_SENSORS)
-            waitForTag("pressure-sensors-3-bar")
-            val threeBar = onNodeWithTag("pressure-sensors-3-bar").fetchSemanticsNode()
-            assertEquals(!analog, threeBar.config.getOrNull(SemanticsProperties.Selected))
-            val range = if (analog) 5 else 4
-            press("pressure-sensors-$range-bar")
-            waitForIdle()
+            waitForTag("pressure-sensors-card-manifold")
+            typeSensors(edits)
             writeBand("pressure-sensors-write-band", "pressure-sensors-write-band")
             val after = bin()
             assertSensorWords(words, before, after)
