@@ -866,16 +866,17 @@ class SimulatorRealWorkflowFixesTest {
             ldrq0s = 0.4
         )
         val zeroStep = me7Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.02, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.02, dtSec = 0.05,
             rpm = 2000.0, lde = 200.0, prevLde = 150.0, dynamicThreshold = 50.0,
             calibration = zeroCal, physics = me7Mod.physics
         )
-        assertEquals(0.0, zeroStep.ldptv, 1e-6, "Intentional 0.0 LDRQ0DY cell must stay 0.0")
+        // P = (LDRQ0DY - KFLDRQ2) * lde: with no KFLDRQ2 the default 0.6 is taken off, (0 - 0.6) * 200 / 100.
+        assertEquals(-1.2, zeroStep.ldptv, 1e-6, "Intentional 0.0 LDRQ0DY cell must stay 0.0, not fall back to 5.5")
         assertEquals(0.0, zeroStep.deltaLditv, 1e-6, "Intentional 0.0 LDRQ1DY cell must stay 0.0")
 
         // 2) Normal QUASI_STATIONARY uses unscaled LDRQ0S (0.4 -> 0.08%) and LDRQ1ST (0.25 -> 0.05%)
         val statStep = me7Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.04, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.04, dtSec = 0.05,
             rpm = 3500.0, lde = 20.0, prevLde = 20.0, dynamicThreshold = 50.0,
             calibration = zeroCal, physics = me7Mod.physics
         )
@@ -886,39 +887,39 @@ class SimulatorRealWorkflowFixesTest {
         val noQ0sHigh = zeroCal.copy(ldrq0s = null, ldrq0dy = map1d(arrayOf(18.0, 18.0, 18.0)))
         val noQ0sLow = zeroCal.copy(ldrq0s = null, ldrq0dy = map1d(arrayOf(4.0, 4.0, 4.0)))
         val statHigh = me7Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.04, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.04, dtSec = 0.05,
             rpm = 3500.0, lde = 40.0, prevLde = 40.0, dynamicThreshold = 50.0,
             calibration = noQ0sHigh, physics = me7Mod.physics
         )
         val statLow = me7Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.04, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.04, dtSec = 0.05,
             rpm = 3500.0, lde = 40.0, prevLde = 40.0, dynamicThreshold = 50.0,
             calibration = noQ0sLow, physics = me7Mod.physics
         )
         assertEquals(2.52, statHigh.ldptv, 1e-4, "Absent LDRQ0S must scale from LDRQ0DY=18 * 0.35 * 40 / 100 = 2.52%")
         assertEquals(0.56, statLow.ldptv, 1e-4, "Absent LDRQ0S must scale from LDRQ0DY=4 * 0.35 * 40 / 100 = 0.56%")
 
-        // 2c) Velocity-form (Q0 - min(Q2, 0.6*Q0)) P-term guard + fullD restoration when KFLDRQ2 > 0.6 * Q0
+        // 2c) Velocity-form P = (Q0 - Q2) * lde with no bound on Q2 (me7-raw.txt:144361-144363)
         val q2Map = Map3d(arrayOf(50.0, 200.0), rpms, Array(rpms.size) { arrayOf(8.0, 8.0) })
         val velStep = me7Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.04, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.04, dtSec = 0.05,
             rpm = 3500.0, lde = 100.0, prevLde = 80.0, dynamicThreshold = 50.0,
             calibration = zeroCal.copy(kfldrq2 = q2Map), physics = me7Mod.physics
         )
-        // Q0=10, Q2=8 -> clampedQ2=6 -> ldptv = (10-6)*100/100 = 4.0%, fullD = 8*(100-80)/100 = 1.6%
-        assertEquals(4.0, velStep.ldptv, 1e-4, "Velocity-form P must clamp Q2 to 0.6*Q0")
+        // Q0=10, Q2=8 -> ldptv = (10-8)*100/100 = 2.0%, D = 8*(100-80)/100 = 1.6%
+        assertEquals(2.0, velStep.ldptv, 1e-4, "Velocity-form P must take the whole of Q2 off Q0")
         assertEquals(1.6, velStep.ldrdtv, 1e-4, "Velocity-form D must preserve full q2Native")
 
         // 3) LDEIAU overboost pullback (lde < -dynamicThreshold AND prevLde <= 0) unwinds via LDRQ1DY * 0.5, NOT 50 * LDRQ1ST
         val lowDynCal = zeroCal.copy(ldrq1dy = map1d(arrayOf(2.0, 2.0, 2.0)))
         val highDynCal = zeroCal.copy(ldrq1dy = map1d(arrayOf(14.0, 14.0, 14.0)))
         val pullbackLow = me7Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.06, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.06, dtSec = 0.05,
             rpm = 3500.0, lde = -150.0, prevLde = -100.0, dynamicThreshold = 50.0,
             calibration = lowDynCal, physics = me7Mod.physics
         )
         val pullbackHigh = me7Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.06, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.06, dtSec = 0.05,
             rpm = 3500.0, lde = -150.0, prevLde = -100.0, dynamicThreshold = 50.0,
             calibration = highDynCal, physics = me7Mod.physics
         )
@@ -927,7 +928,7 @@ class SimulatorRealWorkflowFixesTest {
 
         // 4) Zero-crossing step (prevLde > 0 while cur lde < -dynamicThreshold) must NOT amplify positive lditv spike
         val zeroCross = me7Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.06, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.06, dtSec = 0.05,
             rpm = 3500.0, lde = -150.0, prevLde = 200.0, dynamicThreshold = 50.0,
             calibration = highDynCal, physics = me7Mod.physics
         )
@@ -936,7 +937,7 @@ class SimulatorRealWorkflowFixesTest {
         // 5) Lowering ME7 KFLDRQ2 below 1.0 (e.g. 0.90 %/100hPa on 5120/mild tune) must NOT jump 60x via <1.0 auto-scaling
         val subOneQ2 = Map3d(arrayOf(50.0, 200.0), rpms, Array(rpms.size) { arrayOf(0.90, 0.90) })
         val mildD = me7Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.04, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.04, dtSec = 0.05,
             rpm = 3500.0, lde = 200.0, prevLde = 250.0, dynamicThreshold = 50.0,
             calibration = zeroCal.copy(kfldrq2 = subOneQ2), physics = me7Mod.physics
         )
@@ -950,7 +951,7 @@ class SimulatorRealWorkflowFixesTest {
         )
         assertEquals(0.0, me7ZeroLdrq0sSnap.ldrq0s, "ME7 fromMapList must preserve intentional scalar LDRQ0S=0.0")
         val zeroQ0sStat = me7Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.04, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.QUASI_STATIONARY, timeSec = 0.04, dtSec = 0.05,
             rpm = 4000.0, lde = 40.0, prevLde = 40.0, dynamicThreshold = 50.0,
             calibration = me7ZeroLdrq0sSnap, physics = me7Mod.physics
         )
@@ -958,7 +959,7 @@ class SimulatorRealWorkflowFixesTest {
     }
 
     @Test
-    fun `MED9 closed-loop PID uses isolated parallel-per-1000 step at 20ms without MED17 or ME7 scaling leakage`() {
+    fun `MED9 closed-loop PID reads its gains per 100 hPa at 50ms without MED17 or ME7 scaling leakage`() {
         // Direct BoschPidLaws.normalizePidGain boundary checks (negative -> default, NaN -> default, > maxGain -> maxGain)
         assertEquals(4.5, BoschPidLaws.normalizePidGain(-5.0, default = 4.5, maxGain = 60.0), 1e-6, "Negative gain must fall back to default")
         assertEquals(4.5, BoschPidLaws.normalizePidGain(Double.NaN, default = 4.5, maxGain = 60.0), 1e-6, "NaN gain must fall back to default")
@@ -974,15 +975,15 @@ class SimulatorRealWorkflowFixesTest {
             kfldrq2 = Map3d(ldes, rpms, Array(rpms.size) { arrayOf(0.4, 0.4, 0.4) })
         )
         val step = med9Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.02, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.05, dtSec = 0.05,
             rpm = 4500.0, lde = 100.0, prevLde = 80.0, dynamicThreshold = 50.0,
             calibration = smallMed9, physics = med9Mod.physics
         )
-        // parallelPer1000Step at T0=20ms without <1.0 scaling or MED17 ×10:
-        // P = 0.8 * 100 / 1000 = 0.08, I = 0.5 * 80 * (20/20) / 1000 = 0.04, D = 0.4 * (100-80) * (20/20) / 1000 = 0.008
-        assertEquals(0.08, step.ldptv, 1e-5, "MED9 Q0=0.8 must not be 100x- or 10x-scaled")
-        assertEquals(0.04, step.deltaLditv, 1e-5, "MED9 Q1=0.5 must integrate at T0=20ms without scaling leakage")
-        assertEquals(0.008, step.ldrdtv, 1e-5, "MED9 Q2=0.4 must compute exact parallel/1000 derivative at T0=20ms")
+        // The MED9 A2L holds KFLDRQ0/1/2 in % per 100 hPa and LDRPID runs every 50 ms (#473), so one run gives
+        // P = 0.8 * 100 / 100 = 0.8, I = 0.5 * 80 / 100 = 0.4, D = 0.4 * (100 - 80) / 100 = 0.08 (% duty).
+        assertEquals(0.8, step.ldptv, 1e-5, "MED9 Q0=0.8 is % per 100 hPa")
+        assertEquals(0.4, step.deltaLditv, 1e-5, "MED9 Q1=0.5 is % per 100 hPa per 50 ms run")
+        assertEquals(0.08, step.ldrdtv, 1e-5, "MED9 Q2=0.4 is % per 100 hPa per 50 ms run")
 
         // High-gain & q2 > 0.6*q0 isolation: MED9 allows up to maxGain=200 (above ME7 60/40/60) and uses /1000.0 (not ME7 velocity-form /100.0)
         val highGainMed9 = EcuCalibrationSnapshot(
@@ -992,13 +993,13 @@ class SimulatorRealWorkflowFixesTest {
             kfldrq2 = Map3d(ldes, rpms, Array(rpms.size) { arrayOf(120.0, 120.0, 120.0) })
         )
         val highStep = med9Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.02, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.05, dtSec = 0.05,
             rpm = 4500.0, lde = 100.0, prevLde = 80.0, dynamicThreshold = 50.0,
             calibration = highGainMed9, physics = med9Mod.physics
         )
-        assertEquals(15.0, highStep.ldptv, 1e-4, "MED9 Q0=150 must stay unsaturated above ME7 60 cap")
-        assertEquals(6.4, highStep.deltaLditv, 1e-4, "MED9 Q1=80 must stay unsaturated above ME7 40 cap")
-        assertEquals(2.4, highStep.ldrdtv, 1e-4, "MED9 Q2=120 (>0.6*Q0) must use parallel/1000 (2.4%), not ME7 velocity-form /100 (24.0%)")
+        assertEquals(150.0, highStep.ldptv, 1e-4, "MED9 Q0=150 must stay unsaturated above ME7 60 cap")
+        assertEquals(64.0, highStep.deltaLditv, 1e-4, "MED9 Q1=80 must stay unsaturated above ME7 40 cap")
+        assertEquals(24.0, highStep.ldrdtv, 1e-4, "MED9 Q2=120 (>0.6*Q0) must use the parallel law at 120 * 20 / 100 = 24%")
 
         val clampedMed9 = EcuCalibrationSnapshot(
             label = "MED9-Clamp", platform = EcuPlatform.MED9,
@@ -1007,24 +1008,24 @@ class SimulatorRealWorkflowFixesTest {
             kfldrq2 = Map3d(ldes, rpms, Array(rpms.size) { arrayOf(250.0, 250.0, 250.0) })
         )
         val clampStep = med9Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.02, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.05, dtSec = 0.05,
             rpm = 4500.0, lde = 100.0, prevLde = 80.0, dynamicThreshold = 50.0,
             calibration = clampedMed9, physics = med9Mod.physics
         )
-        assertEquals(20.0, clampStep.ldptv, 1e-4, "MED9 Q0=250 must clamp to maxGain=200 (20.0%)")
-        assertEquals(16.0, clampStep.deltaLditv, 1e-4, "MED9 Q1=250 must clamp to maxGain=200 (16.0%)")
-        assertEquals(4.0, clampStep.ldrdtv, 1e-4, "MED9 Q2=250 must clamp to maxGain=200 (4.0%)")
+        assertEquals(200.0, clampStep.ldptv, 1e-4, "MED9 Q0=250 must clamp to maxGain=200 (200%)")
+        assertEquals(160.0, clampStep.deltaLditv, 1e-4, "MED9 Q1=250 must clamp to maxGain=200 (160%)")
+        assertEquals(40.0, clampStep.ldrdtv, 1e-4, "MED9 Q2=250 must clamp to maxGain=200 (40%)")
 
         val defaultMed9 = EcuCalibrationSnapshot(label = "MED9-Defaults", platform = EcuPlatform.MED9)
         val defStep = med9Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.02, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.05, dtSec = 0.05,
             rpm = 4500.0, lde = 100.0, prevLde = 80.0, dynamicThreshold = 50.0,
             calibration = defaultMed9, physics = med9Mod.physics
         )
-        // MED9 defaults: Q0=40, Q1=15, Q2=6 -> P=4.0, I=1.2, D=0.12 (ME7 defaults would be 5.5/4.5/0.6)
-        assertEquals(4.0, defStep.ldptv, 1e-4, "MED9 null-map default Q0 must be 40.0 (4.0%)")
-        assertEquals(1.2, defStep.deltaLditv, 1e-4, "MED9 null-map default Q1 must be 15.0 (1.2%)")
-        assertEquals(0.12, defStep.ldrdtv, 1e-4, "MED9 null-map default Q2 must be 6.0 (0.12%)")
+        // MED9 defaults in % per 100 hPa: Q0=4, Q1=1.5, Q2=0.6 -> P=4.0, I=1.2, D=0.12 (ME7 defaults would be 5.5/4.5/0.6)
+        assertEquals(4.0, defStep.ldptv, 1e-4, "MED9 null-map default Q0 must be 4.0 (4.0%)")
+        assertEquals(1.2, defStep.deltaLditv, 1e-4, "MED9 null-map default Q1 must be 1.5 (1.2%)")
+        assertEquals(0.12, defStep.ldrdtv, 1e-4, "MED9 null-map default Q2 must be 0.6 (0.12%)")
     }
 
     @Test

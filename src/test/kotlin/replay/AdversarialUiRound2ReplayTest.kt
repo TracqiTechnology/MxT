@@ -1,5 +1,7 @@
 package replay
 
+import replay.AxisRescalerKfzwSession.tagText
+import replay.ClosedOpenLoopW8.hasMafCorrection
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.runtime.CompositionLocalProvider
@@ -168,8 +170,8 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             waitForIdle()
 
             for ((step, view) in listOf(
-                CalibrationStepId.CLOSED_LOOP to null,
-                CalibrationStepId.OPEN_LOOP to null,
+                CalibrationStepId.MAF to null,
+                CalibrationStepId.MAF to null,
                 CalibrationStepId.TORQUE_TIMING to "KFMIOP",
                 CalibrationStepId.TORQUE_TIMING to "KFMIRL",
                 CalibrationStepId.TORQUE_TIMING to "KFZWOP",
@@ -328,10 +330,10 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
         }
     }
 
-    // ── Attack 4: FuelingScreen (ME7 Injector Scaling / TVUB) stale result & NaN TVUB ──
+    // ── Attack 4: TVUB stale proposal and invalid dead time ──
 
     @Test
-    fun `FuelingScreen Injector Scaling clears stale results on invalid recalculation and rejects invalid pressure and NaN TVUB pairs`() {
+    fun `TVUB clears its stale proposal when the 14 V value becomes invalid`() {
         val bin = prepareMe7CarFiles("mxt-adv2-inj-car")
         val storeRoot = tempDir("mxt-adv2-inj-store")
         firstStart(storeRoot)
@@ -341,51 +343,23 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             addCustomer("Adv2Customer")
             createCar(chooser, bin, "Inj Scale S4")
             openStep(CalibrationStepId.INJECTORS)
-            waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodes(hasText("Injector Scaling")).fetchSemanticsNodes().isNotEmpty()
+            click("fueling-tab-tvub")
+            val input = onNodeWithTag("fueling-tvub-input")
+            val write = onNode(hasText("Write TVUB", substring = true) and hasClickAction())
+            input.performTextReplacement("0.85")
+            onNodeWithTag("tvub-calculated-cell-0-0").assertExists()
+            write.assertIsEnabled()
+
+            for (bad in listOf("abc", "NaN", "-1")) {
+                input.performTextReplacement(bad)
+                onNodeWithTag("tvub-calculated-cell-0-0").assertDoesNotExist()
+                onNodeWithText("Enter a non-negative dead time.").assertExists()
+                write.assertIsNotEnabled()
             }
-            onNodeWithText("Injector Scaling").performClick()
-            waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodes(hasText("Calculate")).fetchSemanticsNodes().isNotEmpty()
-            }
+            input.performTextReplacement("0.95")
+            onNodeWithTag("tvub-calculated-cell-0-0").assertExists()
+            write.assertIsEnabled()
 
-            // 1. Valid calculation produces KRKTE Scaling Result (~0.6345)
-            InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("349")
-            InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("550")
-            waitForIdle()
-            onNodeWithText("Calculate").performScrollTo().performClick()
-            waitForIdle()
-            assertTrue(
-                onAllNodes(hasText("KRKTE Scaling Result")).fetchSemanticsNodes().isNotEmpty(),
-                "Expected valid scaling result first"
-            )
-
-            // 2. Replace stock fuel pressure with non-numeric "abc" -> must fail AND clear stale result!
-            InjectionW7.run { field("Fuel Pressure (bar, gauge)", 0) }.performScrollTo().performTextReplacement("abc")
-            waitForIdle()
-            onNodeWithText("Calculate").performScrollTo().performClick()
-            waitForIdle()
-            assertTrue(
-                onAllNodes(hasText("KRKTE Scaling Result")).fetchSemanticsNodes().isEmpty(),
-                "Stale KRKTE Scaling Result must be cleared when recalculation fails on invalid pressure"
-            )
-
-            // 3. Restore valid pressure, enter NaN/negative TVUB pairs -> must reject without rendering NaN!
-            InjectionW7.run { field("Fuel Pressure (bar, gauge)", 0) }.performScrollTo().performTextReplacement("3.0")
-            InjectionW7.run { field("TVUB Voltage Table (optional)", 0) }.performScrollTo().performTextReplacement("14.0:NaN, -5.0:-1.0")
-            waitForIdle()
-            onNodeWithText("Calculate").performScrollTo().performClick()
-            waitForIdle()
-            assertTrue(
-                onAllNodes(hasText("TVUB (Dead Time Table)")).fetchSemanticsNodes().isEmpty(),
-                "Invalid TVUB pairs must not produce a TVUB table"
-            )
-            val texts = allTexts().joinToString("\n")
-            assertTrue(
-                texts.contains("TVUB dead time must be a finite non-negative number"),
-                "Expected clear TVUB validation error, got:\n$texts"
-            )
-            assertFalse(texts.contains("NaN"), "FuelingScreen displayed NaN:\n$texts")
         }
     }
 
@@ -469,7 +443,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
     // ── Attack 6: Stale logs clear when finishing draft into a 0-log revision (CL, LDRPID, PLSOL) ──
 
     @Test
-    fun `finishing a draft into a 0-log revision clears stale log data on ClosedLoopScreen, OpenLoopScreen, LdrpidScreen, and PlsolScreen`() {
+    fun `finishing a draft into a 0-log revision clears stale log data on MafScreen, LdrpidScreen, and PlsolScreen`() {
         val bin = prepareMe7CarFiles("mxt-adv2-stale-car")
         val clLog = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20200825_141742.csv")
         val olMe7Log = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20181230_101420.csv")
@@ -489,44 +463,27 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null }
 
-            // 6A. Closed Loop: load log on R0 -> open Correction tab -> Finish R1 (0 logs) -> cl-tab-1 disabled!
-            openStep(CalibrationStepId.CLOSED_LOOP)
+            // 6A. Closed Loop: load log on R0 -> open Correction tab -> Finish R1 (0 logs) -> the correction must go!
+            openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(clLog))
-            waitUntil(timeoutMillis = WAIT_MS) {
-                exists("cl-tab-1") && runCatching {
-                    onNodeWithTag("cl-tab-1").assertIsEnabled()
-                    true
-                }.getOrDefault(false)
-            }
-            click("cl-tab-1")
+            waitUntil(timeoutMillis = WAIT_MS) { hasMafCorrection() }
+            click("maf-tab-1")
             finishDraftAndWait("R1 CL")
-            waitUntil(timeoutMillis = WAIT_MS) {
-                runCatching {
-                    onNodeWithTag("cl-tab-1").assertIsNotEnabled()
-                    true
-                }.getOrDefault(false)
-            }
+            click("maf-tab-0")
+            waitUntil(timeoutMillis = WAIT_MS) { !hasMafCorrection() }
 
             // 6B. Create draft R2 from 0-log R1, load Open Loop logs (1 ME7 + 1 AFR) onto R1,
-            //     open Correction tab (tab 1) -> Finish R2 (0 logs) -> ol-tab-1 must disable!
+            //     open Correction tab (tab 1) -> Finish R2 (0 logs) -> the correction must go!
             createDraftAndWait()
-            openStep(CalibrationStepId.OPEN_LOOP)
+            openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(olMe7Log), revision = 1)
             importOnTool(chooser, listOf(olAfrLog), revision = 1, prefix = "tool-logs-afr")
-            waitUntil(timeoutMillis = WAIT_MS) {
-                exists("ol-tab-1") && runCatching {
-                    onNodeWithTag("ol-tab-1").assertIsEnabled()
-                    true
-                }.getOrDefault(false)
-            }
-            click("ol-tab-1")
+            click("maf-tab-0")
+            waitUntil(timeoutMillis = WAIT_MS) { hasMafCorrection() && tagText("maf-open-percent").endsWith("%") }
+            click("maf-tab-1")
             finishDraftAndWait("R2 OL")
-            waitUntil(timeoutMillis = WAIT_MS) {
-                runCatching {
-                    onNodeWithTag("ol-tab-1").assertIsNotEnabled()
-                    true
-                }.getOrDefault(false)
-            }
+            click("maf-tab-0")
+            waitUntil(timeoutMillis = WAIT_MS) { !hasMafCorrection() }
 
             // 6C. Create draft R3 from 0-log R2, load LDRPID log onto R2 -> ldrpid-nonlinear-root appears ->
             //     Finish R3 (0 logs) while staying on LDRPID -> ldrpid-nonlinear-root must disappear!
@@ -579,7 +536,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null }
 
             // 7A. Closed Loop filter dialog refuses NaN / negative / zero
-            openStep(CalibrationStepId.CLOSED_LOOP)
+            openStep(CalibrationStepId.MAF)
             click("cl-configure-filter")
             waitForTag("cl-filter-tps")
             val origCl = projectFixture!!.settings.loadClosedLoopSettings()
@@ -596,7 +553,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             assertCarPersistsCleanly()
 
             // 7B. Open Loop filter dialog must be atomic: valid TPS + NaN maxAfr must NOT mutate TPS!
-            openStep(CalibrationStepId.OPEN_LOOP)
+            openStep(CalibrationStepId.MAF)
             click("ol-configure-filter")
             waitForTag("ol-filter-tps")
             val origOl = projectFixture!!.settings.loadOpenLoopSettings()
@@ -613,24 +570,19 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             // 7C. Open Loop polynomial degree (-1, 500) must show inline ol-fit-error without crashing!
             importOnTool(chooser, listOf(olMe7Log))
             importOnTool(chooser, listOf(olAfrLog), prefix = "tool-logs-afr")
-            waitUntil(timeoutMillis = WAIT_MS) {
-                exists("ol-tab-1") && runCatching {
-                    onNodeWithTag("ol-tab-1").assertIsEnabled()
-                    true
-                }.getOrDefault(false)
-            }
-            click("ol-tab-1")
-            waitForTag("ol-fit-mlhfm")
+            click("maf-tab-0")
+            waitUntil(timeoutMillis = WAIT_MS) { hasMafCorrection() && tagText("maf-open-percent").endsWith("%") }
+            waitForTag("maf-fit-mlhfm")
 
-            onNodeWithTag("ol-poly-degree").performTextReplacement("-1")
+            onNodeWithTag("maf-poly-degree").performTextReplacement("-1")
             waitForIdle()
-            click("ol-fit-mlhfm")
-            assertTrue(exists("ol-fit-error"), "Expected inline ol-fit-error on degree=-1")
+            click("maf-fit-mlhfm")
+            assertTrue(exists("maf-fit-error"), "Expected inline ol-fit-error on degree=-1")
 
-            onNodeWithTag("ol-poly-degree").performTextReplacement("500")
+            onNodeWithTag("maf-poly-degree").performTextReplacement("500")
             waitForIdle()
-            click("ol-fit-mlhfm")
-            assertTrue(exists("ol-fit-error"), "Expected inline ol-fit-error on degree=500")
+            click("maf-fit-mlhfm")
+            assertTrue(exists("maf-fit-error"), "Expected inline ol-fit-error on degree=500")
         }
     }
 

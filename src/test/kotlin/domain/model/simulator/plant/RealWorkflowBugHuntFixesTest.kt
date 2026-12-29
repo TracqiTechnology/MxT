@@ -4883,6 +4883,8 @@ class RealWorkflowBugHuntFixesTest {
         val st3Imx = st3Maps.first { it.first.zAxis.address == kfldimxPair.first.zAxis.address && it.first.tableName == "KFLDIMX" }
         val st3Kfzw = st3Maps.first { it.first.zAxis.address == kfzwPair.first.zAxis.address && it.first.tableName == "KFZW" }
         val st3Krkte = st3Maps.first { it.first.zAxis.address == krktePair.first.zAxis.address && it.first.tableName == "KRKTE" }
+        // These logs run the intake cam switched up to about 5500 rpm (fnwue 1), where the ECU reads KFZW2.
+        val st3Kfzw2 = st3Maps.first { it.first.tableName == "KFZW2" && it.second.zAxis.size >= 2 }
         val st3Lamfa = st3Maps.first { it.first.zAxis.address == lamfaPair.first.zAxis.address && it.first.tableDescription == lamfaPair.first.tableDescription }
         val st3Mlhfm = st3Maps.first { it.first.zAxis.address == mlhfmPair.first.zAxis.address && it.first.tableDescription == mlhfmPair.first.tableDescription }
 
@@ -4903,8 +4905,9 @@ class RealWorkflowBugHuntFixesTest {
         assertTrue(slowerImx.candidateResult.metrics.peakBoostMbar < slowerImx.baseResult.metrics.peakBoostMbar - 100.0)
 
         // 2. Timing faster (+3 deg) vs slower (-6 deg) at high load
-        val fasterZw = editAndCompare("faster_zw", listOf(st3Kfzw.first to scaleMap(st3Kfzw.second, 1.0, add = 3.0)))
-        val slowerZw = editAndCompare("slower_zw", listOf(st3Kfzw.first to scaleMap(st3Kfzw.second, 1.0, add = -6.0)))
+        fun bothCamMaps(add: Double) = listOf(st3Kfzw, st3Kfzw2).map { it.first to scaleMap(it.second, 1.0, add = add) }
+        val fasterZw = editAndCompare("faster_zw", bothCamMaps(3.0))
+        val slowerZw = editAndCompare("slower_zw", bothCamMaps(-6.0))
         assertTrue(fasterZw.candidateResult.metrics.peakPowerHp > fasterZw.baseResult.metrics.peakPowerHp + 8.0)
         assertTrue(slowerZw.candidateResult.metrics.peakPowerHp < slowerZw.baseResult.metrics.peakPowerHp - 15.0)
 

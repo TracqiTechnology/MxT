@@ -11,6 +11,7 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -171,7 +172,8 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
 
             // 3) Limits & MAP -> MAP Sensor Wizard (Bosch 4.0 bar + 5120 halving) -> write DSLGRAD + DSLOFS
             openStep(CalibrationStepId.MAP_SENSOR)
-            safeClick("map-preset-3")
+            onNodeWithTag("map-wizard-range").performScrollTo().performTextReplacement("4000")
+            waitForIdle()
             clickBandWrite("map-sensor-write-band")
             confirmYes()
             waitUntil(timeoutMillis = WAIT_MS) { tagText("map-wizard-status") == "Written successfully" }
@@ -202,47 +204,21 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             val maxAfter = ldrxnAfter.zAxis.flatMap { it.asList() }.max()
             assertTrue(maxAfter > maxBefore * 1.03, "Scaled LDRXN peak must increase on disk ($maxBefore -> $maxAfter)")
 
-            // 5) Tools -> Limit Maps -> WOT Fueling -> LAMFA fill 0.85 & write
-            openLimitMaps()
-            safeClick("me7-maps-tab-fueling")
-            safeClick("me7-spec-lamfa")
-            safeReplace("me7-fuelmap-cap-input", "0.85")
-            safeClick("me7-fuelmap-cap-apply")
-            clickBandWrite("me7-fuelmap-write-band")
-            confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("me7-fuelmap-status") == "Written successfully" }
+            // 5) Fueling -> Lambda Target -> LAMFA full-load 0.85 & write
+            openStep(CalibrationStepId.LAMBDA_TARGET)
+            waitForTag("lambda-target-input")
+            safeReplace("lambda-target-input", "0.85")
+            clickBandWrite("lambda-target-write-band")
+            waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithText("Written successfully").fetchSemanticsNodes().isNotEmpty() }
 
             val lamfaAfter = Me7ProtectionMaps.resolve(parseFromDisk(r1, defs), Me7MapSpec.LAMFA)!!.second
-            assertEquals(0.85, lamfaAfter.zAxis[0][0], 0.02, "LAMFA written value on disk")
+            val lastRow = lamfaAfter.zAxis.lastIndex
+            val lastCol = lamfaAfter.zAxis[lastRow].lastIndex
+            assertEquals(0.85, lamfaAfter.zAxis[lastRow][lastCol], 0.02, "LAMFA full-load written value on disk")
+            assertEquals(1.0, lamfaAfter.zAxis[0][0], 0.01, "LAMFA cruise cell stays untouched")
 
-            // 6) Fueling -> Injector Scaling -> TVUB + TEMIN writes
+            // 6) Fueling -> FKKVS analysis + write from synthetic warm closed-loop log
             openStep(CalibrationStepId.INJECTORS)
-            safeClick("fueling-tab-injector-scaling")
-            InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("349")
-            InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("850")
-            InjectionW7.run { field("Dead Time @ 14V (ms)", 1) }.performScrollTo().performTextReplacement("0.85")
-            InjectionW7.run { field("TVUB Voltage Table (optional)", 0) }.performScrollTo()
-                .performTextReplacement("8.0:2.20, 10.0:1.45, 12.0:1.05, 14.0:0.85, 16.0:0.65")
-            safeClickText("Calculate")
-
-            val tvubBefore = stockDiskMaps.first { (d, _) -> d.tableName.equals("TVUB", ignoreCase = true) }.second
-            safeClick("fueling-write-tvub")
-            confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("fueling-tvub-write-status") == "Written successfully" }
-            val tvubAfter = parseFromDisk(r1, defs).first { (d, _) -> d.tableName.equals("TVUB", ignoreCase = true) }.second
-            assertTrue(
-                tvubAfter.zAxis[0].indices.any { c -> abs(tvubAfter.zAxis[0][c] - tvubBefore.zAxis[0][c]) > 0.05 },
-                "TVUB values must change on disk after write"
-            )
-
-            safeReplace("fueling-temin-input", "0.35")
-            safeClick("fueling-write-temin")
-            confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("fueling-temin-write-status") == "Written successfully" }
-            val teminAfter = parseFromDisk(r1, defs).first { (d, _) -> d.tableName.equals("TEMIN", ignoreCase = true) }.second
-            assertEquals(0.35, teminAfter.zAxis[0][0], 0.03, "TEMIN scalar written to disk")
-
-            // 7) Fueling -> FKKVS analysis + write from synthetic warm closed-loop log
             safeClick("fueling-tab-fkkvs")
             importOnTool(chooser, listOf(syntheticLog))
             waitUntil(timeoutMillis = WAIT_MS) {
@@ -260,6 +236,28 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
                 }
             }
             assertTrue(fkkvsChangedCells >= 1, "FKKVS write must modify at least one cell on disk")
+
+            // 7) Independent TVUB and TEMIN writes.
+            openStep(CalibrationStepId.INJECTORS)
+            safeClick("fueling-tab-tvub")
+            safeReplace("fueling-tvub-input", "0.85")
+            val tvubBefore = stockDiskMaps.first { (d, _) -> d.tableName.equals("TVUB", ignoreCase = true) }.second
+            safeClickText("Write TVUB to Rev. 1")
+            confirmYes()
+            waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithText("Written successfully").fetchSemanticsNodes().isNotEmpty() }
+            val tvubAfter = parseFromDisk(r1, defs).first { (d, _) -> d.tableName.equals("TVUB", ignoreCase = true) }.second
+            assertTrue(
+                tvubAfter.zAxis[0].indices.any { c -> abs(tvubAfter.zAxis[0][c] - tvubBefore.zAxis[0][c]) > 0.05 },
+                "TVUB values must change on disk after write"
+            )
+
+            safeClick("fueling-tab-temin")
+            safeReplace("fueling-temin-input", "0.35")
+            safeClickText("Write 2 maps to Rev. 1")
+            confirmYes()
+            waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithText("Written successfully").fetchSemanticsNodes().isNotEmpty() }
+            val teminAfter = parseFromDisk(r1, defs).first { (d, _) -> d.tableName.equals("TEMIN", ignoreCase = true) }.second
+            assertEquals(0.35, teminAfter.zAxis[0][0], 0.03, "TEMIN scalar written to disk")
 
             // 8) KFZW -> Knock tab -> apply safe knock retard -> write to disk
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
@@ -354,7 +352,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
                     d.tableDescription.contains("InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true)
             }?.second ?: fail("PFI_SPLIT_WARM not found in 404E XDF")
 
-            writeInjectorBand("PFI share")
+            writeInjectorBand("PFI share × 40")
 
             val pfiWarmAfter = parseFromDisk(r1, defs).first { (d, _) ->
                 d.tableName.equals("PFI_SPLIT_WARM", ignoreCase = true) ||

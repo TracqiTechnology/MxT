@@ -251,6 +251,15 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
             assertTrue(load.toDouble() < 35.0, shown)
             assertTrue(boost.toInt() < 250, shown)
             assertChartHasData("sim-chart-boost")
+            assertTrue(textUnder("sim-chart-boost").contains("±"), "Boost needs its measured error band")
+            assertTrue(textUnder("sim-chart-wgdc").contains("±"), "Duty needs its own measured error band")
+            assertTrue(textUnder("sim-chart-load").contains("±"), "Load needs its own measured error band")
+            click("sim-tab-1")
+            assertTrue(textUnder("sim-chart-lambda").contains("±"), "This replay paired measured lambda")
+            click("sim-tab-2")
+            assertTrue("±" !in textUnder("sim-chart-dyno"), "Dyno has no measured band")
+            click("sim-tab-3")
+            assertTrue(textUnder("sim-chart-timing").contains("±"), "Ignition needs its measured error band")
             val logBar = textUnder("tool-logs-label")
             assertTrue("1 log from Rev. 2" in logBar && "Calibrated from Rev. 1" in logBar, logBar)
             assertTrue("795 WOT pts" in logBar && "λ measured on 795 WOT pts" in logBar, "every full-throttle row of the drive: $logBar")
@@ -288,12 +297,12 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
             val logBarText = textUnder("tool-logs-label")
             assertTrue(logBarText.contains("Calibrated from Rev. 0"), "Expected transparent R0 calibration fallback note, got: $logBarText")
 
-            // Changed maps detected between Stock R0 and OTS Stage 2 R1
+            // Simulate uses the loaded definition titles for these calibration maps.
             val diffText = textUnder("sim-changed-maps")
-            assertTrue(
-                diffText.contains("KFLDRL") || diffText.contains("KFMIRL") || diffText.contains("KFZW"),
-                "Expected Stock -> OTS Stage 2 map diffs, got: $diffText"
-            )
+            val expectedTitles = listOf(CalibrationMapSlot.KFLDRL, CalibrationMapSlot.KFMIRL, CalibrationMapSlot.KFZW)
+                .mapNotNull { projectFixture!!.calibration.findMap(it)?.first?.tableName }
+            assertTrue(expectedTitles.isNotEmpty(), "The MED17 definition must resolve at least one of the tuned maps")
+            assertTrue(expectedTitles.any { "$it (" in diffText }, "Expected a Stock -> OTS Stage 2 change under its XDF title")
 
             // Exercise all 4 tabs on MED17
             assertChartHasData("sim-chart-boost")

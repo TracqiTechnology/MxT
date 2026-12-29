@@ -42,11 +42,11 @@ object Med17Injectors {
     val DIRECT = Slots(GDI_NATIVE, GDI_SWITCH_0)
     val PORT_404H = Slots(0x59194, 0x6CEF8)
 
-    /** A write to all ten switches: the native and gasoline words hold [e0], the ethanol words [e100]. */
+    /** A write to all ten DS1 switches: the 10 gasoline words hold [e0], the 10 ethanol words [e100]; native is untouched. */
     fun assertAllSwitchesWritten(before: ByteArray, after: ByteArray, slots: Slots, e0: Int, e100: Int) =
         assertOnlyWords(before, after, (0..9).flatMap {
             listOf(slots.gasoline(it) to e0, slots.ethanol(it) to e100)
-        } + (slots.native to e0))
+        })
 
     /** A write to one switch: exactly its two words change. */
     fun assertOneSwitchWritten(before: ByteArray, after: ByteArray, slots: Slots, switch: Int, e0: Int, e100: Int) =
@@ -115,17 +115,6 @@ fun ComposeUiTest.tickAllMapSwitches() {
         onNodeWithTag("map-switch-all").performClick()
         waitForIdle()
     }
-}
-
-/** Sets the injector offset in the "Blend & offset..." dialog and closes it. */
-@OptIn(ExperimentalTestApi::class)
-fun ComposeUiTest.setInjectorOffset(percent: Float) {
-    onNodeWithTag("med17-injector-adjustments").performScrollTo().performClick()
-    waitForIdle()
-    onNodeWithTag("med17-offset-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(percent) }
-    waitForIdle()
-    onNodeWithTag("med17-adjustments-dialog-done").performClick()
-    waitForIdle()
 }
 
 /** Presses "Write [map] to [revision]" and waits for the band to say it was written. */

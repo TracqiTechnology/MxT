@@ -64,7 +64,7 @@ Select MED17 in **New car** and load its definition. The file lists identify **S
 - With a DS1 definition and a DS1 binary, the pages use switch tables where they exist. A car can have switched ignition and native fuel trim.
 - When the definition and binary differ, the car bar shows the mismatch beside the definition. The native tables remain available. DS1 switch writes require a binary that supports those targets. Moving a shared axis on a DS1 binary also includes the switch tables from the car's DS1 definition where they share that axis.
 
-A new MED17 car without a profile starts with gasoline density of 0.7135 g/cc and a stoichiometric AFR of 14.7. The 2.5 TFSI engine and injector defaults apply when the BIN contains an ECU part number with three uppercase letters or digits followed by `907404`. Cars without that evidence use the generic engine defaults. Each revision keeps its definition. Existing projects use saved strategy values when the binary evidence is inconclusive.
+A new MED17 car without a profile starts with gasoline density of 0.7135 g/cc and a stoichiometric AFR of 14.7. The 2.5 TFSI engine and injector defaults apply when the BIN contains an ECU part number with three uppercase letters or digits followed by `907404`. Cars without that evidence use the generic engine defaults. Each revision keeps its definition. Existing projects use saved strategy values when the binary evidence is inconclusive. A car made with a profile of your own starts with the densities in that profile. An engine size or cylinder count that was not set on the car the profile was saved from is not in it: on a new car it stays blank, and on a car that has one it is left alone.
 
 ---
 
@@ -157,9 +157,11 @@ here while its logs run past the fuel mass load axis.
 ### Fueling (KRKATE & Injector Scaling)
 
 The **Injectors** step calculates the injector constants from the engine, the fuel and the injector's size. It has
-a view for the port injectors (`KRKATE_PFI`), one for the direct injectors (`KRKATE_GDI`) and one for the port
-injectors' dead time (`TVUB_PFI`). A file without port injection shows the direct view only. To change the
-injectors, enter the new size; the old constant is not needed.
+a view for the direct injectors (`KRKATE`), one for the port injectors (`KRKATE_PFI`) and one for the port
+injectors' dead time (`TVUB_PFI`), in that order. A file without port injection shows the direct view only.
+Sizes, rated pressures, fuel values, displacement and cylinder count are typed directly, starting from the
+engine's own values (gasoline density starts at 0.7135 g/cc; existing cars keep what they stored). To change
+the injectors, enter the new size; the old constant is not needed.
 
 ```
 KRKATE = (air density × cylinder volume) / (100 × (1/60000) × AFR × injector flow × fuel density)
@@ -185,17 +187,17 @@ Setup's *On the car* holds the same two sizes: **Port injectors** at 3 bar (file
 **Direct injectors**. A size changed in Setup or on the Injectors page is the same value, stored at 3 and 100 bar.
 *New car* asks for the port injectors. Changing a size never writes to the BIN.
 
-The DNWA port constant in the stock file is about 4 % above what 145 cc/min gives, so a port injector swap calculated from the injector size starts about 4 % leaner than scaling the stock value would, and Fuel Trim or the offset corrects it.
+The DNWA port constant in the stock file is about 4 % above what 145 cc/min gives, so a port injector swap calculated from the injector size starts about 4 % leaner than scaling the stock value would, and Fuel Trim corrects it.
 
 #### Two fuels
 
-The band holds two values, for E0 and for E100. On a DS1 file **Map switch** picks the gasoline and ethanol slot
-pair the write fills; **All map switches** fills every slot and the native constant in one write. A file without
-map-switch slots has one constant, for the fuel entered on the page.
+The band holds two values, for E0 and for E100. On a DS1 file, a write fills all ten map switches for both
+fuels (20 constants in one batch) and never writes the native Bosch scalar DS1 does not read. On a stock
+definition, a write fills the single native constant for the fuel entered on the page.
 
-**Blend & offset...** holds an offset of up to ±25 % on every constant and, on a file without map-switch slots,
-an ethanol blend that sets the fuel's density and AFR. The button shows whatever is not neutral. The offset is
-not saved; the fuel is.
+When Fuel Trim on DNWA scales the non-reference fuel's `KRKATE` and `KRKATE_PFI`, that multiplicative trim
+factor is kept with the car and shown on the Fuel card. Subsequent injector writes apply the active trim factor
+to the size-derived constant so an injector change does not undo Fuel Trim.
 
 #### Dead time
 
@@ -204,7 +206,7 @@ the data sheet, or the value at 14 V alone and MxT estimates the curve with 1/V 
 `TVUB_PFI` stands beside the file's and can be edited or pasted over before writing. Direct injector dead time is
 handled by the MED17 firmware and has no table to tune.
 
-<img src="/documentation/images/med17/fueling_med17.png" alt="MED17 Injectors: the port injector view with the E0 and E100 constants in the write band" width="800">
+<img src="/documentation/images/med17/fueling_med17.png" alt="MED17 Injectors: the direct injector view with the E0 and E100 constants in the write band" width="800">
 
 <a id="fueling-dual-injection--krkte_pfi--krkte_gdi"></a>
 
@@ -227,14 +229,15 @@ pump and 5 ms for a DNWA.
 #### PFI Share
 
 1. Open **PFI Share** from the revision you want to tune
-2. Choose the logs; the measured DI on-time and port share are read from them
+2. Choose the logs; the measured DI on-time and port share are read from them, weighted per map switch and fuel blend
 3. Enter **Target DI on-time**
 4. Compare **Suggested** with **In Rev. n** and **Change**, and edit or paste over the suggested cells if needed
-5. Pick the map switch (or all of them) and write
+5. Pick the map switches (all 10 by default, or any non-empty subset — shared with Fuel Trim and kept with the car) and write
 
-A write fills the warm gasoline and ethanol table of each picked switch. With all switches picked, tick
-**Average-temperature tables too** to fill the average-temperature tables with the same share; the band says how many
-tables are written.
+On DAZA, a write updates both the warm and average-temperature sets (40 tables across all 10 switches on DS1,
+or 2 tables on a stock definition). On DNWA, a write updates the warm set (20 tables on DS1, or 1 on stock).
+Warm tables are solved to the DI on-time limit both ways; average-temperature tables are raised only, keeping
+any higher existing cell untouched. The band names how many tables change, and only changed tables are written.
 
 The chart shows the logged and the suggested DI on-time at full load against the target.
 
@@ -242,8 +245,8 @@ The chart shows the logged and the suggested DI on-time at full load against the
 
 The **On-time...** button holds what the suggestion is calculated with, and the calculators:
 
-- the two constants, the rail and manifold pressures, gauge or absolute, or a tick when the constants already
-  include the pressure correction
+- the two constants, the rail and manifold pressures (default ECU reference pressures: 100 bar GDI and 3 bar PFI),
+  gauge or absolute, or a tick when the constants already include the pressure correction
 - target lambda, port dead time, the DI crank-angle window and the extended load range
 - **Calculate at RPM**: port and direct on-time, duty and injection window at one operating point
 - **RPM sweep**: the same over the rev range
@@ -252,7 +255,7 @@ The **On-time...** button holds what the suggestion is calculated with, and the 
 The settings in the dialog drive the suggested table. The pressure correction applied to a constant entered at
 another pressure is `× sqrt(reference / operating)`.
 
-<img src="/documentation/images/med17/dual_injection_port.png" alt="MED17 Injectors: the direct injector view with the stock injector picked" width="800">
+<img src="/documentation/images/med17/dual_injection_port.png" alt="MED17 Injectors: the port injector view with the E0 and E100 constants in the write band" width="800">
 
 <img src="/documentation/images/med17/dual_injection.png" alt="MED17 PFI Share: suggested share and DI on-time at full load" width="800">
 
@@ -313,17 +316,28 @@ Log at a variety of RPM and load conditions — idle, cruise, part-throttle, lig
 - **When trims are persistently off-center** across the operating range — if the ECU is always adding or removing 5%+ fuel in certain cells, bake that correction into the base map
 - **Iteratively** — like Closed Loop MLHFM on ME7, this is a log-correct-flash-repeat process. One round gets you close; two or three rounds get you tight
 
+<a id="lambda-target"></a>
+
+### Lambda Target
+
+**Fueling → Lambda Target** edits the component-protection lambda target maps (`KFLBTS`) from a full-load lambda target while preserving low-load cruise cells.
+
+- **Load ramp**: Cells at or below `100 %` relative load keep zero weight and stay byte-identical to the file; cells ramp linearly between `100 %` and `150 %` load from each RPM row's last zero-weight cell toward the target. RPM rows that are entirely `1.0` in a mixed table remain untouched, while an all-`1.0` table follows the target across every row.
+- **DS1 map switches**: On DS1 binaries with DS1 definitions, choose **Fuel** (`Gasoline` / `Ethanol`) and **Map switch** (`0`–`9`), or enable **All 10 map switches** (off by default) to propagate each changed fuel's target across all ten switches using every table's own grid and low-load edges.
+- **Stock definitions**: When a stock definition is open, MxT stays on the native flap / valve-lift state maps (`KFLBTS`, `KFLBTSLBKO`/`KFLBTSL`, `KFLBTSSP`/`KFLBTSVS`, `KFLBTSLBSP`/`KFLBTSLVS`), each with its own cell edits and **Reset**.
+- **Activation threshold (`KLTAIKRBTS`)**: When `KLTAIKRBTS` is present and any point sits above `300 °C`, MxT shows the threshold field and offers `300 °C` alongside changed lambda maps (or by itself when typed). Once every point is at or below `300 °C`, the field hides. The component-protection activation delay (`KFZLBTS`) is left untouched, and on definitions without `KLTAIKRBTS` (such as DNWA / TT RS files with `ExhMgT_tWallMnfldCptProtn_T`), the unverified threshold is omitted and left untouched.
+- **Rich-limit advisory**: If any proposed cell sits richer than `CoEng_ratLamHomMin_Crv` or `KFLBTSBG`, MxT shows an advisory noting the active rich floor without blocking the write or modifying the limit maps.
+- **Full-throttle trace**: Plots the file's highest-load trace (dashed) against the proposed trace (solid), with optional full-throttle wideband samples (`lamsoni_w`) filtered to the selected DS1 fuel and switch. Logs are never required.
+
 ---
 
 ## Pressure Sensors
 
-Open **Air Model → Pressure Sensors** to see the calibration before the throttle and in the manifold. Both positions use the same range selection. An exact match selects that preset. A custom or mixed pair shows each sensor's readings with no selection. Highest reading is an absolute pressure in hPa.
+Open **Air Model → Pressure Sensors**. There is one card for each sensor, **Manifold** and **Before the throttle**, with the constants the file holds: factor and offset, then the sensor type on a digital (SENT) sensor or the upper and lower voltage limits on an analog one. Type the fitted sensor's values over them. A digital manifold sensor's factor and offset are stored twice, and one field sets both. **Reset** takes a card's typed values back.
 
-Analog definitions show factor in hPa/V and offer Bosch PST 3 (0 261 230 280), Bosch PST 4 (0 261 230 423) and Link MAP5EU (101-0295). SENT definitions show factor in hPa/count and offer Infineon KP276A1201 at 4 bar. The SENT 3 bar option is available when the car's Rev. 0 contains a qualifying factory pair. Use the actual fitted part, including its interface.
+**Highest reading** is the absolute pressure the constants reach at the largest signal, or the stored limit (`PVDMX` before the throttle, `PSRMX` in the manifold) if that is lower. On a digital sensor the largest signal is taken to be 3896 counts, from the Infineon KP276A1201 data sheet. MxT does not write the limits. When one lies below the sensor's new top, the card and the write band say so, and the write stays available.
 
-The Pressure Sensors page saves your chosen range with the car. The page reopens on the saved range even when the file holds another. A saved range this car cannot have stays saved until you choose an available part. Use the write band to apply the selected range to the draft.
-
-A sheet preset uses each sensor's transfer line and sets the physical upper diagnostic limit 100 hPa above the rated endpoint. The factory SENT option restores Rev. 0's transfer, identity and upper limits. Confirm the write to apply all six analog or all ten SENT values in one batch to the active draft. A missing or ambiguous constant, unsafe shared storage or a value the definition cannot encode prevents the batch.
+The write puts the constants that changed into the draft in one batch, eight at most. A constant the definition lacks is named and the others can still be written. A value the definition cannot store greys the button and says why.
 
 ## Torque & Timing
 
@@ -534,7 +548,31 @@ Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT 
 3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Signal Chain Parameters**
 4. In the write band, tick the steps to write and press **Write**. All of it goes into the draft in one write, or nothing
    does
-5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets
+5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets. **Simulator inputs**
+   counts what it read from each BIN, and **Show list** names each map or constant with its address, or the default used in
+   its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs.
+
+   **Calibration diff** lists the maps that changed between the files. **Checks** runs the draft at four intake
+   temperatures and three ambient pressures in each offered gear. Select a result to open its worst case and select
+   it again to return to your previous view. The checks leave writes and exports available. The diamond marks
+   a condition outside the logs. On charts, the shaded error band comes from past revisions and **Beyond the logs**
+   marks the engine speeds outside recorded coverage.
+
+   The DS1 fuel and slot pickers appear when the chosen files have active switch calibration. The simulated target
+   lambda follows the selected fuel and slot. A stock definition opens Simulate without these pickers. The example
+   DS1 sweep on an Apple M3 Ultra Mac Studio took 0.128 s for 72 cases and 0.136 s with fit, each the median of five
+   runs. See the [checks and chart layout in the ME7 guide](me7-calibration-guide.md).
+
+   The run takes from the car's logs:
+
+   | What | From the logs | Without them |
+   |------|---------------|--------------|
+   | Wastegate | The boost this revision's pulls held at each engine speed and duty; past the duties logged, a straight line carries on | A straight line over duty |
+   | Intake temperature | **IAT (°C)** is the start of the pull, and it climbs as in your logged pulls (four or more) | It stays at **IAT (°C)** |
+   | Knock | The retard your pulls expect at each point comes off the torque | No retard |
+
+   Exhaust temperature is estimated from load and speed. Injection time is modelled for port injection only, and
+   mixture adaptation is the trim your logs show
 6. Flash, log again, and work on the next link
 
 <img src="/documentation/images/med17/optimizer_med17.png" alt="MED17 Signal Chain" width="800">

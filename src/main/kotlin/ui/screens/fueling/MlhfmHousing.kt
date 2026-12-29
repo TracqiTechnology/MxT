@@ -37,9 +37,6 @@ data class MafHousingUiState(
     fun label(mm: Double): String = housingLabel(options, mm)
 }
 
-/** Which of the two curves the page shows and writes, while the car's housing is not the file's. */
-enum class CurveChoice(val label: String) { STARTING("Starting curve"), LOG("Log correction") }
-
 internal const val FILE_HOUSING_UNKNOWN = "Choose the MAF housing the file's MLHFM was made for"
 internal const val BIN_BEING_READ = "Reading the BIN…"
 internal const val LOGS_BEING_READ = "Reading the logs"
@@ -71,7 +68,7 @@ internal class SubmittedMlhfm(
 internal class UnsavedHousing(val key: String, val diameterMm: Double, val message: String)
 
 /**
- * What Closed Loop and Open Loop have written to MLHFM. It stays with the open car: a page left while its write is
+ * What the MAF page has written to MLHFM. It stays with the open car: a page left while its write is
  * read back, for Setup say, must still know of it when it is built again.
  */
 class MlhfmWrites {
@@ -81,7 +78,7 @@ class MlhfmWrites {
 }
 
 /**
- * Which housing each MLHFM curve of the car was made for, as Closed Loop and Open Loop use it. A curve is scaled
+ * Which housing each MLHFM curve of the car was made for, as the MAF page uses it. A curve is scaled
  * only while the file's and the car's housings are both said and differ, and a curve written for the car's housing
  * is saved as that, so it is never scaled a second time.
  */

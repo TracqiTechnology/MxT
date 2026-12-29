@@ -1,9 +1,12 @@
 package ui.screens.krkte
 
+import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.project.revLabel
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.model.displacement.DisplacementCalculation
+import domain.model.krkte.InjectorConsumption
 import domain.model.krkte.KrkteCalculator
 import domain.model.presets.FuelPreset
 import domain.model.presets.FuelPresets
@@ -21,7 +24,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
@@ -43,7 +45,8 @@ sealed interface KrktePendingWrite {
         override val title: String,
         override val message: String,
         val definition: TableDefinition,
-        val value: Double
+        val value: Double,
+        val batch: List<Pair<TableDefinition, Map3d>>,
     ) : KrktePendingWrite
 
     data class Ds1Slots(
@@ -109,12 +112,22 @@ data class KrkteUiState(
     val binValue: Double? = null,
     val ds1Slots: KrkteCalculator.Ds1KrkteSlots = KrkteCalculator.Ds1KrkteSlots(emptyList(), emptyList()),
     val canWrite: Boolean = false,
+    val writeReason: String? = null,
+    val singleWrites: List<Pair<TableDefinition, Map3d>> = emptyList(),
+    val consumption: InjectorConsumption.Proposal? = null,
+    val consumptionMax: Double? = null,
     val canWriteDs1Slots: Boolean = false,
     val pendingWrite: KrktePendingWrite? = null,
     val writeOutcome: BinWriteOutcome? = null,
     /** Set when the injector size could not be saved to the car. */
     val hardwareError: String? = null
 ) {
+    val singleWriteTitle: String
+        get() = singleWrites.joinToString(" · ") { if (it.first.tableName.equals("KVB", true)) "KVB" else activeLabel }
+            .ifEmpty { title }
+    val singleWriteLabel: String get() = if (singleWrites.size > 1) "${singleWrites.size} maps"
+        else if (singleWrites.size == 1) singleWriteTitle else activeLabel
+
     val krkteMapConfigured: Boolean get() = krkteMapPair != null
     val krkteMapName: String? get() = krkteMapPair?.first?.tableName
 }
@@ -130,6 +143,7 @@ class KrkteViewModel(
         SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default
     )
 
+    private val stateLock = Any()
     private val decimalFormat = DecimalFormat("#.####", DecimalFormatSymbols(Locale.ROOT))
 
     private val workflow = session.ecuModule.workflow
@@ -170,12 +184,12 @@ class KrkteViewModel(
 
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect {
-                _uiState.update { current -> projectDerived(current) }
+                updateState { current -> projectDerived(current) }
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.workspace.state.collect {
-                _uiState.update { current -> projectDerived(current) }
+                updateState { current -> projectDerived(current) }
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -183,7 +197,7 @@ class KrkteViewModel(
                 if (hardware.injectorCcMin == lastInjectorCcMin) return@collect
                 lastInjectorCcMin = hardware.injectorCcMin
                 val size = hardware.injectorCcMin ?: session.settings.loadPrimaryFuelingSettings().fuelInjectorSize
-                _uiState.update { current ->
+                updateState { current ->
                     // The same value as typed here stays as typed.
                     if (current.fuelInjectorSize.parseDecimalOrNull() == size) current
                     else projectDerived(current.copy(fuelInjectorSize = size.toString()))
@@ -195,7 +209,7 @@ class KrkteViewModel(
                 if (ver != lastProfileVersion) {
                     lastProfileVersion = ver
                     val reloaded = session.settings.loadPrimaryFuelingSettings()
-                    _uiState.update { current ->
+                    updateState { current ->
                         projectDerived(
                             current.copy(
                                 airDensity = reloaded.airDensity.toString(),
@@ -221,6 +235,7 @@ class KrkteViewModel(
 
     fun hasChangeToWrite(state: KrkteUiState): Boolean {
         if (!state.canWrite) return false
+        if (!state.hasDualInjection) return state.singleWrites.isNotEmpty()
         val definition = state.krkteMapPair?.first ?: return false
         return session.binWriter.storedValue(definition.zAxis, state.valueToWrite) != state.binValue
     }
@@ -229,6 +244,9 @@ class KrkteViewModel(
 
     fun updateDisplacement(value: String) {
         value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { v ->
+            if (session.context.family == EcuPlatform.ME7) {
+                DisplacementCalculation.rememberBeforeChange(session.calibration.state.value, session.settings, v, session.binWriter)
+            }
             savePrefs { it.copy(displacement = v) }
         }
         mutateAndProject { it.copy(displacement = value) }
@@ -262,7 +280,7 @@ class KrkteViewModel(
                 savePrefs { it.copy(fuelInjectorSize = v) }
             } else {
                 val error = session.settings.saveHardware { it.copy(injectorCcMin = v, legacyInjectorConflict = null) }
-                _uiState.update { it.copy(hardwareError = error) }
+                updateState { it.copy(hardwareError = error) }
             }
         }
         mutateAndProject { it.copy(fuelInjectorSize = value) }
@@ -354,21 +372,22 @@ class KrkteViewModel(
     // ── Writes ────────────────────────────────────────────────────────────
 
     fun requestSingleWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
-        val state = _uiState.value
-        val def = state.krkteMapPair?.first ?: return
-        val writeFuelSuffix = if (state.supportsDualFuelFlex && state.dualFuelMode) {
-            if (state.writeE100InDualMode) " (E100 = ${decimalFormat.format(state.valueToWrite)} ms/%)"
-            else " (E0 = ${decimalFormat.format(state.valueToWrite)} ms/%)"
-        } else ""
+        updateState { state ->
+            val def = state.krkteMapPair?.first ?: return@updateState state
+            if (!state.canWrite || (!state.hasDualInjection && state.singleWrites.isEmpty())) return@updateState state
+            val writeFuelSuffix = if (state.supportsDualFuelFlex && state.dualFuelMode) {
+                if (state.writeE100InDualMode) " (E100 = ${decimalFormat.format(state.valueToWrite)} ms/%)"
+                else " (E0 = ${decimalFormat.format(state.valueToWrite)} ms/%)"
+            } else ""
 
-        _uiState.update {
-            it.copy(
+            state.copy(
                 pendingWrite = KrktePendingWrite.Single(
                     target = writeTarget,
-                    title = writeTarget.writeQuestion(state.activeLabel),
-                    message = "Are you sure you want to write ${state.activeLabel}$writeFuelSuffix to the binary?",
+                    title = writeTarget.writeQuestion(state.singleWriteLabel),
+                    message = "Are you sure you want to write ${state.singleWriteTitle}$writeFuelSuffix to the binary?",
                     definition = def,
-                    value = state.valueToWrite
+                    value = state.valueToWrite,
+                    batch = state.singleWrites,
                 )
             )
         }
@@ -378,7 +397,7 @@ class KrkteViewModel(
         val state = _uiState.value
         if (!state.ds1Slots.hasSlots) return
         val injectorKind = if (state.targetGdiOnMed17) "GDI (KRKATE)" else "PFI (KRKATEPFI)"
-        _uiState.update {
+        updateState {
             it.copy(
                 pendingWrite = KrktePendingWrite.Ds1Slots(
                     target = writeTarget,
@@ -397,21 +416,28 @@ class KrkteViewModel(
     }
 
     fun dismissWrite() {
-        _uiState.update { it.copy(pendingWrite = null) }
+        updateState { it.copy(pendingWrite = null) }
     }
 
     fun clearSuccessWriteOutcome() {
-        _uiState.update { if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it }
+        updateState { if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it }
     }
 
     fun confirmWrite(): BinWriteOutcome? {
-        val pending = _uiState.value.pendingWrite ?: return null
-        _uiState.update { it.copy(pendingWrite = null) }
+        val pending = synchronized(stateLock) {
+            val state = _uiState.value
+            _uiState.value = state.copy(pendingWrite = null)
+            state.pendingWrite
+        } ?: return null
 
         val outcome = when (pending) {
             is KrktePendingWrite.Single -> {
-                val map = Map3d().apply { zAxis = arrayOf(arrayOf(pending.value)) }
-                session.binWriter.writeToDraft(pending.definition, map, asked = pending.target)
+                if (hasDualInjection) {
+                    val map = Map3d().apply { zAxis = arrayOf(arrayOf(pending.value)) }
+                    session.binWriter.writeToDraft(pending.definition, map, asked = pending.target)
+                } else {
+                    session.binWriter.writeBatchToDraft(pending.batch, asked = pending.target)
+                }
             }
             is KrktePendingWrite.Ds1Slots -> {
                 val e0Map = Map3d().apply { zAxis = arrayOf(arrayOf(pending.e0Value)) }
@@ -421,7 +447,7 @@ class KrkteViewModel(
                 session.binWriter.writeBatchToDraft(batch, asked = pending.target)
             }
         }
-        _uiState.update { it.copy(writeOutcome = outcome) }
+        updateState { it.copy(writeOutcome = outcome) }
         return outcome
     }
 
@@ -436,8 +462,14 @@ class KrkteViewModel(
         session.settings.savePrimaryFuelingSettings(next)
     }
 
+    private fun updateState(transform: (KrkteUiState) -> KrkteUiState) {
+        synchronized(stateLock) {
+            _uiState.value = transform(_uiState.value)
+        }
+    }
+
     private fun mutateAndProject(mutate: (KrkteUiState) -> KrkteUiState) {
-        _uiState.update { prev -> projectDerived(mutate(prev)) }
+        updateState { prev -> projectDerived(mutate(prev)) }
     }
 
     private fun projectDerived(state: KrkteUiState): KrkteUiState {
@@ -520,14 +552,38 @@ class KrkteViewModel(
             if (state.targetGdiOnMed17) "KRKATE_GDI" else baseLabel
         } else baseLabel
 
-        val krkteMap = session.calibration.findMap(activeSlot)
+        val krkteMap = session.calibration.findMapByStorageKey(activeSlot.storageKey, cal.tables)
         val binValue = krkteMap?.second?.zAxis?.firstOrNull()?.firstOrNull()
         val valueToWrite = if (supportsDualFuelFlex && state.dualFuelMode) {
             if (state.writeE100InDualMode) e100Krkte else e0Krkte
         } else adjustedKrkte
 
         val krkteValid = inputsValid && valueToWrite.isFinite() && valueToWrite > 0.0
-        val canWrite = !usesFgat0 && cal.binLoaded && krkteMap != null && krkteValid
+        val definition = krkteMap?.first
+        val range = if (!hasDualInjection && definition != null) session.binWriter.encodableRange(definition.zAxis) else null
+        val writeReason = when {
+            usesFgat0 -> "FGAT0 requires a Motronic calculation."
+            !cal.binLoaded -> "Load a BIN file to write."
+            definition == null -> cal.withheldDefinitions.firstOrNull { it.name.equals(activeLabel, true) }?.reason
+                ?: "$activeLabel is not in this definition"
+            !krkteValid -> "Enter positive values for the injector calculation."
+            range != null && valueToWrite !in range -> "$activeLabel is outside the storable range."
+            else -> null
+        }
+        val canWrite = writeReason == null
+        val kvb = if (!hasDualInjection && canWrite) InjectorConsumption.find(cal.tables) else null
+        val consumption = kvb?.let { InjectorConsumption.propose(it, effectiveInjectorSize, session.binWriter) }
+        val consumptionMax = kvb?.takeIf { consumption == null }?.let {
+            session.binWriter.encodableRange(it.first.zAxis)?.endInclusive
+        }
+        val singleWrites = buildList {
+            if (!hasDualInjection && canWrite && definition != null) {
+                if (session.binWriter.storedValue(definition.zAxis, valueToWrite) != binValue) {
+                    add(definition to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(valueToWrite))))
+                }
+                consumption?.takeIf { it.changed }?.let { add(it.write()) }
+            }
+        }
 
         val ds1Slots = if (session.ecuModule.writeTargetPolicy.supportsMapSwitching) {
             val family = if (state.targetGdiOnMed17) {
@@ -570,6 +626,10 @@ class KrkteViewModel(
             binValue = binValue,
             ds1Slots = ds1Slots,
             canWrite = canWrite,
+            writeReason = writeReason,
+            consumption = consumption,
+            consumptionMax = consumptionMax,
+            singleWrites = singleWrites,
             canWriteDs1Slots = canWriteDs1Slots
         )
     }
