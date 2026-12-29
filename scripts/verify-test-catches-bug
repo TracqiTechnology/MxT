@@ -5,7 +5,7 @@ A bug-fix test is only worth having if it fails without the fix. This script
 checks that mechanically, in a throwaway worktree, without touching yours:
 
   1. Diff BASE...HEAD. Split the changed files into test files (src/test/kotlin/)
-     and production files (src/main/).
+     and production files (src/main/ and bundled definitions under example/).
   2. Find the test functions the branch added or edited.
   3. Reverse-apply the production diff, keep the tests, run only those tests.
      A changed test runs via `./gradlew replayTest` iff the method, its class, an
@@ -105,10 +105,10 @@ from pathlib import Path
 TEST_ROOT = "src/test/kotlin/"
 PRODUCTION_ROOTS = tuple(
     module + "src/main/" for module in ("", "core/", "ecu-me7/", "ecu-med17/", "ecu-med9/", "ecu-motronic/")
-)
-# Only each module's src/main/ is reverse-applied. Reverting build.gradle.kts, scripts/ or
-# .github/ would delete the harness the worktree needs to run (the analog of the
-# iOS original's .xcodeproj exclusion).
+) + ("example/",)
+# Only each module's src/main/ (including src/main/resources/) and bundled definitions under
+# example/ (#328) are reverse-applied. Reverting build.gradle.kts, scripts/ or .github/ would
+# delete the harness the worktree needs to run (the analog of the iOS original's .xcodeproj exclusion).
 
 # One annotation, with arguments that may hold strings and one level of nested
 # parentheses: @Test, @Tag("replay"), @DisplayName("a (b)"), @ValueSource(ints = [1, 2]).

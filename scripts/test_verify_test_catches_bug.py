@@ -28,9 +28,47 @@ class ProductionPaths(unittest.TestCase):
         for root in ("", "core/", "ecu-med17/", "ecu-me7/", "ecu-motronic/", "ecu-med9/"):
             with self.subTest(root=root):
                 self.assertTrue(vtcb.is_production(root + "src/main/kotlin/Target.kt"))
+                self.assertTrue(vtcb.is_production(root + "src/main/resources/profiles/p.mxtprofile.json"))
                 self.assertFalse(vtcb.is_production(root + "src/test/kotlin/TargetTest.kt"))
                 self.assertFalse(vtcb.is_production(root + "build.gradle.kts"))
+        self.assertTrue(vtcb.is_production("example/motronic/xdf/06A906018R.xdf"))
+        self.assertTrue(vtcb.is_production("example/me7/kp/8D0907551M-20190711.kp"))
         self.assertFalse(vtcb.is_production("tools/src/main/example.kt"))
+
+    def test_reverts_example_definition_fix_so_test_reads_caught(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            xdf = Path("example/motronic/xdf/demo.xdf")
+            test = Path("src/test/kotlin/XdfFixTest.kt")
+
+            def git(*args):
+                return vtcb.git(*args, cwd=repo).strip()
+
+            git("init", "-q")
+            git("config", "user.name", "Verifier Test")
+            git("config", "user.email", "verifier@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            (repo / xdf).parent.mkdir(parents=True)
+            (repo / xdf).write_text("<XDF>buggy</XDF>\n")
+            git("add", str(xdf))
+            git("commit", "-qm", "Baseline XDF")
+            base = git("rev-parse", "HEAD")
+
+            (repo / xdf).write_text("<XDF>fixed</XDF>\n")
+            (repo / test).parent.mkdir(parents=True)
+            (repo / test).write_text("class XdfFixTest {\n    @Test\n    fun rejectsBuggyXdf() {}\n}\n")
+            git("add", str(xdf), str(test))
+            git("commit", "-qm", "Fix XDF")
+
+            def run_tests(worktree, tests, label, *args, **kwargs):
+                text = (worktree / xdf).read_text()
+                outcome = "Passed" if "fixed" in text else "Failed"
+                return vtcb.Run(results={item.key: outcome for item in tests})
+
+            with mock.patch.object(vtcb.Path, "cwd", return_value=repo), mock.patch.object(
+                vtcb, "run_tests", side_effect=run_tests
+            ), mock.patch.object(sys, "argv", ["verify-test-catches-bug", "--base", base]):
+                self.assertEqual(0, vtcb.main())
 
 
     def test_restores_source_when_production_moves_between_modules(self):
