@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -119,7 +120,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             val parent = fixture.store.revisionBin(car.car.id, 1)
             assertNull(fixture.drafts.draftOf(car.car))
             val inherited = parent.readBytes()
-            val measured = FlowStop(BOOST_CONTROL, "Measured")
+            val measured = FlowStop(BOOST_CONTROL, "Linearization")
             val beforeScan = fixture.binWriter.commitCount.value
             assertEquals(StepStatus.READY, scanCar(fixture).stops[measured])
             assertEquals(beforeScan, fixture.binWriter.commitCount.value)
@@ -187,8 +188,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             assertNull(fixture.drafts.draftOf(car.car))
             assertContentEquals(runBytes, runParent.readBytes())
             awaitAction("Write 3 maps to Rev. 3")
-            onNodeWithText("KFDLULS").performClick()
-            onNodeWithTag("ldrpid-kfdluls-calculated-root").assertIsDisplayed()
+            onNodeWithTag("ldrpid-kfdluls-calculated-root").performScrollTo().assertIsDisplayed()
             capture("kfdluls-dark")
             onNodeWithText("Write 3 maps to Rev. 3").performClick()
             val changedBatch = runOnIdle {

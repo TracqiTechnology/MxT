@@ -284,7 +284,9 @@ class OptimizerChainReplayTest {
                     waitUntil("Signal Chain takes Feed-forward") { selected("sc-strategy-feed-forward") }
                     openStep(CalibrationStepId.BOOST_CONTROL)
                     assertFeedForwardOffers()
+                    press("ldrpid-options-toggle")
                     assertTrue(selected("ldrpid-strategy-feed-forward"), "one choice for both pages")
+                    press("ldrpid-options-toggle")
                     assertTrue(cells("KFLDRL") != boschDrl, "Feed-forward reads the logs its own way")
 
                     showSignalChain()
@@ -292,7 +294,9 @@ class OptimizerChainReplayTest {
                     boostMaps("KFLDRL")
                     assertEquals(boschDrl, cells("KFLDRL"), "KFLDRL, typed cell and all")
                     assertEquals(boschImx, cells("KFLDIMX"), "KFLDIMX")
+                    press("ldrpid-options-toggle")
                     assertTrue(selected("ldrpid-strategy-bosch-pid"))
+                    press("ldrpid-options-toggle")
                     showSignalChain()
                     boostMaps("KFLDRL")
 

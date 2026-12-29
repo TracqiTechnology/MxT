@@ -538,18 +538,14 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                     // derive_ldrpid_w4.py and derive_ldrpid_pid.py, each WOT file separately.
                     // At 5000 rpm / 95% duty the first log has two positive boost samples,
                     // the second has four. The diagnostic row includes all WOT duty cells.
-                    for ((file, boost, diagnostic) in listOf(
-                        Triple(wotLog1, "24.92", listOf("11", "7", "268.8 mbar", "18%")),
-                        Triple(wotLog2, "14.71", listOf("12", "4", "315.5 mbar", "25%")),
+                    for ((file, boost) in listOf(
+                        wotLog1 to "24.92",
+                        wotLog2 to "14.71",
                     )) {
                         keepOnly(file.name)
                         waitUntil(timeoutMillis = WAIT_MS) {
                             exists("ldrpid-nonlinear-cell-11-9") && cells("ldrpid-nonlinear", 16, 10)[11][9] == boost
                         }
-                        openView("Tracking")
-                        val columns = listOf("samples", "duty-cells", "avg-error", "within-tolerance")
-                        assertEquals(diagnostic, columns.map { textUnder("ldrpid-diagnostic-5000-$it") }, file.name)
-                        openView("Measured")
                     }
                 }
                 keepOnly(wotLog1.name, wotLog2.name)

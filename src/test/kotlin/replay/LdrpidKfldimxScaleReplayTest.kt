@@ -159,8 +159,7 @@ class LdrpidKfldimxScaleReplayTest {
 
                 // Choose SPL08LDUW's reading of the load axis, then fix the outlier.
                 openView("KFLDIMX")
-                onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
-                waitForIdle()
+                clickBoostOption("ldrpid-kfldimx-axis-choice-1")
                 // The choice itself re-derives the tables from the logs as loaded (the edit does not move the axis).
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis right after the choice")
                 openView("Measured")
@@ -203,8 +202,7 @@ class LdrpidKfldimxScaleReplayTest {
                 openLdrpid()
                 loadLogs(chooser, directory, pair.platform.loadButton)
                 openView("KFLDIMX")
-                onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
-                waitForIdle()
+                clickBoostOption("ldrpid-kfldimx-axis-choice-1")
                 openView("Measured")
                 for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
                 openView("KFLDIMX")
@@ -255,7 +253,7 @@ class LdrpidKfldimxScaleReplayTest {
             gate.hold()
             onNodeWithTag("tool-logs-reload").performClick()
             // the log read runs off the UI thread and is held: the tables are dropped until it lands
-            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+            clickBoostOption("ldrpid-kfldimx-axis-choice-1")
             assertTrue(
                 !exists("ldrpid-kfldimx-x_cell_0_0"),
                 "the choice must be made while the logs are still loading (the tables must be gone)"
@@ -300,12 +298,12 @@ class LdrpidKfldimxScaleReplayTest {
             val axisHpa = loads.map(::twoDecimals)
 
             openView("KFLDIMX")
-            onNodeWithTag(option, useUnmergedTree = true).performClick()
+            clickBoostOption(option)
             waitUntil(timeoutMillis = 120_000) { exists("ldrpid-kfldimx-x_cell_0_0") }
             waitForIdle()
             gate.hold()
             onNodeWithTag("tool-logs-reload").performClick()
-            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+            clickBoostOption("ldrpid-kfldimx-axis-choice-1")
             assertTrue(
                 !exists("ldrpid-kfldimx-x_cell_0_0"),
                 "the choice must be made while the logs are still loading (the tables must be gone)"
@@ -420,7 +418,7 @@ class LdrpidKfldimxScaleReplayTest {
                 gate.hold()
                 onNodeWithTag("tool-logs-reload").performClick()
             }
-            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+            clickBoostOption("ldrpid-kfldimx-axis-choice-1")
             if (duringReload) gate.release()
             waitUntil(timeoutMillis = 120_000) { exists("ldrpid-kfldimx-x_cell_0_0") }
             waitForIdle()
@@ -495,9 +493,22 @@ class LdrpidKfldimxScaleReplayTest {
 
             assertMeans(loggedOnPidGains(0.5), "at KFLDIMX's own scale")
             openView("KFLDIMX")
-            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
-            waitForIdle()
+            clickBoostOption("ldrpid-kfldimx-axis-choice-1")
             assertMeans(loggedOnPidGains(1.0), "at SPL08LDUW's scale")
+        }
+    }
+
+    private fun ComposeUiTest.clickBoostOption(tag: String) {
+        val opened = !exists(tag)
+        if (opened) {
+            onNodeWithTag("ldrpid-options-toggle").performClick()
+            waitForIdle()
+        }
+        onNodeWithTag(tag, useUnmergedTree = true).performClick()
+        waitForIdle()
+        if (opened) {
+            onNodeWithTag("ldrpid-options-toggle").performClick()
+            waitForIdle()
         }
     }
 

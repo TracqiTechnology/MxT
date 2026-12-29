@@ -419,7 +419,15 @@ object OptimizerW9Interactions {
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.openView(title: String) {
         val inStepContent = onAllNodes(hasTestTag("step-content")).fetchSemanticsNodes().isNotEmpty()
-        val tab = (if (inStepContent) hasAnyAncestor(hasTestTag("step-content")) and hasText(title) else hasText(title)) and hasClickAction()
+        val scope = if (inStepContent) hasAnyAncestor(hasTestTag("step-content")) else SemanticsMatcher("any") { true }
+        val legacyBoostLinearization = setOf(
+            "Measured", "KFLDRL", "KFLDIMX", "KFDLULS", "KFDPVDPU", "KFLDRL low lift", "Protection"
+        )
+        val effective = if (title in legacyBoostLinearization &&
+            onAllNodes(scope and hasText(title) and hasClickAction()).fetchSemanticsNodes().isEmpty() &&
+            onAllNodes(scope and hasText("Linearization") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+        ) "Linearization" else title
+        val tab = scope and hasText(effective) and hasClickAction()
         // Page scrolled past the tab row: the user scrolls up.
         var swipes = 0
         while (onNode(tab).fetchSemanticsNode().boundsInRoot.height <= 0f && swipes++ < 20) {
@@ -435,13 +443,16 @@ object OptimizerW9Interactions {
     fun ComposeUiTest.selectBoostControlMode(mode: OptimizerCalculator.BoostControlMode) {
         val feedForward = mode == OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
         val tag = "ldrpid-strategy-${if (feedForward) "feed-forward" else "bosch-pid"}"
+        val opened = onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isEmpty() &&
+            onAllNodes(hasTestTag("ldrpid-options-toggle")).fetchSemanticsNodes().isNotEmpty()
+        if (opened) toggleBoostOptions()
         waitUntil("Boost Control offers its strategy", timeoutMillis = TIMEOUT_MS) {
             onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
         }
-        // In the write band the choice has nothing to scroll in.
         onNodeWithTag(tag).scrolledToIfScrollable().performClick()
         waitForIdle()
         onNodeWithTag(tag).assertIsSelected()
+        if (opened) toggleBoostOptions()
     }
 
     /**

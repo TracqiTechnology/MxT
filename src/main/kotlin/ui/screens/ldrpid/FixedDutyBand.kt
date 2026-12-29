@@ -70,8 +70,7 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                     }
                     HeldRunNotice(state)
                     FixedDutyRunSwitch(state, vm)
-                },
-                options = { MapChoices(state, vm) }
+                }
             )
         }
         is FixedDutyBandMode.Written -> {
@@ -136,7 +135,6 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                             Modifier.testTag("ldrpid-write-${name.lowercase(Locale.ROOT)}-tick")
                         )
                     }
-                    MapChoices(state, vm)
                 }
             )
         }

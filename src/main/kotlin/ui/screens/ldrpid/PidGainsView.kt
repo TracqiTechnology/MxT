@@ -171,7 +171,7 @@ private fun NoBaselineBanner(onOpenMeasured: (() -> Unit)?) {
         Text("No 0 % baseline", style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text)
         if (onOpenMeasured != null) {
             TqOutlineButton(
-                "Open Measured",
+                "Open Linearization",
                 onOpenMeasured,
                 Modifier.testTag("ldrpid-pid-open-measured")
             )

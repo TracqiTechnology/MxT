@@ -17,7 +17,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.BOOST_CONTROL
 import kotlinx.coroutines.withContext
 
 internal fun boostLinearizationProbe() = StepProbe(
-    stop = FlowStop(BOOST_CONTROL, "Measured"),
+    stop = FlowStop(BOOST_CONTROL, "Linearization"),
     maps = { inputs ->
         val run = inputs.map(KFLDRL)?.let(inputs::boostRevisionReader)?.maps
         listOfNotNull(
