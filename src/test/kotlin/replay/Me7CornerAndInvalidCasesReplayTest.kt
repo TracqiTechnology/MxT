@@ -242,10 +242,10 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 onNode(writeBtn).assertIsNotEnabled()
             }
 
-            // Torque overflow: boost (3500 mbar) > MAP sensor (3000 mbar) asks > 100% torque (> 16-bit max 99.998%)
-            setMe7MapRange("3000")
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3500")
+            // A hand-edited torque above the 16-bit limit must still be refused.
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
+            editCell("kfmiop-output-cell-0-0", "120")
             onNode(writeBtn).assertIsNotEnabled()
             val status = pageStatus()
             assertTrue("exceeds the maximum encodable" in status, "Overflow refusal must explain torque cap: '$status'")
@@ -254,7 +254,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             //   1. Obvious inversion (5500 <= 6000): MapAxis immediately rejects in-UI without committing
             //   2. Quantization collision (6000.1 > 6000 as Double, both round to raw word 24000 at 0.25*X):
             //      MapAxis accepts 6000.1, then BinWriter refuses with "strictly increasing"!
-            setMe7MapRange("3000")
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2400")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
             editCell("kfmiop-output-y_cell_0_15", "5500")

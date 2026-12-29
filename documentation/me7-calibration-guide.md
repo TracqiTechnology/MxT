@@ -839,7 +839,7 @@ The pattern is clear: once you exceed what the stock 2.5 bar MAP sensor can meas
 All torque and timing maps share the unified **Torque & Timing** page with one pinned write band at the bottom:
 
 * Set the ME7 sensor range in **Air Model → MAP Sensor**. **MAP Sensor Max** here shows that range. With the existing sensor or an empty range, KFMIOP keeps its file scale.
-* A new sensor range marks **Torque & Timing** ready. Writing the MAP transfer line in Air Model leaves the torque maps queued here until you write them. Set **Boost Pressure Max** here if you also want to change the boost limit.
+* A new sensor range marks **Torque & Timing** ready. Writing the MAP transfer line in Air Model leaves the torque maps queued here until you write them. **Boost Pressure Max** starts at the file's value. The load axis ends at whichever pressure is lower, the boost request or the sensor range.
 * The write band lists the maps that will change together, including the torque scale, the monitor copy, and any timing maps whose axes move. **Reset Target** takes back edits to the targets and the axes that followed them.
 * Type into **KFMIOP** to change an optimum torque value. **KFMIRL** recalculates the load requests at the affected engine speed. Use **Reset** above the grid to clear its hand edits.
 * The **Torque Monitor** pill sits after the divider on the right with a red dot whenever `KFMI_UM`, `KFMIZUFIL`, `KFMIZUOF`, or `KFZW_UM` differs from the file.

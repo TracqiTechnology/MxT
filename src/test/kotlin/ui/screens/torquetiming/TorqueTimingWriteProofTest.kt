@@ -192,7 +192,7 @@ class TorqueTimingWriteProofTest {
             val zwLoad = oracle.follows(listOf(oracle.table("KFZW"), oracle.table("KFZW2")), top)
             oracle.sharers(oracle.table("KFZW").otherAxis(before).address!!, zwLoad)
             // The maps on KFMIOP's load axis, KFZWOP, KFZWOP2 and KFMDS among them; KFMDS is in percent of MDNORM.
-            oracle.sharers(iop.otherAxis(before).address!!, torque.after.load, scaledBy = mapOf("KFMDS" to torque.factor))
+            oracle.sharers(iop.otherAxis(before).address!!, oracle.now(iop).load, scaledBy = mapOf("KFMDS" to torque.factor))
             for (name in listOf("KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP")) oracle.scaled(oracle.table(name), torque.factor)
             val mdnorm = oracle.table("MDNORM")
             oracle.scalar(mdnorm, minOf(mdnorm.z.values(before)[0][0] / torque.factor, 1270.0)) { kotlin.math.floor(it + 0.5).toLong() }

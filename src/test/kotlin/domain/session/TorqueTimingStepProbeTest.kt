@@ -105,7 +105,11 @@ class TorqueTimingStepProbeTest {
         data class Case(val sensor: String, val boost: String?, val storedLoad: Double, val shownBoost: String)
         // rl = (p * 1.016 - 71.175) * 0.096925. With the stock boost target, 1800 mbar is the limit.
         // With a 4000 mbar sensor and 3000 mbar boost, the boost request is the limit.
-        val cases = listOf(Case("1800", null, 170.358, "2012"), Case("4000", "3000", 288.529, "3000"))
+        val cases = listOf(
+            Case("1800", null, 170.358, "2012"),
+            Case("4000", "3000", 288.529, "3000"),
+            Case("3000", "3500", 288.529, "3500"),
+        )
         for (case in cases) withCar(File(tmp, case.sensor).apply { mkdirs() }) { fixture, draft ->
             withPage(fixture) { _, flow, vm, sensor ->
                 val before = draft.readBytes()

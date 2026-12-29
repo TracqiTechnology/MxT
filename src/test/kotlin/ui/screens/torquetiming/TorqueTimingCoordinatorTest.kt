@@ -619,9 +619,7 @@ class TorqueTimingCoordinatorTest {
     @Test
     fun `refuses torque exceeding single count tolerance and never clamps`(@TempDir tmp: File) =
         me7Setup(tmp = tmp) { ttVm, writer, _, _ ->
-            // Full torque at a sensor limit well below the file's, with the load axis stretched far past it.
-            ttVm.updateDesiredMaxMapPressure("1200")
-            ttVm.updateDesiredMaxBoostPressure("3000")
+            assertNotNull(ttVm.kfmiop).commitKfmiopCells(listOf(MapCellCommit(1, 2, 120.0)))
             val summary = ttVm.uiState.value.batchSummary
             assertFalse(summary.canWrite, "Excessive torque must refuse rather than clamp")
             assertNotNull(summary.refusal)
