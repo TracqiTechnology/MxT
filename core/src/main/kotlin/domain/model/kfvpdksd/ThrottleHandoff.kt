@@ -193,9 +193,10 @@ object ThrottleHandoff {
         fun axisOf(table: Pair<TableDefinition, Map3d>) =
             snapAxis(table.first.xAxis, RescaleAxis.rescaleAxis(table.second.xAxis, highest))
 
-        // Compared with the breakpoints as the axis stores both: the last breakpoint is the highest ratio held, and
-        // the count it is stored as may lie just above that.
-        fun onAxis(table: Pair<TableDefinition, Map3d>, ratios: Array<Double>) = snapAxis(table.first.xAxis, ratios)
+        // The last breakpoint is the highest ratio held, and the count it is stored as may lie just above that: a row
+        // that holds it is throttled there all the same.
+        fun reachingLast(axis: Array<Double>, ratios: Array<Double>) =
+            Array(ratios.size) { if (ratios[it] >= highest) maxOf(ratios[it], axis.last()) else ratios[it] }
 
         val primaryAxis = axisOf(primary)
         var tipInRows: TipInRows? = null
@@ -206,13 +207,13 @@ object ThrottleHandoff {
             within(primary.second.yAxis, byRow, TipIn::ratio, primaryHeld.ratios)
         }
         val primaryMap = suggest(
-            primary, primaryAxis, onAxis(primary, primaryRatios), primaryHeld.unsampled, pspvdkug, smoothRamp, writer,
+            primary, primaryAxis, reachingLast(primaryAxis, primaryRatios), primaryHeld.unsampled, pspvdkug, smoothRamp, writer,
         )
         val steadyMap = steady?.let { table ->
             val shared = table.first.xAxis?.address == primary.first.xAxis?.address
+            val axis = if (shared) primaryAxis else axisOf(table)
             suggest(
-                table, if (shared) primaryAxis else axisOf(table), onAxis(table, steadyHeld!!.ratios), steadyHeld.unsampled,
-                pspvdkug, smoothRamp, writer,
+                table, axis, reachingLast(axis, steadyHeld!!.ratios), steadyHeld.unsampled, pspvdkug, smoothRamp, writer,
             )
         }
         return Maps(primaryMap, steadyMap, tipInRows)

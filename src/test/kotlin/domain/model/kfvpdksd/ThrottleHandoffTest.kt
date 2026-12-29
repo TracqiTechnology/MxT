@@ -200,6 +200,29 @@ class ThrottleHandoffTest {
         assertContentEquals(arrayOf(30801.4 / 32768, ratio(30801), ratio(30801), ratio(30000)), suggestion.map.zAxis[0])
     }
 
+    /**
+     * An axis stored in steps of 0.05 up to the highest ratio held, 1.98: 1.2, 1.46, 1.72 and 1.98 are stored as 1.2,
+     * 1.45, 1.7 and 2.0. The boost logged is compared as logged, so 1.43 opens the plate at 1.45. The last breakpoint
+     * is the ratio held at 6000 rpm, so it stays throttled there although 2.0 lies above 1.98.
+     */
+    @Test
+    fun `a coarse ratio axis moves neither the boost logged nor the last breakpoint past it`() {
+        val picked = table("KFVPDKSD", 0x200, 4)
+        val steady = table("KFVPDKSE", 0x300, 4)
+        val coarse = log(listOf(held(1000.0, 1300.0), held(2000.0, 1500.0), held(4000.0, 1430.0), held(6000.0, 1980.0)))
+
+        val maps = ThrottleHandoff.calculate(picked, steady, coarse, null, 0.5, missing, false, writer) { _, axis ->
+            Array(axis.size) { Math.rint(axis[it] / 0.05) * 0.05 }
+        }
+
+        for (map in listOf(maps.primary.map, maps.steady!!.map)) {
+            listOf(1.2, 1.45, 1.7, 2.0).forEachIndexed { i, stored -> assertEquals(stored, map.xAxis[i], 1e-9) }
+            assertContentEquals(arrayOf(t, t, o, o), map.zAxis[1], "2000 rpm holds 1.5")
+            assertContentEquals(arrayOf(t, o, o, o), map.zAxis[2], "4000 rpm holds 1.43")
+            assertContentEquals(arrayOf(t, t, t, t), map.zAxis[3], "6000 rpm holds 1.98")
+        }
+    }
+
     @Test
     fun `CWLDRPLS switches the dynamic map off with all three bits and partly otherwise`() {
         assertNull(ThrottleHandoff.cwldrplsNote(null))
