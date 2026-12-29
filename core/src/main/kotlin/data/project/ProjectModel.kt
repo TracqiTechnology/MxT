@@ -32,8 +32,8 @@ data class CarDefinitions(
     val a2l: String? = null,
     val winOlsCsv: String? = null,
 ) {
-    /** True when any map-definition source (XDF, KP or A2L) is recorded. */
-    val hasDefinitionSource: Boolean get() = xdf != null || kp != null || a2l != null
+    /** True when any map-definition source (XDF, KP, A2L or WinOLS CSV) is recorded. */
+    val hasDefinitionSource: Boolean get() = xdf != null || kp != null || a2l != null || winOlsCsv != null
 
     /** Display name of the primary definition file (XDF, else KP, A2L, or WinOLS CSV). */
     val primaryFileName: String?
