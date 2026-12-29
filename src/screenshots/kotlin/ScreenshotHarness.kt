@@ -76,6 +76,7 @@ import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.EncodedImageFormat
 import org.koin.core.KoinApplication
 import org.koin.dsl.module
+import ui.components.MultiPaneTraceCountKey
 import ui.components.BinWriteStatus
 import ui.components.BoundedWriteStatusLine
 import ui.components.EulaDialog
@@ -1000,6 +1001,35 @@ private fun captureSimulatorDocumentation(layoutEvidence: Boolean = false) {
                     scene.clickTag("sim-check-i_term", frame)
                     awaitMeasuredSweep()
                 },
+            ) { MxTApp(NavigationState().also { it.navigateToSimulate() }) }
+        }
+
+        // The same run opened in the Plotter beside the car's own logs, and the button that does it under keyboard focus.
+        for (width in widths) {
+            val suffix = if (width == 1440) "" else "-$width"
+            val nav = NavigationState().also { it.navigateToSimulate() }
+            captureInteractive(
+                filename = if (width == 1440) "workflow/me7-simulate-plotter.png" else "simulate-layout/me7-plotter$suffix.png",
+                width = width,
+                height = 1180,
+                readyTags = setOf("sim-open-plotter"),
+                interact = { scene, frame ->
+                    scene.clickTag("sim-open-plotter", frame)
+                    check(waitFor(timeoutMs = 60_000) {
+                        scene.render((frame[0]++) * 16_000_000L)
+                        val nodes = scene.taggedNodes()
+                        "plotter-log-row-sim:candidate" in nodes &&
+                            (nodes["plotter-chart-container"]?.config?.getOrNull(MultiPaneTraceCountKey) ?: 0) > 0
+                    }) { "The run did not reach the Plotter at $width" }
+                },
+            ) { MxTApp(nav) }
+            if (!layoutEvidence) continue
+            captureInteractive(
+                filename = "simulate-layout/me7-focus-$width.png",
+                width = width,
+                height = 1000,
+                readyTags = setOf("sim-open-plotter", "sim-replay-ecu", "sim-replay-engine"),
+                interact = { scene, frame -> scene.requestFocus("sim-open-plotter", frame) },
             ) { MxTApp(NavigationState().also { it.navigateToSimulate() }) }
         }
     } finally {

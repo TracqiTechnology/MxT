@@ -573,6 +573,10 @@ Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT 
 
    Exhaust temperature is estimated from load and speed. Injection time is modelled for port injection only, and
    mixture adaptation is the trim your logs show
+
+   The **ECU** and **Engine** error figures under the title, and **Open this run in the Plotter**, work as described in
+   the [ME7 guide](me7-calibration-guide.md). Simulated values the DS1 logs have no channel for, such as the parts of
+   the boost controller's duty, appear under names that start with `sim_`
 6. Flash, log again, and work on the next link
 
 <img src="/documentation/images/med17/optimizer_med17.png" alt="MED17 Signal Chain" width="800">

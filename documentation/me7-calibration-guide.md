@@ -1084,6 +1084,20 @@ Each map comes from its step page's own calculation, described in that page's se
    | Exhaust temperature | KFLBTS switches on the logged `tabgm_w` | An estimate from load and speed |
 
    **Show list** names what fell back to the right-hand column
+
+   Under the title, **ECU** and **Engine** score each half of the simulator on its own over the same past revisions.
+   **ECU** runs each revision's BIN on what its logged sensors read, and compares what the functions ask for with what
+   the log says the ECU asked for. **Engine** gives the engine model, fitted on earlier revisions, what the ECU
+   commanded, and compares what the engine did. Each figure is the error of the median pull; a signal the logs do not
+   carry has none. A large **ECU** figure means the BIN is not the one the log was taken on, or that a function behind
+   that signal is not modelled.
+
+   **Open this run in the Plotter** puts the simulated base and candidate beside the car's logged pulls. Their channels
+   carry the names your log files use, so the panes, **Channels** and the virtual dyno read them as they read a log.
+   Each side has a tick under **Simulated run**. The run is not saved with the car: open **Plotter** again from the
+   sidebar and it is gone.
+
+   <img src="/documentation/images/workflow/me7-simulate-plotter.png" alt="ME7 Plotter showing a logged pull with the simulated base and candidate pulls in power, boost and ignition panes">
 6. Flash, log again, and work on the next link
 
 **Collect WOT logs** with `nmot`, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w` and `rl_w`, across the full
