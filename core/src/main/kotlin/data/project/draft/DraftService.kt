@@ -87,7 +87,7 @@ class StoreBackedDraftProjects(
         val drafted = car?.effectiveLibrary().orEmpty().firstOrNull { it.id == definitionId }?.takeUnless { draftIsOpen }
         val activeNorm = car?.definitions?.normalized()
         val activeDefId = if (car != null && activeNorm != null && activeNorm.hasDefinitionSource) {
-            car.definitionLibrary.firstOrNull { it.definitions.normalized() == activeNorm }?.id
+            car.effectiveLibrary().firstOrNull { it.definitions.normalized() == activeNorm }?.id
                 ?: car.revisions.firstOrNull { it.number == parent }?.definitionId
         } else {
             car?.revisions?.firstOrNull { it.number == parent }?.definitionId

@@ -243,8 +243,8 @@ internal object AgentSimulationAndExportService {
 
         return when (kind) {
             "map_csv" -> {
-                val (def, map) = engine.findMap(args.reqStr("map_name"))
-                    ?: throw IllegalArgumentException("Map not found: ${args.str("map_name")}")
+                val name = args.reqStr("map_name")
+                val (def, map) = engine.findMap(name) ?: throw engine.mapNotFound(name)
                 val sb = StringBuilder()
                 sb.append("Y\\X")
                 map.xAxis.forEach { sb.append(",${fmtCsv(it)}") }
