@@ -50,14 +50,16 @@ object WastegateCurve {
      * boost; where neighbouring duties say otherwise they share their mean.
      */
     fun measure(pulls: List<LoggedWotPull>): List<WastegateRow> {
-        // Only the speeds there are rows for: with most of a log outside them Boost Control would take an axis of its own.
+        // Only the speeds there are rows for.
         val speeds = RPMS.first() - RPM_STEP / 2..RPMS.last() + RPM_STEP / 2
         val held = pulls.flatMap(::held).filter { it.rpm in speeds }
         if (held.isEmpty()) return emptyList()
         // Without any logged temperature the samples' stand-in is what a replay of them is given back.
         val anyLogged = held.any { it.iatLogged }
+        // A speed up to half a step past an end row belongs to it. Boost Control is told so: with too little of a log between them it
+        // would take an axis of its own, and its cells would not be the ones counted below.
         val values = mapOf(
-            Header.RPM_COLUMN_HEADER to held.map { it.rpm },
+            Header.RPM_COLUMN_HEADER to held.map { it.rpm.coerceIn(RPMS.first(), RPMS.last()) },
             Header.THROTTLE_PLATE_ANGLE_HEADER to held.map { it.throttlePct },
             Header.WASTEGATE_DUTY_CYCLE_HEADER to held.map { it.wgdcPct },
             Header.BAROMETRIC_PRESSURE_HEADER to held.map { it.baroMbar },

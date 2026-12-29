@@ -1,10 +1,11 @@
 package replay
 
-import domain.model.simulator.fuel.InjectionReplayError
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
+import domain.model.simulator.plant.PlantBacktestValidator
 import domain.model.simulator.plant.PlantLogLoader
 import domain.model.simulator.plant.Stock551m
 import org.junit.jupiter.api.Tag
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -27,8 +28,13 @@ class SimulatorInjectionReplayTest {
         for (pull in pulls) {
             val run = ClosedLoopEngineSimulator.replayPullOverLoggedRpm(Stock551m.plant, base, pull, base)
             val twice = ClosedLoopEngineSimulator.replayPullOverLoggedRpm(Stock551m.plant, doubled, pull, base)
-            val error = InjectionReplayError.of(pull, run)
-            val errorTwice = InjectionReplayError.of(pull, twice)
+            val error = assertNotNull(run.injectionError)
+            val errorTwice = assertNotNull(twice.injectionError)
+            assertEquals(error, PlantBacktestValidator.evaluateOnPull(Stock551m.plant, pull, base).injectionError)
+            // The median of the rows that have both, by hand.
+            val misses = run.steps.zip(pull.samples).map { (step, row) -> abs(step.injectionTimeMs - row.injectionTimeMs) }
+                .filter { it.isFinite() }.sorted()
+            assertEquals((misses[(misses.size - 1) / 2] + misses[misses.size / 2]) / 2.0, assertNotNull(error.injectionTimeMs), 1e-9)
             val logged = pull.samples.map { it.injectionTimeMs }.filter { it.isFinite() }.average()
             println(
                 "${pull.sourceFile.substringAfterLast('/')}: ti ${error.injectionTimeMs} of $logged ms " +

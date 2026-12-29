@@ -430,7 +430,8 @@ object ClosedLoopEngineSimulator {
         }
 
         val metrics = computeMetrics(steps, cond.startRpm, cond.endRpm, 0.02)
-        return PullSimulationResult(calibration.label, cond, steps, metrics)
+        val replay = PullSimulationResult(calibration.label, cond, steps, metrics)
+        return replay.copy(injectionError = InjectionReplayError.of(pull, replay))
     }
 
     // ── One closed-loop control + plant step ────────────────────
@@ -609,9 +610,8 @@ object ClosedLoopEngineSimulator {
         }
 
         // ── Injection and MAF ──────────────────────────────────────────
-        // The ECU meters fuel for the load it measures: the true load, read through its own MLHFM and KFKHFM.
-        val kfkhfm = (calibration.kfkhfmAt(rpm, rlTrue) ?: 1.0) / (referenceBase.kfkhfmAt(rpm, rlTrue) ?: 1.0)
-        val injection = injectionAt(plant, calibration, rpm, rlTrue * mlhfmRatio * kfkhfm, targetLam, baseTrim)
+        // The ECU meters fuel for the load it measures, which is not always what the cylinders take in.
+        val injection = injectionAt(plant, calibration, rpm, measuredLoad.meteredLoadPct, targetLam, baseTrim)
 
         // ── Overboost cut (KFDLULS for TULV1): marked, not reacted to ──
         val cutAbove = calibration.kfdlulsAt(rpm, plsol)

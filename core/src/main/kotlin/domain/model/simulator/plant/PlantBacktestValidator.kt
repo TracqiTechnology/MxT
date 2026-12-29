@@ -145,7 +145,8 @@ object PlantBacktestValidator {
             loggedPeakBoostMbar = loggedPeakBoost,
             predictedPeakBoostMbar = predictedPeakBoost,
             loggedDurationSec = testPull.durationSec,
-            predictedDurationSec = dynSim.steps.lastOrNull()?.timeSec ?: 0.0
+            predictedDurationSec = dynSim.steps.lastOrNull()?.timeSec ?: 0.0,
+            injectionError = replayed.injectionError
         )
     }
 

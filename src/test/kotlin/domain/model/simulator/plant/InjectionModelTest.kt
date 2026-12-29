@@ -5,6 +5,7 @@ import domain.math.map.Map3d
 import domain.model.simulator.coverage.CoverageSource
 import domain.model.simulator.coverage.SimulatorCoverage
 import org.junit.jupiter.api.Test
+import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -57,6 +58,50 @@ class InjectionModelTest {
         assertEquals(0.80, step.targetLambda, 0.02)
         assertEquals(byHand, step.injectionTimeMs, 0.001)
         assertEquals(step.injectionTimeMs * step.rpm / 1200.0, step.injectorDutyPct, 1e-9)
+    }
+
+    /**
+     * MED17 measures load from pressure, (ps - pbrints) x fupsrls, which need not be what the cylinders take in: here the
+     * engine's VE is 1.2 of what the ECU's model says.
+     */
+    @Test
+    fun `MED17 meters port fuel for the load it measures, not the load the engine takes in`() {
+        val calibration = tune(null, platform = EcuPlatform.MED17).copy(krktePfi = 0.06, krkteGdi = 0.02)
+        val logged = pulls.map { it.copy(fupsrls = 0.1, pbrintsMbar = 0.0, pfiShareFrac = 1.0) }
+        val fitted = EnginePlantCalibrator.calibrate(logged, calibration)
+        val plant = fitted.copy(airflow = fitted.airflow.copy(veScaleByRpm = DoubleArray(fitted.airflow.rpmGrid.size) { 1.2 }))
+        val conditions = ClosedLoopEngineSimulator.defaultConditionsFor(plant)
+        val step = ClosedLoopEngineSimulator.simulatePull(plant, calibration, conditions, referenceBase = calibration)
+            .steps.first { it.rpm >= 5000.0 }
+
+        val measured = step.pvdksMbar * 0.1
+        assertEquals(1.2 * measured, step.rlTruePct, 0.01 * measured)
+        // The logs ran lambda 0.80 with no trim, all of it on the port injectors. Their side reads no FKKVS.
+        val effective = measured / 0.80 * 0.06
+        assertEquals(effective, step.effectiveInjectionMs, 0.01 * effective)
+        assertEquals(effective + 0.8, step.injectionTimeMs, 0.01 * effective)
+    }
+
+    @Test
+    fun `a replay and its backtest report the miss on the injection time and MAF voltage the pull logged`() {
+        val calibration = tune(0.06)
+        val plant = EnginePlantCalibrator.calibrate(pulls, calibration)
+        fun pull(ti: Double, uhfm: Double) = TestTurbo().pull(50.0) {
+            it.copy(targetLambda = 0.80, stftFactor = 1.0, ltftFactor = 1.0, injectionTimeMs = ti, mafVoltage = uhfm)
+        }
+        val logged = pull(ti = 5.0, uhfm = Double.NaN)
+        val run = ClosedLoopEngineSimulator.replayPullOverLoggedRpm(plant, calibration, logged, calibration)
+        val misses = run.steps.map { abs(it.injectionTimeMs - 5.0) }.sorted()
+        val median = (misses[(misses.size - 1) / 2] + misses[misses.size / 2]) / 2.0
+
+        val error = assertNotNull(run.injectionError)
+        assertEquals(median, assertNotNull(error.injectionTimeMs), 1e-9)
+        assertNull(error.mafVoltage, "not logged")
+        assertEquals(error, PlantBacktestValidator.evaluateOnPull(plant, logged, calibration).injectionError)
+
+        val neither = PlantBacktestValidator.evaluateOnPull(plant, pull(Double.NaN, Double.NaN), calibration)
+        assertNull(assertNotNull(neither.injectionError).injectionTimeMs)
+        assertNull(assertNotNull(neither.injectionError).mafVoltage)
     }
 
     @Test

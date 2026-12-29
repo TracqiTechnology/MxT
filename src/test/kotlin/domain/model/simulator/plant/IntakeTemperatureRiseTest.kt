@@ -1,7 +1,11 @@
 package domain.model.simulator.plant
 
+import data.model.EcuPlatform
 import domain.model.simulator.coverage.CoverageSource
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -70,5 +74,50 @@ class IntakeTemperatureRiseTest {
         assertEquals(31.0, steps.first { it.timeSec >= 3.0 - 1e-9 }.iatC, 0.05)
         assertEquals(31.0, ClosedLoopEngineSimulator.simulatePull(plant, Stock551m.snapshot, conditions).toMe7LogMap()
             .getValue(data.contract.Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER)[150], 0.05)
+    }
+
+    /**
+     * DS1 logs as MED17 cars write them. [iat] is the temperature at a time into the pull, or null for none on that row;
+     * [before] is a part-throttle row ahead of the pull, by seconds, with its own reading.
+     */
+    private fun ds1(dir: File, name: String, iat: ((Double) -> Double)?, before: Pair<Double, Double>? = null): File {
+        val header = "Time(s),Eng spd(nmot_w)(1/min),Throttle(wdkba)(%DK),Load rel(rl_w)(%),Pres pre throt(pvdg1_w)(hPa)," +
+            "Baro(pu_w)(hPa),LDR duty cycle(ldtvm_w)(%),Intake air temp(tans)(C)"
+        val rows = mutableListOf("DS1 firmware:test,WUAZZZTEST0000004,VAG MED17_1_62,Modified,Last flash:test.bin", header)
+        before?.let { (sec, reading) -> rows += "%.3f,2000,10,30,1000,1000,0,%.2f".format(Locale.ROOT, 100.0 - sec, reading) }
+        for (i in 0..80) {
+            val t = i * 0.05
+            val reading = iat?.let { "%.2f".format(Locale.ROOT, it(t)) } ?: ""
+            rows += "%.3f,%.1f,100,150,%.1f,1000,50,%s".format(Locale.ROOT, 100.0 + t, 2500.0 + 600.0 * t, 1800.0 + 100.0 * t, reading)
+        }
+        return File(dir, name).apply { writeText(rows.joinToString("\n")) }
+    }
+
+    private fun med17Pulls(files: List<File>) = PlantLogLoader.segmentWotPulls(PlantLogLoader.loadFiles(files, EcuPlatform.MED17))
+
+    @Test
+    fun `DS1 pulls without an intake temperature, or with a stale one, take no part in the fit`(@TempDir dir: File) {
+        val without = (1..3).map { ds1(dir, "none-$it.csv", null) } +
+            // Read once, 40 s before the pull: too old to say anything about it.
+            ds1(dir, "stale.csv", null, before = 40.0 to 30.0)
+        val pulls = med17Pulls(without)
+        assertEquals(4, pulls.size)
+        assertNull(IntakeTemperatureRise.fit(pulls))
+
+        val calibration = EcuCalibrationSnapshot(label = "med17", platform = EcuPlatform.MED17, displacementLiters = 2.5, cylinders = 5)
+        val plant = EnginePlantCalibrator.calibrate(pulls.flatMap { it.samples }, calibration)
+        val result = ClosedLoopEngineSimulator.compareBins(plant, calibration, calibration)
+        assertEquals(setOf(result.baseResult.conditions.iatC), result.baseResult.steps.map { it.iatC }.toSet())
+        val entry = result.baseCoverage.entries.single { it.name == "intake temperature rise" }
+        assertEquals(CoverageSource.NotModelled("constant through the pull"), entry.source)
+    }
+
+    @Test
+    fun `DS1 pulls without an intake temperature do not water down the rise the others show`(@TempDir dir: File) {
+        val warming = (1..4).map { n -> ds1(dir, "warm-$n.csv", { 20.0 + n + 1.0 * it }) }
+        val without = (1..5).map { ds1(dir, "none-$it.csv", null) }
+
+        // 1 °C a second, so 3 °C three seconds in.
+        assertEquals(3.0, assertNotNull(IntakeTemperatureRise.fit(med17Pulls(warming + without))).at(3.0), 0.05)
     }
 }

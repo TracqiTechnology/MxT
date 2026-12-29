@@ -256,6 +256,13 @@ data class FuelingPlantModel(
         ) / 100.0).coerceIn(0.0, 1.0)
     }
 
+    /** How much more air [candidate]'s KFKHFM makes of the MAF's reading than [base]'s; 1 where either has none. */
+    fun kfkhfmRatio(base: EcuCalibrationSnapshot, candidate: EcuCalibrationSnapshot, rpm: Double, loadPct: Double): Double {
+        val before = base.kfkhfmAt(rpm, loadPct)
+        val after = candidate.kfkhfmAt(rpm, loadPct)
+        return if (before != null && after != null && before > 0.1 && after > 0.1) after / before else 1.0
+    }
+
     /**
      * Computes MLHFM airflow-reading ratio `candFlow / baseFlow` at the MAF voltage corresponding
      * to [trueAirflowKgH] on [base], subtracting detected MLOFS zero-flow offset when present.
@@ -349,11 +356,7 @@ data class FuelingPlantModel(
                 ratio *= (fkkvsCand / fkkvsBase)
             }
         }
-        val kfkhfmBase = base.kfkhfmAt(rpm, loadPct)
-        val kfkhfmCand = candidate.kfkhfmAt(rpm, loadPct)
-        if (kfkhfmBase != null && kfkhfmCand != null && kfkhfmBase > 0.1 && kfkhfmCand > 0.1) {
-            ratio *= (kfkhfmCand / kfkhfmBase)
-        }
+        ratio *= kfkhfmRatio(base, candidate, rpm, loadPct)
 
         // 4) MED17 RKW multiplicative trim map ratio
         val rkwBase = base.rkwAt(rpm, loadPct)

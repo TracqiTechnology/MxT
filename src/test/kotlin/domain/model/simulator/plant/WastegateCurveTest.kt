@@ -152,6 +152,25 @@ class WastegateCurveTest {
         assertEquals(held(80.0), rows.first { it.rpm == 7000.0 }.at(80.0), 15.0)
     }
 
+    /** Spool that ends at 7050 rpm leaves held rows only past the curve's last speed, which belong to that row. */
+    @Test
+    fun `a turbo that spools up past 7000 rpm is measured on the last row`() {
+        fun late(duty: Double, holds: Double) = (0..80).map { i ->
+            val boost = 100.0 + (holds - 100.0) * min(i, 50) / 50.0
+            EngineLogSample(
+                timeSec = i * 0.05, rpm = 5800.0 + 25.0 * i, throttlePct = 100.0, pedalPct = 100.0, baroMbar = 1000.0, iatC = 20.0,
+                actualMapMbar = 1000.0 + boost, wgdcPct = duty, gear = 3, sourceFile = "late-$duty.csv"
+            )
+        }.let { LoggedWotPull(it, 3, it.first().rpm, it.last().rpm, it.last().timeSec, "late-$duty.csv") }
+        val late = listOf(late(40.0, 800.0), late(60.0, 1000.0))
+
+        val row = assertNotNull(TurboDynamics.fit(late)).wastegate.single()
+        assertEquals(7000.0, row.rpm)
+        // The last row of the climb is slow enough to count as held, a little under the plateau.
+        assertEquals(800.0, row.at(40.0), 2.0)
+        assertEquals(1000.0, row.at(60.0), 2.0)
+    }
+
     /** 1200 mbar at 20 % and 800 at 80 % says nothing about duty, so there is no curve to follow. */
     @Test
     fun `a speed where more duty held less boost has no row`() {
