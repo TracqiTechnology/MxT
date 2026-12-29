@@ -62,7 +62,8 @@ import domain.port.ProjectWorkspaceRepository
 import domain.port.RecordingCoordinator
 import domain.port.SharedAxisWorkspace
 import ecu.api.CalibrationStrategy
-import domain.model.me7.MapSensorWizard.MapSensorPill
+import domain.model.me7.MapSensorWizard
+import domain.model.me7.mapSensorPointsForRange
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
@@ -109,7 +110,6 @@ import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.navigation.ToolsTab
 import ui.screens.draft.FinishDraftDialog
-import ui.screens.me7maps.points
 import ui.theme.MxTTheme
 import ui.theme.TqTheme
 import java.io.File
@@ -402,7 +402,7 @@ private fun capturePlatformDocumentation() {
         captureScreen("narrow/configuration_1100x800.png", width = 1100, height = 800) { MxTApp(setup()) }
         val car = checkNotNull(harnessController.openCar.value)
         harnessController.updateCarSetup(car.id) { current ->
-            current.copy(hardware = current.hardware.copy(mapSensorRangeMbar = 3000.0, mapSensor = MapSensorPill.BAR_3_0.points()))
+            current.copy(hardware = current.hardware.copy(mapSensorRangeMbar = 3000.0, mapSensor = mapSensorPointsForRange(3000.0)))
         }
         openDraft()
         captureScreen("me7_limits_and_map.png", width = 1440, height = 1100) {
@@ -462,7 +462,7 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
     applyProfile("Audi B5 S4 2.7T — MBox")
     // Setup's "On the car": the stock parts.
     harnessController.updateCarSetup(car.id) {
-        it.copy(hardware = CarHardware(injectorCcMin = 349.0, mafHousingMm = 73.0, mapSensor = MapSensorPill.STOCK.points()))
+        it.copy(hardware = CarHardware(injectorCcMin = 349.0, mafHousingMm = 73.0, mapSensor = MapSensorWizard.STOCK_FILE_POINTS))
     }
     // The example ME7 logs name the injector time ti_b1; the profile asks for ti_w.
     harnessWorkspace.setLogHeader(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER, "ti_b1")

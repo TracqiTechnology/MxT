@@ -73,6 +73,10 @@ data class MapAssignment(val title: String?, val description: String?, val unit:
 @Serializable
 data class MapSensorPoints(val v1: Double, val p1Hpa: Double, val v2: Double, val p2Hpa: Double)
 
+/** ME7 `DSLGRAD` and `DSLOFS` typed over what the points give, in the ECU's own hPa/V and hPa. */
+@Serializable
+data class MapSensorConstants(val dslgradHpaPerV: Double, val dslofsHpa: Double)
+
 /** Two different injector sizes a car from before [CarHardware] held: the tuner says which one is fitted. */
 @Serializable
 data class LegacyInjectorConflict(val primaryCcMin: Double, val openLoopCcMin: Double)
@@ -98,6 +102,7 @@ data class CarHardware(
     val mapSensorRangeMbar: Double? = null,
     /** Validated tyre size text the file is set for, keyed by stored AIMVM pulses/m (`Double.toString()`). */
     val fileTyreByAimvm: Map<String, String> = emptyMap(),
+    val mapSensorConstants: MapSensorConstants? = null,
 ) {
     /** This hardware with a conflict settled by a chosen size; throws on a value that no part can have. */
     fun validated(): CarHardware {
@@ -110,6 +115,11 @@ data class CarHardware(
         mapSensor?.let {
             require(listOf(it.v1, it.p1Hpa, it.v2, it.p2Hpa).all(Double::isFinite) && it.v2 > it.v1 && it.p1Hpa >= 0.0 && it.p2Hpa > it.p1Hpa) {
                 "A MAP sensor needs V2 above V1 and P2 above P1"
+            }
+        }
+        mapSensorConstants?.let {
+            require(it.dslgradHpaPerV.isFinite() && it.dslofsHpa.isFinite() && it.dslgradHpaPerV > 0.0) {
+                "DSLGRAD must be above 0"
             }
         }
         fileTyreByAimvm.forEach { (key, tyre) ->
