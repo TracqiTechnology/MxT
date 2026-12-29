@@ -384,7 +384,9 @@ object BinWriter {
         val label: String,
         val address: Int,
         val byteSize: Int,
-        val zData: AxisDefinition? = null
+        val zData: AxisDefinition? = null,
+        /** The size [owner]'s own definition declares: an axis view is often larger than the axis it shows. */
+        val declaredByteSize: Int = byteSize
     )
 
     /**
@@ -460,18 +462,40 @@ object BinWriter {
      * address. A table whose z-data sits at one of these addresses is an
      * axis-definition view of that axis.
      */
-    private fun axisBytesByAddress(definitions: List<TableDefinition>): Map<Int, Int> {
-        val sizes = HashMap<Int, Int>()
+    private fun largestAxisByAddress(definitions: List<TableDefinition>): Map<Int, AxisDefinition> {
+        val axes = HashMap<Int, AxisDefinition>()
         for (def in definitions) {
             for (axis in listOfNotNull(def.xAxis, def.yAxis)) {
                 if (axis.address == INVALID_ADDRESS || axis.indexCount <= 0) continue
-                sizes.merge(axis.address, axisBytes(axis), ::maxOf)
+                axes.merge(axis.address, axis) { a, b -> if (axisBytes(b) > axisBytes(a)) b else a }
             }
         }
-        return sizes
+        return axes
     }
 
-    private fun storagesOf(def: TableDefinition, axisBytesByAddress: Map<Int, Int>): List<Storage> {
+    /**
+     * True when [def] is a raw N x N table over an N-point [axis] in the axis's element size and byte
+     * order, with no stored axes of its own (how TunerPro shows an axis as a table).
+     */
+    private fun isSquareAxisView(def: TableDefinition, axis: AxisDefinition): Boolean {
+        val view = def.zAxis
+        if (listOfNotNull(def.xAxis, def.yAxis).any { it.address != INVALID_ADDRESS }) return false
+        if (view.rowCount != axis.indexCount || view.columnCount != axis.indexCount) return false
+        return view.sizeBits == axis.sizeBits && (axis.sizeBits == 8 || view.lsbFirst == axis.lsbFirst)
+    }
+
+    /** True when [def]'s cells are exactly [axis]'s breakpoints: a 1 x N or N x 1 table, or a square view. */
+    private fun cellsAreAxis(def: TableDefinition, axis: AxisDefinition): Boolean {
+        if (isSquareAxisView(def, axis)) return true
+        val view = def.zAxis
+        if (view.sizeBits != axis.sizeBits || (axis.sizeBits > 8 && view.lsbFirst != axis.lsbFirst)) return false
+        if (view.isFloat || axis.isFloat || view.minorStrideBits != 0 || axis.minorStrideBits != 0) return false
+        val rows = maxOf(view.rowCount, 1)
+        val columns = maxOf(view.columnCount, 1)
+        return minOf(rows, columns) == 1 && rows * columns == axis.indexCount
+    }
+
+    private fun storagesOf(def: TableDefinition, axesByAddress: Map<Int, AxisDefinition>): List<Storage> {
         val storages = mutableListOf<Storage>()
         def.xAxis?.takeIf { it.address != INVALID_ADDRESS && it.indexCount > 0 }?.let {
             storages += Storage(def.tableName, "x-axis", it.address, axisBytes(it))
@@ -480,13 +504,13 @@ object BinWriter {
             storages += Storage(def.tableName, "y-axis", it.address, axisBytes(it))
         }
         def.zAxis.takeIf { it.address != INVALID_ADDRESS }?.let { z ->
-            val viewOfAxisBytes = axisBytesByAddress[z.address]
+            val viewOfAxisBytes = axesByAddress[z.address]?.let(::axisBytes)
             if (viewOfAxisBytes != null) {
                 // Axis-definition view: its z-data IS an axis other tables
                 // read. TunerPro declares such views N x N (e.g. the 404E lde
                 // views at raw 0x9CEBB4: 6 x 6 = 36 bytes for a 6-point 8-bit
                 // axis), so size it by the axis it shows, not its rows x cols.
-                storages += Storage(def.tableName, "axis view", z.address, viewOfAxisBytes)
+                storages += Storage(def.tableName, "axis view", z.address, viewOfAxisBytes, declaredByteSize = zDataBytes(z))
             } else {
                 storages += Storage(def.tableName, "z-data", z.address, zDataBytes(z), zData = z)
             }
@@ -495,21 +519,28 @@ object BinWriter {
     }
 
     /**
-     * Bug #15 (Admiral rule): if the bytes a write actually CHANGES overlap
-     * another parsed table's storage (axis or z) at a DIFFERENT address or
-     * size, refuse outright — there is no safe confirm for a partial overlap
-     * (e.g. 551M KFLDIMX's 16-point y-axis vs KFWPLGTA's 8-point y-axis at
-     * the same address). Only exact aliases (same address AND same effective
-     * size) stay allowed. An axis-definition view is sized by the largest axis
-     * linked to it (see [axisBytesByAddress]), so a view reaching past the
-     * written axis is a partial overlap like any other. Exact shared axes
-     * follow [validateSharedAxes]. Keyed on changed bytes:
-     * z-only writes and identity axis writes are unaffected.
+     * Rule W4 (Bug #15 / #456): if the bytes a write actually CHANGES (axis or
+     * z-data) overlap another parsed table's storage (axis or z) at a DIFFERENT
+     * address or size, refuse outright — there is no safe confirm for a partial
+     * overlap (e.g. 551M KFLDIMX's 16-point y-axis vs KFWPLGTA's 8-point y-axis
+     * at the same address, or a 2-byte scalar overlapping a 1024-byte table).
+     * Only exact aliases (same address AND same effective size) stay allowed.
+     * An axis-definition view is sized by the largest axis linked to it (see
+     * [largestAxisByAddress]), so a view reaching past the written axis is a
+     * partial overlap like any other. Exact shared axes follow
+     * [validateSharedAxes]. Keyed on changed bytes: identity writes are
+     * unaffected.
      *
      * Fix "Allow writing an axis whose raw hex view covers the same bytes"
      * (Admiral rule): a table covering exactly an axis's stored bytes, its
      * count word plus its breakpoints, is the same data, not a partial
      * overlap (see [isCountWordView]).
+     *
+     * A write of a table's cells is also allowed where it is that same data
+     * seen the other way: a twin view of the same declared size, a square view
+     * over the axis it shows (see [isSquareAxisView]), or the count-word view
+     * over its axis. Where the written cells are the axis itself (see
+     * [cellsAreAxis]), its count-word view is judged as for an axis write.
      */
     private fun validatePartialOverlaps(
         writes: List<Pair<TableDefinition, Map3d>>,
@@ -520,10 +551,9 @@ object BinWriter {
         if (knownDefinitions.isEmpty()) return
         val knownKeys = knownDefinitions.map { it.tableName to it.zAxis.address }.toSet()
         val batchKeys = writes.map { it.first.tableName to it.first.zAxis.address }.toSet()
-        val axisSizes = axisBytesByAddress(knownDefinitions)
+        val axes = largestAxisByAddress(knownDefinitions)
         for (region in regions) {
-            // Z-only writes are exempt by rule; the hazard is axis regions.
-            if (region.isZData || region.axis.id == "z") continue
+            val isZ = region.isZData || region.axis.id == "z"
             // Only validate writes of tables the app has actually parsed —
             // the parsed definition list is the storage map being checked.
             val regionKey = region.tableDefinition.tableName to region.tableDefinition.zAxis.address
@@ -535,28 +565,44 @@ object BinWriter {
                 region.bytes[it] != original[start + it]
             }
             if (changed.none { it }) continue
+            val axisInCells = axes[start]?.takeIf { isZ && cellsAreAxis(region.tableDefinition, it) }
             for (def in knownDefinitions) {
                 val defKey = def.tableName to def.zAxis.address
                 if (defKey == regionKey) continue
-                for (storage in storagesOf(def, axisSizes)) {
+                for (storage in storagesOf(def, axes)) {
                     if (storage.byteSize <= 0) continue
                     // Exact alias: same address and same size — allowed.
                     if (storage.address == start && storage.byteSize == region.bytes.size) continue
+                    if (isZ && storage.address == start && storage.declaredByteSize == region.bytes.size) continue
                     val lo = max(storage.address, start)
                     val hi = minOf(storage.address + storage.byteSize, end.toInt())
                     if (lo >= hi) continue
                     val changedInOverlap = (lo until hi).filter { changed[it - start] }
                     if (changedInOverlap.isEmpty()) continue
-                    if (isCountWordView(storage, region.axis, original)) continue
+                    if (!isZ && isCountWordView(storage, region.axis, original)) continue
+                    if (axisInCells != null && isCountWordView(storage, axisInCells, original)) continue
+                    val axisThere = axes[storage.address]?.takeIf { isZ && storage.byteSize == axisBytes(it) }
+                    if (axisThere != null) {
+                        // The written view over the very axis it shows.
+                        if (storage.address == start && storage.declaredByteSize == storage.byteSize &&
+                            isSquareAxisView(region.tableDefinition, axisThere)
+                        ) continue
+                        // The written table is the axis's count word plus its breakpoints.
+                        val written = Storage(
+                            region.tableDefinition.tableName, "z-data", start, region.bytes.size, zData = region.axis
+                        )
+                        if (isCountWordView(written, axisThere, original)) continue
+                    }
                     // A batch that writes the other table too still cannot make
                     // a partial overlap consistent in general; refuse outright
                     // unless the overlapping bytes are also exactly what the
                     // other table's own region encodes (caught by the existing
                     // conflicting-bytes overlap check later).
                     if (defKey in batchKeys) continue
+                    val regionLabel = if (isZ) "z-data" else "${region.axis.id}-axis"
                     throw IllegalArgumentException(
                         "Refusing to write '${region.tableDefinition.tableName}': changed " +
-                            "${region.axis.id}-axis bytes 0x${changedInOverlap.first().toString(16)}.." +
+                            "$regionLabel bytes 0x${changedInOverlap.first().toString(16)}.." +
                             "0x${changedInOverlap.last().toString(16)} overlap '${def.tableName}' " +
                             "${storage.label} storage at 0x${storage.address.toString(16)}.." +
                             "0x${(storage.address + storage.byteSize).toString(16)} with a different " +

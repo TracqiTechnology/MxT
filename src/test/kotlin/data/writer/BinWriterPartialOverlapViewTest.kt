@@ -49,6 +49,7 @@ class BinWriterPartialOverlapViewTest {
         for (i in 0 until 8) { bytes[0x48 + 2 * i] = (i + 1).toByte() }        // KFLDIMX x 1..8 (LE)
         bytes[0x80] = 1; bytes[0x82] = 2                                          // KFLDIMX y
         bytes[0xC0] = 1; bytes[0xC1] = 2                                          // Q2 y
+        for (i in 0 until 6) { bytes[0xE0 + i] = (i + 1).toByte(); bytes[0xE8 + i] = (i + 1).toByte() } // 6 x 6 map axes
         file.writeBytes(bytes)
     }
 
@@ -129,4 +130,100 @@ class BinWriterPartialOverlapViewTest {
         )
         assertContentEquals(before, file.readBytes(), "a refused write leaves the BIN byte-identical")
     }
+
+    @Test
+    fun `z-data write overlapping another table's axis storage is refused`() {
+        val file = bin()
+        val defs = listOf(ldeView, q2, kfldimx)
+        val maps = parsed(file, defs)
+        val before = file.readBytes()
+
+        // Mutate a byte of the 6x6 Launch Control view that falls inside KFLDIMX's x-axis (0x48..0x57, offset +8 = row 1 col 2).
+        val editedView = Map3d(maps[0].second).also { it.zAxis[1][2] = 99.0 }
+        val e = assertFailsWith<IllegalArgumentException> {
+            BinWriter.write(file, ldeView, editedView, knownDefinitions = defs)
+        }
+        assertTrue(e.message!!.contains("'KFLDIMX'") && e.message!!.contains("partial overlaps"), "got: ${e.message}")
+        assertContentEquals(before, file.readBytes(), "a refused z-data write leaves the BIN byte-identical")
+    }
+
+    @Test
+    fun `z-data write partially overlapping another table's z-data at a different size is refused`() {
+        val file = bin()
+        // Mirrors the Motronic MLOFS-over-MLHFM hazard: a 2-byte scalar at 0x90 overlaps KFLDIMX's 32-byte z-data at 0x90.
+        val scalarAlias = TableDefinition("MLOFS", "", null, null, axis("z", 0x90, 0, 16, rows = 1, cols = 1))
+        val defs = listOf(kfldimx, scalarAlias)
+        val before = file.readBytes()
+
+        val e = assertFailsWith<IllegalArgumentException> {
+            BinWriter.write(file, scalarAlias, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(42.0))), knownDefinitions = defs)
+        }
+        assertTrue(e.message!!.contains("'KFLDIMX'") && e.message!!.contains("partial overlaps"), "got: ${e.message}")
+        assertContentEquals(before, file.readBytes(), "a refused z-data write leaves the BIN byte-identical")
+    }
+
+    @Test
+    fun `z-data write to an exact alias with same address and size stays allowed`() {
+        val file = bin()
+        val twin = TableDefinition("KFLDIMX copy", "", kfldimx.xAxis, kfldimx.yAxis, kfldimx.zAxis)
+        val defs = listOf(kfldimx, twin)
+        val maps = parsed(file, defs)
+
+        val edited = Map3d(maps[0].second).also { it.zAxis[0][0] = 77.0 }
+        BinWriter.write(file, kfldimx, edited, knownDefinitions = defs)
+
+        val after = parsed(file, defs)
+        assertTrue(after[0].second.zAxis[0][0] == 77.0)
+        assertTrue(after[1].second.zAxis[0][0] == 77.0)
+    }
+
+    /** The fixture image with the lde axis' third breakpoint (0x42) edited from 30 to 35. */
+    private fun assertFirstRowEditWritten(file: File, defs: List<TableDefinition>) {
+        val before = file.readBytes()
+        val edited = Map3d(parsed(file, defs)[0].second).also { it.zAxis[0][2] = 35.0 }
+
+        BinWriter.write(file, ldeView, edited, knownDefinitions = defs)
+
+        assertContentEquals(before.copyOf().also { it[0x42] = 35 }, file.readBytes())
+    }
+
+    @Test
+    fun `a first-row edit of an NxN view of an axis other tables read is written`() {
+        assertFirstRowEditWritten(bin(), listOf(ldeView, q2, kfldimx))
+    }
+
+    @Test
+    fun `a first-row edit of one of several identical NxN axis views is written`() {
+        val twins = listOf("y lde", "z lde").map { TableDefinition("Q2 Launch Control $it(hPa)", "", null, null, ldeView.zAxis) }
+        val oneByN = TableDefinition("lde raw", "", null, null, axis("z", 0x40, 0, 8, cols = 6))
+
+        assertFirstRowEditWritten(bin(), listOf(ldeView, q2, kfldimx, oneByN) + twins)
+    }
+
+    private fun assertFirstCellRefused(written: TableDefinition, other: TableDefinition) {
+        val file = bin()
+        val defs = listOf(written, q2, other)
+        val before = file.readBytes()
+        val edited = Map3d(parsed(file, defs)[0].second).also { it.zAxis[0][2] = 35.0 }
+
+        val e = assertFailsWith<IllegalArgumentException> {
+            BinWriter.write(file, written, edited, knownDefinitions = defs)
+        }
+        assertTrue(e.message!!.contains("partial overlaps"), "got: ${e.message}")
+        assertContentEquals(before, file.readBytes(), "a refused write leaves the BIN byte-identical")
+    }
+
+    @Test
+    fun `a table at an axis address that is not a square view of it is still refused`() =
+        assertFirstCellRefused(TableDefinition("2 x 6", "", null, null, axis("z", 0x40, 0, 8, rows = 2, cols = 6)), kfldimx)
+
+    @Test
+    fun `a square table with its own stored axes at another axis address is still refused`() = assertFirstCellRefused(
+        TableDefinition("Map", "", axis("x", 0xE0, 6, 8), axis("y", 0xE8, 6, 8), ldeView.zAxis), kfldimx
+    )
+
+    @Test
+    fun `a view of another size at the written view's address is still refused`() = assertFirstCellRefused(
+        ldeView, TableDefinition("7 x 7", "", null, null, axis("z", 0x40, 0, 8, rows = 7, cols = 7))
+    )
 }
