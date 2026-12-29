@@ -322,7 +322,10 @@ class EcuMapsFromBinTest {
 
         for (platform in listOf(EcuPlatform.ME7, EcuPlatform.MOTRONIC)) {
             val entry = coverage(platform).entries.single { it.name == "I-term unwind on overshoot" }
-            assertEquals(CoverageSource.Defaulted("at least 0.5 × dynamic I"), entry.source, platform.name)
+            assertEquals(
+                CoverageSource.Defaulted("at least 0.5 × dynamic I past 6.0 % of setpoint, at least 50.0 mbar"),
+                entry.source, platform.name
+            )
             assertTrue(SimulatedFigure.BOOST in entry.figures)
         }
         // MED9's one-mode controller has none.
