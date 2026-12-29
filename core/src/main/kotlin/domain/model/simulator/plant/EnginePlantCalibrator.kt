@@ -351,8 +351,7 @@ object EnginePlantCalibrator {
             openThrottlePressureRatio = openThrottlePressureRatio(wotSamples),
             camAngleByRpm = camAngleByRpm,
             camFactorByRpm = byRpm(wotSamples) { it.camFactor },
-            knockFallbackByRpm = if (wotSamples.none { it.knockFallback }) null
-            else byRpm(wotSamples) { if (it.knockFallback) 1.0 else 0.0 }
+            knockFallbackByRpm = knockFallbackShares(wotSamples)
         )
         var sqErr = 0.0
         var n = 0
@@ -377,6 +376,18 @@ object EnginePlantCalibrator {
         val covered = means.indices.filter { means[it].isFinite() }
         if (covered.isEmpty()) return null
         return DoubleArray(RPM_GRID.size) { i -> means[covered.minBy { abs(it - i) }] }
+    }
+
+    /**
+     * The share of the rows nearest each grid speed that show the knock fallback, over the rows that say either way; 0 at a
+     * speed none reaches, so that a neighbour's fallback never stands for it. Null where no row shows the fallback.
+     */
+    private fun knockFallbackShares(samples: List<EngineLogSample>): DoubleArray? {
+        if (samples.none { it.knockFallback == true }) return null
+        val said = samples.filter { it.knockFallback != null }.groupBy { gridIndexOf(RPM_GRID, it.rpm) }
+        return DoubleArray(RPM_GRID.size) { i ->
+            said[i]?.let { rows -> rows.count { it.knockFallback == true }.toDouble() / rows.size } ?: 0.0
+        }
     }
 
     private fun openThrottlePressureRatio(wotSamples: List<EngineLogSample>): Double {

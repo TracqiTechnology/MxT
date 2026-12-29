@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import data.model.EcuPlatform
+import domain.model.simulator.plant.Stock551m
 import org.junit.jupiter.api.Tag
 import support.TestCarFixture
 import support.runReplayUiTest
@@ -26,6 +28,7 @@ import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
@@ -48,18 +51,27 @@ class SimulatorCoverageReplayTest : ReplayTestBase() {
         return File(fixture.root, "551m.xdf").apply { writeText(kept, Charsets.ISO_8859_1) }
     }
 
+    /** The stock BIN with every KFDLULS cell at raw 1, so all but the smallest overshoot is over the cut. */
+    private fun cutAtSmallestOvershoot(fixture: TestCarFixture): File {
+        val z = Stock551m.definitions.first { it.tableName == "KFDLULS" }.zAxis
+        val bytes = bin.readBytes()
+        bytes.fill(1, z.address, z.address + z.rowCount * z.columnCount * z.sizeBits / 8)
+        return File(fixture.root, "551m.bin").apply { writeBytes(bytes) }
+    }
+
     private fun openSimulate(
         window: Size = Size(1800f, 2200f),
         dark: Boolean = true,
         csvOnly: Boolean = false,
         without: Set<String> = emptySet(),
+        noCutMargin: Boolean = false,
         test: SkikoComposeUiTest.() -> Unit
     ) {
         val fixture = TestCarFixture()
         ReplayHarness.setActiveFixture(fixture)
         val opened = fixture.openCar(
             family = EcuPlatform.ME7,
-            bin = bin.copyTo(File(fixture.root, "551m.bin")),
+            bin = if (noCutMargin) cutAtSmallestOvershoot(fixture) else bin.copyTo(File(fixture.root, "551m.bin")),
             xdf = if (csvOnly) null else definition(fixture, without),
             winOlsCsv = if (csvOnly) csv.copyTo(File(fixture.root, "551m.csv")) else null,
             carName = "coverage"
@@ -140,6 +152,31 @@ class SimulatorCoverageReplayTest : ReplayTestBase() {
         }
         openSimulate(without = setOf("TVUB")) {
             assertTrue(shows("sim-default-mark-FUEL_TRIM"), "fuel trim not marked without TVUB")
+        }
+    }
+
+    private fun SkikoComposeUiTest.inPullPlate(tag: String) =
+        onAllNodes(hasTestTag(tag) and hasAnyAncestor(hasTestTag("sim-pull")), useUnmergedTree = true).fetchSemanticsNodes()
+
+    @Test
+    fun `the pull chart carries the default mark of its boost`() {
+        for (width in listOf(1100f, 2000f)) openSimulate(window = Size(width, 1600f), dark = false) {
+            val mark = assertNotNull(inPullPlate("sim-default-mark-BOOST").singleOrNull(), "$width: no mark on the pull chart")
+            val plate = onNodeWithTag("sim-pull").fetchSemanticsNode().boundsInRoot
+            val at = mark.boundsInRoot
+            assertTrue(at.width > 0f && at.height > 0f && at.left >= plate.left && at.right <= plate.right, "$width: $at in $plate")
+        }
+    }
+
+    @Test
+    fun `a run past KFDLULS shows on the pull chart that the cut acts and where it starts`() {
+        openSimulate {
+            assertTrue(inPullPlate("sim-overboost-cut").isEmpty(), "the stock cut is shown as acting")
+        }
+        openSimulate(noCutMargin = true) {
+            val shown = textsOf("sim-overboost-cut").joinToString("|")
+            assertTrue(Regex("Overboost cut from \\d{4} rpm.*").matches(shown), shown)
+            assertEquals(1, inPullPlate("sim-overboost-cut").size)
         }
     }
 

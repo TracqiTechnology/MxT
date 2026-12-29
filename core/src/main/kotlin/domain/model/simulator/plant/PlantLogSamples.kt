@@ -64,7 +64,7 @@ data class EngineLogSample(
     val flapFactor: Double = Double.NaN,       // MED17 flb_w: 0 = charge-motion flap open, 1 = closed
     val valveLiftState: Int = -1,              // MED17 Ign_bVlvLExNxtIAs: 0 = first lift, else the special one
     val camAngleDeg: Double = Double.NaN,      // ME7 wnwsrm_w / wnwi_w (°KW), what KFURL and KFPRG are read at
-    val knockFallback: Boolean = false         // ME7 B_kfzk: LDRXNZK and KFTARXZK are in force
+    val knockFallback: Boolean? = null         // ME7 B_kfzk: LDRXNZK and KFTARXZK are in force; null where not logged
 ) {
     val relativeBoostMbar: Double
         get() = if (actualMapMbar.isFinite() && baroMbar.isFinite()) actualMapMbar - baroMbar else Double.NaN
@@ -111,12 +111,14 @@ object PlantLogLoader {
      * Unreadable or unrelated files are skipped cleanly.
      *
      * An ME7 log has no lambda of its own at full throttle: it takes the one of [widebands] recorded with it.
+     * [camAngleColumn] is the intake cam angle column Setup → Log Headers names; wnwsrm_w and wnwi_w are read too.
      */
     fun loadFiles(
         files: List<File>,
         platform: EcuPlatform,
         hack5120Fallback: Boolean = false,
-        widebands: List<WidebandLog> = emptyList()
+        widebands: List<WidebandLog> = emptyList(),
+        camAngleColumn: String? = null
     ): List<EngineLogSample> {
         val all = mutableListOf<EngineLogSample>()
         for (file in files) {
@@ -128,7 +130,7 @@ object PlantLogLoader {
             } else if (kind == LogKind.DS1_CSV || useDs1StyleParser) {
                 all += parseDs1Csv(file)
             } else {
-                all += WidebandPairing.withLambda(parseMe7Csv(file, hack5120Fallback), Me7LogParser.startClock(file), widebands)
+                all += WidebandPairing.withLambda(parseMe7Csv(file, hack5120Fallback, camAngleColumn), Me7LogParser.startClock(file), widebands)
             }
         }
         return all
@@ -202,7 +204,8 @@ object PlantLogLoader {
 
     // ── ME7Logger CSV ────────────────────────────────────────────────────
 
-    private fun parseMe7Csv(file: File, hack5120Fallback: Boolean = false): List<EngineLogSample> {
+    private fun parseMe7Csv(file: File, hack5120Fallback: Boolean, camAngleColumn: String?): List<EngineLogSample> {
+        val camColumns = listOfNotNull(camAngleColumn?.trim()?.lowercase(Locale.ROOT), "wnwsrm_w", "wnwi_w").toTypedArray()
         val result = mutableListOf<EngineLogSample>()
         try {
             val delimiter = detectCsvDelimiter(file)
@@ -333,8 +336,8 @@ object PlantLogLoader {
                         batteryVolts = vBat,
                         egtC = egt,
                         camFactor = rec.firstDouble(cm, delimiter, "fnwue", "fnwue_w"),
-                        camAngleDeg = rec.firstDouble(cm, delimiter, "wnwsrm_w", "wnwi_w"),
-                        knockFallback = rec.firstDouble(cm, delimiter, "b_kfzk") >= 0.5,
+                        camAngleDeg = rec.firstDouble(cm, delimiter, *camColumns),
+                        knockFallback = rec.firstDouble(cm, delimiter, "b_kfzk").takeIf { it.isFinite() }?.let { it >= 0.5 },
                         manifoldMbar = if (cm.containsKey("pvdks_w")) rec.firstDouble(cm, delimiter, "ps_w") * pScale else Double.NaN
                     )
                 }

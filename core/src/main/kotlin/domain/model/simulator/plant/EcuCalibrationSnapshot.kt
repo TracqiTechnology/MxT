@@ -1111,6 +1111,11 @@ data class EcuCalibrationSnapshot(
             sourcedScalar(SimulatorInput.LDRQ0S, ldrq0s)
             sourcedScalar(SimulatorInput.TABGBTS, tabgbts)
             sourcedScalar(SimulatorInput.KRKTE, krktePfi ?: krkte ?: krkteGdi)
+            sourcedScalar(SimulatorInput.KRKTE_PFI, krktePfi)
+            sourcedScalar(SimulatorInput.KRKTE_GDI, krkteGdi)
+            if (SimulatorInput.KRKTE !in sources) {
+                (sources[SimulatorInput.KRKTE_PFI] ?: sources[SimulatorInput.KRKTE_GDI])?.let { sources[SimulatorInput.KRKTE] = it }
+            }
             sourced(SimulatorInput.UMDYLDR, umdyldrPair)
             sourced(SimulatorInput.KFLDIOPU, kfldiopuPair)
             sourced(SimulatorInput.LDDIMXN, lddimxnPair)

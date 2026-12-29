@@ -230,10 +230,10 @@ open class Me7StyleSimulatorAdapter(
         } else {
             q1DynPer100 * SimulatorDefaults.STATIONARY_SHARE
         }
-        // Bosch FR LDEIAU overboost pullback: once prevLde <= 0 and overshoot exceeds -dynamicThreshold,
-        // unwind lditv using dynamic Q1 instead of staying pinned on gentle stationary LDRQ1ST.
+        // Past the switching threshold on overshoot the I-term is unwound by at least a share of the dynamic gain. The
+        // function description has no such floor (me7-raw.txt:144361-144363): the coverage list shows it as a default.
         val effectiveStatI = if (pidMode == PidSimulator.PidMode.QUASI_STATIONARY && lde < -dynamicThreshold && prevLde <= 0.0) {
-            max(ldrq1st, q1DynPer100 * 0.5)
+            max(ldrq1st, q1DynPer100 * SimulatorDefaults.OVERSHOOT_I_SHARE)
         } else ldrq1st
 
         // P = (LDRQ0 - KFLDRQ2) * lde and D = KFLDRQ2 * (change of lde), with no bound between the two gains
@@ -259,7 +259,7 @@ open class Me7StyleSimulatorAdapter(
                 LDRXN, KFTARX, KFMIRL, KFMIOP, LDRXNZK, KFTARXZK,
                 KFLDHBN, KFURL, KFPRG, KFPBRK, KFFWTBR, FWFTBRTA, KFVPDKSD, CAM_ANGLE,
                 KFLDRL, KFLDIMX, LDIATA, KFLDIOPU, LDDIMXN, LDDIMNN, TVLDMX, LIMIT_ADAPTATION,
-                UMDYLDR, KFLDRQ0, KFLDRQ1, KFLDRQ2, LDRQ0S, LDRQ1ST, KFDLULS, TULV1,
+                UMDYLDR, KFLDRQ0, KFLDRQ1, KFLDRQ2, LDRQ0S, LDRQ1ST, OVERSHOOT_I_FLOOR, KFDLULS, TULV1,
                 MLHFM, KRKTE, TVUB, FKKVS, KFKHFM, LAMFA, KFLBTS, TABGBTS, EXHAUST_TEMPERATURE,
                 KFZW, KFZW2, KFZWOP, KFZWOP2, KFZWWLNM, KFZWWLRL, FZWWLRLN, CAM_FACTOR,
                 TORQUE_INTERVENTIONS, LATE_LIMIT, EGR_LAMBDA_TIMING, BANK2_OFFSET, CONTINUOUS_CAM

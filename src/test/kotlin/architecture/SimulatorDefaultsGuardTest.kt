@@ -12,6 +12,8 @@ import kotlin.test.assertTrue
 class SimulatorDefaultsGuardTest {
 
     private val bareDefault = Regex("""(\?:|\bdefault\s*=)\s*-?\d""")
+    /** A share of another value standing in for one, as `q1 * 0.5` does. */
+    private val bareShare = Regex("""\*\s*0\.\d|\b0\.\d+\s*\*""")
 
     private fun linesOf(path: String, from: String? = null, to: String? = null): List<String> {
         val text = File(path).readText().replace("\r\n", "\n")
@@ -21,21 +23,39 @@ class SimulatorDefaultsGuardTest {
         return text.substring(start, end).lines().map { it.substringBefore("//") }
     }
 
-    @Test
-    fun `no unnamed default where the simulated ECU reads its inputs`() {
-        val scanned = mapOf(
-            "Me7StyleSimulatorAdapter" to linesOf("core/src/main/kotlin/ecu/shared/Me7StyleSimulatorAdapter.kt"),
+    private val controllers by lazy {
+        mapOf(
+            "Me7StyleSimulatorAdapter" to linesOf(
+                "core/src/main/kotlin/ecu/shared/Me7StyleSimulatorAdapter.kt",
+                from = "override fun computeClosedLoopPidStep", to = "companion object"
+            ),
             "Med9Module" to linesOf("ecu-med9/src/main/kotlin/ecu/med9/Med9Module.kt"),
             "Med17 boost controller" to linesOf(
                 "ecu-med17/src/main/kotlin/ecu/med17/Med17SimulatorAdapter.kt",
                 from = "fun computeClosedLoopPidStep", to = "override fun"
             ),
-            "simulator boost controller" to linesOf(
+            "simulator boost threshold" to linesOf(
                 "core/src/main/kotlin/domain/model/simulator/plant/ClosedLoopEngineSimulator.kt",
                 from = "val dynamicThreshold =", to = "val maxWgdcPct"
+            ),
+            "simulator I-term limit" to linesOf(
+                "core/src/main/kotlin/domain/model/simulator/plant/ClosedLoopEngineSimulator.kt",
+                from = "// The I-term may go", to = "// ── Link 4"
             )
         )
-        val found = scanned.flatMap { (name, lines) -> lines.filter { bareDefault.containsMatchIn(it) }.map { "$name: ${it.trim()}" } }
-        assertEquals(emptyList(), found)
+    }
+
+    private fun matching(pattern: Regex, scanned: Map<String, List<String>>) =
+        scanned.flatMap { (name, lines) -> lines.filter { pattern.containsMatchIn(it) }.map { "$name: ${it.trim()}" } }
+
+    @Test
+    fun `no unnamed default where the simulated ECU reads its inputs`() {
+        val adapter = "Me7StyleSimulatorAdapter file" to linesOf("core/src/main/kotlin/ecu/shared/Me7StyleSimulatorAdapter.kt")
+        assertEquals(emptyList(), matching(bareDefault, controllers + adapter))
+    }
+
+    @Test
+    fun `no unnamed share of a gain or limit in a boost controller`() {
+        assertEquals(emptyList(), matching(bareShare, controllers))
     }
 }

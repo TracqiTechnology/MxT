@@ -1,13 +1,22 @@
 package domain.model.simulator.plant
 
+import data.adapter.PlantSimulationGateway
 import data.model.EcuPlatform
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.simulator.PidSimulator
 import domain.model.simulator.coverage.CoverageSource
 import domain.model.simulator.coverage.IgnitionRequest
+import domain.model.simulator.coverage.LoggedInputs
+import domain.model.simulator.coverage.SimulatedFigure
 import domain.model.simulator.coverage.SimulatedEcu
+import domain.port.SimulationLogRef
+import domain.port.SimulationRunRequest
 import ecu.registry.EcuModules
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -203,6 +212,154 @@ class EcuMapsFromBinTest {
         val entry = ClosedLoopEngineSimulator.compareBins(plant, calibration, calibration).baseCoverage
             .entries.single { it.name == "LDRXNZK" }
         assertEquals("read, not applied", (entry.source as CoverageSource.FromBin).note)
+    }
+
+    /** A log at full throttle: [rows] of (rpm, B_kfzk), or of rpm alone where the log has no such column. */
+    private fun log(dir: File, name: String, rows: List<Pair<Double, Int?>>): File {
+        val bit = rows.first().second != null
+        return File(dir, name).apply {
+            writeText(
+                "TimeStamp,nmot,wdkba,pus_w,pvdks_w,rlsol_w,rl_w" + (if (bit) ",B_kfzk" else "") + "\n" +
+                    rows.mapIndexed { i, (rpm, on) -> "${i * 0.05},$rpm,100,1013,1800,150,150" + (on?.let { ",$it" } ?: "") }
+                        .joinToString("\n") + "\n"
+            )
+        }
+    }
+
+    private fun requestAfter(files: List<File>): (Double) -> Double {
+        val calibration = stock.copy(ldrxn = curve(150.0), ldrxnzk = curve(120.0), kftarx = null, kftarxzk = null)
+        val fitted = EnginePlantCalibrator.calibrate(PlantLogLoader.loadFiles(files, EcuPlatform.ME7), calibration)
+        return { rpm -> me7.simulator.computeTargetLoadCeiling(rpm, 25.0, calibration, calibration, fitted, pull).uncappedTarget }
+    }
+
+    @Test
+    fun `a speed logged with the knock fallback off keeps LDRXN, and so does a speed no log reaches`(@TempDir dir: File) {
+        val rows = listOf(3750.0 to 1, 4000.0 to 0, 4250.0 to 1).flatMap { (rpm, on) -> List(5) { rpm to on } }
+        val request = requestAfter(listOf(log(dir, "fallback.csv", rows)))
+
+        assertEquals(120.0, request(3750.0), 1e-9)
+        assertEquals(150.0, request(4000.0), 1e-9)
+        assertEquals(120.0, request(4250.0), 1e-9)
+        assertEquals(150.0, request(3000.0), 1e-9)
+        assertEquals(150.0, request(5000.0), 1e-9)
+    }
+
+    @Test
+    fun `a log without B_kfzk says nothing about the knock fallback`(@TempDir dir: File) {
+        val request = requestAfter(
+            listOf(log(dir, "bit.csv", List(5) { 3000.0 to 1 }), log(dir, "no-bit.csv", List(20) { 3000.0 to null }))
+        )
+
+        assertEquals(120.0, request(3000.0), 1e-9)
+    }
+
+    // ── Cam angle column ────────────────────────────────────────
+
+    @Test
+    fun `the simulation reads the cam angle from the column Setup names`(@TempDir dir: File) {
+        val csv = File(dir, "cam.csv").apply {
+            writeText(
+                "TimeStamp,nmot,wdkba,pus_w,pvdks_w,rlsol_w,rl_w,cam_kw\n" +
+                    (0 until 100).joinToString("\n") { "${it * 0.05},${2000 + it * 40},100,1013,1800,150,150,22" } + "\n"
+            )
+        }
+        val kfurl = Map3d(arrayOf(0.0, 22.0), rpms, Array(rpms.size) { arrayOf(0.100, 0.120) })
+        val tables = listOf(table("KFURL", kfurl))
+
+        val gateway = PlantSimulationGateway()
+        val named = gateway.runComparison(request(tables, csv), "cam_kw")
+        assertEquals(22.0, assertNotNull(named.plant.airflow.camAngleAt(4000.0), "no cam angle read"), 1e-9)
+        assertTrue(named.candidateCoverage.entries.none { it.name == "cam angle (log)" })
+        // The same gateway reads the logs again under another name.
+        assertNull(gateway.runComparison(request(tables, csv), "wnwsrm_w").plant.airflow.camAngleAt(4000.0))
+    }
+
+    private fun table(name: String, map: Map3d, address: Int = 0x1000): Pair<TableDefinition, Map3d> =
+        TableDefinition(
+            name, name,
+            AxisDefinition("x", 0, 0, map.xAxis.size, 16, 1, map.xAxis.size, "", "X", "X", emptyList()),
+            AxisDefinition("y", 0, 0, map.yAxis.size, 16, map.yAxis.size, 1, "", "X", "X", emptyList()),
+            AxisDefinition("z", 0, address, map.xAxis.size * map.yAxis.size, 16, map.yAxis.size, map.xAxis.size, "", "X", "X", emptyList())
+        ) to map
+
+    private fun request(tables: List<Pair<TableDefinition, Map3d>>, log: File) = SimulationRunRequest(
+        platform = EcuPlatform.ME7, hack5120 = false, hasOpenCar = false, openCarProfileName = null, allProfiles = emptyList(),
+        primaryDisplacementLiters = 2.7, primaryNumCylinders = 6, activeBinFile = null, activeTables = tables,
+        activeDefinitions = emptyList(), baseChoice = null, candidateChoice = null, baseRevisionNumber = null,
+        effectiveLogs = listOf(SimulationLogRef("log", "sha", 0, log)), useCarHistory = false, sameEcuLogsByRevision = emptyMap(),
+        baroOverrideMbar = null, iatOverrideC = null, injectorFlowRatio = 1.0, targetLoadOverridePct = null, gear = 0,
+        ds1MapSwitchLabel = "Gasoline 0"
+    )
+
+    // ── What stands in ──────────────────────────────────────────
+
+    @Test
+    fun `with no KFLDIMX the list gives the ceiling the I-term really stops at`() {
+        val calibration = limited(45.0, lddimxn = null, lddimnn = null).copy(kfldimx = null, kfldiopu = null)
+        val result = ClosedLoopEngineSimulator.compareBins(plant, calibration, calibration, pull.copy(targetLoadOverridePct = 300.0))
+
+        assertEquals(45.0, result.candidateResult.steps.maxOf { it.kfldimxLimitPct }, 1e-9)
+        val entry = result.candidateCoverage.entries.single { it.name == "KFLDIMX" }
+        assertEquals("45.0 % (TVLDMX)", (entry.source as CoverageSource.Defaulted).value)
+    }
+
+    @Test
+    fun `the floor under the I-term on overshoot is in the list, and marks the boost figures`() {
+        fun coverage(platform: EcuPlatform) =
+            (EcuModules.forPlatform(platform).simulator as SimulatedEcu).coverage(stock, LoggedInputs())
+
+        for (platform in listOf(EcuPlatform.ME7, EcuPlatform.MOTRONIC)) {
+            val entry = coverage(platform).entries.single { it.name == "I-term unwind on overshoot" }
+            assertEquals(CoverageSource.Defaulted("at least 0.5 × dynamic I"), entry.source, platform.name)
+            assertTrue(SimulatedFigure.BOOST in entry.figures)
+        }
+        // MED9's one-mode controller has none.
+        assertTrue(coverage(EcuPlatform.MED9).entries.none { it.name == "I-term unwind on overshoot" })
+    }
+
+    // ── Dual injection ──────────────────────────────────────────
+
+    @Test
+    fun `a dual-injection BIN lists both injector constants with their definitions`() {
+        fun scalar(name: String, value: Double, address: Int) =
+            table(name, Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(value))), address)
+        val both = EcuCalibrationSnapshot.fromMapList(
+            listOf(scalar("KRKATEPFI", 0.11, 0x2000), scalar("KRKATE", 0.07, 0x3000)), EcuPlatform.MED17, label = "dual"
+        )
+        val entries = (EcuModules.forPlatform(EcuPlatform.MED17).simulator as SimulatedEcu)
+            .coverage(both, LoggedInputs()).entries.filter { it.name.startsWith("KRKTE") }
+
+        assertEquals(
+            listOf("KRKTE_PFI" to CoverageSource.FromBin("KRKATEPFI", 0x2000), "KRKTE_GDI" to CoverageSource.FromBin("KRKATE", 0x3000)),
+            entries.map { it.name to it.source }
+        )
+    }
+
+    // ── MED9 ────────────────────────────────────────────────────
+
+    @Test
+    fun `MED9 takes its I-term limits from the BIN`() {
+        val med9 = EcuModules.forPlatform(EcuPlatform.MED9)
+        fun scalar(name: String, value: Double) = table(name, Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(value))))
+        val snapshot = EcuCalibrationSnapshot.fromMapList(
+            listOf(
+                table("KFLDIMX", flat(arrayOf(0.0, 4000.0), 40.0)), table("KFLDIOPU", flat(arrayOf(500.0, 1100.0), 5.0)),
+                table("LDDIMXN", curve(3.0)), table("LDDIMNN", curve(10.0)), scalar("TVLDMX", 45.0), scalar("UMDYLDR", 200.0)
+            ),
+            EcuPlatform.MED9, label = "MED9 limits"
+        )
+        val result = ClosedLoopEngineSimulator.compareBins(plant, snapshot, snapshot, pull.copy(targetLoadOverridePct = 300.0))
+
+        // 40 + 5 + 3, under a ceiling of 45.
+        assertEquals(45.0, result.candidateResult.steps.maxOf { it.kfldimxLimitPct }, 1e-9)
+        assertTrue(result.candidateResult.steps.all { it.wgdcPct <= 45.0 })
+        val sources = result.candidateCoverage.entries.associate { it.name to it.source }
+        for (name in listOf("KFLDIOPU", "LDDIMXN", "LDDIMNN", "TVLDMX")) assertTrue(sources[name] is CoverageSource.FromBin, "$name ${sources[name]}")
+        // The MED9 controller simulated has one mode: there is no threshold or stationary gain to take.
+        assertEquals(med9.platform, snapshot.platform)
+        for (name in listOf("UMDYLDR", "LDRQ0S", "LDRQ1ST")) {
+            assertEquals(CoverageSource.NotModelled("one-mode controller"), sources[name], name)
+        }
     }
 
     // ── Ignition ────────────────────────────────────────────────

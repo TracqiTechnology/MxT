@@ -72,6 +72,13 @@ data class TurboPlantModel(
         baroMbar + dynamics.next(absMbar - baroMbar, rpm, wgdcPct, baroMbar, iatC, dtSec, flowShare)
 }
 
+/** The speed of the evenly spaced [grid] nearest [rpm], or null more than half a step past its ends. */
+internal fun gridIndexOf(grid: DoubleArray, rpm: Double): Int? {
+    val nearest = grid.indices.minByOrNull { abs(grid[it] - rpm) } ?: return null
+    val halfStep = if (grid.size > 1) (grid[1] - grid[0]) / 2.0 else 0.0
+    return nearest.takeIf { abs(grid[it] - rpm) <= halfStep }
+}
+
 /**
  * Identified physical engine volumetric efficiency and MAF airflow plant.
  */
@@ -93,7 +100,7 @@ data class AirflowPlantModel(
     /** What the logs show at full throttle by rpm: null where no row carries it. */
     val camAngleByRpm: DoubleArray? = null,
     val camFactorByRpm: DoubleArray? = null,
-    /** Share of the rows under the knock fallback; null where no row is. */
+    /** Share of the rows near each grid speed under the knock fallback; null where no row is. */
     val knockFallbackByRpm: DoubleArray? = null
 ) {
     /** The intake cam angle (°KW) the logs show at [rpm], or null. */
@@ -103,7 +110,11 @@ data class AirflowPlantModel(
     fun camFactorAt(rpm: Double): Double? = camFactorByRpm?.let { interpolateGrid(rpmGrid, it, rpm) }
 
     /** True where the logs show the knock fallback at [rpm]. */
-    fun knockFallbackAt(rpm: Double): Boolean = knockFallbackByRpm?.let { interpolateGrid(rpmGrid, it, rpm) >= 0.5 } == true
+    fun knockFallbackAt(rpm: Double): Boolean {
+        val shares = knockFallbackByRpm ?: return false
+        // The speed's own share, not one interpolated from a neighbour's: the bit is on or off.
+        return gridIndexOf(rpmGrid, rpm)?.let { shares[it] >= 0.5 } == true
+    }
 
     /**
      * The pressure before the throttle at which the engine would draw what it draws now: [absPressureMbar], until that

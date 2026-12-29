@@ -27,6 +27,9 @@ import ecu.shared.StaticVeOptimizerPipeline
  * Complete plug-in ECU module for Bosch MED9.x.
  */
 object Med9Module : EcuModule {
+    /** What only a controller with a dynamic and a quasi-stationary mode takes. */
+    private val ONE_MODE = setOf(SimulatorInput.UMDYLDR, SimulatorInput.LDRQ0S, SimulatorInput.LDRQ1ST)
+
     override val platform: EcuPlatform = EcuPlatform.MED9
     override val physics: EcuPhysicsModel = Med9PhysicsModel
     override val writeTargetPolicy: MapWriteTargetPolicy = NativeSingleTablePolicy
@@ -53,7 +56,21 @@ object Med9Module : EcuModule {
         // LDRPID's sample time, from the private MED9 A2L (D915A_N43J050.A2L), #473.
         boostControllerCycleMs = 50.0
     ) {
-        override fun defaultTextOf(input: SimulatorInput): String? = when (input) {
+        /** The one-mode controller has no floor under its I-term on overshoot. */
+        override fun inputs(): List<SimulatorInput> = super.inputs() - SimulatorInput.OVERSHOOT_I_FLOOR
+
+        /**
+         * The I-term limits and the duty ceiling are read as on ME7: the MED9 A2L gives them the same roles. The
+         * controller simulated has one mode, so there is no threshold or quasi-stationary gain to read.
+         */
+        override fun unread(): Set<SimulatorInput> =
+            super.unread() - setOf(SimulatorInput.KFLDIOPU, SimulatorInput.LDDIMXN, SimulatorInput.LDDIMNN, SimulatorInput.TVLDMX) +
+                ONE_MODE
+
+        override fun absentNoteOf(input: SimulatorInput): String? =
+            if (input in ONE_MODE) "one-mode controller" else super.absentNoteOf(input)
+
+        override fun defaultTextOf(input: SimulatorInput): String? = if (input in ONE_MODE) null else when (input) {
             SimulatorInput.KFLDRQ0 -> "${SimulatorDefaults.MED9_Q0} %/100 hPa"
             SimulatorInput.KFLDRQ1 -> "${SimulatorDefaults.MED9_Q1} %/100 hPa"
             SimulatorInput.KFLDRQ2 -> "${SimulatorDefaults.MED9_Q2} %/100 hPa"

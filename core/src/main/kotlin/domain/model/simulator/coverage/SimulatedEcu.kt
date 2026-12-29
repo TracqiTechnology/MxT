@@ -42,16 +42,29 @@ interface SimulatedEcu {
     /** What stands in for [input] on this family when the BIN has none. */
     fun defaultTextOf(input: SimulatorInput): String? = input.defaultText
 
+    /** What it means that this family's simulator leaves out [input], where nothing stands in for it. */
+    fun absentNoteOf(input: SimulatorInput): String? = input.absentNote
+
     /** The ECU's ignition path at [request]. */
     fun ignition(request: IgnitionRequest): IgnitionAngles
 
     /** Each of [inputs] as read from the BIN, defaulted or not modelled. A logged signal is listed only when the logs lack it. */
     fun coverage(snapshot: EcuCalibrationSnapshot, logs: LoggedInputs): SimulatorCoverage =
-        SimulatorCoverage(inputs().mapNotNull { entryOf(it, snapshot, logs) })
+        SimulatorCoverage(inputs().flatMap { entriesOf(it, snapshot, logs) })
+
+    private fun entriesOf(input: SimulatorInput, snapshot: EcuCalibrationSnapshot, logs: LoggedInputs): List<CoverageEntry> {
+        // With a port and a direct constant the fuel model weighs each on its own, so each is listed.
+        if (input == SimulatorInput.KRKTE && snapshot.krktePfi != null && snapshot.krkteGdi != null) {
+            return listOf(SimulatorInput.KRKTE_PFI, SimulatorInput.KRKTE_GDI).map { side ->
+                CoverageEntry(nameOf(side), snapshot.sources[side] ?: CoverageSource.FromBin(nameOf(side), null), side.figures)
+            }
+        }
+        return listOfNotNull(entryOf(input, snapshot, logs))
+    }
 
     private fun entryOf(input: SimulatorInput, snapshot: EcuCalibrationSnapshot, logs: LoggedInputs): CoverageEntry? {
         fun absent(): CoverageSource = defaultTextOf(input)?.let { CoverageSource.Defaulted(it) }
-            ?: CoverageSource.NotModelled(input.absentNote)
+            ?: CoverageSource.NotModelled(absentNoteOf(input))
 
         fun read(): CoverageSource.FromBin = snapshot.sources[input] ?: CoverageSource.FromBin(nameOf(input), null)
 
@@ -61,6 +74,9 @@ interface SimulatedEcu {
             SimulatorInput.CAM_FACTOR -> if (logs.camFactor || snapshot.kfzw2 == null) return null else absent()
             SimulatorInput.FUPSRLS -> if (logs.fupsrls) return null else absent()
             SimulatorInput.PBRINTS -> if (logs.pbrints) return null else absent()
+            // With no KFLDIMX the I-term may go up to the duty ceiling, which is TVLDMX where the BIN has one.
+            SimulatorInput.KFLDIMX -> if (input.presentIn(snapshot)) read()
+            else snapshot.tvldmx?.let { CoverageSource.Defaulted("$it % (TVLDMX)") } ?: absent()
             SimulatorInput.LDRXNZK, SimulatorInput.KFTARXZK -> when {
                 !input.presentIn(snapshot) -> absent()
                 logs.knockFallback -> read()

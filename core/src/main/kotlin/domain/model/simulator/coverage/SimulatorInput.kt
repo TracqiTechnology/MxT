@@ -77,12 +77,16 @@ enum class SimulatorInput(
     KFLDRQ2("KFLDRQ2", CONTROL, "${D.ME7_Q2} %/100 hPa", presentIn = { it.kfldrq2 != null }),
     LDRQ0S("LDRQ0S", CONTROL, "${D.STATIONARY_SHARE} × dynamic P", presentIn = { it.kfldrq0 == null && it.ldrq0s != null }),
     LDRQ1ST("LDRQ1ST", CONTROL, "${D.STATIONARY_SHARE} × dynamic I", presentIn = { it.kfldrq1 == null && it.ldrq1st != null }),
+    OVERSHOOT_I_FLOOR("I-term unwind on overshoot", CONTROL, "at least ${D.OVERSHOOT_I_SHARE} × dynamic I"),
     KFDLULS("KFDLULS", setOf(BOOST), absentNote = "no overboost cut shown", presentIn = { it.kfdluls != null }),
     TULV1("TULV1", setOf(BOOST), "${D.TULV1_SEC} s", presentIn = { it.tulv1 != null }),
 
     // Fuel
     MLHFM("MLHFM", FUEL + LOAD, presentIn = { it.mlhfm != null }),
     KRKTE("KRKTE", FUEL, presentIn = { it.krkte != null || it.krktePfi != null || it.krkteGdi != null }),
+    // Listed in KRKTE's place where the BIN holds both.
+    KRKTE_PFI("KRKTE_PFI", FUEL),
+    KRKTE_GDI("KRKTE_GDI", FUEL),
     TVUB("TVUB", FUEL, "${D.TVUB_MS} ms", presentIn = { it.tvub != null }),
     FKKVS("FKKVS", FUEL, presentIn = { it.fkkvs != null }),
     KFKHFM("KFKHFM", FUEL, presentIn = { it.kfkhfm != null }),
