@@ -1,6 +1,7 @@
 package domain.model.simulator.plant
 
 import domain.model.logplotter.VehicleDynoProfile
+import domain.model.simulator.fuel.InjectionReplayError
 import java.util.stream.Stream
 import kotlin.math.abs
 import kotlin.math.min
@@ -24,7 +25,9 @@ data class BacktestReport(
     val loggedPeakBoostMbar: Double,
     val predictedPeakBoostMbar: Double,
     val loggedDurationSec: Double,
-    val predictedDurationSec: Double
+    val predictedDurationSec: Double,
+    /** How far the replay is from the pull's logged injection time and MAF voltage. */
+    val injectionError: InjectionReplayError? = null
 )
 
 /** How far the simulator was off on revisions it had not seen, each predicted from the ones before it. */

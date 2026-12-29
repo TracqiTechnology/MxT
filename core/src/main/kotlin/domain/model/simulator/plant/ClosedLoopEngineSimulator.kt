@@ -16,6 +16,7 @@ import domain.model.simulator.coverage.SimulatedEcu
 import domain.model.simulator.coverage.SimulatorCoverage
 import domain.model.simulator.coverage.SimulatorDefaults
 import domain.model.simulator.coverage.SimulatorInput
+import domain.model.simulator.fuel.InjectionReplayError
 import domain.model.simulator.fuel.Injection
 import domain.model.simulator.fuel.MafSensor
 import domain.model.simulator.fuel.PortInjection
@@ -137,7 +138,9 @@ data class PullSimulationResult(
     val conditions: SimulationConditions,
     val steps: List<SimulatedStep>,
     val metrics: PullMetrics,
-    val knockAudit: List<KnockRiskAssessment> = emptyList()
+    val knockAudit: List<KnockRiskAssessment> = emptyList(),
+    /** How far a replay of a logged pull is from its logged injection time and MAF voltage; null for a what-if run. */
+    val injectionError: InjectionReplayError? = null
 ) {
     /**
      * Exports this simulated pull in [Me7LogFileContract.Header] format so it can be fed directly
