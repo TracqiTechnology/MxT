@@ -168,28 +168,6 @@ object ClosedOpenLoopW8 {
     // ── MED9 ──────────────────────────────────────────────────────────────
 
     const val MED9_PROFILE = "/profiles/MED9_Golf_GTI_2_0_TFSI.mxtprofile.json"
-    const val MED9_OPEN_LOOP_LOG = "example/med9/logs/open_loop_log.csv"
-    const val MSHFMTPH = "MAF Mass Flow vs Period (MSHFMTPH)"
-
-    /**
-     * MED9 has no MLHFM: D915A_N43J050.A2L declares MSHFMTPH, "Massenstrom aus HFM in Abhängigkeit von
-     * Periodendauer", and no MLHFM (me7-internal med9/med9-gap-analysis.md).
-     */
-    const val MED9_REASON = "MLHFM correction is not available on MED9. This ECU linearises its air mass meter " +
-        "with MSHFMTPH, a mass flow curve over the sensor's signal period, not an MLHFM curve over voltage, " +
-        "so MxT cannot calculate or write a correction here."
-
-    /**
-     * 1K090711S.xdf: MSHFMTPH z at 0x1C4E2C, 256 x 16 bit signed big endian, kg/h = 0.1 x word.
-     * `xxd example/med9/MED9_STOCK.bin`: 0x1C4E54 `0d b4`, 0x1C4EAC `00 a6`, 0x1C502A `00 19`.
-     */
-    class Mshfm(val index: Int, val at: Int, val high: Int, val low: Int, val kgh: Double)
-
-    val MSHFMTPH_CHECKED = listOf(
-        Mshfm(20, 0x1C4E54, 0x0d, 0xb4, 350.8),
-        Mshfm(64, 0x1C4EAC, 0x00, 0xa6, 16.6),
-        Mshfm(255, 0x1C502A, 0x00, 0x19, 2.5)
-    )
 
     // ── session state ─────────────────────────────────────────────────────
 
@@ -287,17 +265,27 @@ object ClosedOpenLoopW8 {
         return false
     }
 
-    /** Waits for the tab [tag] to become available, opens it and waits for its MLHFM table. */
+    /** Whether the MAF page shows a correction of the logs: its fit is offered on the MLHFM view. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.openMlhfmTab(tag: String) {
-        val enabled = waitFor { onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        assertTrue(enabled, "the MLHFM tab never became available: no correction was calculated")
+    fun ComposeUiTest.hasMafCorrection(): Boolean =
+        onAllNodes(hasTestTag("maf-fit-mlhfm") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+
+    /**
+     * Opens the MAF page's MLHFM view and waits for the correction of [source] ("closed" or "open") loop: its card
+     * then states a percentage and the calculated table is there.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.openMlhfmTab(source: String) {
+        val card = "maf-$source-percent"
         val shown = waitFor {
-            if (exists("mlhfm-calculated-cell-0-0")) return@waitFor true
-            if (onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()) onNodeWithTag(tag).performClick()
-            false
+            if (!exists(card)) {
+                if (exists("maf-tab-0")) onNodeWithTag("maf-tab-0").performClick()
+                return@waitFor false
+            }
+            hasMafCorrection() && tagText(card).endsWith("%") && exists("mlhfm-calculated-cell-0-0")
         }
-        assertTrue(shown, "the MLHFM tab shows no table")
+        assertTrue(shown, "the MLHFM view never showed a $source-loop correction: " +
+            (if (exists(card)) tagText(card) else "no correction card"))
     }
 
     /** The MLHFM table cells of the checked rows, `bin=text`. */

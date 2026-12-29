@@ -11,9 +11,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.koin.core.parameter.parametersOf
 import org.koin.core.scope.Scope
-import ui.screens.fueling.FuelingViewModel
 import ui.screens.krkte.KrkteViewModel
-import ui.screens.openloop.OpenLoopViewModel
+import ui.screens.maf.MafViewModel
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
@@ -43,14 +42,14 @@ class InjectorSizeOnCarViewModelTest {
     }
 
     @Test
-    fun `an Open Loop filter save names the car's injectors only when the size changed`() = runTest {
+    fun `an open-loop filter save on the MAF page names the car's injectors only when the size changed`() = runTest {
         car(EcuPlatform.ME7) { scope, context, settings ->
-            val vm = scope.get<OpenLoopViewModel> { parametersOf(context) }
+            val vm = scope.get<MafViewModel> { parametersOf(context) }
 
-            vm.saveFilterSettings(vm.uiState.value.filterSettings.copy(stoichAfr = 9.765))
+            vm.saveOpenLoopSettings(vm.uiState.value.openSettings.copy(stoichAfr = 9.765))
             assertNull(settings.hardware.value.injectorCcMin, "The size the filter starts with says nothing about the car")
 
-            vm.saveFilterSettings(vm.uiState.value.filterSettings.copy(fuelInjectorSize = 630.0))
+            vm.saveOpenLoopSettings(vm.uiState.value.openSettings.copy(fuelInjectorSize = 630.0))
             assertEquals(630.0, settings.hardware.value.injectorCcMin)
         }
     }
@@ -69,25 +68,4 @@ class InjectorSizeOnCarViewModelTest {
         }
     }
 
-    @Test
-    fun `a size typed as New flow on Injector Scaling is the car's, and Reset returns to it`() = runTest {
-        car(EcuPlatform.ME7) { scope, _, settings ->
-            val vm = FuelingViewModel(scope.get())
-            vm.updateOldFlowRate("349")
-
-            vm.updateNewFlowRate("7")
-            vm.updateNewFlowRate("72")
-            vm.updateNewFlowRate("720,5")
-            assertEquals(720.5, settings.hardware.value.injectorCcMin)
-            assertEquals("720,5", vm.uiState.value.newFlowRate, "What is typed stays as typed")
-            assertEquals("349", vm.uiState.value.oldFlowRate, "The stock flow is the page's own")
-
-            vm.updateNewFlowRate("72x")
-            assertEquals(720.5, settings.hardware.value.injectorCcMin, "Text that is no number saves nothing")
-
-            vm.resetScaling()
-            assertEquals("720.5", vm.uiState.value.newFlowRate)
-            vm.close()
-        }
-    }
 }

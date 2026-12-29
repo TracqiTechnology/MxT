@@ -17,6 +17,9 @@ import data.logger.uds.UdsDidScanResult
 import data.logger.uds.UdsProbeResult
 import data.logs.ImportResult
 import data.logs.StoredLog
+import data.logs.LogFacts
+import data.logs.LogKind
+import data.logs.LogOrigin
 import data.model.EcuPlatform
 import data.parser.afrlog.AfrLogParser
 import data.parser.ecu.EcuFile
@@ -121,7 +124,6 @@ import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
 import org.koin.dsl.onClose
 import ui.screens.torquetiming.TorqueTimingViewModel
-import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
@@ -132,6 +134,7 @@ import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
+import ui.screens.lambdatarget.LambdaTargetViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logger.LoggerConnections
@@ -140,7 +143,7 @@ import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.fueling.MlhfmWrites
-import ui.screens.openloop.OpenLoopViewModel
+import ui.screens.maf.MafViewModel
 import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolSessionState
@@ -1417,7 +1420,7 @@ fun fakeMxTModule(
     settings: FakeCarSettingsRepository = FakeCarSettingsRepository(),
     sharedAxes: FakeSharedAxisWorkspace = FakeSharedAxisWorkspace(),
     workspace: FakeProjectWorkspaceRepository = FakeProjectWorkspaceRepository(),
-    simulator: FakeSimulationGateway = FakeSimulationGateway(),
+    simulator: domain.port.SimulationGateway = FakeSimulationGateway(),
     plotter: FakeLogPlotterRepository = FakeLogPlotterRepository(),
     loggerGateway: FakeLoggerGateway = FakeLoggerGateway(),
     exporter: CalibrationExportGateway = FakeCalibrationExportGateway(),
@@ -1467,10 +1470,7 @@ fun fakeMxTModule(
         // A written MLHFM waits for its reread with the open car, not with the page that wrote it.
         scoped { (_: CarContext) -> MlhfmWrites() }
         factory { (carContext: CarContext) ->
-            ClosedLoopViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
-        }
-        factory { (carContext: CarContext) ->
-            OpenLoopViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
+            MafViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
             FuelTrimViewModel(session = get { parametersOf(carContext) })
@@ -1513,6 +1513,9 @@ fun fakeMxTModule(
         factory { (carContext: CarContext) ->
             FuelingViewModel(session = get { parametersOf(carContext) })
         }
+        scoped { (carContext: CarContext) ->
+            LambdaTargetViewModel(session = get { parametersOf(carContext) })
+        } onClose { it?.close() }
         factory { (carContext: CarContext) ->
             DualInjectionViewModel(session = get { parametersOf(carContext) })
         }
@@ -1568,6 +1571,11 @@ fun fakeMxTModule(
         } onClose { it?.close() }
     }
 }
+
+/** A picked ME7 log of revision [revision], as the tool-logs bar hands it to a page. */
+internal fun pickedLog(file: File, revision: Int = 0, carId: String = "car-1") = StoredLog(
+    carId, revision, file, LogOrigin.IMPORTED, file.name, null, file.name, LogFacts(LogKind.ME7LOGGER_CSV)
+)
 
 internal fun fakeTableDef(
     name: String,

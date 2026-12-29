@@ -19,6 +19,10 @@ class TorqueReference private constructor(
     /** [wanted] is what the new scale asks for, [after] what the BIN and CAN can hold of it. */
     data class Mdnorm(val definition: TableDefinition, val before: Double, val after: Double, val wanted: Double)
 
+    /** Every table definition included in this torque-reference write (scaled maps plus MDNORM if present). */
+    val definitions: List<TableDefinition>
+        get() = inPercent.map { it.first } + listOfNotNull(mdnorm?.definition)
+
     /**
      * [batch], the write of KFMIOP, with all of them in it. KFMDS stands on KFMIOP's axes: a write that moves them has it resampled
      * already, and one that leaves them, or moves them by less than a count, does not have it.

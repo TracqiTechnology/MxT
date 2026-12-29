@@ -51,7 +51,7 @@ internal fun SharedAxisConfirmationText(
         val totalAffected = impacts.flatMap { it.affectedTables }.distinct().size
         Text(
             text = "Warning: this write changes " +
-                impacts.joinToString(" and ") { "the ${it.axisLabel}-axis" } +
+                impacts.map { "the ${it.axisLabel}-axis" }.distinct().joinToString(" and ") +
                 " stored at an address shared by $totalAffected other map(s). " +
                 if (listedMapsResampled) {
                     "Confirming includes the listed maps in the same write, resampled onto the new breakpoints:"

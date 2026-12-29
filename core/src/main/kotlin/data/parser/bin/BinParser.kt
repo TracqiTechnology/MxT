@@ -19,7 +19,7 @@ import java.util.Locale
  * Reactive BIN loading is owned by [data.repository.StoreCalibrationRepository].
  */
 object BinParser {
-    /** Result of [mergeDefinitionsWithReasons]: merged definitions plus CSV maps withheld for missing offsets. */
+    /** Result of [mergeDefinitionsWithReasons]: merged definitions plus CSV maps withheld for a missing offset or axis width. */
     data class MergedDefinitions(
         val tables: List<TableDefinition>,
         val withheld: List<WithheldCsvMap> = emptyList(),
@@ -41,7 +41,8 @@ object BinParser {
 
     /**
      * Merge definitions by priority (XDF > CSV > KP > A2L) and report any CSV maps that stayed
-     * withheld because neither the CSV nor another definition source supplied a temperature offset.
+     * withheld because neither the CSV nor another definition source supplied a temperature offset or the width
+     * of an axis.
      */
     fun mergeDefinitionsWithReasons(
         xdfDefs: List<TableDefinition>,

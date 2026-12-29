@@ -30,6 +30,7 @@ class ClosedLoopFuelingCorrectionManager(
     private var additiveAdaptationCorrected = false
     private var additiveNotSeparatedSamples = 0
     private val binLoadSamples = mutableMapOf<Double, MutableList<Double>>()
+    private val acceptedSamples = mutableListOf<ClosedLoopSample>()
 
     fun correct(me7LogMap: Map<Me7LogFileContract.Header, List<Double>>, nativeMlhfm: Map3d) {
         val mlhfm = MlhfmCurve.toColumn(nativeMlhfm)
@@ -45,6 +46,7 @@ class ClosedLoopFuelingCorrectionManager(
         }
 
         for (voltage in mlhfm.yAxis) binLoadSamples[voltage] = mutableListOf()
+        acceptedSamples.clear()
         calculateCorrections(correctionErrorMap, me7LogMap, mlhfm)
         // When rka_w is not logged, the additive adaptation cannot enter the
         // correction. Bins inside the FR's additive learn range (rl at or below
@@ -63,7 +65,7 @@ class ClosedLoopFuelingCorrectionManager(
             mlhfm, correctedMlhfm, correctedMlhfm, filteredVoltageDt, correctionsAfrMap,
             meanAfrMap, modeAfrMap, correctedAfrMap,
             sampleFilterReports, additiveAdaptationCorrected, uncorrectedBins,
-            additiveNotSeparatedSamples
+            additiveNotSeparatedSamples, acceptedSamples.toList()
         )
     }
 
@@ -159,7 +161,10 @@ class ClosedLoopFuelingCorrectionManager(
                 correctionError[mlhfmVoltageKey]!!.add(afrCorrectionError)
                 filteredVoltageDt[mlhfmVoltageKey]!!.add(me7voltageDt[i])
                 correctionsAfrMap[mlhfmVoltageKey]!!.add(afrCorrectionError)
-                if (engineLoad.size == n) binLoadSamples[mlhfmVoltageKey]!!.add(engineLoad[idx])
+                if (engineLoad.size == n) {
+                    binLoadSamples[mlhfmVoltageKey]!!.add(engineLoad[idx])
+                    acceptedSamples.add(ClosedLoopSample(me7Voltage, rpm[idx], engineLoad[idx], totalFactor))
+                }
             }
         }
 
@@ -271,7 +276,8 @@ class ClosedLoopFuelingCorrectionManager(
     }
 
     companion object {
-        private const val MIN_SAMPLES_THRESHOLD = 5
+        /** A voltage with no more samples than this takes no correction of its own. */
+        internal const val MIN_SAMPLES_THRESHOLD = 5
         private const val LAMBDA_CONTROL_ENABLED = 1.0
 
         /**

@@ -37,7 +37,7 @@ import ui.screens.drivetrain.WheelsGearsViewModel
 import ui.screens.enginespeed.IdleViewModel
 import ui.screens.enginespeed.RevLimitViewModel
 import ui.screens.axisrescaler.AxisRescalerViewModel
-import ui.screens.closedloop.ClosedLoopViewModel
+import ui.screens.maf.MafViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
@@ -48,12 +48,12 @@ import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
+import ui.screens.lambdatarget.LambdaTargetViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
-import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.range.RangeViewModel
@@ -62,6 +62,7 @@ import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
+import ui.screens.displacement.DisplacementViewModel
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
 
@@ -178,12 +179,12 @@ internal inline fun <reified VM : Closeable> rememberCarScopedViewModel(
 }
 
 @Composable
-fun rememberClosedLoopViewModel(): ClosedLoopViewModel =
-    rememberCarScopedViewModel("standalone-cl")
+fun rememberMafViewModel(): MafViewModel =
+    rememberCarScopedViewModel("standalone-maf")
 
 @Composable
-fun rememberOpenLoopViewModel(): OpenLoopViewModel =
-    rememberCarScopedViewModel("standalone-ol")
+fun rememberLambdaTargetViewModel(): LambdaTargetViewModel =
+    rememberCarScopedViewModel("standalone-lambda-target", closeOnDispose = false)
 
 @Composable
 fun rememberFuelTrimViewModel(): FuelTrimViewModel =
@@ -272,6 +273,10 @@ fun rememberVeModelViewModel(): VeModelViewModel =
 @Composable
 fun rememberWdkugdnViewModel(): WdkugdnViewModel =
     rememberCarScopedViewModel("standalone-wdkugdn")
+
+@Composable
+internal fun rememberDisplacementViewModel(): DisplacementViewModel =
+    rememberCarScopedViewModel("standalone-displacement")
 
 @Composable
 fun rememberLdrpidViewModel(): LdrpidViewModel =

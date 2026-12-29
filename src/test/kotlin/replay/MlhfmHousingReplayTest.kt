@@ -47,24 +47,27 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
         waitForIdle()
     }
 
-    private fun SkikoComposeUiTest.closedLoop() = openStep(CalibrationStepId.CLOSED_LOOP)
+    private fun SkikoComposeUiTest.mafPage() = openStep(CalibrationStepId.MAF)
+
+    /** No second curve is offered: the table to write holds the file's own. */
+    private fun SkikoComposeUiTest.assertFileCurveOffered(message: String) {
+        assertEquals(text("mlhfm-original-cell-128-0"), text("mlhfm-calculated-cell-128-0"), message)
+    }
 
     private fun SkikoComposeUiTest.write() {
-        assertTrue(isBandWriteEnabled("cl-write-band"), "Write is off: " + text("cl-write-band"))
-        clickFuelingBandWrite("cl-write-band")
+        assertTrue(isBandWriteEnabled("maf-write-band"), "Write is off: " + text("maf-write-band"))
+        clickFuelingBandWrite("maf-write-band")
         // The first write copies the BIN for the new draft before it asks.
-        waitForTag("cl-write-confirm-yes")
-        onNodeWithTag("cl-write-confirm-yes").performClick()
         waitForIdle()
     }
 
-    /** The file's curve is the car's now: the housings agree, so no curve is offered and there is nothing to write. */
+    /** The file's curve is the car's now: the housings agree, so no other curve is offered and there is nothing to write. */
     private fun SkikoComposeUiTest.awaitWritten() {
         waitUntil("the written curve is saved as the 70 mm one", timeoutMillis = WAIT_MS) {
             exists("maf-housing-area") && text("maf-housing-area") == "×1.000"
         }
-        assertFalse(exists("mlhfm-calculated-cell-128-0"))
-        assertFalse(isBandWriteEnabled("cl-write-band"), "There is nothing left to write")
+        assertFileCurveOffered("The written curve is not scaled again")
+        assertFalse(isBandWriteEnabled("maf-write-band"), "There is nothing left to write")
     }
 
     @Test
@@ -90,10 +93,10 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
             pick("setup-maf-housing", "70 mm")
 
             // The file's housing is not known yet: nothing is scaled, and nothing is offered to write.
-            closedLoop()
+            mafPage()
             waitForTag("maf-housing")
-            assertFalse(exists("mlhfm-calculated-cell-128-0"))
-            assertFalse(isBandWriteEnabled("cl-write-band"))
+            assertFileCurveOffered("Nothing is scaled while the file's housing is not known")
+            assertFalse(isBandWriteEnabled("maf-write-band"))
 
             pick("maf-housing-in-file", "Stock 62 mm")
             awaitCell("calculated", 176.229)
@@ -115,17 +118,17 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
         // Started again, the written curve is known to be the 70 mm one: it is not scaled a second time.
         restart(store)
         app(FakeFileChooser(), paint = true) {
-            closedLoop()
+            mafPage()
             awaitWritten()
-            openStep(CalibrationStepId.OPEN_LOOP)
+            openStep(CalibrationStepId.MAF)
             waitForTag("maf-housing")
             assertEquals("×1.000", text("maf-housing-area"))
-            assertFalse(exists("mlhfm-calculated-cell-128-0"), "Open Loop offers no second scaling either")
+            assertFileCurveOffered("Opening the page again offers no second scaling either")
 
             // Without the draft the file is the stock curve again, and the 70 mm one is offered for it again.
             val car = projectFixture!!.openCar!!
             projectFixture!!.drafts.discard(DraftCar(car.id, projectFixture!!.store.carDir(car.id)))
-            closedLoop()
+            mafPage()
             awaitCell("original", 138.25)
             awaitCell("calculated", 176.229)
         }
@@ -139,7 +142,7 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
     }
 
     @Test
-    fun `while a written MLHFM is read back both loops say so and write nothing, whatever the housing is set to`() {
+    fun `while a written MLHFM is read back the MAF page says so and writes nothing, whatever the housing is set to`() {
         val gate = WorkGate()
         fixtureDispatchers = GatedDispatchers(gate)
         val store = tempDir("mxt-store")
@@ -163,35 +166,33 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
                 openSection("Setup")
                 waitForTag("setup-maf-housing")
                 pick("setup-maf-housing", "70 mm")
-                closedLoop()
+                mafPage()
                 waitForTag("maf-housing")
                 pick("maf-housing-in-file", "Stock 62 mm")
                 awaitCell("calculated", 176.229)
 
-                assertTrue(isBandWriteEnabled("cl-write-band"))
-                clickFuelingBandWrite("cl-write-band")
-                waitForTag("cl-write-confirm-yes")
+                assertTrue(isBandWriteEnabled("maf-write-band"))
                 gate.holdOnly {
-                    onNodeWithTag("cl-write-confirm-yes").performClick()
+                    clickFuelingBandWrite("maf-write-band")
                     waitForIdle()
                 }
                 written = draftBin.readBytes()
                 assertContentEquals(byteArrayOf(0xc2.toByte(), 0x0b), written.copyOfRange(row128, row128 + 2))
-                awaitRefusal("cl-write-band", "Reading the BIN…")
+                awaitRefusal("maf-write-band", "Reading the BIN…")
 
                 openSection("Setup")
                 waitForTag("setup-maf-housing")
                 pick("setup-maf-housing", "Unspecified")
-                closedLoop()
-                awaitRefusal("cl-write-band", "Reading the BIN…")
-                openStep(CalibrationStepId.OPEN_LOOP)
-                awaitRefusal("ol-write-band", "Reading the BIN…")
+                mafPage()
+                awaitRefusal("maf-write-band", "Reading the BIN…")
+                openStep(CalibrationStepId.MAF)
+                awaitRefusal("maf-write-band", "Reading the BIN…")
 
                 openSection("Setup")
                 waitForTag("setup-maf-housing")
                 pick("setup-maf-housing", "82 mm")
-                closedLoop()
-                awaitRefusal("cl-write-band", "Reading the BIN…")
+                mafPage()
+                awaitRefusal("maf-write-band", "Reading the BIN…")
                 assertContentEquals(written, draftBin.readBytes(), "Nothing more was written")
 
                 gate.release()
@@ -199,7 +200,7 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
                 // The curve read is the 70 mm one, 176.25 at row 128; for 82 mm it is that × (82/70)².
                 awaitCell("original", 176.25)
                 awaitCell("calculated", 176.25 * 6724.0 / 4900.0)
-                assertTrue(isBandWriteEnabled("cl-write-band"))
+                assertTrue(isBandWriteEnabled("maf-write-band"))
             } finally {
                 gate.release()
             }
@@ -253,7 +254,7 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
             assertEquals(89.0, onCar())
             awaitHousing("setup-maf-housing", "89 mm")
 
-            closedLoop()
+            mafPage()
             awaitHousing("maf-housing-on-car", "89 mm")
             awaitField("maf-housing-on-car", "89")
             typeHousing("maf-housing-in-file", "73")
@@ -266,7 +267,7 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
 
             typeInto("maf-housing-on-car-other", "88,5")
             assertEquals(88.5, onCar())
-            openStep(CalibrationStepId.OPEN_LOOP)
+            openStep(CalibrationStepId.MAF)
             awaitHousing("maf-housing-on-car", "88.5 mm")
             awaitHousing("maf-housing-in-file", "Stock 73 mm")
             typeInto("maf-housing-on-car-other", "87")
@@ -280,7 +281,7 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
             openSection("Setup")
             awaitHousing("setup-maf-housing", "87 mm")
             awaitField("setup-maf-housing", "87")
-            closedLoop()
+            mafPage()
             awaitHousing("maf-housing-on-car", "87 mm")
             awaitHousing("maf-housing-in-file", "Stock 73 mm")
         }
@@ -307,7 +308,7 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
             openSection("Setup")
             waitForTag("setup-maf-housing")
             pick("setup-maf-housing", "70 mm")
-            closedLoop()
+            mafPage()
             waitForTag("maf-housing")
             pick("maf-housing-in-file", "Stock 62 mm")
             awaitCell("calculated", 176.229)
@@ -330,7 +331,7 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
 
         restart(store)
         app(FakeFileChooser()) {
-            closedLoop()
+            mafPage()
             awaitWritten()
         }
         assertContentEquals(byteArrayOf(0xc2.toByte(), 0x0b), draftBin.readBytes().copyOfRange(row128, row128 + 2))

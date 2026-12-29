@@ -1,10 +1,13 @@
 package ui.screens.fueltrim
 
 import replay.gridCellText
+import replay.FuelTrimOnFileAxesScreen
+import replay.FuelTrimW3
+import replay.isFuelTrimWriteEnabled
+import replay.pickMapSwitch
 import replay.writeFuelTrim
 import replay.selectGridCell
 import replay.showView
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
@@ -13,10 +16,8 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import data.parser.xdf.TableDefinition
-import domain.model.fueltrim.RkwTableWithData
 import org.junit.jupiter.api.Tag
 import support.PrivateTestData
 import support.RequiresPrivateTestData
@@ -68,22 +69,23 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
         runCoreApplyToAllFlow()
     }
 
-    // ── E2E-2: active map switch only ────────────────────────────────
+    // ── E2E-2: one picked map switch ────────────────────────────────────
 
     @Test
-    fun `E2E-2 2024 log - active map switch only writes exactly that switch's tables`() {
+    fun `E2E-2 2024 log - one picked switch writes exactly that switch's tables`() {
         wireApp(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"))
 
-        replay.CarLogs.open(listOf(logFile("2024-10-25_17.50.39_log.csv")), fixture = session.fixture)
+        val log = FuelTrimW3.fixedGridLog(logFile("2024-10-25_17.50.39_log.csv"), keepSwitch = true)
+        replay.CarLogs.open(listOf(log), fixture = session.fixture)
         runComposeUiTest {
-            setContent { session.fixture.ProvideKoin { FuelTrimScreen() } }
+            setContent { session.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
             waitUntil(timeoutMillis = 120_000) {
                 onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().any { node ->
                     node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith("✓ Loaded") } == true
                 }
             }
 
-            // The picker opens on the switch the log ran on (its mapswitch channel reads 2).
+            pickMapSwitch(2)
             onNodeWithTag("map-switch-picker").assertTextContains("Map switch 2")
 
             val switch2 = rkwTables.filter { it.metadata.mapSwitchIndex == 2 }
@@ -107,7 +109,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             if (table.metadata.mapSwitchIndex == 2) {
                 if (changed) changedSwitch2++
             } else {
-                assertTrue(!changed, "${table.metadata.tableName} (switch ${table.metadata.mapSwitchIndex}) must be untouched")
+                assertTrue(!changed, "Table at 0x${table.tableDefinition.zAxis.address.toString(16)} (switch ${table.metadata.mapSwitchIndex}) must be untouched")
             }
         }
         assertTrue(changedSwitch2 > 0, "switch-2 tables must actually change")
@@ -129,15 +131,17 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
         assertEquals(31857 * RKW_LSB, input.zAxis[7][12], 0.0, "decoded stock (7,12)")
         assertEquals(31154 * RKW_LSB, input.zAxis[14][2], 0.0, "decoded stock (14,2)")
 
-        replay.CarLogs.open(listOf(logFile("2026-03-22_18.13.11_log.csv")), fixture = session.fixture)
+        val log = FuelTrimW3.fixedGridLog(logFile("2026-03-22_18.13.11_log.csv"))
+        replay.CarLogs.open(listOf(log), fixture = session.fixture)
         runComposeUiTest {
-            setContent { session.fixture.ProvideKoin { FuelTrimScreen() } }
+            setContent { session.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
             waitUntil(timeoutMillis = 120_000) {
                 onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().any { node ->
                     node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith("✓ Loaded") } == true
                 }
             }
             assertEquals("1 log from Rev. 0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the logs the screen reads")
+            pickMapSwitch(0)
 
             // Corrections = frm·longft1 − 1 from the oracle; no rka applied.
             // The shown cell does not tell the product from the sum at "#.##",
@@ -174,11 +178,11 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
         }
     }
 
-    // ── E2E-5: active map switch only follows a newly loaded log ─────
+    // ── E2E-5: a new log keeps the picked switch set ──────────────────
 
     /**
-     * Bug #6 review: "Active map switch only" must re-target the selection when
-     * a log with another switch is loaded, and Apply must write that switch.
+     * Read a new log on switch 1 while switch 2 stays picked. The log should
+     * be used after switch 1 is picked.
      *
      * Two of the tuner's six real 404E logs, picked by their detected switch (the
      * `mapswitch` channel, counted over every logged row):
@@ -188,18 +192,18 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
      * on the 404E rk_w axes ([CORR_2023_2131]).
      */
     @Test
-    fun `E2E-5 active map switch only re-targets the selection when a log with another switch is loaded`() {
+    fun `E2E-5 a different log neither retargets the picked switch nor supplies rows for it`() {
         wireApp(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"))
         val switch1 = rkwTables.filter { it.metadata.mapSwitchIndex == 1 }
         val switch2 = rkwTables.filter { it.metadata.mapSwitchIndex == 2 }
         assertTrue(switch1.isNotEmpty() && switch2.isNotEmpty(), "404E must have switch-1 and switch-2 rk_w tables")
         val inputBin = tempBin.readBytes()
-        val switch2Log = logFile("2024-10-25_17.50.39_log.csv")
-        val switch1Log = logFile("2023-05-19_21.31.12_log.csv")
+        val switch2Log = FuelTrimW3.fixedGridLog(logFile("2024-10-25_17.50.39_log.csv"), keepSwitch = true)
+        val switch1Log = FuelTrimW3.fixedGridLog(logFile("2023-05-19_21.31.12_log.csv"), keepSwitch = true)
         replay.CarLogs.open(listOf(switch2Log, switch1Log), fixture = session.fixture)
 
         runComposeUiTest {
-            setContent { session.fixture.ProvideKoin { FuelTrimScreen() } }
+            setContent { session.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
             // Both logs are R0's: the screen reads them together, then only the switch-2 log is kept.
             waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded 2 file(s)") == true }
             assertEquals("2 logs from Rev. 0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "Rev. 0's logs")
@@ -207,18 +211,18 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             assertEquals("1 log from Rev. 0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the log kept")
             waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded 1 file(s)") == true }
 
+            pickMapSwitch(2)
             onNodeWithTag("map-switch-picker").assertTextContains("Map switch 2")
 
             // Read the switch-1 log in the same screen session.
             with(replay.RevisionLogsInteractions) { keepOnly(switch1Log.name) }
             assertEquals("1 log from Rev. 0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the log kept")
-            waitUntil(timeoutMillis = 120_000) {
-                onAllNodesWithTag("map-switch-picker").fetchSemanticsNodes().any { node ->
-                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Map switch 1" } == true
-                }
-            }
+            waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-no-cells") == "Nothing to write" }
             waitForIdle()
+            onNodeWithTag("map-switch-picker").assertTextContains("Map switch 2")
+            kotlin.test.assertFalse(isFuelTrimWriteEnabled())
 
+            pickMapSwitch(1)
             writeFuelTrim(switch1.size)
         }
 
@@ -232,7 +236,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             assertTrue(
                 inputBin.copyOfRange(region.first, region.last + 1)
                     .contentEquals(written.copyOfRange(region.first, region.last + 1)),
-                "${table.metadata.tableName} (switch 2) must be byte-identical to the input BIN"
+                "Table at 0x${table.tableDefinition.zAxis.address.toString(16)} (switch 2) must be byte-identical to the input BIN"
             )
         }
     }
@@ -253,18 +257,19 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
         val inputBin = tempBin.readBytes()
         val writtenName = "Rel fuel mass fac inj type corr HO1 Gasoline 0"
         val inputZ = rkwTables.first { it.metadata.tableName == writtenName }.map.zAxis
-        val log = withoutColumn(logFile("2025-01-21_16.24.32_log(1).csv"), "mapswitch")
+        val log = FuelTrimW3.fixedGridLog(withoutColumn(logFile("2025-01-21_16.24.32_log(1).csv"), "mapswitch"))
         val switch0 = rkwTables.filter { it.metadata.mapSwitchIndex == 0 }
         assertEquals(6, switch0.size, "404E map switch 0 rk_w tables")
 
         replay.CarLogs.open(listOf(log), fixture = session.fixture)
         runComposeUiTest {
-            setContent { session.fixture.ProvideKoin { FuelTrimScreen() } }
+            setContent { session.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
             waitUntil(timeoutMillis = 120_000) {
                 onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().any { node ->
                     node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith("✓ Loaded") } == true
                 }
             }
+            pickMapSwitch(0)
             onNodeWithTag("map-switch-picker").assertTextContains("Map switch 0")
 
             writeFuelTrim(switch0.size)
@@ -291,7 +296,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             assertTrue(
                 inputBin.copyOfRange(region.first, region.last + 1)
                     .contentEquals(written.copyOfRange(region.first, region.last + 1)),
-                "${table.metadata.tableName} (switch ${table.metadata.mapSwitchIndex}) must not be written"
+                "Table at 0x${table.tableDefinition.zAxis.address.toString(16)} (switch ${table.metadata.mapSwitchIndex}) must not be written"
             )
         }
     }
@@ -299,8 +304,8 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
     /** Raw 16-bit z word of cell (r, c) of a packed table, as stored in [bin]. */
     private fun rawWord(bin: ByteArray, def: TableDefinition, r: Int, c: Int): Int {
         val z = def.zAxis
-        assertEquals(16, z.sizeBits, "${def.tableName}: 16-bit z words expected")
-        assertTrue(!z.isColumnMajor, "${def.tableName}: row-major z expected")
+        assertEquals(16, z.sizeBits, "Table at 0x${def.zAxis.address.toString(16)}: 16-bit z words expected")
+        assertTrue(!z.isColumnMajor, "Table at 0x${def.zAxis.address.toString(16)}: row-major z expected")
         val at = zRegion(def).first + 2 * (r * max(z.columnCount, 1) + c)
         val lo = bin[at].toInt() and 0xFF
         val hi = bin[at + 1].toInt() and 0xFF
@@ -310,7 +315,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
     /** Byte range of a table's packed z data in the BIN. */
     private fun zRegion(def: TableDefinition): IntRange {
         val z = def.zAxis
-        assertTrue(z.majorStrideBits == 0 && z.minorStrideBits == 0, "${def.tableName}: packed z data expected")
+        assertTrue(z.majorStrideBits == 0 && z.minorStrideBits == 0, "Table at 0x${def.zAxis.address.toString(16)}: packed z data expected")
         return z.address until z.address + max(z.rowCount, 1) * max(z.columnCount, 1) * (z.sizeBits / 8)
     }
 

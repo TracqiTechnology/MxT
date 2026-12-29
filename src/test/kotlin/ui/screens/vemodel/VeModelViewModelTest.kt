@@ -241,6 +241,52 @@ class VeModelViewModelTest {
     }
 
     @Test
+    fun `declined maps stay declined through a projection before KFURL readback`(@TempDir tmp: File) =
+        model(tmp, engineKfprg = 150.0, encodeWrites = true) {
+            val before = state()
+            assertTrue("KFPRG" in before.writeBatch.map { it.first })
+            vm.editKfprg(before.kfprgOriginal!!)
+            assertTrue("KFPBRK" in state().writeBatch.map { it.first }, "the file KFPRG leaves a residual")
+            vm.editKfpbrk(before.kfpbrkOriginal!!)
+            val kfurl = state().writeBatch.single()
+            assertEquals("KFURL", kfurl.first)
+            vm.requestWrite()
+            val cal = calibration.state.value
+            val bin = cal.binFile!!
+            val definitions = tables.map { it.first }
+            BinWriter.writeBatch(bin, listOf(kfurl.second), knownDefinitions = definitions)
+            val readback = bin.inputStream().use { BinParser.parseToList(it, definitions) }
+
+            val emptyKfurl = tables.scaled("KFURL", 0.0).first { it.first.tableName == "KFURL" }
+            calibration.slotMaps[CalibrationMapSlot.KFURL] = emptyKfurl
+            calibration.updateState { it.copy(tables = tables.scaled("KFURL", 0.0)) }
+            assertEquals(cal.readCommit, calibration.state.value.readCommit)
+            assertNull(state().kfpbrkCalculated, "the intermediate projection has no fit")
+            assertIs<domain.port.BinWriteOutcome.Success>(vm.confirmWrite())
+
+            val rereadKfurl = readback.first { it.first.tableName == "KFURL" }
+            calibration.slotMaps[CalibrationMapSlot.KFURL] = rereadKfurl
+            calibration.updateState { it.copy(tables = readback, readCommit = it.readCommit + 1) }
+            assertEquals(emptyList(), state().writeBatch.map { it.first })
+            assertEquals(state().kfpbrkOriginal, state().activeKfpbrk)
+
+            val file = state().kfurlOriginal!!
+            vm.editKfurl(Map3d(file.xAxis, file.yAxis, Array(file.zAxis.size) { row ->
+                Array(file.zAxis[row].size) { col -> file.zAxis[row][col] * 1.25 }
+            }))
+            assertEquals(listOf("KFURL"), state().writeBatch.map { it.first }, "declines hold until readback")
+
+            val secondWrite = state().writeBatch.single().second
+            vm.requestWrite()
+            assertIs<domain.port.BinWriteOutcome.Success>(vm.confirmWrite())
+            BinWriter.writeBatch(bin, listOf(secondWrite), knownDefinitions = definitions)
+            val secondReadback = bin.inputStream().use { BinParser.parseToList(it, definitions) }
+            calibration.slotMaps[CalibrationMapSlot.KFURL] = secondReadback.first { it.first.tableName == "KFURL" }
+            calibration.updateState { it.copy(tables = secondReadback, readCommit = it.readCommit + 1) }
+            assertTrue("KFPBRK" in state().writeBatch.map { it.first }, "a different residual is offered after readback")
+        }
+
+    @Test
     fun `leaving the page and coming back does not offer the written maps again`(@TempDir tmp: File) = model(tmp) {
         state()
         vm.requestWrite()

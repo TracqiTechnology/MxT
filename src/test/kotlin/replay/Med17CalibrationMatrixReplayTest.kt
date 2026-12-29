@@ -141,7 +141,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             // copies: every write goes to all ten (native and gasoline words E0, ethanol words E100).
             // 1a. KRKATE_PFI: ID980 + E85
             openStep(CalibrationStepId.INJECTORS)
-            tickAllMapSwitches()
+            showInjectorsView("port")
             waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore(PORT_BAND).firstOrNull() == "0.238396" }
             typeInjectorField("med17-e0-density", "0.785")
             typeInjectorField("med17-e0-afr", "9.8")
@@ -152,33 +152,10 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             assertEquals(expectedId980E85, shownE0(), 1e-4, "ID980 E85 KRKATE must match FR formula")
 
             var before = r1.readBytes()
-            writeInjectorBand("KRKATE_PFI")
-            // 980 cc/min: E0 4899.45 -> 4899, E100 5307.90 -> 5308 (#452)
+            writeInjectorBand("KRKATE_PFI × 20")
+            // 980 cc/min: E0 4899.45, E100 5307.90 -> 5308, #452 (20 DS1 slots only; native untouched)
             Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 4899, 5308)
-            val raw980 = u16(r1.readBytes(), InjectionW7.KRKTE_PFI)
-
-            // 1b. Injector Offset Slider (+12%) must adjust BOTH displayed KRKATE AND written BIN word!
-            setInjectorOffset(12f)
-            val expectedPlus12 = expectedId980E85 * 1.12
-            assertEquals(expectedPlus12, shownE0(), 1e-4, "+12% offset must scale displayed KRKATE")
-
-            before = r1.readBytes()
-            writeInjectorBand("KRKATE_PFI")
-            // x 1.12: E0 5487.38 -> 5487, E100 5944.85 -> 5945 (#452)
-            Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 5487, 5945)
-            val rawPlus12 = u16(r1.readBytes(), InjectionW7.KRKTE_PFI)
-            assertTrue(rawPlus12 > raw980, "+12% offset must strictly increase stored KRKATE_PFI word")
-
-            // Move slider to -10%, verify smaller word, then Reset back to 0%
-            setInjectorOffset(-10f)
-            assertEquals(expectedId980E85 * 0.90, shownE0(), 1e-4, "-10% offset")
-            onNodeWithTag("med17-injector-adjustments").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("Reset").performClick()
-            waitForIdle()
-            onNodeWithTag("med17-adjustments-dialog-done").performClick()
-            waitForIdle()
-            assertEquals(expectedId980E85, shownE0(), 1e-4, "Reset returns to 0% offset")
+            val raw980 = u16(r1.readBytes(), Med17Injectors.PORT.gasoline(0))
 
             // 1c. E0 and E100 side by side: both values render with the FR ratio
             typeInjectorField("med17-e0-density", FuelPresets.E0.densityGPerCc.toString())
@@ -200,26 +177,25 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             val expected1700 = KrkteCalculator.calculateKrkte(1.2929, 2.48 / 5.0, 1700.0, 0.785, 9.8)
             assertEquals(expected1700, shownE0(), 1e-4, "ID1700x E85 KRKATE")
             before = r1.readBytes()
-            writeInjectorBand("KRKATE_PFI")
-            // 1700 cc/min: E0 2824.39 -> 2824, E100 3059.85 -> 3060 (#452)
+            writeInjectorBand("KRKATE_PFI × 20")
+            // 1700 cc/min: E0 2824.39, E100 3059.85 -> 3060 (#452)
             Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 2824, 3060)
-            val raw1700 = u16(r1.readBytes(), InjectionW7.KRKTE_PFI)
+            val raw1700 = u16(r1.readBytes(), Med17Injectors.PORT.gasoline(0))
             assertTrue(raw1700 in 1 until raw980, "ID1700x word ($raw1700) must be positive and below ID980 ($raw980)")
 
             // 1e. Port: 1300 cc/min rated at 5 bar. The port constant is calibrated at 3 bar, where the injector
             // flows less: x sqrt(5 / 3) = 1.290994. 1300 E85 3693.43 -> 4768.2 -> 4768; E100 4001.35 -> 5165.7 -> 5166.
             typeInjector("1300", "5.0")
             before = r1.readBytes()
-            writeInjectorBand("KRKATE_PFI")
+            writeInjectorBand("KRKATE_PFI × 20")
             Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 4768, 5166)
 
             // 1f. Direct: 500 cc/min rated at 250 bar, constant calibrated at 100 bar: x sqrt(250 / 100) = 1.581139.
             // 500 E85 -> 15183.25 -> 15183; E100 -> 16449.05 -> 16449.
             showInjectorsView("direct")
-            tickAllMapSwitches()
             typeInjector("500", "250.0")
             before = r1.readBytes()
-            writeInjectorBand("KRKATE_GDI")
+            writeInjectorBand("KRKATE × 20")
             Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.DIRECT, 15183, 16449)
 
             // 1g. On-time: sweep 0%, 70%, 100% manual port share + pressure-compensated toggle

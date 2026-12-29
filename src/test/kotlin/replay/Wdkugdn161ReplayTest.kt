@@ -11,6 +11,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -25,7 +27,6 @@ import replay.AxisRescalerKfzwSession.grid
 import replay.AxisRescalerKfzwSession.openRail
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.clickWriteAndConfirm
-import replay.ComposeInteractions.editCell
 import ui.components.LocalFileChooser
 import ui.components.MapCellRingedKey
 import ui.navigation.NavigationState
@@ -130,32 +131,26 @@ class Wdkugdn161ReplayTest {
     }
 
     @Test
-    fun `a hand edit after writing WDKUGDN writes only that cell and reads back`() = session(File(XDF)) { s ->
+    fun `the calculated curve remains read-only after writing WDKUGDN`() = session(File(XDF)) { s ->
         val stock = s.bytes()
         app(s) {
             openWdkugdn()
             val first = write(s, stock)
             assertContentEquals(R1_WORDS, words(first, WDKUGDN_Z))
 
-            editCell("wdkugdn-calculated-cell-0-0", "50")
-            assertEquals("1 by hand", tagText("wdkugdn-by-hand"))
-            onNodeWithText(WRITE).assertIsEnabled()
-            val edited = onNodeWithTag("wdkugdn-calculated-cell-0-0")
-            assertEquals(true, edited.fetchSemanticsNode().config.getOrNull(MapCellRingedKey))
-            onNodeWithTag("wdkugdn-reset").performScrollTo().performClick()
+            val tag = "wdkugdn-calculated-cell-0-0"
+            onNodeWithTag(tag).performScrollTo().performClick()
+            onNodeWithTag(tag).performClick()
+            onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(tag))).assertDoesNotExist()
+            onNodeWithTag("wdkugdn-by-hand").assertDoesNotExist()
+            onNodeWithTag("wdkugdn-reset").assertDoesNotExist()
             onNodeWithText(WRITE).assertDoesNotExist()
-            assertOutput("Reset restores the calculated row", R1)
+            assertOutput("the read-only calculated row", R1)
             for (column in R1.indices) {
                 val cell = onNodeWithTag("wdkugdn-calculated-cell-0-$column").fetchSemanticsNode()
                 assertFalse(cell.config.getOrNull(MapCellRingedKey) == true, "saved cell $column must have no ring")
             }
-            editCell("wdkugdn-calculated-cell-0-0", "50")
-            val second = write(s, first)
-            // WDKUGDN stores an unsigned word at 0x14B56 with scale 100/65536. 50 % = 0x8000.
-            val expected = R1_WORDS.copyOf().also { it[0] = 0x8000 }
-            assertContentEquals(expected, words(second, WDKUGDN_Z))
-            assertChangedOnly(first, second)
-            assertEquals("50", tagText("wdkugdn-original-cell-0-0"))
+            assertContentEquals(first, s.bytes())
         }
     }
 

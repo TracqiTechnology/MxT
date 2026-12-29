@@ -21,7 +21,7 @@ import data.model.EcuPlatform
 import data.project.CarHardware
 import data.project.CarSetup
 import data.project.LegacyInjectorConflict
-import domain.model.me7.MapSensorWizard.MapSensorPill
+import domain.model.me7.mapSensorPointsForRange
 import support.TestCarFixture
 import support.onAllNodesWithTagExists
 import support.runDesktopComposeUiTest
@@ -30,7 +30,6 @@ import ui.screens.dualinjection.Med17InjectorsScreen
 import ui.screens.dualinjection.Med17InjectorsView
 import ui.screens.fueling.FuelingScreen
 import ui.screens.me7maps.Me7ProtectionScreen
-import ui.screens.me7maps.points
 import ui.screens.projects.NewCarScreen
 import ui.theme.MxTTheme
 import java.io.File
@@ -133,25 +132,24 @@ class HardwareFieldsTest {
             pick("setup-maf-housing", "82 mm RS4")
             assertEquals(82.0, hardware().mafHousingMm)
             type("setup-map-sensor", "3000")
-            assertEquals(MapSensorPill.BAR_3_0.points(), hardware().mapSensor)
+            assertEquals(mapSensorPointsForRange(3000.0), hardware().mapSensor)
 
             show(Page.MAP_SENSOR)
             onNodeWithTag("map-wizard-p2").assertExists()
-            check(fieldShows("3000.0")) { "MAP Sensor opens on the sensor on the car, not the file's" }
-            click("map-preset-${MapSensorPill.BAR_4_0.ordinal}")
-            assertEquals(MapSensorPill.BAR_4_0.points(), hardware().mapSensor)
+            check(fieldShows("3000")) { "MAP Sensor opens on the sensor on the car, not the file's" }
+            type("map-wizard-range", "4000")
+            assertEquals(mapSensorPointsForRange(4000.0), hardware().mapSensor)
 
             // A point typed by hand is the sensor too; half a number is not.
-            onNode(hasText("4000.0") and hasSetTextAction()).performTextReplacement("5")
-            waitForIdle()
-            assertEquals(MapSensorPill.BAR_4_0.points(), hardware().mapSensor)
-            onNode(hasText("5") and hasSetTextAction()).performTextReplacement("5000")
-            waitForIdle()
-            assertEquals(5000.0, hardware().mapSensor?.p2Hpa)
+            type("map-wizard-p2", "5")
+            assertEquals(mapSensorPointsForRange(4000.0), hardware().mapSensor)
+            type("map-wizard-p2", "4100")
+            assertEquals(4100.0, hardware().mapSensor?.p2Hpa)
+            assertEquals(4000.0, hardware().mapSensorRangeMbar, "A typed point leaves the range above it")
 
             show(Page.SETUP)
             onNodeWithTag("setup-map-sensor").performScrollTo()
-            onNode(hasText("5000") and hasSetTextAction()).assertExists()
+            check(fieldShows("4000")) { "Setup shows the range saved with the points" }
 
             click("setup-injectors-clear")
             assertNull(hardware().injectorCcMin)

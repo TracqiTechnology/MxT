@@ -58,10 +58,11 @@ class SharedAxisScaleConflictReplayTest : ReplayTestBase() {
         const val KFZW2_Z = 0x11D32
 
         /**
-         * The other maps on the 16-bit load axis 0x10032: the KP's CSV rows "KFZW 16" (z 0x11c72, as KFZW) and
-         * "KFZW2 16" (z 0x11d32), and the XDF's 16-bit "KFZW2" (z 0x11d32). KFZWMS reads the 8-bit axis 0x100ff.
+         * The other maps on the 16-bit load axis 0x10032 not already named in the question (#446):
+         * the KP's CSV rows "KFZW 16" (z 0x11c72, as KFZW) and "KFZW2 16" (z 0x11d32).
+         * The XDF's 16-bit "KFZW2" is already named in the question; KFZWMS reads the 8-bit axis 0x100ff.
          */
-        val LOAD_SHARERS = listOf("KFZW 16", "KFZW2", "KFZW2 16")
+        val LOAD_SHARERS = listOf("KFZW 16", "KFZW2 16")
 
         /** The 16-bit load axis: 12 x u16 LoHi from 0x10032. Breakpoint 2 is at 0x10036. */
         const val LOAD_AXIS = 0x10032

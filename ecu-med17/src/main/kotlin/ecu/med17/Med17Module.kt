@@ -14,6 +14,8 @@ import ecu.api.MapWriteTargetPolicy
 import ecu.api.UdsCanLoggerAdapter
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.lambdatarget.LambdaTargetResolver
+import domain.port.CalibrationState
 
 /**
  * Complete plug-in ECU module for Bosch MED17.x (including DS1 flex/map-switching policy).
@@ -74,6 +76,15 @@ internal object OemMed17Module : EcuModule by Med17Module {
         override val capabilities = Med17WorkflowDescriptor.capabilities.copy(
             hasDs1FlexMapSwitch = false, hasMultiSwitchKfzw = false,
         )
+        override val lambdaTarget: LambdaTargetResolver = Med17LambdaTargetResolver(allowSwitches = false)
+        override fun offersStep(
+            step: EcuWorkflowDescriptor.CalibrationStepId,
+            tables: List<Pair<TableDefinition, Map3d>>,
+        ): Boolean = if (step == EcuWorkflowDescriptor.CalibrationStepId.LAMBDA_TARGET) {
+            lambdaTarget.resolve(CalibrationState(tables = tables, hasMed17Switches = false), false).hasAnyWritable
+        } else {
+            Med17WorkflowDescriptor.offersStep(step, tables)
+        }
     }
 }
 

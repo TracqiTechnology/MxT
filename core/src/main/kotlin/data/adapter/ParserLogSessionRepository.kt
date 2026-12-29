@@ -477,9 +477,7 @@ class ParserLogSessionRepository(
     private fun skippedFilesNote(
         lacking: Map<String, List<Me7LogFileContract.Header>>,
         headers: Map<Me7LogFileContract.Header, String>,
-    ): String? = if (lacking.isEmpty()) null else lacking.entries.joinToString(" ") { (file, missing) ->
-        "Skipped $file: lacks ${missing.joinToString { headers[it] ?: it.defaultHeader }}."
-    } + " Column names are set in Setup → Log Headers."
+    ): String? = Me7LogParser.skippedFilesNote(lacking, headers)
 
     private fun noOpenLoopDataReason(
         file: File,

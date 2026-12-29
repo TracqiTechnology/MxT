@@ -1,5 +1,7 @@
 package replay
 
+import replay.FuelingBandTestHelpers.writeButtonMatcher
+import androidx.compose.ui.test.hasTestTag
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -120,6 +122,8 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                 val mbox = car.fixture.controller.defaultProfiles.value.first { it.ecuPlatform == EcuPlatform.ME7.name }
                 car.fixture.applyProfile(mbox)
                 car.fixture.settings.saveOpenLoopSettings(OpenLoopFilterSettings())
+                // The words below are open loop's alone: closed loop takes no sample of a drive at these engine speeds.
+                car.fixture.settings.saveClosedLoopSettings(car.fixture.settings.loadClosedLoopSettings().copy(minRpm = 100_000.0))
 
                 val chooser = FakeFileChooser()
                 val nav = NavigationState()
@@ -150,7 +154,7 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                     assertTrue(wbStored.facts.durationSeconds!! > 100.0, "hour-crossing duration must be positive")
 
                     // Create draft R1 so we can write corrected MLHFM to disk.
-                    onUi { nav.openStep(CalibrationStepId.OPEN_LOOP) }
+                    onUi { nav.openStep(CalibrationStepId.MAF) }
                     waitUntil(timeoutMillis = 30_000) { car.fixture.findMap(CalibrationMapSlot.MLHFM) != null }
                     awaitTag("draft-create")
                     onNodeWithTag("draft-create").performClick()
@@ -164,10 +168,9 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                     waitUntil(timeoutMillis = 30_000) {
                         me7OpenLoopLog.name in screenText() && zeitCsv.name in screenText()
                     }
-                    // Wait for Open Loop calculation to enable the Correction tab.
-                    val correctionTab = hasText("Correction") and hasClickAction()
+                    // Wait for the open-loop correction.
                     waitUntil(timeoutMillis = 60_000) {
-                        runCatching { onNode(correctionTab).assertIsEnabled(); true }.getOrDefault(false)
+                        onAllNodes(hasTestTag("maf-open-percent") and hasText("%", substring = true)).fetchSemanticsNodes().isNotEmpty()
                     }
 
                     // Snapshot original MLHFM bytes before write.
@@ -175,10 +178,8 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                     val draftFile = car.fixture.controller.openBinFlow.value
                     val bytesBefore = draftFile.readBytes()
 
-                    // Switch to Correction tab and write MLHFM to R1.
-                    onNode(correctionTab).performClick()
-                    waitForIdle()
-                    val writeBtn = hasText("Write MLHFM to Rev. 1") and hasClickAction()
+                    // Write MLHFM to R1.
+                    val writeBtn = writeButtonMatcher("maf-write-band")
                     waitUntil(timeoutMillis = 30_000) {
                         runCatching { onNode(writeBtn).assertIsEnabled(); true }.getOrDefault(false)
                     }
@@ -238,17 +239,16 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                     waitForIdle()
                     assertEquals(3, car.fixture.logLibrary.count(car.id, 0))
 
-                    onUi { nav.openStep(CalibrationStepId.OPEN_LOOP) }
+                    onUi { nav.openStep(CalibrationStepId.MAF) }
                     waitUntil(timeoutMillis = 30_000) { car.fixture.findMap(CalibrationMapSlot.MLHFM) != null }
                     waitUntil(timeoutMillis = 30_000) {
                         toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" && toolLogsLabel("tool-logs") == "2 logs from Rev. 0"
                     }
-                    val correctionTab = hasText("Correction") and hasClickAction()
                     waitUntil(timeoutMillis = 60_000) {
-                        runCatching { onNode(correctionTab).assertIsEnabled(); true }.getOrDefault(false)
+                        onAllNodes(hasTestTag("maf-open-percent") and hasText("%", substring = true)).fetchSemanticsNodes().isNotEmpty()
                     }
                     // The per-log lines are in the Logs view; MLHFM is the view the step opens on.
-                    onNodeWithTag("ol-tab-2").performClick()
+                    onNodeWithTag("maf-tab-2").performClick()
                     waitForIdle()
                     assertTrue(
                         "${me7OpenLoopLog.name}: 5 of 5 open-loop pulls measured by ${zeitCsv.name}" in screenText(),
