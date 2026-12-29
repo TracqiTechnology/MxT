@@ -633,7 +633,7 @@ class DraftBannerTest {
             },
         )
 
-        val check = { state: String, required: List<String>, textFitExceptions: Set<String> ->
+        val check = { state: String, required: List<String> ->
             for (dark in listOf(true, false)) {
                 runDesktopComposeUiTest(width = 867, height = 180) {
                     setContent {
@@ -644,8 +644,9 @@ class DraftBannerTest {
                         }
                     }
                     required.forEach { awaitTag(it) }
-                    assertBarFits("$state, 150% text, dark=$dark", 867, 120f, required, textFitExceptions)
+                    assertBarFits("$state, 150% text, dark=$dark", 867, 120f, required)
                     assertDefinitionPrefix(name)
+                    capture("draft-bar-150-$state-${if (dark) "dark" else "light"}")
                     if ("draft-checksum-fix" in required) {
                         val status = boundsOf("draft-checksum-status")
                         val fix = boundsOf("draft-checksum-fix")
@@ -668,19 +669,15 @@ class DraftBannerTest {
         for ((kind, bytes) in variants) {
             val bin = File(root, "$kind.bin").apply { writeBytes(bytes) }
             val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, carName = kind, openDraft = true)
-            check(
-                kind,
-                if (kind == "bad-checksums") draftControls + "draft-checksum-fix" else draftControls,
-                emptySet(),
-            )
+            check(kind, if (kind == "bad-checksums") draftControls + "draft-checksum-fix" else draftControls)
             if (kind == "signed") {
-                fixture.drafts.finish(DraftCar(opened.car.id, fixture.store.carDir(opened.car.id)), "First tune")
-                check(
-                    "finished",
-                    listOf("draft-bar-state", "draft-context-bin", "draft-context-def", "draft-mark-flashed", "draft-create"),
-                    // The finished revision bar still clips its name and Create draft at 150%.
-                    setOf("draft-context-bin", "draft-create"),
-                )
+                val signed = DraftCar(opened.car.id, fixture.store.carDir(opened.car.id))
+                fixture.drafts.finish(signed, "First tune")
+                val readOnly = listOf("draft-bar-state", "draft-context-bin", "draft-context-def", "draft-mark-flashed")
+                // The light run presses Create draft, so Rev. 2 is left to continue from Rev. 1.
+                check("finished", readOnly + "draft-create")
+                fixture.controller.openRevision(1)
+                check("draft-left", readOnly + listOf("draft-continue", "draft-bar-reason"))
             }
         }
     }
@@ -700,10 +697,18 @@ class DraftBannerTest {
             "draft-continue",
             "draft-discard-lost",
         )
-        fun check(state: String, expected: String) = runDesktopComposeUiTest(width = 867, height = 160) {
-            setContent { MxTTheme { fixture.ProvideKoin { DraftBanner() } } }
-            awaitTag(expected)
-            assertBarFits(state, 867, definitionAtLeast = 80f, tags.filter { it != "draft-context-def" || onAllNodesWithTagExists(it) })
+        fun check(state: String, expected: String) {
+            for (dark in listOf(true, false)) runDesktopComposeUiTest(width = 867, height = 160) {
+                setContent { MxTTheme(darkTheme = dark) { fixture.ProvideKoin { DraftBanner() } } }
+                awaitTag(expected)
+                val at = "$state, dark=$dark"
+                assertBarFits(at, 867, definitionAtLeast = 80f, tags.filter { it != "draft-context-def" || onAllNodesWithTagExists(it) })
+                val line = boundsOf("draft-bar-state").center.y
+                tags.filter { it != "draft-bar-reason" && onAllNodesWithTagExists(it) }.forEach {
+                    assertEquals(line, boundsOf(it).center.y, 1f, "$at: $it on the one line of controls")
+                }
+                capture("draft-bar-100-${state.replace(' ', '-')}-${if (dark) "dark" else "light"}")
+            }
         }
 
         check("no draft", "draft-create")
