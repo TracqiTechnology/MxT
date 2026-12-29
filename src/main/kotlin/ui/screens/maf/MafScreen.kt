@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import data.project.revLabel
 import di.rememberMafViewModel
@@ -128,8 +129,19 @@ fun MafScreen(
                     selected = state.selectedTab.coerceIn(0, VIEWS.lastIndex),
                     onSelect = vm::selectTab,
                     label = { VIEWS[it] },
-                    enabled = { it == 0 || state.hasMap },
+                    // Only the correction waits for a map; the picked logs can always be looked at.
+                    enabled = { it != 1 || state.hasMap },
                     optionTag = { "maf-tab-$it" },
+                )
+                // In the header row, so that a definition with fewer maps does not push the tables off a short window.
+                Text(
+                    state.missingMaps.orEmpty(),
+                    style = TqTheme.typography.bodySmall,
+                    color = TqTheme.colors.text3,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
+                        .then(if (state.missingMaps != null) Modifier.testTag("maf-missing-maps") else Modifier),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TqOutlineButton(
@@ -181,11 +193,10 @@ fun MafScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Notice(state.logProblem, "cl-log-problem")
-                Notice(state.openLoopProblem.takeIf { state.widebandLogs.isNotEmpty() }, "ol-log-problem")
+                Notice(state.openLoopProblem.takeIf { state.widebandLogs.isNotEmpty() || state.me7Logs.any { log -> log.hasOwnWideband } }, "ol-log-problem")
                 Notice(state.afrProblem, "ol-afr-log-problem")
                 Notice(state.skippedNote, "cl-skipped-logs", bad = false)
                 Notice(state.fitError, "maf-fit-error")
-                Notice(state.missingMaps, "maf-missing-maps", bad = false)
 
                 when (state.selectedTab) {
                     0 -> MlhfmView(state, me7Logs, vm)

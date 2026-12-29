@@ -1,5 +1,9 @@
 package ui.screens.openloop
 
+import data.contract.AfrLogFileContract
+import data.contract.Me7LogFileContract
+import domain.model.openloopfueling.align.OpenLoopMe7Log
+
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
@@ -41,6 +45,11 @@ import kotlin.test.assertTrue
 /** The MAF page as open loop reaches it: its states and layout. */
 class OpenLoopLayoutAndStatesTest {
 
+    private val WIDEBAND_COLUMNS = listOf(
+        AfrLogFileContract.TIMESTAMP, AfrLogFileContract.RPM_HEADER, AfrLogFileContract.TPS_HEADER,
+        AfrLogFileContract.AFR_HEADER, AfrLogFileContract.BOOST_HEADER,
+    ).associateWith { emptyList<Double>() }
+
     private fun mlhfmPair(): Pair<data.parser.xdf.TableDefinition, Map3d> {
         val voltages = Array(4) { i -> 0.5 + i * 0.5 }
         val z = Array(4) { i -> arrayOf(10.0 + i * 20.0) }
@@ -58,7 +67,7 @@ class OpenLoopLayoutAndStatesTest {
                 logs = emptyList(),
                 problems = listOf("bad.csv lacks lamsbg_w. Column names are set in Setup → Log Headers."),
             )
-            nextWidebandOutcome = WidebandLogsOutcome(listOf(OpenLoopWidebandLog("afr", "second.csv", emptyMap())))
+            nextWidebandOutcome = WidebandLogsOutcome(listOf(OpenLoopWidebandLog("afr", "second.csv", WIDEBAND_COLUMNS)))
         }
         TestCarFixture(
             root = File(dir, "store"),
@@ -106,6 +115,45 @@ class OpenLoopLayoutAndStatesTest {
                 }
                 onNodeWithTag("maf-fit-mlhfm").assertIsNotEnabled()
                 onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
+    fun `an ME7 log with its own wideband brings up what open loop could not read`(@TempDir dir: File) {
+        val bin = File(dir, "stock.bin").apply { writeBytes(ByteArray(256)) }
+        val mlhfm = mlhfmPair()
+        val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(mlhfm), binFile = bin, mapSource = bin))
+            .apply { assignSlot(CalibrationMapSlot.MLHFM, mlhfm) }
+        val ownWideband = OpenLoopMe7Log(
+            "first", "first.csv",
+            Me7LogFileContract.Header.entries.associateWith { emptyList<Double>() } +
+                (Me7LogFileContract.Header.WIDE_BAND_O2_HEADER to listOf(0.85)),
+        )
+        val logsRepo = FakeLogSessionRepository().apply {
+            nextOpenLoopOutcome = OpenLoopLogsOutcome(listOf(ownWideband), listOf("bad.csv lacks lamsbg_w."))
+        }
+        TestCarFixture(
+            root = File(dir, "store"),
+            dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
+            extraModules = listOf(
+                module {
+                    single<CalibrationRepository> { cal }
+                    scope<CarScopeOwner> { scoped<LogSessionRepository> { logsRepo } }
+                }
+            ),
+        ).use { fixture ->
+            val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, openDraft = true)
+            cal.revisionBins[opened.car.id to 0] = bin
+            cal.binTables[bin] = listOf(mlhfm)
+            val first = File("example/me7/logs/me7/log_typical_20181230_101420.csv").copyTo(File(dir, "first.csv"))
+            replay.CarLogs.open(listOf(first), fixture = fixture)
+
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent { fixture.ProvideKoin { MxTTheme(darkTheme = true) { MafScreen() } } }
+                waitUntil(timeoutMillis = 30_000) {
+                    onAllNodes(hasText("bad.csv lacks lamsbg_w", substring = true)).fetchSemanticsNodes().isNotEmpty()
+                }
             }
         }
     }

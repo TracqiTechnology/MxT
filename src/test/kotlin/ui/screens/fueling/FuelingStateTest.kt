@@ -88,12 +88,14 @@ class FuelingStateTest : Me7TestBase() {
     fun `the MAF page explains a missing map and keeps logs accessible`() = runComposeUiTest {
         clearMap(CalibrationMapSlot.MLHFM)
         setFixtureContent { ui.screens.maf.MafScreen() }
-        // The bars above the views take logs without a map; the views on them wait for one.
+        // Logs are reachable without a map; only the correction waits for one.
         onNodeWithTag("tool-logs-import").assertIsEnabled()
         onNodeWithTag("tool-logs-afr-import").assertIsEnabled()
-        onNodeWithTag("maf-tab-2").assertIsNotEnabled()
         assertEquals(2, onAllNodesWithText("MLHFM is not in this definition").fetchSemanticsNodes().size)
         onNodeWithText("Open Setup").assertExists()
+        onNodeWithTag("maf-tab-2").assertIsEnabled().performClick()
+        waitForIdle()
+        onNodeWithText("Loaded logs").assertExists()
     }
 
     @ParameterizedTest

@@ -340,7 +340,10 @@ class GuidedStepsReplayTest {
             for ((key, views) in tools) {
                 val tool = views.firstOrNull { it in picks } ?: views.first()
                 val selection = resolveToolLogs(car, tool, fixture.logLibrary)
-                fixture.logLibrary.setChoice(car.id, key, ToolLogChoice(selection.choiceRevision, picks[tool].orEmpty()))
+                // The MAF page holds a second selection, open loop's, beside its own.
+                (listOf(key) + tool.mirrorKeys).forEach {
+                    fixture.logLibrary.setChoice(car.id, it, ToolLogChoice(selection.choiceRevision, picks[tool].orEmpty()))
+                }
             }
         }
 

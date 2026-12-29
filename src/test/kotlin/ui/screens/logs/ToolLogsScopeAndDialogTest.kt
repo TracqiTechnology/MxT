@@ -1211,6 +1211,10 @@ class ToolLogsScopeAndDialogTest {
         controller.openCar(car0.id)
         val lib = StoreCarLogLibraryRepository(controller, dispatchers = immediate)
         assertIs<ImportResult.Imported>(lib.import(controller.openCar.value!!, 0, listOf(noLambda)).single())
+        // Closed loop alone needs no requested lambda.
+        assertEquals(emptyList(), resolveToolLogs(controller.openCar.value!!, LogTool.MAF, lib).missingChannelCounts)
+        val wideband = File("example/me7/logs/ziet/zeitronix.csv")
+        assertIs<ImportResult.Imported>(lib.import(controller.openCar.value!!, 0, listOf(wideband)).single())
         val koinApp = koinApplication { modules(fakeMxTModule(dispatchers = immediate, projects = controller, logLibrary = lib)) }
         try {
             runDesktopComposeUiTest(width = 1100, height = 800) {

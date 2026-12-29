@@ -580,6 +580,9 @@ fun resolveToolLogs(
         emptyList()
     }
 
+    // Open loop corrects only against a wideband reading; without a wideband log its columns are not asked for.
+    val openLoopToo = tool == LogTool.MAF &&
+        listing.byRevision.values.any { list -> list.any { it.facts.kind == LogKind.WIDEBAND_CSV } }
     val missingByLogId = LinkedHashMap<String, List<String>>()
     for ((_, revLogs) in all) {
         for (log in revLogs) {
@@ -587,7 +590,8 @@ fun resolveToolLogs(
                 LogChannelCheck.missingVeModelChannels(car, log)
             } else {
                 val platform = car.definitionFor(log.revision)?.id?.let(definitionPlatforms::get)
-                LogChannelCheck.missingChannels(car, tool.consumer, log, platform)
+                listOfNotNull(tool.consumer, LogConsumer.OPEN_LOOP.takeIf { openLoopToo })
+                    .flatMap { LogChannelCheck.missingChannels(car, it, log, platform) }.distinct()
             }
             if (missing.isNotEmpty()) missingByLogId[log.id] = missing
         }
@@ -700,14 +704,14 @@ fun rememberToolLogs(tool: LogTool): ToolLogs? {
     val default = logLibrary.defaultRevision(current)?.number
     val mirrored = tool.mirrorKeys.map { logLibrary.getChoice(current.id, it) }
     val reloads = logLibrary.reloadCount(current.id, tool.choiceKey)
-    val drafts = rememberDraftRepository()
-    val draftVersion by drafts.version.collectAsState()
-    val written by rememberBinWriteGateway().commitCount.collectAsState()
-    val projectRoot = rememberAppProjectRepository()
-    val draftChanged = remember(current.id, tool, draftVersion, written, calibration.definitionsInBin) {
-        tool == LogTool.MAF && draftChangesFkkvs(
-            drafts, DraftCar(current.id, projectRoot.carDir(current.id)), calibration.definitionsInBin,
-        )
+    // Only the MAF page's selection depends on what the draft changed.
+    val draftChanged = tool == LogTool.MAF && run {
+        val drafts = rememberDraftRepository()
+        val draftVersion by drafts.version.collectAsState()
+        val written by rememberBinWriteGateway().commitCount.collectAsState()
+        remember(current.id, draftVersion, written, calibration.definitionsInBin) {
+            draftChangesFkkvs(drafts, DraftCar(current.id, projectRepo.carDir(current.id)), calibration.definitionsInBin)
+        }
     }
     return remember(current, changes, choice, mirrored, default, tool, reloads, logLibrary, definitionPlatforms, draftChanged) {
         resolveToolLogs(current, tool, logLibrary, definitionPlatforms, draftChanged)
