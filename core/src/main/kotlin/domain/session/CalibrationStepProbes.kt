@@ -37,6 +37,7 @@ internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepPr
     add(pressureSensorsProbe())
     add(veModelProbe())
     add(alphaNProbe())
+    add(displacementProbe())
     add(ownership(TORQUE_TIMING, "KFMIOP", listOf(KFMIOP), "MDNORM", "KFMDS", "KFMI_UM"))
     add(ownership(TORQUE_TIMING, "KFMIRL", listOf(KFMIRL)))
     add(ownership(TORQUE_TIMING, "KFZWOP", listOf(KFZWOP), "KFZWOP2", "KFZW_UM"))

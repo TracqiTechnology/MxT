@@ -7,6 +7,7 @@ import domain.math.map.Map3d
 import domain.model.alphan.AlphaNDiagnostic
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.optimizer.KfurlSelection
+import domain.model.wdkugdn.AlphaNCalculation
 import domain.model.wdkugdn.Wdkugdn
 import domain.model.wdkugdn.WdkugdnCam
 import domain.model.wdkugdn.WdkugdnInputs
@@ -45,8 +46,7 @@ data class WdkugdnPendingWrite(
     val target: WriteTarget,
     val title: String,
     val message: String,
-    val definition: TableDefinition,
-    val map: Map3d
+    val batch: List<Pair<TableDefinition, Map3d>>,
 )
 
 /**
@@ -78,8 +78,6 @@ data class WdkugdnUiState(
     val excludedLogsNote: String? = null,
     val calculation: Wdkugdn.Calculation? = null,
     val outputMap: Map3d? = null,
-    /** Cells edited or pasted over [outputMap]. */
-    val editedMap: Map3d? = null,
     val refusal: String? = null,
     val writeOutcome: BinWriteOutcome? = null,
     // MAF vs throttle-model diagnostic
@@ -91,7 +89,6 @@ data class WdkugdnUiState(
     val wdkugdnConfigured: Boolean get() = wdkugdnPair != null
     val kfwdkmsnConfigured: Boolean get() = kfwdkmsnPair != null
     val camUsed: List<Double>? get() = (calculation as? Wdkugdn.Calculation.Done)?.cam
-    val activeMap: Map3d? get() = editedMap ?: outputMap
 }
 
 /**
@@ -126,9 +123,6 @@ class WdkugdnViewModel(
     private var alphaNJob: Job? = null
     private val alphaNGen = AtomicLong(0L)
 
-    // Edits belong to the file and calculation they were typed over
-    private var lastEditResetKey: String? = null
-
     private val _uiState: MutableStateFlow<WdkugdnUiState>
     val uiState: StateFlow<WdkugdnUiState>
 
@@ -146,7 +140,7 @@ class WdkugdnViewModel(
             session.settings.wdkugdnLogHeaders.collect { rebuildAndRefresh() }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            session.settings.plsolSettings.collect { rebuildAndRefresh() }
+            session.settings.primaryFuelingSettings.collect { rebuildAndRefresh() }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.profileVersion.collect { rebuildAndRefresh() }
@@ -169,21 +163,6 @@ class WdkugdnViewModel(
         rebuildAndRefresh()
     }
 
-    fun editWdkugdn(map: Map3d) {
-        synchronized(stateLock) {
-            _uiState.update { prev ->
-                val base = prev.outputMap ?: return@update prev
-                prev.copy(editedMap = Map3d(base.xAxis.copyOf(), base.yAxis.copyOf(), map.zAxis))
-            }
-        }
-    }
-
-    fun resetWdkugdnEdits() {
-        synchronized(stateLock) {
-            _uiState.update { it.copy(editedMap = null) }
-        }
-    }
-
     fun onToolLogsChanged(
         signature: String?,
         files: List<File>,
@@ -204,20 +183,22 @@ class WdkugdnViewModel(
     fun canWriteWdkugdn(state: WdkugdnUiState = _uiState.value): Boolean {
         val (definition, current) = state.wdkugdnPair ?: return false
         val calculated = state.outputMap ?: return false
-        return !state.logsLoading && changesStoredCells(session.binWriter, definition, current, state.editedMap ?: calculated)
+        val cal = session.calibration.state.value
+        return !state.logsLoading && !cal.isReading && !cal.isRereadPending &&
+            changesStoredCells(session.binWriter, definition, current, calculated)
     }
 
     fun cellDiffersFromFile(state: WdkugdnUiState, row: Int, column: Int): Boolean {
         val (definition, original) = state.wdkugdnPair ?: return false
         val current = original.zAxis.getOrNull(row)?.getOrNull(column) ?: return false
-        val proposed = state.activeMap?.zAxis?.getOrNull(row)?.getOrNull(column) ?: return false
+        val proposed = state.outputMap?.zAxis?.getOrNull(row)?.getOrNull(column) ?: return false
         return changesStoredCell(session.binWriter, definition.zAxis, current, proposed)
     }
 
     fun requestWdkugdnWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
         val def = state.wdkugdnPair?.first ?: return
-        val map = state.activeMap ?: return
+        val map = state.outputMap ?: return
         if (!canWriteWdkugdn(state)) return
         _uiState.update {
             it.copy(
@@ -225,8 +206,7 @@ class WdkugdnViewModel(
                     target = writeTarget,
                     title = writeTarget.writeQuestion("WDKUGDN"),
                     message = "Are you sure you want to write WDKUGDN to the binary?",
-                    definition = def,
-                    map = map
+                    batch = listOf(def to map),
                 )
             )
         }
@@ -239,7 +219,7 @@ class WdkugdnViewModel(
     fun confirmWrite(): BinWriteOutcome? {
         val pending = _uiState.value.pendingWrite ?: return null
         _uiState.update { it.copy(pendingWrite = null) }
-        val outcome = session.binWriter.writeToDraft(pending.definition, pending.map, asked = pending.target)
+        val outcome = session.binWriter.writeBatchToDraft(pending.batch, asked = pending.target)
         _uiState.update { it.copy(writeOutcome = outcome) }
         return outcome
     }
@@ -281,7 +261,7 @@ class WdkugdnViewModel(
                 }
             }
 
-            val displacement = session.settings.plsolSettings.value.displacement
+            val displacement = session.settings.loadPrimaryFuelingSettings().displacement
             val alphaKey = if (!activeHasLogs || activeLogSignature == null) {
                 null
             } else {
@@ -404,20 +384,13 @@ class WdkugdnViewModel(
         val cam = WdkugdnCam.binDomain(breakpoints, parsedWdkugdnLogs?.logs.orEmpty(), camColumn)
         val noLogs = !activeHasLogs || (!logsLoading && parsedWdkugdnLogs?.logs.isNullOrEmpty())
 
-        val calculation: Wdkugdn.Calculation? = run {
-            val inputs = if (wdkugdnPair != null && kfwdkmsnPair != null && logRefusal == null) {
-                setup.inputs(wdkugdnPair.second, kfwdkmsnPair.second, hack5120 = hack5120)
-            } else null
-            inputs?.let { Wdkugdn.calculate(it, cam.angles) }
-        }
+        val calculation = if (wdkugdnPair != null && kfwdkmsnPair != null && logRefusal == null) {
+            AlphaNCalculation.chokeBoundary(setup, wdkugdnPair.second, kfwdkmsnPair.second, hack5120, cam)
+        } else null
         val outputMap = (calculation as? Wdkugdn.Calculation.Done)?.map
         val refusal = (setup.refusals + listOfNotNull(logRefusal, (calculation as? Wdkugdn.Calculation.Refused)?.reason))
             .takeIf { it.isNotEmpty() && wdkugdnPair != null && kfwdkmsnPair != null }
             ?.joinToString(" ")
-
-        val editKey = "${cal.mapSource?.canonicalPath}|${cal.readCommit}|${cal.mapSelectionVersion}|$hack5120|$logsKey"
-        val editedMap = prev.editedMap.takeIf { editKey == lastEditResetKey && outputMap != null }
-        lastEditResetKey = editKey
 
         return prev.copy(
             selectedView = selectedView,
@@ -439,7 +412,6 @@ class WdkugdnViewModel(
             excludedLogsNote = excludedLogsNote,
             calculation = calculation,
             outputMap = outputMap,
-            editedMap = editedMap,
             refusal = refusal
         )
     }

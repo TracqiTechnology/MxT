@@ -59,11 +59,12 @@ class HowToUseTest {
                 }
             }
         }
-        assertEquals(44, listedSteps, "18 steps on ME7, 10 on MED17, 10 on MED9 and 6 on Motronic")
+        assertEquals(45, listedSteps, "19 steps on ME7, 10 on MED17, 10 on MED9 and 6 on Motronic")
 
         val expectedAnchors = setOf(
-            // ME7 (11 baseline tab anchors + VE Model + Signal Chain)
+            // ME7 (11 baseline tab anchors + VE Model + Signal Chain + Displacement)
             "documentation/me7-calibration-guide.md#ve-model",
+            "documentation/me7-calibration-guide.md#displacement",
             "documentation/me7-calibration-guide.md#fueling-krkte--injector-scaling",
             "documentation/me7-calibration-guide.md#closed-loop-mlhfm",
             "documentation/me7-calibration-guide.md#open-loop-mlhfm",

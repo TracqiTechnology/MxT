@@ -78,6 +78,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.MAP_SENSOR -> inStepContent(hasTestTag("map-wizard-v1"))
                 CalibrationStepId.VE_MODEL -> inStepContent(hasTestTag("vemodel-write-band"))
                 CalibrationStepId.ALPHA_N -> inStepContent(hasTestTag("alphan-write-band"))
+                CalibrationStepId.DISPLACEMENT -> inStepContent(hasTestTag("displacement-write-band"))
                 CalibrationStepId.TORQUE_TIMING -> inStepContent(hasTestTag("torque-timing-page"))
                 CalibrationStepId.SIGNAL_CHAIN -> inStepContent(hasTestTag("signalchain-screen"))
                 CalibrationStepId.BOOST_REQUEST -> inStepContent(hasTestTag("plsol-view-pills") or hasText("Request"))

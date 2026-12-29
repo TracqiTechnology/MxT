@@ -82,7 +82,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         ),
         CalibrationGroup(
             CalibrationGroupId.AIR_MODEL,
-            listOf(CalibrationStepId.MAP_SENSOR, CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)
+            listOf(CalibrationStepId.MAP_SENSOR, CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N, CalibrationStepId.DISPLACEMENT)
         ),
         CalibrationGroup(
             CalibrationGroupId.TORQUE_TIMING,
@@ -116,6 +116,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.INJECTORS to setOf("FKKVS"),
         CalibrationStepId.LAMBDA_TARGET to emptySet(),
         CalibrationStepId.ALPHA_N to emptySet(),
+        CalibrationStepId.DISPLACEMENT to emptySet(),
         CalibrationStepId.TORQUE_TIMING to setOf("Pedal"),
         CalibrationStepId.BOOST_CONTROL to setOf("Faults"),
         CalibrationStepId.INTAKE_TEMP to emptySet(),
@@ -172,6 +173,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.VE_MODEL -> "#ve-model"
         CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
         CalibrationStepId.ALPHA_N -> "#wdkugdn-throttle-body-choke-point"
+        CalibrationStepId.DISPLACEMENT -> "#displacement"
         CalibrationStepId.TORQUE_TIMING ->
             if (isTimingView(view)) "#kfzwop-optimal-ignition-timing" else "#kfmiop-loadfill-to-torque"
         CalibrationStepId.BOOST_REQUEST -> "#plsol---pressure-to-load-conversion"
