@@ -4,6 +4,7 @@ import data.logs.RevisionLogStore
 import data.logs.StoredLog
 import data.model.EcuPlatform
 import data.project.Car
+import data.project.dynoProfileInForce
 import data.project.revLabel
 import domain.model.logplotter.*
 import domain.model.optimizer.PullSegmenter.PullQuality
@@ -140,6 +141,9 @@ class LogPlotterViewModel(
     private var boundInitialLogId: String? = null
     private var nextPaneId: Int = 3
     private var userEditedPullSelection: Boolean = false
+    /** The dyno profile as it was before the change now being typed or dragged; null when there is none. */
+    private var editStart: VehicleDynoProfile? = null
+    private var refusal: String? = null
     private var lastLogLoadKey: LogLoadKey? = null
     private var lastCohortLoadKey: CohortLoadKey? = null
     private var boundRunId: String? = null
@@ -182,6 +186,8 @@ class LogPlotterViewModel(
                 boundRunId = opened?.runId
 
                 if (carChanged) {
+                    editStart = null
+                    refusal = null
                     logLoadSeq++
                     cohortLoadSeq++
                     lastLogLoadKey = null
@@ -189,7 +195,8 @@ class LogPlotterViewModel(
                     nextPaneId = 3
                     userEditedPullSelection = false
                     val defaultCohorts = buildDefaultCohorts(availRevs)
-                    val defaultProfile = VehicleDynoProfile.defaultFor(car.family, car.name)
+                    val defaultProfile = session.settings.dynoProfile.value
+                        ?: car.dynoProfileInForce
                     applyAndRecomputeLocked(
                         car = car,
                         forceCancelLogs = true,
@@ -453,8 +460,44 @@ class LogPlotterViewModel(
 
     // ── Dyno Setup, Units, Pull Filters & ET Ranges ───────────────────────
 
+    /** A finished change, like a preset: shown and saved with the car. */
     fun updateDynoProfile(profile: VehicleDynoProfile) {
+        settleDynoProfile()
+        profile.unusableReason()?.let { reason ->
+            _uiState.update { it.copy(statusNotice = reason) }
+            return
+        }
         mutateAndRecompute { it.copy(dynoProfile = profile) }
+        saveDynoProfile(profile)
+    }
+
+    /**
+     * A change still being typed or dragged: shown, not yet saved. Settings no car has are refused, which leaves
+     * what was there before this change.
+     */
+    fun previewDynoProfile(profile: VehicleDynoProfile) {
+        val current = _uiState.value.dynoProfile
+        val start = editStart ?: current
+        refusal = profile.unusableReason()
+        editStart = start
+        val shown = if (refusal == null) profile else start
+        if (shown != current) mutateAndRecompute { it.copy(dynoProfile = shown) }
+    }
+
+    /** The change being previewed is finished: saves it. */
+    fun settleDynoProfile() {
+        val start = editStart ?: return
+        editStart = null
+        refusal?.let { reason -> _uiState.update { it.copy(statusNotice = reason) } }
+        refusal = null
+        val profile = _uiState.value.dynoProfile
+        if (profile != start) saveDynoProfile(profile)
+    }
+
+    private fun saveDynoProfile(profile: VehicleDynoProfile) {
+        runCatching { session.settings.saveDynoProfile(profile) }.onFailure { e ->
+            _uiState.update { it.copy(statusNotice = "Dyno setup not saved: ${e.message}") }
+        }
     }
 
     fun updateUnits(units: PlotterUnits) {
@@ -725,6 +768,7 @@ class LogPlotterViewModel(
     }
 
     override fun close() {
+        settleDynoProfile()
         synchronized(stateLock) {
             boundRunId = null
             _uiState.update { withRun(it, null).copy(loadedTables = emptyList(), tablesById = emptyMap()) }

@@ -1,5 +1,11 @@
 package ui.screens.plotter
 
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -252,6 +258,7 @@ internal fun PillTextInput(
     tq: TqColors,
     placeholder: String = "",
     modifier: Modifier = Modifier,
+    onEditingDone: () -> Unit = {},
 ) {
     Row(
         modifier = modifier
@@ -273,9 +280,23 @@ internal fun PillTextInput(
                 singleLine = true,
                 textStyle = TextStyle(fontSize = 12.5.sp, fontFamily = TqFonts.Mono, fontWeight = FontWeight.Medium, color = tq.text),
                 cursorBrush = SolidColor(tq.violet),
-                modifier = Modifier.fillMaxWidth().testTag(testTag),
+                modifier = Modifier.fillMaxWidth().onEditingDone(onEditingDone).testTag(testTag),
             )
         }
+    }
+}
+
+/** Calls [done] when the field loses the focus or Enter is pressed in it. */
+@Composable
+private fun Modifier.onEditingDone(done: () -> Unit): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return onFocusChanged {
+        if (focused && !it.isFocused) done()
+        focused = it.isFocused
+    }.onPreviewKeyEvent {
+        val enter = it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)
+        if (enter) done()
+        enter
     }
 }
 
@@ -289,9 +310,14 @@ internal fun PillNumericField(
     allowBlank: Boolean = false,
     onClear: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    /** Whether [onCommit] gets NaN for text that is no number, so that it can be refused. */
+    commitUnreadable: Boolean = false,
+    onEditingDone: () -> Unit = {},
     onCommit: (Double) -> Unit,
 ) {
-    var text by remember(value) { mutableStateOf(value) }
+    // What is being typed stays in the field until it is left, whatever the value becomes meanwhile.
+    var typed by remember { mutableStateOf<String?>(null) }
+    val text = typed ?: value
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -310,17 +336,18 @@ internal fun PillNumericField(
             BasicTextField(
                 value = text,
                 onValueChange = { raw ->
-                    text = raw
+                    typed = raw
                     if (raw.isBlank() && allowBlank) {
                         onClear?.invoke()
                     } else {
-                        raw.parseDecimalOrNull()?.let(onCommit)
+                        val number = raw.parseDecimalOrNull() ?: Double.NaN.takeIf { commitUnreadable }
+                        number?.let(onCommit)
                     }
                 },
                 singleLine = true,
                 textStyle = TextStyle(fontSize = 12.5.sp, fontFamily = TqFonts.Mono, fontWeight = FontWeight.Medium, color = tq.text),
                 cursorBrush = SolidColor(tq.violet),
-                modifier = Modifier.fillMaxWidth().testTag(testTag),
+                modifier = Modifier.fillMaxWidth().onEditingDone { typed = null; onEditingDone() }.testTag(testTag),
             )
         }
         if (suffix.isNotBlank()) {
@@ -336,11 +363,15 @@ internal fun CompactLabeledPillNumber(
     testTag: String,
     tq: TqColors,
     modifier: Modifier = Modifier,
+    onEditingDone: () -> Unit = {},
     onCommit: (Double) -> Unit,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, fontSize = 10.sp, fontFamily = TqFonts.Mono, color = tq.text3, maxLines = 1)
-        PillNumericField(value = value, suffix = "", testTag = testTag, tq = tq, onCommit = onCommit)
+        PillNumericField(
+            value = value, suffix = "", testTag = testTag, tq = tq,
+            commitUnreadable = true, onEditingDone = onEditingDone, onCommit = onCommit,
+        )
     }
 }
 
