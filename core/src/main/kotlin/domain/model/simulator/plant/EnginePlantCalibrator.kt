@@ -377,7 +377,7 @@ object EnginePlantCalibrator {
         if (validVe.size < 10) {
             warnings += "Limited load/MAP samples (${validVe.size}); using nominal Bosch VE model."
         }
-        return tempModel.copy(loadRmsePct = loadRmse)
+        return tempModel.copy(loadRmsePct = loadRmse, coolantLogged = allSamples.any { it.coolantLogged })
     }
 
     /** The mean of [value] over the rows near each grid speed, gaps taking the nearest speed's; null when no row has one. */
@@ -467,7 +467,8 @@ object EnginePlantCalibrator {
             }
         } else null
 
-        val refVBat = medianOrNull(samples.map { it.batteryVolts }.filter { it.isFinite() && it in 10.0..16.0 }) ?: 14.0
+        val loggedVBat = medianOrNull(samples.map { it.batteryVolts }.filter { it.isFinite() && it in 10.0..16.0 })
+        val refVBat = loggedVBat ?: SimulatorDefaults.BATTERY_VOLTS
         val refEth = medianOrNull(samples.map { it.ethanolPct }.filter { it.isFinite() && it in 0.0..100.0 }) ?: 10.0
         val hasWidebandClosedLoopWot = ecuModule.simulator.wotWidebandClosedLoop ||
             (wotWithClFlagCount >= 10 && wotClosedLoopCount.toDouble() / wotWithClFlagCount > 0.5)
@@ -526,6 +527,7 @@ object EnginePlantCalibrator {
             hasWidebandClosedLoopWot = hasWidebandClosedLoopWot,
             pfiShareByRpm = pfiShareByRpm,
             refBatteryVolts = refVBat,
+            batteryLogged = loggedVBat != null,
             refEthanolPct = refEth,
             exhaustTempGrid = fitExhaustTemperature(samples),
             observedFuelCells = observedCells

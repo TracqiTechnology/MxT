@@ -143,6 +143,29 @@ class ReplayDefaultCoverageTest {
     }
 
     @Test
+    fun `a coolant temperature or battery voltage no log has marks the duty it was assumed for`() {
+        val med17 = EcuCalibrationSnapshot(
+            label = "med17 limit", platform = EcuPlatform.MED17, displacementLiters = 2.5, cylinders = 5, ldrxn = flat(190.0),
+            kfldimx = flat(40.0), kfldiopu = flat(0.0), kfldiwl = flat(0.0), kfldibs = flat(0.0)
+        )
+        fun entriesBehindDuty(coolant: Boolean, volts: Double): Set<String> {
+            val pull = car.pull(50.0) { it.copy(coolantLogged = coolant, batteryVolts = volts) }
+            val earlier = RevisionPulls(1, listOf(30.0, 45.0, 60.0).map { car.pull(it) })
+            val scored = PlantBacktestValidator.heldOut(listOf(RevisionPulls(2, listOf(pull)), earlier), 1) { med17 }
+            val report = ReplayReport.of(scored, null)
+            assertTrue(EcuSignal.WASTEGATE_DUTY in report.ecuSignalsUsingDefaults)
+            return scored.single().ecuDefaultedInputs.map { it.name }
+                .filter { it == "COOLANT_TEMPERATURE" || it == "BATTERY_VOLTAGE" }.toSet()
+        }
+
+        assertEquals(setOf("COOLANT_TEMPERATURE", "BATTERY_VOLTAGE"), entriesBehindDuty(false, Double.NaN))
+        assertEquals(emptySet(), entriesBehindDuty(true, 14.0))
+        assertTrue(EcuSignal.WASTEGATE_DUTY.inputs.map { it.name }.containsAll(
+            listOf("KFLDIWL", "KFLDIBS", "CWLDIMX", "COOLANT_TEMPERATURE", "BATTERY_VOLTAGE")
+        ))
+    }
+
+    @Test
     fun `missing injector dead time marks the port time score`() {
         val earlier = RevisionPulls(1, listOf(30.0, 45.0, 60.0).map { car.pull(it) { row -> row.copy(targetLambda = 0.82) } })
         val pull = car.pull(50.0) { row ->

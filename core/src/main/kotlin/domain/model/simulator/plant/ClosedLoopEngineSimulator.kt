@@ -244,7 +244,9 @@ object ClosedLoopEngineSimulator {
                 knockFallback = plant.airflow.appliesKnockFallback,
                 exhaustTemperature = plant.fueling.exhaustTempGrid != null,
                 fupsrls = plant.airflow.med17FupsrlsByRpm != null,
-                pbrints = plant.airflow.med17PbrintsByRpm != null
+                pbrints = plant.airflow.med17PbrintsByRpm != null,
+                coolant = plant.airflow.coolantLogged,
+                batteryVolts = plant.fueling.batteryLogged
             )
         ) + estimatedOfTheEngine(plant)
 
@@ -383,6 +385,7 @@ object ClosedLoopEngineSimulator {
                 control = control,
                 controlDt = if (i == 0) 0.0 else dt,
                 camFactorLogged = s.camFactor.takeIf { it.isFinite() },
+                batteryVolts = s.batteryVolts.takeIf { it.isFinite() } ?: plant.fueling.refBatteryVolts,
                 dt = dt,
                 baro = s.baroMbar,
                 iat = s.iatC,
@@ -431,7 +434,8 @@ object ClosedLoopEngineSimulator {
         me7Cal: Me7Simulator.CalibrationSet,
         referenceBase: EcuCalibrationSnapshot,
         conditions: SimulationConditions,
-        camFactorLogged: Double? = null
+        camFactorLogged: Double? = null,
+        batteryVolts: Double = plant.fueling.refBatteryVolts
     ): StepTransition {
         val ecuModule = ecu.registry.EcuModules.forPlatform(calibration.platform)
         val simAdapter = ecuModule.simulator
@@ -471,8 +475,8 @@ object ClosedLoopEngineSimulator {
         val lde = plsol - pvdksIn
         val relSetpointMbar = (plsol - baro).coerceAtLeast(0.0)
         val boost = boostDuty(
-            control.boost, simAdapter, physics, calibration, rpm, plsol, pvdksIn, baro, iat, controlDt,
-            plant.turbo.isExternalBoostControl
+            control.boost, simAdapter, physics, calibration, rpm, plsol, pvdksIn, baro, iat, clt, batteryVolts,
+            controlDt, plant.turbo.isExternalBoostControl
         )
         val wgdc = boost.wgdcPct
         val nextLditv = boost.lditvPct
@@ -689,6 +693,8 @@ object ClosedLoopEngineSimulator {
         pressureMbar: Double,
         baro: Double,
         iat: Double,
+        coolantC: Double,
+        batteryVolts: Double,
         controlDt: Double,
         externalBoostControl: Boolean
     ): BoostDuty {
@@ -698,18 +704,23 @@ object ClosedLoopEngineSimulator {
         val dynamicThreshold = calibration.umdyldr ?: defaultThreshold
 
         val maxWgdcPct = calibration.tvldmx ?: simAdapter.maxWgdcPct
+        val ecu = simAdapter as SimulatedEcu
+        val standalone = calibration.kfldiopu?.let { ecu.kfldiopuStandaloneAllowed(it) } == true
+        // What goes on top of KFLDIMX: LDIATA, the KFLDIOPU and KFLDIWL pair and KFLDIBS (MED17.1.62 FR, LDRPID).
+        val offsets = calibration.imxAmbOffsetAt(rpm, iat) +
+            calibration.imxAltitudeWarmUpAt(rpm, baro, coolantC, standalone) + calibration.imxBatteryOffsetAt(rpm, batteryVolts)
         if (externalBoostControl) {
             val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)
-            val imxAmb = calibration.imxAmbOffsetAt(rpm, iat)
+            // MED9 and Motronic, which have no KFLDIWL, keep KFLDIOPU out of an external controller's limit.
+            val terms = if (SimulatorInput.KFLDIWL in ecu.inputs()) offsets else calibration.imxAmbOffsetAt(rpm, iat)
             val imxLimit = rawImx?.takeIf { it.isFinite() && it > 0.0 }
-                ?.let { (it + imxAmb).coerceIn(0.0, maxWgdcPct) } ?: 0.0
+                ?.let { (it + terms).coerceIn(0.0, maxWgdcPct) } ?: 0.0
             return BoostDuty(0.0, 0.0, imxLimit)
         }
-        // The I-term may go LDDIMXN above and LDDIMNN below its steady-state need: KFLDIMX plus the altitude
-        // (KFLDIOPU) and intake temperature (LDIATA) offsets, never past TVLDMX (LDRPID, me7-raw.txt:143580-143635
-        // and 144378-144380).
+        // The I-term may go LDDIMXN above and LDDIMNN below its steady-state need: KFLDIMX plus those terms, never past
+        // TVLDMX (LDRPID, me7-raw.txt:143580-143635 and 144378-144380).
         val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)?.takeIf { it.isFinite() && it >= 0.0 }
-        val need = (rawImx ?: maxWgdcPct) + calibration.imxAmbOffsetAt(rpm, iat) + calibration.imxAltitudeOffsetAt(rpm, baro)
+        val need = (rawImx ?: maxWgdcPct) + offsets
         val imxLimit = (need + calibration.imxUpperMarginAt(rpm)).coerceIn(0.0, maxWgdcPct)
         val lowerMargin = calibration.imxLowerMarginAt(rpm)
         val lowerLimit = if (rawImx != null && lowerMargin != null) (need - lowerMargin).coerceIn(0.0, imxLimit)

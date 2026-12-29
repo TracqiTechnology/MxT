@@ -74,7 +74,8 @@ object EcuReplay {
                 controlledAt = s.timeSec
                 ClosedLoopEngineSimulator.boostDuty(
                     controller, adapter, module.physics, calibration, s.rpm, setpoints.boostMbar, pressure, s.baroMbar,
-                    s.iatC, dt, externalBoostControl = false
+                    s.iatC, s.coolantC, s.batteryVolts.takeIf { it.isFinite() } ?: SimulatorDefaults.BATTERY_VOLTS, dt,
+                    externalBoostControl = false
                 ).wgdcPct
             }
 

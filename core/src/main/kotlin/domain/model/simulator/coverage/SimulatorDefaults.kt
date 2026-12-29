@@ -44,6 +44,15 @@ object SimulatorDefaults {
 
     const val LDIATA_PCT = 0.0
     const val KFLDIOPU_PCT = 0.0
+    const val KFLDIWL_PCT = 0.0
+    const val KFLDIBS_PCT = 0.0
+    const val CWLDIMX = 0
+    /** KFLDIWL's warm value applies from this coolant temperature, or from the map's highest start temperature. */
+    const val WARM_COOLANT_MIN_C = 70.0
+    /** ME7's KFLDIOPU may go without KFLDIWL where it is this near zero at its highest pressure. */
+    const val SEA_LEVEL_ZERO_TOLERANCE = 0.5
+    /** The battery voltage with none logged. */
+    const val BATTERY_VOLTS = 14.0
     const val LDDIMXN_PCT = 0.0
     /** The I-term's lower limit with no LDDIMNN. */
     const val LOWER_LIMIT_PCT = 0.0

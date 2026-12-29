@@ -112,7 +112,9 @@ data class AirflowPlantModel(
     val camFactorByRpm: DoubleArray? = null,
     /** Share of the rows near each grid speed under the knock fallback; null where no row is. */
     val knockFallbackByRpm: DoubleArray? = null,
-    val observedVeByRpm: BooleanArray? = null
+    val observedVeByRpm: BooleanArray? = null,
+    /** Whether any log has the coolant temperature. */
+    val coolantLogged: Boolean = false
 ) {
     fun wasAirflowLoggedAt(rpm: Double): Boolean =
         gridIndexOf(rpmGrid, rpm)?.let { observedVeByRpm?.getOrNull(it) } == true
@@ -234,7 +236,9 @@ data class FuelingPlantModel(
     /** Observed or default MED17 PFI fuel share (0..1) on [rpmGrid]. */
     val pfiShareByRpm: DoubleArray? = null,
     /** Median logged battery voltage (V) for TVUB dead-time evaluation. */
-    val refBatteryVolts: Double = 14.0,
+    val refBatteryVolts: Double = SimulatorDefaults.BATTERY_VOLTS,
+    /** Whether any log has the battery voltage [refBatteryVolts] is the median of. */
+    val batteryLogged: Boolean = false,
     /** Baseline logged ethanol content (%) used for What-If flex-fuel stoichiometry scaling. */
     val refEthanolPct: Double = 10.0,
     /** The logged exhaust temperature (°C) over the two grids; null when no log has one. */

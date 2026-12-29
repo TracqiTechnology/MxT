@@ -1,5 +1,6 @@
 package ecu.med17
 
+import domain.math.map.Map3d
 import domain.model.logplotter.VehicleDynoProfile
 import domain.model.plsol.Plsol
 import domain.model.rlsol.Rlsol
@@ -37,18 +38,19 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
     override fun inputs(): List<SimulatorInput> = listOf(
             LDRXN, KFMIRL, KFMIOP, KLMDMXNMOT, KFMDRLMXNMOT, KFRLXTSRN, MDNORM,
             KFLDHBN, KFVNTUXS, KFVVTVATU, PVDSRXABS, DS1_BOOST_TARGET, KFURL, KFPRG, KFPBRK, FUPSRLS, PBRINTS, CAM_ANGLE,
-            KFLDRL, KFLDIMX, LDIATA, KFLDIOPU, LDDIMXN, LDDIMNN, TVLDMX, LIMIT_ADAPTATION,
+            KFLDRL, KFLDIMX, LDIATA, KFLDIOPU, KFLDIWL, KFLDIBS, CWLDIMX, COOLANT_TEMPERATURE, BATTERY_VOLTAGE,
+            LDDIMXN, LDDIMNN, TVLDMX, LIMIT_ADAPTATION,
             UMDYLDR, KFLDRQ0, KFLDRQ1, KFLDRQ2, LDRQ0S, LDRQ1ST,
             KRKTE, TVUB, RKW, PFI_SPLIT, INJECTION_TIME, LAMFA, KFLBTS, TABGBTS, EXHAUST_TEMPERATURE,
             KFZW, KFZW2, KFZWOP, KFZWOP2, TORQUE_INTERVENTIONS, LATE_LIMIT, EGR_LAMBDA_TIMING, BANK2_OFFSET, CONTINUOUS_CAM
         )
 
-    /**
-     * The quasi-stationary gains stay coupled to the dynamic ones, ignition is one KFZW lookup, and what KFLDIOPU holds
-     * depends on the codeword CWLDIMX (MED17.1.62 FR, LDRPID), so it is not added to the I-term limit.
-     */
+    /** The quasi-stationary gains stay coupled to the dynamic ones, and ignition is one KFZW lookup. */
     override fun unread(): Set<SimulatorInput> =
-        setOf(SimulatorInput.LDRQ0S, SimulatorInput.LDRQ1ST, SimulatorInput.KFZW2, SimulatorInput.KFZWOP2, SimulatorInput.KFLDIOPU)
+        setOf(SimulatorInput.LDRQ0S, SimulatorInput.LDRQ1ST, SimulatorInput.KFZW2, SimulatorInput.KFZWOP2)
+
+    /** MED17's KFLDIOPU is large at sea level and KFLDIWL takes it off again. */
+    override fun kfldiopuStandaloneAllowed(kfldiopu: Map3d): Boolean = false
 
     /**
      * With `fupsrls_w` the request comes from it and `pbrints_w`, not from KFURL, KFPRG and KFPBRK; without it from
@@ -69,7 +71,6 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
     override fun nameOf(input: SimulatorInput): String = when (input) {
         SimulatorInput.KFMIRL -> "KFLMIRL"
         SimulatorInput.KFMIOP -> "KFLMIOP"
-        SimulatorInput.LDIATA -> "BstCtl_rIntglLimAmbT_M"
         SimulatorInput.LDRQ0S -> "LDRQ0ST"
         // The port side is modelled from KRKATE; the direct side is not.
         SimulatorInput.INJECTION_TIME -> "injection time (direct)"

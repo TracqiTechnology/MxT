@@ -80,7 +80,7 @@ object Med17MapCatalog : EcuMapCatalog, SourcedMapCatalog {
         val pvdsrxabs = ctx.scalar(ctx.symbol("PVDSRXABS", requireScalar = true))
         val mdnorm = ctx.scalar(ctx.symbol("MDNORM", requireScalar = true))
         val ds1BoostTarget = if (useSwitchTables) ctx.symbol("DS1_BoostTarget", "BstCtl_pTgt", preferNameContains = sw) else null
-        val imxAmbOffset = ctx.symbol("BstCtl_rIntglLimAmbT_M", require2d = true)
+        val imxAmbOffset = ctx.symbol("LDIATA")
 
         fun switched(family: CalibrationMapFamily): Map3d? =
             if (useSwitchTables) resolveDs1SwitchedMap(family, ctx, sw) else null

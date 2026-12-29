@@ -72,6 +72,7 @@ class EcuMapsFromBinTest {
     private fun limited(tvldmx: Double, lddimxn: Double?, lddimnn: Double?) = stock.copy(
         kfldimx = flat(arrayOf(0.0, 4000.0), 40.0),
         kfldiopu = flat(arrayOf(500.0, 1100.0), 5.0),
+        kfldiwl = flat(arrayOf(0.0, 10.0), 0.0),
         imxAmbOffset = null,
         lddimxn = lddimxn?.let(::curve),
         lddimnn = lddimnn?.let(::curve),
@@ -100,6 +101,223 @@ class EcuMapsFromBinTest {
         val unread = run(limited(95.0, lddimxn = null, lddimnn = null)).steps
         for (step in unread) assertEquals(45.0, step.kfldimxLimitPct, 1e-9)
         assertTrue(unread.first().lditvPct < 35.0)
+    }
+
+    // ── The I-term limit's terms ────────────────────────────────
+
+    /** The stock car's plant with the intake temperature held, so every step has the same limit. */
+    private val steady by lazy {
+        plant.copy(intakeRise = null, fueling = plant.fueling.copy(refBatteryVolts = 14.0))
+    }
+
+    private val kfldimx by lazy { table("KFLDIMX", flat(arrayOf(0.0, 4000.0), 40.0)) }
+    private val lddimxn by lazy { table("LDDIMXN", curve(3.0)) }
+
+    /** -6 % at the run's 25 °C charge air. */
+    private val ldiata by lazy {
+        table("LDIATA", Map3d(arrayOf(0.0, 20.0, 30.0, 80.0), arrayOf(0.0), arrayOf(arrayOf(0.0, -6.0, -6.0, -12.0))))
+    }
+    private val outsideAir by lazy { table("BstCtl_rIntglLimAmbT_M", flat(arrayOf(-20.0, 80.0), 9.0)) }
+
+    private fun altitude(map: Map3d = flat(arrayOf(500.0, 1100.0), 50.0)) = table("KFLDIOPU", map)
+
+    /** Over air mass since start (x) and start temperature (y); the warm engine's value is where both are highest. */
+    private fun warmUp(warm: Double, hottestStart: Double = 90.0) = table(
+        "KFLDIWL", Map3d(arrayOf(0.0, 10.0), arrayOf(0.0, hottestStart), arrayOf(arrayOf(0.0, -10.0), arrayOf(-20.0, warm)))
+    )
+
+    /** Over battery voltage in mV (x) and engine speed (y). */
+    private val battery by lazy {
+        table("KFLDIBS", Map3d(arrayOf(8000.0, 14000.0, 16000.0), rpms, Array(rpms.size) { arrayOf(9.0, 2.0, -3.0) }))
+    }
+
+    /** As MED17's definitions have it: a title saying "Code word", with the symbol in the description. */
+    private fun codeword(value: Double): Pair<TableDefinition, Map3d> {
+        val scalar = table("x", Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(value))))
+        return scalar.first.copy(
+            tableName = "Code word for application procedure KFLDIMX / KFLDIOPU", tableDescription = "CWLDIMX "
+        ) to scalar.second
+    }
+
+    private val med17Terms by lazy { listOf(kfldimx, ldiata, altitude(), warmUp(-50.0), battery, lddimxn) }
+
+    private fun snapshot(platform: EcuPlatform, tables: List<Pair<TableDefinition, Map3d>>) =
+        EcuCalibrationSnapshot.fromMapList(tables, platform, label = "$platform limit terms")
+
+    /** The one I-term limit every step of a pull has. */
+    private fun limitOf(
+        calibration: EcuCalibrationSnapshot, conditions: SimulationConditions = pull, engine: EnginePlantModel = steady
+    ): Double {
+        val limits = ClosedLoopEngineSimulator.simulatePull(engine, calibration, conditions, referenceBase = stock)
+            .steps.map { Math.round(it.kfldimxLimitPct * 1e6) / 1e6 }.distinct()
+        return limits.single()
+    }
+
+    private fun entries(calibration: EcuCalibrationSnapshot, logs: LoggedInputs = LoggedInputs()) =
+        (EcuModules.forPlatform(calibration.platform).simulator as SimulatedEcu).coverage(calibration, logs)
+            .entries.associateBy { it.name }
+
+    private fun note(calibration: EcuCalibrationSnapshot, name: String) =
+        (entries(calibration).getValue(name).source as CoverageSource.FromBin).note
+
+    @Test
+    fun `MED17 adds LDIATA, KFLDIOPU, KFLDIWL and KFLDIBS to KFLDIMX and reads no outside-air table`() {
+        val calibration = snapshot(EcuPlatform.MED17, med17Terms + outsideAir)
+
+        // 40 - 6 + 50 - 50 + 2, and 3 above it.
+        assertEquals(39.0, limitOf(calibration))
+        val listed = entries(calibration)
+        for (name in listOf("LDIATA", "KFLDIOPU", "KFLDIWL", "KFLDIBS")) {
+            assertNull((listed.getValue(name).source as CoverageSource.FromBin).note, name)
+        }
+        assertTrue("BstCtl_rIntglLimAmbT_M" !in listed)
+    }
+
+    @Test
+    fun `KFLDIBS is read the same with engine speed on either axis`() {
+        val volts = arrayOf(8000.0, 14000.0, 16000.0)
+        val turned = table("KFLDIBS", Map3d(rpms, volts, arrayOf(arrayOf(9.0, 9.0), arrayOf(2.0, 2.0), arrayOf(-3.0, -3.0))))
+        fun limitAt(kfldibs: Pair<TableDefinition, Map3d>, refVolts: Double) = limitOf(
+            snapshot(EcuPlatform.MED17, listOf(kfldimx, ldiata, altitude(), warmUp(-50.0), kfldibs, lddimxn)),
+            engine = steady.copy(fueling = steady.fueling.copy(refBatteryVolts = refVolts))
+        )
+
+        for (kfldibs in listOf(battery, turned)) {
+            assertEquals(39.0, limitAt(kfldibs, 14.0), "${kfldibs.second.xAxis.toList()}")
+            assertEquals(46.0, limitAt(kfldibs, 8.0), "${kfldibs.second.xAxis.toList()}")
+        }
+    }
+
+    @Test
+    fun `MED17 adds neither of KFLDIOPU and KFLDIWL where it has only one, and says which it left out`() {
+        val noWarmUp = snapshot(EcuPlatform.MED17, listOf(kfldimx, ldiata, altitude(), battery, lddimxn))
+        val noAltitude = snapshot(EcuPlatform.MED17, listOf(kfldimx, ldiata, warmUp(-50.0), battery, lddimxn))
+
+        assertEquals(39.0, limitOf(noWarmUp))
+        assertEquals("not applied, no KFLDIWL", note(noWarmUp, "KFLDIOPU"))
+        assertTrue(entries(noWarmUp).getValue("KFLDIWL").source is CoverageSource.Defaulted)
+        assertEquals(39.0, limitOf(noAltitude))
+        assertEquals("not applied, no KFLDIOPU", note(noAltitude, "KFLDIWL"))
+    }
+
+    @Test
+    fun `ME7 takes KFLDIOPU alone only where it is near zero at its highest pressure at every speed`() {
+        // Over ambient pressure 500 and 1100 hPa; at 800 the two count the same.
+        fun alone(slowTop: Double, fastTop: Double) = snapshot(
+            EcuPlatform.ME7,
+            listOf(kfldimx, altitude(Map3d(arrayOf(500.0, 1100.0), rpms, arrayOf(arrayOf(8.0, slowTop), arrayOf(8.0, fastTop)))), lddimxn)
+        )
+        val high = pull.copy(baroMbar = 800.0)
+
+        assertEquals(47.0, limitOf(alone(0.0, 0.0), high))
+        assertNull(note(alone(0.0, 0.0), "KFLDIOPU"))
+        assertEquals(47.2, limitOf(alone(0.4, 0.4), high))
+        assertEquals(43.0, limitOf(alone(0.6, 0.6), high))
+        assertEquals(43.0, limitOf(alone(0.0, 2.0), high))
+        assertEquals("not applied, no KFLDIWL", note(alone(0.0, 2.0), "KFLDIOPU"))
+    }
+
+    @Test
+    fun `KFLDIOPU and KFLDIWL go in only with a warm engine`() {
+        fun calibration(hottestStart: Double) =
+            snapshot(EcuPlatform.ME7, listOf(kfldimx, altitude(flat(arrayOf(500.0, 1100.0), 8.0)), warmUp(-5.0, hottestStart), lddimxn))
+        fun limitAt(coolant: Double, hottestStart: Double = 90.0) = limitOf(calibration(hottestStart), pull.copy(coolantC = coolant))
+
+        assertEquals(46.0, limitAt(70.0))
+        assertEquals(43.0, limitAt(69.0))
+        // A map that ends below 70 °C is warm from its own highest start temperature.
+        assertEquals(46.0, limitAt(60.0, hottestStart = 60.0))
+        assertEquals(43.0, limitAt(55.0, hottestStart = 60.0))
+    }
+
+    @Test
+    fun `CWLDIMX changes what the coverage list says and not the limit`() {
+        val ambient = snapshot(EcuPlatform.MED17, med17Terms + codeword(0.0))
+        val baseBoost = snapshot(EcuPlatform.MED17, med17Terms + codeword(1.0))
+        val absent = snapshot(EcuPlatform.MED17, med17Terms)
+
+        for (calibration in listOf(ambient, baseBoost, absent)) assertEquals(39.0, limitOf(calibration))
+        assertNull(note(ambient, "CWLDIMX"))
+        assertEquals("no base boost, KFLDIMX read from ambient", note(baseBoost, "CWLDIMX"))
+        assertEquals(CoverageSource.Defaulted("0"), entries(absent).getValue("CWLDIMX").source)
+    }
+
+    @Test
+    fun `the list names the warm engine and the 14 V assumed where no log has the coolant temperature or battery voltage`() {
+        val calibration = snapshot(EcuPlatform.MED17, med17Terms)
+        val assumed = entries(calibration)
+        assertEquals(CoverageSource.Defaulted("warm engine"), assumed.getValue("coolant temperature (log)").source)
+        assertEquals(CoverageSource.Defaulted("14.0 V"), assumed.getValue("battery voltage (log)").source)
+
+        val logged = entries(calibration, LoggedInputs(coolant = true, batteryVolts = true))
+        assertTrue("coolant temperature (log)" !in logged && "battery voltage (log)" !in logged)
+        // With the pair left out and no KFLDIBS, neither signal is behind anything.
+        val neither = entries(snapshot(EcuPlatform.MED17, listOf(kfldimx, altitude())))
+        assertTrue("coolant temperature (log)" !in neither && "battery voltage (log)" !in neither)
+    }
+
+    @Test
+    fun `a replayed pull takes the logged coolant temperature and battery voltage`() {
+        val calibration = snapshot(EcuPlatform.MED17, listOf(kfldimx, ldiata, altitude(), warmUp(-40.0), battery, lddimxn))
+        fun limit(coolant: Double, volts: Double): Double {
+            val logged = TestTurbo().pull(50.0) { it.copy(coolantC = coolant, batteryVolts = volts, iatC = 25.0) }
+            return ClosedLoopEngineSimulator.replayPullOverLoggedRpm(steady, calibration, logged, referenceBase = stock)
+                .steps.map { Math.round(it.kfldimxLimitPct * 1e6) / 1e6 }.distinct().single()
+        }
+
+        assertEquals(49.0, limit(90.0, 14.0))
+        // Cold: 40 - 6 + 2 + 3.
+        assertEquals(39.0, limit(40.0, 14.0))
+        assertEquals(56.0, limit(90.0, 8.0))
+    }
+
+    @Test
+    fun `the coolant temperature and battery voltage count as logged when the log has their columns`(@TempDir dir: File) {
+        val calibration = snapshot(EcuPlatform.MED17, med17Terms)
+        fun assumed(name: String, header: String, values: String): List<String> {
+            val csv = File(dir, name).apply {
+                writeText(
+                    "TimeStamp,nmot,wdkba,pus_w,pvdks_w,rlsol_w,rl_w$header\n" +
+                        (0 until 100).joinToString("\n") { "${it * 0.05},${2000 + it * 40},100,1013,1800,150,150$values" } + "\n"
+                )
+            }
+            val fitted = EnginePlantCalibrator.calibrate(PlantLogLoader.loadFiles(listOf(csv), EcuPlatform.ME7), stock)
+            return ClosedLoopEngineSimulator.compareBins(fitted, calibration, calibration).baseCoverage.entries
+                .map { it.name }.filter { it == "coolant temperature (log)" || it == "battery voltage (log)" }
+        }
+
+        assertEquals(emptyList(), assumed("both.csv", ",tmot,ub", ",90,13.8"))
+        assertEquals(listOf("coolant temperature (log)", "battery voltage (log)"), assumed("neither.csv", "", ""))
+    }
+
+    @Test
+    fun `MED9 and Motronic limit the I-term as before, whatever warm-up and battery maps the definition has`() {
+        fun calibration(platform: EcuPlatform, imx: Double = 40.0) = snapshot(
+            platform,
+            listOf(table("KFLDIMX", flat(arrayOf(0.0, 4000.0), imx)), ldiata, altitude(), warmUp(-40.0), battery, lddimxn)
+        )
+        val external = steady.copy(turbo = steady.turbo.copy(isExternalBoostControl = true))
+
+        // MED9 adds KFLDIOPU and LDDIMXN; Motronic reads neither. Neither reads LDIATA.
+        assertEquals(93.0, limitOf(calibration(EcuPlatform.MED9)))
+        assertEquals(40.0, limitOf(calibration(EcuPlatform.MOTRONIC)))
+        for (platform in listOf(EcuPlatform.MED9, EcuPlatform.MOTRONIC)) {
+            assertEquals(40.0, limitOf(calibration(platform), engine = external), platform.name)
+            assertEquals(0.0, limitOf(calibration(platform, imx = 0.0), engine = external), platform.name)
+        }
+    }
+
+    @Test
+    fun `an external boost controller's limit takes the same terms on MED17`() {
+        val external = steady.copy(turbo = steady.turbo.copy(isExternalBoostControl = true))
+        fun calibration(imx: Double) = snapshot(
+            EcuPlatform.MED17,
+            listOf(table("KFLDIMX", flat(arrayOf(0.0, 4000.0), imx)), ldiata, altitude(), warmUp(-50.0), battery, lddimxn)
+        )
+
+        // 40 - 6 + 50 - 50 + 2; no I-term, so no LDDIMXN above it.
+        assertEquals(36.0, limitOf(calibration(40.0), engine = external))
+        assertEquals(0.0, limitOf(calibration(0.0), engine = external))
     }
 
     // ── Overboost cut ───────────────────────────────────────────
@@ -335,7 +553,7 @@ class EcuMapsFromBinTest {
 
     @Test
     fun `with no KFLDIMX the list gives the ceiling the I-term really stops at`() {
-        val calibration = limited(45.0, lddimxn = null, lddimnn = null).copy(kfldimx = null, kfldiopu = null)
+        val calibration = limited(45.0, lddimxn = null, lddimnn = null).copy(kfldimx = null, kfldiopu = null, kfldiwl = null)
         val result = ClosedLoopEngineSimulator.compareBins(plant, calibration, calibration, pull.copy(targetLoadOverridePct = 300.0))
 
         assertEquals(45.0, result.candidateResult.steps.maxOf { it.kfldimxLimitPct }, 1e-9)

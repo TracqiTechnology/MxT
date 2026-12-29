@@ -74,8 +74,12 @@ class SimulatorCoverageTest {
             val empty = EcuCalibrationSnapshot(label = "empty", platform = platform)
             val coverage = coverageOf(empty)
 
-            // With no KFURL or KFZW2 there is no cam angle or cam factor to ask the logs for.
-            val asked = ecu.inputs() - setOf(SimulatorInput.CAM_ANGLE, SimulatorInput.CAM_FACTOR)
+            // With no KFURL or KFZW2 there is no cam angle or cam factor to ask the logs for, and with no warm-up pair or
+            // KFLDIBS no coolant temperature or battery voltage.
+            val asked = ecu.inputs() - setOf(
+                SimulatorInput.CAM_ANGLE, SimulatorInput.CAM_FACTOR,
+                SimulatorInput.COOLANT_TEMPERATURE, SimulatorInput.BATTERY_VOLTAGE
+            )
             assertEquals(asked.map { ecu.nameOf(it) }, coverage.entries.map { it.name }, "$platform")
             assertEquals(0, coverage.read, "$platform")
             assertEquals(coverage.entries.size, coverage.defaulted + coverage.notModelled, "$platform")

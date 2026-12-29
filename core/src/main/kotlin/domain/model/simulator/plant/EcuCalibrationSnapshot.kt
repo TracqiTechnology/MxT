@@ -2,6 +2,7 @@ package domain.model.simulator.plant
 
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
+import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
@@ -30,6 +31,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileInputStream
 import kotlin.math.abs
+import kotlin.math.min
 
 /**
  * Immutable snapshot of every calibration map relevant to closed-loop ECU simulation,
@@ -67,7 +69,7 @@ data class EcuCalibrationSnapshot(
     val kfldrl: Map3d? = null,
     val kfldimx: Map3d? = null,
     val imxAmbOffset: Map3d? = null,
-    val imxAmbOffsetName: String = "BstCtl_rIntglLimAmbT_M",
+    val imxAmbOffsetName: String = "LDIATA",
     val kfldrq0: Map3d? = null,
     val kfldrq1: Map3d? = null,
     val kfldrq2: Map3d? = null,
@@ -108,6 +110,12 @@ data class EcuCalibrationSnapshot(
     val umdyldr: Double? = null,
     /** ME7 I-term limit offset (%) by rpm and ambient pressure (hPa). */
     val kfldiopu: Map3d? = null,
+    /** MED17 and ME7 I-term limit offset (%) by air mass since start and start temperature. */
+    val kfldiwl: Map3d? = null,
+    /** MED17 I-term limit offset (%) by battery voltage and rpm. */
+    val kfldibs: Map3d? = null,
+    /** MED17 codeword: above 0, the request into KFLDIMX counts from base boost instead of ambient pressure. */
+    val cwldimx: Double? = null,
     /** How far (%) the I-term may go above and below its steady-state need, by rpm. */
     val lddimxn: Map3d? = null,
     val lddimnn: Map3d? = null,
@@ -293,7 +301,7 @@ data class EcuCalibrationSnapshot(
         if (kffwtbr == null && fwftbrta == null) null
         else EnvironmentalCorrector.computeFtbr(iatC, coolantC, rpm, loadPct, kffwtbr, fwftbrta)
 
-    /** The intake temperature's I-term limit offset (%) at [rpm] and [iatC]: ME7 `LDIATA`, MED17 `BstCtl_rIntglLimAmbT_M`. */
+    /** LDIATA, the I-term limit's offset (%) at [rpm] for the charge-air temperature [iatC]. */
     fun imxAmbOffsetAt(rpm: Double, iatC: Double): Double {
         val map = imxAmbOffset ?: return 0.0
         if (map.zAxis.isEmpty() || map.zAxis[0].isEmpty()) return 0.0
@@ -303,6 +311,43 @@ data class EcuCalibrationSnapshot(
     /** KFLDIOPU, the I-term limit's offset (%) for ambient pressure [baroMbar]. */
     fun imxAltitudeOffsetAt(rpm: Double, baroMbar: Double): Double =
         kfldiopu?.let { lookupByRpmAndSecondary(it, rpm, baroMbar) }?.takeIf { it.isFinite() } ?: SimulatorDefaults.KFLDIOPU_PCT
+
+    /**
+     * KFLDIOPU's and KFLDIWL's part of the I-term limit (%). KFLDIWL's warm value cancels KFLDIOPU's at sea level, so a
+     * cold engine gets neither, and KFLDIOPU goes without KFLDIWL only where [alone] says its map can.
+     */
+    fun imxAltitudeWarmUpAt(
+        rpm: Double, baroMbar: Double, coolantC: Double, kfldiopuStandaloneAllowed: Boolean
+    ): Double {
+        if (kfldiwl == null) {
+            return if (kfldiopuStandaloneAllowed) imxAltitudeOffsetAt(rpm, baroMbar) else SimulatorDefaults.KFLDIOPU_PCT
+        }
+        if (kfldiopu == null || !isWarmCoolant(coolantC)) return SimulatorDefaults.KFLDIWL_PCT
+        return imxAltitudeOffsetAt(rpm, baroMbar) + kfldiwlWarmValue
+    }
+
+    /** Warm from 70 °C, or from KFLDIWL's highest start temperature (its y axis) where that is lower. */
+    fun isWarmCoolant(coolantC: Double): Boolean =
+        coolantC >= min(SimulatorDefaults.WARM_COOLANT_MIN_C, kfldiwl?.yAxis?.maxOrNull() ?: SimulatorDefaults.WARM_COOLANT_MIN_C)
+
+    /** KFLDIWL where air mass since start (x) and start temperature (y) are both highest. */
+    val kfldiwlWarmValue: Double
+        get() {
+            val map = kfldiwl ?: return SimulatorDefaults.KFLDIWL_PCT
+            val mostAir = map.xAxis.indices.maxByOrNull { map.xAxis[it] } ?: return SimulatorDefaults.KFLDIWL_PCT
+            val hottest = map.yAxis.indices.maxByOrNull { map.yAxis[it] } ?: return SimulatorDefaults.KFLDIWL_PCT
+            return map.zAxis[hottest][mostAir].takeIf { it.isFinite() } ?: SimulatorDefaults.KFLDIWL_PCT
+        }
+
+    /** True when KFLDIBS's voltage axis is in mV rather than V. */
+    val kfldibsInMillivolts: Boolean get() = (kfldibs?.xAxis?.maxOrNull() ?: 0.0) > 100.0
+
+    /** KFLDIBS, the I-term limit's offset (%) by battery voltage and rpm; its voltage axis is in mV or in V. */
+    fun imxBatteryOffsetAt(rpm: Double, volts: Double): Double {
+        val map = kfldibs ?: return SimulatorDefaults.KFLDIBS_PCT
+        val perVolt = if (kfldibsInMillivolts) 1000.0 else 1.0
+        return map.lookup(volts * perVolt, rpm).takeIf { it.isFinite() } ?: SimulatorDefaults.KFLDIBS_PCT
+    }
 
     /** LDDIMXN: how far (%) the I-term may go above its steady-state need. */
     fun imxUpperMarginAt(rpm: Double): Double =
@@ -597,6 +642,9 @@ data class EcuCalibrationSnapshot(
         compareMap("FZWWLRLN", "", fzwwlrln, candidate.fzwwlrln)
         compareScalar("UMDYLDR", "hPa", umdyldr, candidate.umdyldr)
         compareMap("KFLDIOPU", "%", kfldiopu, candidate.kfldiopu)
+        compareMap("KFLDIWL", "%", kfldiwl, candidate.kfldiwl)
+        compareMap("KFLDIBS", "%", kfldibs, candidate.kfldibs)
+        compareScalar("CWLDIMX", "", cwldimx, candidate.cwldimx)
         compareMap("LDDIMXN", "%", lddimxn, candidate.lddimxn)
         compareMap("LDDIMNN", "%", lddimnn, candidate.lddimnn)
         compareScalar("TVLDMX", "%", tvldmx, candidate.tvldmx)
@@ -1018,6 +1066,24 @@ data class EcuCalibrationSnapshot(
                 }
             }
 
+            val kfldiwlPair = symbolPairFor(SimulatorInput.KFLDIWL, require2d = true)
+            val kfldibsPair = symbolPairFor(SimulatorInput.KFLDIBS, require2d = true)
+            // Battery voltage on x and engine speed on y, whichever way the definition has it (as Boost Control turns it).
+            fun isRpmAxis(axis: AxisDefinition?, values: Array<Double>): Boolean {
+                val unit = axis?.unit?.trim()?.lowercase().orEmpty()
+                if (unit == "rpm" || unit == "1/min" || unit == "upm" || unit == "u/min") return true
+                if (unit.contains("mv") || unit == "v") return false
+                return (values.maxOrNull() ?: 0.0) in 2500.0..10000.0 && (values.minOrNull() ?: 0.0) >= 400.0
+            }
+            val kfldibs = kfldibsPair?.let { (d, m) ->
+                if (isRpmAxis(d.xAxis, m.xAxis) && !isRpmAxis(d.yAxis, m.yAxis)) Map3d.transpose(m) else m
+            }
+            // A codeword, which the lookups above leave out.
+            val cwldimxPair = if (SimulatorInput.CWLDIMX !in reads) null else mapList.firstOrNull { (d, m) ->
+                m.zAxis.size == 1 && m.zAxis[0].size == 1 && listOf(d.tableName, d.tableDescription)
+                    .any { it.trim().substringBefore(' ').equals("CWLDIMX", ignoreCase = true) }
+            }
+
             val lddimxnPair = symbolPairFor(SimulatorInput.LDDIMXN)
             val lddimnnPair = symbolPairFor(SimulatorInput.LDDIMNN)
             val tvldmxPair = symbolPairFor(SimulatorInput.TVLDMX, requireScalar = true)
@@ -1125,6 +1191,9 @@ data class EcuCalibrationSnapshot(
             }
             sourced(SimulatorInput.UMDYLDR, umdyldrPair)
             sourced(SimulatorInput.KFLDIOPU, kfldiopuPair)
+            sourced(SimulatorInput.KFLDIWL, kfldiwlPair)
+            sourced(SimulatorInput.KFLDIBS, kfldibsPair)
+            sourced(SimulatorInput.CWLDIMX, cwldimxPair)
             sourced(SimulatorInput.LDDIMXN, lddimxnPair)
             sourced(SimulatorInput.LDDIMNN, lddimnnPair)
             sourced(SimulatorInput.TVLDMX, tvldmxPair)
@@ -1193,6 +1262,9 @@ data class EcuCalibrationSnapshot(
                 kfldimxIsRelativePressure = extras.kfldimxIsRelativePressure,
                 umdyldr = umdyldr,
                 kfldiopu = kfldiopu,
+                kfldiwl = kfldiwlPair?.second,
+                kfldibs = kfldibs,
+                cwldimx = scalarOf(cwldimxPair),
                 lddimxn = lddimxnPair?.second,
                 lddimnn = lddimnnPair?.second,
                 tvldmx = scalarOf(tvldmxPair)?.takeIf { it in 1.0..100.0 },

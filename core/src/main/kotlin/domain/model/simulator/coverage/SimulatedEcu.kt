@@ -10,7 +10,9 @@ data class LoggedInputs(
     val knockFallback: Boolean = false,
     val exhaustTemperature: Boolean = false,
     val fupsrls: Boolean = false,
-    val pbrints: Boolean = false
+    val pbrints: Boolean = false,
+    val coolant: Boolean = false,
+    val batteryVolts: Boolean = false
 )
 
 /** An operating point for the ECU's ignition path. [camFactor] is null where nothing says how the cam stood. */
@@ -49,6 +51,9 @@ interface SimulatedEcu {
     /** What it means that this family's simulator leaves out [input], where nothing stands in for it. */
     fun absentNoteOf(input: SimulatorInput): String? = input.absentNote
 
+    /** Whether the I-term limit takes [kfldiopu] with no KFLDIWL to go with it. */
+    fun kfldiopuStandaloneAllowed(kfldiopu: domain.math.map.Map3d): Boolean = true
+
     /** The ECU's ignition path at [request]. */
     fun ignition(request: IgnitionRequest): IgnitionAngles
 
@@ -82,6 +87,7 @@ interface SimulatedEcu {
             ?: CoverageSource.NotModelled(absentNoteOf(input))
 
         fun read(): CoverageSource.FromBin = snapshot.sources[input] ?: CoverageSource.FromBin(nameOf(input), null)
+        fun taken(other: SimulatorInput) = other !in unread() && other.presentIn(snapshot)
 
         val source = when (input) {
             SimulatorInput.CAM_ANGLE ->
@@ -90,6 +96,27 @@ interface SimulatedEcu {
             SimulatorInput.FUPSRLS -> if (logs.fupsrls) return null else absent()
             SimulatorInput.PBRINTS -> if (logs.pbrints) return null else absent()
             SimulatorInput.EXHAUST_TEMPERATURE -> if (logs.exhaustTemperature) return null else absent()
+            SimulatorInput.COOLANT_TEMPERATURE ->
+                if (logs.coolant || !(taken(SimulatorInput.KFLDIOPU) && taken(SimulatorInput.KFLDIWL))) return null else absent()
+            SimulatorInput.BATTERY_VOLTAGE ->
+                if (logs.batteryVolts || !taken(SimulatorInput.KFLDIBS)) return null else absent()
+            // KFLDIWL's warm value cancels KFLDIOPU's, so one of them alone may say far more or less than the ECU adds.
+            SimulatorInput.KFLDIOPU -> when {
+                !taken(input) -> absent()
+                taken(SimulatorInput.KFLDIWL) || kfldiopuStandaloneAllowed(checkNotNull(snapshot.kfldiopu)) -> read()
+                else -> read().copy(note = "not applied, no KFLDIWL")
+            }
+            SimulatorInput.KFLDIWL -> when {
+                !taken(input) -> absent()
+                taken(SimulatorInput.KFLDIOPU) -> read()
+                else -> read().copy(note = "not applied, no KFLDIOPU")
+            }
+            SimulatorInput.CWLDIMX -> when {
+                !taken(input) -> absent()
+                // Above 0 KFLDIMX's pressure counts from base boost, which is not simulated.
+                checkNotNull(snapshot.cwldimx) > 0.0 -> read().copy(note = "no base boost, KFLDIMX read from ambient")
+                else -> read()
+            }
             // With no KFLDIMX the I-term may go up to the duty ceiling, which is TVLDMX where the BIN has one.
             SimulatorInput.KFLDIMX -> if (input.presentIn(snapshot)) read()
             else snapshot.tvldmx?.let { CoverageSource.Defaulted("$it % (TVLDMX)") } ?: absent()
@@ -98,7 +125,7 @@ interface SimulatedEcu {
                 logs.knockFallback -> read()
                 else -> read().copy(note = "read, not applied")
             }
-            else -> if (input !in unread() && input.presentIn(snapshot)) read() else absent()
+            else -> if (taken(input)) read() else absent()
         }
         return CoverageEntry(nameOf(input), source, input.figures, input)
     }
