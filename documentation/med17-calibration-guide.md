@@ -277,6 +277,9 @@ You can write the axes before recording a log. Every map on a moved axis is resa
 outside the picked set and maps in other definitions attached to the car. When you have logs, Fuel Trim bins them on
 the proposed breakpoints and writes the new axes and corrections together.
 
+A cell that only moves with an axis may reach its storage limit. Fuel Trim holds it there and counts it in the
+write band. A corrected value that cannot be stored stops the write.
+
 <img src="/documentation/images/med17/fuel_trim_axes_no_logs.png" alt="Fuel Trim load and RPM breakpoint rows before recording a log" width="800">
 
 #### Logs and corrections
