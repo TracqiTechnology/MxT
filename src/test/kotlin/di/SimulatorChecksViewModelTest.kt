@@ -8,24 +8,27 @@ import domain.model.simulator.checks.CheckResult
 import domain.model.simulator.checks.ConditionCase
 import domain.model.simulator.checks.ConditionChecks
 import domain.model.simulator.checks.ConditionChecksGateway
+import domain.port.DispatcherProvider
 import domain.port.ProjectWorkspaceState
 import domain.port.SimulationLogRef
 import domain.port.SimulationRunRequest
 import domain.port.WorkspaceRevisionBin
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
-import support.AppDispatchers
 import ui.screens.simulator.ChecksState
 import ui.screens.simulator.SimulatorToolLogsInput
 import ui.screens.simulator.SimulatorViewModel
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -76,8 +79,19 @@ class SimulatorChecksViewModelTest {
         fun input(reload: Int, name: String) = SimulatorToolLogsInput(
             reload, true, listOf(SimulationLogRef(name, name, 0, File(tmp, "$name.csv"), kind = LogKind.ME7LOGGER_CSV)), emptyMap()
         )
+        // Hold cancelled sweeps blocked until the replacement finishes without starving a 3-core Dispatchers.Default.
+        val nextThread = AtomicInteger(1)
+        val workers = Executors.newFixedThreadPool(6) { task ->
+            Thread(task, "sim-checks-test-${nextThread.getAndIncrement()}").apply { isDaemon = true }
+        }
+        val pool = workers.asCoroutineDispatcher()
+        val dispatchers = object : DispatcherProvider {
+            override val main = pool
+            override val io = pool
+            override val default = pool
+        }
         val app = MxTKoin.createApplication(
-            listOf(fakeMxTModule(dispatchers = AppDispatchers, calibration = calibration, workspace = workspace, simulator = gateway))
+            listOf(fakeMxTModule(dispatchers = dispatchers, calibration = calibration, workspace = workspace, simulator = gateway))
         )
         try {
             val context = CarContext.forPlatform(EcuPlatform.ME7)
@@ -139,6 +153,7 @@ class SimulatorChecksViewModelTest {
             }
         } finally {
             app.close()
+            workers.shutdownNow()
         }
     }
 }
