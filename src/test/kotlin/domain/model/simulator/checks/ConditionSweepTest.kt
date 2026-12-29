@@ -36,6 +36,22 @@ class ConditionSweepTest {
     }
 
     @Test
+    fun `a reference that equals a swept temperature or pressure runs each condition once`() {
+        val plant = Stock551m.plant
+        val reference = ClosedLoopEngineSimulator.defaultConditionsFor(plant)
+
+        val hot = conditionCases(reference.copy(iatC = 45.0, baroMbar = 990.0, gear = 3), gears, plant.summary)
+        // 45, 0 and -15 °C by 990, 850 and 1040 mbar by five gears.
+        assertEquals(45, hot.size)
+        assertEquals(45, hot.toSet().size)
+
+        val hotAndHigh = conditionCases(reference.copy(iatC = 45.0, baroMbar = 850.0, gear = 3), gears, plant.summary)
+        // 45, 0 and -15 °C by 850 and 1040 mbar by five gears.
+        assertEquals(30, hotAndHigh.size)
+        assertEquals(30, hotAndHigh.toSet().size)
+    }
+
+    @Test
     fun `lowering KFLDIMX makes the I-term check fail and reports where`() {
         val plant = Stock551m.plant
         val stock = Stock551m.snapshot

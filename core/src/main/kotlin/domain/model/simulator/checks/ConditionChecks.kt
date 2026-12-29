@@ -57,9 +57,9 @@ private fun caseOf(summary: PlantCalibrationSummary, iat: Double, baro: Double, 
         summary.loggedBaroRangeMbar?.contains(baro) != true || gear !in summary.loggedGears)
 
 fun conditionCases(reference: SimulationConditions, gears: List<Int>, summary: PlantCalibrationSummary): List<ConditionCase> {
-    val temperatures = (listOf(reference.iatC) + CalibrationDefaults.SWEEP_INTAKE_TEMPERATURES_C)
+    val temperatures = (listOf(reference.iatC) + CalibrationDefaults.SWEEP_INTAKE_TEMPERATURES_C).distinct()
         .sortedBy { abs(it - reference.iatC) }
-    val pressures = (listOf(reference.baroMbar) + CalibrationDefaults.SWEEP_AMBIENT_PRESSURES_MBAR)
+    val pressures = (listOf(reference.baroMbar) + CalibrationDefaults.SWEEP_AMBIENT_PRESSURES_MBAR).distinct()
         .sortedBy { abs(it - reference.baroMbar) }
     val orderedGears = gears.sortedBy { abs(it - reference.gear) }
     return temperatures.flatMap { iat ->

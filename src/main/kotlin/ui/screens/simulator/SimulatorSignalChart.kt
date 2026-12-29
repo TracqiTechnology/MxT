@@ -18,15 +18,24 @@ internal enum class SimulatorSignal(
     val error: ((HeldOutAccuracy) -> Double?)?,
     val errorUnit: String,
     val decimals: Int,
-    val outside: Set<OutsideLogs>
+    val outside: Set<OutsideLogs>,
+    /** What the signal can be; its band goes no further. */
+    private val possible: ClosedFloatingPointRange<Double> = Double.NEGATIVE_INFINITY..Double.POSITIVE_INFINITY
 ) {
-    BOOST(SimulatedStep::relativeBoostMbar, HeldOutAccuracy::boostErrorMbar, " mbar", 0, engineOutside),
-    DUTY(SimulatedStep::wgdcPct, HeldOutAccuracy::wgdcErrorPct, "%", 1, engineOutside),
-    LOAD(SimulatedStep::rlTruePct, HeldOutAccuracy::loadErrorPct, "%", 1, engineOutside),
+    BOOST(SimulatedStep::relativeBoostMbar, HeldOutAccuracy::boostErrorMbar, " mbar", 0, engineOutside, 0.0..Double.POSITIVE_INFINITY),
+    DUTY(SimulatedStep::wgdcPct, HeldOutAccuracy::wgdcErrorPct, "%", 1, engineOutside, 0.0..100.0),
+    LOAD(SimulatedStep::rlTruePct, HeldOutAccuracy::loadErrorPct, "%", 1, engineOutside, 0.0..Double.POSITIVE_INFINITY),
     TRIM(SimulatedStep::predictedStftPct, HeldOutAccuracy::stftErrorPct, "%", 1, setOf(OutsideLogs.FUELING)),
     LAMBDA(SimulatedStep::predictedLambda, HeldOutAccuracy::lambdaError, " λ", 3, setOf(OutsideLogs.FUELING)),
     IGNITION(SimulatedStep::actualTimingDeg, HeldOutAccuracy::ignitionErrorDeg, "°", 1, setOf(OutsideLogs.KNOCK)),
-    DYNO(null, null, "", 0, engineOutside)
+    DYNO(null, null, "", 0, engineOutside);
+
+    /** The band of ± [error] around each step; a step without a value is a gap. */
+    fun bandAround(steps: List<SimulatedStep>, error: Double): List<ChartBandPoint?> = steps.map { step ->
+        value?.invoke(step)?.takeIf { it.isFinite() }?.let {
+            ChartBandPoint(step.rpm, (it - error).coerceIn(possible), (it + error).coerceIn(possible))
+        }
+    }
 }
 
 private val engineOutside = setOf(OutsideLogs.TURBO, OutsideLogs.AIRFLOW)
@@ -43,15 +52,12 @@ internal fun SimulatorSignalChart(
     val candidateTrace = series.firstOrNull { it.name.startsWith("Candidate ") && !it.dashed }?.name
     val bands = remember(candidate, signal, accuracy, candidateTrace, tq.warnFill) {
         val error = accuracy?.let { signal.error?.invoke(it) }?.takeIf { it.isFinite() && it >= 0.0 }
-        val value = signal.value
-        if (error == null || value == null) emptyList() else {
+        if (error == null || signal.value == null) emptyList() else {
             val formatted = String.format(Locale.ROOT, "%.${signal.decimals}f", error)
             listOf(ChartBand(
                 "±$formatted${signal.errorUnit}",
                 tq.warnFill,
-                candidate.map { step ->
-                    value(step).takeIf { it.isFinite() }?.let { ChartBandPoint(step.rpm, it - error, it + error) }
-                },
+                signal.bandAround(candidate, error),
                 seriesName = candidateTrace
             ))
         }
