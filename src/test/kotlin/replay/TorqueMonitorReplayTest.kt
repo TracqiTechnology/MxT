@@ -3,7 +3,9 @@ package replay
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithTag
@@ -63,8 +65,11 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
     fun `MDNORM and KFMDS follow another sensor when the boost limit stays`() = onDraft({}) { draft ->
         val stock = draft.readBytes()
         setSensorRange("3000")
-        // rl(2012.2) is 191.25 %, where the stock load axis ends (2012.2 mbar is also what the page analyzes there).
-        typeInto("kfmiop-target-boost-pressure", "2012.2")
+        val rail = hasTestTag("rail-sub-Torque & Timing")
+        val ready = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Ready to write")
+        waitUntil("Torque & Timing waits for the sensor change", timeoutMillis = WAIT_MS) {
+            onAllNodes(rail and ready).fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("Write", substring = true).performClick()
         waitForTag("write-confirm-yes")
         click("write-confirm-yes")
@@ -74,6 +79,10 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         assertReference(stock, written)
 
         // The file is on the typed sensor's scale now: another write has nothing left to scale.
+        val done = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Written")
+        waitUntil("Torque & Timing has written the new sensor scale", timeoutMillis = WAIT_MS) {
+            onAllNodes(rail and done).fetchSemanticsNodes().isNotEmpty()
+        }
         assertTrue(!offered(), "nothing to write after the write")
         assertContentEquals(written, draft.readBytes())
     }
