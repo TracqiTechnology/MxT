@@ -21,6 +21,8 @@ import kotlin.math.abs
 object KpV2Parser {
     private val KP_CHARSET: Charset = Charset.forName("ISO-8859-15")
     private const val MAX_MAP_DIM = 4096
+    /** The largest dimension a standard v2 record has been read with since before [MAX_MAP_DIM]. */
+    private const val MAX_STANDARD_DIM = 8192
 
     internal data class RawValue(val description: String, val unit: String, val factor: Double, val offset: Double) {
         /** With the factor Bosch gave [map] (an axis when none is named), not WinOLS's first six decimals of it. */
@@ -155,8 +157,16 @@ object KpV2Parser {
         }
     }
 
-    /** Every named record of the counted standard v2 `intern` stream [blob], in stream order. */
-    fun entries(blob: ByteArray): List<Entry> = readStream(blob, startOffset = 0, variant = RecordVariant.V2)
+    /**
+     * Every named record of the counted standard v2 `intern` stream [blob], in stream order.
+     *
+     * [strict] rejects the whole stream for a record with an odd value (image size, factor, width, precision,
+     * dimensions, term bytes), as a sign that the records are misframed. `292`/`329` files with such a record have
+     * long been read, so [KpHintParser] passes false: the record's own values then decide whether it is a map or
+     * only a hint, and the other records are kept. A stream that does not read to its exact end still fails.
+     */
+    fun entries(blob: ByteArray, strict: Boolean = true): List<Entry> =
+        readStream(blob, startOffset = 0, variant = RecordVariant.V2, strict = strict)
 
     /** Every named record of a V2-hybrid (245-class) `intern` stream [blob], in stream order. */
     internal fun entriesHybrid(blob: ByteArray): List<Entry> =
@@ -166,7 +176,12 @@ object KpV2Parser {
     internal fun entriesV1(rawContainer: ByteArray, startOffset: Int): List<Entry> =
         readStream(rawContainer, startOffset = startOffset, variant = RecordVariant.V1)
 
-    private fun readStream(bytes: ByteArray, startOffset: Int, variant: RecordVariant): List<Entry> {
+    private fun readStream(
+        bytes: ByteArray,
+        startOffset: Int,
+        variant: RecordVariant,
+        strict: Boolean = true,
+    ): List<Entry> {
         val r = Reader(bytes, startOffset)
         if (variant != RecordVariant.V1) {
             require(!r.flag()) { "Unsupported KP intern flag" }
@@ -175,15 +190,17 @@ object KpV2Parser {
         val entries = mutableListOf<Entry>()
         var expectedImageSize: Int? = null
         repeat(count) { idx ->
-            val raw = readMapRecord(r, variant)
+            val raw = readMapRecord(r, variant, strict)
             if (expectedImageSize == null) {
                 expectedImageSize = raw.imageSize
             } else {
-                require(raw.imageSize == expectedImageSize) {
+                require(!strict || raw.imageSize == expectedImageSize) {
                     "KP map[$idx] imageSize 0x${raw.imageSize.toString(16)} disagrees with 0x${expectedImageSize.toString(16)}"
                 }
             }
-            buildEntry(raw)?.let { entries += it }
+            // Dimensions no map has leave the record a hint; buildEntry must not allocate by them.
+            val sized = raw.cols in 0..MAX_STANDARD_DIM && raw.rows in 0..MAX_STANDARD_DIM
+            buildEntry(if (sized) raw else raw.copy(cols = 0, rows = 0))?.let { entries += it }
         }
         if (variant != RecordVariant.V1) {
             require(r.position == bytes.size) { "Trailing or unparsed KP records" }
@@ -191,7 +208,7 @@ object KpV2Parser {
         return entries
     }
 
-    private fun readMapRecord(r: Reader, variant: RecordVariant): RawMap {
+    private fun readMapRecord(r: Reader, variant: RecordVariant, strict: Boolean): RawMap {
         r.flag() // Marked
         if (variant == RecordVariant.V2) {
             r.int(); r.string(); r.flag() // LinkID, Comment, CommentFlag
@@ -204,15 +221,15 @@ object KpV2Parser {
         r.take((if (variant == RecordVariant.V1) 5 else 9) + 48)
         val reciprocal = r.flag(); val signed = r.flag(); r.flag(); r.flag() // Reciprocal, Signed, Difference, Percent
         val cols = r.int(); val rows = r.int()
-        require(width in 1..8) { "KP map width out of range: $width" }
-        require(cols in 0..MAX_MAP_DIM && rows in 0..MAX_MAP_DIM) { "KP map dims out of range: ${cols}x${rows}" }
+        require(!strict || width in 1..8) { "KP map width out of range: $width" }
+        require(!strict || (cols in 0..MAX_MAP_DIM && rows in 0..MAX_MAP_DIM)) { "KP map dims out of range: ${cols}x${rows}" }
         r.take(8) // Cursor[2]
         val precision = r.int()
-        require(precision in -1..16) { "KP map precision out of range: $precision" }
+        require(!strict || precision in -1..16) { "KP map precision out of range: $precision" }
         val value = r.value().exact(name)
-        require(value.factor.isFinite() && abs(value.factor) <= 1e9) { "KP map factor out of range: ${value.factor}" }
+        require(!strict || (value.factor.isFinite() && abs(value.factor) <= 1e9)) { "KP map factor out of range: ${value.factor}" }
         val address = r.int(); val end = r.int(); val imageSize = r.int()
-        require((cols > 0 && rows > 0) || end == address) { "Zero-dimension KP stub has nonzero byte span" }
+        require(!strict || ((cols > 0 && rows > 0) || end == address)) { "Zero-dimension KP stub has nonzero byte span" }
         // ImageSizePad(8 on V2 only) + Addr2(4) + Addr2Flags(8) + Addr2ImageSize(4) + Addr2Pad(4)
         r.take(if (variant == RecordVariant.V2) 28 else 20)
         val x = r.axis(variant).let { it.copy(value = it.value.exact()) }
@@ -221,7 +238,7 @@ object KpV2Parser {
         val storedCols = r.int(); val storedRows = r.int()
         r.take(63) // ViewMode through ViewOffset
         val t0 = r.flag(); val t1 = r.flag(); r.flag() // Term2: first two bytes are always 1; third is 0 or 1
-        require(t0 && t1) { "Unexpected KP record term2 prefix" }
+        require(!strict || (t0 && t1)) { "Unexpected KP record term2 prefix" }
 
         return RawMap(
             name = name,

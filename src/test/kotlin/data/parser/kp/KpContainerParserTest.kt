@@ -444,4 +444,115 @@ class KpContainerParserTest {
             KpV2Parser.parse(twoMapStream(1024, 1024, term2First = listOf(0, 1, 1)))
         }
     }
+
+    /** Each reader that lists records itself, not through the legacy scan, holding [maps] of (name, z address). */
+    private fun newReaderContainers(maps: List<Pair<String, Int>>): Map<String, ByteArray> {
+        fun v1OrHybrid(w: Wire, hybrid: Boolean) = maps.forEach { (name, addr) ->
+            writeV1OrHybridMap(w, name, "Desc", addr, cols = 3, rows = 1, xAddr = 0x100, yAddr = 0, hybrid = hybrid)
+        }
+        val v1 = Wire().apply {
+            str("WinOLS File", nul = true); i32(116); i32(0); bytes(0x5c - 24)
+            str("t.kp"); str("OLS 5.0 (Windows)")
+            bytes(30); i32(-1); bytes(163); i32(-1); bytes(29 + 144); i32(-1)
+            bytes(4 + 4 + 12)
+            str("p"); bytes(16); str("v"); bytes(16); i32(1)
+            i32(maps.size); v1OrHybrid(this, hybrid = false); bytes(16)
+        }.toByteArray()
+        val hybrid = Wire().apply { flag(false); i32(maps.size); v1OrHybrid(this, hybrid = true) }.toByteArray()
+        fun ols5(headerId: Int) = wrapZipContainer(headerId, 50000, Wire().apply {
+            flag(false); i32(maps.size)
+            maps.forEach { (name, addr) ->
+                writeOls5Map(this, headerId, name, "Desc", addr, cols = 3, rows = 1, xAddr = 0x100, marked = false)
+            }
+        }.toByteArray())
+        return mapOf(
+            "1xx" to v1,
+            "hybrid 245" to wrapZipContainer(245, 0, hybrid),
+            "503" to ols5(503),
+            "859" to ols5(859),
+        )
+    }
+
+    @Test
+    fun `an AR or RS4 note is not part of the name on the 1xx, hybrid, 5xx and 8xx readers`() {
+        val maps = listOf(
+            "KFPBRK (AR 1E3B0)" to 0x200,
+            "KFURL (RS4 1C2C2)" to 0x300,
+            "KFPBRK (AR 1F000)" to 0x400, // a later copy: the first record of the name counts
+            "KFZW 16" to 0x500,
+        )
+        for ((series, container) in newReaderContainers(maps)) {
+            val (hints, defs) = parseContainer(container)
+            assertEquals(listOf("KFPBRK", "KFURL", "KFZW 16"), hints.map { it.name }, series)
+            assertEquals(listOf("KFPBRK", "KFURL", "KFZW 16"), defs.map { it.name }, series)
+            // An AR note gives the address the map is known by; an RS4 note is another car's address.
+            assertEquals(listOf(0x1E3B0, 0x300, 0x500), hints.map { it.arAddress }, series)
+            assertEquals(listOf(0x1E3B0, 0x300, 0x500), defs.map { it.arAddress }, series)
+            assertEquals(listOf(0x200, 0x300, 0x500), defs.map { it.zAddress }, series)
+            assertTrue(defs.none { it.addressNote || it.tableDefinition!!.kpAddressNote }, series)
+            assertEquals(defs.map { it.name }, defs.map { it.tableDefinition!!.tableName }, series)
+        }
+    }
+
+    /** One 1x3 record of a standard v2 (292/329) stream, sound unless a parameter says otherwise. */
+    private fun writeV2Map(w: Wire, name: String, addr: Int, comment: ByteArray = ByteArray(0), width: Int = 2,
+                           cols: Int = 3, end: Int = addr + 6, precision: Int = 2, factor: Double = 0.5,
+                           imageSize: Int = 0x10000, term: List<Int> = listOf(1, 1, 1)) = w.apply {
+        flag(false); i32(-1)
+        i32(comment.size); if (comment.isNotEmpty()) { raw(comment); u8(0) }
+        flag(false); str("Desc")
+        i32(3); i32(0); i32(3); i32(width); i32(10); i32(0); str(name)
+        bytes(9 + 48); flag(false); flag(false); flag(false); flag(false)
+        i32(cols); i32(1); bytes(8); i32(precision)
+        str(""); wValue(this, "%", factor, 0.0)
+        i32(addr); i32(end); i32(imageSize); bytes(28)
+        writeV2Axis(this, source = 1, values = ByteArray(0))
+        writeV2Axis(this, source = 0, values = ByteArray(0))
+        bytes(6); i32(cols); i32(1); bytes(63); term.forEach { u8(it) }
+    }
+
+    /** Bytes the legacy scan reads as a record named "KFLEG (AR 1C000)", to sit in a map's comment. */
+    private val legacyRecord: ByteArray = Wire().apply {
+        i32(80); bytes(28)
+        raw("KFLEG (AR 1C000)".toByteArray()); bytes(80 - 32 - 16)
+    }.toByteArray()
+
+    @Test
+    fun `one odd record in a 292 or 329 file costs no other map and none that was read before`() {
+        fun container(headerId: Int, comment: ByteArray, odd: Wire.() -> Unit) =
+            wrapZipContainer(headerId, 4096, Wire().apply {
+                flag(false); i32(3)
+                writeV2Map(this, "FIRST", 0x200, comment = comment)
+                odd()
+                writeV2Map(this, "LAST", 0x400)
+            }.toByteArray())
+
+        // Each odd record, and whether it still describes a map that can be opened.
+        val cases: List<Triple<String, Boolean, Wire.() -> Unit>> = listOf(
+            Triple("another image size", true) { writeV2Map(this, "ODD", 0x300, imageSize = 0x20000) },
+            Triple("factor above 1e9", true) { writeV2Map(this, "ODD", 0x300, factor = 1e12) },
+            Triple("precision out of range", true) { writeV2Map(this, "ODD", 0x300, precision = 20) },
+            Triple("clear term bytes", true) { writeV2Map(this, "ODD", 0x300, term = listOf(0, 0, 0)) },
+            Triple("factor not a number", false) { writeV2Map(this, "ODD", 0x300, factor = Double.NaN) },
+            Triple("width out of range", false) { writeV2Map(this, "ODD", 0x300, width = 16) },
+            Triple("dimensions out of range", false) {
+                writeV2Map(this, "ODD", 0x300, cols = 9000, end = 0x300 + 18000)
+            },
+            Triple("empty map with a byte span", false) { writeV2Map(this, "ODD", 0x300, cols = 0) },
+        )
+        for ((case, readable, odd) in cases) {
+            for (headerId in listOf(292, 329)) {
+                for (comment in listOf(ByteArray(0), legacyRecord)) {
+                    val label = "$case, $headerId, legacy hits: ${comment.isNotEmpty()}"
+                    val (hints, defs) = parseContainer(container(headerId, comment, odd))
+                    // Beside legacy hits only counted definitions are added, so an unreadable record is not listed.
+                    val listed = listOfNotNull("FIRST", "LAST", "ODD".takeIf { readable || comment.isEmpty() })
+                    assertTrue(hints.map { it.name }.containsAll(listed), "$label: $hints")
+                    assertEquals(comment.isNotEmpty(), hints.any { it.name == "KFLEG" }, label)
+                    val expected = listOfNotNull("FIRST", "LAST", "ODD".takeIf { readable })
+                    assertEquals(expected, defs.map { it.name }, label)
+                }
+            }
+        }
+    }
 }
