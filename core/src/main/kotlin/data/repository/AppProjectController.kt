@@ -888,7 +888,11 @@ class AppProjectController(
                     normalized
                 }
             }
-            val nextHardware = if (current.setup.hardware.displacementUnset || current.setup.hardware.cylindersUnset) {
+            // ME7's default displacement and cylinder count are not an engine the profile brings.
+            val defaults = PrimaryFuelingConfig()
+            val bringsEngine = profile.primaryFueling.displacement != defaults.displacement ||
+                profile.primaryFueling.numCylinders != defaults.numCylinders
+            val nextHardware = if (bringsEngine) {
                 current.setup.hardware.copy(displacementUnset = false, cylindersUnset = false)
             } else {
                 current.setup.hardware

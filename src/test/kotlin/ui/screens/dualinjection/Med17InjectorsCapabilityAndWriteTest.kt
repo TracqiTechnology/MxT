@@ -461,6 +461,104 @@ class Med17InjectorsCapabilityAndWriteTest {
         }
     }
 
+    @Test
+    fun `a profile saved from an engine-not-set car leaves another such car not set and offers no write`(
+        @TempDir tempDir: Path,
+    ) = runDesktopComposeUiTest(width = 1100, height = 800) {
+        val storeDir = tempDir.resolve("store").toFile()
+        val binFile = tempDir.resolve("40t_no_profile.bin").toFile().apply { writeBytes(ByteArray(4096)) }
+        val store = ProjectStore(storeDir)
+        val controller = AppProjectController(store)
+        val settingsRepo = StoreCarSettingsRepository(controller)
+        val gas0 = fakeTableDef("KRKATE Gasoline 0", "KRKATE Gasoline 0", "ms/%", 1, 1, zAddress = 0x110)
+        val eth0 = fakeTableDef("KRKATE Ethanol 0", "KRKATE Ethanol 0", "ms/%", 1, 1, zAddress = 0x120)
+        val tables = listOf(gas0 to scalar(0.0322), eth0 to scalar(0.0480))
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = tables,
+                tableDefinitions = tables.map { it.first },
+                binFile = binFile,
+                mapSource = binFile,
+            ),
+        )
+        val draft = Draft(carId = "c-noprofile", number = 1, parent = 0, binFile = binFile, createdAt = Instant.EPOCH)
+        val binWriter = FakeBinWriteGateway(WriteTarget.ToDraft(draft))
+        val koinApp = MxTKoin.createApplication(
+            listOf(
+                fakeMxTModule(
+                    dispatchers = TestDispatcherProvider(StandardTestDispatcher()),
+                    calibration = cal,
+                    binWriter = binWriter,
+                ),
+                module {
+                    single<CarSettingsRepository> { settingsRepo }
+                },
+            ),
+        )
+        try {
+            val customer = store.addCustomer("Tuner")
+            val car = store.createCar(
+                customerId = customer.id,
+                name = "4.0T No Profile",
+                family = EcuPlatform.MED17,
+                stockBin = binFile,
+                definitions = CarDefinitions(),
+                profileName = Car.NO_PROFILE,
+                partNumber = null,
+            )
+            controller.openCar(car.id)
+            assertTrue(store.cars.value.first { it.id == car.id }.setup.hardware.displacementUnset)
+            assertTrue(store.cars.value.first { it.id == car.id }.setup.hardware.cylindersUnset)
+
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "saved-profile-page")
+            val vm = scope.get<DualInjectionViewModel> { parametersOf(ctx) }
+            setContent {
+                MxTTheme {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        Med17InjectorsScreen(viewModel = vm)
+                    }
+                }
+            }
+            waitForIdle()
+
+            // Before picking a profile: both fields blank and write button disabled
+            assertEquals("", onNodeWithTag("med17-displacement").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertEquals("", onNodeWithTag("med17-cylinders").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            onNode(hasText("Write KRKATE × 2 to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+
+            // Saved from a car whose engine was never typed, so it carries no engine of its own
+            val source = store.createCar(
+                customerId = customer.id,
+                name = "4.0T Engine Not Set",
+                family = EcuPlatform.MED17,
+                stockBin = binFile,
+                definitions = CarDefinitions(),
+                profileName = Car.NO_PROFILE,
+                partNumber = null,
+            )
+            val saved = controller.exportCarProfile(source.id, "Saved without engine", emptyList())
+            controller.applyProfile(saved, tables.map { it.first })
+            waitForIdle()
+
+            val updatedCar = store.cars.value.first { it.id == car.id }
+            assertEquals("Saved without engine", updatedCar.profileName)
+            assertTrue(updatedCar.setup.hardware.displacementUnset, "displacement must stay not set")
+            assertTrue(updatedCar.setup.hardware.cylindersUnset, "cylinders must stay not set")
+            assertEquals("", onNodeWithTag("med17-displacement").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertEquals("", onNodeWithTag("med17-cylinders").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            onNode(hasText("Write KRKATE × 2 to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+            assertEquals(0, binWriter.writtenBatches.size)
+
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+            settingsRepo.close()
+            controller.close()
+        }
+    }
+
     private fun scalar(value: Double) = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(value)))
 
     private var activeVm: DualInjectionViewModel? = null
