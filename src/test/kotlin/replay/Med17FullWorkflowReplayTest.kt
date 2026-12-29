@@ -117,27 +117,53 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         // Step 4: PLSOL FR curve at log WOT means 1002.4 / 30.2 / 0.1045 / 336.1
         val PLSOL_MEANS_HPA = listOf(814.569, 1293.038, 1771.507)
 
-        // Step 9: LDRPID 404E addresses & new KFLDIMX x-axis (LdrpidW4Literals.newImxX3)
+        // Step 9: LDRPID 404E addresses & new KFLDIMX x-axis per BIN (LdrpidW4Literals.newImxX3 / newImxX4:
+        // min = 400 hPa, top = max(logs' top, file's highest boost request) = 1700 hPa stock / 2100 hPa stage-1).
         const val KFLDRL_Z = 0x4D7B8
         const val KFLDRL_BYTES = 16 * 10 * 2
         const val KFLDIMX_Z = 0x4D3E2
         const val KFLDIMX_BYTES = 16 * 8 * 2
         const val KFLDIMX_X = 0x4EBBC
         const val KFLDIMX_X_BYTES = 8 * 2
-        val LDRPID_NEW_IMX_X = listOf(0, 3291, 6583, 9874, 13166, 16457, 19749, 23040)
+        val LDRPID_NEW_IMX_X = mapOf(
+            "404E stock" to listOf(10240, 14994, 19749, 24503, 29257, 34011, 38766, 43520),
+            "404E OTS stage-1" to listOf(10240, 16457, 22674, 28891, 35109, 41326, 47543, 53760),
+        )
 
-        // Step 10: Optimizer KFLDIMX cells computed ON TOP OF LDRPID's new KFLDIMX x-axis (8% overhead)
-        // Independently derived by src/test/resources/e2e/derive_med17_full_e2e.py
+        // Step 10: Optimizer KFLDIMX cells computed ON TOP OF LDRPID's new KFLDIMX x-axis (8% overhead,
+        // after subtracting MED17 I-limit terms: logged ldimxr_w - R0 KFLDIMX on CWLDIMX=0 stock;
+        // KFLDIOPU + KFLDIWL + LDIATA + KFLDIBS map fallback on CWLDIMX=1 stage-1 without plsolr_w/plgru_w).
         val CHAINED_OPT_IMX_CELLS = mapOf(
-            (7 to 7) to 8669,
-            (8 to 7) to 11554,
-            (9 to 7) to 11249,
-            (10 to 7) to 11580,
-            (11 to 7) to 20000,
-            (12 to 7) to 20000,
-            (13 to 7) to 19989,
-            (14 to 7) to 20000,
-            (15 to 7) to 20000,
+            "404E stock" to mapOf(
+                (7 to 6) to 15093,
+                (8 to 7) to 17107,
+                (9 to 7) to 18355,
+                (10 to 7) to 20000,
+                (11 to 7) to 20000,
+                (12 to 6) to 20000,
+                (12 to 7) to 20000,
+                (13 to 7) to 20000,
+                (14 to 6) to 20000,
+                (14 to 7) to 20000,
+                (15 to 6) to 20000,
+                (15 to 7) to 20000,
+            ),
+            "404E OTS stage-1" to mapOf(
+                (7 to 5) to 8504,
+                (8 to 5) to 11389,
+                (9 to 5) to 11138,
+                (10 to 5) to 11442,
+                (11 to 5) to 20000,
+                (11 to 6) to 20000,
+                (12 to 5) to 20000,
+                (12 to 6) to 20000,
+                (13 to 5) to 19996,
+                (13 to 6) to 18564,
+                (14 to 5) to 20000,
+                (14 to 6) to 19109,
+                (15 to 5) to 20000,
+                (15 to 6) to 18736,
+            ),
         )
     }
 
@@ -572,19 +598,23 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 editCell("ldrpid-nonlinear-cell-10-4", "7.25")
                 editCell("ldrpid-nonlinear-cell-10-5", "8.7")
 
+                val expectedNewImxX = LDRPID_NEW_IMX_X.getValue(pairLabel)
+                val expectedChainedOptCells = CHAINED_OPT_IMX_CELLS.getValue(pairLabel)
                 openView("KFLDIMX")
                 val beforeImx = r1.readBytes()
                 assertEquals("Written", writeLdrpidMap("KFLDIMX"), "Step 9 KFLDIMX status")
                 val afterImx = r1.readBytes()
-                assertEquals(LDRPID_NEW_IMX_X, List(8) { u16(afterImx, KFLDIMX_X + 2 * it) }, "Step 9 KFLDIMX new load axis")
+                assertEquals(expectedNewImxX, List(8) { u16(afterImx, KFLDIMX_X + 2 * it) }, "Step 9 KFLDIMX new load axis")
                 assertChangedOnly(
                     "Step 9 KFLDIMX", beforeImx, afterImx,
                     KFLDIMX_Z until KFLDIMX_Z + KFLDIMX_BYTES,
                     KFLDIMX_X until KFLDIMX_X + KFLDIMX_X_BYTES
                 )
+                val expectedImxLowHpa = expectedNewImxX.first() * 0.0390625
+                val expectedImxHighHpa = expectedNewImxX.last() * 0.0390625
                 awaitMapParsed {
                     val imx = projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX)?.second
-                    imx != null && abs(imx.xAxis[7] - 900.0) < 0.5
+                    imx != null && abs(imx.xAxis[0] - expectedImxLowHpa) < 0.5 && abs(imx.xAxis[7] - expectedImxHighHpa) < 0.5
                 }
 
                 // ── STEP 10: Optimizer chained ON TOP OF evolved R1 BIN ───
@@ -608,7 +638,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 assertEquals(OptimizerW9.written(1), exportSelected(1), "Step 10 Optimizer KFLDIMX export")
                 val afterOpt = r1.readBytes()
                 assertChangedOnly("Step 10 Optimizer KFLDIMX", beforeOpt, afterOpt, KFLDIMX_Z until KFLDIMX_Z + KFLDIMX_BYTES)
-                for ((rc, expectedWord) in CHAINED_OPT_IMX_CELLS) {
+                for ((rc, expectedWord) in expectedChainedOptCells) {
                     val (r, c) = rc
                     val actualWord = u16(afterOpt, KFLDIMX_Z + (r * 8 + c) * 2)
                     assertEquals(expectedWord, actualWord, "Step 10 chained Optimizer KFLDIMX($r,$c) on LDRPID x-axis")
@@ -701,7 +731,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         assertEquals(21554, variant.zw.x.raw(r1, 15), "$label global: KFZW load[15] at the new ceiling")
         assertEquals(36000, variant.zw.y.raw(r1, 19), "$label global: Step 8 KFZW rpm[19] (9000) intact")
         assertContentEquals(expectedDrlZ, r1.copyOfRange(KFLDRL_Z, KFLDRL_Z + KFLDRL_BYTES), "$label global: Step 9 KFLDRL intact")
-        assertEquals(LDRPID_NEW_IMX_X, List(8) { u16(r1, KFLDIMX_X + 2 * it) }, "$label global: Step 9 KFLDIMX x-axis intact")
+        assertEquals(LDRPID_NEW_IMX_X.getValue(label), List(8) { u16(r1, KFLDIMX_X + 2 * it) }, "$label global: Step 9 KFLDIMX x-axis intact")
         assertContentEquals(expectedImxZ, r1.copyOfRange(KFLDIMX_Z, KFLDIMX_Z + KFLDIMX_BYTES), "$label global: Step 10 Optimizer KFLDIMX intact")
     }
 
