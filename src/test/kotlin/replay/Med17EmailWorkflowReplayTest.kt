@@ -190,8 +190,8 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             assertEquals(145.0 / 980.0, shownE0() / shownAt145, 1e-4, "KRKATE_PFI falls by 145/980")
             val beforeStep2 = r1.readBytes()
             writeInjectorBand("KRKATE_PFI")
-            // As above at 980 cc/min: 3396.09 -> 3396; 5334.95 -> 5334. No 4-bar mismatch.
-            Med17Injectors.assertAllSwitchesWritten(beforeStep2, r1.readBytes(), Med17Injectors.PORT_404H, 3396, 5334)
+            // As above at 980 cc/min: 3396.02 -> 3396; 5334.85 -> 5335 (#452 nearest rounding). No 4-bar mismatch.
+            Med17Injectors.assertAllSwitchesWritten(beforeStep2, r1.readBytes(), Med17Injectors.PORT_404H, 3396, 5335)
 
             // 2b. PFI Share: the operating rail stayed 4.0 bar; load the real 2025-01-21 E83% log, run the
             //     log-driven reverse calculation and write both slots of the log's map switch 2, Z only

@@ -92,7 +92,7 @@ class GuidedStepsReplayTest {
                 capture("me7-ready-dark")
                 write(band, hasText("Yes") and hasClickAction()) {
                     val address = definition.zAxis.address
-                    assertEquals(555, u16(it, address))
+                    assertEquals(556, u16(it, address))
                 }
                 dot("fueling-tab-krkte", written)
                 follow(CLOSED_LOOP, "MLHFM")
@@ -208,7 +208,7 @@ class GuidedStepsReplayTest {
             val (definition, _) = requireNotNull(selectedMap(CalibrationMapSlot.KRKTE))
             follow(INJECTORS, "KRKTE")
             write("krkte-write-band", hasText("Yes") and hasClickAction()) {
-                assertEquals(555, u16(it, definition.zAxis.address))
+                assertEquals(556, u16(it, definition.zAxis.address))
             }
         }
 

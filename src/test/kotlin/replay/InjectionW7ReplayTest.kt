@@ -245,21 +245,21 @@ class InjectionW7ReplayTest {
 
             typeInjectorField("med17-injector-flow", "440")
             assertKrkate("440 cc/min", "0.0788", InjectionW7.FR_KRKATE_440)
-            written = writeKrkate(s, first, Med17Injectors.PORT, e0 = 7563, e100 = 11882)
+            written = writeKrkate(s, first, Med17Injectors.PORT, e0 = 7564, e100 = 11882)
             assertEquals(InjectionW7.PFI_440, bytes(written, PFI, 2), "native KRKATE_PFI for 440 cc/min")
-            awaitBandBefore("med17-port-write-band", "0.078781")
+            awaitBandBefore("med17-port-write-band", "0.078792")
 
             // Hand off by navigation: the page works from the value just written.
             openStep(CalibrationStepId.PFI_SHARE)
             openStep(CalibrationStepId.INJECTORS)
-            awaitBandBefore("med17-port-write-band", "0.078781")
+            awaitBandBefore("med17-port-write-band", "0.078792")
         }
         reopen(pair, s) { fresh ->
             assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
             assertEquals(InjectionW7.PFI_440, bytes(fresh.bytes(), PFI, 2), "KRKATE_PFI after reopening")
             app {
                 openStep(CalibrationStepId.INJECTORS)
-                awaitBandBefore("med17-port-write-band", "0.078781")
+                awaitBandBefore("med17-port-write-band", "0.078792")
             }
         }
     }

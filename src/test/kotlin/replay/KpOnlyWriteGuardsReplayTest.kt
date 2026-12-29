@@ -100,9 +100,9 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
 
         const val LOAD_2 = KFZW_X + 2
         val COLUMN_2_AFTER = mapOf(
-            0x11BB0 to "bd bb bb bc bc bc bc c1 c5 c5 c4 c0 c3 c4 c8 cc",
-            KFZW_Z to "17 1b 20 23 24 24 25 2a 2e 2f 2c 2c 30 31 32 33",
-            0x11D32 to "22 26 29 2c 2d 2d 2e 2f 30 33 33 32 33 34 34 35"
+            0x11BB0 to "bc bb bb bc bc bc bc c1 c4 c4 c4 c0 c2 c4 c8 cc",
+            KFZW_Z to "17 1c 20 23 24 24 25 2a 2e 30 2c 2c 30 31 32 33",
+            0x11D32 to "22 26 29 2c 2d 2e 2e 2f 30 34 34 32 33 34 34 35"
         )
 
         /**
@@ -115,23 +115,23 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
          *    (unsigned misread would give `129 - 32 = +97 = 0x61`); new col 5 is `48 * 0.75 = 36 %` (`t = 0.75`):
          *    `-127 + 0.75 * 128 = -31 = 0xe1` (unsigned misread would give `0x21`).
          */
-        const val SWITCH_X8_WRITTEN = "0d1218202830384757677686"
+        const val SWITCH_X8_WRITTEN = "0d1218202830384857677686"
         val SWITCH_TABLES_WRITTEN = mapOf(
             0x11BB0 to
-                "818181819fdbf8f5f2f1f1f0818181819ed8f4f1eeebebec818181819ed8f5f2f1efeff0818181819fdaf7f5f3efeff0" +
-                "818181819fdaf7f5f3efeff0818181819fdaf7f5f3efeff0818181819fdaf7f5f4f3f3f281818181a1e100f9f5f5f5f5" +
-                "81818181a3e7050001f5f5f681818181a3e704fbfcf6f6f781818181a3e604fcfdfdfdfc81818181a1e0ffff00000000" +
-                "81818181a2e403030404040481818181a3e607080807070681818181a5eb0e0f0f0e0e0d81818181a7f115131414110e",
+                "818181819fdaf7f4f2f1f0f0818181819ed8f4f0edebebec818181819ed8f4f2f0efefef818181819edaf6f5f3efefef" +
+                "818181819edaf6f5f3efefef818181819edaf6f5f3efefef818181819edaf6f5f4f3f2f281818181a1e1fff9f5f5f4f4" +
+                "81818181a3e6050002f5f5f581818181a3e604fafbf6f6f681818181a2e604fcfcfdfcfc81818181a0e0ffffff000000" +
+                "81818181a2e304040504050581818181a2e607080807070781818181a4eb0e0f100f0e0e81818181a6f115131414110f",
             KFZW_Z to
-                "2222211c1815130f070000ff262625211d1916110a04020028282725221e1b16110a07042727262624211e1915110d08" +
-                "272726262523201c1a15110d2b2b2a272523201d1b16120e2b2b2a27252423201d1814103635342f2b292724211c1814" +
-                "393836322f2d2a25221e1a1637363532302e2c28221d1915373635302d2b2926221d18143735332f2c2b2a27201b1714" +
-                "37373634312f2c271e1a161337373634322f2c271f1a17153737363433312f29251f1b183737363534322f2c2924211f",
+                "2222221c1816130f080000fe262626211d1a17120a04020028282825221f1c17120a08042727272624221f1a15120d09" +
+                "272727262523211c1a16120e2b2b2b272523211d1b17130f2b2b2b27262423201d1914103636352f2c292724211d1915" +
+                "39383733302d2b26221e1b1737363632302f2d28221e1a16373636302d2b2927231e19143736342f2c2c2a27211c1814" +
+                "37373734322f2d271f1a17133737373532302d27201a18163737373533322f2a26201c19373737363432302c2a24221f",
             0x11D32 to
-                "2d2d2c29251f1a1004fcf8f52f2f2e2b282420140700fffe3333322e2b2722180d090604353534322e29251c120e0c0a" +
-                "373736332f2a261f18130f0c39393834302a26211c15110e3a3a3935312b27231e1613113d3c3a36312c2824201b1714" +
-                "3e3d3b37322e2b27211c17133f3e3c3834322f29241e1a173f3e3c3834322e27221c18153f3e3c3834302d27201a1613" +
-                "3f3e3d3935312d29221b18153f3f3e3935322f2a231d19153f3f3e393533312d261f1c1a3f3f3e393634322e2823201d"
+                "2d2d2d2925201b1004fbf8f42f2f2f2b282520150800fffd3333332f2b2723180d090705353535322e2a251d130e0c0b" +
+                "37373733302a261f1813100c39393935302b27221d15120e3a3a3a36312c28241e1614113d3c3b36322c2925201b1814" +
+                "3e3d3c37332e2b27221d18143f3e3d3835322f2a241f1b173f3e3d3835322f28221d19153f3e3d3834312e28201a1714" +
+                "3f3e3e3935312e29221b18153f3f3f393632302b241e19153f3f3f393633312d261f1d1b3f3f3f393634322e2823201e"
         )
 
         /**
@@ -181,14 +181,14 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 val after = s.bytes()
                 assertImage(withRegions(stock, after, Me7SessionW5.IRL.y, Me7SessionW5.IRL.z), after)
                 assertEquals(19040, ThrottleW10.u16(after, KFMIRL_RPM_12), "KFMIRL rpm[12] = 4760 / 0.25")
-                assertEquals(180, ThrottleW10.u16(after, KFMIRL_ROW_12_COL_0), "KFMIRL z[12][0] = floor((173+188)/2)")
-                assertEquals(754, ThrottleW10.u16(after, KFMIRL_ROW_12_COL_0 + 2), "KFMIRL z[12][1] @ 10% torque")
+                assertEquals(180, ThrottleW10.u16(after, KFMIRL_ROW_12_COL_0), "KFMIRL z[12][0] = rint((173+188)/2)")
+                assertEquals(755, ThrottleW10.u16(after, KFMIRL_ROW_12_COL_0 + 2), "KFMIRL z[12][1] @ 10% torque")
 
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFMIRL)))
                 waitForIdle()
                 assertEquals("4760", tagText("kfmirl-original-y-12"), "re-read KFMIRL rpm[12]")
                 assertEquals("4.22", tagText("kfmirl-original-cell-12-0"), "re-read KFMIRL z[12][0] = 180 x 0.023438")
-                assertEquals("17.67", tagText("kfmirl-original-cell-12-1"), "re-read KFMIRL z[12][1] = 754 x 0.023438")
+                assertEquals("17.7", tagText("kfmirl-original-cell-12-1"), "re-read KFMIRL z[12][1] = 755 x 0.023438")
             }
             val written = s.bytes()
             reopened(s) { fresh ->
@@ -196,7 +196,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                     openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
                         assertEquals("4760", tagText("kfmirl-original-y-12"), "KFMIRL rpm[12] after reopening")
                     assertEquals("4.22", tagText("kfmirl-original-cell-12-0"), "KFMIRL z[12][0] after reopening")
-                    assertEquals("17.67", tagText("kfmirl-original-cell-12-1"), "KFMIRL z[12][1] after reopening")
+                    assertEquals("17.7", tagText("kfmirl-original-cell-12-1"), "KFMIRL z[12][1] after reopening")
                 }
                 assertImage(written, fresh.bytes())
             }
@@ -515,13 +515,13 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFMIOP)))
                 waitForIdle()
                 assertEquals("7000", tagText("kfmiop-input-y-15"), "re-read KFMIOP rpm[15]")
-                assertEquals("239.28", tagText("kfmiop-input-x-10"), "re-read KFMIOP load[10] = 10209 x 0.023438")
+                assertEquals("239.3", tagText("kfmiop-input-x-10"), "re-read KFMIOP load[10] = 10210 x 0.023438")
             }
             reopened(s) { fresh ->
                 app {
                     openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                     assertEquals("7000", tagText("kfmiop-input-y-15"), "KFMIOP rpm[15] after reopening")
-                    assertEquals("239.28", tagText("kfmiop-input-x-10"), "KFMIOP load[10] after reopening")
+                    assertEquals("239.3", tagText("kfmiop-input-x-10"), "KFMIOP load[10] after reopening")
                 }
                 assertContentEquals(written, fresh.bytes(), "reopening writes nothing")
             }

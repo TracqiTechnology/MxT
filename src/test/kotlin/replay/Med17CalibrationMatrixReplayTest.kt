@@ -153,8 +153,8 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
 
             var before = r1.readBytes()
             writeInjectorBand("KRKATE_PFI")
-            // 980 cc/min: E0 4899.45, E100 5307.90
-            Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 4899, 5307)
+            // 980 cc/min: E0 4899.45 -> 4899, E100 5307.90 -> 5308 (#452)
+            Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 4899, 5308)
             val raw980 = u16(r1.readBytes(), InjectionW7.KRKTE_PFI)
 
             // 1b. Injector Offset Slider (+12%) must adjust BOTH displayed KRKATE AND written BIN word!
@@ -164,8 +164,8 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
 
             before = r1.readBytes()
             writeInjectorBand("KRKATE_PFI")
-            // x 1.12: E0 5487.38, E100 5944.85
-            Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 5487, 5944)
+            // x 1.12: E0 5487.38 -> 5487, E100 5944.85 -> 5945 (#452)
+            Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 5487, 5945)
             val rawPlus12 = u16(r1.readBytes(), InjectionW7.KRKTE_PFI)
             assertTrue(rawPlus12 > raw980, "+12% offset must strictly increase stored KRKATE_PFI word")
 
@@ -201,20 +201,20 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             assertEquals(expected1700, shownE0(), 1e-4, "ID1700x E85 KRKATE")
             before = r1.readBytes()
             writeInjectorBand("KRKATE_PFI")
-            // 1700 cc/min: E0 2824.39, E100 3059.85
-            Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 2824, 3059)
+            // 1700 cc/min: E0 2824.39 -> 2824, E100 3059.85 -> 3060 (#452)
+            Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 2824, 3060)
             val raw1700 = u16(r1.readBytes(), InjectionW7.KRKTE_PFI)
             assertTrue(raw1700 in 1 until raw980, "ID1700x word ($raw1700) must be positive and below ID980 ($raw980)")
 
             // 1e. Port: 1300 cc/min rated at 5 bar. The port constant is calibrated at 3 bar, where the injector
-            // flows less: x sqrt(5 / 3) = 1.290994. 1300 E85 3693.43 -> 4768.2; E100 4001.35 -> 5165.7.
+            // flows less: x sqrt(5 / 3) = 1.290994. 1300 E85 3693.43 -> 4768.2 -> 4768; E100 4001.35 -> 5165.7 -> 5166.
             typeInjector("1300", "5.0")
             before = r1.readBytes()
             writeInjectorBand("KRKATE_PFI")
-            Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 4768, 5165)
+            Med17Injectors.assertAllSwitchesWritten(before, r1.readBytes(), Med17Injectors.PORT, 4768, 5166)
 
             // 1f. Direct: 500 cc/min rated at 250 bar, constant calibrated at 100 bar: x sqrt(250 / 100) = 1.581139.
-            // 500 E85 9602.92 -> 15183.6; E100 10403.50 -> 16449.4.
+            // 500 E85 -> 15183.25 -> 15183; E100 -> 16449.05 -> 16449.
             showInjectorsView("direct")
             tickAllMapSwitches()
             typeInjector("500", "250.0")
@@ -289,8 +289,8 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             //  (4000 MAP / 3200 Boost), (5000 MAP / 3800 Boost), (5200 MAP / 5200 Boost)
             // Hand-derived for the DAZA profile (FR load equation, 1030 mbar ambient).
             // (boost * 1.016 - 70 * 1030/1013) * 0.106 * 273/274.92 * 673.425/731.334 (vpsspls 1, #299).
-            // 404E KFLMIOP X[13] at 0x4FCDE + 26 is a truncated LE word, 0.0234375 % per count.
-            val loadByBoost = mapOf("3200" to (308.223834 to 13150), "3800" to (367.309292 to 15671),
+            // 404E KFLMIOP X[13] at 0x4FCDE + 26 is a rounded LE word (#452), 0.0234375 % per count.
+            val loadByBoost = mapOf("3200" to (308.223834 to 13151), "3800" to (367.309292 to 15672),
                 "5200" to (505.175361 to 21554))
             val regimes = listOf(
                 Triple("4000", "3200", 8000.0),

@@ -210,16 +210,16 @@ class VeModelViewModelTest {
     }
 
     @Test
-    fun `KFURL seven tenths of a count above the file has nothing to write`(@TempDir tmp: File) =
+    fun `KFURL three tenths of a count above the file has nothing to write`(@TempDir tmp: File) =
         model(tmp, encodeWrites = true) {
-            vm.editKfurl(kfurlWithCountOffset(0.7))
+            vm.editKfurl(kfurlWithCountOffset(0.3))
             assertFalse(state().writeBatch.any { it.first == "KFURL" })
         }
 
     @Test
-    fun `KFURL three tenths of a count below the file offers the lower stored count`(@TempDir tmp: File) =
+    fun `KFURL seven tenths of a count below the file offers the lower stored count`(@TempDir tmp: File) =
         model(tmp, encodeWrites = true) {
-            vm.editKfurl(kfurlWithCountOffset(-0.3))
+            vm.editKfurl(kfurlWithCountOffset(-0.7))
             assertTrue(state().writeBatch.any { it.first == "KFURL" })
         }
 
@@ -384,7 +384,7 @@ class VeModelViewModelTest {
             return vm.uiState.value
         }
 
-        /** The 551M KFURL counts store 0.3/65536 %/hPa, truncated by the writer. */
+        /** The 551M KFURL counts store 0.3/65536 %/hPa, rounded to nearest by the writer. */
         fun kfurlWithCountOffset(counts: Double): Map3d {
             val kfurl = tables.single { it.first.tableName == "KFURL" }.second
             val z = Array(kfurl.zAxis.size) { kfurl.zAxis[it].copyOf() }

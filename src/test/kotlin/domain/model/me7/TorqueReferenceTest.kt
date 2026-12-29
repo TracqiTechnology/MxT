@@ -5,7 +5,6 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
 import org.junit.jupiter.api.Test
-import kotlin.math.floor
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -31,7 +30,7 @@ class TorqueReferenceTest {
     private fun reference(sensorLoad: Double, tables: List<Pair<TableDefinition, Map3d>> = this.tables) =
         TorqueReference.of(rescaled(sensorLoad, 200.0), tables) { axis, value ->
             val count = if (axis.address == 0x500) 10.0 else 0.125
-            floor(value / count) * count
+            Math.rint(value / count) * count
         }
 
     @Test

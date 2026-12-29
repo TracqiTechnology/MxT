@@ -421,9 +421,9 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForTag("draft-banner")
                 assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
-                // 1.2929 x 0.496 / (100 x (1/60000) x AFR x 980 x density) x 96000, whole part stored:
-                // E0 fields holding E85 (9.8 / 0.785) 4899.45 -> 4899; E100 (9.0 / 0.789) 5307.90 -> 5307.
-                Med17Injectors.assertAllSwitchesWritten(beforeR1Krkate, r1.readBytes(), Med17Injectors.PORT, 4899, 5307)
+                // 1.2929 x 0.496 / (100 x (1/60000) x AFR x 980 x density) x 96000, rounded to nearest (#452):
+                // E0 fields holding E85 (9.8 / 0.785) 4899.45 -> 4899; E100 (9.0 / 0.789) 5307.90 -> 5308.
+                Med17Injectors.assertAllSwitchesWritten(beforeR1Krkate, r1.readBytes(), Med17Injectors.PORT, 4899, 5308)
                 val diskPfiR1 = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KRKTE_PFI, "KRKTE_PFI R1").zAxis[0][0]
                 assertEquals(fr980E85, diskPfiR1, 0.0002, "R1 980cc E85 KRKTE_PFI round-trip on disk")
 
@@ -526,24 +526,24 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(fr1700E85, writeBandAfter("med17-port-write-band").first().toDouble(), 0.0003, "R2 1700cc E85 KRKATE vs FR")
                 var beforeWrite = r2.readBytes()
                 writeInjectorBand("KRKATE_PFI", revision = "Rev. 2")
-                // As above at 1700 cc/min: E0 2824.39 -> 2824; E100 3059.85 -> 3059.
-                Med17Injectors.assertAllSwitchesWritten(beforeWrite, r2.readBytes(), Med17Injectors.PORT, 2824, 3059)
+                // As above at 1700 cc/min: E0 2824.39 -> 2824; E100 3059.85 -> 3060 (#452).
+                Med17Injectors.assertAllSwitchesWritten(beforeWrite, r2.readBytes(), Med17Injectors.PORT, 2824, 3060)
                 val pfiAfterStep5 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE_PFI, "KRKTE_PFI after Step 5").zAxis[0][0]
                 assertEquals(fr1700E85, pfiAfterStep5, 0.0002, "R2 1700cc E85 KRKTE_PFI on disk")
 
                 // ── R2 Step 6a: Port: 2000 cc/min rated at 5 bar ─
                 // The constant is calibrated at 3 bar, where the injector flows less: x sqrt(5 / 3) = 1.290994.
-                // 2000 E85 2400.73 -> 3099.3; E100 2600.87 -> 3357.7.
+                // 2000 E85 2400.73 -> 3099.3 -> 3099; E100 2600.87 -> 3357.7 -> 3358.
                 typeInjector("2000", "5.0")
                 beforeWrite = r2.readBytes()
                 writeInjectorBand("KRKATE_PFI", revision = "Rev. 2")
-                Med17Injectors.assertAllSwitchesWritten(beforeWrite, r2.readBytes(), Med17Injectors.PORT, 3099, 3357)
+                Med17Injectors.assertAllSwitchesWritten(beforeWrite, r2.readBytes(), Med17Injectors.PORT, 3099, 3358)
                 expectedPfi900Hp = 3099.0 / 96000.0
                 val diskPfi900 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE_PFI, "KRKTE_PFI 900HP").zAxis[0][0]
                 assertEquals(expectedPfi900Hp, diskPfi900, 0.00015, "R2 2000cc@5bar KRKTE_PFI on disk")
 
                 // ── R2 Step 6b: Direct: 650 cc/min rated at 250 bar ─
-                // Calibrated at 100 bar: x sqrt(250 / 100) = 1.581139. 650 E85 7386.86 -> 11679.7; E100 8002.69 -> 12653.4.
+                // Calibrated at 100 bar: x sqrt(250 / 100) = 1.581139. 650 E85 -> 11679.42 -> 11679; E100 -> 12653.12 -> 12653.
                 showInjectorsView("direct")
                 tickAllMapSwitches()
                 typeInjector("650", "250.0")

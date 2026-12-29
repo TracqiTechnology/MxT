@@ -152,14 +152,13 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             assertTrue(shown142 != null && abs(shown142 - input.zAxis[14][2]) <= 0.0006, "draft (14,2) shows $shown142")
 
             // Write through the screen's own write band and read the bytes back. In (7,12) the product and the
-            // sum of frm_w and longft1_w encode to different raw words
-            // (BinWriter truncates a fractional raw value, BinWriter.kt:376-401):
-            //   (7,12) product −4.175585 %: 31857 × 0.95824415 = 30526.78 → 30526
+            // sum of frm_w and longft1_w encode to different raw words (BinWriter rounds to nearest, #452):
+            //   (7,12) product −4.175585 %: 31857 × 0.95824415 = 30526.78 → 30527
             //          sum     −4.063828 %: 31857 × 0.95936172 = 30562.38 → 30562
             // (sum = the oracle's rules with (frm−1)+(longft1−1).)
             writeFuelTrim(6)
             val written = tempBin.readBytes()
-            assertEquals(30526, rawWord(written, rkw.tableDefinition, 7, 12), "written raw (7,12): frm × longft1")
+            assertEquals(30527, rawWord(written, rkw.tableDefinition, 7, 12), "written raw (7,12): frm × longft1")
             assertEquals(31154, rawWord(written, rkw.tableDefinition, 14, 2), "(14,2) has no learnable row: stock")
 
             // No ORA-mark assertion here: this log never reaches the ORA range

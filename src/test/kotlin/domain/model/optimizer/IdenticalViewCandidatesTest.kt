@@ -123,7 +123,7 @@ class IdenticalViewCandidatesTest {
         assertEquals(0.5, norm.kfurlZScale, 1e-9)
         val urlWrite = KfurlSolver.buildSuggestedMap(urlPair.second, optimalKfurl = 0.106, kfurlZScale = norm.kfurlZScale)
         // Stock view (0.039063) on a 5120 BIN gives physicalToTableScale = 0.5 -> writing 70 hPa physical
-        // stores 35 hPa table units -> 35 / 0.039063 = 895.9885 -> 895 counts (half stock's 1791, not 1792).
+        // stores 35 hPa table units -> 35 / 0.039063 = 895.9885 -> rounds to 896 counts (half stock's 1792).
         val prgScale = KfprgSolver.physicalToTableScale(prgPair.first, urlPair, hack5120 = true)
         assertEquals(0.5, prgScale, 1e-9)
         val prgSuggested = assertIs<KfprgSolver.Suggestion.Built>(
@@ -136,7 +136,7 @@ class IdenticalViewCandidatesTest {
         BinWriter.writeBatch(tmp, listOf(urlPair.first to urlWrite, prgPair.first to prgSuggested.map), tables.map { it.first })
         val bytes = tmp.readBytes()
         assertEquals(42400, readU16Le(bytes, 0x1BDCA))
-        assertEquals(895, readU16Le(bytes, 0x1BD2E))
+        assertEquals(896, readU16Le(bytes, 0x1BD2E))
     }
 
     @Test

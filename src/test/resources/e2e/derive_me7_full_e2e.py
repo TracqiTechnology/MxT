@@ -100,7 +100,7 @@ def main():
     vh_zyl = 2.7 / 6.0
     krkte_fr = (1.293 * vh_zyl) / (100.0 * (1.0 / 60000.0) * 14.7 * 550.0 * 0.70)
     krkte_app = (1.2929 * vh_zyl) / (100.0 * 1.6667e-5 * 14.7 * 550.0 * 0.70)
-    krkte_new_raw = math.trunc(krkte_app / 0.000111)
+    krkte_new_raw = round(krkte_app / 0.000111)
     put_u16(img, 0x1C2BC, krkte_new_raw)
     print(f"[Step 1] KRKTE: stock={krkte_stock_raw} (0x{krkte_stock_raw:04X}) -> 550cc={krkte_new_raw} (0x{krkte_new_raw:04X}), FR={krkte_fr:.6f}")
 
@@ -139,7 +139,7 @@ def main():
     cl_tmp = list(cl_err)
     for i in range(3, len(cl_tmp) - 2):
         cl_err[i] = sum(cl_tmp[i - 2:i + 3]) / 5.0
-    mlhfm_cl_raw = [math.trunc(max(0.0, mlhfm_stock[i] * (cl_err[i] + 1.0)) / 0.1 + 1e-9) for i in range(512)]
+    mlhfm_cl_raw = [round(max(0.0, mlhfm_stock[i] * (cl_err[i] + 1.0)) / 0.1) for i in range(512)]
     for i, r in enumerate(mlhfm_cl_raw):
         put_u16(img, 0x14254 + 2 * i, r)
     print(f"[Step 2] CL MLHFM sha256={sha256(bytes(img[0x14254:0x14254 + 1024]))}")
@@ -183,7 +183,7 @@ def main():
     for i in range(3, len(ol_tmp) - 2):
         ol_err[i] = sum(ol_tmp[i - 2:i + 3]) / 5.0
 
-    mlhfm_ol_raw = [math.trunc(max(0.0, (mlhfm_cl_raw[i] * 0.1) * (ol_err[i] + 1.0)) / 0.1 + 1e-9) for i in range(512)]
+    mlhfm_ol_raw = [round(max(0.0, (mlhfm_cl_raw[i] * 0.1) * (ol_err[i] + 1.0)) / 0.1) for i in range(512)]
     for i, r in enumerate(mlhfm_ol_raw):
         put_u16(img, 0x14254 + 2 * i, r)
     print(f"[Step 3] OL MLHFM sha256={sha256(bytes(img[0x14254:0x14254 + 1024]))}")
@@ -193,7 +193,7 @@ def main():
     # After LDRPID writes KFLDIMX (with Edit(12,8,"31.62")), KFLDIMX x-axis @ 0x12B26 holds:
     #   [6400, 9142, 11885, 14628, 17371, 20114, 22857, 25600] * 0.039063 hPa
     imx_y = [u16(img, 0x12AE2 + 2 * i) * 0.25 for i in range(16)]
-    ldrpid_imx_x_words = [6400, 9142, 11885, 14628, 17371, 20114, 22857, 25600]
+    ldrpid_imx_x_words = [6400, 9143, 11886, 14629, 17371, 20114, 22857, 25600]
     ldrpid_imx_x = [w * 0.039063 for w in ldrpid_imx_x_words]
 
     wot_rows = []
@@ -216,7 +216,7 @@ def main():
     for (ri, ci), duties in sorted(cell_duties.items()):
         mx = max(duties)
         mn = sum(duties) / len(duties)
-        w8 = math.trunc(min(100.0, mx * 1.08) / 0.005)
+        w8 = round(min(100.0, mx * 1.08) / 0.005)
         print(f"  ({ri:2d},{ci}) rpm={imx_y[ri]:4.0f} x={ldrpid_imx_x[ci]:7.2f} hPa n={len(duties):2d} max={mx:6.2f} mean={mn:6.2f} raw8={w8}")
 
 

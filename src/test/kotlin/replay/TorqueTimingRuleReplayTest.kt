@@ -311,8 +311,10 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
         val loads = iop.otherAxis(after).values(after).flatten()
         val speeds = iop.speedAxis(after).values(after).flatten()
         assertEquals(170.0, loads.last(), 0.05, "the moved breakpoint is in the file")
-        for (rpm in speeds) for (load in loads) {
-            assertEquals(iop.at(stock, load, rpm), iop.at(after, load, rpm), 0.0016, "KFMIOP at $load % and $rpm rpm")
+        for (rpm in speeds) for ((c, load) in loads.withIndex()) {
+            // SharedAxisBatch resamples at the requested breakpoint (170.0) before BinWriter rounds z to nearest 16-bit count (0.001526).
+            val requestedLoad = if (c == loads.lastIndex) 170.0 else load
+            assertEquals(iop.at(stock, requestedLoad, rpm), iop.at(after, load, rpm), 0.0008, "KFMIOP at $load % and $rpm rpm")
         }
         val irl = map("KFMIRL").z.bytes!!
         assertContentEquals(

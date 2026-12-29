@@ -488,10 +488,10 @@ class Me7SessionW5ReplayTest {
         assertKfzwNotice(KFZW_PAST_BOTH)
 
         writeKfzw(pair)
-        // The 8-bit axis ends at 255 * 0.75 = 191.25 %; the first breakpoint past it is [10] = 209.8761254 %.
+        // The 8-bit axis ends at 255 * 0.75 = 191.25 %; the first breakpoint past it is [10] = 209.8965610 %.
         val status = pageStatus()
         val title = Me7SessionW5.titlesOf(pair).kfzw
-        assertTrue(status.startsWith("Write failed: Refusing to write '$title': Value 209.8761254"), "$pair: '$status'")
+        assertTrue(status.startsWith("Write failed: Refusing to write '$title': Value 209.8965610"), "$pair: '$status'")
         assertTrue(
             "outside 8-bit unsigned range for 'x'; the maximum encodable value is 191.25 (minimum 0.0)" in status,
             "$pair: '$status'"

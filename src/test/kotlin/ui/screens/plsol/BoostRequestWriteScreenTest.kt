@@ -88,7 +88,7 @@ class BoostRequestWriteScreenTest {
 
             val bytes = draft.readBytes()
             assertContentEquals(byteArrayOf(0xCA.toByte(), 0x1B), bytes.copyOfRange(0x1DD02, 0x1DD04))
-            assertContentEquals(byteArrayOf(0x9E.toByte(), 0x17), bytes.copyOfRange(0x1DD44, 0x1DD46))
+            assertContentEquals(byteArrayOf(0x9F.toByte(), 0x17), bytes.copyOfRange(0x1DD44, 0x1DD46))
             // The page reads the draft again and has nothing left to write.
             assertEquals("166.7", text("plsol-ldrxn-inrev-7"))
             writeButton().assertIsNotEnabled()
