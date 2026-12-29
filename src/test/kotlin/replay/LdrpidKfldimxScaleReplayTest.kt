@@ -88,10 +88,10 @@ class LdrpidKfldimxScaleReplayTest {
             for (part in listOf("0x12B26", "'SPL08LDUW'", "250\u20131000 hPa", "500\u20132000 hPa")) {
                 assertTrue(part in notice, "the notice must contain $part, it reads: $notice")
             }
-            // Hand: row 9's logged boost starts at 412.1 hPa -> floor to 400 hPa (word 10240 * 0.039063 = 400.01)
-            // and 25600 * 0.039063 = 1000.01 at KFLDIMX's own scale.
+            // Hand: stock 551M flat prefix ends at col 0 (word 6400 * 0.039063 = 250.00 hPa; col 1 at 300 hPa
+            // is non-zero in rows 0, 1, 15), logs start at 412.1 hPa -> floor 400 hPa at col 1, top 25600 * 0.039063 = 1000.01.
             val axis = texts("ldrpid-kfldimx-x_cell_0_", 8)
-            assertEquals("400.01" to "1000.01", axis.first() to axis.last(), "the default reading keeps KFLDIMX's own scale")
+            assertEquals("250.00" to "1000.01", axis.first() to axis.last(), "the default reading keeps KFLDIMX's own scale")
         }
     }
 
@@ -206,12 +206,23 @@ class LdrpidKfldimxScaleReplayTest {
                 openView("KFLDIMX")
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis reopened")
                 val reopened = cells("ldrpid-kfldimx-calculated", ROWS, IMX_COLS)
+                val editMap = expected.edits.associate { (it.row to it.col) to it.text.toDouble() }
+                val fmt = DecimalFormat("#.##", java.text.DecimalFormatSymbols(java.util.Locale.ROOT))
                 for (row in 0 until ROWS) {
+                    val wordsOnDisk = words(image, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS)
                     if (row in expected.computedAfterEdit) {
-                        assertEquals(shown[row], reopened[row], "KFLDIMX row $row reopened (computed)")
+                        val lowCell = expected.measured.filter { it.row == row }.minBy { it.col }
+                        val lowHpa = (editMap[row to lowCell.col] ?: lowCell.shown.toDouble()) * LdrpidW4.HPA_PER_PSI
+                        val expectedRow = List(IMX_COLS) { col ->
+                            if (expected.newImxX[col] * 0.078126 < lowHpa - 0.01) {
+                                fmt.format(wordsOnDisk[col] * 0.005)
+                            } else {
+                                shown[row][col]
+                            }
+                        }
+                        assertEquals(expectedRow, reopened[row], "KFLDIMX row $row reopened (computed)")
                     } else {
                         // A row kept from the BIN shows the written words, 0.005 % each, at two decimals.
-                        val wordsOnDisk = words(image, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS)
                         for (col in 0 until IMX_COLS) {
                             assertTrue(
                                 abs(reopened[row][col].toDouble() - wordsOnDisk[col] * 0.005) <= 0.0101,

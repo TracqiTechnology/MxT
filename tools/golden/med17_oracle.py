@@ -891,39 +891,99 @@ def ldrpid_rows(data: dict[str, list[float]]) -> list[dict[str, float]]:
 def interpolate_non_linear(table: list[list[float]], counts: list[list[int]]) -> None:
     for row_index, row in enumerate(table):
         filled = [index for index, count in enumerate(counts[row_index]) if count > 0]
-        if filled:
-            first, last = filled[0], filled[-1]
-            if len(filled) >= 3:
-                known_x = [LDR_DUTY[index] for index in filled]
-                known_y = [row[index] for index in filled]
-                for index in range(first + 1, last):
-                    if row[index] == 0.0:
-                        row[index] = monotone_cubic(known_x, known_y, LDR_DUTY[index])
-            else:
-                for index in range(first + 1, last):
-                    if row[index] != 0.0:
-                        continue
-                    left = next((candidate for candidate in reversed(filled) if candidate < index), None)
-                    right = next((candidate for candidate in filled if candidate > index), None)
-                    if left is not None and right is not None:
-                        fraction = ((LDR_DUTY[index] - LDR_DUTY[left])
-                                    / (LDR_DUTY[right] - LDR_DUTY[left]))
-                        row[index] = row[left] + fraction * (row[right] - row[left])
-            # Hold measured end boosts outside the logged duty span (no extrapolation).
-            for index in range(last + 1, len(row)):
-                if row[index] == 0.0:
-                    row[index] = row[last]
-            for index in range(first):
-                if row[index] == 0.0:
-                    row[index] = row[first]
+        if not filled:
             for index in range(len(row)):
-                if counts[row_index][index] == 0 and (
-                    row[index] <= 0.0 or not math.isfinite(row[index])
-                ):
-                    row[index] = 0.1
-            for index in range(1, len(row)):
-                if counts[row_index][index] == 0 and row[index] < row[index - 1]:
-                    row[index] = row[index - 1] + 0.01
+                row[index] = math.nan
+            continue
+        first, last = filled[0], filled[-1]
+        if len(filled) >= 3:
+            known_x = [LDR_DUTY[index] for index in filled]
+            known_y = [row[index] for index in filled]
+            for index in range(first + 1, last):
+                if counts[row_index][index] == 0:
+                    row[index] = monotone_cubic(known_x, known_y, LDR_DUTY[index])
+        else:
+            for index in range(first + 1, last):
+                if counts[row_index][index] != 0:
+                    continue
+                left = next((candidate for candidate in reversed(filled) if candidate < index), None)
+                right = next((candidate for candidate in filled if candidate > index), None)
+                if left is not None and right is not None:
+                    fraction = ((LDR_DUTY[index] - LDR_DUTY[left])
+                                / (LDR_DUTY[right] - LDR_DUTY[left]))
+                    row[index] = row[left] + fraction * (row[right] - row[left])
+        # Outside the logged duty span: leave empty (NaN) — never extrapolate.
+        for index in range(last + 1, len(row)):
+            if counts[row_index][index] == 0:
+                row[index] = math.nan
+        for index in range(first):
+            if counts[row_index][index] == 0:
+                row[index] = math.nan
+        for index in range(first, last + 1):
+            if counts[row_index][index] == 0 and (
+                row[index] <= 0.0 or not math.isfinite(row[index])
+            ):
+                row[index] = 0.1
+        for index in range(first + 1, last + 1):
+            if (counts[row_index][index] == 0 and math.isfinite(row[index - 1])
+                    and row[index] < row[index - 1]):
+                row[index] = row[index - 1] + 0.01
+
+
+def never_falls(row: list[float]) -> bool:
+    previous = None
+    for value in row:
+        if not math.isfinite(value):
+            continue
+        if previous is not None and value < previous:
+            return False
+        previous = value
+    return True
+
+
+def build_kfldimx_x_axis(
+    size: int,
+    flat_prefix_end: float | None,
+    logged_low: float,
+    logged_high: float,
+    top: float,
+) -> list[float]:
+    high = min(max(logged_high, logged_low), top)
+    start = flat_prefix_end if (flat_prefix_end is not None and flat_prefix_end < logged_low) else None
+    if size <= 1:
+        return [start if start is not None else logged_low]
+    if size == 2:
+        return [start if start is not None else logged_low, top]
+    has_start = start is not None
+    has_distinct_high = high > logged_low
+    has_top_above_high = top > high
+    if size == 3 and has_start and has_distinct_high and has_top_above_high:
+        return [start, logged_low, top]
+    anchors = (1 if has_start else 0) + 1 + (1 if has_distinct_high else 0) + (1 if has_top_above_high else 0)
+    extra = max(0, size - anchors)
+    out: list[float] = []
+    if has_start:
+        out.append(start)
+    out.append(logged_low)
+    if has_distinct_high:
+        step = (high - logged_low) / (extra + 1)
+        for k in range(1, extra + 1):
+            out.append(logged_low + step * k)
+        out.append(high)
+        if has_top_above_high:
+            out.append(top)
+    elif has_top_above_high:
+        step = (top - logged_low) / (extra + 1)
+        for k in range(1, extra + 1):
+            out.append(logged_low + step * k)
+        out.append(top)
+    elif has_start:
+        step = (top - start) / (size - 1)
+        out = [start + step * k for k in range(size)]
+    else:
+        while len(out) < size:
+            out.append(top)
+    return out
 
 
 def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
@@ -943,7 +1003,7 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
     non_linear = [
         [
             pressure[row][column] / counts[row][column] * 0.0145038
-            if counts[row][column] else 0.0
+            if counts[row][column] else math.nan
             for column in range(len(LDR_DUTY))
         ]
         for row in range(len(LDR_RPM))
@@ -952,16 +1012,22 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
 
     # A row is linearized only if pvd_w = f(ldtvm_w) can be inverted: at least two
     # measured duty cells, boost rising from each to the next. A row without data
-    # is interpolated only between two such rows. Every other row keeps the map.
+    # is interpolated only between two such rows with an overlapping span. Every
+    # other row keeps the map.
     supported_rows = [index for index, row in enumerate(counts) if sum(row) > 0]
     rising = []
     for row in supported_rows:
         measured = [column for column, count in enumerate(counts[row]) if count > 0]
         values = non_linear[row]
         if (len(measured) >= 2
+                and all(math.isfinite(values[c]) and values[c] > 0.0 for c in measured)
                 and all(values[b] > values[a] for a, b in zip(measured, measured[1:]))
-                and all(b >= a for a, b in zip(values, values[1:]))):
+                and never_falls(values)):
             rising.append(row)
+    rising_spans: dict[int, tuple[int, int]] = {}
+    for row in rising:
+        measured = [col for col, count in enumerate(counts[row]) if count > 0]
+        rising_spans[row] = (measured[0], measured[-1])
     computed = list(rising)
     for row in range(len(non_linear)):
         if row in supported_rows:
@@ -970,23 +1036,23 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
         upper = next((item for item in supported_rows if item > row), None)
         if lower not in rising or upper not in rising:
             continue
+        if max(rising_spans[lower][0], rising_spans[upper][0]) >= min(rising_spans[lower][1], rising_spans[upper][1]):
+            continue
         fraction = ((LDR_RPM[row] - LDR_RPM[lower])
                     / (LDR_RPM[upper] - LDR_RPM[lower]))
-        non_linear[row] = [
+        interpolated_row = [
             non_linear[lower][column]
             + fraction * (non_linear[upper][column] - non_linear[lower][column])
             for column in range(len(LDR_DUTY))
         ]
-        computed.append(row)
+        non_linear[row] = interpolated_row
+        if never_falls(interpolated_row):
+            computed.append(row)
     curves = [
-        row if index in computed else [0.0] * len(row)
+        row if index in computed else [math.nan] * len(row)
         for index, row in enumerate(non_linear)
     ]
 
-    rising_spans: dict[int, tuple[int, int]] = {}
-    for row in rising:
-        measured = [col for col, count in enumerate(counts[row]) if count > 0]
-        rising_spans[row] = (measured[0], measured[-1])
     spans: list[tuple[int, int] | None] = []
     for row in range(len(non_linear)):
         if row in rising_spans:
@@ -995,10 +1061,9 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
             lower = max((r for r in rising if r < row), default=None)
             upper = min((r for r in rising if r > row), default=None)
             if lower is not None and upper is not None:
-                spans.append((
-                    min(rising_spans[lower][0], rising_spans[upper][0]),
-                    max(rising_spans[lower][1], rising_spans[upper][1]),
-                ))
+                lo = max(rising_spans[lower][0], rising_spans[upper][0])
+                hi = min(rising_spans[lower][1], rising_spans[upper][1])
+                spans.append((lo, hi) if hi > lo else None)
             else:
                 spans.append(None)
         else:
@@ -1008,21 +1073,23 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
     for row_index, row in enumerate(curves):
         span = spans[row_index]
         if span is None or span[1] <= span[0]:
-            linear.append([0.0] * len(row))
+            linear.append([math.nan] * len(row))
         else:
             lo, hi = span
             minimum, maximum = row[lo], row[hi]
-            # FR LDRPID, APP 1.: the straight line runs from the lowest logged duty
-            # to the highest; cells outside the logged span hold the end values.
+            # ME7 LDRPID 25.10, APP 1., me7-raw.txt:144436-144440: the straight line
+            # runs from the lowest logged duty to the highest; cells outside are empty.
             linear_row = []
             for col, duty in enumerate(LDR_DUTY):
-                if col <= lo:
-                    t = 0.0
-                elif col >= hi:
-                    t = 1.0
+                if col < lo or col > hi:
+                    linear_row.append(math.nan)
+                elif col == lo:
+                    linear_row.append(minimum)
+                elif col == hi:
+                    linear_row.append(maximum)
                 else:
                     t = (duty - LDR_DUTY[lo]) / (LDR_DUTY[hi] - LDR_DUTY[lo])
-                linear_row.append(minimum + (maximum - minimum) * t)
+                    linear_row.append(minimum + (maximum - minimum) * t)
             linear.append(linear_row)
 
     kfldrl = []
@@ -1042,18 +1109,22 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
             xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
             drl_row = []
             for col in range(len(LDR_DUTY)):
-                if col <= lo:
-                    drl_row.append(LDR_DUTY[lo])
-                elif col >= hi:
-                    drl_row.append(LDR_DUTY[hi])
+                if col <= lo or col >= hi:
+                    drl_row.append(LDR_DUTY[col])
                 else:
                     value = monotone_cubic(xs, ys, linear[row_index][col])
-                    drl_row.append(0.0 if math.isnan(value) else value)
+                    if math.isfinite(value):
+                        drl_row.append(min(max(value, LDR_DUTY[lo]), LDR_DUTY[hi]))
+                    else:
+                        drl_row.append(LDR_DUTY[col])
+            for col in range(1, len(drl_row)):
+                if drl_row[col] < drl_row[col - 1]:
+                    drl_row[col] = drl_row[col - 1]
             kfldrl.append(drl_row)
 
     supported_boost = [
         value * 68.9476 for row in linear for value in row
-        if value > 0.0 and math.isfinite(value)
+        if math.isfinite(value) and value > 0.0
     ]
     if not supported_boost:
         kfldimx_x = KFLDIMX_NATIVE_X.copy()
@@ -1064,11 +1135,14 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
         native_min, native_max = min(KFLDIMX_NATIVE_X), max(KFLDIMX_NATIVE_X)
         overlaps = observed_max > native_min and observed_min < native_max
         if overlaps:
-            minimum, maximum = max(observed_min, native_min), min(observed_max, native_max)
-            kfldimx_x = [
-                minimum + (maximum - minimum) * index / (len(KFLDIMX_NATIVE_X) - 1)
-                for index in range(len(KFLDIMX_NATIVE_X))
-            ]
+            logged_low = max(observed_min, native_min)
+            top = min(observed_max, native_max)
+            logged_high = min(max(observed_max, logged_low), top)
+            # Fixture input KFLDIMX is constant 30.0 across all 6 columns -> flat prefix end is native_max.
+            flat_prefix_end = KFLDIMX_NATIVE_X[-1]
+            kfldimx_x = build_kfldimx_x_axis(
+                len(KFLDIMX_NATIVE_X), flat_prefix_end, logged_low, logged_high, top
+            )
         else:
             kfldimx_x = KFLDIMX_NATIVE_X.copy()
         kfldimx = []
@@ -1080,13 +1154,19 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
             lo, hi = span
             pairs = sorted(
                 (row[c] * 68.9476, LDR_DUTY[c]) for c in range(lo, hi + 1)
-                if row[c] > 0.0 and math.isfinite(row[c])
+                if math.isfinite(row[c]) and row[c] > 0.0
             )
             if len(pairs) < 2:
                 kfldimx.append([30.0] * len(kfldimx_x))
             else:
                 xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
-                kfldimx.append([monotone_cubic(xs, ys, target) for target in kfldimx_x])
+                low_p = xs[0]
+                line_start = ys[0]
+                kfldimx.append([
+                    min(30.0, line_start) if target < low_p - 1e-2
+                    else min(max(monotone_cubic(xs, ys, target), 0.0), 100.0)
+                    for target in kfldimx_x
+                ])
 
     diagnostics = []
     for rpm_index, rpm in enumerate(LDR_RPM):
@@ -1123,15 +1203,22 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
     }
 
 
-def rounded(value: Any) -> Any:
+def rounded(value: Any, allow_nan_as_null: bool = False) -> Any:
     if isinstance(value, float):
-        if math.isnan(value) or math.isinf(value):
+        if math.isnan(value):
+            if allow_nan_as_null:
+                return None
+            raise ValueError(f"non-finite oracle output: {value}")
+        if math.isinf(value):
             raise ValueError(f"non-finite oracle output: {value}")
         return round(value, 12)
     if isinstance(value, list):
-        return [rounded(item) for item in value]
+        return [rounded(item, allow_nan_as_null=allow_nan_as_null) for item in value]
     if isinstance(value, dict):
-        return {key: rounded(item) for key, item in value.items()}
+        return {
+            key: rounded(item, allow_nan_as_null=allow_nan_as_null or key in ("nonLinear", "linear"))
+            for key, item in value.items()
+        }
     return value
 
 

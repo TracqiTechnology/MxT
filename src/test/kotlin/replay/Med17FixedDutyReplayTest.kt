@@ -253,6 +253,82 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
         assertIdentical(stock.readBytes(), requireNotNull(draftCar).r0.readBytes(), "Stock BIN")
     }
 
+    @Test
+    fun `writing KFLDRL without a 0 percent run stores word 0 at 0 percent in every computed row of main map and twin`() {
+        val stock = PrivateTestData.file("example/med17/404H/MED17_1_62_STOCK.bin")
+        val tune = loadTune(
+            platform = EcuPlatform.MED17,
+            xdfSource = PrivateTestData.file("example/med17/404H/404H_normal.xdf"),
+            binSource = stock,
+            profileResource = "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json",
+            xdfReady = { it.isNotEmpty() },
+            mapsReady = { it.isNotEmpty() }
+        )
+        val fixture = tune.fixture
+        val car = requireNotNull(draftCar).car
+        lateinit var vm: LdrpidViewModel
+        runReplayUiTest {
+            setFixtureContent {
+                val scoped = rememberLdrpidViewModel()
+                SideEffect { vm = scoped }
+            }
+
+            // Two logged duties well above 0% (72.5% and 85.0%), with no 0% run.
+            val log = File(fixture.root, "high-duty-only.csv").apply {
+                writeText(buildString {
+                    appendLine("DS1 firmware:test,MED17")
+                    appendLine("Time(s),Engine speed(nmot_w) (1/min),Throttle(wdkba) (%),Baro(pu_w) (hPa),WGDC(tvldste_w) (%),Manifold abs press(psrg_w) (hPa),Requested pressure(pvds_w) (hPa)")
+                    var t = 0
+                    for ((rpm, lowBoost, highBoost) in listOf(
+                        Triple(3000, 1900, 2250),
+                        Triple(4000, 2000, 2400),
+                        Triple(5000, 2050, 2500),
+                    )) {
+                        repeat(3) { appendLine("${t++},$rpm,95,1000,72.5,$lowBoost,$lowBoost") }
+                        repeat(3) { appendLine("${t++},$rpm,95,1000,85.0,$highBoost,$highBoost") }
+                    }
+                })
+            }
+            val imported = assertIs<ImportResult.Imported>(
+                fixture.logLibrary.import(requireNotNull(fixture.openCar), 0, listOf(log)).single()
+            ).log.file
+
+            runOnIdle {
+                vm.onToolLogsChanged("high-duty", listOf(imported), "R0", true, mapOf(imported to 0), setOf(0))
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                val state = vm.uiState.value
+                !state.showProgress && state.proposal?.proposesKfldrl == true
+            }
+
+            val outcomes = requireNotNull(vm.uiState.value.proposal).measured.rowOutcomes
+            val computedRows = outcomes.indices.filter { !outcomes[it].isKept }
+            assertTrue(computedRows.size >= 3, "expected at least 3 computed rows, got $computedRows")
+
+            runOnIdle {
+                val target = fixture.binWriter.resolveWriteTarget()
+                vm.requestWrite(target)
+                assertNotNull(vm.uiState.value.pendingWrite, vm.uiState.value.writeOutcome.toString())
+                assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                vm.uiState.value.writeOutcome is BinWriteOutcome.Success
+            }
+
+            val written = requireNotNull(fixture.drafts.draftOf(car)).binFile.readBytes()
+            val cols = 12
+            val mainBase = 0x550A4
+            val twinBase = 0x55224
+            fun u16(at: Int) = (written[at].toInt() and 0xFF) or ((written[at + 1].toInt() and 0xFF) shl 8)
+            for (row in computedRows) {
+                val mainWord = u16(mainBase + row * cols * 2)
+                val twinWord = u16(twinBase + row * cols * 2)
+                assertEquals(0, mainWord, "KFLDRL row $row col 0 (0% duty) must store word 0")
+                assertEquals(0, twinWord, "KFLDRLAVS row $row col 0 (0% duty) must store word 0")
+            }
+        }
+    }
+
     private fun assertRun(layout: Layout, original: ByteArray, actual: ByteArray, dutyWord: Int, minCutWord: Int) {
         val expected = original.copyOf()
         for (range in listOfNotNull(layout.duty, layout.lowLift)) {

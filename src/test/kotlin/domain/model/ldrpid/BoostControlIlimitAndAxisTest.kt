@@ -124,10 +124,12 @@ class BoostControlIlimitAndAxisTest {
             }
         }
 
-        // At 20 °C: LDIATA evaluated at 20 °C (0 %), KFLDIOPU at 850 hPa (-4 %) -> total = -4 % -> KFLDIMX = base - (-4) = base + 4.
+        // At 20 °C: LDIATA evaluated at 20 °C (0 %), KFLDIOPU at 850 hPa (-4 %) -> total = -4 % -> KFLDIMX on the line = base + 4.
+        // Col 0 (200 hPa) is below the lowest logged boost so it keeps the file value (capped at line start) without I-limit offset.
         for (r in 0..1) {
             assertFalse(withTermsAt20C.measured.rowOutcomes[r].isKept)
-            for (c in withTermsAt20C.kfldimx.xAxis.indices) {
+            assertEquals(baselineAt20C.kfldimx.zAxis[r][0], withTermsAt20C.kfldimx.zAxis[r][0], 1e-6, "at-20C below-line col 0 row $r")
+            for (c in 1 until withTermsAt20C.kfldimx.xAxis.size) {
                 val expected = (baselineAt20C.kfldimx.zAxis[r][c] + 4.0).coerceIn(0.0, 100.0)
                 assertEquals(expected, withTermsAt20C.kfldimx.zAxis[r][c], 1e-6, "at-20C row $r col $c")
             }
@@ -138,15 +140,17 @@ class BoostControlIlimitAndAxisTest {
             assertEquals(baselineAt20C.kfldimx.zAxis[2][c], withTermsAt20C.kfldimx.zAxis[2][c], 1e-9, "kept row col $c")
         }
 
-        // Without 20 °C correction: KFLDIOPU (-4 %) + LDIATA(-10 °C) (+5 %) = +1 % -> KFLDIMX = base - 1.
+        // Without 20 °C correction: KFLDIOPU (-4 %) + LDIATA(-10 °C) (+5 %) = +1 % -> KFLDIMX on the line = base - 1.
+        // Col 0 (200 hPa < 300 hPa) stays at the file value (15% / 19%) without subtracting the offset.
         for (r in 0..1) {
-            for (c in withTermsRaw.kfldimx.xAxis.indices) {
+            assertEquals(baselineRaw.kfldimx.zAxis[r][0], withTermsRaw.kfldimx.zAxis[r][0], 1e-6, "raw below-line col 0 row $r")
+            for (c in 1 until withTermsRaw.kfldimx.xAxis.size) {
                 val expected = (baselineRaw.kfldimx.zAxis[r][c] - 1.0).coerceIn(0.0, 100.0)
                 assertEquals(expected, withTermsRaw.kfldimx.zAxis[r][c], 1e-6, "raw row $r col $c")
             }
         }
 
-        // repropose preserves the per-RPM offset when a measured cell is edited.
+        // repropose preserves the per-RPM offset on the line when a measured cell is edited, while below-line col 0 stays untouched.
         val edited = Map3d(withTermsAt20C.measured.nonLinearOutput)
         edited.zAxis[0][2] += 0.5
         val reproposed = BoostControlProposal.repropose(
@@ -163,7 +167,8 @@ class BoostControlIlimitAndAxisTest {
             kfldimx = pidKfldimx,
             options = BoostControlProposal.Options(mode = BoostControlMode.BOSCH_LINEARIZED_PID, correctTo20C = true),
         )
-        for (c in reproposed.kfldimx.xAxis.indices) {
+        assertEquals(baselineReproposed.kfldimx.zAxis[0][0], reproposed.kfldimx.zAxis[0][0], 1e-6, "repropose below-line col 0")
+        for (c in 1 until reproposed.kfldimx.xAxis.size) {
             val expected = (baselineReproposed.kfldimx.zAxis[0][c] + 4.0).coerceIn(0.0, 100.0)
             assertEquals(expected, reproposed.kfldimx.zAxis[0][c], 1e-6, "repropose row 0 col $c")
         }

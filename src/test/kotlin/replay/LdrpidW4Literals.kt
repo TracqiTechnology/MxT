@@ -112,51 +112,33 @@ object LdrpidW4Literals {
         null
 
     private val newImxX1 =
-        // 400.0051 485.7093 571.4526 657.1568 742.8611 828.5653 914.3086 1000.0128 hPa
-        listOf(10240, 12434, 14629, 16823, 19017, 21211, 23406, 25600)
+        // 250.0032 400.0051 500.0064 600.0077 700.0090 800.0102 900.0115 1000.0128 hPa
+        listOf(6400, 10240, 12800, 15360, 17920, 20480, 23040, 25600)
 
     private val keptImx1 =
         mapOf(
-            0 to row("3736 6149 8605 11183 13642 15982 17610 19000"),
-            1 to row("3480 5893 8349 10927 13386 15726 17464 19000"),
-            2 to row("1640 3935 6242 8582 10886 13153 15489 17848"),
-            3 to row("300 2528 4738 6886 9057 11251 13446 15640"),
-            4 to row("200 2147 4122 6174 8222 10265 12329 14400"),
-            5 to row("0 1696 3444 5348 7213 9039 10912 12800"),
-            6 to row("0 1657 3372 5257 7114 8942 10813 12696"),
-            7 to row("0 1641 3334 5178 7014 8842 10701 12568"),
-            8 to row("0 1641 3334 5178 7014 8842 10701 12568"),
-            10 to row("0 1771 3543 5314 7086 8857 10701 12568"),
-            11 to row("400 2228 4043 5814 7614 9442 11229 13000"),
+            0 to row("0 3736 6552 9464 12472 15203 17379 19000"),
+            1 to row("0 3480 6296 9208 12216 14947 17208 19000"),
+            2 to row("0 1640 4317 7021 9752 12397 15096 17848"),
+            3 to row("0 300 2900 5453 7960 10520 13080 15640"),
+            4 to row("0 200 2472 4805 7200 9584 11984 14400"),
+            5 to row("0 0 1979 4079 6300 8431 10597 12800"),
+            6 to row("0 0 1933 4000 6200 8333 10499 12696"),
+            7 to row("0 0 1915 3948 6100 8233 10389 12568"),
+            8 to row("0 0 1915 3948 6100 8233 10389 12568"),
+            10 to row("0 0 2067 4133 6200 8267 10389 12568"),
+            11 to row("0 400 2533 4633 6700 8833 10933 13000"),
         )
 
     private val literalImx1 =
-        listOf(Word(9, 0, 0), Word(9, 1, 5405), Word(9, 2, 13300), Word(9, 3, 17625), Word(9, 4, 17625), Word(9, 5, 17625), Word(9, 6, 17625), Word(9, 7, 17625), Word(12, 0, 10758), Word(12, 1, 10758), Word(12, 2, 10758), Word(12, 3, 10758), Word(12, 4, 10758), Word(12, 5, 10758), Word(12, 6, 10758), Word(12, 7, 10758), Word(13, 0, 10778), Word(13, 1, 10778), Word(13, 2, 10778), Word(13, 3, 10778), Word(13, 4, 10778), Word(13, 5, 10778), Word(13, 6, 10778), Word(13, 7, 10778), Word(14, 0, 6789), Word(14, 1, 6789), Word(14, 2, 6789), Word(14, 3, 6789), Word(14, 4, 6789), Word(14, 5, 6789), Word(14, 6, 6789), Word(14, 7, 6789), Word(15, 0, 8779), Word(15, 1, 8779), Word(15, 2, 8779), Word(15, 3, 8779), Word(15, 4, 8779), Word(15, 5, 8779), Word(15, 6, 8779), Word(15, 7, 8779))
+        listOf(Word(9, 0, 0), Word(9, 1, 0), Word(9, 2, 6721), Word(9, 3, 15929), Word(9, 4, 17625), Word(9, 5, 17625), Word(9, 6, 17625), Word(9, 7, 17625), Word(12, 0, 0), Word(12, 1, 1100), Word(12, 2, 3367), Word(12, 3, 5600), Word(12, 4, 7800), Word(12, 5, 10067), Word(12, 6, 10758), Word(12, 7, 10758), Word(13, 0, 0), Word(13, 1, 1400), Word(13, 2, 3933), Word(13, 3, 6400), Word(13, 4, 8800), Word(13, 5, 10778), Word(13, 6, 10778), Word(13, 7, 10778), Word(14, 0, 0), Word(14, 1, 2480), Word(14, 2, 5093), Word(14, 3, 6789), Word(14, 4, 6789), Word(14, 5, 6789), Word(14, 6, 6789), Word(14, 7, 6789), Word(15, 0, 0), Word(15, 1, 3150), Word(15, 2, 5717), Word(15, 3, 8300), Word(15, 4, 8779), Word(15, 5, 8779), Word(15, 6, 8779), Word(15, 7, 8779))
 
     private val stockImxX2 =
         listOf(3200, 3840, 4480, 5120, 7040, 8960, 10880, 12800)
 
     private val newImxX2 =
-        // 400.0051 485.7093 571.4136 657.1178 742.9001 828.6044 914.3086 1000.0128 hPa
-        listOf(5120, 6217, 7314, 8411, 9509, 10606, 11703, 12800)
-
-    private val keptImx2 =
-        mapOf(
-            0 to row("3736 6149 8604 11182 13643 15983 17610 19000"),
-            1 to row("3480 5893 8348 10926 13387 15727 17464 19000"),
-            2 to row("1640 3935 6241 8581 10887 13154 15489 17848"),
-            3 to row("300 2528 4737 6885 9058 11252 13446 15640"),
-            4 to row("200 2147 4121 6173 8223 10266 12329 14400"),
-            5 to row("0 1696 3444 5347 7214 9040 10912 12800"),
-            6 to row("0 1657 3371 5256 7115 8943 10813 12696"),
-            7 to row("0 1641 3333 5177 7015 8843 10701 12568"),
-            8 to row("0 1641 3333 5177 7015 8843 10701 12568"),
-            10 to row("0 1771 3542 5314 7086 8858 10701 12568"),
-            11 to row("400 2228 4042 5814 7615 9443 11229 13000"),
-        )
-
-    private val literalImx2 =
-        listOf(Word(9, 0, 0), Word(9, 1, 5405), Word(9, 2, 13296), Word(9, 3, 17625), Word(9, 4, 17625), Word(9, 5, 17625), Word(9, 6, 17625), Word(9, 7, 17625), Word(12, 0, 10758), Word(12, 1, 10758), Word(12, 2, 10758), Word(12, 3, 10758), Word(12, 4, 10758), Word(12, 5, 10758), Word(12, 6, 10758), Word(12, 7, 10758), Word(13, 0, 10778), Word(13, 1, 10778), Word(13, 2, 10778), Word(13, 3, 10778), Word(13, 4, 10778), Word(13, 5, 10778), Word(13, 6, 10778), Word(13, 7, 10778), Word(14, 0, 6789), Word(14, 1, 6789), Word(14, 2, 6789), Word(14, 3, 6789), Word(14, 4, 6789), Word(14, 5, 6789), Word(14, 6, 6789), Word(14, 7, 6789), Word(15, 0, 8779), Word(15, 1, 8779), Word(15, 2, 8779), Word(15, 3, 8779), Word(15, 4, 8779), Word(15, 5, 8779), Word(15, 6, 8779), Word(15, 7, 8779))
+        // 250.0032 400.0051 500.0064 600.0077 700.0090 800.0102 900.0115 1000.0128 hPa
+        listOf(3200, 5120, 6400, 7680, 8960, 10240, 11520, 12800)
 
     private val rpm2 =
         listOf(1000, 1500, 1850, 2000, 2500, 3000, 3500, 3800, 4000, 4300, 4500, 5000, 5500, 6000, 6500, 7000)
@@ -248,30 +230,30 @@ object LdrpidW4Literals {
         listOf(Edit(10, 4, "7.25"), Edit(10, 5, "8.7"))
 
     private val newImxX3 =
-        // 400.0000 585.7031 771.4453 957.1484 1142.8516 1328.5547 1514.2969 1700.0000 hPa
-        listOf(10240, 14994, 19749, 24503, 29257, 34011, 38766, 43520)
+        // 0.0000 400.0000 500.0000 600.0000 700.0000 800.0000 900.0000 1700.0000 hPa
+        listOf(0, 10240, 12800, 15360, 17920, 20480, 23040, 43520)
 
-    private val keptImx3 =
+    private val keptImx2 =
         mapOf(
-            0 to row("15880 18777 19000 19000 19000 19000 19000 19000"),
-            1 to row("10626 12941 15257 17573 18532 19000 19000 19000"),
-            2 to row("8656 10078 11499 12921 14343 15765 17186 17842"),
-            3 to row("8094 9218 10341 11465 12588 13711 14834 15353"),
-            4 to row("7497 8320 9143 9965 10787 11609 12432 12812"),
-            5 to row("7597 8519 9440 10362 11284 12206 13127 13552"),
-            6 to row("7863 8933 10002 11070 12139 13208 14278 14771"),
-            7 to row("8395 9734 11072 12410 13748 15087 16425 17043"),
-            8 to row("7535 8707 9878 11050 12221 13392 14564 15105"),
-            9 to row("8651 9952 11253 12555 13855 15156 16458 17058"),
-            11 to row("10915 12883 14850 16817 18094 19000 19000 19000"),
-            12 to row("12138 14325 16512 18539 19000 19000 19000 19000"),
-            13 to row("13580 16218 18632 19000 19000 19000 19000 19000"),
-            14 to row("15647 18760 19000 19000 19000 19000 19000 19000"),
-            15 to row("17333 18881 19000 19000 19000 19000 19000 19000"),
+            0 to row("0 15880 17440 19000 19000 19000 19000 19000"),
+            1 to row("0 10626 11872 13119 14366 15613 16860 19000"),
+            2 to row("0 8656 9422 10187 10952 11718 12484 17842"),
+            3 to row("0 8094 8699 9304 9909 10514 11119 15353"),
+            4 to row("0 7497 7940 8383 8826 9269 9712 12812"),
+            5 to row("0 7597 8094 8590 9086 9582 10078 13552"),
+            6 to row("0 7863 8439 9015 9590 10166 10741 14771"),
+            7 to row("0 8395 9116 9837 10558 11278 11998 17043"),
+            8 to row("0 7535 8166 8797 9428 10058 10689 15105"),
+            9 to row("0 8651 9352 10052 10752 11453 12154 17058"),
+            11 to row("0 10915 11974 13034 14094 15153 16212 19000"),
+            12 to row("0 12138 13316 14493 15670 16848 17924 19000"),
+            13 to row("0 13580 15000 16421 17710 19000 19000 19000"),
+            14 to row("8444 15647 17324 19000 19000 19000 19000 19000"),
+            15 to row("8444 17333 18166 19000 19000 19000 19000 19000"),
         )
 
-    private val literalImx3 =
-        listOf(Word(10, 0, 11290), Word(10, 1, 13232), Word(10, 2, 17432), Word(10, 3, 20000), Word(10, 4, 20000), Word(10, 5, 20000), Word(10, 6, 20000), Word(10, 7, 20000))
+    private val literalImx2 =
+        listOf(Word(10, 0, 0), Word(10, 1, 8711), Word(10, 2, 11293), Word(10, 3, 13555), Word(10, 4, 15816), Word(10, 5, 18078), Word(10, 6, 20000), Word(10, 7, 20000))
 
     private val tvWords3 =
         listOf(0, 6000, 8000, 9000, 10000, 11000, 12000, 14000, 16000, 20000)
@@ -348,30 +330,30 @@ object LdrpidW4Literals {
         )
 
     private val newImxX4 =
-        // 400.0000 642.8516 885.7031 1128.5547 1371.4453 1614.2969 1857.1484 2100.0000 hPa
-        listOf(10240, 16457, 22674, 28891, 35109, 41326, 47543, 53760)
+        // 0.0000 400.0000 500.0000 600.0000 700.0000 800.0000 900.0000 2100.0000 hPa
+        listOf(0, 10240, 12800, 15360, 17920, 20480, 23040, 53760)
 
-    private val keptImx4 =
+    private val keptImx3 =
         mapOf(
-            0 to row("13867 17657 17981 18762 19000 19000 19000 19000"),
-            1 to row("9000 12886 16771 18524 19000 19000 19000 19000"),
-            2 to row("6333 8971 11076 13943 16286 18010 19000 19000"),
-            3 to row("5467 7886 9505 11886 12943 13505 14152 14800"),
-            4 to row("3533 6400 7533 9428 10571 11381 12152 12800"),
-            5 to row("2000 5514 7295 9381 10457 11105 11752 12400"),
-            6 to row("1200 4114 7028 9486 10543 11105 11752 12400"),
-            7 to row("1400 4514 6295 8838 10286 11181 11952 12600"),
-            8 to row("867 2971 5076 7333 9143 10762 12152 12800"),
-            9 to row("200 1257 4981 7486 9457 11238 12752 13400"),
-            11 to row("0 343 2286 7581 10343 11962 13352 14000"),
-            12 to row("0 0 0 7314 11200 13162 14552 15200"),
-            13 to row("0 0 0 7618 15143 19381 20000 20000"),
-            14 to row("0 0 0 9142 16572 20000 20000 20000"),
-            15 to row("0 0 0 10666 17429 20000 20000 20000"),
+            0 to row("0 13867 15733 17600 17733 17867 18000 19000"),
+            1 to row("0 9000 10600 12200 13800 15400 17000 19000"),
+            2 to row("0 6333 7467 8600 9467 10333 11200 19000"),
+            3 to row("0 5467 6533 7600 8267 8933 9600 14800"),
+            4 to row("0 3533 4867 6200 6667 7133 7600 12800"),
+            5 to row("0 2000 3600 5200 5933 6667 7400 12400"),
+            6 to row("0 1200 2400 3600 4800 6000 7200 12400"),
+            7 to row("0 1400 2800 4200 4933 5667 6400 12600"),
+            8 to row("0 867 1733 2600 3467 4333 5200 12800"),
+            9 to row("0 200 400 600 2133 3667 5200 13400"),
+            11 to row("0 0 0 0 800 1600 2400 14000"),
+            12 to row("0 0 0 0 0 0 0 15200"),
+            13 to row("0 0 0 0 0 0 0 20000"),
+            14 to row("0 0 0 0 0 0 0 20000"),
+            15 to row("0 0 0 0 0 0 0 20000"),
         )
 
-    private val literalImx4 =
-        listOf(Word(10, 0, 10338), Word(10, 1, 13931), Word(10, 2, 20000), Word(10, 3, 20000), Word(10, 4, 20000), Word(10, 5, 20000), Word(10, 6, 20000), Word(10, 7, 20000))
+    private val literalImx3 =
+        listOf(Word(10, 0, 0), Word(10, 1, 0), Word(10, 2, 10341), Word(10, 3, 12854), Word(10, 4, 15367), Word(10, 5, 17880), Word(10, 6, 20000), Word(10, 7, 20000))
 
     private val stockImx4 =
         words(
@@ -397,30 +379,30 @@ object LdrpidW4Literals {
         listOf(0, 35840, 40960, 46080, 51200, 56320, 61440, 65535)
 
     private val newImxX5 =
-        // 400.0000 671.4453 942.8516 1214.2969 1485.7031 1757.1484 2028.5547 2300.0000 hPa
-        listOf(10240, 17189, 24137, 31086, 38034, 44983, 51931, 58880)
+        // 0.0000 400.0000 500.0000 600.0000 700.0000 800.0000 900.0000 2300.0000 hPa
+        listOf(0, 10240, 12800, 15360, 17920, 20480, 23040, 58880)
 
-    private val keptImx5 =
+    private val keptImx4 =
         mapOf(
-            0 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            1 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            2 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            3 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            4 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            5 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            6 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            7 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            8 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            9 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            11 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            12 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            13 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            14 to row("571 959 1347 1735 2429 3786 5143 6500"),
-            15 to row("571 959 1347 1735 2429 3786 5143 6500"),
+            0 to row("0 571 714 857 1000 1143 1286 6500"),
+            1 to row("0 571 714 857 1000 1143 1286 6500"),
+            2 to row("0 571 714 857 1000 1143 1286 6500"),
+            3 to row("0 571 714 857 1000 1143 1286 6500"),
+            4 to row("0 571 714 857 1000 1143 1286 6500"),
+            5 to row("0 571 714 857 1000 1143 1286 6500"),
+            6 to row("0 571 714 857 1000 1143 1286 6500"),
+            7 to row("0 571 714 857 1000 1143 1286 6500"),
+            8 to row("0 571 714 857 1000 1143 1286 6500"),
+            9 to row("0 571 714 857 1000 1143 1286 6500"),
+            11 to row("0 571 714 857 1000 1143 1286 6500"),
+            12 to row("0 571 714 857 1000 1143 1286 6500"),
+            13 to row("0 571 714 857 1000 1143 1286 6500"),
+            14 to row("0 571 714 857 1000 1143 1286 6500"),
+            15 to row("0 571 714 857 1000 1143 1286 6500"),
         )
 
-    private val literalImx5 =
-        listOf(Word(10, 0, 10338), Word(10, 1, 14650), Word(10, 2, 20000), Word(10, 3, 20000), Word(10, 4, 20000), Word(10, 5, 20000), Word(10, 6, 20000), Word(10, 7, 20000))
+    private val literalImx4 =
+        listOf(Word(10, 0, 0), Word(10, 1, 571), Word(10, 2, 10341), Word(10, 3, 12854), Word(10, 4, 15367), Word(10, 5, 17880), Word(10, 6, 20000), Word(10, 7, 20000))
 
     val all: List<LdrpidW4.Literals> = listOf(
         // 551M stock: 8D0907551M-0002.bin, 1488 WOT samples. KFLDRL z 0x1D7AE, x 0x1D9BC, y 0x12AE2; KFLDIMX z 0x1D65C, x 0x12B26 (0.039063 * X), y 0x12AE2
@@ -456,8 +438,8 @@ object LdrpidW4Literals {
             edits = edits1,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX2,
-            keptImx = keptImx2,
-            literalImx = literalImx2,
+            keptImx = keptImx1,
+            literalImx = literalImx1,
         ),
         // 551M stock MAP 5120: 8D0907551M-0002 (stock MAP 5120).bin, 1488 WOT samples. KFLDRL z 0x1D7AE, x 0x1D9BC, y 0x12AE2; KFLDIMX z 0x1D65C, x 0x12B26 (0.078126 * X), y 0x12AE2
         LdrpidW4.Literals(
@@ -474,8 +456,8 @@ object LdrpidW4Literals {
             edits = edits1,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX2,
-            keptImx = keptImx2,
-            literalImx = literalImx2,
+            keptImx = keptImx1,
+            literalImx = literalImx1,
         ),
         // 404E stock: MED17_1_62_STOCK.bin, 584 WOT samples. KFLDRL z 0x4D7B8, x 0x4EBD2, y 0x520F0; KFLDIMX z 0x4D3E2, x 0x4EBBC (0.0390625 * X), y 0x520F0
         LdrpidW4.Literals(
@@ -492,8 +474,8 @@ object LdrpidW4Literals {
             edits = edits2,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX3,
-            keptImx = keptImx3,
-            literalImx = literalImx3,
+            keptImx = keptImx2,
+            literalImx = literalImx2,
         ),
         // 404E OTS stage-1: ots-stage-1.bin, 584 WOT samples. KFLDRL z 0x4D7B8, x 0x4EBD2, y 0x520F0; KFLDIMX z 0x4D3E2, x 0x4EBBC (0.0390625 * X), y 0x520F0
         LdrpidW4.Literals(
@@ -510,8 +492,8 @@ object LdrpidW4Literals {
             edits = edits2,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX4,
-            keptImx = keptImx4,
-            literalImx = literalImx4,
+            keptImx = keptImx3,
+            literalImx = literalImx3,
         ),
         // 404E OTS stage-2: ots-stage-2.bin, 584 WOT samples. KFLDRL z 0x4D7B8, x 0x4EBD2, y 0x520F0; KFLDIMX z 0x4D3E2, x 0x4EBBC (0.0390625 * X), y 0x520F0
         LdrpidW4.Literals(
@@ -528,8 +510,8 @@ object LdrpidW4Literals {
             edits = edits2,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX4,
-            keptImx = keptImx4,
-            literalImx = literalImx4,
+            keptImx = keptImx3,
+            literalImx = literalImx3,
         ),
         // 404E OTS stage-2-850cc: ots-stage-2-850cc.bin, 584 WOT samples. KFLDRL z 0x4D7B8, x 0x4EBD2, y 0x520F0; KFLDIMX z 0x4D3E2, x 0x4EBBC (0.0390625 * X), y 0x520F0
         LdrpidW4.Literals(
@@ -546,8 +528,8 @@ object LdrpidW4Literals {
             edits = edits2,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX4,
-            keptImx = keptImx4,
-            literalImx = literalImx4,
+            keptImx = keptImx3,
+            literalImx = literalImx3,
         ),
         // 404E OTS stage-2-980cc: ots-stage-2-980cc.bin, 584 WOT samples. KFLDRL z 0x4D7B8, x 0x4EBD2, y 0x520F0; KFLDIMX z 0x4D3E2, x 0x4EBBC (0.0390625 * X), y 0x520F0
         LdrpidW4.Literals(
@@ -564,8 +546,8 @@ object LdrpidW4Literals {
             edits = edits2,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX4,
-            keptImx = keptImx4,
-            literalImx = literalImx4,
+            keptImx = keptImx3,
+            literalImx = literalImx3,
         ),
         // 404E OTS stage-2x-850cc: ots-stage-2x-850cc.bin, 584 WOT samples. KFLDRL z 0x4D7B8, x 0x4EBD2, y 0x520F0; KFLDIMX z 0x4D3E2, x 0x4EBBC (0.0390625 * X), y 0x520F0
         LdrpidW4.Literals(
@@ -582,8 +564,8 @@ object LdrpidW4Literals {
             edits = edits2,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX4,
-            keptImx = keptImx4,
-            literalImx = literalImx4,
+            keptImx = keptImx3,
+            literalImx = literalImx3,
         ),
         // 404E OTS stage-2x-980cc: ots-stage-2x-980cc.bin, 584 WOT samples. KFLDRL z 0x4D7B8, x 0x4EBD2, y 0x520F0; KFLDIMX z 0x4D3E2, x 0x4EBBC (0.0390625 * X), y 0x520F0
         LdrpidW4.Literals(
@@ -600,8 +582,8 @@ object LdrpidW4Literals {
             edits = edits2,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX4,
-            keptImx = keptImx4,
-            literalImx = literalImx4,
+            keptImx = keptImx3,
+            literalImx = literalImx3,
         ),
         // 404E OTS stage-3-alpha: ots-stage-3-alpha.bin, 584 WOT samples. KFLDRL z 0x4D7B8, x 0x4EBD2, y 0x520F0; KFLDIMX z 0x4D3E2, x 0x4EBBC (0.0390625 * X), y 0x520F0
         LdrpidW4.Literals(
@@ -618,8 +600,8 @@ object LdrpidW4Literals {
             edits = edits2,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX4,
-            keptImx = keptImx4,
-            literalImx = literalImx4,
+            keptImx = keptImx3,
+            literalImx = literalImx3,
         ),
         // 404E OTS stage-4-alpha: ots-stage-4-alpha.bin, 584 WOT samples. KFLDRL z 0x4D7B8, x 0x4EBD2, y 0x520F0; KFLDIMX z 0x4D3E2, x 0x4EBBC (0.0390625 * X), y 0x520F0
         LdrpidW4.Literals(
@@ -636,8 +618,8 @@ object LdrpidW4Literals {
             edits = edits2,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX5,
-            keptImx = keptImx5,
-            literalImx = literalImx5,
+            keptImx = keptImx4,
+            literalImx = literalImx4,
         ),
         // 551M stock MAP 5120 at SPL08LDUW scale: 8D0907551M-0002 (stock MAP 5120).bin, 1488 WOT samples. KFLDRL z 0x1D7AE, x 0x1D9BC, y 0x12AE2; KFLDIMX z 0x1D65C, x 0x12B26 (0.078126 * X), y 0x12AE2
         LdrpidW4.Literals(
@@ -654,8 +636,8 @@ object LdrpidW4Literals {
             edits = edits1,
             lineStartBelowHpa = lineStartBelowHpa1,
             newImxX = newImxX2,
-            keptImx = keptImx2,
-            literalImx = literalImx2,
+            keptImx = keptImx1,
+            literalImx = literalImx1,
         ),
     )
 }

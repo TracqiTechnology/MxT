@@ -215,6 +215,21 @@ object BoostControlProposal {
         } else {
             maxFileRequestMbar
         }
+        val strategy = OptimizerCalculator.resolveBoostControlMode(options.mode, kfldimx, kfldrl)
+        val linearizedSummary = if (strategy != BoostControlMode.FEED_FORWARD_PRECONTROL &&
+            !options.invertThroughKfldrl && !options.kfldimxFromSteadyDuty
+        ) {
+            linearizedIlimitSummary(
+                values = values,
+                rpmAxis = rpmAxis,
+                pressureUnit = pressureUnit,
+                minThrottleAngle = options.minThrottleAngle,
+                use20CForLdiata = options.correctTo20C && pooled.correctedTo20C,
+                ilimitMaps = ilimitMaps,
+                ilimitChannels = ilimitChannels,
+                runFileKfldimxByRow = runFileKfldimxByRow,
+            )
+        } else null
         val directSamples = sweep?.directSamples
         val measured = LdrpidCalculator.calculateWithCounts(
             values = directSamples ?: pooled.values,
@@ -228,6 +243,7 @@ object BoostControlProposal {
             sweepCurve = sweep?.curve?.takeIf { directSamples != null },
             maxRequestMbar = effectiveMaxRequestMbar,
             baseBoostOverAmbientByRpm = baseBoostShift.byRpm,
+            ilimitOffsetByRpm = linearizedSummary?.offsetByRpm.orEmpty(),
         ).let {
             // Tracking figures are about what the car did, so they read the log as it was recorded.
             it.copy(
@@ -248,6 +264,7 @@ object BoostControlProposal {
             ilimitChannels = ilimitChannels,
             runFileKfldimxByRow = runFileKfldimxByRow,
             hasBaseBoost = baseBoostShift.hasBaseBoost,
+            linearizedSummary = linearizedSummary,
         ).copy(
             sweepCurve = sweep?.curve,
             pressureUnit = pressureUnit,
@@ -280,6 +297,7 @@ object BoostControlProposal {
             maxEncodableX = options.maxEncodableX,
             maxRequestMbar = previous.maxFileRequestMbar,
             baseBoostOverAmbientByRpm = previous.baseBoostOverAmbientByRpm,
+            ilimitOffsetByRpm = previous.linearizedIlimitOffsetByRpm,
         ).copy(
             logDiagnostics = previous.measured.logDiagnostics,
             nonLinearAmbient = previous.measured.nonLinearAmbient
@@ -321,6 +339,7 @@ object BoostControlProposal {
         ilimitChannels: IlimitChannels,
         runFileKfldimxByRow: List<Map3d?>,
         hasBaseBoost: Boolean,
+        linearizedSummary: LinearizedIlimitSummary? = null,
     ): Proposal {
         val (_, rowsWithoutTans, correctedTo20C) = pooled
         val strategy = OptimizerCalculator.resolveBoostControlMode(options.mode, kfldimx, kfldrl)
@@ -347,7 +366,7 @@ object BoostControlProposal {
         }
         val warnings = ilimitMaps.warnings(hasBaseBoost = hasBaseBoost)
         if (!options.invertThroughKfldrl && !options.kfldimxFromSteadyDuty) {
-            val summary = linearizedIlimitSummary(
+            val summary = linearizedSummary ?: linearizedIlimitSummary(
                 values = values,
                 rpmAxis = measured.kfldimx.yAxis,
                 pressureUnit = pressureUnit,
@@ -416,11 +435,10 @@ object BoostControlProposal {
         ilimitWarnings: List<String> = emptyList(),
     ): Proposal {
         val supported = measured.rowOutcomes.any { !it.isKept }
-        val adjustedImx = subtractLinearizedOffsets(measured.kfldimx, measured.rowOutcomes, ilimitOffsetByRpm)
         return Proposal(
             BoostControlMode.BOSCH_LINEARIZED_PID, measured,
             kfldrl = measured.kfldrl,
-            kfldimx = adjustedImx,
+            kfldimx = measured.kfldimx,
             proposesKfldrl = supported,
             proposesKfldimx = supported,
             kfldrlNote = null,
@@ -434,26 +452,6 @@ object BoostControlProposal {
             ilimitWarnings = ilimitWarnings,
             linearizedIlimitOffsetByRpm = ilimitOffsetByRpm,
         )
-    }
-
-    private fun subtractLinearizedOffsets(
-        kfldimx: Map3d,
-        outcomes: List<LdrpidCalculator.RowOutcome>,
-        offsets: List<Double>,
-    ): Map3d {
-        if (offsets.isEmpty() || offsets.all { it == 0.0 }) return kfldimx
-        val z = Array(kfldimx.zAxis.size) { row ->
-            val keep = outcomes.getOrNull(row)?.isKept == true
-            val offset = offsets.getOrNull(row) ?: 0.0
-            if (keep || offset == 0.0) {
-                kfldimx.zAxis[row].copyOf()
-            } else {
-                Array(kfldimx.zAxis[row].size) { col ->
-                    (kfldimx.zAxis[row][col] - offset).coerceIn(0.0, 100.0)
-                }
-            }
-        }
-        return Map3d(kfldimx.xAxis, kfldimx.yAxis, z)
     }
 
     private class LinearizedIlimitSummary(

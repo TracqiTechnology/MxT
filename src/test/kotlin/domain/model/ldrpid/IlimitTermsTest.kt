@@ -373,11 +373,11 @@ class IlimitTermsTest {
             ),
         )
         val kfldimx = map2d(
-            x = arrayOf(0.0, 500.0, 1000.0),
+            x = arrayOf(0.0, 400.0, 800.0, 1200.0, 1600.0),
             y = arrayOf(3000.0, 5000.0),
             z = arrayOf(
-                arrayOf(10.0, 40.0, 80.0),
-                arrayOf(15.0, 45.0, 85.0),
+                arrayOf(10.0, 25.0, 45.0, 65.0, 85.0),
+                arrayOf(15.0, 30.0, 50.0, 70.0, 90.0),
             ),
         )
         return kfldrl to kfldimx
@@ -447,15 +447,16 @@ class IlimitTermsTest {
         )
 
         assertTrue(propZero.ilimitWarnings.isEmpty())
-        // Pressure axis reaches unshifted maxFileRequestMbar = 1800 hPa (from observedMin 400..1800 -> [400, 1100, 1800])
-        assertEquals(400.0, propZero.kfldimx.xAxis[0], 1e-6)
-        assertEquals(1100.0, propZero.kfldimx.xAxis[1], 1e-6)
-        assertEquals(1800.0, propZero.kfldimx.xAxis[2], 1e-6)
+        // Rule 1c: flat prefix ends at 0 hPa (col 1 differs), logged span 400..1700 hPa (1600*PSI*68.9476 -> ceil 1700),
+        // top = maxFileRequestMbar = 1800 hPa, 1 extra col at midpoint of [400..1700] -> [0, 400, 1050, 1700, 1800].
+        assertEquals(listOf(0.0, 400.0, 1050.0, 1700.0, 1800.0), propZero.kfldimx.xAxis.toList())
         // At 3000 RPM, boost over ambient is 400..1400 -> 0..100% duty (10% per 100 hPa):
-        // col 400 -> 0%, col 1100 -> 70%, col 1800 -> held at 100%
+        // col 0 (0 hPa < 400): file 10% capped at line start 0% -> 0%
+        // col 1 (400 hPa): 0%, col 2 (1050 hPa): 65%, col 3/4 (1700/1800 hPa): held at 100%
         assertEquals(0.0, propZero.kfldimx.zAxis[0][0], 0.2)
-        assertEquals(70.0, propZero.kfldimx.zAxis[0][1], 0.2)
-        assertEquals(100.0, propZero.kfldimx.zAxis[0][2], 0.2)
+        assertEquals(0.0, propZero.kfldimx.zAxis[0][1], 0.2)
+        assertEquals(65.0, propZero.kfldimx.zAxis[0][2], 0.2)
+        assertEquals(100.0, propZero.kfldimx.zAxis[0][4], 0.2)
         // CWLDIMX = 0 and missing produce identical tables
         assertEquals(propMissing.kfldimx.xAxis.toList(), propZero.kfldimx.xAxis.toList())
         assertEquals(propMissing.kfldimx.zAxis[0].toList(), propZero.kfldimx.zAxis[0].toList())
@@ -488,16 +489,20 @@ class IlimitTermsTest {
         )
 
         assertTrue(proposal.ilimitWarnings.isEmpty(), "Expected no CWLDIMX warning when plgru_w provides base boost")
+        // Shifted logged span is [0..1100] (1000*PSI*68.9476 -> ceil 1100) with top = 1400; 2 extra cols spread over [0..1100].
         assertEquals(0.0, proposal.kfldimx.xAxis[0], 1e-6)
-        assertEquals(700.0, proposal.kfldimx.xAxis[1], 1e-6)
-        assertEquals(1400.0, proposal.kfldimx.xAxis[2], 1e-6)
-        // Both RPM rows span [0..1000] over base boost linearly over [0..100] % duty -> col 0 => 0%, col 700 => 70%, col 1400 => 100%
+        assertEquals(1100.0 / 3.0, proposal.kfldimx.xAxis[1], 1e-6)
+        assertEquals(2200.0 / 3.0, proposal.kfldimx.xAxis[2], 1e-6)
+        assertEquals(1100.0, proposal.kfldimx.xAxis[3], 1e-6)
+        assertEquals(1400.0, proposal.kfldimx.xAxis[4], 1e-6)
+        // Both RPM rows span [0..1000] over base boost linearly over [0..100] % duty:
         assertEquals(0.0, proposal.kfldimx.zAxis[0][0], 0.2)
-        assertEquals(70.0, proposal.kfldimx.zAxis[0][1], 0.2)
-        assertEquals(100.0, proposal.kfldimx.zAxis[0][2], 0.2)
+        assertEquals(110.0 / 3.0, proposal.kfldimx.zAxis[0][1], 0.2)
+        assertEquals(220.0 / 3.0, proposal.kfldimx.zAxis[0][2], 0.2)
+        assertEquals(100.0, proposal.kfldimx.zAxis[0][4], 0.2)
         assertEquals(0.0, proposal.kfldimx.zAxis[1][0], 0.2)
-        assertEquals(70.0, proposal.kfldimx.zAxis[1][1], 0.2)
-        assertEquals(100.0, proposal.kfldimx.zAxis[1][2], 0.2)
+        assertEquals(220.0 / 3.0, proposal.kfldimx.zAxis[1][2], 0.2)
+        assertEquals(100.0, proposal.kfldimx.zAxis[1][4], 0.2)
 
         // Also verify computeRowTerms uses request - plgru_w (800 hPa) to read ldimxr_w - runFileKfldimx when plsolr_w is absent:
         // runFileKfldimx maps [0, 800, 1200] -> [0, 50, 80]. ldimxr_w = 56% => staticTerms = 56 - 50 = +6%.
@@ -520,8 +525,8 @@ class IlimitTermsTest {
             runFileKfldimxByRow = List(6) { runImx },
             maxFileRequestMbar = 1800.0,
         )
-        // Subtracting +6% offset from col 700 (70%) gives 64.0%
-        assertEquals(64.0, withLoggedRef.kfldimx.zAxis[0][1], 0.2)
+        // Subtracting +6% offset from col 2 (733.33 hPa -> 73.33%) gives 67.33%
+        assertEquals(220.0 / 3.0 - 6.0, withLoggedRef.kfldimx.zAxis[0][2], 0.2)
     }
 
     @Test
@@ -550,10 +555,10 @@ class IlimitTermsTest {
 
         assertTrue(proposal.ilimitWarnings.isEmpty(), "Expected no CWLDIMX warning when request and plsolr_w provide base boost")
         assertEquals(0.0, proposal.kfldimx.xAxis[0], 1e-6)
-        assertEquals(700.0, proposal.kfldimx.xAxis[1], 1e-6)
-        assertEquals(1400.0, proposal.kfldimx.xAxis[2], 1e-6)
-        assertEquals(70.0, proposal.kfldimx.zAxis[0][1], 0.2)
-        assertEquals(70.0, proposal.kfldimx.zAxis[1][1], 0.2)
+        assertEquals(2200.0 / 3.0, proposal.kfldimx.xAxis[2], 1e-6)
+        assertEquals(1400.0, proposal.kfldimx.xAxis[4], 1e-6)
+        assertEquals(220.0 / 3.0, proposal.kfldimx.zAxis[0][2], 0.2)
+        assertEquals(220.0 / 3.0, proposal.kfldimx.zAxis[1][2], 0.2)
     }
 
     @Test
@@ -592,12 +597,10 @@ class IlimitTermsTest {
             listOf("CWLDIMX is 1: the KFLDIMX pressure columns count from base boost, which these logs do not have"),
             proposal.ilimitWarnings,
         )
-        // Fits unshifted over ambient: axis [400, 1100, 1800]; 3000 RPM col 1100 raw = 70%, minus map term +3% = 67.0%
-        // (If it had wrongly used ldimxr_w - KFLDIMX(1200) = -25%, result would be 95%!)
-        assertEquals(400.0, proposal.kfldimx.xAxis[0], 1e-6)
-        assertEquals(1100.0, proposal.kfldimx.xAxis[1], 1e-6)
-        assertEquals(1800.0, proposal.kfldimx.xAxis[2], 1e-6)
-        assertEquals(67.0, proposal.kfldimx.zAxis[0][1], 0.2)
+        // Fits unshifted over ambient: axis [0, 400, 1050, 1700, 1800]; 3000 RPM col 2 (1050 hPa) raw = 65%, minus map term +3% = 62.0%
+        // (If it had wrongly used ldimxr_w - KFLDIMX(1200) = -25%, result would be 90%!)
+        assertEquals(listOf(0.0, 400.0, 1050.0, 1700.0, 1800.0), proposal.kfldimx.xAxis.toList())
+        assertEquals(62.0, proposal.kfldimx.zAxis[0][2], 0.2)
     }
 
     @Test

@@ -226,15 +226,20 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, si
             return@buildList
         }
         if (logged.isNotEmpty()) {
-            val measured = logged.map { c -> nonLinear.xAxis[c] to physicalPsi(nonLinear.zAxis[row][c], ambients[c]) }
+            val finiteAmbients = logged.filter { ambients.getOrElse(it) { Double.NaN }.isFinite() }
+            val rowAmbient = if (finiteAmbients.isNotEmpty()) {
+                finiteAmbients.sumOf { ambients[it] * counts[row][it] } / finiteAmbients.sumOf { counts[row][it] }
+            } else {
+                1013.25 * pressureUnit
+            }
+            val measured = logged.map { c ->
+                val cellAmbient = ambients.getOrElse(c) { Double.NaN }.takeIf { it.isFinite() } ?: rowAmbient
+                nonLinear.xAxis[c] to physicalPsi(nonLinear.zAxis[row][c], cellAmbient)
+            }
             add(ChartSeries("Measured", measured, colors.violet, showPoints = true))
-            // A row that could not be linearized is all zeros there, which is no line to compare with.
-            if (linear.zAxis[row].any { it > 0.0 }) {
-                // The line spans the logged duty range (or 0 % when anchored by wastegate spring).
-                val ambient = logged.sumOf { ambients[it] * counts[row][it] } / logged.sumOf { counts[row][it] }
-                val lo = if (state.parsedSpringPsi != null) 0 else logged.first()
-                val hi = logged.last()
-                val line = (lo..hi).map { c -> linear.xAxis[c] to physicalPsi(linear.zAxis[row][c], ambient) }
+            val lineCols = linear.zAxis[row].indices.filter { linear.zAxis[row][it].isFinite() && linear.zAxis[row][it] > 0.0 }
+            if (lineCols.size >= 2) {
+                val line = lineCols.map { c -> linear.xAxis[c] to physicalPsi(linear.zAxis[row][c], rowAmbient) }
                 add(ChartSeries("Linear", line, colors.text2, dashed = true))
             }
         }

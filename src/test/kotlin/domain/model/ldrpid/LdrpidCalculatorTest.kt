@@ -112,9 +112,10 @@ class LdrpidCalculatorTest {
         val result = LdrpidCalculator.calculateNonLinearTable(data, buildKfldrlMap())
 
         for (row in result.zAxis) {
-            for (i in 1 until row.size) {
-                assertTrue(row[i] >= row[i - 1],
-                    "Row values should be sorted ascending: ${row.contentToString()}")
+            val finite = row.filter { it.isFinite() }
+            for (i in 1 until finite.size) {
+                assertTrue(finite[i] >= finite[i - 1],
+                    "Finite row values should be sorted ascending: ${row.contentToString()}")
             }
         }
     }
@@ -200,9 +201,12 @@ class LdrpidCalculatorTest {
 
         val result = LdrpidCalculator.calculateWithCounts(log, kfldrl, kfldimx).kfldimx
 
-        val axis = List(8) { 500.0 + 900.0 * it / 7 }
+        // Flat prefix ends at 0 hPa (col 1 differs from col 0), logs span 500..1400 hPa, 8 columns ->
+        // [0, 500, 650, 800, 950, 1100, 1250, 1400]. 2000 rpm keeps the BIN's row read at each breakpoint:
+        // 0: 0.0; 500: 43.495; 650: 48.0325; 800: 52.57; 950: 57.1075; 1100: 61.643333; 1250: 66.178333; 1400: 70.715
+        val axis = listOf(0.0, 500.0, 650.0, 800.0, 950.0, 1100.0, 1250.0, 1400.0)
         axis.forEachIndexed { column, hpa -> assertEquals(hpa, result.xAxis[column], 1e-9, "x[$column]") }
-        val kept = listOf(43.495, 47.384286, 51.273571, 55.162857, 59.051905, 62.939048, 66.826190, 70.715)
+        val kept = listOf(0.0, 43.495, 48.0325, 52.57, 57.1075, 61.643333, 66.178333, 70.715)
         kept.forEachIndexed { column, duty ->
             assertEquals(duty, result.zAxis[0][column], 1e-6, "2000 rpm at ${axis[column]} hPa")
         }
@@ -270,12 +274,13 @@ class LdrpidCalculatorTest {
         for (row in 1..3) {
             assertContentEquals(stockDrlRow(row), result.kfldrl.zAxis[row], "KFLDRL ${rpm[row]} rpm")
         }
-        // The rising 5000 rpm row is linearized over its logged span [45 % .. 95 %].
-        assertEquals(45.0, result.kfldrl.zAxis[0].first(), 1e-6)
+        // The rising 5000 rpm row is linearized over its logged span [45 % .. 95 %] and passes duty through outside.
+        assertEquals(0.0, result.kfldrl.zAxis[0].first(), 1e-6)
         assertEquals(95.0, result.kfldrl.zAxis[0].last(), 1e-6)
-        // Only that row sets the new KFLDIMX load axis (700 .. 1180 hPa, rounded to 100 hPa);
+        // Only that row sets the new KFLDIMX load axis (flat-prefix start 0, logged 700..1200 hPa);
         // the kept rows' 1892 hPa must not stretch it to the 1600 hPa end of the BIN's axis.
-        assertEquals(700.0, result.kfldimx.xAxis.first(), 1e-6)
+        assertEquals(0.0, result.kfldimx.xAxis.first(), 1e-6)
+        assertEquals(700.0, result.kfldimx.xAxis[1], 1e-6)
         assertEquals(1200.0, result.kfldimx.xAxis.last(), 1e-6)
         // 6000 rpm keeps the BIN's KFLDIMX row, read at 1200 hPa: 58.62 + 200/300 * 9.07 = 64.666667
         assertEquals(64.666667, result.kfldimx.zAxis[2].last(), 1e-6)
@@ -313,7 +318,7 @@ class LdrpidCalculatorTest {
         val loaded = LdrpidCalculator.calculateWithCounts(log, kfldrl, kfldimx)
         assertEquals(LdrpidCalculator.RowOutcome.KEPT_NOT_RISING, loaded.rowOutcomes[1])
         assertContentEquals(stockDrlRow(1), loaded.kfldrl.zAxis[1])
-        assertContentEquals(Array(10) { 0.0 }, loaded.linearOutput.zAxis[1])
+        assertTrue(loaded.linearOutput.zAxis[1].all { it.isNaN() })
 
         // 1300 hPa = 1300 * 0.0145038 = 18.85494 psi in the 70 % column
         val edited = Array(2) { loaded.nonLinearOutput.zAxis[it].copyOf() }
@@ -328,17 +333,23 @@ class LdrpidCalculatorTest {
 
         assertEquals(LdrpidCalculator.RowOutcome.COMPUTED, result.rowOutcomes[1])
         val shown = result.nonLinearOutput.zAxis[1]
-        for (column in 1 until shown.size) {
-            assertTrue(shown[column] >= shown[column - 1], "filled cells follow: ${shown.contentToString()}")
+        val finiteShown = shown.filter { it.isFinite() }
+        for (column in 1 until finiteShown.size) {
+            assertTrue(finiteShown[column] >= finiteShown[column - 1], "filled cells follow: ${shown.contentToString()}")
         }
-        // The linear line runs from the lowest logged duty (45 % -> 1000 hPa) to the highest (95 % -> 1600 hPa).
+        // The linear line runs from the lowest logged duty (45 % -> 1000 hPa) to the highest (95 % -> 1600 hPa);
+        // columns outside [45 % .. 95 %] stay empty (NaN).
         val low = 1000.0 * 0.0145038
         val high = 1600.0 * 0.0145038
         for (column in tv404e.indices) {
-            val t = ((tv404e[column] - 45.0) / (95.0 - 45.0)).coerceIn(0.0, 1.0)
-            assertEquals(low + (high - low) * t, result.linearOutput.zAxis[1][column], 1e-9)
+            if (tv404e[column] < 45.0 || tv404e[column] > 95.0) {
+                assertTrue(result.linearOutput.zAxis[1][column].isNaN(), "outside-span col $column is NaN")
+            } else {
+                val t = (tv404e[column] - 45.0) / (95.0 - 45.0)
+                assertEquals(low + (high - low) * t, result.linearOutput.zAxis[1][column], 1e-9)
+            }
         }
-        assertEquals(45.0, result.kfldrl.zAxis[1].first(), 1e-6)
+        assertEquals(0.0, result.kfldrl.zAxis[1].first(), 1e-6)
         assertEquals(95.0, result.kfldrl.zAxis[1].last(), 1e-6)
     }
 
@@ -359,7 +370,7 @@ class LdrpidCalculatorTest {
         assertEquals(800.0 * 0.0145038, result.nonLinearOutput.zAxis[1][3], 1e-9)
         assertEquals(LdrpidCalculator.RowOutcome.KEPT_NO_DATA, result.rowOutcomes[3])
         assertContentEquals(stockDrlRow(3), result.kfldrl.zAxis[3])
-        assertContentEquals(Array(10) { 0.0 }, result.nonLinearOutput.zAxis[3])
+        assertTrue(result.nonLinearOutput.zAxis[3].all { it.isNaN() })
     }
 
     // ── 5. Full pipeline returns all four maps ──────────────────────
@@ -459,7 +470,7 @@ class LdrpidCalculatorTest {
             throttles      = listOf(85.0, 85.0, 85.0, 90.0, 90.0, 90.0),
             dutyCycles     = listOf(40.0, 60.0, 80.0, 40.0, 60.0, 80.0),
             baroPressures  = listOf(1013.0, 1013.0, 1013.0, 1013.0, 1013.0, 1013.0),
-            boostPressures = listOf(1213.0, 1513.0, 1813.0, 1313.0, 1713.0, 2013.0)
+            boostPressures = listOf(1213.0, 1613.0, 1813.0, 1313.0, 1713.0, 2013.0)
         )
 
         val kfldrl = buildKfldrlMap()
@@ -519,11 +530,11 @@ class LdrpidCalculatorTest {
         assertEquals(dutyAxis.size, result.zAxis[0].size,
             "Should still have ${dutyAxis.size} columns")
 
-        // All values should be the post-processed fallback (0 mbar * 0.0145038 → sorted/fixed to 0.1)
+        // With no WOT data, every cell stays empty (NaN) rather than synthetic placeholder values.
         for (row in result.zAxis) {
             for (value in row) {
-                assertTrue(value >= 0.0,
-                    "All values should be non-negative even with no WOT data")
+                assertTrue(value.isNaN(),
+                    "Cells without WOT data should stay empty (NaN), got $value")
             }
         }
     }

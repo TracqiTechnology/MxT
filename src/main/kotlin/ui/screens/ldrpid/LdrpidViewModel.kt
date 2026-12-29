@@ -2082,7 +2082,8 @@ class LdrpidViewModel(
         val baselineChanges = if (zero < 0) emptyMap() else buildMap {
             for (row in editedNonLinear.yAxis.indices) {
                 val now = editedNonLinear.zAxis[row][zero]
-                if (now != proposal.measured.nonLinearOutput.zAxis[row][zero]) {
+                val prev = proposal.measured.nonLinearOutput.zAxis[row][zero]
+                if (now.isFinite() && (!prev.isFinite() || now != prev)) {
                     put(editedNonLinear.yAxis[row], now / 0.0145038)
                 }
             }

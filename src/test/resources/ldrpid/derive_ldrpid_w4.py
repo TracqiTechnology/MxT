@@ -7,7 +7,7 @@ The tuner's logs are the private ones `./gradlew installPrivateTestData` puts in
 
     python3 src/test/resources/ldrpid/derive_ldrpid_w4.py [--kotlin]
 
-Rules, from the Funktionsrahmen (LDRPID, APP 1. and APP 5.; MED17.1.62 EA855 EVO and ME7):
+Rules, from the Funktionsrahmen (ME7 LDRPID 25.10, APP 1., me7-raw.txt:144436-144440; MED17.1.62 EA855 EVO):
   * KFLDRL is calibrated from pvd = f(ldtvm): pvd the pressure before the throttle (ME7 pvdks_w,
     MED17 pvdg1_w), relative to ambient (pus_w, pu_w); ldtvm the controller duty (ME7 ldtvm,
     MED17 ldtvm_w). A WOT sample is wdkba >= 80 % with positive relative boost. Each sample goes to
@@ -15,17 +15,22 @@ Rules, from the Funktionsrahmen (LDRPID, APP 1. and APP 5.; MED17.1.62 EA855 EVO
     Tables show a cell's mean in psi (1 hPa = 0.0145038 psi), at most two decimals.
   * A row can be linearized only where boost rises with duty: two or more measured duty cells, each
     mean above the one before. Every other row keeps the BIN's. Boost outside each row's logged
-    duty span is held at the span's measured ends (never extrapolated).
-  * KFLDIMX's load axis spans the linearized boost of the computed rows, rounded out to 100 hPa,
-    kept inside the BIN's own axis unless the file's boost request top (KFVNTUXS capped by
-    PVDSRXABS on MED17) extends higher, in equal steps; a stored word rounds to the nearest count
-    (#452). A kept row is the BIN's row read at the new breakpoints the way the ECU looks it up
-    (linear between breakpoints, held at the ends).
-  * A computed KFLDIMX cell at x is the row's line over its logged duty span read backwards (held
-    at the span's end duties outside it), less the row's mean ECU integrator-limit correction
-    offset (KFLDIOPU + LDIATA + KFLDIWL + KFLDIBS, or ldimxr_w - stock KFLDIMX plus
-    ldimxrk_w - ldimxr_w when logged and CWLDIMX == 0), clamped to 0..100 % and rounded to the
-    nearest 0.005 % count.
+    duty span is empty (never extrapolated), and KFLDRL passes controller duty through outside the
+    span (cell = duty breakpoint), joining at both ends and never falling.
+  * KFLDIMX's load axis starts at the last file breakpoint up to which every row still holds its
+    first value when logs start above it (404E: 0 hPa; stock 551M: 250 hPa). Lowest and highest
+    logged boost (rounded out to 100 hPa) and the file's highest boost request (KFVNTUXS capped by
+    PVDSRXABS on MED17) are breakpoints too, with leftover columns spread evenly over the logged
+    part; equal ones count once; a stored word rounds to the nearest count (#452). A kept row is
+    the BIN's row read at the new breakpoints the way the ECU looks it up (linear between
+    breakpoints, held at the ends).
+  * A computed KFLDIMX cell below the row's lowest logged boost takes the file's value read at the
+    new breakpoint, capped at the line's post-offset start (I-limit corrections come off the line
+    only, never off a file cell). At and above the row's lowest logged boost, it is the row's line
+    over its logged duty span read backwards (held above the line's end), less the row's mean ECU
+    integrator-limit correction offset (KFLDIOPU + LDIATA + KFLDIWL + KFLDIBS, or ldimxr_w - stock
+    KFLDIMX plus ldimxrk_w - ldimxr_w when logged and CWLDIMX == 0), clamped to 0..100 % and
+    rounded to the nearest 0.005 % count.
 """
 import argparse
 import csv
@@ -38,6 +43,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 PSI = 0.0145038
+HPA_PER_PSI = 68.9476
 STD_BARO_HPA = 1013.25
 WARM_COOLANT_MIN_C = 70.0
 
@@ -527,66 +533,110 @@ def derive(pair, files):
                and min(d for d in data_rows if d > r) in computed]
     assert not between, "these logs have no row between two computed rows"
 
-    edited = dict(mean)
+    mean_hpa_rt = {key: (v * PSI) * HPA_PER_PSI for key, v in mean.items()}
+    edited = dict(mean_hpa_rt)
     for row, column, text in edits:
         assert (row, column) in mean, "only a measured cell is edited"
-        edited[row, column] = float(text) / PSI
+        edited[row, column] = float(text) * HPA_PER_PSI
     edited_rows = sorted({r for r, _, _ in edits})
     assert all(r not in computed and rising(r, edited) for r in edited_rows), "each edit makes its row rise"
     after = sorted(computed + edited_rows)
 
-    # KFLDIMX load axis: the computed rows' measured boost span, rounded out to 100 hPa, kept inside
-    # the BIN's own axis unless the file's boost request top extends higher. Boost outside each row's
-    # logged duty span is held (never extrapolated), so every row's line ends on measured cells.
+    # KFLDIMX load axis: starts at the last file breakpoint up to which every row still holds its
+    # first value when logs start above it; lowest and highest logged boost (rounded out to 100 hPa)
+    # and the file's highest boost request are breakpoints too, with leftover columns spread evenly
+    # over the logged part.
     factor = Fraction(str(imx["x"].factor))
     native = (imx_x_words[0] * factor, imx_x_words[-1] * factor)
     request_top = med17_request_top_hpa(doc, image) if platform == "MED17" else None
+
+    last_flat_col = 0
+    for c in range(1, 8):
+        if all(row[c] == row[0] for row in imx_words):
+            last_flat_col = c
+        else:
+            break
+    flat_prefix_end = imx_x_words[last_flat_col] * factor
 
     def axis_for(rows, values):
         starts = [Fraction(values[r, min(c for rr, c in values if rr == r)]) for r in rows]
         ends = [Fraction(values[r, max(c for rr, c in values if rr == r)]) for r in rows]
         observed_min = Fraction(math.floor(min(starts) / 100) * 100)
         observed_max = Fraction(math.ceil(max(ends) / 100) * 100)
-        low = max(observed_min, native[0])
+        logged_low = max(observed_min, native[0])
         if request_top is not None and request_top > native[1]:
-            high = request_top
+            top = request_top
         else:
-            high = min(observed_max, native[1])
+            top = min(observed_max, native[1])
             if request_top is not None:
-                high = max(high, min(request_top, native[1]))
-        low_stored = word_of(low / factor) * factor
-        high_stored = word_of(high / factor) * factor
-        words = [word_of((low_stored + (high_stored - low_stored) * i / 7) / factor) for i in range(8)]
+                top = max(top, min(request_top, native[1]))
+        logged_high = min(max(observed_max, logged_low), top)
+
+        low_stored = word_of(logged_low / factor) * factor
+        top_stored = word_of(top / factor) * factor
+        high_stored = min(max(word_of(logged_high / factor) * factor, low_stored), top_stored)
+        start_stored = None
+        if flat_prefix_end < logged_low:
+            cand = word_of(flat_prefix_end / factor) * factor
+            if cand < low_stored:
+                start_stored = cand
+
+        has_start = start_stored is not None
+        has_distinct_high = high_stored > low_stored
+        has_top_above_high = top_stored > high_stored
+        anchors = (1 if has_start else 0) + 1 + (1 if has_distinct_high else 0) + (1 if has_top_above_high else 0)
+        extra = max(0, 8 - anchors)
+        pts = []
+        if has_start:
+            pts.append(start_stored)
+        pts.append(low_stored)
+        if has_distinct_high:
+            for k in range(1, extra + 1):
+                pts.append(low_stored + (high_stored - low_stored) * k / (extra + 1))
+            pts.append(high_stored)
+            if has_top_above_high:
+                pts.append(top_stored)
+        elif has_top_above_high:
+            for k in range(1, extra + 1):
+                pts.append(low_stored + (top_stored - low_stored) * k / (extra + 1))
+            pts.append(top_stored)
+        elif has_start:
+            pts = [start_stored + (top_stored - start_stored) * k / 7 for k in range(8)]
+        words = [word_of(p / factor) for p in pts]
         return words, None
 
     axis_words, below = axis_for(after, edited)
     if computed:
-        assert axis_for(computed, mean)[0] == axis_words, "the edit does not move the axis"
+        assert axis_for(computed, mean_hpa_rt)[0] == axis_words, "the edit does not move the axis"
     # The ECU sees the breakpoints as stored: a map value belongs to the stored word.
     axis = [w * factor for w in axis_words]
     stored_x = [w * factor for w in imx_x_words]
     zf = imx["z"].factor
 
+    def lookup_ieee_float(row, x):
+        fx = float(x)
+        xs = [float(v) for v in stored_x]
+        if fx <= xs[0]:
+            return row[0] * zf
+        if fx >= xs[-1]:
+            return row[-1] * zf
+        upper = next(i for i, b in enumerate(xs) if b > fx)
+        lower = upper - 1
+        z0, z1 = row[lower] * zf, row[upper] * zf
+        return z0 + (fx - xs[lower]) / (xs[upper] - xs[lower]) * (z1 - z0)
+
     def lookup_ieee(row, x):
         # Interpolate decoded IEEE-754 engineering values (matching BinParser/BinWriter), so exact
         # half-count ties (e.g. 404E stock row 6 col 7: (50.83 + 56.585)/2 = 53.707499999999996
         # -> 10741.499999999998 -> 10741) resolve identically to double arithmetic.
-        fx = float(x)
-        xs = [float(v) for v in stored_x]
-        if fx <= xs[0]:
-            return row[0]
-        if fx >= xs[-1]:
-            return row[-1]
-        upper = next(i for i, b in enumerate(xs) if b > fx)
-        lower = upper - 1
-        z0, z1 = row[lower] * zf, row[upper] * zf
-        z = z0 + (fx - xs[lower]) / (xs[upper] - xs[lower]) * (z1 - z0)
-        return int(round(z / zf))
+        return int(round(lookup_ieee_float(row, x) / zf))
 
     kept_imx = {r: [lookup_ieee(imx_words[r], x) for x in axis] for r in range(16) if r not in after}
 
-    # KFLDIMX cells of every computed row over its logged duty span, held at the ends, less the row's
-    # mean ECU I-limit correction offset, clamped to 0..100 % and rounded to nearest 0.005 % word.
+    # KFLDIMX cells of every computed row: below the lowest logged boost take the file's value at
+    # the new breakpoint capped at the line's post-offset start (I-limit offset applies to the line
+    # only, never a file cell); on and above the line subtract the row's mean ECU I-limit offset
+    # and hold above the line's end, clamped to 0..100 % and rounded to nearest 0.005 % word.
     literal_imx = []
     for r in after:
         cols = sorted(c for rr, c in edited if rr == r)
@@ -594,15 +644,20 @@ def derive(pair, files):
         low_p, high_p = edited[r, lo_c], edited[r, hi_c]
         lo_tv, hi_tv = tv[lo_c], tv[hi_c]
         offset = ilimit_offsets[r]
+        line_start = min(max(lo_tv - offset, 0.0), 100.0)
         for c, x in enumerate(axis):
             fx = float(x)
-            if fx <= low_p:
-                raw_duty = lo_tv
-            elif fx >= high_p:
-                raw_duty = hi_tv
+            if fx < low_p - 1e-2:
+                file_duty = lookup_ieee_float(imx_words[r], x)
+                net_duty = min(max(min(file_duty, line_start), 0.0), 100.0)
             else:
-                raw_duty = lo_tv + (hi_tv - lo_tv) * (fx - low_p) / (high_p - low_p)
-            net_duty = min(max(raw_duty - offset, 0.0), 100.0)
+                if fx <= low_p:
+                    raw_duty = lo_tv
+                elif fx >= high_p:
+                    raw_duty = hi_tv
+                else:
+                    raw_duty = lo_tv + (hi_tv - lo_tv) * (fx - low_p) / (high_p - low_p)
+                net_duty = min(max(raw_duty - offset, 0.0), 100.0)
             literal_imx.append((r, c, word_of(net_duty / 0.005)))
 
     measured = []
