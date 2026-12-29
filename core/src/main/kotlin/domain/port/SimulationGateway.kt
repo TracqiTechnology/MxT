@@ -1,5 +1,6 @@
 package domain.port
 
+import domain.model.logplotter.VehicleDynoProfile
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
@@ -62,7 +63,9 @@ data class SimulationRunRequest(
     /** The BIN of each revision of the car, for the check against logs the simulator has not seen. */
     val revisionBins: Map<Int, SimulationBinChoice> = emptyMap(),
     /** The car's saved boost-control strategy choice; false is Bosch PID. */
-    val feedForward: Boolean = false
+    val feedForward: Boolean = false,
+    /** The car's own dyno setup; null is the platform's preset. */
+    val dynoProfile: VehicleDynoProfile? = null
 )
 
 /**

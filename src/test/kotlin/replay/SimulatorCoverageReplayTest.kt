@@ -51,11 +51,11 @@ class SimulatorCoverageReplayTest : ReplayTestBase() {
         return File(fixture.root, "551m.xdf").apply { writeText(kept, Charsets.ISO_8859_1) }
     }
 
-    /** The stock BIN with every KFDLULS cell at raw 1, so all but the smallest overshoot is over the cut. */
-    private fun cutAtSmallestOvershoot(fixture: TestCarFixture): File {
+    /** The stock BIN with every KFDLULS cell at [raw]: at 1 all but the smallest overshoot is over the cut, at 255 none. */
+    private fun cutAt(fixture: TestCarFixture, raw: Int): File {
         val z = Stock551m.definitions.first { it.tableName == "KFDLULS" }.zAxis
         val bytes = bin.readBytes()
-        bytes.fill(1, z.address, z.address + z.rowCount * z.columnCount * z.sizeBits / 8)
+        bytes.fill(raw.toByte(), z.address, z.address + z.rowCount * z.columnCount * z.sizeBits / 8)
         return File(fixture.root, "551m.bin").apply { writeBytes(bytes) }
     }
 
@@ -64,14 +64,14 @@ class SimulatorCoverageReplayTest : ReplayTestBase() {
         dark: Boolean = true,
         csvOnly: Boolean = false,
         without: Set<String> = emptySet(),
-        noCutMargin: Boolean = false,
+        cutMargin: Int? = null,
         test: SkikoComposeUiTest.() -> Unit
     ) {
         val fixture = TestCarFixture()
         ReplayHarness.setActiveFixture(fixture)
         val opened = fixture.openCar(
             family = EcuPlatform.ME7,
-            bin = if (noCutMargin) cutAtSmallestOvershoot(fixture) else bin.copyTo(File(fixture.root, "551m.bin")),
+            bin = if (cutMargin != null) cutAt(fixture, cutMargin) else bin.copyTo(File(fixture.root, "551m.bin")),
             xdf = if (csvOnly) null else definition(fixture, without),
             winOlsCsv = if (csvOnly) csv.copyTo(File(fixture.root, "551m.csv")) else null,
             carName = "coverage"
@@ -170,19 +170,27 @@ class SimulatorCoverageReplayTest : ReplayTestBase() {
 
     @Test
     fun `a run past KFDLULS shows on the pull chart that the cut acts and where it starts`() {
-        openSimulate {
-            assertTrue(inPullPlate("sim-overboost-cut").isEmpty(), "the stock cut is shown as acting")
+        openSimulate(cutMargin = 255) {
+            assertTrue(inPullPlate("sim-overboost-cut").isEmpty(), "a cut no overshoot reaches is shown as acting")
         }
-        openSimulate(noCutMargin = true) {
+        openSimulate(cutMargin = 1) {
             val shown = textsOf("sim-overboost-cut").joinToString("|")
             assertTrue(Regex("Overboost cut from \\d{4} rpm.*").matches(shown), shown)
             assertEquals(1, inPullPlate("sim-overboost-cut").size)
         }
-        openSimulate(window = Size(1100f, 1600f), dark = false, noCutMargin = true) {
+        openSimulate(window = Size(1100f, 1600f), dark = false, cutMargin = 1) {
             val plate = onNodeWithTag("sim-pull").fetchSemanticsNode().boundsInRoot
             val at = inPullPlate("sim-overboost-cut").single().boundsInRoot
             assertTrue(at.width > 0f && at.height > 0f && at.left >= plate.left && at.right <= plate.right, "$at in $plate")
         }
+    }
+
+    @Test
+    fun `the exhaust temperature the car logged is not listed as estimated`() = openSimulate {
+        openListByKeyboard()
+        // log_typical_20200922_105012.csv has tabgm_w.
+        assertTrue(!shows("sim-coverage-row-exhaust temperature"))
+        assertTrue(shows("sim-coverage-row-KFLBTS"))
     }
 
     @Test
