@@ -361,8 +361,11 @@ class LogPlotterViewModel(
 
     fun toggleLog(logId: String) {
         mutateAndRecompute(onLocked = { userEditedPullSelection = false }) { prev ->
-            val next = if (logId in prev.selectedLogIds) prev.selectedLogIds - logId else prev.selectedLogIds + logId
-            prev.copy(selectedLogIds = next, zoomRange = null)
+            val ticked = logId !in prev.selectedLogIds
+            val next = if (ticked) prev.selectedLogIds + logId else prev.selectedLogIds - logId
+            // A side of a run is ticked to be looked at, so its pull comes back into the panes with it.
+            val selectRunPulls = prev.selectRunPulls || (ticked && logId.startsWith(PlotterRun.SIDE_PREFIX))
+            prev.copy(selectedLogIds = next, selectRunPulls = selectRunPulls, zoomRange = null)
         }
     }
 
@@ -994,10 +997,10 @@ class LogPlotterViewModel(
         val runPulls = filtered.filter { it.logId.startsWith(PlotterRun.SIDE_PREFIX) }
         val selectNow = base.selectRunPulls && !base.isLoadingLogs && runPulls.isNotEmpty()
         val selectedPulls = if (!selectNow) nextSelectedPulls else {
-            val realPull = filtered.filterNot { it.logId.startsWith(PlotterRun.SIDE_PREFIX) }.sortedWith(
+            val realPull = if (nextSelectedPulls.any { !it.startsWith(PlotterRun.SIDE_PREFIX) }) null else filtered.filterNot { it.logId.startsWith(PlotterRun.SIDE_PREFIX) }.sortedWith(
                 compareByDescending<PlotterWotPull> { it.quality == PullQuality.GOOD }.thenByDescending { it.rpmEnd - it.rpmStart }
             ).firstOrNull()
-            runPulls.map { it.pullId }.toSet() + listOfNotNull(realPull?.pullId)
+            nextSelectedPulls + runPulls.map { it.pullId } + listOfNotNull(realPull?.pullId)
         }
         val activePulls = filtered.filter { it.pullId in selectedPulls }
 
