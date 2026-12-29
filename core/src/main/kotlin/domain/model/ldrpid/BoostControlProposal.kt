@@ -249,6 +249,9 @@ object BoostControlProposal {
             return linearized(measured, rowsWithoutTans, correctedTo20C)
         }
         val inverted = options.invertThroughKfldrl
+        // Steady-duty KFLDIMX compares actual vs requested pressure as the ECU controller saw them (#525):
+        // LdrpidTansCorrection shifts only actual boost to 20 °C, which would push on-target cold/hot pulls
+        // outside the tracking tolerance and drop them. Measured Boost above still uses pooled.values at 20 °C.
         val entries = wotEntries(values, options.minThrottleAngle)
         val zeroDuty = OptimizerCalculator.isZeroWgdcCondition(entries)
         val delta = if (zeroDuty || entries.isEmpty()) null else OptimizerCalculator.suggestKfldimxDelta(
