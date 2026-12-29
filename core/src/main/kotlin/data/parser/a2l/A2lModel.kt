@@ -35,7 +35,8 @@ data class A2lMeasurement(
     val lowerLimit: Double,
     val upperLimit: Double,
     val ecuAddress: Long,
-    val arraySize: Int = 0
+    val arraySize: Int = 0,
+    val bitMask: Int = 0
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
