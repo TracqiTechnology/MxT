@@ -190,6 +190,7 @@ class ProjectStore(val root: File) {
     ): Car = locked {
         val id = newCarId(customerId, name)
         val now = Instant.now().toString()
+        val importedSettings = setup.settings != null
         val own = setup.ownProfile(family, profileName, profileSource)
         try {
             copyVerified(stockBin, revisionBin(id, 0))
@@ -218,7 +219,7 @@ class ProjectStore(val root: File) {
                 ),
                 definitionLibrary = listOfNotNull(initialDef),
             )
-            persistNewCar(car, own)
+            persistNewCar(car, importedSettings)
         } catch (e: Exception) {
             discardCarDir(id)
             throw e
@@ -238,6 +239,7 @@ class ProjectStore(val root: File) {
         profileSource: String? = null,
     ): Car = locked {
         val id = newCarId(customerId, name)
+        val importedSettings = setup.settings != null
         val own = setup.ownProfile(family, profileName, profileSource)
         try {
             val initialDef = if (definitions.hasDefinitionSource) {
@@ -257,7 +259,7 @@ class ProjectStore(val root: File) {
                     partNumber = partNumber, setup = setup.forNewCar(family, profileName, profileSource = profileSource, own = own), createdAt = Instant.now().toString(),
                     definitionLibrary = listOfNotNull(initialDef),
                 ),
-                own,
+                importedSettings,
             )
         } catch (e: Exception) {
             discardCarDir(id)
@@ -479,8 +481,21 @@ class ProjectStore(val root: File) {
             profileTmp.writeText(profileText, Charsets.UTF_8)
             carTmp.writeText(carText, Charsets.UTF_8)
             if (profileFile.isFile) {
-                val backup = File(profileFile.absoluteFile.parentFile, profileFile.name + ".bak")
-                Files.copy(profileFile.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                val dir = profileFile.absoluteFile.parentFile
+                var n = 1
+                var backup: File
+                while (true) {
+                    val suffix = if (n == 1) ".bak" else ".bak$n"
+                    backup = File(dir, profileFile.name + suffix)
+                    if (!Files.exists(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) break
+                    n++
+                }
+                try {
+                    Files.copy(profileFile.toPath(), backup.toPath())
+                } catch (copyError: Exception) {
+                    runCatching { Files.deleteIfExists(backup.toPath()) }
+                    throw copyError
+                }
                 profileBackup = backup
             }
             moveOver(profileTmp, profileFile)
@@ -513,7 +528,7 @@ class ProjectStore(val root: File) {
             .sortedBy { it.name }
             .mapNotNull { file ->
                 runCatching {
-                    json.decodeFromString(ConfigurationProfile.serializer(), readSharedText(file))
+                    ProfileCatalog.decodeProfileJson(readSharedText(file))
                 }.getOrNull()
             }
     }
@@ -714,9 +729,9 @@ class ProjectStore(val root: File) {
         return loadUserProfiles().chosen()
     }
 
-    /** The injector sizes in [own] are the profile's, not what somebody said is fitted: the next profile may bring others. */
-    private fun persistNewCar(new: Car, own: ConfigurationProfile?): Car {
-        val car = if (own != null) new.withHardwareInSettings() else new.withImportedHardware()
+    /** Only settings passed in at creation (first-start import) record fitted hardware; profile defaults stay overridable. */
+    private fun persistNewCar(new: Car, importedSettings: Boolean): Car {
+        val car = if (importedSettings) new.withImportedHardware() else new.withHardwareInSettings()
         writeAtomic(File(carDir(car.id), CAR_FILE), json.encodeToString(Car.serializer(), car))
         published.value = published.value + car
         return car
