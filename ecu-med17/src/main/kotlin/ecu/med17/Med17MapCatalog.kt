@@ -4,7 +4,13 @@ import domain.model.simulator.coverage.SourcedMapCatalog
 import domain.model.simulator.coverage.SimulatorInput
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.boostrequest.Ds1Fuel
 import domain.model.fueltrim.RkwTableMetadata
+import domain.model.lambdatarget.LambdaTargetKey
+import domain.model.lambdatarget.LambdaTargetMode
+import domain.model.lambdatarget.LambdaTargetTable
+import domain.model.med17.rows.FlapPosition
+import domain.model.med17.rows.ValveLift
 import domain.port.CalibrationMapSlot
 import ecu.api.EcuMapCatalog
 import ecu.api.EcuMapCatalog.MapSlot
@@ -86,9 +92,10 @@ object Med17MapCatalog : EcuMapCatalog, SourcedMapCatalog {
             ?: ctx.bySlot(CalibrationMapSlot.RKW)?.second
             ?: ctx.byProfile("RKW")
             ?: ctx.name2d("InjSys_RelMCorHom1_MAP", "RKW")
-        val kflbts = resolveMed17KflbtsPair(ctx.mapList, sw.takeIf { useSwitchTables }.orEmpty())?.also {
-            sources?.put(SimulatorInput.KFLBTS, it)
-        }?.second
+        val kflbts = simulatedLambdaTarget(ctx.mapList, useSwitchTables && ctx.ds1SwitchTables, sw)?.let {
+            sources?.put(SimulatorInput.KFLBTS, it.definition to it.map)
+            it.map
+        }
         val kfzw = switched(CalibrationMapFamily.KFZW_MAIN)
             ?: ctx.bySlot(CalibrationMapSlot.KFZW)?.second
             ?: ctx.byProfile("KFZW")
@@ -154,6 +161,24 @@ object Med17MapCatalog : EcuMapCatalog, SourcedMapCatalog {
             slotKrktePfi = slotKrktePfi,
             slotKrkteGdi = slotKrkteGdi
         )
+    }
+
+    /**
+     * The table of the Lambda Target page a simulated pull runs in: the selected switch and fuel, or, without switch
+     * tables, the base state (flap closed, first valve lift). Null where the page has no table for it either.
+     */
+    private fun simulatedLambdaTarget(
+        mapList: List<Pair<TableDefinition, Map3d>>,
+        switches: Boolean,
+        switchLabel: String
+    ): LambdaTargetTable? {
+        val targets = Med17LambdaTargetResolver(allowSwitches = switches).targetTables(mapList, switches)
+        val key = if (targets.mode == LambdaTargetMode.MED17_DS1) {
+            val fuel = if (switchLabel.contains("ethanol", ignoreCase = true)) Ds1Fuel.ETHANOL else Ds1Fuel.GASOLINE
+            val slot = DS1_SWITCH_REGEX.matchEntire(switchLabel.trim())?.groupValues?.get(2)?.toIntOrNull() ?: 0
+            LambdaTargetKey.Med17Switch(fuel, slot)
+        } else LambdaTargetKey.Med17Stock(FlapPosition.CLOSED, ValveLift.FIRST)
+        return targets.tables[key]
     }
 
     /**

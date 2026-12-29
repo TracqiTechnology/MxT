@@ -42,7 +42,9 @@ interface EcuMapCatalog {
         val scaleZ: (Map3d, Double) -> Map3d,
         val scaleX: (Map3d, Double) -> Map3d,
         val isCodewordOrSwitch: (TableDefinition) -> Boolean,
-        val isAxisView: (TableDefinition) -> Boolean
+        val isAxisView: (TableDefinition) -> Boolean,
+        /** False where the definition or the BIN is a stock one, whose switch tables the Lambda Target page leaves out. */
+        val ds1SwitchTables: Boolean = true
     ) {
         fun symbol(
             vararg symbols: String,

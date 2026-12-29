@@ -12,6 +12,8 @@ import domain.model.kfzw.CamTiming
 import domain.model.ldrpid.BoostRunMaps
 import domain.model.me7.Hack5120Mode
 import domain.model.me7.Me7ProtectionMaps
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.CalibrationPlatformService
 import domain.model.simulator.coverage.CoverageSource
 import domain.model.simulator.coverage.SimulatedEcu
 import domain.model.simulator.coverage.SimulatorDefaults
@@ -934,7 +936,12 @@ data class EcuCalibrationSnapshot(
                     scaleZ = ::scaleZ,
                     scaleX = ::scaleX,
                     isCodewordOrSwitch = ::isCodewordOrSwitch,
-                    isAxisView = ::isAxisView
+                    isAxisView = ::isAxisView,
+                    // The Lambda Target page's rule, judged here from the definition and the BIN.
+                    ds1SwitchTables = !ecuModule.writeTargetPolicy.supportsMapSwitching || mapList.map { it.first }.let { definitions ->
+                        CalibrationPlatformService.definition(platform, definitions) != CalibrationPlatform.STOCK &&
+                            CalibrationPlatformService.binary(platform, binFile, definitions) != CalibrationPlatform.STOCK
+                    }
                 )
             val (extras, catalogSources) = (ecuModule.mapCatalog as? SourcedMapCatalog)?.resolveWithSources(context)
                 ?: (ecuModule.mapCatalog.resolveSnapshotExtras(context) to emptyMap())
