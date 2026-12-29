@@ -1637,11 +1637,13 @@ class LdrpidViewModel(
             loadJob?.cancel()
             if (state.writeBlockReason != null) {
                 loadRun.incrementAndGet()
+                lastParsedValues = null
                 _uiState.update { clearStaleNothingToWriteRefusal(clearDerivedState(it)) }
                 return
             }
             if (!activeHasLogs || activeLogSignature == null || !mapsKnown) {
                 val runId = loadRun.incrementAndGet()
+                lastParsedValues = null
                 _uiState.update {
                     clearStaleNothingToWriteRefusal(
                         clearDerivedState(it, keepTableEdits).copy(
@@ -1657,6 +1659,7 @@ class LdrpidViewModel(
             if (restoreParked(state)) return
 
             val runId = loadRun.incrementAndGet()
+            lastParsedValues = null
             val chosenAxis = state.kfldimxChosen
             val derivedChoice = state.kfldimxAxisChoice
             val kfldrlPair = state.kfldrlPair!!
@@ -2010,6 +2013,7 @@ class LdrpidViewModel(
                 }
                 synchronized(stateLock) {
                     if (req.runId != loadRun.get()) return@synchronized
+                    lastParsedValues = null
                     _uiState.update { prev ->
                         val next = if (context != null) prev.withSweepContext(context)
                         else prev.copy(fixedDutyLoading = false)

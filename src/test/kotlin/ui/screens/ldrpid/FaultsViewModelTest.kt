@@ -4,6 +4,8 @@ import data.logs.ImportResult
 import data.model.EcuPlatform
 import data.project.CarContext
 import di.MxTKoin
+import domain.math.map.Map3d
+import domain.model.ldrpid.BaseBoostRatio
 import domain.model.ldrpid.UnderboostFault
 import domain.port.BinWriteOutcome
 import domain.session.CarFlow
@@ -21,6 +23,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FaultsViewModelTest {
@@ -167,6 +170,92 @@ class FaultsViewModelTest {
                 val faultsStop = FlowStop(BOOST_CONTROL, "Faults")
                 assertEquals(StepStatus.NONE, flow.stops[faultsStop], "Faults must never light the rail")
             } finally {
+                scope.close()
+            }
+        }
+    }
+
+    @Test
+    fun `clearing logs drops stale fault analysis so EDLDRP edits cannot re-propose NDLDRAPU or TDLDRA`() {
+        TestCarFixture().use { fixture ->
+            fixture.openCar(bin = me7Bin, xdf = me7Xdf, family = EcuPlatform.ME7, openDraft = true)
+            fixture.awaitTables()
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
+            val log = writeSlowSpoolPull(fixture.root)
+            val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(assertNotNull(fixture.openCar)))
+            val vm = LdrpidViewModel(session)
+            try {
+                vm.onToolLogsChanged("sig-1", listOf(log), "1 log", hasLogs = true)
+                runBlocking {
+                    withTimeout(30_000) {
+                        vm.uiState.first { it.faultAnalysis != null && !it.showProgress }
+                    }
+                }
+                assertEquals(listOf("NDLDRAPU"), assertIs<UnderboostFault.WritePlan.Ready>(vm.uiState.value.faultWritePlan).names)
+
+                // Logs leave the range (no logs selected).
+                vm.onToolLogsChanged(null, emptyList(), null, hasLogs = false)
+                assertNull(vm.uiState.value.faultAnalysis)
+                assertIs<UnderboostFault.WritePlan.Unchanged>(vm.uiState.value.faultWritePlan)
+
+                // Resetting or editing EDLDRP must not recompute faultAnalysis from the cleared logs.
+                vm.resetEdldrp()
+                assertNull(vm.uiState.value.faultAnalysis, "resetEdldrp must not restore stale faultAnalysis after logs clear")
+                assertIs<UnderboostFault.WritePlan.Unchanged>(vm.uiState.value.faultWritePlan)
+
+                vm.editEdldrp("150")
+                assertNull(vm.uiState.value.faultAnalysis, "editEdldrp must not restore stale faultAnalysis after logs clear")
+                val plan = assertIs<UnderboostFault.WritePlan.Ready>(vm.uiState.value.faultWritePlan)
+                assertEquals(listOf("EDLDRP"), plan.names, "Only typed EDLDRP may be in the write batch without logs")
+            } finally {
+                vm.close()
+                scope.close()
+            }
+        }
+    }
+
+    @Test
+    fun `write-blocked calibration drops stale fault analysis so EDLDRP edits cannot re-propose NDLDRAPU or TDLDRA`() {
+        TestCarFixture().use { fixture ->
+            fixture.openCar(bin = me7Bin, xdf = me7Xdf, family = EcuPlatform.ME7, openDraft = true)
+            fixture.awaitTables()
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
+            val log = writeSlowSpoolPull(fixture.root)
+            val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(assertNotNull(fixture.openCar)))
+            val vm = LdrpidViewModel(session)
+            try {
+                vm.onToolLogsChanged("sig-1", listOf(log), "1 log", hasLogs = true)
+                runBlocking {
+                    withTimeout(30_000) {
+                        vm.uiState.first { it.faultAnalysis != null && !it.showProgress }
+                    }
+                }
+                assertEquals(listOf("NDLDRAPU"), assertIs<UnderboostFault.WritePlan.Ready>(vm.uiState.value.faultWritePlan).names)
+
+                // Modify KFVPLGU away from 1.0 in the open draft so writeBlockReason becomes non-null.
+                val (kfvDef, kfvMap) = assertNotNull(BaseBoostRatio.find(session.calibration.state.value.tables))
+                val nonFlatOne = Map3d(kfvMap).apply {
+                    for (r in zAxis.indices) for (c in zAxis[r].indices) zAxis[r][c] = 1.05
+                }
+                assertEquals(BinWriteOutcome.Success, session.binWriter.writeToDraft(kfvDef, nonFlatOne))
+                runBlocking {
+                    withTimeout(30_000) {
+                        vm.uiState.first { it.writeBlockReason != null && it.faultAnalysis == null }
+                    }
+                }
+                assertIs<UnderboostFault.WritePlan.Unchanged>(vm.uiState.value.faultWritePlan)
+
+                // Resetting or editing EDLDRP while write-blocked must not resurrect stale faultAnalysis.
+                vm.resetEdldrp()
+                assertNull(vm.uiState.value.faultAnalysis, "resetEdldrp must not restore stale faultAnalysis when write-blocked")
+                assertIs<UnderboostFault.WritePlan.Unchanged>(vm.uiState.value.faultWritePlan)
+
+                vm.editEdldrp("150")
+                assertNull(vm.uiState.value.faultAnalysis, "editEdldrp must not restore stale faultAnalysis when write-blocked")
+                val plan = assertIs<UnderboostFault.WritePlan.Ready>(vm.uiState.value.faultWritePlan)
+                assertEquals(listOf("EDLDRP"), plan.names, "Stale NDLDRAPU/TDLDRA must not enter the write batch when write-blocked")
+            } finally {
+                vm.close()
                 scope.close()
             }
         }
