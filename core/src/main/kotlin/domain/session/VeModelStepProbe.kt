@@ -33,7 +33,7 @@ internal fun prepareVe(inputs: StepInputs): StepProposal? {
     val module = session.ecuModule
     val hack = session.settings.hack5120.value
     val binaryPlatform = inputs.calibration.platformPair.binary
-    val displacement = session.settings.plsolSettings.value.displacement
+    val displacement = session.settings.loadPrimaryFuelingSettings().displacement
     val parent = when (val target = inputs.target) {
         is WriteTarget.ToDraft -> target.draft.parent
         is WriteTarget.ToNewDraft -> target.parent
@@ -76,8 +76,11 @@ internal fun prepareVe(inputs: StepInputs): StepProposal? {
             fit.kfurlCalculated?.let { add(url.first to it) }
             if (prgBase != null && fit.kfprgRefusal == null) fit.kfprgCalculated?.let { add(prgBase.first to it) }
             if (fit.kfurl != null && brkBase != null && fit.kfpbrkRefusal == null) {
-                val newUrl = fit.kfurlCalculated ?: urlBase.second
-                val newPrg = fit.kfprgCalculated ?: prgBase?.second
+                val newUrl = fit.kfurlCalculated?.let { storedVeMap(session.binWriter, urlBase.first, it) } ?: urlBase.second
+                val newPrg = prgBase?.let { (definition, original) ->
+                    val fitted = fit.kfprgCalculated?.takeIf { fit.kfprgRefusal == null }
+                    fitted?.let { storedVeMap(session.binWriter, definition, it) } ?: original
+                }
                 add(brkBase.first to solveKfpbrk(
                     samples, brkBase.second,
                     { lookupRpmRow0(newUrl, it)?.times(norm.kfurlZScale) ?: currentUrl },

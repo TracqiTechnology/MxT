@@ -1,5 +1,7 @@
 package domain.session
 
+import domain.model.injector.InjectorTables
+import domain.model.krkte.InjectorConsumption
 import domain.model.krkte.KrkteCalculator
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
@@ -12,7 +14,10 @@ import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 import java.util.Locale
 
 /** The descriptor controls the existence and order of steps. This catalogue tracks map ownership per write. */
-internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepProbe> = buildList {
+internal fun calibrationStepProbes(
+    workflow: EcuWorkflowDescriptor,
+    mafTyped: MafTypedCells = MafTypedCells(),
+): List<StepProbe> = buildList {
     if (workflow.capabilities.hasDualInjection) {
         add(injectorProbe("Port Injector", KRKTE_PFI, CalibrationMapFamily.KRKATE_PFI))
         add(injectorProbe("Direct Injector", KRKTE_GDI, CalibrationMapFamily.KRKATE_GDI))
@@ -20,23 +25,24 @@ internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepPr
         add(pfiShareProbe())
     } else {
         if (workflow.capabilities.usesFgat0InsteadOfKrkte) {
-            add(ownership(INJECTORS, workflow.nomenclature.fuelingPrimaryTabLabel, emptyList(), "FGAT0"))
+            add(ownership(INJECTORS, workflow.nomenclature.fuelingPrimaryTabLabel, emptyList(), "FGAT0", "KHFM"))
         } else {
             add(krkteProbe(workflow.nomenclature.fuelingPrimaryTabLabel))
         }
-        add(ownership(INJECTORS, "Injector Scaling", emptyList(), "KHFM", "TVUB", "TEMIN"))
-        if (workflow.capabilities.hasFkkvsTab) add(ownership(INJECTORS, "FKKVS", emptyList(), "FKKVS"))
+        add(injectorOwnership("TVUB", listOf("TVUB", "TVUBAT")))
+        add(injectorOwnership("TEMIN", listOf("TEMIN"), companions = listOf("TEMINVA")))
+        add(injectorOwnership("FKKVS", listOf("FKKVS")))
     }
     if (workflow.capabilities.hasMlhfmTable) {
-        add(mafProbe(openLoop = false))
-        add(mafProbe(openLoop = true))
+        add(mafProbe(mafTyped))
     }
-    add(ownership(OPEN_LOOP, "Lambda Target", emptyList(), "LAMFA", "KFLBTS", "TABGBTS"))
+    lambdaTargetProbe(workflow)?.let(::add)
     add(fuelTrimProbe())
     add(mapSensorProbe())
     add(pressureSensorsProbe())
     add(veModelProbe())
     add(alphaNProbe())
+    add(displacementProbe())
     add(ownership(TORQUE_TIMING, "KFMIOP", listOf(KFMIOP), "MDNORM", "KFMDS", "KFMI_UM"))
     add(ownership(TORQUE_TIMING, "KFMIRL", listOf(KFMIRL)))
     add(ownership(TORQUE_TIMING, "KFZWOP", listOf(KFZWOP), "KFZWOP2", "KFZW_UM"))
@@ -69,7 +75,7 @@ internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepPr
 
 private fun krkteProbe(view: String) = StepProbe(
     stop = FlowStop(INJECTORS, view),
-    maps = { listOfNotNull(it.map(KRKTE)?.first) },
+    maps = { listOfNotNull(it.map(KRKTE)?.first, InjectorConsumption.find(it.tables)?.first) },
     prepare = prepare@{ inputs ->
         val definition = inputs.map(KRKTE)?.first ?: return@prepare null
         val settings = inputs.session.settings.loadPrimaryFuelingSettings()
@@ -82,9 +88,22 @@ private fun krkteProbe(view: String) = StepProbe(
                 settings.airDensity, settings.displacement / settings.numCylinders,
                 settings.fuelInjectorSize, settings.gasolineGramsPerCubicCentimeter, settings.stoichiometricAfr,
             )
-            if (!value.isFinite() || value <= 0.0) null else listOf(definition to scalarProposal(value))
+            if (!value.isFinite() || value <= 0.0) null else {
+                val kvb = InjectorConsumption.find(inputs.tables)?.let {
+                    InjectorConsumption.propose(it, settings.fuelInjectorSize, inputs.session.binWriter)
+                }
+                listOf(definition to scalarProposal(value)) + listOfNotNull(kvb?.write())
+            }
         }
     },
+)
+
+private fun injectorOwnership(view: String, symbols: List<String>, companions: List<String> = emptyList()) = StepProbe(
+    stop = FlowStop(INJECTORS, view),
+    maps = { inputs -> listOfNotNull(InjectorTables.find(inputs.tables, *symbols.toTypedArray())?.first) +
+        companions.mapNotNull { InjectorTables.find(inputs.tables, it)?.first }
+    },
+    offered = { InjectorTables.find(it.tables, *symbols.toTypedArray()) != null },
 )
 
 internal fun ownership(

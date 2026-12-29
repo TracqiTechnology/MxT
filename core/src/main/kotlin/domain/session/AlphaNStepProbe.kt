@@ -1,5 +1,6 @@
 package domain.session
 
+import domain.model.wdkugdn.AlphaNCalculation
 import domain.model.wdkugdn.Wdkugdn
 import domain.model.wdkugdn.WdkugdnCam
 import domain.model.wdkugdn.WdkugdnSetup
@@ -32,7 +33,8 @@ internal fun alphaNProbe() = StepProbe(
                 parsed.logs
             }
             val cam = WdkugdnCam.binDomain(target.second.xAxis.toList(), camLogs, headers.intakeCamAngle)
-            val proposal = Wdkugdn.calculate(calculation, cam.angles) as? Wdkugdn.Calculation.Done
+            val proposal = AlphaNCalculation.chokeBoundary(setup, target.second, throttle.second, hack, cam)
+                as? Wdkugdn.Calculation.Done
             proposal?.let { listOf(target.first to it.map) }
         }
     },

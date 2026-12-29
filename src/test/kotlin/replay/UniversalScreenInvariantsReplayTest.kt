@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -100,25 +101,23 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             val r1 = draftBin(store, car.id, 1)
 
-            // Port injector: the constant comes from the injector size, so a second write is the same write
+            // Direct injector opens first: the constant comes from the injector size, so clicking Write again changes nothing
             openStep(CalibrationStepId.INJECTORS)
-            tickAllMapSwitches()
-            typeInjectorField("med17-injector-flow", "440")
-            writeInjectorBand("KRKATE_PFI")
-            val afterPfiWrite = r1.readBytes()
-            assertFalse(afterPfiWrite.contentEquals(stockBin.readBytes()), "PFI write must modify BIN")
-            onNodeWithText("Write KRKATE_PFI to Rev. 1").assertDoesNotExist()
-            assertContentEquals(afterPfiWrite, r1.readBytes(), "A second port write must not scale the written value again")
-
-            // Direct injector: the same
-            showInjectorsView("direct")
-            tickAllMapSwitches()
             typeInjectorField("med17-injector-flow", "1615.5")
-            writeInjectorBand("KRKATE_GDI")
+            writeInjectorBand("KRKATE × 20")
             val afterGdiWrite = r1.readBytes()
-            assertFalse(afterGdiWrite.contentEquals(afterPfiWrite), "DI write must modify BIN")
-            onNodeWithText("Write KRKATE_GDI to Rev. 1").assertDoesNotExist()
-            assertContentEquals(afterGdiWrite, r1.readBytes(), "A second direct write must not scale the written value again")
+            assertFalse(afterGdiWrite.contentEquals(stockBin.readBytes()), "DI write must modify BIN")
+            writeInjectorBand("KRKATE × 20")
+            assertContentEquals(afterGdiWrite, r1.readBytes(), "A second direct write with unchanged values must change zero bytes")
+
+            // Port injector: the same
+            showInjectorsView("port")
+            typeInjectorField("med17-injector-flow", "440")
+            writeInjectorBand("KRKATE_PFI × 20")
+            val afterPfiWrite = r1.readBytes()
+            assertFalse(afterPfiWrite.contentEquals(afterGdiWrite), "PFI write must modify BIN")
+            writeInjectorBand("KRKATE_PFI × 20")
+            assertContentEquals(afterPfiWrite, r1.readBytes(), "A second port write with unchanged values must change zero bytes")
         }
     }
 
@@ -262,12 +261,16 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") != null }
             InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("550")
             waitForIdle()
-            onNodeWithText("Write KRKTE to Rev. 1").performClick() // pinned band, nothing to scroll
+            onNodeWithText("Write 2 maps to Rev. 1").performClick() // pinned band, nothing to scroll
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
             val afterKrkte1 = r1.readBytes()
-            onNodeWithText("Write KRKTE to Rev. 1").assertDoesNotExist()
+            waitUntil(timeoutMillis = WAIT_MS) {
+                onAllNodes(hasText("Write KRKTE to Rev. 1") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Write KRKTE to Rev. 1").performClick()
+            onNodeWithText("Yes").assertDoesNotExist()
             assertContentEquals(afterKrkte1, r1.readBytes(), "Second identical KRKTE write must produce identical BIN bytes")
 
             // KFMIOP + KFMIRL write -> wait for re-parse -> the same write again, and KFMIRL alone -> identical bytes

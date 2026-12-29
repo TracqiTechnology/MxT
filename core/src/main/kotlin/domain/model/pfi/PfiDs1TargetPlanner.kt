@@ -26,6 +26,7 @@ internal object PfiDs1TargetPlanner {
         )
         return PfiShareCalculator.Ds1PfiShareCatalog(
             nativeWarm = warm.nativeTables.firstOrNull(),
+            nativeAvgTemp = avg.nativeTables.firstOrNull(),
             warmGasoline = warm.gasolineSlots.map { PfiShareCalculator.Ds1PfiShareSlot(it.definition, it.map, it.fuelType, it.mapSwitchIndex, isAvgTemp = false) },
             warmEthanol = warm.ethanolSlots.map { PfiShareCalculator.Ds1PfiShareSlot(it.definition, it.map, it.fuelType, it.mapSwitchIndex, isAvgTemp = false) },
             avgTempGasoline = avg.gasolineSlots.map { PfiShareCalculator.Ds1PfiShareSlot(it.definition, it.map, it.fuelType, it.mapSwitchIndex, isAvgTemp = true) },
@@ -148,6 +149,44 @@ internal object PfiDs1TargetPlanner {
             Map3d(emptyArray(), emptyArray(), outZ)
         } else {
             Map3d(targetMap.xAxis.copyOf(), targetMap.yAxis.copyOf(), outZ)
+        }
+    }
+
+    /**
+     * Resamples [reverseResult] onto an average-temperature PFI share table [targetMap],
+     * raising cells only (`maxOf(currentCell, proposedCell)`) and preserving higher existing cells.
+     */
+    fun resampleForAvgTempPfiSplitMap(
+        reverseResult: ReversePfiResult,
+        targetMap: Map3d,
+        zOnly: Boolean = false
+    ): Map3d {
+        val proposed = resampleForPfiSplitMap(reverseResult, targetMap, zOnly = zOnly)
+        return raiseOnlyAgainst(proposed, targetMap, zOnly = zOnly)
+    }
+
+    /**
+     * Returns a table where every cell is `maxOf(currentBinCell, proposedCell)`, preserving
+     * higher existing cells byte-for-byte.
+     */
+    fun raiseOnlyAgainst(
+        proposed: Map3d,
+        currentBinMap: Map3d,
+        zOnly: Boolean = true
+    ): Map3d {
+        val rows = proposed.zAxis.size
+        val cols = if (rows > 0) proposed.zAxis[0].size else 0
+        val outZ = Array(rows) { r ->
+            Array(cols) { c ->
+                val cur = currentBinMap.zAxis.getOrNull(r)?.getOrNull(c) ?: Double.NEGATIVE_INFINITY
+                val prop = proposed.zAxis[r][c]
+                if (cur.isFinite() && cur > prop) cur else prop
+            }
+        }
+        return if (zOnly) {
+            Map3d(emptyArray(), emptyArray(), outZ)
+        } else {
+            Map3d(currentBinMap.xAxis.copyOf(), currentBinMap.yAxis.copyOf(), outZ)
         }
     }
 }

@@ -35,6 +35,9 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.dsl.koinApplication
+import org.koin.dsl.module
+import data.repository.StoreDraftRepository
+import domain.port.DraftRepository
 import support.runDesktopComposeUiTest
 import ui.components.FileChooser
 import ui.components.LocalFileChooser
@@ -94,7 +97,7 @@ class LogDetailScreenTest {
                     dispatchers = immediateDispatchers,
                     projects = controller,
                     logLibrary = logLibrary,
-                )
+                ), drafts(controller)
             )
         }
         try {
@@ -178,7 +181,7 @@ class LogDetailScreenTest {
                     dispatchers = immediateDispatchers,
                     projects = controller,
                     logLibrary = logLibrary,
-                )
+                ), drafts(controller)
             )
         }
         try {
@@ -272,7 +275,7 @@ class LogDetailScreenTest {
         block: ComposeUiTest.(NavigationState, reopen: () -> Unit) -> Unit,
     ) {
         val koinApp = koinApplication {
-            modules(fakeMxTModule(dispatchers = immediateDispatchers, projects = controller, logLibrary = logLibrary))
+            modules(fakeMxTModule(dispatchers = immediateDispatchers, projects = controller, logLibrary = logLibrary), drafts(controller))
         }
         try {
             val nav = NavigationState(initialEcuPlatform = EcuPlatform.MED17, initialCarOpen = true).apply {
@@ -389,4 +392,8 @@ class LogDetailScreenTest {
             onNodeWithTag("log-linked-revision-verdict").assertTextContains("Last-flashed file has the name of Rev. 1's file")
         }
     }
+    private fun drafts(controller: AppProjectController) = module {
+        single<DraftRepository> { StoreDraftRepository(controller.draftService, controller.logStore) }
+    }
+
 }
