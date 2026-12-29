@@ -132,6 +132,13 @@ class EcuMapsFromBinTest {
     }
 
     @Test
+    fun `zero KFDLULS still marks sustained boost above the request`() {
+        val steps = run(withCut(0.0, debounceSec = 0.1), overboosted).steps.take(6)
+        assertTrue(steps.all { it.ldeMbar < 0.0 }, "the fixture must sustain overshoot throughout TULV1")
+        assertEquals(listOf(false, false, false, false, false, true), steps.map { it.overboostCut })
+    }
+
+    @Test
     fun `without KFDLULS no cut is marked and the list says so`() {
         val none = run(withCut(null), overboosted)
         assertTrue(none.steps.none { it.overboostCut })

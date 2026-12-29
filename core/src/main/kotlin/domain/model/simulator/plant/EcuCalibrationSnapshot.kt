@@ -144,7 +144,7 @@ data class EcuCalibrationSnapshot(
         if (map.zAxis.isEmpty() || map.zAxis[0].isEmpty()) return null
         val value = if (map.xAxis.size > 1 && map.yAxis.size > 1) lookupByRpmAndSecondary(map, rpm, requestMbar)
         else lookup1d(map, requestMbar)
-        return value?.takeIf { it.isFinite() && it > 0.0 }
+        return value?.takeIf { it.isFinite() && it >= 0.0 }
     }
 
     /** Look up LDRXN target load (%) at [rpm], or null if LDRXN is not present in this snapshot. */
