@@ -17,6 +17,8 @@ import domain.model.simulator.coverage.SimulatedEcu
 import domain.model.simulator.coverage.SimulatorCoverage
 import domain.model.simulator.coverage.SimulatorDefaults
 import domain.model.simulator.coverage.SimulatorInput
+import domain.model.simulator.replay.SimulatedLog
+import domain.model.simulator.replay.SimulatedLogs
 import domain.model.simulator.fuel.InjectionReplayError
 import domain.model.simulator.fuel.Injection
 import domain.model.simulator.fuel.MafSensor
@@ -102,7 +104,17 @@ data class SimulatedStep(
     val mafAtCeiling: Boolean = false,
     /** The intake temperature (°C) at this step. */
     val iatC: Double = 25.0,
-    val outsideLogs: Set<OutsideLogs> = emptySet()
+    val outsideLogs: Set<OutsideLogs> = emptySet(),
+    /** The boost controller's P and D parts (%); NaN where the ECU does not drive the wastegate. */
+    val ldptvPct: Double = Double.NaN,
+    val ldrdtvPct: Double = Double.NaN,
+    /** The throttle plate: 100 while it is open, NaN while it holds boost back, as its angle then is not worked out. */
+    val throttlePct: Double = 100.0,
+    /** The intake cam angle the logs show at this speed (°KW). */
+    val camAngleDeg: Double = Double.NaN,
+    val exhaustTempC: Double = Double.NaN,
+    /** Fuel the engine burns (g/s), from its air and the lambda it runs at. */
+    val fuelFlowGs: Double = Double.NaN
 ) {
     val actualTimingDeg: Double get() = timingDeg - expectedKnockRetardDeg
 }
@@ -149,68 +161,15 @@ data class PullSimulationResult(
     val injectionError: InjectionReplayError? = null
 ) {
     /**
-     * Exports this simulated pull in [Me7LogFileContract.Header] format so it can be fed directly
-     * back into MxT's Closed Loop, Open Loop, LDRPID, and Optimizer pipelines.
+     * This pull as an ME7 log, so it can be fed back into MxT's Closed Loop, Open Loop, LDRPID and Optimizer pipelines
+     * and opened in the Plotter. [headers] are the column names set in Setup → Log Headers.
      */
-    fun toMe7LogMap(): Map<Me7LogFileContract.Header, List<Double>> {
-        val baro = conditions.baroMbar
-        // Only a channel the run modelled on every step: the pipelines that read these maps take no blanks.
-        val modelled = listOf(
-            Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER to steps.map { it.injectionTimeMs },
-            Me7LogFileContract.Header.MAF_VOLTAGE_HEADER to steps.map { it.mafVoltage }
-        ).filter { (_, values) -> values.all { it.isFinite() } }
-        return mapOf(
-            Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to steps.map { it.timeSec },
-            Me7LogFileContract.Header.RPM_COLUMN_HEADER to steps.map { it.rpm },
-            Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to steps.map { 100.0 },
-            Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER to steps.map { baro },
-            Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER to steps.map { it.iatC },
-            Me7LogFileContract.Header.REQUESTED_LOAD_HEADER to steps.map { it.rlsolPct },
-            Me7LogFileContract.Header.ENGINE_LOAD_HEADER to steps.map { it.rlTruePct },
-            Me7LogFileContract.Header.ACTUAL_LOAD_HEADER to steps.map { it.rlTruePct },
-            Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER to steps.map { it.pssolMbar },
-            Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to steps.map { it.pvdksMbar },
-            Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER to steps.map { it.wgdcPct },
-            Me7LogFileContract.Header.SELECTED_GEAR_HEADER to steps.map { conditions.gear.toDouble() },
-            Me7LogFileContract.Header.STFT_COLUMN_HEADER to steps.map { 1.0 + it.predictedStftPct / 100.0 },
-            Me7LogFileContract.Header.LTFT_COLUMN_HEADER to steps.map { 1.0 },
-            Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER to steps.map { 0.0 },
-            Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER to steps.map { it.targetLambda },
-            Me7LogFileContract.Header.WIDE_BAND_O2_HEADER to steps.map { it.predictedLambda },
-            Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER to steps.map { it.airflowKgH / 3.6 }
-        ) + modelled
-    }
+    fun toMe7LogMap(headers: Map<Me7LogFileContract.Header, String> = emptyMap()): SimulatedLog<Me7LogFileContract.Header> =
+        SimulatedLogs.me7(this, headers)
 
-    /**
-     * Exports this simulated pull in [Med17LogFileContract.Header] format for MED17 E2E tests.
-     */
-    fun toMed17LogMap(): Map<Med17LogFileContract.Header, List<Double>> {
-        val baro = conditions.baroMbar
-        val port = steps.map { it.injectionTimeMs }
-        val modelled = if (port.all { it.isFinite() }) mapOf(Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_PORT_HEADER to port)
-        else emptyMap()
-        return mapOf(
-            Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to steps.map { it.timeSec },
-            Med17LogFileContract.Header.RPM_COLUMN_HEADER to steps.map { it.rpm },
-            Med17LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to steps.map { 100.0 },
-            Med17LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER to steps.map { baro },
-            Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER to steps.map { it.iatC },
-            Med17LogFileContract.Header.REQUESTED_LOAD_HEADER to steps.map { it.rlsolPct },
-            Med17LogFileContract.Header.ENGINE_LOAD_HEADER to steps.map { it.rlTruePct },
-            Med17LogFileContract.Header.REQUESTED_PRESSURE_HEADER to steps.map { it.pssolMbar },
-            Med17LogFileContract.Header.PRE_THROTTLE_PRESSURE_HEADER to steps.map { it.pvdksMbar },
-            Med17LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to steps.map { it.pvdksMbar },
-            Med17LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER to steps.map { it.wgdcPct },
-            Med17LogFileContract.Header.LDR_DUTY_CYCLE_HEADER to steps.map { it.wgdcPct },
-            Med17LogFileContract.Header.SELECTED_GEAR_HEADER to steps.map { conditions.gear.toDouble() },
-            Med17LogFileContract.Header.STFT_COLUMN_HEADER to steps.map { 1.0 + it.predictedStftPct / 100.0 },
-            Med17LogFileContract.Header.STFT_MIXED_COLUMN_HEADER to steps.map { 1.0 + it.predictedStftPct / 100.0 },
-            Med17LogFileContract.Header.LTFT_COLUMN_HEADER to steps.map { 1.0 },
-            Med17LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER to steps.map { 1.0 },
-            Med17LogFileContract.Header.REQUESTED_LAMBDA_HEADER to steps.map { it.targetLambda },
-            Med17LogFileContract.Header.WIDE_BAND_O2_HEADER to steps.map { it.predictedLambda }
-        ) + modelled
-    }
+    /** The same as a MED17 log. */
+    fun toMed17LogMap(headers: Map<Med17LogFileContract.Header, String> = emptyMap()): SimulatedLog<Med17LogFileContract.Header> =
+        SimulatedLogs.med17(this, headers)
 }
 
 /** Side-by-side comparison of Base vs Candidate/Draft BIN simulated on the same physical engine plant. */
@@ -670,6 +629,13 @@ object ClosedLoopEngineSimulator {
             mafVoltage = MafSensor.voltage(referenceBase, rpm, rlTrue, airflowKgH),
             mafAtCeiling = MafSensor.atCeiling(referenceBase, rpm, rlTrue, airflowKgH),
             iatC = iat,
+            ldptvPct = if (plant.turbo.isExternalBoostControl) Double.NaN else control.boost.ldptvPct,
+            ldrdtvPct = if (plant.turbo.isExternalBoostControl) Double.NaN else control.boost.ldrdtvPct,
+            throttlePct = if (breathed < pvdksIn) Double.NaN else 100.0,
+            camAngleDeg = plant.airflow.camAngleAt(rpm) ?: Double.NaN,
+            exhaustTempC = exhaustTempC,
+            fuelFlowGs = airflowKgH / 3.6 / (predictedLambda *
+                FuelingPlantModel.ethanolStoichAfr(conditions.ethanolPctOverride ?: plant.fueling.refEthanolPct)),
             outsideLogs = buildSet {
                 if (!plant.turbo.dynamics.wasLoggedAt(rpm, wgdc, relSetpointMbar)) add(OutsideLogs.TURBO)
                 if (!plant.airflow.wasAirflowLoggedAt(rpm)) add(OutsideLogs.AIRFLOW)
