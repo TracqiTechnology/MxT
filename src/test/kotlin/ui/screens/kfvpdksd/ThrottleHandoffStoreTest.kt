@@ -265,7 +265,8 @@ class ThrottleHandoffStoreTest {
             assertEquals(false, vm.uiState.value.canWrite)
             fixture.settings.saveHandoffWindowSeconds(2.0)
             assertEquals(0.8, fixture.store.cars.value.single().revisions.first { it.number == 1 }.handoffWindowSeconds)
-            // The next draft starts from this revision, with its window.
+            // The next draft starts from this revision, with its window and not with what the last draft left.
+            fixture.store.updateCar(fixture.draftCar().id) { it.copy(draftHandoffWindowSeconds = null) }
             fixture.drafts.create(fixture.draftCar())
             fixture.drafts.open(fixture.draftCar())
             fixture.awaitDraftParsed()

@@ -276,7 +276,8 @@ internal object AgentMe7Calibrators {
         } else null
         // As on the page: a new window is kept with the draft once its write succeeded.
         val written = writeRes == null || writeRes["ok"]?.jsonPrimitive?.booleanOrNull == true
-        if (apply && !dryRun && written && window != keptWindow && draftCar != null &&
+        // KFVPDKSE alone holds no window.
+        if (apply && !dryRun && written && window != keptWindow && !ThrottleHandoff.isSteady(def) && draftCar != null &&
             engine.writableDraftBin()?.let(draftCar::isDraftBin) == true
         ) {
             engine.store.updateCar(draftCar.id) { it.copy(draftHandoffWindowSeconds = window) }
