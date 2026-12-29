@@ -2,6 +2,7 @@ package domain.session
 
 import data.project.draft.WriteTarget
 import domain.model.fueltrim.FuelTrimBulkApply
+import domain.model.med17.switches.Med17FuelBank
 import domain.model.med17.switches.fuelSwitchSelection
 import domain.port.CalibrationMapSlot.KFMIOP
 import domain.port.CalibrationMapSlot.RKW
@@ -13,12 +14,20 @@ internal fun fuelTrimProbe() = StepProbe(
     stop = FlowStop(FUEL_TRIM),
     maps = { inputs ->
         val families = inputs.calibration.axisFamilies
-        FuelTrimBulkApply.enumerateRkwTables(inputs.tables).flatMap { table ->
+        val trimTablesAndFollowers = FuelTrimBulkApply.enumerateRkwTables(inputs.tables).flatMap { table ->
             val definition = table.tableDefinition
             listOf(definition) + listOfNotNull(definition.xAxis, definition.yAxis).flatMap { axis ->
                 families.on(axis).maps.map { it.definition }
             }
-        }.distinct()
+        }
+        // A DNWA correction can leave the shared maps alone and write only the minority constants.
+        val factors = inputs.session.settings.hardware.value.dnwaFuelTrimFactors
+        val activeSlots = Med17FuelBank.entries.flatMap { bank ->
+            factors.entry(bank).writtenSlotValues.keys
+                .takeIf { factors.activeFactor(bank, inputs.tables) != 1.0 }.orEmpty()
+        }.toSet()
+        val adjustedConstants = inputs.tables.map { it.first }.filter { it.zAxis.address in activeSlots }
+        (trimTablesAndFollowers + adjustedConstants).distinct()
     },
     prepare = ::prepareFuelTrimProbe,
 )
