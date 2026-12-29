@@ -317,28 +317,19 @@ object PidGainOptimizer {
         toleranceMbar: Double,
     ): List<LoadStep> = buildList {
         for (pull in pulls) {
-            var i = 0
-            while (i < pull.size) {
-                val lde = pull[i].requestedMap - pull[i].actualMap
-                if (lde > toleranceMbar) {
-                    val start = i
-                    var j = i
-                    while (j < pull.size && (pull[j].requestedMap - pull[j].actualMap) > toleranceMbar) {
-                        j++
-                    }
-                    val settle = j
-                    var postEnd = settle
-                    val maxPost = minOf(pull.size, settle + 15)
-                    while (postEnd < maxPost && (pull[postEnd].requestedMap - pull[postEnd].actualMap) <= toleranceMbar) {
-                        postEnd++
-                    }
-                    if (settle - start >= 2) {
-                        add(LoadStep(pull, start, settle, postEnd))
-                    }
-                    i = settle
-                } else {
-                    i++
-                }
+            if (pull.isEmpty()) continue
+            if ((pull[0].requestedMap - pull[0].actualMap) <= toleranceMbar) continue
+            var settle = 0
+            while (settle < pull.size && (pull[settle].requestedMap - pull[settle].actualMap) > toleranceMbar) {
+                settle++
+            }
+            var postEnd = settle
+            val maxPost = minOf(pull.size, settle + 15)
+            while (postEnd < maxPost && (pull[postEnd].requestedMap - pull[postEnd].actualMap) <= toleranceMbar) {
+                postEnd++
+            }
+            if (settle >= 2) {
+                add(LoadStep(pull, 0, settle, postEnd))
             }
         }
     }
@@ -524,11 +515,13 @@ object PidGainOptimizer {
             }
 
             reachedTarget = false
+            var reachedTolerance = false
             for (i in pull.indices) {
                 val entry = pull[i]
                 val lde = entry.requestedMap - entry.actualMap
                 val absLde = abs(lde)
                 if (absLde < 35.0 || lde <= 0.0) reachedTarget = true
+                if (lde <= toleranceMbar) reachedTolerance = true
 
                 val r = nearestIndex(map.yAxis, entry.rpm)
                 val c = nearestIndex(map.xAxis, absLde)
@@ -562,7 +555,7 @@ object PidGainOptimizer {
                 if (lde > toleranceMbar && entry.rpm >= 2200.0 && isBoosted) {
                     if (atCeiling) {
                         cell.windupCount++
-                    } else {
+                    } else if (role != GainRole.I || !reachedTolerance) {
                         cell.sluggishCount++
                     }
                 }

@@ -304,4 +304,129 @@ class PidGainsLoadStepAndIlimitTest {
             assertEquals(9.5, afterEdit.writes.single().second.zAxis[0][1], 1e-6)
         }
     }
+
+    @Test
+    fun `pull that reaches target then sags later does not raise 1D LDRQ1DY or 2D KFLDRQ1 at the sag`() {
+        // Pull starts on target (4 rows within tolerance at 3500 rpm), then sags +250 mbar for 12 rows at 5000 rpm
+        // with duty 50% well below KFLDIMX 70%. There is no load step at the sag.
+        val pull = List(16) { i ->
+            OptimizerCalculator.WotLogEntry(
+                rpm = if (i < 4) 3500.0 else 5000.0,
+                requestedLoad = 180.0,
+                actualLoad = 160.0,
+                requestedMap = 2400.0,
+                actualMap = if (i < 4) 2390.0 else 2150.0,
+                barometricPressure = 1000.0,
+                wgdc = 50.0,
+                throttleAngle = 100.0,
+                timestampSec = i * 0.05
+            )
+        }
+        val ldrq1dy = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(10.0, 10.0, 10.0, 10.0)))
+        val q0 = Map3d(lde, rpm, Array(4) { Array(4) { 10.0 } })
+        val q1 = Map3d(lde, rpm, Array(4) { Array(4) { 5.0 } })
+        val q2 = Map3d(lde, rpm, Array(4) { Array(4) { 8.0 } })
+
+        val opt1d = assertNotNull(
+            PidGainOptimizer.optimize(
+                pulls = listOf(pull),
+                kfldrq0 = null,
+                kfldrq1 = ldrq1dy,
+                kfldrq2 = q2,
+                kfldrl = identityDrl,
+                kfldimx = imx70,
+                platform = EcuPlatform.ME7
+            )
+        )
+        assertEquals(0, opt1d.loadStepCount, "Later boost sag after reaching target must not open a load step")
+        assertNull(opt1d.suggestedKfldrq1, "Later boost sag must not raise 1-D LDRQ1DY")
+
+        val opt2d = assertNotNull(
+            PidGainOptimizer.optimize(
+                pulls = listOf(pull),
+                kfldrq0 = q0,
+                kfldrq1 = q1,
+                kfldrq2 = q2,
+                kfldrl = identityDrl,
+                kfldimx = imx70,
+                platform = EcuPlatform.MED17
+            )
+        )
+        assertEquals(0, opt2d.loadStepCount, "Later boost sag after reaching target must not open a load step on MED17")
+        val q1Out = opt2d.suggestedKfldrq1
+        if (q1Out != null) {
+            for (r in q1Out.zAxis.indices) {
+                for (c in q1Out.zAxis[r].indices) {
+                    assertTrue(
+                        q1Out.zAxis[r][c] <= q1.zAxis[r][c] + 1e-6,
+                        "Later boost sag must not raise 2-D KFLDRQ1[$r][$c] (got ${q1Out.zAxis[r][c]})"
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `pull with initial load step then target then later sag raises only the initial load step RPM on LDRQ1DY and KFLDRQ1`() {
+        // Rows 0..9: slow initial load step at 3500 rpm (+220 mbar deficit, wgdc 50% < imx 70%).
+        // Rows 10..13: boost reaches target within tolerance at 4200 rpm (+10 mbar).
+        // Rows 14..25: later boost sag at 5000 rpm (+220 mbar deficit, wgdc 50% < imx 70%).
+        val pull = List(26) { i ->
+            when {
+                i < 10 -> OptimizerCalculator.WotLogEntry(
+                    rpm = 3500.0, requestedLoad = 180.0, actualLoad = 160.0,
+                    requestedMap = 2400.0, actualMap = 2180.0, barometricPressure = 1000.0,
+                    wgdc = 50.0, throttleAngle = 100.0, timestampSec = i * 0.05
+                )
+                i < 14 -> OptimizerCalculator.WotLogEntry(
+                    rpm = 4200.0, requestedLoad = 180.0, actualLoad = 180.0,
+                    requestedMap = 2400.0, actualMap = 2390.0, barometricPressure = 1000.0,
+                    wgdc = 55.0, throttleAngle = 100.0, timestampSec = i * 0.05
+                )
+                else -> OptimizerCalculator.WotLogEntry(
+                    rpm = 5000.0, requestedLoad = 180.0, actualLoad = 160.0,
+                    requestedMap = 2400.0, actualMap = 2180.0, barometricPressure = 1000.0,
+                    wgdc = 50.0, throttleAngle = 100.0, timestampSec = i * 0.05
+                )
+            }
+        }
+        val ldrq1dy = Map3d(rpm, arrayOf(0.0), arrayOf(arrayOf(10.0, 10.0, 10.0, 10.0)))
+        val q0 = Map3d(lde, rpm, Array(4) { Array(4) { 10.0 } })
+        val q1 = Map3d(lde, rpm, Array(4) { Array(4) { 5.0 } })
+        val q2 = Map3d(lde, rpm, Array(4) { Array(4) { 8.0 } })
+
+        val opt1d = assertNotNull(
+            PidGainOptimizer.optimize(
+                pulls = listOf(pull),
+                kfldrq0 = null,
+                kfldrq1 = ldrq1dy,
+                kfldrq2 = q2,
+                kfldrl = identityDrl,
+                kfldimx = imx70,
+                platform = EcuPlatform.ME7
+            )
+        )
+        assertEquals(1, opt1d.loadStepCount, "A pull has at most one load step from throttle crossing to first settlement")
+        val dyOut = assertNotNull(opt1d.suggestedKfldrq1, "Initial slow load step at 3500 rpm must raise LDRQ1DY")
+        assertTrue(dyOut.zAxis[0][1] > 10.0, "3500 rpm initial load step must rise, got ${dyOut.zAxis[0][1]}")
+        assertEquals(10.0, dyOut.zAxis[0][2], 1e-6, "5000 rpm later sag must not raise LDRQ1DY")
+
+        val opt2d = assertNotNull(
+            PidGainOptimizer.optimize(
+                pulls = listOf(pull),
+                kfldrq0 = q0,
+                kfldrq1 = q1,
+                kfldrq2 = q2,
+                kfldrl = identityDrl,
+                kfldimx = imx70,
+                platform = EcuPlatform.MED17
+            )
+        )
+        assertEquals(1, opt2d.loadStepCount)
+        val q1Out = assertNotNull(opt2d.suggestedKfldrq1, "Initial slow load step at 3500 rpm must raise KFLDRQ1")
+        assertTrue(q1Out.zAxis[1][2] > 5.0, "3500 rpm / 200 mbar initial load step must rise, got ${q1Out.zAxis[1][2]}")
+        for (c in q1Out.zAxis[2].indices) {
+            assertEquals(5.0, q1Out.zAxis[2][c], 1e-6, "5000 rpm later sag must not raise KFLDRQ1[2][$c]")
+        }
+    }
 }
