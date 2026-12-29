@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
 
 /**
  * Quick Start path for a WinOLS CSV (#538): a car started from a BIN with no definition beside it
- * attaches a CSV through Setup's "Attach KP / A2L…", gains a library entry, offers no Clear for its
+ * attaches a CSV through Setup's "Attach KP / A2L / CSV…", gains a library entry, offers no Clear for its
  * sole definition, advances the card's next step, and records the CSV when the draft finishes.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -66,11 +66,15 @@ class SetupCsvAttachQuickStartTest {
                     onAllNodes(hasTestTag("setup-attach-overlay"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
 
+                fun walk(n: SemanticsNode): List<String> =
+                    n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + n.children.flatMap(::walk)
+                val attachLabel = walk(onNodeWithTag("setup-attach-overlay", useUnmergedTree = true).fetchSemanticsNode())
+                    .joinToString("")
+                assertEquals("Attach KP / A2L / CSV\u2026", attachLabel)
+
                 onNodeWithTag("setup-attach-overlay").performScrollTo().performClick()
                 waitForIdle()
 
-                fun walk(n: SemanticsNode): List<String> =
-                    n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + n.children.flatMap(::walk)
                 val rowText = walk(onNodeWithTag("setup-definition-row-0", useUnmergedTree = true).fetchSemanticsNode())
                     .joinToString(" | ")
                 assertTrue(csv.name in rowText, rowText)
