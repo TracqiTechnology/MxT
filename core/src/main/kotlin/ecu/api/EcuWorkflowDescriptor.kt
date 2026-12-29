@@ -38,6 +38,7 @@ interface EcuWorkflowDescriptor {
         PRESSURE_SENSORS,
         VE_MODEL,
         ALPHA_N,
+        DISPLACEMENT,
         TORQUE_TIMING,
         SIGNAL_CHAIN,
         BOOST_REQUEST,
