@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.io.File
 
 /**
@@ -256,6 +257,7 @@ class ProfileCatalog(
         fun normalizeSettingsFromProfile(
             profile: ConfigurationProfile,
             existing: ConfigurationProfile? = null,
+            bringDefaultDualInjection: Boolean = false,
         ): ConfigurationProfile {
             val baseMe7 = existing?.logHeaders?.toMutableMap()
                 ?: Me7LogFileContract.Header.entries.associateTo(linkedMapOf()) { it.name to it.defaultHeader }
@@ -308,7 +310,9 @@ class ProfileCatalog(
                 tvubDeadTimeMs = if (existing != null && ol.tvubDeadTimeMs == defaults.openLoopFueling.tvubDeadTimeMs) existing.openLoopFueling.tvubDeadTimeMs else ol.tvubDeadTimeMs,
             )
             val di = profile.dualInjection
-            val mergedDual = if (existing != null && di == defaults.dualInjection) {
+            val keepExistingDual = existing != null &&
+                (!profile.bringsInjection || (!bringDefaultDualInjection && di == defaults.dualInjection))
+            val mergedDual = if (keepExistingDual) {
                 existing.dualInjection
             } else {
                 di.copy(
@@ -338,6 +342,7 @@ class ProfileCatalog(
                 // A car keeps these with its hardware.
                 displacementUnset = false,
                 cylindersUnset = false,
+                dualInjectionUnset = false,
             )
         }
 
@@ -398,7 +403,16 @@ class ProfileCatalog(
                 med17LogHeaders = med17Headers,
                 displacementUnset = car.setup.hardware.displacementUnset,
                 cylindersUnset = car.setup.hardware.cylindersUnset,
+                dualInjectionUnset = false,
             )
+        }
+
+        internal fun decodeProfileJson(text: String): ConfigurationProfile {
+            val element = json.parseToJsonElement(text)
+            val decoded = json.decodeFromJsonElement(ConfigurationProfile.serializer(), element)
+            val obj = element as? JsonObject
+            val unset = decoded.dualInjectionUnset || (obj != null && !obj.containsKey("dualInjection"))
+            return if (unset == decoded.dualInjectionUnset) decoded else decoded.copy(dualInjectionUnset = unset)
         }
 
         fun saveToFile(profile: ConfigurationProfile, file: File) {
@@ -406,7 +420,7 @@ class ProfileCatalog(
         }
 
         fun loadFromFile(file: File): ConfigurationProfile =
-            json.decodeFromString(ConfigurationProfile.serializer(), file.readText())
+            decodeProfileJson(file.readText())
 
         fun loadBundledProfiles(): List<ConfigurationProfile> {
             val index = ProfileCatalog::class.java.getResourceAsStream("/profiles/index.txt")
@@ -416,7 +430,7 @@ class ProfileCatalog(
                 .mapNotNull { fileName ->
                     ProfileCatalog::class.java.getResourceAsStream("/profiles/$fileName")?.let { stream ->
                         runCatching {
-                            json.decodeFromString(ConfigurationProfile.serializer(), stream.bufferedReader().readText())
+                            decodeProfileJson(stream.bufferedReader().readText())
                         }.getOrNull()
                     }
                 }
