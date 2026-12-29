@@ -124,7 +124,7 @@ fun calculateDynamicPid(
             }
             PidGainRole.DYNAMIC_I -> {
                 if (state.optimization?.suggestedKfldrq1 != null) {
-                    suggest(entry.symbol, floored(entry, state.optimization.suggestedKfldrq1!!), PidGainMethod.OPTIMIZER)
+                    suggest(entry.symbol, stored(entry, state.optimization.suggestedKfldrq1!!), PidGainMethod.OPTIMIZER)
                 } else {
                     methods[entry.symbol] = PidGainMethod.FILE_ONLY
                 }
