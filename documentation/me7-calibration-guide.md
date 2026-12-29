@@ -435,14 +435,17 @@ If MLHFM gets "bumpy" after several iterations — peaks and valleys that don't 
 
 ### Limits & MAP
 
-Open **Air Model → MAP Sensor** on an ME7 car with a draft to linearize `DSLGRAD` and `DSLOFS`
-from two datasheet voltage/pressure points (`Stock`, `2.5 bar`, `3.0 bar`, `4.0 bar`, or custom
-coordinates) and compare the proposed curve against the open file and the ECU's `5,120 hPa` limit
-before writing both scalars atomically.
+Open **Air Model → MAP Sensor** on an ME7 car. The page shows the sensor at three levels, and each can be typed over:
 
-Enter the sensor range under **Setup → On the car → MAP sensor range**. Entering 2500, 3000, 4000 or 5000 mbar saves the matching preset's datasheet points. For other ranges, enter the points on the MAP Sensor page. With no points saved, the page opens on the sensor it reads from the BIN. Use the write band to put the points into the draft.
+- the range in mbar. MxT knows the data sheet points of 2500, 3000, 4000 and 5000 mbar sensors
+- the two data sheet points, `V1`/`P1` and `V2`/`P2`
+- the constants the ECU keeps, `DSLGRAD` and `DSLOFS`
 
-<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 MAP Sensor on draft Rev. 1, comparing the open file curve against the proposed sensor and 5,120 hPa limit">
+A known range fills the points, and the points give the constants. A change higher up resets what is below it, and **Reset** takes typed constants back. For a range MxT does not know, type the two points. The chart compares the proposed sensor with the open file and the ECU's `5,120 hPa` limit. The write puts the constants that changed into the draft.
+
+The range is the car's, the same value as **Setup → On the car → MAP sensor range**. With nothing saved the page opens on the sensor it reads from the BIN.
+
+<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 MAP Sensor on draft Rev. 1 with a 3000 mbar range typed: its two points, DSLGRAD and DSLOFS, the chart against the file and the write band">
 
 #### Limit Maps
 
