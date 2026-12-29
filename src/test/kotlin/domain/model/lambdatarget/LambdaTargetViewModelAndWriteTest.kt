@@ -23,6 +23,7 @@ import domain.model.platform.CalibrationPlatform
 import domain.model.platform.PlatformPair
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
+import domain.session.CarFlowClosing
 import domain.session.CarFlowService
 import domain.session.StepStatus
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -131,14 +132,20 @@ class LambdaTargetViewModelAndWriteTest {
                 val rereadState = vm.uiState.await { !it.hasChangesToWrite && it.visibleTables.single().typedCells.isEmpty() }
                 assertEquals(108 * 0.0078125, rereadState.visibleTables.single().map.zAxis[14][5], 1e-4)
 
-                // Re-edit back to stock 1.0 -> write -> quiet probe reverts to NONE.
-                vm.commitCells(LambdaTargetKey.Me7Lamfa, listOf(MapCellCommit(14, 5, 1.0)))
+                // Type the stock value back. The XDF scales LAMFA with 0.007813*X, so stock 0x80 reads 1.000064.
+                vm.commitCells(LambdaTargetKey.Me7Lamfa, listOf(MapCellCommit(14, 5, 1.000064)))
                 vm.uiState.await { it.hasChangesToWrite }
                 vm.write(session.binWriter.resolveWriteTarget())
                 vm.uiState.await { it.writeOutcome == BinWriteOutcome.Success && !it.isWriting }
                 session.calibration.state.await { !it.isRereadPending }
-                val revertedFlow = flow.state.await { it.status(CalibrationStepId.LAMBDA_TARGET) == StepStatus.NONE }
+                assertArrayEquals(parentBytes, draft.binFile.readBytes(), "Stock value typed back must restore the whole BIN")
+
+                // A rescan starts from an empty flow that also says NONE, so only a settled one answers.
+                val revertedFlow = flow.state.await {
+                    it.settled && it.status(CalibrationStepId.LAMBDA_TARGET) != StepStatus.DONE
+                }
                 assertEquals(StepStatus.NONE, revertedFlow.status(CalibrationStepId.LAMBDA_TARGET))
+                assertNull(revertedFlow.closing, "A draft equal to its parent has nothing to finish")
 
                 // Writing KFLBTS (Tools > Limit Maps) must NEVER turn LAMBDA_TARGET to DONE.
                 val kflbts = Me7ProtectionMaps.resolve(session.calibration.state.value.tables, Me7MapSpec.KFLBTS)!!
@@ -147,8 +154,9 @@ class LambdaTargetViewModelAndWriteTest {
                     BinWriteOutcome.Success,
                     session.binWriter.writeToDraft(kflbts.first, modifiedKflbts),
                 )
-                session.calibration.state.await { !it.isRereadPending }
-                assertEquals(StepStatus.NONE, flow.state.value.status(CalibrationStepId.LAMBDA_TARGET))
+                // The draft can be finished again once the scan has seen the KFLBTS write.
+                val kflbtsFlow = flow.state.await { it.settled && it.closing is CarFlowClosing.Finish }
+                assertEquals(StepStatus.NONE, kflbtsFlow.status(CalibrationStepId.LAMBDA_TARGET))
             } finally {
                 scope.close()
             }
