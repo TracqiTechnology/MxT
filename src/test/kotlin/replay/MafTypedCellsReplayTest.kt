@@ -219,7 +219,7 @@ class MafTypedCellsReplayTest : ReplayTestBase() {
             val draft = checkNotNull(MafPublicCar.draft(car))
             assertNothingToWrite(page, page.readAgain(draft))
 
-            page.vm.resetMlhfm()
+            page.vm.resetEditedMlhfm()
 
             assertOffersOwnCurve(page, page.vm.uiState.value)
             page.awaitDot(StepStatus.READY)
@@ -233,6 +233,43 @@ class MafTypedCellsReplayTest : ReplayTestBase() {
             assertEquals(BinWriteOutcome.Success, page.write())
             assertNothingToWrite(page, page.readAgain(draft))
             assertEquals(150, draft.readBytes()[at(0 to 0)].toInt() and 0xFF, "the KFKHFM cell typed before stays")
+        }
+    }
+
+    @Test
+    fun `a wideband log that cannot be read takes a written fit off the page as it does off the dot`() = withLog { car, _ ->
+        MafPublicCar.Page(car).use { page ->
+            page.readPickedLogs()
+            page.fit(degree = 4, monotone = false)
+            assertEquals(BinWriteOutcome.Success, page.write())
+            assertNothingToWrite(page, page.readAgain(checkNotNull(MafPublicCar.draft(car))))
+
+            // Other picked logs than the fit was written from, though they bring no data.
+            val unreadable = File(car.root, "wideband.csv").apply { writeText("not a log") }
+            page.vm.onAfrLogsChanged("unreadable", listOf(unreadable))
+
+            assertOffersOwnCurve(page, page.await("the log is refused") { it.afrProblem != null && !it.calculating })
+
+            page.vm.onAfrLogsChanged("none", emptyList())
+            assertNothingToWrite(page, page.await("the log is taken out") { it.afrProblem == null && !it.calculating })
+        }
+    }
+
+    @Test
+    fun `another fit asked for after a write stays until it is written`() = withLog { car, _ ->
+        MafPublicCar.Page(car).use { page ->
+            page.readPickedLogs()
+            page.fit(degree = 4, monotone = false)
+            assertEquals(BinWriteOutcome.Success, page.write())
+            page.readAgain(checkNotNull(MafPublicCar.draft(car)))
+            page.vm.updatePolynomialDegreeText("3")
+            page.vm.fitPolynomial()
+            val asked = checkNotNull(page.vm.uiState.value.shownMlhfm)
+
+            // The page takes its inputs again without any of them having changed the curve.
+            page.vm.saveClosedLoopSettings(page.vm.uiState.value.closedSettings)
+
+            assertEquals(asked, page.await("the page is settled") { !it.calculating }.shownMlhfm)
         }
     }
 

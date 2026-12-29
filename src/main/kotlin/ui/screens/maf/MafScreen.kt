@@ -308,7 +308,7 @@ private fun MlhfmView(state: MafUiState, logs: ToolLogs?, vm: MafViewModel) {
         calculated = shown,
         onEdited = vm::editMlhfm,
         onMapPasted = vm::pasteMlhfm,
-        onReset = if (state.editedMlhfm != null || state.isFitted) vm::resetMlhfm else null,
+        onReset = if (state.editedMlhfm != null || state.isFitted) vm::resetEditedMlhfm else null,
     )
 
     FlowRow(
