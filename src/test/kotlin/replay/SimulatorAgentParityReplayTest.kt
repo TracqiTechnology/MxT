@@ -74,7 +74,7 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
                 workingBin = store.revisionBin(car.id, 1).absolutePath,
                 activeRevision = 1,
                 revisions = saved.revisions.map { it.copy(onTheCar = it.number == 0) },
-                // Heavier and longer geared than the S4's preset, which a side that leaves the saved settings out takes.
+                // Heavier and longer geared than the S4's preset, which a side that leaves the saved settings out would take.
                 setup = saved.setup.copy(
                     feedForward = true,
                     dynoProfile = VehicleDynoProfile.B5_S4
@@ -158,7 +158,11 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
         val page = page(car)
         assertEquals(3.1, page.plant.baseCalibration.displacementLiters, 1e-9)
 
-        assertSameFigures(page, agent(car))
+        val answer = agent(car)
+        assertSameFigures(page, answer)
+        // Nor can they agree on the preset: the same car with no settings saved fits another engine to its drive.
+        val preset = agent(car(dir, 3.1, savedDyno = false))
+        assertNotEquals(preset.figure("base", "peak_hp"), answer.figure("base", "peak_hp"))
     }
 
     /** Fitted to logs, the engine's power hardly depends on its displacement; with none it rests on it. */
@@ -171,8 +175,5 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
         assertSameFigures(page, answer)
         // The same car at the bundled profile's 2.7 L gives other figures, so the two cannot agree on the default.
         assertNotEquals(agent(car(dir, 2.7), logs = false).figure("base", "peak_hp"), answer.figure("base", "peak_hp"))
-        // Nor can they agree on the preset: the same car with no settings saved pulls in another time.
-        val preset = agent(car(dir, 3.1, savedDyno = false), logs = false)
-        assertNotEquals(preset.figure("base", "pull_time_sec"), answer.figure("base", "pull_time_sec"))
     }
 }
