@@ -204,7 +204,8 @@ data class LogTable(
     val id: String,
     val label: String,
     val revision: Int?,
-    val sourceFile: File,
+    /** Null for a table no file holds: a simulated pull. */
+    val sourceFile: File?,
     val kind: LogKind,
     val timeSec: DoubleArray,
     val channels: List<LogChannel>,

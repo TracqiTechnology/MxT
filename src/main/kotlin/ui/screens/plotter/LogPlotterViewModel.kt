@@ -62,6 +62,10 @@ data class LogPlotterUiState(
     val showIndividualPullsInSets: Boolean = false,
     val loadedTables: List<LogTable> = emptyList(),
     val tablesById: Map<String, LogTable> = emptyMap(),
+    /** The simulated pulls opened from Simulate, which no file holds; the selected ones are among [loadedTables]. */
+    val runTables: List<LogTable> = emptyList(),
+    /** The pulls of a run just opened are selected once, when they are first there. */
+    val selectRunPulls: Boolean = false,
     val isLoadingLogs: Boolean = false,
     val cohortTablesById: Map<String, List<LogTable>> = emptyMap(),
     val allCohortTables: List<LogTable> = emptyList(),
@@ -138,6 +142,7 @@ class LogPlotterViewModel(
     private var userEditedPullSelection: Boolean = false
     private var lastLogLoadKey: LogLoadKey? = null
     private var lastCohortLoadKey: CohortLoadKey? = null
+    private var boundRunId: String? = null
     private var logLoadSeq: Long = 0L
     @Volatile
     private var cohortLoadSeq: Long = 0L
@@ -156,10 +161,14 @@ class LogPlotterViewModel(
     }
 
     /** Bind or refresh the active [car] and optional [initialLogId] requested by navigation. */
-    fun bindCar(car: Car, initialLogId: String? = null) {
+    fun bindCar(car: Car, initialLogId: String? = null, run: PlotterRun? = null) {
         val jobs: JobsToStart? = synchronized(stateLock) {
-            if (boundCar == car && boundInitialLogId == initialLogId) {
+            val opened = run?.takeIf { it.carId == car.id }
+            if (boundCar == car && boundInitialLogId == initialLogId && boundRunId == opened?.runId) {
                 null
+            } else if (boundCar == car && boundInitialLogId == initialLogId) {
+                boundRunId = opened?.runId
+                applyAndRecomputeLocked(car = car) { prev -> withRun(prev, opened) }
             } else {
                 val carChanged = boundCar?.id != car.id
                 val initialChanged = boundInitialLogId != initialLogId
@@ -169,6 +178,8 @@ class LogPlotterViewModel(
                 val (logsByRev, allLogs, otherCars) = readRepositorySnapshot(car)
                 val availRevs = logsByRev.map { it.first }
                 val defaults = computeDefaultLogIds(car, initialLogId, logsByRev, allLogs)
+                val newRun = boundRunId != opened?.runId || carChanged
+                boundRunId = opened?.runId
 
                 if (carChanged) {
                     logLoadSeq++
@@ -215,7 +226,7 @@ class LogPlotterViewModel(
                             catalogById = emptyMap(),
                             zoomRange = null,
                             activePicker = null
-                        )
+                        ).let { withRun(it, opened) }
                     }
                 } else {
                     applyAndRecomputeLocked(car = car) { prev ->
@@ -228,7 +239,7 @@ class LogPlotterViewModel(
                                 defaults
                             else -> prev.selectedLogIds
                         }
-                        prev.copy(
+                        val next = prev.copy(
                             car = car,
                             otherCars = otherCars,
                             logsByRevision = logsByRev,
@@ -236,6 +247,7 @@ class LogPlotterViewModel(
                             allCarLogs = allLogs,
                             selectedLogIds = nextSelected
                         )
+                        if (newRun) withRun(next, opened) else next
                     }
                 }
             }
@@ -363,7 +375,7 @@ class LogPlotterViewModel(
 
     fun selectAllLogs() {
         mutateAndRecompute(onLocked = { userEditedPullSelection = false }) { prev ->
-            val allIds = prev.allCarLogs.map { it.id }.toSet() + prev.externalLogs.map { it.id }.toSet()
+            val allIds = prev.allCarLogs.map { it.id }.toSet() + prev.externalLogs.map { it.id }.toSet() + prev.runTables.map { it.id }
             prev.copy(selectedLogIds = allIds, zoomRange = null)
         }
     }
@@ -710,6 +722,10 @@ class LogPlotterViewModel(
     }
 
     override fun close() {
+        synchronized(stateLock) {
+            boundRunId = null
+            _uiState.update { withRun(it, null).copy(loadedTables = emptyList(), tablesById = emptyMap()) }
+        }
         logLoadJob?.cancel()
         cohortLoadJob?.cancel()
         viewModelScope.cancel()
@@ -721,6 +737,27 @@ class LogPlotterViewModel(
         val logJob: Job? = null,
         val cohortJob: Job? = null,
     )
+
+    /**
+     * [state] showing [run], or no run: both sides ticked, and with them the car's own logs of the revisions it was
+     * simulated on, so that a simulated and a real pull are in the same panes.
+     */
+    private fun withRun(state: LogPlotterUiState, run: PlotterRun?): LogPlotterUiState {
+        val real = state.selectedLogIds.filterNot { it.startsWith(PlotterRun.SIDE_PREFIX) }.toSet()
+        if (run == null) {
+            return state.copy(runTables = emptyList(), selectRunPulls = false, selectedLogIds = real, zoomRange = null)
+        }
+        val revisions = run.tables.mapNotNull { it.revision }.toSet()
+        val ofTheRun = state.logsByRevision.filter { it.first in revisions }.flatMap { it.second }.map { it.id }.toSet()
+        return state.copy(
+            runTables = run.tables,
+            selectRunPulls = true,
+            selectedLogIds = ofTheRun.ifEmpty { real } + run.tables.map { it.id },
+            plotMode = if (state.plotMode == PlotMode.AGGREGATE_SETS) PlotMode.WOT_PULLS else state.plotMode,
+            selectedPullIds = emptySet(),
+            zoomRange = null
+        )
+    }
 
     private fun startJobs(jobs: JobsToStart) {
         jobs.logJob?.start()
@@ -929,6 +966,11 @@ class LogPlotterViewModel(
         base: LogPlotterUiState,
         userEditedPulls: Boolean,
     ): LogPlotterUiState {
+        // The run's tables are put back on every pass, so a log load that lands later neither drops nor revives them.
+        val real = base.loadedTables.filterNot { it.id.startsWith(PlotterRun.SIDE_PREFIX) }
+        val loaded = real + base.runTables.filter { it.id in base.selectedLogIds }.map { PlotterRun.namedAs(it, real) }
+        @Suppress("NAME_SHADOWING")
+        val base = base.copy(loadedTables = loaded, tablesById = loaded.associateBy { it.id })
         val baseFilter = base.pullFilter.copy(gearFilter = null, goodPullsOnly = false)
         val allDetected = base.loadedTables.flatMap { table ->
             VirtualDynoCalculator.segmentAndAnalyzePulls(table, base.dynoProfile, baseFilter, base.etRanges)
@@ -948,7 +990,16 @@ class LogPlotterViewModel(
             if (best != null) setOf(best.pullId) else emptySet()
         } else keptPulls
 
-        val activePulls = filtered.filter { it.pullId in nextSelectedPulls }
+        // Both sides, and one real pull to hold them against, once the car's logs are read.
+        val runPulls = filtered.filter { it.logId.startsWith(PlotterRun.SIDE_PREFIX) }
+        val selectNow = base.selectRunPulls && !base.isLoadingLogs && runPulls.isNotEmpty()
+        val selectedPulls = if (!selectNow) nextSelectedPulls else {
+            val realPull = filtered.filterNot { it.logId.startsWith(PlotterRun.SIDE_PREFIX) }.sortedWith(
+                compareByDescending<PlotterWotPull> { it.quality == PullQuality.GOOD }.thenByDescending { it.rpmEnd - it.rpmStart }
+            ).firstOrNull()
+            runPulls.map { it.pullId }.toSet() + listOfNotNull(realPull?.pullId)
+        }
+        val activePulls = filtered.filter { it.pullId in selectedPulls }
 
         val cohortResults = base.cohorts.map { cohort ->
             val tables = base.cohortTablesById[cohort.id].orEmpty()
@@ -986,8 +1037,9 @@ class LogPlotterViewModel(
         return base.copy(
             allDetectedPulls = allDetected,
             filteredPulls = filtered,
-            selectedPullIds = nextSelectedPulls,
+            selectedPullIds = selectedPulls,
             activePulls = activePulls,
+            selectRunPulls = base.selectRunPulls && !selectNow,
             cohortResults = cohortResults,
             nonEmptyCohortResults = nonEmptyCohorts,
             cohortDeltas = cohortDeltas,

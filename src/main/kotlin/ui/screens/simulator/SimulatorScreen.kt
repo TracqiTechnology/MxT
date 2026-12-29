@@ -1,5 +1,7 @@
 package ui.screens.simulator
 
+import domain.model.logplotter.PlotterRun
+import ui.components.tq.TqOutlineButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,7 +60,7 @@ import kotlin.math.abs
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SimulatorScreen() {
+fun SimulatorScreen(onOpenPlotter: (PlotterRun) -> Unit = {}) {
     val c = projectColors()
     val tq = TqTheme.colors
 
@@ -111,7 +113,18 @@ fun SimulatorScreen() {
                 AccuracyBadge(sum, state.accuracy, tq)
             }
         }
-        if (comparison != null) ReplayErrorBadges(state.replay, comparison.defaultedFigures())
+        if (comparison != null) {
+            ReplayErrorBadges(state.replay, comparison.defaultedFigures())
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TqOutlineButton(
+                    "Open this run in the Plotter",
+                    onClick = { vm.plotterRun()?.let(onOpenPlotter) },
+                    modifier = Modifier.testTag("sim-open-plotter"),
+                    enabled = !state.isRunning,
+                    small = true
+                )
+            }
+        }
 
         // ── Calibration Logs Bar ─────────────────────────────────────────
         if (toolLogs != null) {

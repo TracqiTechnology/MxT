@@ -15,7 +15,11 @@ import domain.model.simulator.checks.ConditionChecksGateway
 import domain.model.simulator.plant.DraftPrediction
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.HeldOutAccuracy
+import domain.model.simulator.plant.PullSimulationResult
+import domain.model.logplotter.LogTable
 import domain.model.simulator.replay.ReplayReport
+import domain.model.logplotter.PlotterRun
+import java.util.UUID
 import domain.port.CalibrationState
 import domain.port.ProjectWorkspaceState
 import domain.port.SimulationBinChoice
@@ -553,6 +557,7 @@ class SimulatorViewModel(
                             } else {
                                 _uiState.value.ds1MapSwitchLabel
                             }
+                            completed = request to result
                             _uiState.update {
                                 it.copy(
                                     comparison = result,
@@ -597,6 +602,27 @@ class SimulatorViewModel(
                 }
             }
         }
+    }
+
+    /** What [SimulatorUiState.comparison] was run from, for the Plotter's labels. */
+    private var completed: Pair<SimulationRunRequest, BinComparisonResult>? = null
+
+    /** The pair on screen as the Plotter shows a run; null while there is none or the next is being worked out. */
+    fun plotterRun(): PlotterRun? {
+        val (request, result) = synchronized(stateLock) { completed?.takeIf { it.second === _uiState.value.comparison && !_uiState.value.isRunning } }
+            ?: return null
+        val ws = session.workspace.state.value
+        val carId = ws.openCarId ?: return null
+        fun side(id: String, choice: SimulationBinChoice?, side: String, pull: PullSimulationResult): LogTable {
+            val revision = choice?.id?.removePrefix("rev-")?.toIntOrNull()
+            val name = revision?.let(::revLabel) ?: choice?.label ?: "BIN"
+            return PlotterRun.table(id, "$name · simulated $side", revision, request.platform, pull, ws.logHeaders)
+        }
+        return PlotterRun(
+            carId, UUID.randomUUID().toString(),
+            base = side(PlotterRun.BASE_ID, request.baseChoice, "base", result.baseResult),
+            candidate = side(PlotterRun.CANDIDATE_ID, request.candidateChoice, "candidate", result.candidateResult)
+        )
     }
 
     /** Called under stateLock after the comparison is ready. Condition changes leave this job alone. */

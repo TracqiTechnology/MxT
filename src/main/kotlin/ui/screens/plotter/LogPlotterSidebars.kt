@@ -77,6 +77,7 @@ internal fun PlotterDataPanel(
     logsByRevision: List<Pair<Int, List<StoredLog>>>,
     revisionCreatedAt: Map<Int, String>,
     externalLogs: List<ExternalLogSource>,
+    runTables: List<LogTable>,
     selectedLogIds: Set<String>,
     loadedLogIds: Set<String>,
     isLoadingLogs: Boolean,
@@ -195,10 +196,12 @@ internal fun PlotterDataPanel(
                 logsByRevision = logsByRevision,
                 revisionCreatedAt = revisionCreatedAt,
                 externalLogs = externalLogs,
+                runTables = runTables,
                 selectedLogIds = selectedLogIds,
                 loadedLogIds = loadedLogIds,
                 isLoadingLogs = isLoadingLogs,
                 onLoadRevisionLogs = onLoadRevisionLogs,
+                onToggleLog = onToggleLog,
                 allDetectedPulls = allDetectedPulls,
                 filteredPulls = filteredPulls,
                 selectedPullIds = selectedPullIds,
@@ -245,6 +248,7 @@ internal fun PlotterDataPanel(
                 logsByRevision = logsByRevision,
                 revisionCreatedAt = revisionCreatedAt,
                 externalLogs = externalLogs,
+                runTables = runTables,
                 selectedLogIds = selectedLogIds,
                 onToggleLog = onToggleLog,
                 onSelectAllLogs = onSelectAllLogs,
@@ -270,10 +274,12 @@ private fun PullsPanelBody(
     logsByRevision: List<Pair<Int, List<StoredLog>>>,
     revisionCreatedAt: Map<Int, String>,
     externalLogs: List<ExternalLogSource>,
+    runTables: List<LogTable>,
     selectedLogIds: Set<String>,
     loadedLogIds: Set<String>,
     isLoadingLogs: Boolean,
     onLoadRevisionLogs: (Int) -> Unit,
+    onToggleLog: (String) -> Unit,
     allDetectedPulls: List<PlotterWotPull>,
     filteredPulls: List<PlotterWotPull>,
     selectedPullIds: Set<String>,
@@ -345,8 +351,8 @@ private fun PullsPanelBody(
     val dates = LocalLocalizedDates.current
     val recordedAtByLogId = remember(logsByRevision, dates) { recordedAtByLogId(logsByRevision, dates) }
 
-    val filteredByRev = remember(filteredPulls) { filteredPulls.groupBy { it.revision } }
-    val allByRev = remember(allDetectedPulls) { allDetectedPulls.groupBy { it.revision } }
+    val filteredByRev = remember(filteredPulls) { filteredPulls.filterNot { it.isSimulated }.groupBy { it.revision } }
+    val allByRev = remember(allDetectedPulls) { allDetectedPulls.filterNot { it.isSimulated }.groupBy { it.revision } }
     val activeOrdered = remember(filteredPulls, selectedPullIds) {
         filteredPulls.filter { it.pullId in selectedPullIds }
     }
@@ -357,6 +363,23 @@ private fun PullsPanelBody(
         modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        if (runTables.isNotEmpty()) {
+            RunRows(runTables, selectedLogIds, onToggleLog, tq)
+            filteredPulls.filter { it.isSimulated }.forEach { pull ->
+                val checked = pull.pullId in selectedPullIds
+                val activeIdx = activeOrdered.indexOfFirst { it.pullId == pull.pullId }
+                PullRowItem(
+                    pull = pull,
+                    checked = checked,
+                    checkboxAccent = if (checked && activeOrdered.size > 1 && activeIdx >= 0) entityPalette[activeIdx % entityPalette.size] else tq.violet,
+                    isImp = isImp,
+                    showCrank = showCrank,
+                    pwrUnit = pwrUnit,
+                    onToggle = { onTogglePull(pull.pullId) },
+                    tq = tq,
+                )
+            }
+        }
         if (logsByRevision.isEmpty() && externalLogs.isEmpty()) {
             Text(
                 text = noLogsText(hasRevisions = revisionCreatedAt.isNotEmpty()),
@@ -736,6 +759,7 @@ private fun FullLogPanelBody(
     logsByRevision: List<Pair<Int, List<StoredLog>>>,
     revisionCreatedAt: Map<Int, String>,
     externalLogs: List<ExternalLogSource>,
+    runTables: List<LogTable>,
     selectedLogIds: Set<String>,
     onToggleLog: (String) -> Unit,
     onSelectAllLogs: () -> Unit,
@@ -766,6 +790,7 @@ private fun FullLogPanelBody(
         modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        if (runTables.isNotEmpty()) RunRows(runTables, selectedLogIds, onToggleLog, tq)
         if (logsByRevision.isEmpty() && externalLogs.isEmpty()) {
             Text(
                 text = noLogsText(hasRevisions = revisionCreatedAt.isNotEmpty()),
@@ -892,6 +917,35 @@ private fun FullLogPanelBody(
         AmberLink("+ Add CSV…", "plotter-add-csv", onClick = onAddExternalCsv, tq = tq)
         Spacer(Modifier.weight(1f))
         MutedLink("‹ Hide", "plotter-panel-toggle", onClick = onToggleExpanded, tq = tq)
+    }
+}
+
+private val PlotterWotPull.isSimulated: Boolean get() = logId.startsWith(PlotterRun.SIDE_PREFIX)
+
+/** The simulated base and candidate of the run opened from Simulate, each ticked on its own. */
+@Composable
+private fun RunRows(runTables: List<LogTable>, selectedLogIds: Set<String>, onToggleLog: (String) -> Unit, tq: TqColors) {
+    Kicker("Simulated run", modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
+    runTables.forEach { table ->
+        val checked = table.id in selectedLogIds
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { onToggleLog(table.id) }
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+                .testTag("plotter-log-row-${table.id}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = { onToggleLog(table.id) },
+                colors = CheckboxDefaults.colors(checkedColor = tq.violet, checkmarkColor = tq.onAccent),
+                modifier = Modifier.size(16.dp),
+            )
+            Text(table.label, style = TqTheme.typography.bodySmall, color = if (checked) tq.text else tq.text2)
+        }
     }
 }
 
