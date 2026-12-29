@@ -6,6 +6,7 @@ import domain.model.simulator.coverage.SimulatedFigure
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EnginePlantCalibrator
+import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.LoggedWotPull
 import domain.model.simulator.plant.PlantBacktestValidator
 import domain.model.simulator.plant.RevisionPulls
@@ -23,6 +24,9 @@ class ReplayDefaultCoverageTest {
         kfpbrk = flat(1.0), kffwtbr = flat(1.0), fwftbrta = flat(1.0), kfldrq1 = flat(2.0)
     )
     private val car = TestTurbo()
+    private val timing = Map3d(
+        arrayOf(0.0, 250.0), arrayOf(1000.0, 7000.0), arrayOf(arrayOf(10.0, 10.0), arrayOf(10.0, 10.0))
+    )
 
     @Test
     fun `only defaults behind scores from the held-out BIN mark the ECU badge`() {
@@ -60,15 +64,82 @@ class ReplayDefaultCoverageTest {
         val earlier = RevisionPulls(1, listOf(30.0, 45.0, 60.0).map { car.pull(it) { row -> row.copy(camAngleDeg = 20.0) } })
         fun report(angle: Double): ReplayReport {
             val pull = car.pull(50.0) { row ->
-                row.copy(camAngleDeg = angle, wgdcPct = Double.NaN, observed = row.observed.copy(requestedLoadPct = 188.0))
+                row.copy(
+                    camAngleDeg = angle, wgdcPct = Double.NaN,
+                    observed = row.observed.copy(requestedLoadPct = 188.0, manifoldRequestMbar = 2200.0)
+                )
             }
             val scored = PlantBacktestValidator.heldOut(listOf(RevisionPulls(2, listOf(pull)), earlier), 1) { camLoad }
             return ReplayReport.of(scored, null)
         }
         val unlogged = report(Double.NaN)
-        assertEquals(setOf(EcuSignal.REQUESTED_LOAD.key), unlogged.ecu.keys)
-        assertEquals(setOf(EcuSignal.REQUESTED_LOAD), unlogged.ecuSignalsUsingDefaults)
+        assertEquals(setOf(EcuSignal.REQUESTED_LOAD.key, EcuSignal.MANIFOLD_REQUEST.key), unlogged.ecu.keys)
+        // The load ceiling is read without the cam angle; KFURL, and with it the manifold request, is not.
+        assertEquals(setOf(EcuSignal.MANIFOLD_REQUEST), unlogged.ecuSignalsUsingDefaults)
         assertEquals(emptySet(), report(20.0).ecuSignalsUsingDefaults)
+    }
+
+    /** The ECU report of one pull, predicted from [earlier] pulls with [bin]. */
+    private fun report(bin: EcuCalibrationSnapshot, row: (EngineLogSample) -> EngineLogSample): ReplayReport {
+        val earlier = RevisionPulls(1, listOf(30.0, 45.0, 60.0).map { car.pull(it) { s -> s.copy(targetLambda = 0.82) } })
+        val pull = car.pull(50.0) { row(it.copy(wgdcPct = Double.NaN)) }
+        return ReplayReport.of(PlantBacktestValidator.heldOut(listOf(RevisionPulls(2, listOf(pull)), earlier), 1) { bin }, null)
+    }
+
+    private val requests = setOf(EcuSignal.REQUESTED_LOAD, EcuSignal.MANIFOLD_REQUEST, EcuSignal.BOOST_REQUEST)
+
+    private fun requested(row: EngineLogSample) = row.copy(
+        observed = row.observed.copy(requestedLoadPct = 188.0, manifoldRequestMbar = 2200.0, boostRequestMbar = 2300.0)
+    )
+
+    @Test
+    fun `a default of the boost controller does not mark the requests, and one of the load ceiling marks all of them`() {
+        val complete = report(loadMaps, ::requested)
+        assertEquals(requests.map { it.key }.toSet(), complete.ecu.keys)
+        assertEquals(emptySet(), complete.ecuSignalsUsingDefaults)
+        assertEquals(requests, report(loadMaps.copy(kftarx = null), ::requested).ecuSignalsUsingDefaults)
+    }
+
+    @Test
+    fun `a missing dead time does not mark the lambda target`() {
+        val scored = report(loadMaps) { it.copy(targetLambda = 0.82) }
+        assertEquals(setOf(EcuSignal.LAMBDA_TARGET.key), scored.ecu.keys)
+        assertEquals(emptySet(), scored.ecuSignalsUsingDefaults)
+    }
+
+    @Test
+    fun `spark is marked only for a default the family's ignition path reads`() {
+        fun spark(row: EngineLogSample) = row.copy(timingDeg = 9.0, knockLogged = true)
+        fun marked(bin: EcuCalibrationSnapshot): Set<EcuSignal> {
+            val scored = report(bin, ::spark)
+            assertEquals(setOf(EcuSignal.SPARK.key), scored.ecu.keys)
+            return scored.ecuSignalsUsingDefaults
+        }
+        val me7 = loadMaps.copy(kfzw = timing, kfzwwlnm = timing, kfzwwlrl = timing, fzwwlrln = timing)
+
+        // KFZWOP never feeds the angle before knock, and ME7's replay does not read it.
+        assertEquals(emptySet(), marked(me7))
+        // ME7's angle has the warm-up maps in it.
+        assertEquals(setOf(EcuSignal.SPARK), marked(me7.copy(kfzwwlrl = null)))
+        // The shared and MED17 ignition paths are KFZW alone.
+        for (platform in listOf(EcuPlatform.MOTRONIC, EcuPlatform.MED9, EcuPlatform.MED17)) {
+            val kfzwOnly = loadMaps.copy(platform = platform, kfzw = timing)
+            assertEquals(emptySet(), marked(kfzwOnly), platform.name)
+        }
+    }
+
+    @Test
+    fun `KFURL does not mark a MED17 request worked out from the logged fupsrls`() {
+        val med17 = EcuCalibrationSnapshot(
+            label = "med17", platform = EcuPlatform.MED17, displacementLiters = 2.5, cylinders = 5, ldrxn = flat(190.0)
+        )
+        fun boostRequest(row: EngineLogSample) = row.copy(observed = row.observed.copy(boostRequestMbar = 2300.0))
+
+        val logged = report(med17) { boostRequest(it.copy(fupsrls = 0.09, pbrintsMbar = 100.0)) }
+        assertEquals(setOf(EcuSignal.BOOST_REQUEST.key), logged.ecu.keys)
+        assertEquals(emptySet(), logged.ecuSignalsUsingDefaults)
+        // Without it the request rests on KFURL and KFPRG, which this BIN does not have either.
+        assertEquals(setOf(EcuSignal.BOOST_REQUEST), report(med17, ::boostRequest).ecuSignalsUsingDefaults)
     }
 
     @Test

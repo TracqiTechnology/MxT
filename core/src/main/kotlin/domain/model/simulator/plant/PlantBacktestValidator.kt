@@ -3,9 +3,10 @@ package domain.model.simulator.plant
 import domain.model.logplotter.VehicleDynoProfile
 import domain.model.simulator.coverage.LoggedInputs
 import domain.model.simulator.coverage.SimulatedEcu
-import domain.model.simulator.coverage.SimulatedFigure
+import domain.model.simulator.coverage.SimulatorInput
 import domain.model.simulator.fuel.InjectionReplayError
 import domain.model.simulator.replay.EcuReplay
+import domain.model.simulator.replay.EcuSignal
 import domain.model.simulator.replay.EngineReplay
 import ecu.registry.EcuModules
 import java.util.stream.Stream
@@ -177,7 +178,7 @@ object PlantBacktestValidator {
         /** The ECU half alone and the engine half alone, by signal. */
         val ecuErrors: Map<String, Double> = emptyMap(),
         val engineErrors: Map<String, Double> = emptyMap(),
-        val ecuDefaultedFigures: Set<SimulatedFigure> = emptySet()
+        val ecuDefaultedInputs: Set<SimulatorInput> = emptySet()
     )
 
     /**
@@ -209,16 +210,18 @@ object PlantBacktestValidator {
                 val slot = candidate.ds1MapSwitchLabel
                 val ofThisSlot = slot == null || detectDs1MapSwitchLabel(listOf(pull.samples), slot) == slot
                 val samples = pull.samples
-                val ecuDefaultedFigures = if (ofThisSlot) {
+                val ecuDefaultedInputs = if (ofThisSlot) {
                     val inputs = LoggedInputs(
                         camAngle = samples.any { it.camAngleDeg.isFinite() },
                         camFactor = samples.any { it.camFactor.isFinite() },
                         knockFallback = samples.any { it.knockFallback == true },
                         exhaustTemperature = samples.any { it.egtC.isFinite() },
-                        fupsrls = samples.any { it.fupsrls.isFinite() && it.fupsrls > 0.01 },
+                        fupsrls = samples.any(::hasFupsrls),
                         pbrints = samples.any { it.pbrintsMbar.isFinite() }
                     )
-                    ecu.coverage(candidate, inputs).defaultedFigures()
+                    // Spark inputs outside this family's ignition path are not behind its spark.
+                    ecu.coverage(candidate, inputs).defaultedInputs() - (EcuSignal.SPARK.inputs - ecu.ignitionInputs) -
+                        ecu.bypassedInputs(candidate, samples.all(::hasFupsrls), inputs.fupsrls)
                 } else emptySet()
                 HeldOutPull(
                     runs[i].revision, pull, replay,
@@ -236,10 +239,12 @@ object PlantBacktestValidator {
                     else EcuReplay.errors(pull, EcuReplay.run(pull, candidate, base, targetBefore)),
                     engineErrors = if (!ofThisSlot) emptyMap()
                     else EngineReplay.errors(pull, EngineReplay.run(pull, plant, candidate, base)),
-                    ecuDefaultedFigures = ecuDefaultedFigures
+                    ecuDefaultedInputs = ecuDefaultedInputs
                 )
             }
         }.toList()
+
+    private fun hasFupsrls(sample: EngineLogSample): Boolean = sample.fupsrls.isFinite() && sample.fupsrls > 0.01
 
     fun accuracyOf(pulls: List<HeldOutPull>): HeldOutAccuracy? {
         val both = pulls.filter { it.boostError.isFinite() && it.unchangedBoostError.isFinite() }

@@ -52,6 +52,17 @@ interface SimulatedEcu {
     /** The ECU's ignition path at [request]. */
     fun ignition(request: IgnitionRequest): IgnitionAngles
 
+    /** What [ignition] reads for the angle before knock. */
+    val ignitionInputs: Set<SimulatorInput> get() = setOf(SimulatorInput.KFZW)
+
+    /**
+     * The inputs a replayed pull does not get to with this BIN and these logs, so a default of theirs is behind no score.
+     * [fupsrlsOnEveryRow] and [fupsrlsOnAnyRow]: how much of the pull has `fupsrls_w`.
+     */
+    fun bypassedInputs(
+        snapshot: EcuCalibrationSnapshot, fupsrlsOnEveryRow: Boolean, fupsrlsOnAnyRow: Boolean
+    ): Set<SimulatorInput> = emptySet()
+
     /** Each of [inputs] as read from the BIN, defaulted or not modelled. A logged signal is listed only when the logs lack it. */
     fun coverage(snapshot: EcuCalibrationSnapshot, logs: LoggedInputs): SimulatorCoverage =
         SimulatorCoverage(inputs().flatMap { entriesOf(it, snapshot, logs) })
@@ -60,7 +71,7 @@ interface SimulatedEcu {
         // With a port and a direct constant the fuel model weighs each on its own, so each is listed.
         if (input == SimulatorInput.KRKTE && snapshot.krktePfi != null && snapshot.krkteGdi != null) {
             return listOf(SimulatorInput.KRKTE_PFI, SimulatorInput.KRKTE_GDI).map { side ->
-                CoverageEntry(nameOf(side), snapshot.sources[side] ?: CoverageSource.FromBin(nameOf(side), null), side.figures)
+                CoverageEntry(nameOf(side), snapshot.sources[side] ?: CoverageSource.FromBin(nameOf(side), null), side.figures, side)
             }
         }
         return listOfNotNull(entryOf(input, snapshot, logs))
@@ -89,7 +100,7 @@ interface SimulatedEcu {
             }
             else -> if (input !in unread() && input.presentIn(snapshot)) read() else absent()
         }
-        return CoverageEntry(nameOf(input), source, input.figures)
+        return CoverageEntry(nameOf(input), source, input.figures, input)
     }
 
     private fun hasTwoAxes(map: domain.math.map.Map3d?): Boolean = map != null && map.xAxis.size > 1 && map.yAxis.size > 1

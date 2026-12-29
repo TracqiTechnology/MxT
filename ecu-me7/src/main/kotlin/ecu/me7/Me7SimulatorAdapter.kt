@@ -25,6 +25,11 @@ object Me7SimulatorAdapter : Me7StyleSimulatorAdapter(
 
     override fun unread(): Set<SimulatorInput> = emptySet()
 
+    override val ignitionInputs: Set<SimulatorInput> = setOf(
+        SimulatorInput.KFZW, SimulatorInput.KFZW2, SimulatorInput.KFZWWLNM, SimulatorInput.KFZWWLRL,
+        SimulatorInput.FZWWLRLN, SimulatorInput.CAM_FACTOR
+    )
+
     /**
      * ME7's path: KFZW, moved to KFZW2 by the cam factor on a two-position cam (%ZWGRU, me7-raw.txt:151343-151346), plus
      * the warm-up offset (%ZWWL, me7-raw.txt:151471-151557) of KFZWWLRL and the FZWWLRLN-weighted KFZWWLNM. KFZWOP and
