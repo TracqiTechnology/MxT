@@ -415,7 +415,7 @@ class TunerSession404eTest {
         editCell("kfzw-output-y_cell_0_19", "9000")
         assertKfzwNotice(BOTH)
 
-        val after = TunerSession404e.kfzwWritten(variant, expected, pre)
+        val after = TunerSession404e.kfzwWritten(variant, expected, pre, File(pair.xdfPath))
         val calculated = grid("kfzw-calculated", 20, 16)
         val onDisk = variant.zw.rows(after)
         for (r in 0 until 20) {
@@ -532,6 +532,7 @@ class TunerSession404eTest {
                             "$pair: no cell of a blank map is above the maximum"
                         )
                         // Its rescaled load axis is 0 / 0 too, which the writer refuses with that reason.
+                        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
                         onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
                         waitForIdle()
                         clickPageWrite()

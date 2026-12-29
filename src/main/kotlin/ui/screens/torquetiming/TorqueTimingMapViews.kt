@@ -184,14 +184,15 @@ private fun KfmiopPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMo
             )
         }
     } else {
+        val output = iop.writableKfmiop
         TorqueMapTable(
             name = "${state.kfmiopLabel} · % torque",
-            map = iop.writableKfmiop,
+            map = output ?: iop.normalizedKfmiop,
             original = iop.normalizedKfmiop,
             tag = "kfmiop",
             prefix = "kfmiop-output",
             edits = iop.kfmiopEdits,
-            onCommitted = { vm.kfmiop?.commitKfmiopCells(it) },
+            onCommitted = if (output == null) null else ({ vm.kfmiop?.commitKfmiopCells(it) }),
             onReset = if (iop.kfmiopEdits != null) ({ vm.kfmiop?.resetKfmiopCells() }) else null,
         )
     }

@@ -1476,9 +1476,10 @@ class TorqueTimingViewModel(
                 assembled.switchedKfzwWrite?.let { add(it.first.tableName to it.first.zAxis.address) }
             }
         }
+        val confirmationTables = cal.tables + withSwitchedZw.familyMaps.map { it.definition to it.map }
         val shownImpacts = withSwitchedZw.impacts.mapNotNull { impact ->
             val remaining = impact.affectedTables.filter { title ->
-                val matching = cal.tables.filter { (def, _) ->
+                val matching = confirmationTables.filter { (def, _) ->
                     def.tableName == title && (def.xAxis?.address == impact.address || def.yAxis?.address == impact.address)
                 }
                 if (matching.isEmpty()) namedInQuestion.none { it.first == title }
@@ -1486,7 +1487,7 @@ class TorqueTimingViewModel(
             }
             if (remaining.isEmpty()) null else impact.copy(affectedTables = remaining)
         }
-        val shownEntries = SharedAxisWritePlanner.listEntries(shownImpacts, cal.tables, written = namedInQuestion)
+        val shownEntries = SharedAxisWritePlanner.listEntries(shownImpacts, confirmationTables, written = namedInQuestion)
 
         val finalPlan = withSwitchedZw.copy(
             impacts = shownImpacts,

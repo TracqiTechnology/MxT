@@ -76,9 +76,9 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         // Encoded raw u16 (value / 0.023438, snap-or-truncate):
         private val NEW_AXIS_RAW = intArrayOf(416, 861, 1346, 2601, 3248, 3896, 5150, 6405, 7700, 8954, 10209)
 
-        // MapAxis displays the stored breakpoints, to two decimal places.
+        // MapAxis displays the requested breakpoints, to two decimal places.
         private val NEW_AXIS_DISPLAY =
-            NEW_AXIS_RAW.map { "%.2f".format(java.util.Locale.ROOT, it * LOAD_SCALE) }
+            arrayOf("9.75", "20.18", "31.57", "60.97", "76.15", "91.32", "120.73", "150.13", "180.48", "209.89", "239.29")
 
         // Hand-pinned resampled KFZWOP rows (engineering, after write quantization):
         // stock row 0 [25.5, 25.5, 19.5, 15.75, 14.25, 12.75, 9.75, 6.75, 5.25, 3.0, 2.25]

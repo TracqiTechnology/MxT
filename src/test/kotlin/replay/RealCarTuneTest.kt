@@ -1539,7 +1539,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 }
                 if (projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null && projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
                     tab("KFMIRL")
-                    awaitApp(CalibrationMapSlot.KFMIRL)
+                    awaitApp(table(CalibrationMapSlot.KFMIRL), finished) { projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second }
                 }
                 listOf(CalibrationMapSlot.KRKTE_PFI, CalibrationMapSlot.KRKTE).firstOrNull { projectFixture!!.findMap(it) != null }?.let { slot ->
                     tab("FUELING")

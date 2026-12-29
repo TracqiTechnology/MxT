@@ -9,6 +9,7 @@ import replay.TunerSession404e.listedSharers
 import replay.TunerSession404e.textUnder
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.roundToLong
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -48,9 +49,10 @@ internal fun ComposeUiTest.confirmTorqueWrite(
     val named = torque + timing
     val moved = named.flatMap { listOfNotNull(it.x, it.y) }
         .filter { it.address != null && it.values(before) != it.values(after) }.map { it.address }.toSet()
-    val resampled = raw.tables
-        .filter { t -> named.none { it.z.address == t.z.address } && listOfNotNull(t.x, t.y).any { it.address in moved } }
+    val onMovedAxes = raw.tables.filter { t -> listOfNotNull(t.x, t.y).any { it.address in moved } }
         .distinctBy { it.z.address }
+    val copies = unlistedCopies(raw, onMovedAxes.filter { it.isIgnitionAngle }, before)
+    val resampled = (onMovedAxes + copies).filter { t -> named.none { it.z.address == t.z.address } }
 
     assertEquals(resampled.map { it.name }.sorted(), listed, "the maps the question lists as resampled")
     assertTrue(
@@ -64,8 +66,8 @@ internal fun ComposeUiTest.confirmTorqueWrite(
         assertEquals(ceiling, load.values(after).flatten().last(), load.oneCount(after) * 1.01, "${map.name}: top load, KFMIOP's")
         assertKeepsValues(map, before, after, coveredOnly = true)
     }
-    val ignitionLoad = table(CalibrationMapSlot.KFZW)?.otherAxis(before)?.address
-    for (map in resampled) assertKeepsValues(map, before, after, coveredOnly = false, ignitionLoad = ignitionLoad)
+    val ignitionLoads = med17IgnitionLoadAddresses(raw)
+    for (map in resampled) assertKeepsValues(map, before, after, coveredOnly = false, ignitionLoads = ignitionLoads)
 
     val own = (named + resampled).flatMap { listOfNotNull(it.z.bytes, it.x?.bytes, it.y?.bytes) }
     val outside = SweepOracles.nonChecksumChangedOffsets(before, after).filter { o -> own.none { o in it } }
@@ -81,7 +83,7 @@ internal fun ComposeUiTest.confirmTorqueWrite(
  * [map] on its new breakpoints holds what it gave there before: a straight line between the old ones, its edge held past
  * them. With [coveredOnly], only where it had values before. A table without two breakpoint arrays says nothing.
  */
-private fun assertKeepsValues(map: RawXdf.Table, before: ByteArray, after: ByteArray, coveredOnly: Boolean, ignitionLoad: Int? = null) {
+private fun assertKeepsValues(map: RawXdf.Table, before: ByteArray, after: ByteArray, coveredOnly: Boolean, ignitionLoads: Set<Int> = emptySet()) {
     val x = map.x?.takeIf { it.address != null } ?: return
     val y = map.y?.takeIf { it.address != null } ?: return
     val old = map.z.values(before)
@@ -92,9 +94,9 @@ private fun assertKeepsValues(map: RawXdf.Table, before: ByteArray, after: ByteA
     val yNew = y.values(after).flatten()
     if (old.size != yOld.size || old[0].size != xOld.size) return
     if (xOld.zipWithNext().any { (a, b) -> b <= a } || yOld.zipWithNext().any { (a, b) -> b <= a }) return
-    val extendsLoadX = x.address == ignitionLoad
-    val extendsLoadY = y.address == ignitionLoad
-    val timing = Regex("grad\\s*kw|°\\s*(crk|kw)", RegexOption.IGNORE_CASE).containsMatchIn(map.z.units)
+    val extendsLoadX = x.address in ignitionLoads
+    val extendsLoadY = y.address in ignitionLoads
+    val timing = map.isIgnitionAngle
     fun place(axis: List<Double>, v: Double, extend: Boolean): Pair<Int, Double> {
         val held = if (extend) v.coerceAtLeast(axis.first()) else v.coerceIn(axis.first(), axis.last())
         val i = axis.indexOfLast { it <= held }.coerceIn(0, maxOf(axis.size - 2, 0))
@@ -130,4 +132,64 @@ private fun assertKeepsValues(map: RawXdf.Table, before: ByteArray, after: ByteA
             fail("${map.name}[$r][$c] is ${new[r][c]} on the new breakpoints; it gave $want there before")
         }
     }
+}
+
+internal fun med17IgnitionLoadAddresses(xdf: RawXdf): Set<Int> = xdf.tables.filter { table ->
+    table.isIgnitionAngle && (table.name.contains("(MAIN)", ignoreCase = true) || table.name == "KFZW")
+}.mapNotNull { it.x?.address }.toSet()
+
+/** The MED17 KFZW axis edits resample both XDF maps and independently identified copies in the BIN. */
+internal fun withKfzwFollowers(raw: RawXdf, primary: RawXdf.Table, before: ByteArray, after: ByteArray, requestedLoad: Double): ByteArray {
+    val load = requireNotNull(primary.x)
+    val speed = requireNotNull(primary.y)
+    val loadAddress = requireNotNull(load.address)
+    val rpmAddress = requireNotNull(speed.address)
+    val maps = raw.tables.filter { table ->
+        table.z.address != null && (table.x?.address == loadAddress || table.y?.address == rpmAddress)
+    }.distinctBy { it.z.address }
+    val followers = (maps + unlistedCopies(raw, maps.filter { it.isIgnitionAngle }, before))
+        .filter { it.z.address != primary.z.address }
+    for (map in followers) {
+        val x = map.x ?: continue
+        val y = map.y ?: continue
+        val loadMoves = x.address == loadAddress
+        val rpmMoves = y.address == rpmAddress
+        val base = map.z.values(before)
+        val fromX = x.values(before).flatten().toDoubleArray()
+        val fromY = y.values(before).flatten().toDoubleArray()
+        if (base.size != fromY.size || base.first().size != fromX.size) continue
+        val toX = x.values(after).flatten()
+        val toY = y.values(after).flatten()
+        val rebased = base.map { row ->
+            toX.mapIndexed { column, stored ->
+                if (!loadMoves || stored == fromX[column]) row[column] else {
+                    val asked = requestedLoad.takeIf { x.equation == load.equation } ?: stored
+                    val floor = if (map.isIgnitionAngle) minOf(-13.5, row.min()) else Double.NEGATIVE_INFINITY
+                    support.SharedAxisResampleOracle.interpolateRow(fromX, row.toDoubleArray(), asked, floor, holdEdges = false)
+                }
+            }
+        }
+        val zero = map.z.value(0.0)
+        val one = map.z.value(1.0) - zero
+        val size = map.z.bits / 8
+        val span = 1L shl map.z.bits
+        val range = if (map.z.signed) -(span / 2) until span / 2 else 0L until span
+        val start = requireNotNull(map.z.address)
+        val columns = base.first().size
+        for (row in base.indices) for (column in 0 until columns) {
+            val value = if (rpmMoves && toY[row] != fromY[row]) {
+                val cells = rebased.map { it[column] }.toDoubleArray()
+                support.SharedAxisResampleOracle.interpolateRow(fromY, cells, toY[row], Double.NEGATIVE_INFINITY, holdEdges = true)
+            } else rebased[row][column]
+            val counts = (value - zero) / one
+            val nearest = counts.roundToLong()
+            val word = (if (abs(counts - nearest) < 1e-6) nearest else counts.toLong()).coerceIn(range.first, range.last)
+            val index = if (map.z.byColumn) column * base.size + row else row * columns + column
+            repeat(size) { byte ->
+                val shift = 8 * if (map.z.lowFirst) byte else size - 1 - byte
+                after[start + index * size + byte] = (word shr shift).toByte()
+            }
+        }
+    }
+    return after
 }

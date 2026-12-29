@@ -699,10 +699,12 @@ class KfmiopViewModel(
         fun asStored(map: Map3d): Map3d? = kfmiopPair?.first?.let { asStored(KfmiopAxisConvention.denormalize(map, storedRpmOnX), it, storedRpmOnX) }
         // The file holds another KFMIOP than the one written here: a write of KFZW or another program changed it.
         if (normalizedChanged && writtenCalculatedMap?.let(::asStored) != normalizedKfmiop) clearWrittenTorqueMaps()
-        val previousIrl = _uiState.value.kfmirl.pair
-        val currentIrl = kfmirlPair?.let { (def, map) -> def to KfmiopAxisConvention.normalize(map, kfmirlStoredRpmOnX) }
-        if (previousIrl != currentIrl && (previousIrl?.first != currentIrl?.first || currentIrl?.second != writtenKfmirl)) {
-            writtenKfmirl = null
+        if (writtenKfmirl != null) {
+            val previousIrl = _uiState.value.kfmirl.pair
+            val currentIrl = kfmirlPair?.let { (def, map) -> def to KfmiopAxisConvention.normalize(map, kfmirlStoredRpmOnX) }
+            if (previousIrl != currentIrl && (previousIrl?.first != currentIrl?.first || currentIrl?.second != writtenKfmirl)) {
+                writtenKfmirl = null
+            }
         }
         lastNormalizedKfmiop = normalizedKfmiop
         lastIsScalar = isScalar
@@ -822,12 +824,16 @@ class KfmiopViewModel(
                     loadToPressureFn = loadToPressureFn
                 )
             } else null
-            val desiredMapText = if (mapSensorFromAirModel) (sensorTarget?.rangeMbar ?: sensorRange)?.toString()?.removeSuffix(".0").orEmpty() else analyzedBaseline?.maxMapSensorPressure
-                ?.let { KfmiopUiMapper.analyzedPressureText(it).takeIf { t -> t.isNotEmpty() } }
-                ?: state.desiredMaxMapPressure
+            val blankFileTargets = !isScalar && normalizedKfmiop != null && !state.userEditedTarget && analyzedBaseline == null
+            val desiredMapText = when {
+                mapSensorFromAirModel -> (sensorTarget?.rangeMbar ?: sensorRange)?.toString()?.removeSuffix(".0").orEmpty()
+                blankFileTargets -> ""
+                else -> analyzedBaseline?.maxMapSensorPressure
+                    ?.let { KfmiopUiMapper.analyzedPressureText(it).takeIf(String::isNotEmpty) } ?: state.desiredMaxMapPressure
+            }
             val desiredBoostText = analyzedBaseline?.maxBoostPressure
                 ?.let { KfmiopUiMapper.analyzedPressureText(it).takeIf { t -> t.isNotEmpty() } }
-                ?: state.desiredMaxBoostPressure
+                ?: state.desiredMaxBoostPressure.takeUnless { blankFileTargets }.orEmpty()
 
             val targetPressuresRefusal: String? = if (isScalar) null else {
                 val mapVal = desiredMapText.parseDecimalOrNull()
@@ -899,8 +905,16 @@ class KfmiopViewModel(
                 runCatching { AxisRescaler.rescaleMap(it, newXAxis = targetX, newYAxis = targetY) }.getOrNull()
             }
             val handoff = state.handoff?.takeUnless { pinChanged || isScalar || it.source != normalizedKfmiop }
-            val unrounded = writtenCalculatedMap ?: resampled?.rescaledMap ?: base
-            val storedBase = unrounded?.let { asStored(it) } ?: unrounded
+            val writtenLayout = writtenCalculatedMap?.let { written ->
+                normalizedKfmiop?.takeIf { it == asStored(written) } ?: written
+            }
+            val unrounded = writtenLayout ?: resampled?.rescaledMap ?: base
+            // The shared-axis planner uses the requested breakpoints when a sibling reads the same storage.
+            // Keep those for the write and snap the torque cells independently.
+            val storedBase = unrounded?.let { map ->
+                val cells = asStored(map)?.zAxis ?: map.zAxis
+                Map3d(map.xAxis, map.yAxis, cells)
+            }
             val iopEdits = state.kfmiopEdits
             val typedIop = storedBase?.let { KfmiopFromKfmirl.retainTyped(it, it.with(iopEdits), iopEdits) }
 

@@ -476,15 +476,17 @@ object TunerSession404e {
      * The BIN after the KFZW write, from the pre-write file: load[15] 475 / 0.0234375 = 20266.67,
      * between two counts, so 20266 = `2a 4f` (reads back 474.98); rpm[19] 9000 / 0.25 = 36000 =
      * `a0 8c`; z column 15 as derived per row; columns 0..14 and every other byte unchanged. Row 19
-     * (now 9000) keeps the values of the old 7000 row: rpm past the old end is held. Every map that
-     * shares the two axes keeps its bytes, since both new breakpoints lie past the old end.
+     * (now 9000) keeps the values of the old 7000 row. Maps on the ignition load axis follow their own
+     * slope to the new load and hold their RPM edge.
      */
-    fun kfzwWritten(variant: Variant, expected: Expected, pre: ByteArray): ByteArray {
+    fun kfzwWritten(variant: Variant, expected: Expected, pre: ByteArray, definition: File): ByteArray {
         val after = pre.copyOf()
         variant.zw.x.put(after, 15, 20266)
         variant.zw.y.put(after, 19, 36000)
         expected.zwColumn15.forEachIndexed { r, raw -> variant.zw.z.put(after, r * 16 + 15, raw) }
-        return after
+        val raw = RawXdf(definition)
+        val map = raw.tables.first { it.name == variant.zwTitle && it.z.address == variant.zw.z.bytes.first }
+        return withKfzwFollowers(raw, map, pre, after, requestedLoad = 475.0)
     }
 
     // ── KFLMIRL is the inverse of the KFLMIOP on disk ─────────────────────

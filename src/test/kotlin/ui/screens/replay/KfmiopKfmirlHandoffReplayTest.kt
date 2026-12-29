@@ -1,5 +1,7 @@
 package ui.screens.replay
 
+import domain.model.me7.withMapSensorRange
+
 import replay.pageBandText
 import replay.pageWriteButton
 import replay.pageWriteMatcher
@@ -173,7 +175,8 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.typeRaisedTargets() {
-        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4000")
+        if (platform == EcuPlatform.ME7) session.fixture.settings.updateHardware { it.withMapSensorRange(4000.0) }
+        else onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4000")
         onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3300")
         waitForIdle()
     }
@@ -331,9 +334,9 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         }
     }
 
-    // ── (b) load requests of the user's own, and KFMIRL written alone ──────
+    // ── (b) load requests of the user's own and their matching torque ──────
 
-    protected fun editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAloneFlow() {
+    protected fun editedLoadRequestIsWrittenWithItsTorqueRowFlow() {
         screenVisit {
             setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
             typeRaisedTargets()
@@ -345,7 +348,9 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
             editCell("kfmirl-calculated-cell-3-4", "111")
             writeKfmiopThroughScreen()
         }
-        val irl = RawXdf(xdfFixture).tables.first { it.name == kfmirlTitle }
+        val rawTables = RawXdf(xdfFixture).tables
+        val irl = rawTables.first { it.name == kfmirlTitle }
+        val iop = rawTables.first { it.name == kfmiopTitle }
         fun edited(): Double = tempBinFile.readBytes().let { bin ->
             irl.at(bin, irl.otherAxis(bin).values(bin).flatten()[4], irl.speedAxis(bin).values(bin).flatten()[3])
         }
@@ -357,15 +362,23 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
             setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
             view(kfmirlLabel)
             editCell("kfmirl-calculated-cell-3-4", "112")
-            onNodeWithText("Write $kfmirlLabel to Rev. 1").assertExists()
+            assertTrue(kfmirlLabel in pageBandText() && kfmiopLabel in pageBandText(), pageBandText())
             writeThroughScreen {
                 onNodeWithTag("shared-axis-affected-list").assertDoesNotExist()
                 confirmYes()
             }
         }
         assertEquals(112.0, edited(), 0.0235)
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(before, tempBinFile, listOf(kfmirlDef()))
-        session.awaitShownMatchesDisk(listOf(kfmirlDef()))
+        val monitor = rawTables.firstOrNull { it.name == "KFMI_UM" }
+        val original = before.readBytes()
+        val written = tempBinFile.readBytes()
+        monitor?.assertFollows(iop, original, written, "the typed load request", mustMove = false)
+        val allowed = listOfNotNull(irl.z.bytes, iop.z.bytes, monitor?.z?.bytes)
+        assertTrue(replay.SweepOracles.nonChecksumChangedOffsets(original, written).all { byte -> allowed.any { byte in it } })
+        val iopRowsBefore = iop.z.values(original)
+        val iopRowsAfter = iop.z.values(written)
+        assertEquals(listOf(3), iopRowsBefore.indices.filter { iopRowsBefore[it] != iopRowsAfter[it] }, "only the edited RPM row follows")
+        session.awaitShownMatchesDisk(listOf(kfmiopDef(), kfmirlDef()))
     }
 
     // ── (c) another BIN takes the load requests typed for this one away ────
@@ -425,7 +438,7 @@ class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     fun oneWritePutsBothMapsInTheFile() = oneWritePutsBothMapsInTheFileFlow()
 
     @Test
-    fun editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAlone() = editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAloneFlow()
+    fun editedLoadRequestIsWrittenWithItsTorqueRow() = editedLoadRequestIsWrittenWithItsTorqueRowFlow()
 
     @Test
     fun anotherBinDropsTheEditedLoadRequests() = anotherBinDropsTheEditedLoadRequestsFlow()
@@ -456,7 +469,7 @@ class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     fun oneWritePutsBothMapsInTheFile() = oneWritePutsBothMapsInTheFileFlow()
 
     @Test
-    fun editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAlone() = editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAloneFlow()
+    fun editedLoadRequestIsWrittenWithItsTorqueRow() = editedLoadRequestIsWrittenWithItsTorqueRowFlow()
 
     @Test
     fun anotherBinDropsTheEditedLoadRequests() = anotherBinDropsTheEditedLoadRequestsFlow()

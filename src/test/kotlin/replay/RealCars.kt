@@ -159,10 +159,10 @@ object RealCars {
     fun required(pair: BinPair, tune: Tune): List<String> {
         val boost = listOf("KFMIOP", "KFMIOP load axis", "KFMIRL", "KFZWOP", "KFZW", "KFLDRL", "KFLDIMX")
         // A staged tune can have its torque rows so high that KFMIOP cannot hold more; the Optimizer then says so instead.
-        // With LDRXN lowered the 551M's logs raise KFMIOP's 6520 rpm row alone. KFMIRL has rows at 6000 and 7000 rpm, and the
-        // last one, past KFMIOP's speeds, is the file's own: nothing in it changes, and Signal Chain must not write it.
+        // With LDRXN lowered, Signal Chain writes KFMIRL if a KFMIRL speed reads a raised KFMIOP row.
+        // The real-tune proof checks the inverse when written and checks the untouched rows when only KFMIOP moves.
         val torque = if (pair.label.substringBefore(", ") in notHeldByTorque) listOf("no row held back by torque")
-            else if (pair.platform == "ME7" && tune == Tune.LESS) listOf("KFMIOP (Optimizer)", "KFMIOP rows no KFMIRL speed reads")
+            else if (pair.platform == "ME7" && tune == Tune.LESS) listOf("KFMIOP (Optimizer)", "KFMIRL (Optimizer) | KFMIOP rows no KFMIRL speed reads")
             else listOf("KFMIOP (Optimizer) | KFMIOP rows at their ceiling", "KFMIRL (Optimizer) | KFMIOP rows at their ceiling")
         val optimizer = torque + listOf("KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", "KFLDRL (Optimizer)")
         val peaks = listOf("Simulated peak boost (mbar)", "Simulated peak load (%)", "Simulated power (hp)")

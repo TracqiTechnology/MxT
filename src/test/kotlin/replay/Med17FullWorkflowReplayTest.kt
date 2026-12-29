@@ -488,7 +488,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 confirm("Write anyway")
                 assertTrue(pageStatus().contains("Written successfully"))
                 val afterZw = r1.readBytes()
-                assertImage("Step 8 KFZW write", TunerSession404e.kfzwWritten(variant, expected404, beforeZw), afterZw)
+                assertImage("Step 8 KFZW write", TunerSession404e.kfzwWritten(variant, expected404, beforeZw, xdfSrc), afterZw)
                 awaitMapParsed {
                     val zw = projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.second
                     zw != null && abs(zw.xAxis[15] - 474.98) < 0.1 && abs(zw.yAxis[19] - 9000.0) < 0.5
@@ -795,7 +795,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             confirm("Write anyway")
             assertTrue(pageStatus().contains("Written successfully"))
             val afterZw = r1.readBytes()
-            assertImage("$pairLabel KFZW write", TunerSession404e.kfzwWritten(variant, expected, beforeZw), afterZw)
+            assertImage("$pairLabel KFZW write", TunerSession404e.kfzwWritten(variant, expected, beforeZw, PrivateTestData.file(pair.xdfPath)), afterZw)
 
             // 2. KFLMIOP 5200/5200 + RPM 9000
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")

@@ -10,11 +10,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import domain.port.CalibrationMapSlot
+import replay.RawXdf
 import replay.clickPageWrite
 import replay.pageStatus
 import replay.pageWriteLabel
+import replay.unlistedCopies
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
+import support.PrivateTestData
+import support.RealWiringTestBase
 import support.nodeText
 import support.textsContaining
 import java.nio.ByteBuffer
@@ -83,6 +87,13 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         val siblingZBytes = siblingDef.zAxis.rowCount * siblingDef.zAxis.columnCount * (siblingDef.zAxis.sizeBits / 8)
         val stockSiblingZ = readBinBytes(stockBinCopy, siblingDef.zAxis.address.toLong(), siblingZBytes)
         val preWriteHash = sha256(tempBinFile)
+        val definition = RawXdf(PrivateTestData.file(RealWiringTestBase.MED17_XDF))
+        val consumers = definition.tables.filter { it.x?.address?.toLong() == axisAddr }.distinctBy { it.z.address }
+        val otherMaps = (consumers + unlistedCopies(definition, consumers.filter { it.isIgnitionAngle }, stockBinCopy.readBytes()))
+            .filterNot { it.name == switch0 || it.name == switch1 }
+        val expectedList = otherMaps.groupBy { it.name }.flatMap { (name, maps) ->
+            if (maps.size == 1) listOf(name) else maps.map { "$name (z 0x${it.z.address!!.toString(16)})" }
+        }
 
         runReplayUiTest {
             setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
@@ -100,14 +111,8 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
             val count = Regex("by (\\d+) other").find(warning)?.groupValues?.get(1)?.toInt() ?: 0
             assertEquals(64, count, "66 consumers of 0x9D98D6 minus the 2 written; prompt said: $warning")
             val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }
-            // Changed for #136 (Admiral ruling: the dialog lists every map Confirm
-            // rewrites): 404E_normal.xdf has 68 "x rlzwgru_w(%)" views at 0x9D98D6,
-            // one per consumer map, under 66 titles ('Ignition closed charge flap/exh
-            // cam control' and its '/special valve lift' each name two maps). Minus the
-            // 2 written: 64 titles (the warning's count), 66 maps, so 66 lines, the two
-            // repeated titles listed once per map as "<title> (z 0x...)".
-            assertEquals(66, listed.size, "one line per affected map; got ${listed.size}")
-            assertTrue(sibling in listed, "prompt must list the Ethanol 0 switch map; got: ${listed.take(5)}")
+            assertEquals(expectedList.sorted(), listed.sorted(), "one line per physical map, including the unlisted copies")
+            assertTrue(listed.any { it.substringBefore(" (z 0x") == sibling }, "prompt must list the Ethanol 0 switch map")
             assertTrue(switch0 !in listed && switch1 !in listed, "maps already in the batch are not listed")
 
             onNodeWithText("No").performClick()

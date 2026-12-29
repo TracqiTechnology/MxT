@@ -152,15 +152,18 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         val moved = written.flatMap { listOfNotNull(it.x, it.y) }.filter { it.address != null && it.values(before) != it.values(after) }.map { it.address }.toSet()
         for (t in written.drop(1)) if (Regex("^KFZW(OP)?2?(?![A-Z0-9_])").containsMatchIn(t.name) && listOfNotNull(t.x, t.y).any { it.address in moved })
             follows(step, t, before, after, onlyCovered = true)
-        val sharing = xdf.tables.filter { t -> written.none { it.z.address == t.z.address } && listOf(t.x?.address, t.y?.address).any { it != null && it in moved } }.distinctBy { it.z.address }
-            .filter { t -> defines(t.name) }
+        val onMovedAxes = xdf.tables.filter { t -> defines(t.name) && listOfNotNull(t.x, t.y).any { it.address in moved } }
+            .distinctBy { it.z.address }
+        val copies = if (pair.platform == "MED17") unlistedCopies(xdf, onMovedAxes.filter { it.isIgnitionAngle }, before) else emptyList()
+        val sharing = (onMovedAxes + copies).filter { t -> written.none { it.z.address == t.z.address } }
+        val ignitionAxes = if (pair.platform == "MED17") med17IgnitionLoadAddresses(xdf) else emptySet()
         for (t in sharing) {
             // KFMDS is already calculated and named in the Torque & Timing question when torqueScale != null (#446).
             if (!(t.name == "KFMDS" && torqueScale != null)) {
                 assertTrue(listed.any { t.name in it }, "$pair ${tune.word}: $step: ${t.name} reads an axis of $map, but the write dialog lists only $listed")
             }
             val scale = if (t.name == "KFMDS") torqueScale ?: 1.0 else 1.0
-            if (!follows(step, t, before, after, scale = scale)) continue
+            if (!follows(step, t, before, after, scale = scale, ignitionAxes = ignitionAxes)) continue
             val old = t.z.values(before); val new = t.z.values(after)
             lines += Line(step, "${t.name} (${if (scale == 1.0) "same values" else "same Nm"} on the new axis)", old.flatten().average(), new.flatten().average(), new.indices.sumOf { r -> new[r].indices.count { new[r][it] != old[r][it] } })
         }
@@ -188,32 +191,45 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
     }
 
     /** [t] gives on its new breakpoints what it gave there before; with [onlyCovered], where it had values before. False for a table with no readable axes, which says nothing. */
-    private fun follows(step: String, t: RawXdf.Table, before: ByteArray, after: ByteArray, onlyCovered: Boolean = false, scale: Double = 1.0, tableLabel: String = t.name): Boolean {
+    private fun follows(
+        step: String, t: RawXdf.Table, before: ByteArray, after: ByteArray, onlyCovered: Boolean = false,
+        scale: Double = 1.0, tableLabel: String = t.name, ignitionAxes: Set<Int> = emptySet(),
+    ): Boolean {
         val x = t.x?.takeIf { it.address != null } ?: return false; val y = t.y?.takeIf { it.address != null } ?: return false
         val old = t.z.values(before); val new = t.z.values(after)
         val xOld = x.values(before).flatten(); val yOld = y.values(before).flatten()
         val xNew = x.values(after).flatten(); val yNew = y.values(after).flatten()
         if (old.size != yOld.size || old[0].size != xOld.size || (xOld + yOld).any { !it.isFinite() } || xOld.zipWithNext().any { (a, b) -> b <= a } || yOld.zipWithNext().any { (a, b) -> b <= a }) return false
+        val floor = (-13.5).takeIf { t.isIgnitionAngle }
+        val transposed = if (y.address in ignitionAxes) xOld.indices.map { c -> old.map { it[c] } } else null
+        fun at(load: Double, speed: Double): Double {
+            return if (transposed != null) {
+                between(transposed, yOld, xOld, speed, load, slopeX = true, floor = floor)
+            } else between(old, xOld, yOld, load, speed, slopeX = x.address in ignitionAxes, floor = floor)
+        }
         for (r in new.indices) for (c in new[r].indices) {
             if (onlyCovered && (xNew[c] !in xOld.first()..xOld.last() || yNew[r] !in yOld.first()..yOld.last())) continue
-            val want = between(old, xOld, yOld, xNew[c], yNew[r]) * scale
+            val want = at(xNew[c], yNew[r]) * scale
             // One count of the value, and what one count of either breakpoint changes.
             val dx = x.oneCount(after); val dy = y.oneCount(after)
-            val slack = listOf(dx to 0.0, -dx to 0.0, 0.0 to dy, 0.0 to -dy).maxOf { (a, b) -> abs(between(old, xOld, yOld, xNew[c] + a, yNew[r] + b) * scale - want) }
+            val slack = listOf(dx to 0.0, -dx to 0.0, 0.0 to dy, 0.0 to -dy).maxOf { (a, b) -> abs(at(xNew[c] + a, yNew[r] + b) * scale - want) }
             if (abs(want - new[r][c]) > t.z.oneCount(before) * 1.01 + slack + abs(1 - scale).coerceAtMost(1.0) * want * 0.002 + 1e-9)
                 fail("$pair ${tune.word}: $step: $tableLabel[$r][$c] is ${new[r][c]} on the new axis; the map gave ${want / scale} there before, x $scale")
         }
         return true
     }
 
-    private fun between(z: List<List<Double>>, xs: List<Double>, ys: List<Double>, x: Double, y: Double, slopeX: Boolean = false): Double {
+    private fun between(z: List<List<Double>>, xs: List<Double>, ys: List<Double>, x: Double, y: Double, slopeX: Boolean = false, floor: Double? = null): Double {
         fun place(axis: List<Double>, v: Double, slope: Boolean = false): Pair<Int, Double> {
             val held = if (slope) v.coerceAtLeast(axis.first()) else v.coerceIn(axis.first(), axis.last())
             val i = (axis.indexOfLast { it <= held }).coerceIn(0, maxOf(axis.size - 2, 0))
             return i to if (axis.size == 1) 0.0 else (held - axis[i]) / (axis[i + 1] - axis[i])
         }
         val (c, u) = place(xs, x, slopeX); val (r, v) = place(ys, y)
-        fun row(i: Int) = z[i][c] + (z[i][minOf(c + 1, xs.lastIndex)] - z[i][c]) * u
+        fun row(i: Int): Double {
+            val value = z[i][c] + (z[i][minOf(c + 1, xs.lastIndex)] - z[i][c]) * u
+            return if (floor != null && u > 1) maxOf(value, minOf(floor, z[i].min())) else value
+        }
         return row(r) + (row(minOf(r + 1, ys.lastIndex)) - row(r)) * v
     }
 
