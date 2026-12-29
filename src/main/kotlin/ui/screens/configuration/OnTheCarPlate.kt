@@ -20,9 +20,9 @@ import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
 import data.project.Car
 import data.project.CarHardware
-import data.project.MapSensorPoints
 import di.rememberCalibrationRepository
-import domain.model.me7.MapSensorWizard
+import domain.model.me7.shownMapSensorRange
+import domain.model.me7.withMapSensorRange
 import domain.model.presets.InjectorPresets
 import ecu.registry.EcuModules
 import ui.components.parseDecimalOrNull
@@ -33,7 +33,6 @@ import ui.components.tq.TqQuietLink
 import ui.components.tq.TqTableRowDivider
 import ui.screens.dualinjection.DualInjectionHelpers
 import ui.screens.fueling.MafHousingPicker
-import ui.screens.me7maps.points
 import ui.theme.TqTheme
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -135,29 +134,12 @@ internal fun OnTheCarPlate(
             }
             if (car.family == EcuPlatform.ME7) {
                 TqTableRowDivider()
-                NumberRow("MAP sensor range", car.id, displayedMapSensorRange(hardware), "setup-map-sensor", unit = "mbar abs") { range ->
-                    val preset = MapSensorWizard.PRESETS.firstOrNull { it.maxPressureBar * 1000.0 == range }
-                    onChange {
-                        it.copy(
-                            mapSensorRangeMbar = range,
-                            mapSensor = preset?.let { MapSensorPoints(it.v1, it.p1Hpa, it.v2, it.p2Hpa) },
-                        )
-                    }
+                NumberRow("MAP sensor range", car.id, shownMapSensorRange(hardware), "setup-map-sensor", unit = "mbar abs") { range ->
+                    onChange { it.withMapSensorRange(range) }
                 }
             }
         }
     }
-}
-
-private fun displayedMapSensorRange(hardware: CarHardware): Double? {
-    val points = hardware.mapSensor ?: return hardware.mapSensorRangeMbar
-    if (points == MapSensorWizard.MapSensorPill.STOCK.points()) {
-        return MapSensorWizard.PRESETS.first().maxPressureBar * 1000.0
-    }
-    val preset = MapSensorWizard.PRESETS.firstOrNull {
-        points == MapSensorPoints(it.v1, it.p1Hpa, it.v2, it.p2Hpa)
-    }
-    return preset?.let { it.maxPressureBar * 1000.0 } ?: kotlin.math.round(points.p2Hpa)
 }
 
 /** A pill picker whose first choice says nothing is said. A saved value outside [options] is listed too. */

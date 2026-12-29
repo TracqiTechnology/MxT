@@ -1,8 +1,11 @@
 package ui.components.tq
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import ui.components.ChartSeries
 import ui.components.LineChart
+import ui.theme.TqDarkColors
+import ui.theme.TqTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -33,5 +36,15 @@ class ChartThemeScopeTest {
 
         assertNotEquals(dark, light, "the light chart must differ, or this test cannot see a leak")
         assertEquals(dark, unthemedAfterLight, "an unthemed chart rendered after a light scene must still be dark")
+    }
+
+    @Test
+    fun `default chart keeps the existing baseline geometry without overlays`() {
+        val image = renderFrame(400, 240) {
+            LineChart(listOf(ChartSeries("Candidate", listOf(0.0 to 0.0, 100.0 to 0.0), TqTheme.colors.amber)))
+        }
+        // For the original 240 dp untitled plot: 8 dp top, 22 dp bottom, and the flat trace centered on Y.
+        assertEquals(TqDarkColors.amber.toArgb(), image.argb(215, 112))
+        assertEquals(TqDarkColors.plate2.toArgb(), image.argb(215, 118))
     }
 }

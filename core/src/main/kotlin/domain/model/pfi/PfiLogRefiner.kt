@@ -4,6 +4,12 @@ import data.contract.Med17LogFileContract.Header
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.krkte.KrkteCalculator
+import domain.model.med17.rows.BlendCurve
+import domain.model.med17.rows.BlendKind
+import domain.model.med17.rows.FuelWeights
+import domain.model.med17.rows.Med17LogRow
+import domain.model.med17.rows.Med17RowWeights
+import domain.model.med17.switches.Med17FuelBank
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -287,8 +293,12 @@ internal object PfiLogRefiner {
         portDeadTimeMs: Double = 0.0,
         diWindowCrankDeg: Double? = null,
         minThrottlePercent: Double = 80.0,
-        preserveSafeLoggedShare: Boolean = true,
-        targetMapSwitch: Int? = null
+        preserveSafeLoggedShare: Boolean = false,
+        targetMapSwitch: Int? = null,
+        targetFuelBank: Med17FuelBank? = null,
+        fuelBlendCurve: BlendCurve? = null,
+        gdiGasKrkate: Double? = null,
+        gdiEthKrkate: Double? = null
     ): LogDrivenPfiTuneResult {
         val baseline = PfiShareCalculator.reverseCalculate(
             targetDiOnTimeMs = targetDiOnTimeMs,
@@ -313,11 +323,16 @@ internal object PfiLogRefiner {
         val pfiCol = logData[Header.PFI_SPLIT_FACTOR_HEADER].orEmpty()
         val diCol = logData[Header.FUEL_INJECTOR_ON_TIME_HEADER].orEmpty()
         val wdkCol = logData[Header.THROTTLE_PLATE_ANGLE_HEADER]
-        val msCol = logData[Header.MAP_SWITCH_HEADER]
+        val logRows = Med17LogRow.rows(logData)
 
         val rowCount = minOf(rpmCol.size, loadCol.size, pfiCol.size, diCol.size)
+        fun rowMatchesSwitch(i: Int): Boolean {
+            if (targetMapSwitch == null) return true
+            val rowSw = logRows.getOrNull(i)?.let(Med17RowWeights::mapSwitch) ?: return true
+            return rowSw == targetMapSwitch
+        }
         val hasWot = wdkCol != null && (0 until minOf(rowCount, wdkCol.size)).any { i ->
-            rowMatchesMapSwitch(msCol, i, targetMapSwitch) &&
+            rowMatchesSwitch(i) &&
                 wdkCol[i].isFinite() && wdkCol[i] >= minThrottlePercent && !isFuelCutRow(logData, i)
         }
 
@@ -328,7 +343,7 @@ internal object PfiLogRefiner {
         var maxLoggedDi = 0.0
 
         for (i in 0 until rowCount) {
-            if (!rowMatchesMapSwitch(msCol, i, targetMapSwitch)) continue
+            if (!rowMatchesSwitch(i)) continue
             if (isFuelCutRow(logData, i)) continue
             if (hasWot) {
                 val wdk = wdkCol?.getOrNull(i)
@@ -337,17 +352,45 @@ internal object PfiLogRefiner {
             val rpm = rpmCol[i]
             val load = loadCol[i]
             val pfi = pfiCol[i]
-            val diMs = diCol[i]
-            if (!rpm.isFinite() || !load.isFinite() || !pfi.isFinite() || !diMs.isFinite()) continue
-            if (rpm <= 0.0 || load <= 0.0 || pfi !in 0.0..0.99 || diMs <= 0.05) continue
+            val rawDiMs = diCol[i]
+            if (!rpm.isFinite() || !load.isFinite() || !pfi.isFinite() || !rawDiMs.isFinite()) continue
+            if (rpm <= 0.0 || load <= 0.0 || pfi !in 0.0..0.99 || rawDiMs <= 0.05) continue
 
-            if (diMs > maxLoggedDi) maxLoggedDi = diMs
+            val row = logRows.getOrNull(i)
+            val fw = if (targetFuelBank != null && row != null) {
+                Med17RowWeights.fuelWeights(BlendKind.FUEL, row, fuelBlendCurve)
+            } else {
+                null
+            }
+            val fuelW = when (targetFuelBank) {
+                Med17FuelBank.GASOLINE -> fw?.gasoline ?: 1.0
+                Med17FuelBank.ETHANOL -> fw?.ethanol ?: 1.0
+                null -> 1.0
+            }
+            if (fuelW <= 0.0) continue
+
+            val fuelScale = if (
+                targetFuelBank != null &&
+                fw != null &&
+                fw.source != FuelWeights.Source.UNKNOWN &&
+                gdiGasKrkate != null && gdiGasKrkate > 0.0 &&
+                gdiEthKrkate != null && gdiEthKrkate > 0.0
+            ) {
+                val gdiTarget = if (targetFuelBank == Med17FuelBank.GASOLINE) gdiGasKrkate else gdiEthKrkate
+                val blendedGdi = fw.gasoline * gdiGasKrkate + fw.ethanol * gdiEthKrkate
+                if (blendedGdi > 0.0) gdiTarget / blendedGdi else 1.0
+            } else {
+                1.0
+            }
+            val diMs = rawDiMs * fuelScale
+
+            if (rawDiMs > maxLoggedDi) maxLoggedDi = rawDiMs
 
             val rWeights = interpolatedBinWeights(rpm, rpmBins)
             val lWeights = interpolatedBinWeights(load, loadBins)
             for ((rIdx, rW) in rWeights) {
                 for ((lIdx, lW) in lWeights) {
-                    val w = rW * lW
+                    val w = rW * lW * fuelW
                     diSums[rIdx][lIdx] += diMs * w
                     pfiSums[rIdx][lIdx] += pfi * w
                     weights[rIdx][lIdx] += w

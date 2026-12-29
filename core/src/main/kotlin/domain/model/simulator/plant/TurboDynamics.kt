@@ -3,8 +3,11 @@ package domain.model.simulator.plant
 import org.apache.commons.math3.linear.Array2DRowRealMatrix
 import org.apache.commons.math3.linear.ArrayRealVector
 import org.apache.commons.math3.linear.LUDecomposition
+import domain.model.intaketemp.IntakeTempCalibrator
+import domain.model.ldrpid.LdrpidTansCorrection
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -21,19 +24,53 @@ data class RevisionPulls(val revision: Int, val pulls: List<LoggedWotPull>)
  * speed and by the boost already there. That is why a pull in 2nd gear, which passes the same speeds in half the time,
  * makes far less boost at each of them than one in 3rd. From there on the wastegate pulls boost towards its spring
  * pressure plus what the duty adds. The slower of the two sets the pace.
+ *
+ * What the duty adds is the curve measured on the car ([wastegate]) where the logs have two duties at a speed; outside
+ * the logged duties, and at other speeds, a fitted straight line continues from the curve's end. The curve goes from
+ * 20 °C to the air of the moment by the square root law that brought the logs there, and only where logs taken in
+ * different air disagree with that law does it go by what they show.
  */
-class TurboDynamics internal constructor(private val theta: DoubleArray) {
+class TurboDynamics internal constructor(
+    private val theta: DoubleArray,
+    /** The measured rows of duty and boost, by rising engine speed; empty where the line over duty is all there is. */
+    val wastegate: List<WastegateRow> = emptyList(),
+    /** The duty the wastegate stays at whatever is commanded; null where the ECU moves it. */
+    private val heldDutyPct: Double? = null,
+    private val observedByKnot: List<LoggedTurboRange?> = emptyList()
+) {
+
+    internal data class LoggedTurboRange(val dutyPct: ClosedFloatingPointRange<Double>, val maxBoostMbar: Double)
+
+    /** The speeds, commanded duties and measured boost from which the turbo learned. */
+    fun wasLoggedAt(rpm: Double, dutyPct: Double, requestedBoostMbar: Double): Boolean {
+        val knot = gridIndexOf(KNOTS, rpm) ?: return false
+        val observed = observedByKnot.getOrNull(knot) ?: return false
+        return (heldDutyPct ?: dutyPct) in observed.dutyPct && requestedBoostMbar <= observed.maxBoostMbar
+    }
 
     /** Boost (mbar over ambient) the wastegate holds at [wgdcPct]. */
-    fun gateBoostMbar(rpm: Double, wgdcPct: Double, iatC: Double = REFERENCE_IAT_C): Double =
-        (at(SPRING, rpm) + at(GAIN, rpm) * (wgdcPct / 100.0).coerceIn(0.0, 1.0)) * 1000.0 * exp(theta[GATE_IAT] * warmth(iatC))
+    fun gateBoostMbar(rpm: Double, wgdcPct: Double, iatC: Double = REFERENCE_IAT_C): Double {
+        val r = rpm.coerceIn(KNOTS.first(), KNOTS.last())
+        val knot = knotBelow(r)
+        val share = (r - KNOTS[knot]) / (KNOTS[knot + 1] - KNOTS[knot])
+        val duty = ((heldDutyPct ?: wgdcPct) / 100.0).coerceIn(0.0, 1.0)
+        return Gate.of(wastegate, rpm, knot, share, duty, iatC).boostMbar(theta, duty, warmth(iatC))
+    }
+
+    /** The same turbo with the line over duty alone, as where the logs measured no curve. */
+    fun withoutCurve(): TurboDynamics = TurboDynamics(theta, heldDutyPct = heldDutyPct, observedByKnot = observedByKnot)
 
     /** How fast boost climbs (mbar/s) at [absMbar] with the wastegate shut. */
     fun spoolMbarPerSec(rpm: Double, absMbar: Double, iatC: Double = REFERENCE_IAT_C): Double =
         exp(at(SPOOL, rpm) + theta[SPOOL_IAT] * warmth(iatC)) * (max(absMbar, 300.0) / SPOOL_AT_MBAR).pow(theta[SPOOL_PRESSURE])
 
-    /** How much boost (mbar) one % of duty adds. */
-    fun gainMbarPerPct(rpm: Double, iatC: Double = REFERENCE_IAT_C): Double = at(GAIN, rpm) * 10.0 * exp(theta[GATE_IAT] * warmth(iatC))
+    /** How much boost (mbar) one % of duty adds: over the duties the logs ran at this speed, or of the line. */
+    fun gainMbarPerPct(rpm: Double, iatC: Double = REFERENCE_IAT_C): Double {
+        val near = wastegate.filter { abs(it.rpm - rpm) < WastegateCurve.RPM_STEP }
+        val from = near.minOfOrNull { it.lowestDutyPct } ?: 0.0
+        val to = near.maxOfOrNull { it.highestDutyPct } ?: 100.0
+        return (gateBoostMbar(rpm, to, iatC) - gateBoostMbar(rpm, from, iatC)) / (to - from)
+    }
 
     /**
      * The boost [dtSec] after [boostMbar]. [flowShare] is the part of the air an open throttle would let through: the exhaust
@@ -51,12 +88,7 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
     }
 
     /** The turbo when nothing the ECU commands moves the wastegate: held where it is at [wgdcPct]. */
-    internal fun fixedAt(wgdcPct: Double): TurboDynamics = TurboDynamics(theta.copyOf().also {
-        for (k in 0 until KNOTS.size) {
-            it[SPRING + k] += it[GAIN + k] * wgdcPct / 100.0
-            it[GAIN + k] = 0.0
-        }
-    })
+    internal fun fixedAt(wgdcPct: Double): TurboDynamics = TurboDynamics(theta, wastegate, wgdcPct, observedByKnot)
 
     private fun at(first: Int, rpm: Double): Double {
         val r = rpm.coerceIn(KNOTS.first(), KNOTS.last())
@@ -65,9 +97,58 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
         return theta[first + j] * (1 - f) + theta[first + j + 1] * f
     }
 
+    /**
+     * The wastegate at one engine speed, duty and temperature, but for the part the line's parameters decide: what the
+     * measured rows either side of the speed say, or the line alone.
+     */
+    private class Gate(private val sides: Array<Side>) {
+
+        /**
+         * [weight] of the gate's boost. With [measured] (mbar) the line only adds what lies between [from], the logged duty
+         * nearest the one asked for, and that duty.
+         */
+        class Side(val weight: Double, val knot: Int, val share: Double, val measured: Double, val from: Double, val air: Double = 0.0)
+
+        fun boostMbar(t: DoubleArray, duty: Double, warm: Double): Double {
+            val heat = 1000.0 * exp(t[GATE_IAT] * warm)
+            var sum = 0.0
+            for (side in sides) {
+                val j = side.knot
+                val f = side.share
+                val gain = t[GAIN + j] * (1 - f) + t[GAIN + j + 1] * f
+                sum += side.weight * if (side.measured.isNaN()) {
+                    (t[SPRING + j] * (1 - f) + t[SPRING + j + 1] * f + gain * duty) * heat
+                } else {
+                    (side.measured * exp(t[CURVE_IAT] * side.air) + gain * (duty - side.from) * heat).coerceAtLeast(0.0)
+                }
+            }
+            return sum
+        }
+
+        companion object {
+            fun of(curve: List<WastegateRow>, rpm: Double, knot: Int, share: Double, duty: Double, iatC: Double): Gate {
+                val line = Side(1.0, knot, share, Double.NaN, 0.0)
+                if (curve.isEmpty()) return Gate(arrayOf(line))
+                val step = WastegateCurve.RPM_STEP
+                val below = floor(rpm / step) * step
+                val above = (rpm - below) / step
+                fun side(at: Double, weight: Double): Side {
+                    val row = curve.firstOrNull { it.rpm == at } ?: return Side(weight, knot, share, Double.NaN, 0.0)
+                    val from = (duty * 100.0).coerceIn(row.lowestDutyPct, row.highestDutyPct)
+                    val r = at.coerceIn(KNOTS.first(), KNOTS.last())
+                    val j = knotBelow(r)
+                    val measured = row.at(from) * IntakeTempCalibrator.turboResponse(iatC, LdrpidTansCorrection.REFERENCE_C)
+                    return Side(weight, j, (r - KNOTS[j]) / (KNOTS[j + 1] - KNOTS[j]), measured, from / 100.0, (iatC - row.iatC) / 10.0)
+                }
+                // Between a measured speed and one without a row the curve goes over into the line.
+                return Gate(arrayOf(side(below, 1.0 - above), side(below + step, above)))
+            }
+        }
+    }
+
     /** One pull as the fit needs it. Rows without duty or pressure are left out. */
-    private class Trace(pull: LoggedWotPull, val weight: Double) {
-        private val rows = pull.samples.filter {
+    private class Trace(pull: LoggedWotPull, val weight: Double, curve: List<WastegateRow> = emptyList()) {
+        val rows = pull.samples.filter {
             it.rpm.isFinite() && it.wgdcPct.isFinite() && it.actualMapMbar.isFinite() && it.baroMbar.isFinite() && it.timeSec.isFinite()
         }
         val size = rows.size
@@ -87,6 +168,10 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
             }
         }
 
+        private val gates = Array(size) {
+            Gate.of(curve, rows[it].rpm, knot[it], share[it], duty[it], rows[it].iatC.takeIf(Double::isFinite) ?: REFERENCE_IAT_C)
+        }
+
         /** Boost over the pull from its first row on, by the model alone. */
         fun run(t: DoubleArray, out: DoubleArray) {
             val tau = exp(t[GATE_TAU])
@@ -98,8 +183,7 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
                 val f = share[q]
                 val spool = exp(t[SPOOL + j] * (1 - f) + t[SPOOL + j + 1] * f + t[SPOOL_IAT] * warm[q]) *
                     (max(baro[q] + b, 300.0) / SPOOL_AT_MBAR).pow(t[SPOOL_PRESSURE])
-                val gate = ((t[SPRING + j] * (1 - f) + t[SPRING + j + 1] * f) + (t[GAIN + j] * (1 - f) + t[GAIN + j + 1] * f) * duty[q]) *
-                    1000.0 * exp(t[GATE_IAT] * warm[q])
+                val gate = gates[q].boostMbar(t, duty[q], warm[q])
                 b = (b + slower(spool, (gate - b) / tau) * dt[i]).coerceIn(MIN_BOOST, MAX_BOOST)
                 out[i] = b
             }
@@ -121,7 +205,8 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
         private const val MAX_STEP_SEC = 0.05
 
         // theta: ln of the spool rate per knot, its exponent over pressure, spring and duty gain per knot (bar), ln of the
-        // wastegate's time constant, and what 10 °C of intake temperature do to the wastegate's pressure and to the spool rate.
+        // wastegate's time constant, what 10 °C of intake temperature do to the wastegate's pressure and to the spool rate,
+        // and what they do to the measured curve beyond the square root law.
         private const val SPOOL = 0
         private const val SPOOL_PRESSURE = 7
         private const val SPRING = 8
@@ -129,7 +214,8 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
         private const val GATE_TAU = 22
         private const val GATE_IAT = 23
         private const val SPOOL_IAT = 24
-        private const val SIZE = 25
+        private const val CURVE_IAT = 25
+        private const val SIZE = 26
 
         /** A K04-sized turbo on a tuned car, which the fit starts from. */
         private val PRIOR = DoubleArray(SIZE).also {
@@ -144,7 +230,9 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
             it[SPOOL_IAT] = -0.03
         }
 
-        private fun spread(spool: Double, pressure: Double, spring: Double, gain: Double, tau: Double, gateIat: Double, spoolIat: Double) =
+        private fun spread(
+            spool: Double, pressure: Double, spring: Double, gain: Double, tau: Double, gateIat: Double, spoolIat: Double, curveIat: Double
+        ) =
             DoubleArray(SIZE) {
                 when {
                     it < SPOOL_PRESSURE -> spool
@@ -153,14 +241,18 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
                     it < GATE_TAU -> gain
                     it == GATE_TAU -> tau
                     it == GATE_IAT -> gateIat
-                    else -> spoolIat
+                    it == SPOOL_IAT -> spoolIat
+                    else -> curveIat
                 }
             }
 
-        private val ANY_TURBO = spread(0.6, 0.6, 0.4, 0.7, 0.5, 0.03, 0.05)
+        /** What the line over duty says the wastegate holds. */
+        private val LINE = (SPRING until GATE_TAU).toList() + GATE_IAT
+
+        private val ANY_TURBO = spread(0.6, 0.6, 0.4, 0.7, 0.5, 0.03, 0.05, 0.05)
 
         /** What may change from one revision to the next: hardware moves spool and spring, hardly what duty does. */
-        private val SAME_TURBO = spread(0.3, 0.05, 0.4, 0.1, 0.1, 0.005, 0.01)
+        private val SAME_TURBO = spread(0.3, 0.05, 0.4, 0.1, 0.1, 0.005, 0.01, 0.005)
 
         /** A pull with fewer rows of duty and pressure shows nothing of the turbo. */
         private const val MIN_ROWS = 10
@@ -191,14 +283,30 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
          * duties, gears and temperatures to tell what each of them does.
          */
         fun fit(base: List<LoggedWotPull>, history: List<RevisionPulls> = emptyList()): TurboDynamics? {
-            fun traces(pulls: List<LoggedWotPull>, weight: Double) = pulls.map { Trace(it, weight) }.filter { it.size >= MIN_ROWS }
+            fun traces(pulls: List<LoggedWotPull>, weight: Double, curve: List<WastegateRow> = emptyList()) =
+                pulls.map { Trace(it, weight, curve) }.filter { it.size >= MIN_ROWS }
             val own = traces(base, 1.0)
             val earlier = taughtBy(base, history)
                 .flatMapIndexed { age, r -> traces(r.pulls, 0.5.pow((age + 1) / HALF_LIFE_REVISIONS)) }
             val all = (own + earlier).take(MAX_PULLS)
             if (all.isEmpty()) return null
             val shared = solve(all, PRIOR, ANY_TURBO, HISTORY_PRIOR_WEIGHT, 12)
-            return TurboDynamics(if (own.isEmpty() || earlier.isEmpty()) shared else solve(own, shared, SAME_TURBO, BASE_PRIOR_WEIGHT, 8))
+            val line = if (own.isEmpty() || earlier.isEmpty()) shared else solve(own, shared, SAME_TURBO, BASE_PRIOR_WEIGHT, 8)
+            // Only from this revision's logs: an earlier one may have run other hardware.
+            val curve = WastegateCurve.measure(base)
+            val logged = all.flatMap { it.rows }.groupBy { gridIndexOf(KNOTS, it.rpm) }
+            val ranges = KNOTS.indices.map { knot ->
+                logged[knot]?.let { rows ->
+                    LoggedTurboRange(rows.minOf { it.wgdcPct }..rows.maxOf { it.wgdcPct }, rows.maxOf { it.relativeBoostMbar })
+                }
+            }
+            if (curve.isEmpty()) return TurboDynamics(line, observedByKnot = ranges)
+            // Spool and lag again, against the wastegate the run will use. What the curve covers says nothing about the
+            // line, which therefore stays where the line alone fitted it and goes on from the curve's ends.
+            return TurboDynamics(
+                solve(traces(base, 1.0, curve), line, ANY_TURBO, BASE_PRIOR_WEIGHT, 8, held = LINE),
+                curve, observedByKnot = ranges
+            )
         }
 
         private fun warmth(iatC: Double) = (iatC - REFERENCE_IAT_C) / 10.0
@@ -218,7 +326,11 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
         private val SMOOTH_STARTS = intArrayOf(SPOOL, SPRING, GAIN)
 
         /** Levenberg–Marquardt on the boost of whole pulls, held to [prior] within [spread] where the logs say nothing. */
-        private fun solve(traces: List<Trace>, prior: DoubleArray, spread: DoubleArray, priorWeight: Double, iterations: Int): DoubleArray {
+        private fun solve(
+            traces: List<Trace>, prior: DoubleArray, spread: DoubleArray, priorWeight: Double, iterations: Int,
+            /** Parameters that stay at [prior]. */
+            held: List<Int> = emptyList()
+        ): DoubleArray {
             val total = traces.sumOf { it.weight * it.size }
             val unit = 1.0 / (total * SCALE_MBAR * SCALE_MBAR)
             val runs = traces.map { DoubleArray(it.size) }
@@ -232,10 +344,10 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
                         sum += trace.weight * if (e < OUTLIER_MBAR) e * e else 2 * OUTLIER_MBAR * e - OUTLIER_MBAR * OUTLIER_MBAR
                     }
                 }
-                var held = 0.0
-                for (k in t.indices) held += priorWeight * ((t[k] - prior[k]) / spread[k]).pow(2)
-                for (s in SMOOTH_STARTS) for (k in s until s + KNOTS.size - 2) held += SMOOTHNESS * ((t[k] - 2 * t[k + 1] + t[k + 2]) / spread[s]).pow(2)
-                return sum * unit + held
+                var penalty = 0.0
+                for (k in t.indices) penalty += priorWeight * ((t[k] - prior[k]) / spread[k]).pow(2)
+                for (s in SMOOTH_STARTS) for (k in s until s + KNOTS.size - 2) penalty += SMOOTHNESS * ((t[k] - 2 * t[k + 1] + t[k + 2]) / spread[s]).pow(2)
+                return sum * unit + penalty
             }
 
             var theta = prior.copyOf()
@@ -273,6 +385,15 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
                         g[k + r] += w * CURVE[r] * bend
                         for (c in 0..2) a[k + r][k + c] += w * CURVE[r] * CURVE[c]
                     }
+                }
+
+                for (k in held) {
+                    for (c in 0 until SIZE) {
+                        a[k][c] = 0.0
+                        a[c][k] = 0.0
+                    }
+                    a[k][k] = 1.0
+                    g[k] = 0.0
                 }
 
                 var next: DoubleArray? = null

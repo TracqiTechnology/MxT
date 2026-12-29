@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import data.model.EcuPlatform
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
@@ -97,14 +98,14 @@ class LogDetailReplayTest : ReplayTestBase() {
             // Used by: the tools that read all of R0's logs state what the log contributed and how many others they read with it.
             waitUntil(timeoutMillis = 30_000) { textUnderTag("log-used-by-ldrpid") == "Boost Control0 WOT rows · with 2 other logs →" }
             assertEquals("Boost Control0 WOT rows · with 2 other logs →", textUnderTag("log-used-by-ldrpid"))
-            // This log has plsol and no pssol_w, which Signal Chain cannot read without; its 60 rows are all Open loop claims.
+            // This log has plsol and no pssol_w, which Signal Chain cannot read without; its 60 rows are all the MAF page claims.
             assertEquals("Signal ChainNo pssol_w · with 2 other logs →", textUnderTag("log-used-by-optimizer"))
-            assertEquals("Open Loop60 rows read · with 2 other logs →", textUnderTag("log-used-by-open-loop"))
+            assertEquals("MAF60 rows read · with 2 other logs →", textUnderTag("log-used-by-closed-loop"))
             // VE Model reads it through the Alpha-N reader, which needs no requested pressure.
             assertEquals("VE Model60 rows read · with 2 other logs →", textUnderTag("log-used-by-ve-model"))
 
             // Raw header and signals: the file's own text.
-            onNodeWithTag("log-detail-raw-toggle").performClick()
+            onNodeWithTag("log-detail-raw-toggle").performScrollTo().performClick()
             awaitTag("log-detail-raw")
             val raw = textUnderTag("log-detail-raw")!!
             assertTrue("Logfile created by ME7-Logger v1.20" in raw && "PartNumber  = 8D0907551M" in raw, raw.take(400))

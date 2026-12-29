@@ -106,6 +106,21 @@ For supported v2 packs (`0x124` / `0x149`), the file consists of:
 
 WinOLS can also export its map list as text (**File → Export → Map data as CSV**). `data/parser/csv/WinOlsCsvParser.kt` parses that 21-column CSV (`ID`, `Address`, `Name`, `Size`, `Organization`, `Description`, `Units`, `X/Y Address`, `X/Y Units`, `Scale`, `X/Y Scale`, `Value min/max`).
 
+### How wide an axis is
+
+`Organization` is the width of the values. The export names no width for the X and Y breakpoints, and they often differ:
+of the 85 axes the bundled 551M CSV shares with the 2019 XDF, 20 do (`TVUB` holds words over breakpoints of one byte).
+`WinOlsCsvAxisWidths` works the width out, in this order:
+
+1. another definition of the car that lists the axis;
+2. a row of the CSV at the axis' address (many axes are rows whose ID is `-`);
+3. an odd address holds bytes;
+4. the next address the CSV names: no room for words means bytes, exactly filled by words means words;
+5. the scale: 255 × 0.25 rpm reaches no engine speed, so those are words.
+
+A map with an axis that none of these settles is left out with the reason `no CSV axis width`. In the bundled CSV that
+is `KFFLDEO`.
+
 **Definition merge priority (in `BinParser`):**
 1. XDF definitions (highest — open format, most complete)
 2. WinOLS CSV definitions (fills gaps not in XDF)
@@ -117,4 +132,5 @@ WinOLS can also export its map list as text (**File → Export → Map data as C
 
 - Public KP format notes: https://github.com/nyetlabs/xdfkit/blob/master/docs/kp-format.md
 - Parser implementation: `core/src/main/kotlin/data/parser/kp/KpV2Parser.kt`, `KpOls5Parser.kt`, `KpHintParser.kt`, `KpDefinitionAdapter.kt`
+- CSV parser: `core/src/main/kotlin/data/parser/csv/WinOlsCsvParser.kt`, `WinOlsCsvAxisWidths.kt`, `WinOlsCsvDefinitionAdapter.kt`
 - Fixtures: `example/me7/kp/8D0907551M-20190711.kp`, `example/me7/kp/8D0907551M-20190711.csv`

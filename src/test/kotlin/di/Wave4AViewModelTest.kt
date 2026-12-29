@@ -216,6 +216,8 @@ class Wave4AViewModelTest {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "me7-reread")
             val vm = scope.get<Me7ProtectionViewModel> { parametersOf(ctx) }
+            // The file shows its own sensor: a typed constant is what there is to write.
+            vm.updateDslgrad("120")
             check(vm, writer) { action ->
                 var acting: Thread? = null
                 halfway.set {

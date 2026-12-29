@@ -67,7 +67,7 @@ class RevisionLogsInteractionsTest {
                     fixture.ProvideKoin {
                         CompositionLocalProvider(LocalFileChooser provides holding) {
                             MxTTheme(darkTheme = true) {
-                                val toolLogs = rememberToolLogs(LogTool.CLOSED_LOOP)
+                                val toolLogs = rememberToolLogs(LogTool.MAF)
                                 if (toolLogs != null) ToolLogsBar(toolLogs, facts = null)
                             }
                         }

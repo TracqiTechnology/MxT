@@ -307,7 +307,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
     fun slots(native: String, fuel: String): List<RawXdf.Table> =
         xdf.tables.filter { Regex("$native $fuel \\d+ .*").matches(it.description.trim()) }.distinctBy { it.z.address }
 
-    /** The constant [table] and every map-switch slot of [native]: the constant and the gasoline slots hold [e0], the ethanol slots [e100]. */
+    /** On DS1: all 20 map-switch slots of [native] (native scalar untouched). On stock: the single native [table]. */
     fun injectorWrite(step: String, native: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, e0: Double, e100: Double?, direction: Int) {
         if (e100 != null) assertTrue(e100 / e0 in 1.3..1.8, "$pair ${tune.word}: $step: ethanol needs about 1.5 times the fuel, not ${e100 / e0}")
         val copies = listOf("Gasoline" to e0, "Ethanol" to e100).flatMap { (fuel, value) ->
@@ -317,7 +317,12 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
             for (t in tables) assertEquals(value!!, t.z.values(after)[0][0], t.z.oneCount(after) * 0.51 + 5.1e-5, "$pair ${tune.word}: $step: ${t.name}")
             tables
         }
-        wrote(step, "$native x ${copies.size + 1}", table, before, after, direction = direction, shares = copies)
+        if (copies.isNotEmpty()) {
+            assertEquals(table.z.values(before), table.z.values(after), "$pair ${tune.word}: $step: DS1 write must not touch native ${table.name}")
+            wrote(step, "$native x ${copies.size}", copies.first(), before, after, direction = direction, shares = copies.drop(1))
+        } else {
+            wrote(step, "$native x 1", table, before, after, direction = direction)
+        }
     }
 
     /**

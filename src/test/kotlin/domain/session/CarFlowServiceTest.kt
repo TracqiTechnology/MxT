@@ -16,9 +16,9 @@ import ecu.api.EcuLogAdapter
 import ecu.api.EcuModule
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.ALPHA_N
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.BOOST_CONTROL
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.CLOSED_LOOP
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.DISPLACEMENT
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.MAF
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.INJECTORS
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.OPEN_LOOP
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -43,6 +43,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import ui.screens.wdkugdn.WdkugdnViewModel
+import ui.screens.displacement.DisplacementViewModel
+import ui.screens.krkte.KrkteViewModel
 
 class CarFlowServiceTest {
     @Test
@@ -79,7 +81,7 @@ class CarFlowServiceTest {
 
             val service = scope.get<CarFlowService>()
             service.start()
-            assertEquals(StepStatus.READY, service.state.firstValue { it.settled }.status(CLOSED_LOOP))
+            assertEquals(StepStatus.READY, service.state.firstValue { it.settled }.status(MAF))
             assertContentEquals(before, bin.readBytes())
             assertEquals(commit, session.binWriter.commitCount.value)
             assertContentEquals(x, axes.kfmiopEditedXAxis.firstValue())
@@ -121,16 +123,12 @@ class CarFlowServiceTest {
             assertEquals(wideband, session.logs.widebandLogs.value)
             assertEquals(throttle, session.logs.kfvpdksdLogs.value)
 
-            val (definition, _) = assertNotNull(session.calibration.findMap(KRKTE))
-            // The default M-box settings calculate the stock injector's value at this file's resolution.
-            // Use the page's displayed default proposal so this also exercises the writer's quantization.
-            val vm = scope.get<ui.screens.krkte.KrkteViewModel> {
+            scope.get<ui.screens.krkte.KrkteViewModel> {
                 org.koin.core.parameter.parametersOf(CarContext.forCar(car))
+            }.use { vm ->
+                vm.requestSingleWrite()
+                assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
             }
-            val pageValue = vm.uiState.value.valueToWrite
-            vm.close()
-            val write = session.binWriter.writeToDraft(definition, Map3d().apply { zAxis = arrayOf(arrayOf(pageValue)) })
-            assertEquals(BinWriteOutcome.Success, write)
             service.state.firstValue { it.settled && it.status(INJECTORS) == StepStatus.DONE }
 
             val draft = assertNotNull(fixture.drafts.draftOf(DraftCar(car.id, fixture.store.carDir(car.id))))
@@ -200,6 +198,40 @@ class CarFlowServiceTest {
         withNewScan { session -> writeVe(session, 1.17) }
         expected = StepStatus.READY
         withNewScan { }
+    }
+
+    @Test
+    fun `writing Displacement makes Alpha N and a written KRKTE ready`() = withCar { fixture ->
+        val context = CarContext.forCar(assertNotNull(fixture.openCar))
+        val (scope, session) = MxTKoin.openCarScope(fixture.koin, context)
+        val injector = FlowStop(INJECTORS, "KRKTE")
+        try {
+            val flow = scope.get<CarFlowService>()
+            flow.start()
+            val stock = flow.state.firstValue { it.settled }
+            assertEquals(StepStatus.NONE, stock.status(ALPHA_N))
+            assertEquals(StepStatus.NONE, stock.status(DISPLACEMENT))
+            KrkteViewModel(session).use { krkte ->
+                krkte.requestSingleWrite()
+                assertEquals(BinWriteOutcome.Success, krkte.confirmWrite())
+            }
+            val fuelWritten = flow.state.firstValue { it.settled && it.stops[injector] == StepStatus.DONE }
+            assertEquals(StepStatus.NONE, fuelWritten.status(ALPHA_N))
+
+            DisplacementViewModel(session).use { displacement ->
+                displacement.state.firstValue { !it.loading }
+                displacement.updateDisplacement(3.0)
+                val proposal = displacement.state.firstValue { it.canWrite }
+                assertEquals(listOf("KUMSRL", "KISRM"), proposal.changes)
+                runBlocking { displacement.write(proposal.target) }
+                assertEquals(BinWriteOutcome.Success, displacement.state.firstValue { it.outcome != null }.outcome)
+            }
+            val updated = flow.state.firstValue { it.settled && it.status(DISPLACEMENT) == StepStatus.DONE }
+            assertEquals(StepStatus.READY, updated.status(ALPHA_N))
+            assertEquals(StepStatus.READY, updated.stops[injector])
+        } finally {
+            scope.close()
+        }
     }
 
     @Test
@@ -342,7 +374,7 @@ class CarFlowServiceTest {
             "closed-loop" to closed, "open-loop" to open, "open-loop-afr" to wideband, "kfzw" to knock, "ldrpid" to boost,
         )
         val stops = listOf(
-            FlowStop(CLOSED_LOOP, "MLHFM"), FlowStop(OPEN_LOOP, "MLHFM"),
+            FlowStop(MAF, "MLHFM"),
             FlowStop(TORQUE_TIMING, "Knock"), FlowStop(BOOST_CONTROL, "Measured"),
         )
         val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))

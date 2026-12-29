@@ -3,6 +3,7 @@ package ui.screens.openloop
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -19,6 +20,8 @@ import ui.screens.med17.BinaryDiffHelper
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import replay.FuelingBandTestHelpers.writeButtonMatcher
+import ui.screens.maf.MafScreen
 import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -185,7 +188,7 @@ class OpenLoopReplayE2ETest {
         // The ME7 log and the Zeitronix export are the open car's R0 logs: the screen reads them with no dialog.
         val me7Log = withColumns(ME7_LOG, mapOf("fr_w" to "1.02", "fra_w" to "1.05"))
         replay.CarLogs.open(listOf(me7Log, AFR_LOG), fixture = session.fixture)
-        setContent { session.fixture.ProvideKoin { OpenLoopScreen() } }
+        setContent { session.fixture.ProvideKoin { MafScreen() } }
 
         val mlhfmTab = hasText("MLHFM") and hasClickAction()
         waitUntil(timeoutMillis = AWAIT_MS) {
@@ -194,6 +197,11 @@ class OpenLoopReplayE2ETest {
         onNode(mlhfmTab).performClick()
         waitUntil(timeoutMillis = AWAIT_MS) {
             onAllNodesWithTag("mlhfm-calculated-cell-0-0").fetchSemanticsNodes().isNotEmpty()
+        }
+        // The file's curve stands in the table until the logs are read; the card states the correction once they are.
+        waitUntil(timeoutMillis = AWAIT_MS) {
+            onAllNodes(hasTestTag("maf-open-percent") and hasText("%", substring = true)).fetchSemanticsNodes().isNotEmpty() &&
+                onAllNodes(writeButtonMatcher("maf-write-band") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
 
         // 1) The shown output at the affected bins equals the hand-derived
@@ -210,13 +218,16 @@ class OpenLoopReplayE2ETest {
             onNodeWithTag("mlhfm-calculated-cell-$bin-0").assertTextEquals(display)
         }
 
-        // 2) Write through the WriteBand button (the open-loop MLHFM view writes
-        // without a confirmation dialog), then verify the bytes on disk.
-        onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).performClick()
+        // 2) Write through the page's one WriteBand button, then verify the bytes on disk.
+        onNode(writeButtonMatcher("maf-write-band")).performClick()
         waitForIdle()
 
         val selected = session.fixture.findMap(CalibrationMapSlot.MLHFM) ?: fail("MLHFM preference not resolved")
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockCopy, tempBin, selected.first)
+        // The page writes MLHFM with KFKHFM and the two airflow limits, and no other map.
+        val others = listOf("KFKHFM", "KFMLDMX", "MLMAX").map { name ->
+            session.fixture.tables.map { it.first }.first { it.tableName == name }
+        }
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockCopy, tempBin, listOf(selected.first) + others)
         for ((bin, expected) in EXPECTED) {
             val word = readWord(tempBin, bin)
             assertTrue(abs(word - expected.word) <= 1,
@@ -240,7 +251,7 @@ class OpenLoopReplayE2ETest {
         }
 
         // The Logs tab keeps the action bar clean without inline sample-quality filter clutter.
-        onNodeWithTag("ol-tab-2").performClick()
+        onNodeWithTag("maf-tab-2").performClick()
         waitForIdle()
         assertTrue(
             onAllNodesWithTag("ol-filter-report-rkukg_w").fetchSemanticsNodes().isEmpty(),

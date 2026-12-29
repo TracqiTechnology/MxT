@@ -34,12 +34,12 @@ class Med17DualInjectionScreenTest : Med17ScreenTestBase() {
             Med17InjectorsScreen()
         }
 
-        // Three view pills: Port Injector, Direct Injector, Dead Time
-        onNodeWithTag("med17-injectors-view-port").assertExists()
+        // Three view pills: Direct Injector (first), Port Injector, Dead Time
         onNodeWithTag("med17-injectors-view-direct").assertExists()
+        onNodeWithTag("med17-injectors-view-port").assertExists()
         onNodeWithTag("med17-injectors-view-dead-time").assertExists()
 
-        // Engine, Fuel (E0 + E100), and Port Injector fields
+        // Engine, Fuel (E0 + E100), and Direct Injector fields
         onNodeWithTag("med17-air-density").assertExists()
         onNodeWithTag("med17-displacement").assertExists()
         onNodeWithTag("med17-cylinders").assertExists()
@@ -50,11 +50,10 @@ class Med17DualInjectionScreenTest : Med17ScreenTestBase() {
         // The pressure KRKATE is calibrated at is the ECU's, not an input
         onAllNodesWithTag("med17-injector-ref-pressure").assertCountEquals(0)
 
-        // Dual-fuel WriteBand + MapSwitchPicker
-        onNodeWithText("KRKATE_PFI").assertExists()
-        onNodeWithTag("map-switch-picker").assertExists()
-        onNodeWithTag("map-switch-all").assertExists()
-        onNodeWithText("All 10 map switches").assertExists()
+        // Dual-fuel WriteBand (all 20 DS1 switch slots, no MapSwitchPicker)
+        onNodeWithText("KRKATE").assertExists()
+        onAllNodesWithTag("map-switch-picker").assertCountEquals(0)
+        onAllNodesWithTag("map-switch-all").assertCountEquals(0)
     }
 
     @Test
@@ -63,10 +62,12 @@ class Med17DualInjectionScreenTest : Med17ScreenTestBase() {
             Med17InjectorsScreen()
         }
 
+        onNodeWithTag("med17-injectors-view-port").performClick()
+        waitForIdle()
         onNodeWithTag("med17-injector-flow").performTextReplacement("440")
         waitForIdle()
-        // 440 cc/min @ 3 bar on EA855 EVO 2.5T -> E0 = 0.078790, E100 = 0.123145
-        onNodeWithText("0.078790").assertExists()
+        // 440 cc/min @ 3 bar on EA855 EVO 2.5T (0.7135 g/cc E0, 0.789 g/cc E100) -> E0 = 0.083373, E100 = 0.123145
+        onNodeWithText("0.083373").assertExists()
         onNodeWithText("0.123145").assertExists()
 
         // Invalid flow disables WriteBand and shows inline error
@@ -82,14 +83,12 @@ class Med17DualInjectionScreenTest : Med17ScreenTestBase() {
             Med17InjectorsScreen()
         }
 
-        onNodeWithTag("med17-injectors-view-direct").performClick()
-        waitForIdle()
-
-        onNodeWithText("KRKATE_GDI").assertExists()
+        onNodeWithText("KRKATE").assertExists()
         onAllNodesWithTag("med17-tvub-pairs").assertCountEquals(0)
         onNodeWithTag("med17-injector-flow").performTextReplacement("1333")
         waitForIdle()
-        onNodeWithText("0.026007").assertExists()
+        // 1333 cc/min @ 100 bar (0.7135 g/cc E0, 0.789 g/cc E100) -> E0 = 0.027520, E100 = 0.040648
+        onNodeWithText("0.027520").assertExists()
         onNodeWithText("0.040648").assertExists()
     }
 

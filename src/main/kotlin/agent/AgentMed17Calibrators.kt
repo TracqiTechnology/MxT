@@ -22,6 +22,7 @@ import domain.model.injector.InjectorSpec
 import domain.model.krkte.KrkteCalculator
 import domain.model.pfi.FuelRailDiagnostics
 import domain.model.pfi.InjectionPressureContext
+import domain.model.pfi.Med17InjectorCalculator
 import domain.model.pfi.PfiShareCalculator
 import domain.model.pfi.PressureCompensationMode
 import domain.model.presets.FuelPresets
@@ -125,7 +126,7 @@ internal object AgentMed17Calibrators {
 
         val e0Density = args.dbl("e0_fuel_density_g_cc")
             ?: (if (!isEthanolOnly) args.dbl("fuel_density_g_cc") else null)
-            ?: FuelPresets.E0.densityGPerCc
+            ?: domain.model.CalibrationDefaults.MED17_UNPROFILED_GASOLINE_DENSITY_G_PER_CC
         val e0Stoich = args.dbl("e0_stoich_afr")
             ?: (if (!isEthanolOnly) args.dbl("stoich_afr") else null)
             ?: FuelPresets.E0.stoichAfr
@@ -315,10 +316,10 @@ internal object AgentMed17Calibrators {
         )
         return InjectionPressureContext(
             mode = if (alreadyComp) PressureCompensationMode.ALREADY_COMPENSATED else PressureCompensationMode.REFERENCE_TO_OPERATING,
-            referencePfiDifferentialBar = args.dbl("reference_pfi_bar") ?: 4.0,
+            referencePfiDifferentialBar = args.dbl("reference_pfi_bar") ?: Med17InjectorCalculator.DEFAULT_PFI_REFERENCE_PRESSURE_BAR,
             operatingPfiRailGaugeBar = args.dbl("operating_pfi_rail_bar") ?: 4.0,
             operatingManifoldGaugeBar = args.dbl("operating_manifold_bar") ?: 0.0,
-            referenceGdiRailBarAbsolute = args.dbl("reference_gdi_bar") ?: 240.0,
+            referenceGdiRailBarAbsolute = args.dbl("reference_gdi_bar") ?: Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR,
             operatingGdiRailBarAbsolute = args.dbl("operating_gdi_bar") ?: 240.0,
         )
     }

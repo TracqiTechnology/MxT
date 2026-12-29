@@ -7,7 +7,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.round
 
-/** A CSV map withheld from the merged definitions because a required temperature offset could not be determined. */
+/** A CSV map withheld from the merged definitions: a temperature offset or the width of an axis is not known. */
 data class WithheldCsvMap(val name: String, val reason: String)
 
 /** Result of converting WinOLS CSV rows into [TableDefinition]s. */
@@ -27,6 +27,7 @@ object WinOlsCsvDefinitionAdapter {
 
     private const val REASON_VALUE_OFFSET = "no CSV temperature offset"
     private const val REASON_AXIS_OFFSET = "no CSV temperature axis offset"
+    private const val REASON_AXIS_WIDTH = "no CSV axis width"
 
     private val TEMPERATURE_UNITS = setOf("grad c", "°c", "degc", "deg c", "celsius")
 
@@ -42,7 +43,8 @@ object WinOlsCsvDefinitionAdapter {
 
     /**
      * Convert [csvDefs] to [TableDefinition]s, consulting [axisFrom] for any temperature axis
-     * whose offset the CSV export does not carry. Maps with an unresolved temperature offset are
+     * whose offset the CSV export does not carry, and for the width of any axis: a definition that
+     * lists the same axis knows it. Maps with an unresolved temperature offset or axis width are
      * withheld and reported in [CsvConversion.withheld].
      */
     fun convert(
@@ -68,10 +70,22 @@ object WinOlsCsvDefinitionAdapter {
                 continue
             }
 
+            fun widthOf(address: Int, count: Int, own: Int?): Int? =
+                listOf(8, 16).filter { axisFrom(address, it, count) != null }.singleOrNull() ?: own
+
+            val xBits = if (csv.hasXAxis) widthOf(csv.xAddress, csv.columns, csv.xSizeBits) else csv.sizeBits
+            val yBits = if (csv.hasYAxis) widthOf(csv.yAddress, csv.rows, csv.ySizeBits) else csv.sizeBits
+            if (xBits == null || yBits == null) {
+                // No definition lists the axis, so a temperature axis lacks its offset as well: say that, as before.
+                val temperature = xBits == null && isTemperatureUnit(csv.xUnits) || yBits == null && isTemperatureUnit(csv.yUnits)
+                withhold(csv.id, if (temperature) REASON_AXIS_OFFSET else REASON_AXIS_WIDTH)
+                continue
+            }
+
             val xAxis = if (csv.hasXAxis) {
-                val built = buildXAxis(csv)
+                val built = buildXAxis(csv, xBits)
                 if (isTemperatureUnit(csv.xUnits)) {
-                    val hit = axisFrom(csv.xAddress, csv.sizeBits, csv.columns)
+                    val hit = axisFrom(csv.xAddress, xBits, csv.columns)
                     if (hit == null) {
                         withhold(csv.id, REASON_AXIS_OFFSET)
                         continue
@@ -81,9 +95,9 @@ object WinOlsCsvDefinitionAdapter {
             } else null
 
             val yAxis = if (csv.hasYAxis) {
-                val built = buildYAxis(csv)
+                val built = buildYAxis(csv, yBits)
                 if (isTemperatureUnit(csv.yUnits)) {
-                    val hit = axisFrom(csv.yAddress, csv.sizeBits, csv.rows)
+                    val hit = axisFrom(csv.yAddress, yBits, csv.rows)
                     if (hit == null) {
                         withhold(csv.id, REASON_AXIS_OFFSET)
                         continue
@@ -109,8 +123,8 @@ object WinOlsCsvDefinitionAdapter {
      */
     fun toTableDefinition(csv: WinOlsCsvMapDefinition): TableDefinition {
         val zAxis = buildZAxis(csv, deriveZEncoding(csv))
-        val xAxis = if (csv.hasXAxis) buildXAxis(csv) else null
-        val yAxis = if (csv.hasYAxis) buildYAxis(csv) else null
+        val xAxis = if (csv.hasXAxis) buildXAxis(csv, csv.xSizeBits ?: csv.sizeBits) else null
+        val yAxis = if (csv.hasYAxis) buildYAxis(csv, csv.ySizeBits ?: csv.sizeBits) else null
 
         return TableDefinition(
             tableName = csv.id,
@@ -200,13 +214,13 @@ object WinOlsCsvDefinitionAdapter {
         )
     }
 
-    private fun buildXAxis(csv: WinOlsCsvMapDefinition): AxisDefinition =
+    private fun buildXAxis(csv: WinOlsCsvMapDefinition, sizeBits: Int): AxisDefinition =
         AxisDefinition(
             id = "x",
             type = 0x00,
             address = csv.xAddress,
             indexCount = csv.columns,
-            sizeBits = csv.sizeBits, // default to same as z-axis
+            sizeBits = sizeBits,
             rowCount = 1,
             columnCount = csv.columns,
             unit = csv.xUnits,
@@ -216,13 +230,13 @@ object WinOlsCsvDefinitionAdapter {
             lsbFirst = csv.lsbFirst
         )
 
-    private fun buildYAxis(csv: WinOlsCsvMapDefinition): AxisDefinition =
+    private fun buildYAxis(csv: WinOlsCsvMapDefinition, sizeBits: Int): AxisDefinition =
         AxisDefinition(
             id = "y",
             type = 0x00,
             address = csv.yAddress,
             indexCount = csv.rows,
-            sizeBits = csv.sizeBits, // default to same as z-axis
+            sizeBits = sizeBits,
             rowCount = csv.rows,
             columnCount = 1,
             unit = csv.yUnits,
