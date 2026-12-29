@@ -77,7 +77,10 @@ enum class SimulatorInput(
     KFLDRQ2("KFLDRQ2", CONTROL, "${D.ME7_Q2} %/100 hPa", presentIn = { it.kfldrq2 != null }),
     LDRQ0S("LDRQ0S", CONTROL, "${D.STATIONARY_SHARE} × dynamic P", presentIn = { it.kfldrq0 == null && it.ldrq0s != null }),
     LDRQ1ST("LDRQ1ST", CONTROL, "${D.STATIONARY_SHARE} × dynamic I", presentIn = { it.kfldrq1 == null && it.ldrq1st != null }),
-    OVERSHOOT_I_FLOOR("I-term unwind on overshoot", CONTROL, "at least ${D.OVERSHOOT_I_SHARE} × dynamic I"),
+    OVERSHOOT_I_FLOOR(
+        "I-term unwind on overshoot", CONTROL,
+        "at least ${D.OVERSHOOT_I_SHARE} × dynamic I past ${D.UMDYLDR_SHARE * 100} % of setpoint, at least ${D.UMDYLDR_MIN_MBAR} mbar"
+    ),
     KFDLULS("KFDLULS", setOf(BOOST), absentNote = "no overboost cut shown", presentIn = { it.kfdluls != null }),
     TULV1("TULV1", setOf(BOOST), "${D.TULV1_SEC} s", presentIn = { it.tulv1 != null }),
 
