@@ -23,9 +23,9 @@ data class MonitorTable(
 
 /**
  * ME7 works the engine's torque out a second time, to catch an engine that makes more than the pedal asks for (%UFMIST,
- * %UFMZUL, %UFMVER). That second torque comes from KFMI_UM, a coarser copy of KFMIOP. Above KFMPED_UM plus the tolerance
- * KFMDZOF_UM the ECU cuts the fuel. KFMIZUFIL and KFMIZUOF (%MDZUL) hold the torque request below that limit beforehand,
- * so they must not allow more than the monitor does.
+ * %UFMZUL, %UFMVER). That second torque comes from KFMI_UM, a coarser copy of KFMIOP. If it stays above the permitted
+ * torque plus KFMDZOF_UM for longer than MVER_T_UM, the monitor switches off the throttle power stage and cuts fuel
+ * (me7-raw.txt:244136-244155). KFMIZUFIL and KFMIZUOF (%MDZUL) limit the requested torque beforehand.
  *
  * A rescale puts KFMIOP on another torque scale. KFMI_UM left on the old one reads too much torque, and the monitor can
  * cut the fuel at part throttle.
@@ -151,7 +151,7 @@ object TorqueMonitor {
     }
 
     /** A map by engine speed, whichever axis the definition puts it on. */
-    private class Speeds(private val map: Map3d) {
+    internal class Speeds(private val map: Map3d) {
         private val onX = (map.xAxis.maxOrNull() ?: 0.0) > (map.yAxis.maxOrNull() ?: 0.0)
         val rpms: Array<Double> = if (onX) map.xAxis else map.yAxis
         val others: Array<Double> = if (onX) map.yAxis else map.xAxis
@@ -179,7 +179,7 @@ object TorqueMonitor {
     }
 
     /** By the exact name first: one definition also lists KFMI_UM_TRANSPOSE, and others an "Axis: KFMI_UM". */
-    private fun table(tables: List<Pair<TableDefinition, Map3d>>, name: String): Pair<TableDefinition, Map3d>? {
+    internal fun table(tables: List<Pair<TableDefinition, Map3d>>, name: String): Pair<TableDefinition, Map3d>? {
         val grids = tables.filter { (_, m) -> m.xAxis.size > 1 && m.yAxis.size > 1 && m.zAxis.size == m.yAxis.size && m.zAxis.all { it.size == m.xAxis.size } }
         return grids.firstOrNull { it.first.tableName.trim().equals(name, ignoreCase = true) }
             ?: grids.firstOrNull { (d, _) -> listOf("$name ", "[$name]").any { d.tableName.trim().startsWith(it, ignoreCase = true) } }

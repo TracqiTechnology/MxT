@@ -217,6 +217,11 @@ fun main() {
         return
     }
 
+    if (System.getenv("MXT_SIMULATE_DOCS_ONLY") == "1") {
+        captureSimulatorDocumentation(layoutEvidence = true)
+        return
+    }
+
     if (System.getenv("MXT_SCREENSHOTS_INJECTORS") == "1") {
         initProjectStore(File(ProjectStore.appDataDir(), "injectors-me7"))
         try {
@@ -301,6 +306,7 @@ fun main() {
     captureMe7Documentation()
     harnessController.closeCar()
     harnessKoinApp.close()
+    captureSimulatorDocumentation()
 
     // --- ME7 Drivetrain Wheels & Gears (20170411 definition with NVQUOT1O..6U + real ME7 log) ---
     initProjectStore(File(ProjectStore.appDataDir(), "drivetrain-me7"))
@@ -901,7 +907,7 @@ private fun captureMe7Documentation(
         AppBehindDialog(CalibrationStepId.TRACTION)
     }
 
-    // Write a KFMIOP edit into draft R1 -> Simulate -> Finish R1 -> Revisions
+    // Write a KFMIOP edit into draft R1, then finish it and show the revisions.
     val (definition, stock) = checkNotNull(harnessCalibration.findMap(CalibrationMapSlot.KFMIOP))
     val row = stock.yAxis.size / 2
     val column = stock.xAxis.size / 2
@@ -928,12 +934,6 @@ private fun captureMe7Documentation(
     }
     write(stock)
     write(edited)
-    captureScreenWithLogData(
-        "workflow/me7-simulate.png",
-        readyTags = setOf("sim-plant-status", "sim-changed-maps", "sim-chart-boost"),
-    ) {
-        MxTApp(NavigationState().also { it.navigateToSimulate() })
-    }
     captureScreen("workflow/me7-finish.png") {
         AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         FinishDraftDialog(draft, onFinished = {}, onDismiss = {})
@@ -944,6 +944,68 @@ private fun captureMe7Documentation(
         MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) })
     }
     println("All ME7 documentation screenshots generated.\n")
+}
+
+private fun captureSimulatorDocumentation(layoutEvidence: Boolean = false) {
+    initProjectStore(File(ProjectStore.appDataDir(), "simulate-me7"))
+    try {
+        val stock = File("example/me7/bin/8D0907551M-0002.bin")
+        openCarWithFiles(
+            customerName = ProjectMigration.CUSTOMER_NAME,
+            carName = "2000 Audi S4 551M",
+            family = EcuPlatform.ME7,
+            bin = stock,
+            xdf = File("example/me7/xdf/8D0907551M-20190711.xdf"),
+            partNumber = "8D0907551M",
+        )
+        applyProfile("Audi B5 S4 2.7T — MBox")
+        val car = checkNotNull(harnessController.openCar.value)
+        val logs = listOf("20180722_131032", "20190105_094614", "20190623_172212", "20200922_105012").map {
+            File("example/me7/logs/me7/log_typical_$it.csv")
+        }
+        harnessController.markRevisionOnTheCar(0)
+        useLogs(logs.take(2))
+        val revision = projectStore.importRevision(car.id, stock, "551M comparison base", flashedOn = null, onTheCar = true)
+        harnessController.openRevision(revision.number)
+        awaitWorkflowBin(projectStore.revisionBin(car.id, revision.number))
+        useLogs(logs.drop(2))
+        openDraft()
+
+        val (definition, limit) = harnessCalibration.state.value.tables.first { it.first.tableName == "KFLDIMX" }
+        val draftLimit = Map3d(limit.xAxis, limit.yAxis, Array(limit.yAxis.size) { Array(limit.xAxis.size) { 10.0 } })
+        val writer = harnessKoinApp.koin.get<BinWriteGateway>()
+        val beforeWrite = harnessCalibration.state.value.readCommit
+        check(writer.writeToDraft(definition, draftLimit) == BinWriteOutcome.Success)
+        runBlocking { withTimeout(15_000) { harnessCalibration.state.first { it.readCommit > beforeWrite } } }
+
+        val widths = if (layoutEvidence) listOf(1100, 1440, 2000) else listOf(1440)
+        for (width in widths) {
+            val filename = if (width == 1440) "workflow/me7-simulate.png" else "simulate-layout/me7-${width}.png"
+            captureInteractive(
+                filename = filename,
+                width = width,
+                height = 2180,
+                readyTags = setOf("sim-target-load-input", "sim-changed-maps", "sim-chart-boost"),
+                interact = { scene, frame ->
+                    scene.setTagText("sim-target-load-input", "230", frame)
+                    fun awaitMeasuredSweep() = check(waitFor(timeoutMs = 60_000) {
+                        scene.render((frame[0]++) * 16_000_000L)
+                        val nodes = scene.taggedNodes()
+                        "sim-check-i_term" in nodes &&
+                            nodes["sim-plant-status"]?.children?.any { child ->
+                                child.nodeTexts().any { it.contains("Past revisions") }
+                            } == true
+                    }) { "The sweep and held-out error did not settle for $filename" }
+                    awaitMeasuredSweep()
+                    scene.clickTag("sim-check-i_term", frame)
+                    awaitMeasuredSweep()
+                },
+            ) { MxTApp(NavigationState().also { it.navigateToSimulate() }) }
+        }
+    } finally {
+        harnessController.closeCar()
+        harnessKoinApp.close()
+    }
 }
 
 private fun captureMe7DrivetrainWheelsGears() {

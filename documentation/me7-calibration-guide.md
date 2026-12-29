@@ -1059,6 +1059,22 @@ Each map comes from its step page's own calculation, described in that page's se
    speed the cut starts; the run does not react to it. The intake cam angle is read under the column named on
    **Setup → Log Headers**
 
+   **Calibration diff** shows all maps that changed between the two files. **Checks over 60 conditions** runs the
+   candidate at the reference intake temperature and at 0, −15 and 45 °C, at the reference pressure and at 850 and
+   1040 mbar, in each of the five offered gears. Select a check to open its worst case on the relevant tab. Select it
+   again to restore your previous view. The diamond marks a case outside the logged conditions. Writes and exports
+   are available regardless of the check results.
+
+   **Torque monitor** checks the candidate's torque margin across the pedal range using the BIN. With logs it also
+   checks the load and ignition the simulated pulls reach. Without logs it still checks the steady-pedal margin.
+   The candidate trace carries a band for each signal the past-revision check measured. **Beyond the logs** shades
+   the engine speeds where a model used inputs outside its recorded coverage.
+
+   The public 551M example on an Apple M3 Ultra Mac Studio took 5.39 s for the 60 cases once fitted and 5.49 s
+   including fit, each the median of five runs.
+
+   <img src="/documentation/images/workflow/me7-simulate.png" alt="ME7 Simulate showing 60 conditions with the I-term case open and measured error bands below">
+
    The run takes from the car's logs:
 
    | What | From the logs | Without them |
@@ -1337,7 +1353,8 @@ The maps that follow, each with its own view of what is in the file beside what 
    the file. Cells you edit or paste over are amber and included in the **by hand** count. **Reset** restores that table's
    calculated values. If **FWFTBRTA** has changed cells, write **FWFTBRTA** first so **KFTARX** recalculates against it; then
    write each remaining map panel you want to apply to the active draft revision.
-6. Open **Simulate**, set **IAT (°C)** to the cold day and look for the note about the throttle closing.
+6. Open **Simulate** and select the **Throttle** check to see where the throttle closes. Set **IAT (°C)**, barometer
+   and gear to inspect another condition.
 7. Flash it, log the first cold pulls and check knock before a hard one.
 
 <img src="/documentation/images/me7_intake_temp_limits.png" alt="Intake Temp, Limits view: load and boost at 20 °C, in the coldest air now and as proposed, with the limit of each cell" width="800">
