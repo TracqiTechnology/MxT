@@ -47,43 +47,61 @@ suspend fun parseVeSamples(
     displacement: Double,
     supports5120: Boolean
 ): ParsedVeSamples {
-    val opt = try {
-        reader.parseOptimizerLogs(module, files, label, minThrottleAngle = 5.0)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
+    // Parse each file individually so Alpha-N-only logs (lacking pssol_w/ldtvm/rlsol_w/wdkba) are not
+    // dropped when mixed with Optimizer-format logs in the same selection (#433).
+    val combined = ArrayList<KfurlSolver.MeasuredPressureSample>()
+    var from5120 = false
+    var firstError: String? = null
+
+    for (file in files) {
+        val single = listOf(file)
+        val opt = try {
+            reader.parseOptimizerLogs(module, single, file.name, minThrottleAngle = 5.0)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+
+        val optSamples = extractPressureSamples(
+            logData = opt?.me7FormatValues.orEmpty(),
+            displacement = displacement,
+            unhalve5120 = false // Me7StyleLogAdapter already un-halved pressures
+        )
+        if (optSamples.isNotEmpty()) {
+            combined += optSamples
+            if (opt?.normalizedFrom5120 == true) from5120 = true
+            continue
+        }
+
+        // Fallback for Alpha-N / non-setpoint logs (e.g., pvdks_w + pus_w + rl_w without pssol_w/ldtvm)
+        val alphaData = try {
+            reader.parseAlphaNLogs(single)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        val alphaSamples = extractPressureSamples(
+            logData = alphaData,
+            displacement = displacement,
+            unhalve5120 = supports5120
+        )
+        if (alphaSamples.isNotEmpty()) {
+            combined += alphaSamples
+            if (supports5120 && is5120Baro(alphaData[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER].orEmpty())) {
+                from5120 = true
+            }
+        } else if (firstError == null) {
+            firstError = opt?.fatalError
+        }
     }
 
-    val optValues = opt?.me7FormatValues.orEmpty()
-    val optSamples = extractPressureSamples(
-        logData = optValues,
-        displacement = displacement,
-        unhalve5120 = false // Me7StyleLogAdapter already un-halved pressures
-    )
-    if (optSamples.isNotEmpty()) {
-        return ParsedVeSamples(optSamples, error = null, from5120 = opt?.normalizedFrom5120 == true)
+    if (combined.isNotEmpty()) {
+        return ParsedVeSamples(combined, error = null, from5120 = from5120)
     }
 
-    // Fallback for Alpha-N / non-setpoint logs (e.g., pvdks_w + pus_w + rl_w without pssol_w/ldtvm)
-    val alphaData = try {
-        reader.parseAlphaNLogs(files)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        emptyMap()
-    }
-    val alphaSamples = extractPressureSamples(
-        logData = alphaData,
-        displacement = displacement,
-        unhalve5120 = supports5120
-    )
-    if (alphaSamples.isNotEmpty()) {
-        val halved = supports5120 && is5120Baro(alphaData[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER].orEmpty())
-        return ParsedVeSamples(alphaSamples, error = null, from5120 = halved)
-    }
-
-    val reason = opt?.fatalError
+    val reason = firstError
         ?: "Could not analyze $label: logs must include nmot, mshfm_w, msdk_w, pvdks_w, pus_w and rl_w."
     return ParsedVeSamples(emptyList(), error = reason)
 }
