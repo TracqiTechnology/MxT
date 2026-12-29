@@ -65,6 +65,51 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
     fun `typing after a VE Model write puts only KFURL back in the write band`() =
         writes(stock, xdf2019, 22938, editAfter = true)
 
+    @Test
+    fun `declines survive KFURL readback with the public ME7 logs`() {
+        val folder = tempDir("mxt-ve-readback")
+        val bin = ReplayFixtures.file(stock).copyTo(File(folder, "car.bin"))
+        ReplayFixtures.file(xdf2019).copyTo(File(folder, "car.xdf"))
+        val logs = listOf("log_typical_20200922_105012.csv", "log_typical_20180722_131032.csv", "me7logger.csv")
+            .map { ReplayFixtures.file("example/me7/logs/me7/$it") }
+        val store = firstStart()
+        val chooser = FakeFileChooser()
+        clipboard = InMemoryClipboard()
+        app(chooser) {
+            addCustomer("Alpha")
+            val car = createCar(chooser, bin, "S4")
+            openStep(CalibrationStepId.INJECTORS)
+            click("draft-create")
+            waitForTag("draft-banner")
+            val draft = File(store.carDir(car.id), "draft/R1.bin")
+            val calibration = checkNotNull(projectFixture).calibration
+            waitUntil(timeoutMillis = WAIT_MS) { calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
+            val before = draft.readBytes()
+            openStep(CalibrationStepId.VE_MODEL)
+            importOnTool(chooser, logs)
+            val three = hasText("Write 3 maps to Rev. 1") and hasClickAction() and isEnabled()
+            waitUntil("all three maps are offered from the public logs", timeoutMillis = WAIT_MS) {
+                onAllNodes(three).fetchSemanticsNodes().size == 1
+            }
+
+            keepFile("kfprg")
+            keepFile("kfpbrk")
+            click("vemodel-view-kfurl")
+            val single = hasText("Write KFURL to Rev. 1") and hasClickAction() and isEnabled()
+            val priorRead = calibration.state.value.readCommit
+            onNode(single).performClick()
+            waitUntil("the write question is shown", timeoutMillis = WAIT_MS) { shows("Yes") }
+            onNode(hasText("Yes") and hasClickAction()).performClick()
+            waitUntil("the changed KFURL is read back", timeoutMillis = WAIT_MS) {
+                calibration.state.value.readCommit > priorRead && !calibration.state.value.isRereadPending
+            }
+            val changed = SweepOracles.nonChecksumChangedOffsets(before, draft.readBytes())
+            assertTrue(changed.isNotEmpty() && changed.all { it in KFURL until KFURL + 120 })
+            waitForIdle()
+            onNode(bandWriteButton("vemodel-write-band")).assertDoesNotExist()
+        }
+    }
+
     private fun writes(binPath: String, xdfPath: String, expected: Int, editAfter: Boolean = false) {
         val folder = tempDir("mxt-alpha-n")
         val bin = ReplayFixtures.file(binPath).copyTo(File(folder, "car.bin"))
