@@ -141,6 +141,17 @@ class WastegateCurveTest {
         assertEquals(held(63.0), row.at(63.0), 15.0)
     }
 
+    /** An engine logged mostly past 7000 rpm: the curve keeps to the speeds it has rows for, and those above say nothing. */
+    @Test
+    fun `speeds past the curve's last row leave the others as they are`() {
+        val revved = fourDuties.map { duty ->
+            pull(duty).let { p -> p.copy(samples = p.samples.map { it.copy(rpm = it.rpm + 2800.0) }) }
+        }
+        val rows = WastegateCurve.measure(revved)
+        assertTrue(rows.isNotEmpty() && rows.all { it.rpm in 6000.0..7000.0 }, "${rows.map { it.rpm }}")
+        assertEquals(held(80.0), rows.first { it.rpm == 7000.0 }.at(80.0), 15.0)
+    }
+
     /** 1200 mbar at 20 % and 800 at 80 % says nothing about duty, so there is no curve to follow. */
     @Test
     fun `a speed where more duty held less boost has no row`() {
