@@ -13,6 +13,7 @@ import data.profile.OpenLoopFuelingConfig
 import data.profile.OptimizerConfig
 import data.profile.PrimaryFuelingConfig
 import data.project.Car
+import data.project.draft.DraftCar
 import data.project.CarHardware
 import data.project.dynoProfileInForce
 import data.project.withHardware
@@ -30,6 +31,7 @@ import domain.port.PlsolModelSettings
 import domain.port.PlsolSettings
 import domain.port.PrimaryFuelingSettings
 import domain.port.WdkugdnLogHeaders
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -417,6 +419,30 @@ class StoreCarSettingsRepository(
         val car = currentCar() ?: return
         controller.store.setHack5120(car.id, enabled)
         _hack5120.value = enabled
+    }
+
+    private fun isDraftOf(car: Car, bin: File): Boolean =
+        DraftCar(car.id, controller.store.carDir(car.id)).isDraftBin(bin)
+
+    override fun loadHandoffWindowSeconds(): Double? {
+        val car = currentCar() ?: return null
+        val bin = car.workingBin?.takeIf { it.isNotEmpty() }?.let(::File) ?: return null
+        return if (isDraftOf(car, bin)) car.draftHandoffWindowSeconds
+        else controller.store.revisionOpenAs(car, bin)?.handoffWindowSeconds
+    }
+
+    override fun keepsHandoffWindow(): Boolean {
+        val car = currentCar() ?: return false
+        val bin = car.workingBin?.takeIf { it.isNotEmpty() }?.let(::File) ?: return false
+        return isDraftOf(car, bin)
+    }
+
+    override fun saveHandoffWindowSeconds(seconds: Double) {
+        val id = currentCar()?.id ?: return
+        controller.store.updateCar(id) { car ->
+            val bin = car.workingBin?.takeIf { it.isNotEmpty() }?.let(::File) ?: return@updateCar car
+            if (isDraftOf(car, bin)) car.copy(draftHandoffWindowSeconds = seconds) else car
+        }
     }
 
     override fun loadWdkugdnLogHeaders(): WdkugdnLogHeaders = readWdkugdnHeaders(currentProfile())

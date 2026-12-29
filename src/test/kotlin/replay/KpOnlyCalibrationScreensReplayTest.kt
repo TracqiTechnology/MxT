@@ -785,11 +785,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 onNodeWithText(ThrottleW10.NO_PSPVDKUG_NOTE).assertExists()
                 onNodeWithText(ThrottleW10.UNSAMPLED_NOTE).assertExists()
 
-                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled().performClick()
+                onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsEnabled().performClick()
                 waitForIdle()
-                assertEquals(listOf("KFVPDKSE"), listedMaps(), "KFVPDKSE shares 0x12b42")
-                assertEquals(ThrottleW10.SHARED_AXIS_WARNING, tagText("shared-axis-warning"))
-                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                onNode(hasTestTag("write-confirm-yes") and hasText("Yes")).performClick()
                 waitForIdle()
 
                 assertEquals("Written successfully", tagText("kfvpdksd-write-status"), "write status")

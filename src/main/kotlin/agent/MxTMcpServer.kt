@@ -395,6 +395,7 @@ class MxTMcpServer(
                 prop("apply_knock_retard", "boolean", "For kfzw: apply safe logged knock retard overlay")
                 prop("filter_base_spring_wgdc", "boolean", "For kfvpdksd: restrict to <=5% WGDC samples")
                 prop("smooth_ramp", "boolean", "For kfvpdksd: apply 2-cell smooth ramp at boost onset")
+                prop("window_s", "number", "For kfvpdksd: seconds after the request within which the dynamic map counts the boost (0.1 to 3.0, default the one kept with the open file, else 0.5)")
                 prop("v1", "number", "For map_5120: lower MAP voltage (default 0.4)")
                 prop("p1_hpa", "number", "For map_5120: lower MAP pressure hPa (default 200)")
                 prop("v2", "number", "For map_5120: upper MAP voltage (default 4.65)")
@@ -563,7 +564,7 @@ class MxTMcpServer(
            - Hardware & fueling foundation: `map_5120` (if upgraded MAP), `krkte`, `mlhfm` (closed-loop + open-loop w/ wideband).
            - Torque/load structure: `kfmiop` (auto-resamples shared `KFZWOP`/`KFZWOP2`/`KFMDS`) → `kfmirl` (exact inverse of `KFMIOP`).
            - Ignition & knock safety: `kfzw` (respect 8-bit 191.25% load ceiling unless 16-bit KFZW XDF is used; apply `apply_knock_retard=true` when logs show retard).
-           - Throttle & boost control: `kfvpdksd` (verify 0% WGDC base-spring warning!), `wdkugdn`, `ldrpid` (`KFLDRL`/`KFLDIMX`), and `mxt_optimize`.
+           - Throttle & boost control: `kfvpdksd`, `wdkugdn`, `ldrpid` (`KFLDRL`/`KFLDIMX`), and `mxt_optimize`.
         4. Simulate before finishing: call `mxt_simulate(mode='plant')` to compare Base vs Draft in the 50 Hz closed-loop digital twin and inspect `mxt_project(action='diff_draft')`.
         5. Present the exact diff, simulation delta, and safety checks to the user before calling `finish_draft`.
     """.trimIndent()
