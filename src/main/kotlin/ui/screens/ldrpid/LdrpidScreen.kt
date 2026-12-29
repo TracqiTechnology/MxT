@@ -272,6 +272,7 @@ private fun BoostHeader(state: LdrpidUiState, toolLogs: ToolLogs?, vm: LdrpidVie
         }
     }
     state.consistencyWarning?.let { Warning(it) }
+    state.skippedNote?.let { Warning(it, Modifier.testTag("ldrpid-skipped-logs")) }
     if (state.showProgress) {
         LinearProgressIndicator(
             progress = { if (state.progressMax > 0) state.progressValue.toFloat() / state.progressMax.toFloat() else 0f },
@@ -290,7 +291,11 @@ private fun BoostHeader(state: LdrpidUiState, toolLogs: ToolLogs?, vm: LdrpidVie
 
 @Composable
 private fun Warning(text: String, modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier.semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         StatusDot(StatusKind.Warn)
         Text(text, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text)
     }

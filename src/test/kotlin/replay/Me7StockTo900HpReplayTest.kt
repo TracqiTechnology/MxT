@@ -385,8 +385,9 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_15", "7200")
                 clickPageWrite()
-                // The 16-bit KFZW follows the target in the same write, so KFZW2 is listed for its load axis.
-                assertEquals(listOf("KFMDS", "KFZW2", "KFZWOP", "KFZWOP2"), listedSharers().sorted())
+                // KFMDS, KFZW2, KFZWOP and KFZWOP2 are already named in the question (#446); no other maps share the moved axes,
+                // though otherAxisWarningText still requires "Write anyway".
+                assertTrue(!exists("shared-axis-affected-list"), "no unmentioned sharers on KFMIOP+KFZW write")
                 confirm("Write anyway")
                 assertEquals("Written successfully", pageStatus())
                 awaitMapParsed {
@@ -454,8 +455,9 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 editCell("kfmiop-output-y_cell_0_14", "7000")
                 editCell("kfmiop-output-y_cell_0_15", "7600")
                 clickPageWrite()
-                // The 16-bit KFZW follows the target in the same write, so KFZW2 is listed for its load axis.
-                assertEquals(listOf("KFMDS", "KFZW2", "KFZWOP", "KFZWOP2"), listedSharers().sorted())
+                // KFMDS, KFZW2, KFZWOP and KFZWOP2 are already named in the question (#446); no other maps share the moved axes,
+                // though otherAxisWarningText still requires "Write anyway".
+                assertTrue(!exists("shared-axis-affected-list"), "no unmentioned sharers on KFMIOP+KFZW write")
                 confirm("Write anyway")
                 assertEquals("Written successfully", pageStatus(), "R2 900HP KFMIOP status")
                 r2KfmiopWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFMIOP, "KFMIOP R2")

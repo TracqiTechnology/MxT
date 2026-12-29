@@ -192,6 +192,26 @@ fun PlsolScreen(
             }
         }
 
+        state.skippedNote?.let { note ->
+            Plate(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    StatusDot(StatusKind.Warn)
+                    Text(
+                        text = note,
+                        style = TqTheme.typography.bodySmall,
+                        color = tq.text,
+                        modifier = Modifier.testTag("plsol-skipped-logs"),
+                    )
+                }
+            }
+        }
+
         state.parseDiagnostics?.takeIf { it.missingHeaders.isNotEmpty() }?.let { diag ->
             Plate(
                 modifier = Modifier.fillMaxWidth(),

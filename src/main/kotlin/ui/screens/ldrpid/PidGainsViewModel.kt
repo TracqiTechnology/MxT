@@ -352,8 +352,12 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             _uiState.update { state ->
                 val keptWritten = state.lastWrittenOscRun?.takeIf { it.first == context?.revision && nextHolds }
                 val defaultGain = state.gainForRunText.ifBlank {
-                    state.steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()
-                        ?.takeIf { it.isFinite() && it > 0.0 }?.times(state.steadyPToReal)?.let(::formatGain).orEmpty()
+                    state.steadyMaps.steadyP?.let { (def, map) ->
+                        map.zAxis.firstOrNull()?.firstOrNull()
+                            ?.takeIf { it.isFinite() && it > 0.0 }
+                            ?.times(state.steadyPToReal)
+                            ?.let { formatGain(storableGain(it, def, state.steadyPToReal)) }
+                    }.orEmpty()
                 }
                 recomputeDynamic(
                     state.copy(
@@ -418,7 +422,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             val current = parseGain(state.gainForRunText)
                 ?: state.steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()?.times(state.steadyPToReal)
                 ?: 0.0
-            val next = maxOf(0.0, current + delta)
+            val next = storableGain(maxOf(0.0, current + delta), state.steadyMaps.steadyP?.first, state.steadyPToReal)
             state.copy(gainForRunText = formatGain(next), writeOutcome = null)
         }
     }
@@ -630,8 +634,12 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         loadJob?.cancel()
         loadedKey = null
         waitingKey = null
-        val defaultGain = steadyMaps.steadyP?.second?.zAxis?.firstOrNull()?.firstOrNull()
-            ?.takeIf { it.isFinite() && it > 0.0 }?.times(steadyPToReal)?.let(::formatGain).orEmpty()
+        val defaultGain = steadyMaps.steadyP?.let { (def, map) ->
+            map.zAxis.firstOrNull()?.firstOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 }
+                ?.times(steadyPToReal)
+                ?.let { formatGain(storableGain(it, def, steadyPToReal)) }
+        }.orEmpty()
         val sameSources = !hackChanged && previous != null && previous.sameEditorSources(next, cal.firstDraftWrite)
         _uiState.update {
             val declined = if (sameSources) declinedAcrossWrite(it, entries) else emptyMap()
@@ -873,8 +881,9 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     _uiState.update { state ->
                         val nextGainText = if (oscResult is OscillationDetector.Result.Refused) {
                             val kkrit = steadyMaps.criticalGain(state.steadyPToReal)
-                            if (kkrit != null && state.gainForRunText == formatGain(kkrit)) {
-                                formatGain(kkrit + 0.5)
+                            val steadyPDef = state.steadyMaps.steadyP?.first
+                            if (kkrit != null && state.gainForRunText == formatGain(storableGain(kkrit, steadyPDef, state.steadyPToReal))) {
+                                formatGain(storableGain(kkrit + 0.5, steadyPDef, state.steadyPToReal))
                             } else state.gainForRunText
                         } else state.gainForRunText
                         state.copy(
@@ -1026,11 +1035,18 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         return if (minStep.isFinite()) minOf(minStep, defaultStep) else defaultStep
     }
 
+    private fun storableGain(value: Double, steadyP: TableDefinition?, steadyPToReal: Double): Double {
+        if (steadyP == null || !value.isFinite()) return value
+        val scale = steadyPToReal.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        val stored = session.binWriter.storedValue(steadyP.zAxis, maxOf(0.0, value / scale))
+        return if (stored.isFinite()) stored * scale else value
+    }
+
     private fun parseGain(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
 
     private fun formatGain(value: Double): String {
-        val rounded = round(value * 100.0) / 100.0
+        val rounded = round(value * 1_000_000.0) / 1_000_000.0
         return if (abs(rounded - rounded.toLong()) < 1e-6) rounded.toLong().toString()
-        else String.format(Locale.ROOT, "%.2f", rounded).trimEnd('0').trimEnd('.')
+        else String.format(Locale.ROOT, "%.6f", rounded).trimEnd('0').trimEnd('.')
     }
 }

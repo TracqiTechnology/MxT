@@ -284,6 +284,8 @@ class KfmiopViewModel(
     private var lastPublishedYAxis: Array<Double>? = null
     private var didPublishYAxis: Boolean = false
     private var yAxisUserEdited: Boolean = false
+    /** Typed RPM axis kept across toggling Keep KFMIOP on and off (#447). */
+    private var typedYAxis: Array<Array<Double>>? = null
 
     private var lastEnvelopeKey: Pair<String?, Map3d?>? = null
     private var envelopeFiles: List<File> = emptyList()
@@ -353,6 +355,7 @@ class KfmiopViewModel(
     fun resetTargetToCurrent() {
         writtenCalculatedMap = null
         yAxisUserEdited = false
+        typedYAxis = null
         val currentMdnorm = _uiState.value.currentMdnormNm
         val currentScalar = _uiState.value.currentScalarValue
         val baseY = _uiState.value.normalizedKfmiop?.yAxis
@@ -408,12 +411,14 @@ class KfmiopViewModel(
     fun updateEditedYAxis(axis: Array<Array<Double>>) {
         writtenCalculatedMap = null
         yAxisUserEdited = true
+        typedYAxis = Array(axis.size) { axis[it].copyOf() }
         rebuildState { it.copy(editedYAxis = axis, userActedOnKfmiop = true, writeOutcome = null) }
     }
 
     fun applySyncYAxis(axis: Array<Double>) {
         writtenCalculatedMap = null
         yAxisUserEdited = true
+        typedYAxis = arrayOf(axis.copyOf())
         rebuildState { it.copy(editedYAxis = arrayOf(axis.copyOf()), userActedOnKfmiop = true, writeOutcome = null) }
     }
 
@@ -778,11 +783,14 @@ class KfmiopViewModel(
             } else 0.0
             val needsHigherMdnorm = zEncoding != null && rawPeakTorquePct > zEncoding.max + Kfmiop.TORQUE_SINGLE_COUNT_TOLERANCE
 
-            val editedYAxis = if (normalizedChanged || keep) {
-                if (!isScalar && normalizedKfmiop != null && normalizedKfmiop.yAxis.isNotEmpty()) {
-                    arrayOf(normalizedKfmiop.yAxis.copyOf())
-                } else arrayOf(emptyArray())
-            } else state.editedYAxis
+            if (normalizedChanged || dropEdits) typedYAxis = null
+            val fileYAxis = if (!isScalar && normalizedKfmiop != null && normalizedKfmiop.yAxis.isNotEmpty()) {
+                arrayOf(normalizedKfmiop.yAxis.copyOf())
+            } else arrayOf(emptyArray())
+            val editedYAxis = when {
+                normalizedChanged || dropEdits || keep -> fileYAxis
+                else -> typedYAxis?.let { saved -> Array(saved.size) { saved[it].copyOf() } } ?: state.editedYAxis
+            }
 
             val yAxisRescaleResult = if (!isScalar && kfmiopResult != null && editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()) {
                 runCatching { AxisRescaler.rescaleMap(kfmiopResult.outputKfmiop, newYAxis = editedYAxis[0]) }.getOrNull()

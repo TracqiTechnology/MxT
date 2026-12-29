@@ -20,7 +20,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.FileInputStream
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -169,7 +171,11 @@ class ContributedCrossCorpusSmokeTest {
     fun `contributed MED9 DAMOS A2L and Volvo VVT16 pass calculator write and BinParser disk readback`(
         @TempDir tmp: File
     ) {
-        // 1. Real Bosch MED9 DAMOS A2L (0261S02469) + MED9_STOCK.bin: canonical resolution + KRKATE write & readback
+        // 1. Real Bosch MED9 DAMOS A2L (0261S02469 / 387445) + MED9_STOCK.bin (0261S02509 / 391084):
+        //    In MED9_STOCK.bin, KFFRKHP2K1 sits +4 bytes later (0x1D8586..0x1D85E2, z 0x1D85A2..0x1D85E2) and
+        //    KRKATE sits at 0x1D85E2 (0x0D05). InlineLayout shifts KFFRKHP2K1 to its true BIN location, so the
+        //    mismatched A2L's unshifted KRKATE address (0x1D85DE) lands inside KFFRKHP2K1's z-data. Rule W4 (#456)
+        //    must refuse the write rather than corrupt KFFRKHP2K1.
         val a2lFile = ContributedFixtures.file("med9/D915A_N43J050_Golf.V.2.0.GTI.TFSI.0261S02469.387445.Damos.A2L")
             .copyTo(File(tmp, "med9_damos.a2l"), overwrite = true)
         val med9Bin = File("example/med9/MED9_STOCK.bin").copyTo(File(tmp, "med9_a2l.bin"), overwrite = true)
@@ -177,7 +183,7 @@ class ContributedCrossCorpusSmokeTest {
         // Hand-derived MED9 KRKATE (Rule T3): (1.2929 * 0.496) / (100 * 1.6667e-5 * 14.7 * 1100 * 0.755) = 0.0315161 ms/%
         val handExpectedMed9Krkte1100 = 0.0315161
 
-        agent.MxTAgentEngine(File(tmp, "store_med9_a2l")).use { engine ->
+        agent.MxTAgentEngine(File(tmp, "store_med9_a2l_mismatch")).use { engine ->
             val loadRes = engine.callTool("mxt_load_ecu", kotlinx.serialization.json.buildJsonObject {
                 put("definition_path", a2lFile.absolutePath)
                 put("bin_path", med9Bin.absolutePath)
@@ -191,6 +197,38 @@ class ContributedCrossCorpusSmokeTest {
                 assertNotNull(engine.findMap(canonical), "MED9 DAMOS A2L must resolve canonical '$canonical'")
             }
 
+            val beforeMismatch = med9Draft.readBytes()
+            val refused = engine.callTool("mxt_calibrate_me7", kotlinx.serialization.json.buildJsonObject {
+                put("calculator", "krkte")
+                put("injector_cc", 1100.0)
+                put("apply_to_draft", true)
+            })
+            assertFalse(refused["ok"]!!.jsonPrimitive.boolean, "Mismatched 387445 A2L KRKATE write into 391084 KFFRKHP2K1 z-data must be refused: $refused")
+            val err = refused["error"]!!.jsonPrimitive.content
+            assertTrue(err.contains("KFFRKHP2K1") && err.contains("overlap"), "Refusal must name overlapping KFFRKHP2K1 z-data: $err")
+            assertContentEquals(beforeMismatch, med9Draft.readBytes(), "Refused write must leave mismatched BIN untouched")
+        }
+
+        // 1b. Matched-offset MED9 BIN (KFFRKHP2K1 at 0x1D8582..0x1D85DE and KRKATE at 0x1D85DE..0x1D85E0 as
+        //     defined by D915A_N43J050): KRKATE write succeeds and BinParser reads back 0.0315161 without touching KFFRKHP2K1.
+        val matchedMed9Bin = File(tmp, "med9_a2l_matched.bin").apply {
+            val bytes = med9Bin.readBytes()
+            bytes.copyOfRange(0x1D8586, 0x1D85E4).copyInto(bytes, destinationOffset = 0x1D8582)
+            writeBytes(bytes)
+        }
+        val matchedMed9Draft = File(tmp, "med9_a2l_matched.draft.bin")
+        val kffrkBefore = matchedMed9Bin.readBytes().copyOfRange(0x1D8582, 0x1D85DE)
+
+        agent.MxTAgentEngine(File(tmp, "store_med9_a2l")).use { engine ->
+            val loadRes = engine.callTool("mxt_load_ecu", kotlinx.serialization.json.buildJsonObject {
+                put("definition_path", a2lFile.absolutePath)
+                put("bin_path", matchedMed9Bin.absolutePath)
+                put("platform", "MED9")
+                put("create_draft", true)
+                put("draft_path", matchedMed9Draft.absolutePath)
+            })
+            assertTrue(loadRes["ok"]!!.jsonPrimitive.boolean, "Matched MED9 DAMOS A2L load failed: $loadRes")
+
             val krkteWrite = engine.callTool("mxt_calibrate_me7", kotlinx.serialization.json.buildJsonObject {
                 put("calculator", "krkte")
                 put("injector_cc", 1100.0)
@@ -202,8 +240,9 @@ class ContributedCrossCorpusSmokeTest {
             assertEquals(handExpectedMed9Krkte1100, krkteWrite["calculated_krkte"]!!.jsonPrimitive.double, 1e-5)
             assertTrue(krkteWrite["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "MED9 A2L KRKATE write failed: $krkteWrite")
         }
+        assertContentEquals(kffrkBefore, matchedMed9Draft.readBytes().copyOfRange(0x1D8582, 0x1D85DE), "KRKATE write must leave adjacent KFFRKHP2K1 untouched")
         val med9A2lDefs = data.parser.a2l.A2lParser.parse(a2lFile).toTableDefinitions()
-        val med9A2lMaps = FileInputStream(med9Draft).use { BinParser.parseToList(it, med9A2lDefs) }
+        val med9A2lMaps = FileInputStream(matchedMed9Draft).use { BinParser.parseToList(it, med9A2lDefs) }
         val med9KrkateDisk = assertNotNull(EcuModules.forPlatform(EcuPlatform.MED9).mapCatalog.resolveCanonicalMap("KRKATE", med9A2lMaps, false)).second
         assertEquals(handExpectedMed9Krkte1100, med9KrkateDisk.zAxis[0][0], 2e-4, "MED9 DAMOS A2L disk readback KRKATE must match hand-derived 0.0315161")
 

@@ -733,13 +733,13 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
     val tag = if (logs.tool == LogTool.OPEN_LOOP_AFR.key) "tool-logs-afr" else "tool-logs"
     val hasAnyAvailable = logs.logs.isNotEmpty() || logs.available.values.any { it.isNotEmpty() }
 
+    // Stationary header (#370): when logs are available, action links lead the row ahead of the
+    // summary text (which grows when late facts arrive), pending text, and left-out badges, so
+    // Change logs / Import / Reload never move under a click while background analysis finishes.
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            val summaryText = logs.label + (facts?.let { " · $it" } ?: "")
+        val summaryText = logs.label + (facts?.let { " · $it" } ?: "")
+        @Composable
+        fun SummaryLabel() {
             if (hasAnyAvailable) {
                 val summaryInteraction = remember { MutableInteractionSource() }
                 val summaryHovered by summaryInteraction.collectIsHoveredAsState()
@@ -772,6 +772,51 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
                     color = colors.text2,
                     modifier = Modifier.testTag("$tag-label"),
                 )
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!hasAnyAvailable) {
+                SummaryLabel()
+            }
+            if (hasAnyAvailable) {
+                TqLink("Change logs", onClick = { changing = true }, modifier = Modifier.testTag("$tag-change"))
+            }
+            if (revision != null) {
+                val import = {
+                    val picked = chooser.openMultiple("Import logs into ${revLabel(revision)}")
+                    if (picked.isNotEmpty()) {
+                        val results = importInto(logs, revision, picked, logLibrary)
+                        importMessages = results.map { it.summary(revision) }
+                    }
+                }
+                if (!hasAnyAvailable) {
+                    TqPrimaryButton(
+                        text = "Import logs into ${revLabel(revision)}…",
+                        onClick = import,
+                        small = true,
+                        modifier = Modifier.testTag("$tag-import"),
+                    )
+                } else {
+                    TqLink(
+                        text = "Import logs into ${revLabel(revision)}…",
+                        onClick = import,
+                        modifier = Modifier.testTag("$tag-import"),
+                    )
+                }
+            }
+            if (logs.logs.isNotEmpty()) {
+                TqQuietLink("Reload", onClick = { logs.reload() }, modifier = Modifier.testTag("$tag-reload"))
+            }
+            if (logs.logs.isEmpty() && nav != null) {
+                TqLink("Open Logger", onClick = { nav.openCarSection(CarSection.Logger) }, modifier = Modifier.testTag("$tag-open-logger"))
+            }
+            if (hasAnyAvailable) {
+                SummaryLabel()
             }
 
             // With no log to show yet, the summary itself says the files are being read.
@@ -821,39 +866,6 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
                         color = if (warnHovered && hasAnyAvailable) colors.text else colors.text2,
                     )
                 }
-            }
-
-            if (hasAnyAvailable) {
-                TqLink("Change logs", onClick = { changing = true }, modifier = Modifier.testTag("$tag-change"))
-            }
-            if (revision != null) {
-                val import = {
-                    val picked = chooser.openMultiple("Import logs into ${revLabel(revision)}")
-                    if (picked.isNotEmpty()) {
-                        val results = importInto(logs, revision, picked, logLibrary)
-                        importMessages = results.map { it.summary(revision) }
-                    }
-                }
-                if (!hasAnyAvailable) {
-                    TqPrimaryButton(
-                        text = "Import logs into ${revLabel(revision)}…",
-                        onClick = import,
-                        small = true,
-                        modifier = Modifier.testTag("$tag-import"),
-                    )
-                } else {
-                    TqLink(
-                        text = "Import logs into ${revLabel(revision)}…",
-                        onClick = import,
-                        modifier = Modifier.testTag("$tag-import"),
-                    )
-                }
-            }
-            if (logs.logs.isNotEmpty()) {
-                TqQuietLink("Reload", onClick = { logs.reload() }, modifier = Modifier.testTag("$tag-reload"))
-            }
-            if (logs.logs.isEmpty() && nav != null) {
-                TqLink("Open Logger", onClick = { nav.openCarSection(CarSection.Logger) }, modifier = Modifier.testTag("$tag-open-logger"))
             }
         }
         importMessages.forEach {

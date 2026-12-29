@@ -194,6 +194,7 @@ data class LdrpidUiState(
     val pidOptimization: PidGainOptimizer.PidOptimizationResult? = null,
     val setpointLine: String? = null,
     val consistencyWarning: String? = null,
+    val skippedNote: String? = null,
     val logDirName: String = "No Directory Selected",
     val showProgress: Boolean = false,
     val progressValue: Int = 0,
@@ -1338,6 +1339,7 @@ class LdrpidViewModel(
                     pidOptimization = back.pidOptimization,
                     logReadingFollowsAxis = back.logReadingFollowsAxis,
                     consistencyWarning = back.consistencyWarning,
+                    skippedNote = back.skippedNote,
                     setpointLine = back.setpointLine,
                     logDirName = back.logDirName,
                     pendingWrite = null,
@@ -1722,6 +1724,7 @@ class LdrpidViewModel(
                 _uiState.update {
                     it.copy(
                         consistencyWarning = parsedLogs.consistencyWarning,
+                        skippedNote = parsedLogs.skippedNote,
                         setpointLine = parsedLogs.setpointLine
                     )
                 }
@@ -1916,6 +1919,7 @@ class LdrpidViewModel(
                                 chosenDuty = prev.chosenDuty.takeIf {
                                     result.sweepCurve?.sweep()?.let { s -> s.reach to s.highestLogged } == chosenAtSweep
                                 },
+                                skippedNote = parsedLogs.skippedNote,
                                 logDirName = parsedLogs.skippedNote ?: prev.logDirName,
                                 proposal = result,
                                 tracking = tracking,
@@ -1962,6 +1966,7 @@ class LdrpidViewModel(
                         else prev.copy(fixedDutyLoading = false)
                         next.copy(
                             consistencyWarning = null,
+                            skippedNote = null,
                             logDirName = "Error: ${e.message}",
                             showProgress = false
                         )
@@ -2062,6 +2067,7 @@ class LdrpidViewModel(
         } else UnderboostFault.WritePlan.Unchanged,
         logReadingFollowsAxis = false,
         consistencyWarning = null,
+        skippedNote = null,
         setpointLine = null,
         showProgress = false
     )

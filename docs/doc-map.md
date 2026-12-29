@@ -15,6 +15,7 @@ this file before they plan, implement or review.
 | Design system: components | [design-system/components.md](design-system/components.md) | Source: `src/main/kotlin/ui/components/tq/` |
 | Design system: usage notes | [design-system/usage-notes.md](design-system/usage-notes.md) | |
 | Design handoffs and parity references | [MxT refresh handoff](handoffs/refresh/README.md) | Screenshots are generated from the app: [maintaining-docs.md](../documentation/maintaining-docs.md) |
+| Simulator: replaying a whole drive | [simulator-drive-replay.md](simulator-drive-replay.md) | Design note only, no code |
 | Testing guide | [../TESTING.md](../TESTING.md) | Tiers, the end-to-end recipe, expected values, fixtures, state hygiene |
 | Fast loop (build or typecheck, targeted tests, lint) | `./gradlew test` | One test: `./gradlew test --tests <class>`. Excludes the `replay`, `internal-fixture` and `contributed-fixture` tags |
 | Full gate | `./gradlew test replayTest` | On Linux wrap in `xvfb-run -a`. CI also runs `contributedFixtureTest` (after `python3 tools/fixtures/fetch_contributed.py`) and `internalFixtureTest` (maintainers; needs the [private files](../TESTING.md#fixtures)) |

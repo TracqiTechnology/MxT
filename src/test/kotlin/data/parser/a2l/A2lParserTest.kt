@@ -1,6 +1,7 @@
 package data.parser.a2l
 
 import data.logger.uds.reconstructIsoTpMessages
+import data.parser.ecu.EcuFileParser
 import data.writer.EcuWriter
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Tag
@@ -280,6 +281,60 @@ class A2lParserTest {
         // The A2L uses °C but encoding may vary - just verify it's not the format string
         assertNotEquals("%5.1", tmotCm.unit)
         assertTrue(tmotCm.unit.contains("C"), "Unit should contain 'C', got: ${tmotCm.unit}")
+    }
+
+    @Test
+    fun `build ECU entries preserves measurement BIT_MASK through EcuWriter and EcuFileParser`(@TempDir dir: File) {
+        val a2l = """
+            /begin COMPU_METHOD B_TRUE "Boolean" TAB_VERB "%6.0" "-"
+            /end COMPU_METHOD
+
+            /begin COMPU_METHOD CM_raw "Raw" RAT_FUNC "%5.0" "-" COEFFS 0 1 0 0 0 1
+            /end COMPU_METHOD
+
+            /begin MEASUREMENT B_vl "Full-load bit in byte" UBYTE B_TRUE 0 0 0 1
+                BIT_MASK 0x08
+                ECU_ADDRESS 0x380A10
+            /end MEASUREMENT
+
+            /begin MEASUREMENT B_wordflag "One-bit flag in 16-bit word" UWORD B_TRUE 0 0 0 1
+                BIT_MASK 0x0400
+                ECU_ADDRESS 0x380A12
+            /end MEASUREMENT
+
+            /begin MEASUREMENT state_nibble "Multi-bit decimal mask" UBYTE CM_raw 0 0 0 15
+                BIT_MASK 240
+                ECU_ADDRESS 0x380A14
+            /end MEASUREMENT
+
+            /begin MEASUREMENT plain_byte "No BIT_MASK" UBYTE CM_raw 0 0 0 255
+                ECU_ADDRESS 0x380A15
+            /end MEASUREMENT
+
+            /begin MEASUREMENT signed_full "Signed byte with full-width mask keeps sign" SBYTE CM_raw 0 0 -128 127
+                BIT_MASK 0xFF
+                ECU_ADDRESS 0x380A16
+            /end MEASUREMENT
+        """.trimIndent()
+
+        val parsed = A2lParser.parse(a2l)
+        val entries = A2lParser.buildEcuEntries(parsed.measurements, parsed.compuMethods)
+        val byName = entries.associateBy { it.name }
+
+        assertEquals(0x0008, byName.getValue("B_vl").bitmask)
+        assertEquals(0x0400, byName.getValue("B_wordflag").bitmask)
+        assertEquals(0x00F0, byName.getValue("state_nibble").bitmask)
+        assertEquals(0x0000, byName.getValue("plain_byte").bitmask)
+        assertEquals(0x0000, byName.getValue("signed_full").bitmask)
+
+        val ecuFile = File(dir, "bitmask.ecu")
+        EcuWriter.writeEcuFile(entries, ecuFile)
+        val reread = EcuFileParser.parse(ecuFile).entries
+        assertEquals(0x0008, reread.getValue("B_vl").bitmask)
+        assertEquals(0x0400, reread.getValue("B_wordflag").bitmask)
+        assertEquals(0x00F0, reread.getValue("state_nibble").bitmask)
+        assertEquals(0x0000, reread.getValue("plain_byte").bitmask)
+        assertEquals(0x0000, reread.getValue("signed_full").bitmask)
     }
 
     // Real A2L file tests

@@ -139,7 +139,7 @@ class KoinArchitectureAndCarScopeTest {
                 assertTrue(med17CfgVm.uiState.value.usesAutoDetectedLogs)
                 assertFalse(simVm.uiState.value.supportsMapSwitching)
                 assertTrue(med17SimVm.uiState.value.supportsMapSwitching)
-                assertEquals(4, rangeVm.uiState.value.rows.size)
+                assertEquals(listOf("ignition-load", "lambda-target-load"), rangeVm.uiState.value.rows.map { it.id })
                 assertEquals(null, chainVm.uiState.value.structure?.adaptedNote)
                 assertEquals(SignalChain.MED17_ADAPTED_NOTE, med17ChainVm.uiState.value.structure?.adaptedNote)
                 assertTrue(plotterVm.uiState.value.etRanges.isNotEmpty())

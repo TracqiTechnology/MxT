@@ -23,7 +23,7 @@ import java.io.File
  * (see [WinOlsCsvMapDefinition] for the column-to-field mapping). The first
  * line is a header row that is detected and skipped automatically.
  *
- * See `documentation/me7-kp-format.md` for the full format analysis.
+ * See `technical/me7/me7-kp-format.md` for the full format analysis.
  */
 object WinOlsCsvParser {
 

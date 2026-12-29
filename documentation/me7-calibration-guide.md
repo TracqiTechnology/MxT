@@ -14,7 +14,7 @@ The calibration tools in this guide are tabs of **Calibration** on a car's rail.
 
 The tools share the same car, draft and logs:
 
-* **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. MxT reads the definition and BIN separately for stock or 5120 pressure scale. The definition picker names a mismatch beside the file, and a definition with both views uses the scale of the BIN. **Attach KP / A2L…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
+* **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. MxT reads the definition and BIN separately for stock or 5120 pressure scale. The definition picker names a mismatch beside the file, and a definition with both views uses the scale of the BIN. **Attach KP / A2L / CSV…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KRKTE to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
 * **Logs are filed on the revision that was on the car when they were recorded.** VE Model, MAF, Knock and PID gains start with the logs from that revision. Boost Control, Boost Request, Throttle Handoff and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim starts with revisions whose fueling agrees.
 
@@ -1085,6 +1085,20 @@ Each map comes from its step page's own calculation, described in that page's se
    | Exhaust temperature | KFLBTS switches on the logged `tabgm_w` | An estimate from load and speed |
 
    **Show list** names what fell back to the right-hand column
+
+   Under the title, **ECU** and **Engine** score each half of the simulator on its own over the same past revisions.
+   **ECU** runs each revision's BIN on what its logged sensors read, and compares what the functions ask for with what
+   the log says the ECU asked for. **Engine** gives the engine model, fitted on earlier revisions, what the ECU
+   commanded, and compares what the engine did. Each figure is the error of the median pull; a signal the logs do not
+   carry has none. A large **ECU** figure means the BIN is not the one the log was taken on, or that a function behind
+   that signal is not modelled.
+
+   **Open this run in the Plotter** puts the simulated base and candidate beside the car's logged pulls. Their channels
+   carry the names your log files use, so the panes, **Channels** and the virtual dyno read them as they read a log.
+   Each side has a tick under **Simulated run**. The run is not saved with the car: open **Plotter** again from the
+   sidebar and it is gone.
+
+   <img src="/documentation/images/workflow/me7-simulate-plotter.png" alt="ME7 Plotter showing a logged pull with the simulated base and candidate pulls in power, boost and ignition panes">
 6. Flash, log again, and work on the next link
 
 **Collect WOT logs** with `nmot`, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w` and `rl_w`, across the full

@@ -26,6 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.components.writeQuestion
@@ -143,10 +144,23 @@ class KfvpdksdViewModel(
     val uiState: StateFlow<KfvpdksdUiState> = _uiState.asStateFlow()
 
     init {
+        if (sessionState.manualPspvdkugText.isEmpty()) {
+            sessionState.manualPspvdkugText = session.settings.loadManualPspvdkug()
+        }
         rebuildState()
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect {
                 rebuildState()
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.profileVersion.drop(1).collect {
+                val saved = session.settings.loadManualPspvdkug()
+                if (saved != sessionState.manualPspvdkugText) {
+                    sessionState.manualPspvdkugText = saved
+                    editedOutputMap = null
+                    rebuildState()
+                }
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -189,6 +203,7 @@ class KfvpdksdViewModel(
 
     fun updateManualPspvdkug(text: String) {
         sessionState.manualPspvdkugText = text
+        session.settings.saveManualPspvdkug(text)
         editedOutputMap = null
         rebuildState()
     }
@@ -393,12 +408,15 @@ class KfvpdksdViewModel(
             !isLoading &&
             ((log == null && logProblem == null) || (boostedRunsOnly && !sessionState.useBoostedLogs))
 
+        val chartRpmAxis = if (kfvpdksdPair != null && inputKfvpdksd != null) {
+            Kfvpdksd.rpmAxisOf(kfvpdksdPair.first, inputKfvpdksd)
+        } else null
         val maxPressure: Array<Double>?
         val achievedRatio: Array<Double>?
         val unsampledRows: List<Int>
-        if (log != null && inputKfvpdksd != null && missingAxis == null && !needsBaseBoostRun) {
+        if (log != null && inputKfvpdksd != null && chartRpmAxis != null && missingAxis == null && !needsBaseBoostRun) {
             val rpmAxis = inputKfvpdksd.yAxis
-            maxPressure = Kfvpdksd.parsePressure(log, rpmAxis, activeMaxWgdc)
+            maxPressure = Kfvpdksd.parsePressure(log, chartRpmAxis, activeMaxWgdc)
             achievedRatio = Kfvpdksd.parseRatio(log, rpmAxis, activeMaxWgdc)
             unsampledRows = Kfvpdksd.rowsWithoutWotSamples(log, rpmAxis, activeMaxWgdc)
         } else {
@@ -472,9 +490,8 @@ class KfvpdksdViewModel(
             )
         } else null
 
-        val boostChartPoints = if (maxPressure != null && inputKfvpdksd != null) {
-            val rpmAxis = inputKfvpdksd.yAxis
-            rpmAxis.indices.map { i -> Pair(rpmAxis[i], maxPressure[i] * 0.0145038) }
+        val boostChartPoints = if (maxPressure != null && chartRpmAxis != null) {
+            chartRpmAxis.indices.map { i -> Pair(chartRpmAxis[i], maxPressure[i] * 0.0145038) }
         } else emptyList()
 
         val problem = layoutProblem ?: missingAxis ?: logProblem ?: axisProblem ?: writerRefusalReason

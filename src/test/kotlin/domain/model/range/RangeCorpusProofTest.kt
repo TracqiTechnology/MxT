@@ -9,6 +9,7 @@ import data.parser.xdf.XdfParser
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.sharedaxis.AxisFamilies
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
@@ -36,7 +37,15 @@ import kotlin.test.assertTrue
 class RangeCorpusProofTest {
 
     private val module = EcuModules.forPlatform(EcuPlatform.MED17)
-    private val spec = module.workflow.range!!
+    private val remainingRange = module.workflow.range!!
+    // The solver's historical fuel cases still pin the ranking when Fuel Trim calls it.
+    private val spec = remainingRange.copy(
+        axes = remainingRange.axes + RangeAxisSpec(
+            "fuel-mass-load", "Load axis", RangeQuantity.LOAD, "%", RangeAnchorAxis.X,
+            anchors = { tables -> FuelTrimBulkApply.enumerateRkwTables(tables).map { it.tableDefinition to it.map } },
+            missingMapName = "rk_w", previewTitle = "Fuel mass factor",
+        ),
+    )
 
     private class Corpus(val bin: File, val definitions: List<TableDefinition>) {
         val gateway = FileBinWriteGateway(
