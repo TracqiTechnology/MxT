@@ -279,7 +279,8 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             onNodeWithTag("torque-timing-pill-kfzwop").performClick()
             waitForIdle()
             onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals("25.5")
-            onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("24.05")
+            // #442: unrounded 24.05 is truncated to 24.00 (0.75° step) as stored in the file.
+            onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("24")
             // Past the old last breakpoint (191.25 %) the row holds its last value, stock row 15 column 10: 23.25 (#136).
             onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("23.25")
             // 209.89 and 239.29 % of 16 rows. Held cells are not called extrapolated.

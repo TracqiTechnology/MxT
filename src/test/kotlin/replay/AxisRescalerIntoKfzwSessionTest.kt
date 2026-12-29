@@ -131,7 +131,8 @@ class AxisRescalerIntoKfzwSessionTest {
         val z = ME7.z(pre)
         val x = ME7.x.decode(pre)
         val y = ME7.y.decode(pre).also { it[15] = 9000.0 }
-        val row15 = listOf("41.25", "41.25", "42.75", "36.75", "40.9", "42.75", "42.06", "42.75", "29.48", "24.98", "5.83", "16.38")
+        // #442: KFZW shows the step-quantized value the file will hold (count * 0.75 from the table above).
+        val row15 = listOf("41.25", "41.25", "42.75", "36.75", "40.5", "42.75", "42", "42.75", "29.25", "24.75", "5.25", "15.75")
         val shown = List(16) { r -> if (r == 15) row15 else z[r].map(::table) }
         val after = pre.copyOf()
         after[0x100D1] = 0xE1.toByte()
